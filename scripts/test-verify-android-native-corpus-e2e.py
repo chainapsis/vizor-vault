@@ -150,9 +150,13 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
             gradle,
         )
         visibility = instrumentation.index("private fun verifyNativeCorpusReviewVisibility")
-        payment_group = instrumentation.index("if (payments.isEmpty())", visibility)
-        signing_group = instrumentation.index('revealFlutter("Signing with")', payment_group)
+        payment_group = instrumentation.index("payments.forEachIndexed", visibility)
+        signing_group = instrumentation.index(
+            'revealFlutter("Signing with\\nAccount 0 · Zcash ${review.getString("network")}")',
+            payment_group,
+        )
         self.assertLess(payment_group, signing_group)
+        self.assertIn('if (internal.isEmpty()) revealFlutter("No change returned")', instrumentation)
         self.assertIn('stage = "Flutter review field: $label"', instrumentation)
 
     def test_accepts_self_payment_and_disclosed_internal_output(self):

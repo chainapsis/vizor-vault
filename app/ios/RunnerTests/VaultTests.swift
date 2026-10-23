@@ -2261,22 +2261,23 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.events, events)
   }
 
-  func testAcceptedRemovalWithoutExpectationReportsTerminalStorageFailure() {
+  func testAcceptedRemovalWithoutExpectationRetiresAuthenticatedCustody() {
     let keychain = RemovalKeychain()
     let marker = SyntheticVaultExpectations()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-    let finished = expectation(description: "missing expectation removal failed closed")
+    let finished = expectation(description: "missing expectation removal completed")
     onMain {
       coordinator.didBecomeActive()
       coordinator.removeConfirmedVault { result in
-        XCTAssertEqual(result.failure, .storage)
-        XCTAssertTrue(coordinator.hasCleanupFault)
+        XCTAssertNil(result.failure)
+        XCTAssertFalse(coordinator.hasCleanupFault)
         finished.fulfill()
       }
     }
     wait(for: [finished], timeout: 8)
-    XCTAssertTrue(keychain.events.isEmpty)
-    XCTAssertTrue(keychain.present)
+    XCTAssertEqual(keychain.events, ["key-delete", "key-absence", "key-absence", "key-absence"])
+    XCTAssertFalse(keychain.present)
+    XCTAssertFalse(marker.present)
   }
 
   private func receiveCases() -> [[String: Any]] {
@@ -5922,7 +5923,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
-    let reviewed = reviewedSigningOperation(viewingContext: true)
+    let reviewed = reviewedSigningOperation()
     XCTAssertTrue(keychain.readPolicies.isEmpty)
     let reading = expectation(description: "approval protected copy pending")
     let readReturned = expectation(description: "approval protected copy returned")
@@ -5965,7 +5966,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
-    let reviewed = reviewedSigningOperation(viewingContext: true)
+    let reviewed = reviewedSigningOperation()
     XCTAssertTrue(keychain.readPolicies.isEmpty)
     let reading = expectation(description: "approval copy pending before background")
     let resume = DispatchSemaphore(value: 0)
@@ -6019,9 +6020,7 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [done], timeout: 8)
     XCTAssertTrue(coordinator.isBusy)
-    XCTAssertEqual(nativeJSON(["op": "open", "account": fixture("account-export", "cbor").hex,
-                               "request": fixture("request", "cbor").hex])["error"] as? String,
-                   "session_pending")
+    XCTAssertEqual(vault_custody_begin_review_scan().status, 4)
     let response = render(coordinator)!
     XCTAssertEqual(sessions.renderedResponses.count, 1)
     let attachment = XCTAttachment(data: sessions.renderedResponses.first!, uniformTypeIdentifier: "public.data")
@@ -6032,8 +6031,9 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(response.withBytes { $0.count })
     XCTAssertEqual(sessions.resets, 0)
     XCTAssertFalse(coordinator.isBusy)
-    XCTAssertEqual(nativeJSON(["op": "open", "account": fixture("account-export", "cbor").hex,
-                               "request": fixture("request", "cbor").hex])["ok"] as? Bool, true)
+    let replacement = vault_custody_begin_review_scan()
+    XCTAssertEqual(replacement.status, 0)
+    XCTAssertEqual(vault_native_cancel_handle(replacement.handle), 0)
   }
 
   func testWrongSigningHandlePreservesCurrentReviewWithoutReadOrReset() {
@@ -8070,7 +8070,7 @@ final class VaultTests: XCTestCase {
   }
 
   private func signReady(_ coordinator: IOSVaultCoordinator, deadline: TimeInterval? = nil) {
-    let reviewed = reviewedSigningOperation(viewingContext: true)
+    let reviewed = reviewedSigningOperation()
     let ready = expectation(description: "native signing readiness exposes no raw response")
     onMain { coordinator.finishSigning(binding: reviewed.binding, deadline: deadline ?? reviewed.deadline) {
       XCTAssertNil($0.failure)
@@ -8107,9 +8107,9 @@ final class VaultTests: XCTestCase {
     return (draft.lease, answers)
   }
 
-  private func reviewedSigningOperation(viewingContext: Bool = false) -> (binding: VaultNativeBinding, deadline: TimeInterval) {
+  private func reviewedSigningOperation() -> (binding: VaultNativeBinding, deadline: TimeInterval) {
     let deadline = IOSMonotonicClock.now() + 120
-    return (reviewedBinding(viewingContext: viewingContext), deadline)
+    return (reviewedBinding(), deadline)
   }
 
   private func reviewBinding(_ handle: String) -> IOSVaultReviewBinding {
@@ -8118,26 +8118,19 @@ final class VaultTests: XCTestCase {
       "effectHash": String(repeating: "03", count: 32)], handle: handle)!
   }
 
-  private func reviewedBinding(viewingContext: Bool = false) -> VaultNativeBinding {
-    let review: [String: Any]
-    if viewingContext {
-      // The linked native archive rejects the generation-zero JSON open path.
-      // Use the same current viewing identity and request frames as the app.
-      let scan = vault_custody_begin_review_scan()
-      XCTAssertEqual(scan.status, 0)
-      let handle = withUnsafeBytes(of: scan.handle.bytes) { Data($0).hex }
-      let document = try! JSONSerialization.jsonObject(with: fixture("request-frames", "json")) as! [String: Any]
-      var completed: [String: Any] = [:]
-      for fragment in document["frames"] as! [String] {
-        completed = nativeJSON(["op": "scanframe", "handle": handle, "fragment": fragment])
-        XCTAssertEqual(completed["ok"] as? Bool, true)
-      }
-      XCTAssertEqual(completed["handle"] as? String, handle)
-      review = completed
-    } else {
-      review = nativeJSON(["op": "open", "account": fixture("account-export", "cbor").hex,
-                           "request": fixture("request", "cbor").hex])
+  private func reviewedBinding() -> VaultNativeBinding {
+    // The linked native archive rejects the generation-zero JSON open path.
+    // Use the same current viewing identity and request frames as the app.
+    let scan = vault_custody_begin_review_scan()
+    XCTAssertEqual(scan.status, 0)
+    let handle = withUnsafeBytes(of: scan.handle.bytes) { Data($0).hex }
+    let document = try! JSONSerialization.jsonObject(with: fixture("request-frames", "json")) as! [String: Any]
+    var review: [String: Any] = [:]
+    for fragment in document["frames"] as! [String] {
+      review = nativeJSON(["op": "scanframe", "handle": handle, "fragment": fragment])
+      XCTAssertEqual(review["ok"] as? Bool, true)
     }
+    XCTAssertEqual(review["handle"] as? String, handle)
     XCTAssertEqual(review["ok"] as? Bool, true)
     var binding = VaultNativeBinding()
     func copy<T>(_ key: String, _ value: inout T) -> Bool {

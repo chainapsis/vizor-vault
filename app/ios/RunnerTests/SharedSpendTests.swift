@@ -54,16 +54,17 @@ final class SharedSpendTests: XCTestCase {
     mutate: (inout [String: Any]) -> Void = { _ in }
   ) -> Data {
     let expected = binding.dictionary()!
+    let mainnet = IOSVaultNetwork.selected == .mainnet
     var envelope: [String: Any] = [
       "ok": true, "handle": expected["handle"]!, "profile": "transparent_operation_v1",
       "operationDigest": expected["operationDigest"]!, "reviewHash": expected["reviewHash"]!,
       "review": [
-        "schema_version": 1, "network": "testnet",
+        "schema_version": 1, "network": IOSVaultNetwork.selected.label,
         "account_commitment": [UInt8](repeating: 1, count: 32),
         "presentation_kind": "linked_payment", "amount_zat": 75_000,
         "total_fee_zat": 25_000, "total_debit_zat": 100_000,
         "recipient": [
-          "kind": "transparent", "address": "tm" + String(repeating: "1", count: 33),
+          "kind": "transparent", "address": (mainnet ? "t1" : "tm") + String(repeating: "1", count: 33),
           "memo_kind": "none", "memo": NSNull(),
         ],
         "owned_internal_outputs": [["pool": "orchard", "amount_zat": 0]],
@@ -280,7 +281,7 @@ final class SharedSpendTests: XCTestCase {
                          lifetimeKind: UInt32 = IOSQrLifetime.timedTag,
                          remainingMs: UInt32 = 42_000) -> VaultRoundScanResult {
     var value = VaultRoundScanResult()
-    value.status = 0
+    value.status = [UInt32(1), 2].contains(state) ? 4 : 0
     value.scan = token(seed)
     value.unique_fragments = unique
     value.expected_fragments = expected
@@ -433,6 +434,14 @@ final class SharedSpendTests: XCTestCase {
       IOSSigningRoundReview(bytes: UnsafeBufferPointer(
         start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
       ), binding: [UInt8](repeating: 0x12, count: 32))
+    }
+  }
+
+  private func acceptsOnlyIntegerNumberTokens(_ source: String) -> Bool {
+    Data(source.utf8).withUnsafeBytes {
+      IOSSigningRoundReview.hasOnlyIntegerNumberTokens(UnsafeBufferPointer(
+        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+      ))
     }
   }
 
@@ -811,7 +820,6 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(parseVotingRound(overflow))
 
     let memberMutations: [(String, (inout [String: Any]) -> Void)] = [
-      ("floating amount", { $0["raw_amount_zat"] = 19_000_000.0 }),
       ("boolean ballot", { $0["ballot_count"] = true }),
       ("string snapshot", { $0["snapshot_height"] = "3500000" }),
       ("fractional ballots", { $0["raw_amount_zat"] = 24_999_999 }),
@@ -820,6 +828,20 @@ final class SharedSpendTests: XCTestCase {
       var value = votingRoundProjection()
       mutateVotingMember(&value, mutation)
       XCTAssertNil(parseVotingRound(value), "accepted \(name)")
+    }
+
+    let wire = String(data: try! JSONSerialization.data(
+      withJSONObject: votingRoundProjection(), options: .sortedKeys
+    ), encoding: .utf8)!
+    let aggregate = "\"raw_amount_zat\":38000000"
+    XCTAssertTrue(wire.contains(aggregate))
+    for floating in ["\"raw_amount_zat\":38000000.0", "\"raw_amount_zat\":38e6", "\"raw_amount_zat\":38E6"] {
+      let drifted = wire.replacingOccurrences(of: aggregate, with: floating)
+      XCTAssertNil(Data(drifted.utf8).withUnsafeBytes {
+        IOSSigningRoundReview(bytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+        ), binding: [UInt8](repeating: 0x12, count: 32))
+      })
     }
 
     var unsafeTitle = votingRoundProjection()
@@ -835,6 +857,14 @@ final class SharedSpendTests: XCTestCase {
     geometry["canonical_bytes"] = 70 * 1024 + 1
     oversizedCanonical["projected_response_geometry"] = geometry
     XCTAssertNil(parseVotingRound(oversizedCanonical))
+  }
+
+  func testSigningRoundIntegerTokenPreflightSkipsStringsAndChecksBoundaries() {
+    XCTAssertTrue(acceptsOnlyIntegerNumberTokens("[0,-1,9223372036854775807]"))
+    XCTAssertTrue(acceptsOnlyIntegerNumberTokens(#"{"text":"1.0 \"2e3\" \\ 4E5","value":1}"#))
+    XCTAssertFalse(acceptsOnlyIntegerNumberTokens("[1.0]"))
+    XCTAssertFalse(acceptsOnlyIntegerNumberTokens("[-1e0]"))
+    XCTAssertFalse(acceptsOnlyIntegerNumberTokens("[1E+0]"))
   }
 
   func testLinkedTexBindingHasDedicatedExactNinetySixByteShape() {
@@ -1070,10 +1100,11 @@ final class SharedSpendTests: XCTestCase {
   func testTransparentOperationRecipientMemoContractIsStrict() {
     func parsed(kind: String, memoKind: String, memo: Any) -> IOSSharedSpendReview? {
       let owner = transparentBinding()
+      let mainnet = IOSVaultNetwork.selected == .mainnet
       let address = switch kind {
-      case "transparent": "tm" + String(repeating: "1", count: 33)
+      case "transparent": (mainnet ? "t1" : "tm") + String(repeating: "1", count: 33)
       case "sapling": "ztestsapling1" + String(repeating: "q", count: 74)
-      default: "utest1" + String(repeating: "q", count: 104)
+      default: (mainnet ? "u1" : "utest1") + String(repeating: "q", count: 104)
       }
       return transparentReviewBytes(owner) { envelope in
         var review = envelope["review"] as! [String: Any]
@@ -1102,7 +1133,9 @@ final class SharedSpendTests: XCTestCase {
     let wrongNetwork = transparentReviewBytes(transparentBinding()) { envelope in
       var review = envelope["review"] as! [String: Any]
       review["recipient"] = [
-        "kind": "unified", "address": "u1" + String(repeating: "q", count: 104),
+        "kind": "unified",
+        "address": (IOSVaultNetwork.selected == .mainnet ? "utest1" : "u1")
+          + String(repeating: "q", count: 104),
         "memo_kind": "empty", "memo": empty,
       ]
       envelope["review"] = review
@@ -2314,8 +2347,8 @@ final class SharedSpendTests: XCTestCase {
       ) { finishFailure = $0.failure }
       finishCompletion?(.failure(.denied))
       XCTAssertEqual(finishFailure, .denied)
-      XCTAssertEqual(requestRetireCount, 1)
-      XCTAssertEqual(terminalCount, 0)
+      XCTAssertEqual(requestRetireCount, 0)
+      XCTAssertEqual(terminalCount, 1)
       XCTAssertTrue(coordinator.canStart(id: id))
       var redisplayFailure: IOSVaultFailure?
       coordinator.redisplayResponse(id: id) { redisplayFailure = $0.failure }

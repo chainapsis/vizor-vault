@@ -1533,6 +1533,7 @@ final class IOSSigningRoundReview {
 
   init?(bytes: UnsafeBufferPointer<UInt8>, binding: [UInt8]) {
     guard binding.count == 32, !bytes.isEmpty, bytes.count <= 256 * 1024,
+          Self.hasOnlyIntegerNumberTokens(bytes),
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
           let review = object as? [String: Any], Set(review.keys) == Self.fields,
           Self.integer(review["schema_version"]) == 2,
@@ -1563,6 +1564,39 @@ final class IOSSigningRoundReview {
     self.finalRound = Self.boolean(review["final_round"])!
     self.operationId = review["operation_id"] as! String
     self.roundIndex = round
+  }
+
+  /// Foundation may normalize an integral JSON decimal such as `1.0` to an
+  /// integer NSNumber. Preserve the canonical integer-only wire contract before
+  /// JSONSerialization erases that distinction. JSONSerialization remains the
+  /// grammar authority after this bounded lexical pass.
+  static func hasOnlyIntegerNumberTokens(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+    var index = 0
+    var insideString = false
+    var escaped = false
+    while index < bytes.count {
+      let byte = bytes[index]
+      if insideString {
+        if escaped { escaped = false }
+        else if byte == 0x5c { escaped = true }
+        else if byte == 0x22 { insideString = false }
+        index += 1
+        continue
+      }
+      if byte == 0x22 {
+        insideString = true
+        index += 1
+        continue
+      }
+      if byte == 0x2d || (0x30...0x39).contains(byte) {
+        index += 1
+        while index < bytes.count, (0x30...0x39).contains(bytes[index]) { index += 1 }
+        if index < bytes.count, [UInt8(0x2e), 0x45, 0x65].contains(bytes[index]) { return false }
+        continue
+      }
+      index += 1
+    }
+    return true
   }
 
   deinit { close() }

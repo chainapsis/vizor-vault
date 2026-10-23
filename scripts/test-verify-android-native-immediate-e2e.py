@@ -161,23 +161,35 @@ class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
         self.assertIn('else -> "Review payment"', instrumentation)
         for label in (
             'revealFlutter("Amount")',
-            'revealFlutter("Fees")',
+            'revealFlutter("${formatZat(targetAmount)} ZEC")',
             'revealFlutter("This account")',
-            'revealFlutter("Signed migration details")',
-            'clickFlutter("How this is funded")',
+            'revealFlutter("Details")',
         ):
             self.assertIn(label, instrumentation)
         self.assertIn("immediateMigration = true", instrumentation)
-        self.assertIn("if (!immediateMigration)", instrumentation)
-        self.assertIn("check(payments.isEmpty() && internal.size == 1)", instrumentation)
+        visibility = instrumentation.split(
+            "private fun verifyNativeCorpusReviewVisibility(", 1,
+        )[1].split("private fun accessibilityDescendants(", 1)[0]
+        self.assertIn("check(reviewBytes.contentEquals(expectedBytes))", visibility)
+        self.assertIn("if (immediateMigration) check(payments.isEmpty() && internal.size == 1)", visibility)
         self.assertIn(
-            'check(review.getLong("external_debit_zat") == review.getLong("fee_zat"))',
-            instrumentation,
+            'payments.filter { it.getString("role") == "external_payment" }',
+            visibility,
         )
         self.assertIn(
-            'clickFlutterBelow("Full address", if (immediateMigration) ownership else label)',
-            instrumentation,
+            '.sumOf { it.getLong("amount_zat") } + review.getLong("fee_zat") ==',
+            visibility,
         )
+        self.assertIn('review.getLong("external_debit_zat")', visibility)
+        for fact in (
+            'revealFlutter("Network fee, ${formatZat(review.getLong("fee_zat"))} ZEC")',
+            'clickFlutter("Details for support")',
+            'internal.forEach { output ->',
+            'revealFlutter("Back to you, ${formatZat(output.getLong("amount_zat"))} ZEC")',
+            'revealFlutter("Change pool, ${poolLabel(output.getString("pool"))}")',
+            'revealFlutter("Full address, ${output.getString("address")}")',
+        ):
+            self.assertIn(fact, visibility)
         self.assertIn("nativeImmediateTargetAmount(reviewPacket)", instrumentation)
 
     def test_accepts_fee_only_debit_and_full_owned_internal_target(self):

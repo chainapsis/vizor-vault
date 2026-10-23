@@ -20,6 +20,18 @@ inspector = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(inspector)
 
 
+class NativeLibraryPolicyTests(unittest.TestCase):
+    def test_exact_arm64_allowlist_includes_only_the_pinned_decoder(self):
+        self.assertEqual(inspector.EXPECTED_LIBRARIES, {
+            "lib/arm64-v8a/libapp.so",
+            "lib/arm64-v8a/libflutter.so",
+            "lib/arm64-v8a/libvault_mobile.so",
+            "lib/arm64-v8a/libimage_processing_util_jni.so",
+            "lib/arm64-v8a/libsurface_util_jni.so",
+            "lib/arm64-v8a/libzxingcpp_android.so",
+        })
+
+
 class StableApkSnapshotTests(unittest.TestCase):
     def test_all_evidence_and_report_identity_bind_to_one_snapshot(self):
         with tempfile.TemporaryDirectory() as temporary:

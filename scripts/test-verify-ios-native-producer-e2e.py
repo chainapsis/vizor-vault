@@ -109,6 +109,8 @@ def ui_receipt(profile="testnet-maximum-no-change"):
 
 def native_case(profile="testnet-maximum-no-change"):
     network = profile.split("-", 1)[0]
+    entry_reads = int(network == "testnet")
+    auth_total = entry_reads + 1
     case = next(item for item in corpus.select_cases(network) if item.identifier == profile)
     facts = SHAPES["shape_review"](case)
     account = case.file_record("account")
@@ -136,8 +138,9 @@ def native_case(profile="testnet-maximum-no-change"):
     def add(kind, label, **fields):
         events.append({"sequence": len(events) + 1, "kind": kind, "label": label, **fields})
     add("process", "prepared")
-    add("authentication", "presented", authenticationSequence=1)
-    add("authentication", "resolved", authenticationSequence=1, source="allow")
+    if entry_reads:
+        add("authentication", "presented", authenticationSequence=1)
+        add("authentication", "resolved", authenticationSequence=1, source="allow")
     add("pairing", "exported", bytes=account["bytes"])
     add("pairing", "rendered", frameCount=2)
     add("capture", "account")
@@ -155,8 +158,8 @@ def native_case(profile="testnet-maximum-no-change"):
         result={"review": facts, "binding": binding, "remainingMs": 80_000})
     add("capture", "review")
     add("spend", "begun", status=0)
-    add("authentication", "presented", authenticationSequence=2)
-    add("authentication", "resolved", authenticationSequence=2, source="allow")
+    add("authentication", "presented", authenticationSequence=auth_total)
+    add("authentication", "resolved", authenticationSequence=auth_total, source="allow")
     add("spend", "finished", bytes=500)
     add("spend", "rendered", frameCount=1)
     add("capture", "response")
@@ -169,7 +172,7 @@ def native_case(profile="testnet-maximum-no-change"):
                 "renderCount": render}
     evidence = {
         "schema": "seal.ios-native-producer-app-e2e.v1", "syntheticCustodyOnly": True,
-        "network": "testnet", "profile": profile,
+        "network": network, "profile": profile,
         "execution": {"schema": "seal.ios-native-producer-execution.v1", "runId": "cd" * 32,
                       "runtimeNonce": "ef" * 32,
                       "dataContainer": "/shape-only-container", "directoryDevice": "1", "directoryInode": "2",
@@ -177,10 +180,10 @@ def native_case(profile="testnet-maximum-no-change"):
         "fixture": {key: packaged[key] for key in (
             "manifestSha256", "accountPairingBytes", "accountPairingSha256", "requestFramesSha256")},
         "events": events,
-        "snapshots": [snapshot("account", 1, 1, 0, 0, 0, 0),
-                      snapshot("review", 1, 1, 3, 0, 2, 1),
-                      snapshot("response", 2, 2, 3, 1, 2, 1),
-                      snapshot("complete", 2, 2, 4, 1, 2, 1)],
+        "snapshots": [snapshot("account", entry_reads, entry_reads, 0, 0, 0, 0),
+                      snapshot("review", entry_reads, entry_reads, 3, 0, 2, 1),
+                      snapshot("response", auth_total, auth_total, 3, 1, 2, 1),
+                      snapshot("complete", auth_total, auth_total, 4, 1, 2, 1)],
         "pairing": {"status": 0, "bytes": account["bytes"], "sha256": packaged["accountPairingSha256"],
                     "fixtureBytes": account["bytes"], "fixtureSha256": packaged["accountPairingSha256"],
                     "exactMatch": True, "renderStatus": 0, "displayBytes": 100,
@@ -195,7 +198,7 @@ def native_case(profile="testnet-maximum-no-change"):
                      "frameCount": 1, "matrices": matrix,
                      "cleanup": {"phaseBeforeStatus": 0, "phaseBefore": 8,
                                  "phaseAfterStatus": 2, "phaseAfter": 0}},
-        "authentication": {"presented": 2, "resolved": 2, "events": [item for sequence in range(1, 3)
+        "authentication": {"presented": auth_total, "resolved": auth_total, "events": [item for sequence in range(1, auth_total + 1)
             for item in ({"sequence": sequence, "event": "presented"},
                          {"sequence": sequence, "event": "resolved", "source": "allow"})]},
     }
@@ -203,6 +206,22 @@ def native_case(profile="testnet-maximum-no-change"):
 
 
 class NativeProducerVerifierTests(unittest.TestCase):
+    def test_synthetic_authentication_tracks_the_selected_network(self):
+        for network, expected_count in (("mainnet", 1), ("testnet", 2)):
+            with self.subTest(network=network):
+                evidence, packaged, matrices = native_case(network + "-ordinary")
+                self.assertEqual(evidence["network"], network)
+                self.assertEqual(evidence["authentication"]["presented"], expected_count)
+                self.assertEqual(evidence["snapshots"][0]["protectedReads"], expected_count - 1)
+                LANE["verify_native_evidence"](
+                    evidence, network + "-ordinary", packaged, matrices,
+                    expected_network=network, expected_review=evidence["review"]["json"])
+                evidence["authentication"]["presented"] += 1
+                with self.assertRaisesRegex(RuntimeError, "authentication count or ordering"):
+                    LANE["verify_native_evidence"](
+                        evidence, network + "-ordinary", packaged, matrices,
+                        expected_network=network, expected_review=evidence["review"]["json"])
+
     def test_native_ready_and_review_use_the_existing_three_hundred_second_grant(self):
         for ready_ms, review_ms in ((299_999, 299_997), (300_000, 300_000)):
             evidence, packaged, matrices = native_case()
