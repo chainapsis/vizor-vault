@@ -1915,6 +1915,9 @@ final class IOSSigningRoundCoordinator {
   }
 
   var hasOwner: Bool { operation != nil }
+  func ownsResponse(id: String, displayId: String) -> Bool {
+    operation?.id == id && operation?.response?.displayId == displayId
+  }
   func activateKeepAwake(id: String, begin: (String) -> Bool) -> Bool {
     precondition(Thread.isMainThread)
     guard operation?.id == id else { return false }

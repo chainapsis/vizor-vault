@@ -897,6 +897,51 @@ final class SharedSpendTests: XCTestCase {
     ]))
   }
 
+  func testNativeBridgeResponseFrameRouterUsesTheAdmittedOwnerLimits() {
+    let id = String(repeating: "a", count: 64)
+    let displayId = String(repeating: "b", count: 64)
+    func request(_ index: Int) -> [String: Any] {
+      ["version": 1, "id": id, "displayId": displayId, "index": index]
+    }
+    var signingRoundIndices: [Int] = []
+    var genericIndices: [Int] = []
+    var replies = 0
+
+    func route(index: Int, canonicalOwner: Bool) -> Bool {
+      IOSSharedSpendResponseFrameRouter.route(
+        request(index),
+        signingRoundOwns: { requestId, requestDisplayId in
+          canonicalOwner && requestId == id && requestDisplayId == displayId
+        },
+        signingRoundFrame: { _, _, frameIndex, completion in
+          signingRoundIndices.append(frameIndex)
+          completion(.success([:]))
+        },
+        genericFrame: { _, _, frameIndex in
+          genericIndices.append(frameIndex)
+          return .success([:])
+        },
+        completion: { _, _ in replies += 1 }
+      )
+    }
+
+    XCTAssertTrue(route(index: 31, canonicalOwner: true))
+    XCTAssertEqual(signingRoundIndices, [31])
+    XCTAssertEqual(genericIndices, [])
+    XCTAssertEqual(replies, 1)
+
+    XCTAssertFalse(route(index: 32, canonicalOwner: true))
+    XCTAssertEqual(signingRoundIndices, [31])
+    XCTAssertEqual(replies, 1)
+
+    XCTAssertTrue(route(index: 11, canonicalOwner: false))
+    XCTAssertEqual(genericIndices, [11])
+    XCTAssertEqual(replies, 2)
+    XCTAssertFalse(route(index: 13, canonicalOwner: false))
+    XCTAssertEqual(genericIndices, [11])
+    XCTAssertEqual(replies, 2)
+  }
+
   func testReviewParserBindsSchemaTwoToNativeFacts() {
     let acceptedBinding = binding()
     let accepted = reviewBytes(acceptedBinding).withUnsafeBytes {
