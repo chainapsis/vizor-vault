@@ -10,8 +10,8 @@ use vault_core::{
     spend_v2::{PROVISIONAL_MAX_REVIEW_CBOR_BYTES, PROVISIONAL_MAX_REVIEW_ITEMS},
 };
 use vault_protocol::{
-    MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, MAX_INDEPENDENT_BATCH_ITEMS, MAX_PCZT_BYTES,
-    MAX_UR_FRAGMENT_BYTES,
+    MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
+    MAX_SIGNING_ROUND_MEMBERS, MAX_UR_FRAGMENT_BYTES,
 };
 
 use crate::{
@@ -28,8 +28,8 @@ const FRAME_INCOMPLETE: u32 = 1;
 const FRAME_DUPLICATE: u32 = 2;
 const FRAME_READY: u32 = 3;
 
-const CLOSED_ROUND_MEMBERS: usize = MAX_INDEPENDENT_BATCH_ITEMS;
-const CLOSED_ROUND_SIGNATURES: usize = MAX_ACTION_SIGNATURES;
+const CLOSED_ROUND_MEMBERS: usize = MAX_SIGNING_ROUND_MEMBERS;
+const CLOSED_ROUND_SIGNATURES: usize = MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES;
 const CLOSED_ROUND_PREFIX_BYTES: usize = MAX_ENVELOPE_BYTES;
 const CLOSED_ROUND_RESPONSE_ITEMS: usize = CLOSED_ROUND_MEMBERS;
 
@@ -811,14 +811,14 @@ mod tests {
 
     #[test]
     fn closed_round_factory_uses_compiled_policy_and_finite_current_caps() {
-        assert_eq!(CLOSED_ROUND_MEMBERS, 4);
-        assert_eq!(closed_round_facts(), Some(512));
-        assert_eq!(CLOSED_ROUND_SIGNATURES, 64);
+        assert_eq!(CLOSED_ROUND_MEMBERS, 40);
+        assert_eq!(closed_round_facts(), Some(5_120));
+        assert_eq!(CLOSED_ROUND_SIGNATURES, 96);
         assert_eq!(CLOSED_ROUND_PREFIX_BYTES, 70 * 1024);
-        assert_eq!(closed_round_member_review_bytes(), Some(328_656));
-        assert_eq!(closed_round_aggregate_review_bytes(512), Some(343_651));
-        assert_eq!(closed_round_review_bytes(512), Some(343_651));
-        assert_eq!(CLOSED_ROUND_RESPONSE_ITEMS, 4);
+        assert_eq!(closed_round_member_review_bytes(), Some(2_694_016));
+        assert_eq!(closed_round_aggregate_review_bytes(5_120), Some(2_787_347));
+        assert_eq!(closed_round_review_bytes(5_120), Some(2_787_347));
+        assert_eq!(CLOSED_ROUND_RESPONSE_ITEMS, 40);
         assert!(closed_round_limits().is_ok());
 
         let _guard = crate::global_c_abi_test_guard();
