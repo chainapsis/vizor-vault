@@ -1047,6 +1047,40 @@ final class VaultTests: XCTestCase {
     let removal = try coordinator.storageGate.reserveRemoval(); removal.close()
   }
 
+  func testGenericBridgeRequiresValidatedLifetimeOnReviewCompletion() throws {
+    for mode in ["valid", "missing", "malformed"] {
+      let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: gate)
+      var resets = 0
+      let bridge = NativeBridge(testVault: coordinator, admission: admission,
+        testGenericResult: { actual in
+          guard mode != "valid", let actual,
+                var value = try? JSONSerialization.jsonObject(with: actual) as? [String: Any],
+                value["review"] != nil else { return actual }
+          if mode == "missing" { value.removeValue(forKey: "lifetime") }
+          else { value["lifetime"] = ["kind": "timed", "remainingMs": 0] }
+          return try? JSONSerialization.data(withJSONObject: value)
+        }, testGenericReset: { resets += 1; return IOSNativeOwner.reset() })
+      let messenger = NativeBridgeTestMessenger()
+      onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+      let reply = genericCall(messenger, ["op": "open", "account": fixture("account-export", "cbor").hex,
+        "request": fixture("request", "cbor").hex])
+      if mode == "valid" {
+        let completed = try XCTUnwrap(genericValue(reply))
+        XCTAssertTrue(IOSQrLifetime.validatesChannelValue(completed["lifetime"]))
+        let handle = try XCTUnwrap(completed["handle"] as? String)
+        expectRemovalBlocked(gate, by: .busy)
+        XCTAssertEqual(genericValue(genericCall(messenger, ["op": "cancel", "handle": handle]))?["ok"] as? Bool, true)
+        XCTAssertEqual(resets, 0)
+      } else {
+        XCTAssertEqual((reply as? FlutterError)?.code, "native_failure")
+        XCTAssertEqual(resets, 1)
+      }
+      let removal = try gate.reserveRemoval(); removal.close()
+    }
+  }
+
   func testGenericScanFrameErrorVerifiesResetAndDropsConsumedSession() throws {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
@@ -4206,7 +4240,7 @@ final class VaultTests: XCTestCase {
     let handle = String(repeating: "ab", count: 32)
     var source: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
       "requestDigest": String(repeating: "01", count: 32), "reviewHash": String(repeating: "02", count: 32),
-      "effectHash": String(repeating: "03", count: 32)]
+      "effectHash": String(repeating: "03", count: 32), "lifetime": ["kind": "untimed"]]
     let binding = IOSVaultReviewBinding.fromCompleted(source, handle: handle)!
     source["requestDigest"] = String(repeating: "04", count: 32)
     XCTAssertTrue(binding.matches(reviewBinding(handle)))
@@ -4228,12 +4262,12 @@ final class VaultTests: XCTestCase {
     let handle = String(repeating: "ab", count: 32)
     let ordinary: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
       "requestDigest": String(repeating: "01", count: 32), "reviewHash": String(repeating: "02", count: 32),
-      "effectHash": String(repeating: "03", count: 32)]
+      "effectHash": String(repeating: "03", count: 32), "lifetime": ["kind": "untimed"]]
     var multiple = ordinary
     multiple["profile"] = "multiple_recipient_v1"
     let batch: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
       "profile": "independent_transaction_batch_v1", "batchDigest": String(repeating: "04", count: 32),
-      "reviewHash": String(repeating: "05", count: 32)]
+      "reviewHash": String(repeating: "05", count: 32), "lifetime": ["kind": "untimed"]]
     XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(ordinary, handle: handle, profile: .ordinary))
     XCTAssertNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .ordinary))
     XCTAssertNotNil(IOSVaultReviewBinding.fromCompleted(multiple, handle: handle, profile: .multipleRecipientV1))
@@ -4246,7 +4280,7 @@ final class VaultTests: XCTestCase {
     let handle = String(repeating: "ab", count: 32)
     let source: [String: Any] = ["ok": true, "handle": handle, "review": [String: Any](),
       "requestDigest": String(repeating: "01", count: 32), "reviewHash": String(repeating: "02", count: 32),
-      "effectHash": String(repeating: "03", count: 32)]
+      "effectHash": String(repeating: "03", count: 32), "lifetime": ["kind": "untimed"]]
     let invalid: [(String, Any)] = [("ok", 1), ("review", "invalid"), ("handle", handle.uppercased()),
       ("requestDigest", String(repeating: "a", count: 63)), ("reviewHash", String(repeating: "a", count: 64) + "\n"),
       ("effectHash", String(repeating: "AB", count: 32)), ("extra", true)]
@@ -6222,7 +6256,7 @@ final class VaultTests: XCTestCase {
       let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
       onMain { coordinator.didBecomeActive() }
       create(coordinator)
-      let fields = completedReview(owner, registry: registry)
+      guard let fields = completedReview(owner, registry: registry) else { return }
       var changed = fields; changed[field] = String(repeating: "ee", count: 32)
       let completed = expectation(description: "incorrect approval never accesses key")
       onMain { owner.approve(IOSVaultReviewApproval.parse(changed)!) {
@@ -6245,7 +6279,7 @@ final class VaultTests: XCTestCase {
     let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
-    let fields = completedReview(owner, registry: registry)
+    guard let fields = completedReview(owner, registry: registry) else { return }
     XCTAssertTrue(keychain.readPolicies.isEmpty)
     let ready = expectation(description: "approved exact native request becomes QR display")
     var display: IOSVaultDisplayBuffer?
@@ -6291,7 +6325,7 @@ final class VaultTests: XCTestCase {
       let owner = reviewOwner(coordinator, registry: registry, sessions: sessions, foreground: { foreground })
       onMain { coordinator.didBecomeActive() }
       create(coordinator)
-      let fields = completedReview(owner, registry: registry)
+      guard let fields = completedReview(owner, registry: registry) else { return }
       let entered = expectation(description: "fresh protected read awaits authentication")
       let resume = DispatchSemaphore(value: 0)
       keychain.onCopy = { entered.fulfill(); _ = resume.wait(timeout: .now() + 8) }
@@ -6337,7 +6371,7 @@ final class VaultTests: XCTestCase {
       let owner = reviewOwner(coordinator, registry: registry, sessions: sessions, now: clock.now)
       onMain { coordinator.didBecomeActive() }
       create(coordinator, deadline: 400)
-      let fields = completedReview(owner, registry: registry)
+      guard let fields = completedReview(owner, registry: registry) else { return }
       if point == 0 { clock.set(220) }
       if point == 1 { keychain.onCopy = { clock.set(220) } }
       if point == 2 { sessions.afterRender = { clock.set(220) } }
@@ -7999,23 +8033,37 @@ final class VaultTests: XCTestCase {
     return handle
   }
 
-  private func completedReview(_ owner: IOSVaultReviewScan, registry: IOSCameraAdmissionRegistry) -> [String: Any] {
+  private func completedReview(
+    _ owner: IOSVaultReviewScan, registry: IOSCameraAdmissionRegistry
+  ) -> [String: Any]? {
     let id = String(repeating: "ab", count: 32)
-    guard let handle = startReview(owner, id: id),
-          let camera = registry.reserve(viewId: 1, handle: handle),
-          let input = try? JSONSerialization.jsonObject(with: fixture("request-frames", "json")) as? [String: Any],
+    guard let handle = startReview(owner, id: id) else { return nil }
+    func retireFixtureOwner() {
+      onMain { XCTAssertTrue(owner.cancel(id: id)) }
+      acknowledgeReview(owner, id: id)
+    }
+    guard let camera = registry.reserve(viewId: 1, handle: handle),
+          let input = try? JSONSerialization.jsonObject(
+            with: fixture("request-frames", "json")) as? [String: Any],
           let frames = input["frames"] as? [String] else {
       XCTFail("selected-network review fixture is invalid")
-      return [:]
+      retireFixtureOwner()
+      return nil
     }
     var terminal: [String: Any] = [:]
-    for fragment in frames {
+    var stage = 0
+    for (index, fragment) in frames.enumerated() {
+      stage = index + 1
       terminal = nativeJSON(["op": "scanframe", "handle": handle, "fragment": fragment])
       XCTAssertEqual(terminal["ok"] as? Bool, true)
     }
     guard let binding = IOSVaultReviewBinding.fromCompleted(terminal, handle: handle) else {
-      XCTFail("selected-network review fixture did not complete")
-      return [:]
+      let outcome = terminal["status"] as? String
+        ?? terminal["error"] as? String
+        ?? ((terminal["ok"] as? Bool) == true ? "invalid-complete" : "invalid-response")
+      XCTFail("selected-network review fixture did not complete at stage \(stage)/\(frames.count): \(outcome)")
+      retireFixtureOwner()
+      return nil
     }
     onMain { XCTAssertTrue(owner.completeReview(handle, binding: binding) { registry.complete(camera) }) }
     return ["version": 1, "id": id, "handle": handle, "requestDigest": terminal["requestDigest"]!,
@@ -8147,7 +8195,7 @@ final class VaultTests: XCTestCase {
   private func reviewBinding(_ handle: String) -> IOSVaultReviewBinding {
     IOSVaultReviewBinding.fromCompleted(["ok": true, "handle": handle, "review": [String: Any](),
       "requestDigest": String(repeating: "01", count: 32), "reviewHash": String(repeating: "02", count: 32),
-      "effectHash": String(repeating: "03", count: 32)], handle: handle)!
+      "effectHash": String(repeating: "03", count: 32), "lifetime": ["kind": "untimed"]], handle: handle)!
   }
 
   private func reviewedBinding() -> VaultNativeBinding {
