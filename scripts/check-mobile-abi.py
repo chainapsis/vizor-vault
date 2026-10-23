@@ -3,6 +3,7 @@
 
 import argparse
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -110,6 +111,16 @@ class ViewingInstallResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("install", Token)]
 
 
+class NetworkStateResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("network", ctypes.c_uint32),
+                ("epoch", ctypes.c_uint64)]
+
+
+class NetworkSwitchResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("token", Token),
+                ("requires_read", ctypes.c_uint32)]
+
+
 class FinishResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("response", Buffer)]
 
@@ -194,9 +205,7 @@ def main():
     library.vault_custody_export_begin.restype = QrLifetimeLeaseResult
     assert ctypes.sizeof(QrLifetimeLeaseResult) == 44
     assert QrLifetimeLeaseResult.lifetime_kind.offset == 36
-    library.vault_custody_export_finish.argtypes = [
-        Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
-    ]
+    library.vault_custody_export_finish.argtypes = [Token]
     library.vault_custody_export_finish.restype = FinishResult
     library.vault_custody_export_cancel.argtypes = [Token]
     library.vault_custody_export_cancel.restype = ctypes.c_uint32
@@ -216,6 +225,26 @@ def main():
     library.vault_viewing_invalidate.restype = ctypes.c_uint32
     library.vault_viewing_status.argtypes = []
     library.vault_viewing_status.restype = ctypes.c_uint32
+    library.vault_network_state.argtypes = []
+    library.vault_network_state.restype = NetworkStateResult
+    library.vault_network_bind_current.argtypes = [
+        ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_network_bind_current.restype = ctypes.c_uint32
+    library.vault_network_switch_begin.argtypes = [
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_network_switch_begin.restype = NetworkSwitchResult
+    library.vault_network_switch_prepare.argtypes = [
+        Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_network_switch_prepare.restype = ctypes.c_uint32
+    library.vault_network_switch_commit.argtypes = [Token]
+    library.vault_network_switch_commit.restype = ctypes.c_uint32
+    assert ctypes.sizeof(NetworkStateResult) == 16
+    assert NetworkStateResult.epoch.offset == 8
+    assert ctypes.sizeof(NetworkSwitchResult) == 40
+    assert NetworkSwitchResult.requires_read.offset == 36
     library.vault_custody_begin_review_scan.argtypes = []
     library.vault_custody_begin_review_scan.restype = ScanResult
     assert ctypes.sizeof(ScanResult) == 44
@@ -259,44 +288,14 @@ def main():
         finally:
             library.vault_mobile_free(response)
 
-    fixture = ROOT / "fixtures/ordinary-send"
-    for name in ("account-export.cbor", "request.cbor"):
-        assert (ROOT / "app/assets/synthetic" / name).read_bytes() == (fixture / name).read_bytes()
-    command = {
-        "op": "open",
-        "account": (fixture / "account-export.cbor").read_bytes().hex(),
-        "request": (fixture / "request.cbor").read_bytes().hex(),
-    }
-    manifest = json.loads((fixture / "manifest.json").read_text())
-    assert call({"op": "reset"}) == {"ok": True}
-    assert call({"op": "reset", "unexpected": True}) == {
-        "ok": False, "error": "invalid_json",
-    }
-    try:
-        opened = call(command)
-        assert opened["ok"] is True
-        assert re.fullmatch("[0-9a-f]{64}", opened["handle"])
-        assert opened["review"] == json.loads((fixture / "review.json").read_text())
-        for native, frozen in (
-            ("reviewHash", "review_hash"),
-            ("requestDigest", "request_digest"),
-            ("effectHash", "effect_hash"),
-        ):
-            assert opened[native] == manifest[frozen]
-        assert call({"op": "review", "handle": opened["handle"]}) == opened
-        assert call(command) == {"ok": False, "error": "session_pending"}
-        for operation in ("sign", "authorize", "seed", "recover"):
-            assert call({"op": operation}) == {"ok": False, "error": "invalid_json"}
-        assert call({"op": "cancel", "handle": opened["handle"]}) == {"ok": True}
-        assert call({"op": "review", "handle": opened["handle"]}) == {
-            "ok": False, "error": "invalid_handle",
-        }
-    finally:
-        assert call({"op": "reset"}) == {"ok": True}
-
     fixture = ROOT / "fixtures/native-vault"
     command = {"op": "open", "account": (fixture / "account-export.cbor").read_bytes().hex(),
                "request": (fixture / "request.cbor").read_bytes().hex()}
+    assert call({"op": "reset"}) == {"ok": True}
+    initial_network = library.vault_network_state()
+    assert (initial_network.status, initial_network.network, initial_network.epoch) == (0, 1, 1)
+    # QR bytes cannot select the process network, including the prototype API.
+    assert call(command) == {"ok": False, "error": "wrong_network"}
     word_bytes = bytes(46) + (102).to_bytes(2, "big")
     status, dictionary = take(library.vault_custody_dictionary())
     assert status == 0 and len(dictionary.splitlines()) == 2048
@@ -348,21 +347,84 @@ def main():
     assert export_viewing.status == 0
     assert prepare_viewing(export_viewing.install, payload) == 0
     assert library.vault_viewing_install_commit(export_viewing.install) == 0
+    initial_network = library.vault_network_state()
+    assert (initial_network.status, initial_network.network) == (0, 1)
+    generation = (ctypes.c_uint8 * 32).from_buffer_copy(bytes([1]) * 32)
+    assert library.vault_network_bind_current(generation, 32) == 0
+    switch = library.vault_network_switch_begin(2, generation, 32)
+    assert switch.status == 0 and switch.requires_read == 1
+    assert library.vault_network_switch_commit(switch.token) == 4
+    assert library.vault_network_state().network == 1
+    assert library.vault_network_state().epoch == initial_network.epoch
+    assert secret_call(library.vault_network_switch_prepare, payload, switch.token) == 0
+    assert library.vault_network_state().network == 1
+    assert library.vault_network_state().epoch == initial_network.epoch
+    assert library.vault_network_switch_commit(switch.token) == 0
+    assert library.vault_network_switch_commit(switch.token) == 6
+    selected_network = library.vault_network_state()
+    assert selected_network.status == 0 and selected_network.network == 2
+    assert selected_network.epoch == initial_network.epoch + 1
+    ctypes.memset(generation, 0, ctypes.sizeof(generation))
 
-    def export_once(data):
+    ordinary = ROOT / "fixtures/ordinary-send"
+    for name in ("account-export.cbor", "request.cbor"):
+        assert (ROOT / "app/assets/synthetic" / name).read_bytes() == (ordinary / name).read_bytes()
+    command = {
+        "op": "open",
+        "account": (ordinary / "account-export.cbor").read_bytes().hex(),
+        "request": (ordinary / "request.cbor").read_bytes().hex(),
+    }
+    manifest = json.loads((ordinary / "manifest.json").read_text())
+    assert call({"op": "reset"}) == {"ok": True}
+    assert call({"op": "reset", "unexpected": True}) == {
+        "ok": False, "error": "invalid_json",
+    }
+    try:
+        opened = call(command)
+        assert opened["ok"] is True
+        assert re.fullmatch("[0-9a-f]{64}", opened["handle"])
+        assert opened["review"] == json.loads((ordinary / "review.json").read_text())
+        for native, frozen in (
+            ("reviewHash", "review_hash"),
+            ("requestDigest", "request_digest"),
+            ("effectHash", "effect_hash"),
+        ):
+            assert opened[native] == manifest[frozen]
+        assert call({"op": "review", "handle": opened["handle"]}) == opened
+        assert call(command) == {"ok": False, "error": "session_pending"}
+        for operation in ("sign", "authorize", "seed", "recover"):
+            assert call({"op": operation}) == {"ok": False, "error": "invalid_json"}
+        assert call({"op": "cancel", "handle": opened["handle"]}) == {"ok": True}
+        assert call({"op": "review", "handle": opened["handle"]}) == {
+            "ok": False, "error": "invalid_handle",
+        }
+        # JSON open is a read-only prototype with generation zero, not a
+        # replacement for the real custody scan and its installed viewing lease.
+        prototype = call(command)
+        array = ctypes.c_uint8 * 32
+        prototype_binding = Binding(
+            Token(array.from_buffer_copy(bytes.fromhex(prototype["handle"]))),
+            *(array.from_buffer_copy(bytes.fromhex(prototype[name]))
+              for name in ("requestDigest", "reviewHash", "effectHash")),
+        )
+        rejected = library.vault_native_begin(prototype_binding)
+        assert rejected.status == 15 and not any(rejected.lease.bytes)
+        assert call({"op": "review", "handle": prototype["handle"]})["ok"] is False
+    finally:
+        assert call({"op": "reset"}) == {"ok": True}
+
+    def export_once():
         reserved = secret_call(library.vault_custody_export_begin, export_intent, 1)
         assert reserved.status == 0 and bytes(reserved.lease.bytes) != bytes(32)
         assert (reserved.lifetime_kind, reserved.remaining_ms) == (2, 0)
         try:
-            result = take(secret_call(library.vault_custody_export_finish, data, reserved.lease))
-            assert take(secret_call(
-                library.vault_custody_export_finish, data, reserved.lease,
-            )) == (6, b"")
+            result = take(library.vault_custody_export_finish(reserved.lease))
+            assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
             return result
         finally:
             assert library.vault_custody_export_cancel(reserved.lease) in (0, 5, 6)
 
-    export_status, mobile_export = export_once(payload)
+    export_status, mobile_export = export_once()
     assert export_status == 0 and mobile_export == expected_mobile_export
     historical_fields, _ = decode_account_export(historical_export)
     mobile_fields, _ = decode_account_export(mobile_export)
@@ -373,7 +435,14 @@ def main():
         corrupted = bytearray(payload)
         corrupted[index] ^= 1
         assert secret_call(library.vault_custody_validate, corrupted) == 1
-        assert export_once(corrupted) == (1, b"")
+        # Export no longer accepts protected bytes. Exercise their real admission
+        # boundary and prove a rejected replacement cannot alter the valid view.
+        rejected_install = library.vault_viewing_install_begin()
+        assert rejected_install.status == 0
+        assert prepare_viewing(rejected_install.install, corrupted) == 1
+        assert library.vault_viewing_install_cancel(rejected_install.install) == 0
+        assert library.vault_viewing_status() == 0
+        assert export_once() == (0, expected_mobile_export)
         corrupted[:] = bytes(len(corrupted))
     assert library.vault_viewing_invalidate() == 0
     draft = secret_call(library.vault_custody_restore, word_bytes).lease
@@ -595,6 +664,9 @@ def main():
     destination.parent.mkdir(exist_ok=True)
     destination.write_text(json.dumps({
         "result": "passed",
+        "librarySha256": hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),
+        "networkSetup": {"cold": "mainnet", "selected": "testnet", "requiresRead": 1,
+                         "epochBefore": initial_network.epoch, "epochAfter": selected_network.epoch},
         "scope": "actual host C ABI, native BIP39 vault and one-use signing with public synthetic bytes; no OS authentication, app E2E or device execution",
         "checks": ["exact G1 review and three hashes", "64-hex opaque handle",
                    "immutable repeat review", "duplicate exclusion", "forbidden operations",

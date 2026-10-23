@@ -29,10 +29,10 @@ def main():
         "vault_native_cancel_handle": ([Token], ctypes.c_uint32),
         "vault_native_begin": ([Binding], LeaseResult),
         "vault_address_scan_begin": ([], QrLifetimeLeaseResult),
+        "vault_signer_network": ([], ctypes.c_uint32),
         "vault_custody_create": ([], LeaseResult),
         "vault_custody_restore": ([pointer, ctypes.c_size_t], LeaseResult),
-        "vault_custody_challenge": ([Token], FinishResult),
-        "vault_custody_confirm": ([Token, pointer, ctypes.c_size_t], FinishResult),
+        "vault_custody_complete_restore": ([Token], FinishResult),
     }
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
@@ -90,19 +90,14 @@ def main():
             erase(destination)
 
     assert call({"op": "reset"}) == {"ok": True}
+    assert library.vault_signer_network() == 1
     words = array(b"\0\0" * 23 + b"\0\x66")
     payload = None
     try:
         draft = library.vault_custody_restore(words, len(words))
         assert draft.status == 0
         pending()
-        positions = take(library.vault_custody_challenge(draft.lease))
-        answers = array(b"".join(bytes(words[position * 2:position * 2 + 2]) for position in positions))
-        try:
-            payload = take(library.vault_custody_confirm(draft.lease, answers, len(answers)))
-        finally:
-            erase(positions)
-            erase(answers)
+        payload = take(library.vault_custody_complete_restore(draft.lease))
         assert len(payload) == 80
         handle = begin()
         pending()
@@ -112,7 +107,7 @@ def main():
         binding = Binding()
         binding.handle = handle
         assert library.vault_native_begin(binding).status == 2
-        account = (ROOT / "fixtures/native-vault/account-export.cbor").read_bytes().hex()
+        account = (ROOT / "fixtures/native-vault-v2/mainnet/mainnet-account-export.cbor").read_bytes().hex()
         assert call({"op": "scanbegin", "account": account}) == {"ok": False, "error": "session_pending"}
         for operation in ("phrase", "words", "revealphrase", "reveal", "seed", "recover"):
             assert call({"op": operation, "handle": bytes(handle.bytes).hex()}) == {"ok": False, "error": "invalid_json"}
@@ -156,7 +151,7 @@ def main():
         address = library.vault_address_scan_begin()
         assert address.status == 0
         pending()
-        assert library.vault_native_cancel_handle(address.handle) == 0
+        assert library.vault_native_cancel_handle(address.lease) == 0
         request = call({"op": "scanbegin", "account": account})
         assert request["ok"] is True
         pending()
