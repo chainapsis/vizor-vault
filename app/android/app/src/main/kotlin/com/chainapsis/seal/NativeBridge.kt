@@ -73,6 +73,7 @@ internal object NativeBridge {
         authenticated: ByteBuffer,
     ): ByteArray
     external fun roundRedisplay(display: ByteArray, acknowledgement: ByteArray): ByteArray
+    external fun roundResponseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray
     external fun roundCancelIntake(scan: ByteArray): Int
     external fun roundConcealRequest(requestRetire: ByteArray): Int
     external fun roundTerminalCancel(terminalCancel: ByteArray): Int

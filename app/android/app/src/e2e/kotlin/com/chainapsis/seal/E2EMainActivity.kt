@@ -800,25 +800,52 @@ class E2EMainActivity : MainActivity() {
         }))
     }
 
-    internal fun signingRoundFrameSnapshot(): org.json.JSONObject? {
-        val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
-            isAccessible = true
-        }.get(this) as Lazy<*>
-        val coordinator = delegate.value ?: return null
-        val rounds = coordinator.javaClass.getDeclaredField("rounds").apply { isAccessible = true }
-            .get(coordinator)
-        val operation = rounds.javaClass.getDeclaredField("operation").apply { isAccessible = true }
-            .get(rounds) ?: return null
-        val response = operation.javaClass.getDeclaredField("response").apply { isAccessible = true }
-            .get(operation) ?: return null
-        val frames = response.javaClass.getDeclaredField("frames").apply { isAccessible = true }
-            .get(response) as? List<*> ?: return null
-        return org.json.JSONObject().put("version", 1).put("frames", org.json.JSONArray(frames.map { frame ->
-            checkNotNull(frame)
-            fun value(name: String) = frame.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(frame)
-            org.json.JSONObject().put("index", value("index")).put("count", value("count"))
-                .put("size", value("size")).put("modules", value("modules"))
-        }))
+    internal fun signingRoundFrameSnapshot(completion: (Result<org.json.JSONObject?>) -> Unit) {
+        try {
+            val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate").apply {
+                isAccessible = true
+            }.get(this) as Lazy<*>
+            val coordinator = delegate.value ?: return completion(Result.success(null))
+            val rounds = coordinator.javaClass.getDeclaredField("rounds").apply { isAccessible = true }
+                .get(coordinator) as AndroidSigningRoundAdapter
+            fun field(owner: Any, name: String): Any? = owner.javaClass.getDeclaredField(name)
+                .apply { isAccessible = true }.get(owner)
+            val operation = field(rounds, "operation") ?: return completion(Result.success(null))
+            val response = field(operation, "response") ?: return completion(Result.success(null))
+            val id = field(operation, "id") as String
+            val display = field(response, "displayId") as? String ?: return completion(Result.success(null))
+            val metadata = field(response, "metadata") as? RoundResponseMetadata ?: return completion(Result.success(null))
+            check(metadata.frameCount in 1..12)
+            val scopeField = MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }
+            val scope = checkNotNull(scopeField.get(this))
+            check(field(scope, "kind").toString() == "SHARED_SPEND" && field(scope, "id") == id)
+            val owner = field(scope, "owner") as AndroidVaultStorageGate.Owner
+            val frames = org.json.JSONArray()
+            fun request(index: Int) {
+                val use = try { owner.acquireUse() } catch (failure: Throwable) {
+                    completion(Result.failure(failure)); return
+                }
+                rounds.frame(id, display, index, use, {
+                    scopeField.get(this) === scope && field(scope, "id") == id && owner.isCurrent
+                }) { outcome ->
+                    val copied = outcome.mapCatching { frame ->
+                        check(frame.index == index && frame.count == metadata.frameCount)
+                        frames.put(org.json.JSONObject().put("index", frame.index).put("count", frame.count)
+                            .put("size", frame.size).put("modules", frame.modules.toString(Charsets.US_ASCII)))
+                    }
+                    copied.onFailure { completion(Result.failure(it)) }.onSuccess {
+                        // The production frame's Main callback must return and
+                        // erase its borrowed matrix before requesting another.
+                        Handler(Looper.getMainLooper()).post {
+                            if (index + 1 == metadata.frameCount) {
+                                completion(Result.success(org.json.JSONObject().put("version", 1).put("frames", frames)))
+                            } else request(index + 1)
+                        }
+                    }
+                }
+            }
+            request(0)
+        } catch (failure: Throwable) { completion(Result.failure(failure)) }
     }
 
     /** Read only the already admitted review's public facts in this excluded lane. */

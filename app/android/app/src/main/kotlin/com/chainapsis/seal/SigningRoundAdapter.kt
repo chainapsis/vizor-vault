@@ -15,6 +15,7 @@ internal interface SigningRoundNative {
     fun review(review: ByteArray): ByteArray
     fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray): ByteArray
     fun redisplay(display: ByteArray, acknowledgement: ByteArray): ByteArray
+    fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray
     fun cancel(scan: ByteArray): Int
     fun conceal(request: ByteArray): Int
     fun terminate(terminal: ByteArray): Int
@@ -28,6 +29,7 @@ internal object DirectSigningRoundNative : SigningRoundNative {
     override fun review(review: ByteArray) = NativeBridge.vaultRoundReview(review)
     override fun approve(review: ByteArray, binding: ByteArray, terminal: ByteArray) = NativeBridge.roundApproveObserved(review, binding, terminal)
     override fun redisplay(display: ByteArray, acknowledgement: ByteArray) = NativeBridge.roundRedisplay(display, acknowledgement)
+    override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int) = NativeBridge.roundResponseFrame(display, acknowledgement, index)
     override fun cancel(scan: ByteArray) = NativeBridge.roundCancelIntake(scan)
     override fun conceal(request: ByteArray) = NativeBridge.roundConcealRequest(request)
     override fun terminate(terminal: ByteArray) = NativeBridge.roundTerminalCancel(terminal)
@@ -65,13 +67,17 @@ internal class AndroidSigningRoundAdapter(
     private class Review(
         val id: String, val handle: ByteArray, val retire: ByteArray,
         val binding: ByteArray, val prior: Boolean, val lifetime: AndroidQrLifetime, val roundIndex: Long,
+        val prefix: String, val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
     ) {
         fun erase() { handle.fill(0); retire.fill(0); binding.fill(0) }
     }
-    private class Response(val pair: ByteArray, var lifetime: AndroidQrLifetime, val roundIndex: Long) {
+    private class Response(
+        val pair: ByteArray, var lifetime: AndroidQrLifetime, val roundIndex: Long,
+        val prefix: String, val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
+    ) {
         var displayId: String? = null
-        var frames: List<SharedSpendFrame>? = null
-        fun erase() { pair.fill(0); displayId = null; frames = null }
+        var metadata: RoundResponseMetadata? = null
+        fun erase() { pair.fill(0); displayId = null; metadata = null }
     }
     private class Operation(var id: String) {
         var nativeOperationId: String? = null
@@ -83,6 +89,8 @@ internal class AndroidSigningRoundAdapter(
         var phase = Phase.IDLE
         var terminating = false
         var timer: AutoCloseable? = null
+        var frameRunning = false
+        val frameDrain = mutableListOf<() -> Unit>()
         var lease: ByteArray? = null
         val cleanup = mutableListOf<(Result<Boolean>) -> Unit>()
     }
@@ -97,7 +105,7 @@ internal class AndroidSigningRoundAdapter(
         if (fault) fail(VaultFailureCode.STORAGE)
         if (!foreground()) fail(VaultFailureCode.INACTIVE)
         val current = operation ?: Operation(id).also { operation = it }
-        if (current.id != id || current.stage != null || current.review != null || current.phase == Phase.CLOSING) {
+        if (current.id != id || current.stage != null || current.review != null || current.frameRunning || current.phase == Phase.CLOSING) {
             fail(VaultFailureCode.BUSY)
         }
         val packet = native.begin()
@@ -125,7 +133,7 @@ internal class AndroidSigningRoundAdapter(
         val alias = randomId()
         val stage = Stage(alias, scan, lifetime, stagedFinalCandidate)
         current.stage = stage
-        current.response?.let { it.displayId = null; it.frames = null }
+        current.response?.let { it.displayId = null }
         if (!registerCamera(alias)) {
             cancelStage(current, stage) {}
             fail(VaultFailureCode.BUSY)
@@ -162,7 +170,7 @@ internal class AndroidSigningRoundAdapter(
             val matches = scan.contentEquals(stage.scan); scan.fill(0)
             val unique = value.int; val expected = value.int
             val observed = lifetime(value.int, value.int); val state = value.int
-            if (!matches || unique !in 0..256 || expected !in 0..128 ||
+            if (!matches || unique !in 0..512 || expected !in 0..180 ||
                 state !in 1..3 ||
                 (state == 3) != (status == 0)) fail(VaultFailureCode.NATIVE)
             if (operation !== current || current.stage !== stage || !live(current, stage.lifetime)) fail(VaultFailureCode.CANCELLED)
@@ -288,6 +296,10 @@ internal class AndroidSigningRoundAdapter(
                                 val review = Review(
                                     randomId(), handle, retire, facts.first, current.prior,
                                     tighten(preparedLifetime, facts.second), roundIndex,
+                                    facts.third["projected_prefix_digest"] as String,
+                                    ((facts.third["end_ordinal"] as Number).toLong() - (facts.third["first_ordinal"] as Number).toLong()).toInt(),
+                                    ((facts.third["projected_response_geometry"] as Map<*, *>)["canonical_bytes"] as Number).toInt(),
+                                    ((facts.third["projected_response_geometry"] as Map<*, *>)["fragment_count"] as Number).toInt(),
                                 )
                                 current.review = review
                                 current.phase = Phase.REVIEW
@@ -349,7 +361,8 @@ internal class AndroidSigningRoundAdapter(
                         if (bytes.size != 72) fail(VaultFailureCode.NATIVE)
                         val pair = bytes.copyOfRange(0, 64).also(::requirePair)
                         val value = ByteBuffer.wrap(bytes); value.position(64)
-                        current.response = Response(pair, lifetime(value.int, value.int), review.roundIndex)
+                        current.response = Response(pair, lifetime(value.int, value.int), review.roundIndex,
+                            review.prefix, review.itemCount, review.canonicalBytes, review.frameCount)
                         current.review?.erase(); current.review = null
                         current.lease?.fill(0); current.lease = null
                         current.phase = Phase.IDLE
@@ -376,23 +389,80 @@ internal class AndroidSigningRoundAdapter(
         }
     }
 
-    @Synchronized fun conceal(id: String, displayId: String): Boolean {
-        val response = operation?.takeIf { it.id == id }?.response ?: return false
-        if (response.displayId != displayId) return false
-        response.displayId = null; response.frames = null
-        return true
+    @Synchronized fun conceal(id: String, displayId: String, completion: (Boolean) -> Unit) {
+        val current = operation?.takeIf { it.id == id }
+        val response = current?.response
+        if (current == null || response == null || response.displayId != displayId) { completion(false); return }
+        response.displayId = null
+        afterFrame(current) { completion(true) }
     }
 
     @Synchronized fun redisplay(id: String): Result<Map<String, Any?>> = runCatching {
         val current = operation?.takeIf { it.id == id && it.phase != Phase.CLOSING } ?: fail(VaultFailureCode.CANCELLED)
-        if (current.stage != null || current.review != null) fail(VaultFailureCode.BUSY)
+        if (current.stage != null || current.review != null || current.frameRunning) fail(VaultFailureCode.BUSY)
         responseReply(current)
     }
 
-    @Synchronized fun frame(id: String, displayId: String, index: Int): SharedSpendFrame? =
-        operation?.takeIf { it.id == id && it.phase != Phase.CLOSING }?.response?.takeIf {
-            it.displayId == displayId && foreground() && it.lifetime.failure(scheduler.now()) == null
-        }?.frames?.getOrNull(index)
+    @Synchronized fun frame(
+        id: String, displayId: String, index: Int, originalUse: AndroidVaultStorageGate.Use,
+        originalCurrent: () -> Boolean, completion: (Result<RoundResponseFrame>) -> Unit,
+    ) {
+        scheduler.requireMain()
+        val current = operation?.takeIf { it.id == id }
+        val response = current?.response
+        val metadata = response?.metadata
+        fun reject(code: VaultFailureCode) {
+            try { completion(failure(code)) } finally { originalUse.close() }
+        }
+        if (current == null || response == null || metadata == null || response.displayId != displayId ||
+            !originalCurrent() || !live(current, response.lifetime) || index !in 0 until metadata.frameCount) {
+            reject(VaultFailureCode.CANCELLED); return
+        }
+        if (current.frameRunning) { reject(VaultFailureCode.BUSY); return }
+        current.frameRunning = true
+        val display = response.pair.copyOfRange(0, 32)
+        val acknowledgement = response.pair.copyOfRange(32, 64)
+        fun acknowledged() {
+            current.frameRunning = false
+            try {
+                val waiters = current.frameDrain.toList(); current.frameDrain.clear()
+                waiters.forEach { it() }
+            } finally {
+                // A destroyed Activity may already have abandoned its exact
+                // root. Keep this child until pending native cleanup also ACKs.
+                if (operation === current && current.terminating) current.cleanup.add { originalUse.close() }
+                else originalUse.close()
+            }
+        }
+        try { scheduler.worker {
+            val result = try { runCatching { native.responseFrame(display, acknowledgement, index) } }
+                finally { display.fill(0); acknowledgement.fill(0) }
+            scheduler.main {
+                synchronized(this) {
+                    var produced: RoundResponseFrame? = null
+                    val reply = result.mapCatching { packet ->
+                        try {
+                            if (operation !== current || current.response !== response || response.displayId != displayId ||
+                                !originalCurrent() || !live(current, response.lifetime)) fail(VaultFailureCode.CANCELLED)
+                            produced = parseRoundResponseFrame(packet, index, metadata, response.lifetime, scheduler.now())
+                            response.lifetime = checkNotNull(produced).lifetime
+                            arm(current)
+                            checkNotNull(produced)
+                        } finally { packet.fill(0) }
+                    }
+                    try { completion(reply) } finally { produced?.close(); acknowledged() }
+                }
+            }
+        } } catch (failure: Throwable) {
+            display.fill(0); acknowledgement.fill(0)
+            try { completion(Result.failure(failure)) } finally { acknowledged() }
+        }
+    }
+
+    private fun afterFrame(current: Operation, done: () -> Unit) {
+        if (current.frameRunning) current.frameDrain.add(done) else done()
+    }
+
     @Synchronized fun displayId(id: String): String? = operation?.takeIf { it.id == id }?.response?.displayId
 
     @Synchronized fun cancelScan(id: String, alias: String, completion: (Result<Boolean>) -> Unit) {
@@ -447,6 +517,10 @@ internal class AndroidSigningRoundAdapter(
         current.terminating = true
         current.timer?.close()
         current.stage?.let { clearCamera(it.alias) }
+        afterFrame(current) { closeNativeOperation(current, id) }
+    }
+
+    private fun closeNativeOperation(current: Operation, id: String) {
         val terminal = current.terminal
         val scan = current.stage?.scan
         drain({ when { terminal != null -> native.terminate(terminal); scan != null -> native.cancel(scan); else -> 0 } }) { nativeClosed ->
@@ -545,24 +619,16 @@ internal class AndroidSigningRoundAdapter(
             requireStatus(packet)
             val value = ByteBuffer.wrap(packet); value.position(4)
             response.lifetime = tighten(response.lifetime, lifetime(value.int, value.int))
-            val root = decodeObject(packet.copyOfRange(12, packet.size))
-            if (root.keys != setOf("ok", "kind", "protocolVersion", "operationId", "roundIndex", "roundDigest",
-                    "aggregateReviewHash", "acceptedPrefixDigest", "itemCount", "frames") ||
-                root["ok"] != true || root["kind"] != "signingRoundResponse" || root["protocolVersion"] != 1 ||
-                root["operationId"] != current.nativeOperationId || roundIndex(root["roundIndex"]) != response.roundIndex) fail(VaultFailureCode.NATIVE)
-            @Suppress("UNCHECKED_CAST") val values = root["frames"] as? List<Map<String, Any?>> ?: fail(VaultFailureCode.NATIVE)
-            if (!sharedResponseFrameCountAllowed(values.size)) fail(VaultFailureCode.NATIVE)
-            response.frames = values.mapIndexed { index, item ->
-                val side = item["size"] as? Int ?: fail(VaultFailureCode.NATIVE)
-                val modules = item["modules"] as? String ?: fail(VaultFailureCode.NATIVE)
-                if (item.keys != setOf("size", "modules") || side !in 21..117 || side % 4 != 1 ||
-                    modules.length != side * side || modules.any { it !in "01" }) fail(VaultFailureCode.NATIVE)
-                SharedSpendFrame(index, values.size, side, modules)
-            }
+            val metadata = RoundResponseMetadata.parse(decodeObject(packet.copyOfRange(12, packet.size)),
+                checkNotNull(current.nativeOperationId), response.roundIndex)
+            if (metadata.acceptedPrefixDigest != response.prefix || metadata.itemCount != response.itemCount ||
+                metadata.canonicalBytes != response.canonicalBytes || metadata.frameCount != response.frameCount ||
+                response.metadata?.let { it != metadata } == true) fail(VaultFailureCode.NATIVE)
+            response.metadata = metadata
             response.displayId = randomId()
             arm(current)
             return mapOf("version" to 1, "id" to current.id, "phase" to "response", "displayId" to response.displayId,
-                "frameCount" to values.size, "lifetime" to channel(response.lifetime))
+                "frameCount" to metadata.frameCount, "lifetime" to channel(response.lifetime))
         } finally { packet.fill(0) }
     }
 
@@ -686,11 +752,13 @@ internal fun validSigningRoundReview(
         if (list.size > max || list.any { it !is Map<*, *> }) return null
         return list.map { it as Map<*, *> }
     }
-    val fields = setOf("schema_version", "profile", "purpose", "operation_id", "manifest_digest", "round_index", "first_ordinal", "end_ordinal",
+    val fields = setOf("schema_version", "profile", "purpose", "operation_id", "manifest_digest", "round_index", "roundCount", "first_ordinal", "end_ordinal",
         "expected_prefix_digest", "projected_prefix_digest", "final_round", "review_binding", "projected_response_geometry", "content")
     if (root.keys != fields || uint(root["schema_version"]) != 2L || root["profile"] != "signing_round_v1" || root["review_binding"] != expectedBinding ||
         listOf("operation_id", "manifest_digest", "projected_prefix_digest", "review_binding").any { !digest(root[it]) } || root["final_round"] !is Boolean) return false
     val round = uint(root["round_index"], 0xffff_ffffL) ?: return false
+    val roundCount = uint(root["roundCount"], 0xffff_ffffL) ?: return false
+    if (roundCount == 0L || round >= roundCount || root["final_round"] != (round + 1L == roundCount)) return false
     val first = uint(root["first_ordinal"], 0xffff_ffffL) ?: return false
     val end = uint(root["end_ordinal"], 0xffff_ffffL) ?: return false
     if (end - first !in 1..64 || if (round == 0L) root["expected_prefix_digest"] != null else !digest(root["expected_prefix_digest"])) return false

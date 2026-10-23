@@ -280,7 +280,11 @@ internal class AndroidSharedSpendCoordinator(
     fun acknowledgeRoundHidden(id: String, handle: String, completion: (Result<Map<String, Any?>>) -> Unit) = rounds.acknowledgeHidden(id, handle, completion)
     fun finishRound(id: String, reviewId: String, binding: String, completion: (Result<Map<String, Any?>>) -> Unit) =
         rounds.finish(id, reviewId, binding, completion)
-    fun concealRound(id: String, displayId: String) = rounds.conceal(id, displayId)
+    fun concealRound(id: String, displayId: String, completion: (Boolean) -> Unit) = rounds.conceal(id, displayId, completion)
+    fun roundResponseFrame(
+        id: String, displayId: String, index: Int, originalUse: AndroidVaultStorageGate.Use,
+        originalCurrent: () -> Boolean, completion: (Result<RoundResponseFrame>) -> Unit,
+    ) = rounds.frame(id, displayId, index, originalUse, originalCurrent, completion)
     fun redisplayRound(id: String) = rounds.redisplay(id)
     fun cancelRoundScan(id: String, handle: String, completion: (Result<Boolean>) -> Unit) = rounds.cancelScan(id, handle, completion)
     fun cancelRoundReview(id: String, reviewId: String, completion: (Result<Boolean>) -> Unit) = rounds.cancelReview(id, reviewId, completion)
@@ -595,7 +599,7 @@ internal class AndroidSharedSpendCoordinator(
     }
 
     @Synchronized fun frame(id: String, displayId: String, index: Int): SharedSpendFrame? =
-        if (rounds.owns(id)) rounds.frame(id, displayId, index) else operation?.takeIf {
+        operation?.takeIf {
             it.id == id && it.phase == Phase.RESPONSE && it.displayId == displayId && active(it) == null
         }?.frames?.getOrNull(index)
 

@@ -1,0 +1,98 @@
+package com.chainapsis.seal
+
+import java.nio.ByteBuffer
+import java.lang.reflect.Modifier
+import org.junit.Assert.*
+import org.junit.Test
+
+class RoundResponseFrameTest {
+    private val operation = "44".repeat(32)
+    private val metadata = RoundResponseMetadata("11".repeat(32), "22".repeat(32), "33".repeat(32), 4, 4000, 12, 117)
+    private fun packet(index: Int = 0, count: Int = 12, side: Int = 21, kind: Int = 1, remaining: Int = 1000) =
+        ByteBuffer.allocate(24 + side * side).putInt(0).putInt(index).putInt(count).putInt(side)
+            .putInt(kind).putInt(remaining).put(ByteArray(side * side) { 0x30 }).array()
+    private fun rejected(body: () -> Unit) {
+        try { body(); fail("malformed native packet was accepted") }
+        catch (failure: VaultFailure) { assertEquals(VaultFailureCode.NATIVE, failure.code) }
+    }
+    private fun facts() = mapOf<String, Any?>("ok" to true, "kind" to "signingRoundResponse", "protocolVersion" to 1,
+        "operationId" to operation, "roundIndex" to 0, "roundDigest" to metadata.roundDigest,
+        "aggregateReviewHash" to metadata.aggregateReviewHash, "acceptedPrefixDigest" to metadata.acceptedPrefixDigest,
+        "itemCount" to 4, "canonicalBytes" to 4000, "frameCount" to 12, "maxSide" to 117)
+
+    @Test fun metadataIsExactAndKeepsTheCurrentTwelveFrameLimit() {
+        val facts = facts()
+        assertEquals(metadata, RoundResponseMetadata.parse(facts, operation, 0))
+        for (key in facts.keys) rejected { RoundResponseMetadata.parse(facts - key, operation, 0) }
+        for ((key, value) in listOf("frames" to emptyList<Any>(), "frameCount" to 0, "frameCount" to 13,
+            "canonicalBytes" to 0, "canonicalBytes" to 70 * 1024 + 1, "maxSide" to 22, "maxSide" to 121,
+            "maxSide" to null, "itemCount" to 65, "roundDigest" to "private", "roundIndex" to 1)) {
+            rejected { RoundResponseMetadata.parse(facts + (key to value), operation, 0) }
+        }
+        rejected { RoundResponseMetadata.parse(facts, "55".repeat(32), 0) }
+    }
+
+    @Test fun firstMiddleAndLastFramesAreMutableExclusiveCopies() {
+        for (index in listOf(0, 6, 11)) {
+            val source = packet(index, side = 117)
+            val frame = parseRoundResponseFrame(source, index, metadata, AndroidQrLifetime.Timed(2000), 100)
+            assertEquals(index, frame.index)
+            assertEquals(12, frame.count)
+            assertEquals(117 * 117, frame.modules.size)
+            source.fill(0)
+            assertTrue(frame.modules.all { it == 0x30.toByte() })
+            frame.close()
+            assertTrue(frame.modules.all { it == 0.toByte() })
+        }
+        rejected { parseRoundResponseFrame(packet(12), 12, metadata, AndroidQrLifetime.Timed(2000), 100) }
+    }
+
+    @Test fun geometryAsciiCountAndLifetimeRemainClosed() {
+        for (bad in listOf(packet(1), packet(count = 11), packet(side = 22), packet(side = 121),
+            packet(kind = 2, remaining = 1), packet(kind = 2, remaining = 0), packet(remaining = 0),
+            packet().dropLast(1).toByteArray(), packet() + byteArrayOf(0), packet().also { it[24] = 1 })) {
+            rejected { parseRoundResponseFrame(bad, 0, metadata, AndroidQrLifetime.Timed(2000), 100) }
+        }
+        rejected { parseRoundResponseFrame(packet(), 0, metadata, AndroidQrLifetime.Untimed, 100) }
+        rejected { parseRoundResponseFrame(packet(), 0, metadata, AndroidQrLifetime.Timed(100), 100) }
+    }
+
+    @Test fun failurePacketsHaveNoGeometryOrModulePayload() {
+        val failure = ByteBuffer.allocate(24).putInt(5).array()
+        try { parseRoundResponseFrame(failure, 0, metadata, AndroidQrLifetime.Untimed, 100); fail() }
+        catch (error: VaultFailure) { assertEquals(VaultFailureCode.EXPIRED, error.code) }
+        rejected { parseRoundResponseFrame(failure + byteArrayOf(0x30), 0, metadata, AndroidQrLifetime.Untimed, 100) }
+        rejected { parseRoundResponseFrame(failure.copyOf().also { it[7] = 1 }, 0, metadata, AndroidQrLifetime.Untimed, 100) }
+    }
+
+    @Test fun channelReplyKeepsMainKeysAndErasesTheMatrixAfterCodecAcknowledgement() {
+        for (throws in listOf(false, true)) {
+            val frame = parseRoundResponseFrame(packet(), 0, metadata, AndroidQrLifetime.Timed(2000), 100)
+            var successes = 0
+            var errors = 0
+            val result = object : io.flutter.plugin.common.MethodChannel.Result {
+                override fun success(result: Any?) {
+                    successes++
+                    val map = result as Map<*, *>
+                    assertEquals(setOf("version", "id", "displayId", "index", "count", "size", "modules"), map.keys)
+                    assertEquals(operation, map["id"])
+                    assertTrue((map["modules"] as ByteArray).all { it == 0x30.toByte() })
+                    if (throws) throw IllegalStateException("synthetic codec failure")
+                }
+                override fun error(code: String, message: String?, details: Any?) { errors++ }
+                override fun notImplemented() = fail("unexpected fallback")
+            }
+            deliverRoundResponseFrame(operation, "55".repeat(32), Result.success(frame), result)
+            assertEquals(1, successes)
+            assertEquals(if (throws) 1 else 0, errors)
+            assertTrue(frame.modules.all { it == 0.toByte() })
+        }
+    }
+
+    @Test fun indexedJniDeclarationMatchesTheExistingNativeAbi() {
+        val method = NativeBridge::class.java.getDeclaredMethod("roundResponseFrame", ByteArray::class.java,
+            ByteArray::class.java, Int::class.javaPrimitiveType)
+        assertEquals(ByteArray::class.java, method.returnType)
+        assertTrue(Modifier.isNative(method.modifiers))
+    }
+}

@@ -34,6 +34,8 @@ private class RoundScheduler : VaultScheduler {
 private class RoundNativeFake : SigningRoundNative {
     var frameStatusOverride: Int? = null
     var frameState = 3
+    var uniqueOverride: Int? = null
+    var expectedOverride: Int? = null
     var beginState = 0
     var outcome = 1
     var hiddenStatus = 0
@@ -42,6 +44,7 @@ private class RoundNativeFake : SigningRoundNative {
     var cancellations = 0
     var conceals = 0
     var terminals = 0
+    var terminalStatus = 0
     var approvals = 0
     var displays = 0
     var lifetimeKind = AndroidQrLifetime.TIMED_TAG
@@ -59,8 +62,8 @@ private class RoundNativeFake : SigningRoundNative {
     override fun begin() = packet(
         scan, number(0), number(0), number(lifetimeKind), number(remaining), number(beginState),
     ).also { beginDelay() }
-    override fun frame(scan: ByteArray, fragment: ByteArray) = packet(this.scan, number(1),
-        number(if (frameState == 3) 1 else 2), number(lifetimeKind), number(remaining), number(frameState)).also {
+    override fun frame(scan: ByteArray, fragment: ByteArray) = packet(this.scan, number(uniqueOverride ?: 1),
+        number(expectedOverride ?: if (frameState == 3) 1 else 2), number(lifetimeKind), number(remaining), number(frameState)).also {
         ByteBuffer.wrap(it).putInt(frameStatusOverride ?: if (frameState == 3) 0 else 4)
     }
     override fun stopped(scan: ByteArray) = packet(this.scan, number(lifetimeKind), number(remaining))
@@ -79,34 +82,52 @@ private class RoundNativeFake : SigningRoundNative {
         displays++; assertArrayEquals(pair.copyOfRange(0, 32), display); assertArrayEquals(pair.copyOfRange(32, 64), acknowledgement)
         return packet(number(lifetimeKind), number(remaining), byteArrayOf(2))
     }
+    var frameCalls = 0
+    var lastPacket: ByteArray? = null
+    var responseCount = 1
+    var canonicalBytes = 400
+    var acceptedPrefix = "14".repeat(32)
+    var responseSide = 21
+    var responseIndexOverride: Int? = null
+    var responseDelay: () -> Unit = {}
+    override fun responseFrame(display: ByteArray, acknowledgement: ByteArray, index: Int): ByteArray {
+        frameCalls++; responseDelay()
+        assertArrayEquals(pair.copyOfRange(0, 32), display)
+        assertArrayEquals(pair.copyOfRange(32, 64), acknowledgement)
+        return packet(number(responseIndexOverride ?: index), number(responseCount), number(responseSide),
+            number(lifetimeKind), number(remaining), ByteArray(responseSide * responseSide) { if (it == 0) 0x31 else 0x30 })
+            .also { lastPacket = it }
+    }
     override fun cancel(scan: ByteArray): Int { cancellations++; return 0 }
     override fun conceal(request: ByteArray): Int { conceals++; return 0 }
-    override fun terminate(terminal: ByteArray): Int { terminals++; return 0 }
+    override fun terminate(terminal: ByteArray): Int { terminals++; return terminalStatus }
     fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) mapOf(
         "schema_version" to 2, "profile" to "signing_round_v1", "purpose" to "payment", "review_binding" to binding.hex(),
-        "operation_id" to nativeId, "manifest_digest" to "12".repeat(32), "round_index" to roundIndex,
+        "operation_id" to nativeId, "manifest_digest" to "12".repeat(32), "round_index" to roundIndex, "roundCount" to roundIndex + 2,
         "first_ordinal" to roundIndex, "end_ordinal" to roundIndex + 1, "expected_prefix_digest" to if (roundIndex > 0) "13".repeat(32) else null,
         "projected_prefix_digest" to "14".repeat(32), "final_round" to false,
-        "projected_response_geometry" to mapOf("canonical_bytes" to 400, "fragment_count" to 1, "max_qr_side" to null, "qr_payload_bytes" to null),
+        "projected_response_geometry" to mapOf("canonical_bytes" to 400, "fragment_count" to responseCount, "max_qr_side" to null, "qr_payload_bytes" to null),
         "content" to mapOf("fee_zat" to 10_000, "total_leaving_zat" to 10_001,
             "pools" to listOf(mapOf("pool" to "ironwood", "input_zat" to 10_001, "owned_output_zat" to 0, "external_output_zat" to 1, "net_zat" to "10001")),
             "verified_intermediates" to emptyList<Any>(), "members" to listOf(mapOf("global_ordinal" to roundIndex, "review" to emptyMap<String, Any>()))),
     ) else mapOf(
         "ok" to true, "kind" to "signingRoundResponse", "protocolVersion" to 1,
         "operationId" to nativeId, "roundIndex" to roundIndex, "roundDigest" to "22".repeat(32),
-        "aggregateReviewHash" to "33".repeat(32), "acceptedPrefixDigest" to "44".repeat(32),
-        "itemCount" to 1, "frames" to listOf(mapOf("size" to 21, "modules" to "1" + "0".repeat(440))),
+        "aggregateReviewHash" to "33".repeat(32), "acceptedPrefixDigest" to acceptedPrefix,
+        "itemCount" to 1, "canonicalBytes" to canonicalBytes, "frameCount" to responseCount, "maxSide" to responseSide,
     )
 }
 
 private class RoundProtectedFake(private val native: RoundNativeFake) : SharedSpendProtectedAccess {
     var reads = 0
+    var failure: VaultFailureCode? = null
     var lastDeadline: Long? = null
     override fun review(profile: SharedSpendProfile, handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) = error("review must be keyless")
     override fun finish(id: String, profile: SharedSpendProfile, lease: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) = error("round uses exact round intent")
     override fun finishRound(id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray,
         deadline: Long, completion: (Result<ByteArray>) -> Unit) {
         reads++
+        failure?.let { completion(Result.failure(VaultFailure(it))); return }
         lastDeadline = deadline
         completion(Result.success(ByteBuffer.allocate(72).put(native.pair)
             .putInt(native.lifetimeKind).putInt(native.remaining).array()))
@@ -122,7 +143,10 @@ class SigningRoundAdapterTest {
         val native = RoundNativeFake()
         val protected = RoundProtectedFake(native)
         val events = mutableListOf<Map<String, Any?>>()
-        val coordinator = AndroidSigningRoundAdapter(scheduler, native, protected, { true }, { true }, {}, events::add, native::decode)
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner()
+        var foreground = true
+        val coordinator = AndroidSigningRoundAdapter(scheduler, native, protected, { foreground }, { true }, {}, events::add, native::decode)
         val id = "ab".repeat(32)
         fun capture(id: String = this.id): String {
             val alias = coordinator.start(id).getOrThrow().handle
@@ -137,6 +161,20 @@ class SigningRoundAdapterTest {
             coordinator.acknowledgeHidden(id, alias) { result = it }
             scheduler.drain()
             return result!!.getOrThrow()
+        }
+        fun requestFrame(display: String, index: Int, completion: (Result<RoundResponseFrame>) -> Unit) =
+            coordinator.frame(id, display, index, owner.acquireUse(), { owner.isCurrent }, completion)
+        fun frame(display: String, index: Int): ByteArray? {
+            var bytes: ByteArray? = null
+            requestFrame(display, index) { bytes = it.getOrNull()?.modules?.copyOf() }
+            scheduler.drain()
+            return bytes
+        }
+        fun conceal(display: String): Boolean {
+            var concealed: Boolean? = null
+            coordinator.conceal(id, display) { concealed = it }
+            scheduler.drain()
+            return checkNotNull(concealed)
         }
         fun response(): Map<String, Any?> {
             val review = reviewed()
@@ -232,14 +270,246 @@ class SigningRoundAdapterTest {
         assertEquals(0, f.protected.reads)
     }
 
+    @Test fun `metadata finish is lazy and preserves the current twelve frame cap`() {
+        val f = Fixture()
+        f.native.responseCount = 12
+        f.native.responseSide = 117
+        val response = f.response()
+        assertEquals(12, response["frameCount"])
+        assertFalse(response.containsKey("frames"))
+        assertEquals(0, f.native.frameCalls)
+        val display = response["displayId"] as String
+        for (index in listOf(0, 6, 11)) {
+            val modules = f.frame(display, index)!!
+            assertEquals(117 * 117, modules.size)
+            assertEquals(0x31.toByte(), modules[0])
+            assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+        }
+        assertNull(f.frame(display, 12))
+        assertEquals(3, f.native.frameCalls)
+        assertEquals(1, f.protected.reads)
+    }
+
+    @Test fun `metadata must agree with projected bytes count and prefix`() {
+        for (mismatch in listOf("bytes", "count", "prefix")) {
+            val f = Fixture()
+            val review = f.reviewed()
+            when (mismatch) {
+                "bytes" -> f.native.canonicalBytes++
+                "count" -> f.native.responseCount++
+                "prefix" -> f.native.acceptedPrefix = "55".repeat(32)
+            }
+            var response: Result<Map<String, Any?>>? = null
+            f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { response = it }
+            f.scheduler.drain()
+            assertEquals(VaultFailureCode.NATIVE, (response!!.exceptionOrNull() as VaultFailure).code)
+            assertEquals(0, f.native.frameCalls)
+        }
+    }
+
+    @Test fun `thirteen frame projection is refused before approval`() {
+        val f = Fixture()
+        f.native.responseCount = 13
+        val reviewed = runCatching { f.reviewed() }
+        assertEquals(VaultFailureCode.NATIVE, (reviewed.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.native.approvals)
+        assertEquals(0, f.protected.reads)
+        assertEquals(0, f.native.frameCalls)
+    }
+
+    @Test fun `frame work remains serialized until actual Main delivery and erasure`() {
+        val f = Fixture()
+        val display = f.response()["displayId"] as String
+        var borrowed: ByteArray? = null
+        var hidden: Boolean? = null
+        f.requestFrame(display, 0) { reply ->
+            borrowed = reply.getOrThrow().modules
+            assertTrue(borrowed!!.any { it != 0.toByte() })
+            f.coordinator.conceal(f.id, display) { hidden = it }
+            assertNull(hidden)
+            assertTrue(f.coordinator.redisplay(f.id).isFailure)
+        }
+        var second: Result<RoundResponseFrame>? = null
+        f.requestFrame(display, 0) { second = it }
+        assertEquals(VaultFailureCode.BUSY, (second!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.native.frameCalls)
+        f.scheduler.workers.removeFirst()()
+        assertEquals(1, f.native.frameCalls)
+        assertNull(borrowed)
+        assertTrue(f.native.lastPacket!!.any { it != 0.toByte() })
+        f.scheduler.mains.removeFirst()()
+        assertEquals(true, hidden)
+        assertTrue(borrowed!!.all { it == 0.toByte() })
+        assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+        assertTrue(f.coordinator.redisplay(f.id).isSuccess)
+    }
+
+    @Test fun `terminal cleanup waits for frame worker and original Main callback`() {
+        val f = Fixture()
+        val display = f.response()["displayId"] as String
+        var frame: Result<RoundResponseFrame>? = null
+        var closed: Result<Boolean>? = null
+        f.requestFrame(display, 0) { frame = it }
+        f.coordinator.terminate(f.id) { closed = it }
+        assertNull(closed)
+        assertTrue(f.coordinator.hasOwner)
+        assertEquals(0, f.native.terminals)
+        assertTrue(f.coordinator.start("cd".repeat(32)).isFailure)
+        f.scheduler.workers.removeFirst()()
+        assertNull(frame)
+        assertEquals(0, f.native.terminals)
+        f.scheduler.mains.removeFirst()()
+        assertEquals(VaultFailureCode.CANCELLED, (frame!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(closed!!.getOrThrow())
+        assertFalse(f.coordinator.hasOwner)
+        assertEquals(1, f.native.terminals)
+        assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+    }
+
+    @Test fun `background and original deadline reject late frame delivery`() {
+        for (background in listOf(true, false)) {
+            val f = Fixture()
+            val display = f.response()["displayId"] as String
+            var frame: Result<RoundResponseFrame>? = null
+            f.requestFrame(display, 0) { frame = it }
+            f.scheduler.workers.removeFirst()()
+            if (background) f.foreground = false else f.scheduler.clock += 60_000
+            f.scheduler.mains.removeFirst()()
+            assertTrue(frame!!.isFailure)
+            assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+        }
+    }
+
+    @Test fun `destroyed original gate owner stays held through frame error and native cleanup`() {
+        for (abandon in listOf(false, true)) {
+            val f = Fixture()
+            val display = f.response()["displayId"] as String
+            f.native.terminalStatus = 4
+            var errors = 0
+            f.requestFrame(display, 0) { outcome ->
+                deliverRoundResponseFrame(f.id, display, outcome, object : io.flutter.plugin.common.MethodChannel.Result {
+                    override fun success(result: Any?) = fail("destroyed owner published a frame")
+                    override fun error(code: String, message: String?, details: Any?) {
+                        errors++
+                        assertEquals("vault_cancelled", code)
+                        assertTrue(f.gate.hasForeignOwner(null))
+                        assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+                        assertEquals(0, f.native.terminals)
+                    }
+                    override fun notImplemented() = fail("unexpected fallback")
+                })
+            }
+            f.coordinator.interrupt()
+            if (abandon) f.owner.abandon() else f.owner.close()
+            val blockedCode = if (abandon) VaultFailureCode.STORAGE else VaultFailureCode.BUSY
+            fun blocked() {
+                val failure = runCatching { f.gate.reserveOwner() }.exceptionOrNull() as VaultFailure
+                assertEquals(blockedCode, failure.code)
+            }
+            assertTrue(f.gate.hasForeignOwner(null))
+            blocked()
+            f.scheduler.workers.removeFirst()()
+            assertEquals(0, errors)
+            assertTrue(f.gate.hasForeignOwner(null))
+            f.scheduler.mains.removeFirst()()
+            assertEquals(1, errors)
+            assertTrue(f.gate.hasForeignOwner(null))
+            assertTrue(f.coordinator.hasOwner)
+            blocked()
+            f.native.terminalStatus = 0
+            f.scheduler.advance(20)
+            assertFalse(f.gate.hasForeignOwner(null))
+            assertFalse(f.coordinator.hasOwner)
+            if (abandon) blocked() else f.gate.reserveOwner().close()
+        }
+    }
+
+    @Test fun `teardown inside codec success cannot release child before matrix and cleanup drain`() {
+        val f = Fixture()
+        val display = f.response()["displayId"] as String
+        f.native.terminalStatus = 4
+        var borrowed: ByteArray? = null
+        f.requestFrame(display, 0) { outcome ->
+            deliverRoundResponseFrame(f.id, display, outcome, object : io.flutter.plugin.common.MethodChannel.Result {
+                override fun success(result: Any?) {
+                    borrowed = (result as Map<*, *>)["modules"] as ByteArray
+                    f.coordinator.interrupt()
+                    f.owner.close()
+                    assertTrue(borrowed!!.any { it != 0.toByte() })
+                    assertTrue(f.gate.hasForeignOwner(null))
+                    assertEquals(0, f.native.terminals)
+                }
+                override fun error(code: String, message: String?, details: Any?) = fail(code)
+                override fun notImplemented() = fail("unexpected fallback")
+            })
+        }
+        f.scheduler.workers.removeFirst()()
+        f.scheduler.mains.removeFirst()()
+        assertTrue(borrowed!!.all { it == 0.toByte() })
+        assertTrue(f.native.lastPacket!!.all { it == 0.toByte() })
+        assertTrue(f.gate.hasForeignOwner(null))
+        val failure = runCatching { f.gate.reserveOwner() }.exceptionOrNull() as VaultFailure
+        assertEquals(VaultFailureCode.BUSY, failure.code)
+        f.native.terminalStatus = 0
+        f.scheduler.advance(20)
+        assertFalse(f.gate.hasForeignOwner(null))
+        f.gate.reserveOwner().close()
+    }
+
+    @Test fun `stale owner and wrong operation reject without native frame work or child leaks`() {
+        for (staleOwner in listOf(false, true)) {
+            val f = Fixture()
+            val display = f.response()["displayId"] as String
+            val use = f.owner.acquireUse()
+            if (staleOwner) f.owner.close()
+            var outcome: Result<RoundResponseFrame>? = null
+            f.coordinator.frame(if (staleOwner) f.id else "cd".repeat(32), display, 0,
+                use, { f.owner.isCurrent }) {
+                assertTrue(f.gate.hasForeignOwner(null))
+                outcome = it
+            }
+            assertEquals(VaultFailureCode.CANCELLED, (outcome!!.exceptionOrNull() as VaultFailure).code)
+            assertEquals(0, f.native.frameCalls)
+            f.owner.close()
+            assertFalse(f.gate.hasForeignOwner(null))
+            f.gate.reserveOwner().close()
+        }
+    }
+
+    @Test fun `same review is retained after explicit authentication cancellation`() {
+        val f = Fixture()
+        val review = f.reviewed()
+        f.protected.failure = VaultFailureCode.AUTHENTICATION_CANCELLED
+        var first: Result<Map<String, Any?>>? = null
+        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { first = it }
+        assertEquals(VaultFailureCode.AUTHENTICATION_CANCELLED, (first!!.exceptionOrNull() as VaultFailure).code)
+        f.protected.failure = null
+        var second: Result<Map<String, Any?>>? = null
+        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { second = it }
+        assertTrue(second!!.isSuccess)
+        assertEquals(2, f.protected.reads)
+        assertEquals(2, f.native.approvals)
+    }
+
+    @Test fun `expanded round receive progress remains distinct from generic scans`() {
+        for ((unique, expected, valid) in listOf(Triple(512, 180, true), Triple(513, 180, false), Triple(512, 181, false))) {
+            val f = Fixture()
+            f.native.frameState = 1
+            f.native.uniqueOverride = unique
+            f.native.expectedOverride = expected
+            val alias = f.coordinator.start(f.id).getOrThrow().handle
+            assertEquals(valid, f.coordinator.scanFrame(alias, byteArrayOf(1)).isSuccess)
+        }
+    }
+
     @Test fun `one approval reads once and Done retains response without native retirement`() {
         val f = Fixture(); val response = f.response()
         assertEquals(1, f.protected.reads)
         assertEquals(1, f.native.approvals)
         val display = response["displayId"] as String
-        assertNotNull(f.coordinator.frame(f.id, display, 0))
-        assertTrue(f.coordinator.conceal(f.id, display))
-        assertNull(f.coordinator.frame(f.id, display, 0))
+        assertNotNull(f.frame(display, 0))
+        assertTrue(f.conceal(display))
+        assertNull(f.frame(display, 0))
         assertTrue(f.coordinator.hasOwner)
         assertEquals(0, f.native.terminals); assertEquals(0, f.native.conceals)
         val redisplay = f.coordinator.redisplay(f.id).getOrThrow()
@@ -260,17 +530,17 @@ class SigningRoundAdapterTest {
     @Test fun `redisplay rejects another round or operation without another approval`() {
         for (wrongRound in listOf(true, false)) {
             val f = Fixture(); val old = f.response()
-            f.coordinator.conceal(f.id, old["displayId"] as String)
+            f.conceal(old["displayId"] as String)
             if (wrongRound) f.native.roundIndex = 1 else f.native.nativeId = "22".repeat(32)
             assertTrue(f.coordinator.redisplay(f.id).isFailure)
             assertEquals(1, f.protected.reads)
-            assertNull(f.coordinator.frame(f.id, old["displayId"] as String, 0))
+            assertNull(f.frame(old["displayId"] as String, 0))
         }
     }
 
     @Test fun `same request replay restores response without approval or protected read`() {
         val f = Fixture(); val old = f.response()
-        f.coordinator.conceal(f.id, old["displayId"] as String)
+        f.conceal(old["displayId"] as String)
         f.native.outcome = 2; f.native.beginState = 4
         f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG; f.native.remaining = 0
         val adoption = f.coordinator.start(f.id).getOrThrow()
@@ -309,7 +579,7 @@ class SigningRoundAdapterTest {
         f.native.roundIndex = 1
         val next = f.reviewed()
         assertEquals(f.id, next["ownerId"])
-        assertNull(f.coordinator.frame(f.id, old["displayId"] as String, 0))
+        assertNull(f.frame(old["displayId"] as String, 0))
         assertEquals(1, f.protected.reads)
     }
 
@@ -334,7 +604,7 @@ class SigningRoundAdapterTest {
             f.native.lifetimeKind = if (oldTimed) AndroidQrLifetime.TIMED_TAG else AndroidQrLifetime.UNTIMED_TAG
             f.native.remaining = if (oldTimed) 60_000 else 0
             val old = f.response()
-            f.coordinator.conceal(f.id, old["displayId"] as String)
+            f.conceal(old["displayId"] as String)
             f.native.beginState = 4
             f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG
             f.native.remaining = 0
@@ -377,7 +647,7 @@ class SigningRoundAdapterTest {
         val f = Fixture()
         f.native.remaining = 1_000
         val old = f.response()
-        f.coordinator.conceal(f.id, old["displayId"] as String)
+        f.conceal(old["displayId"] as String)
 
         f.native.beginState = 4
         f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG
@@ -399,7 +669,7 @@ class SigningRoundAdapterTest {
         val f = Fixture()
         f.native.remaining = 1_000
         val old = f.response()
-        f.coordinator.conceal(f.id, old["displayId"] as String)
+        f.conceal(old["displayId"] as String)
 
         f.native.beginState = 4
         f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG
@@ -422,7 +692,7 @@ class SigningRoundAdapterTest {
         f.coordinator.cancelReview(f.id, next["reviewId"] as String) { retained = it.getOrThrow() }
         assertTrue(retained!!)
         assertTrue(f.coordinator.hasOwner)
-        assertNull(f.coordinator.frame(f.id, old["displayId"] as String, 0))
+        assertNull(f.frame(old["displayId"] as String, 0))
         assertTrue(f.coordinator.redisplay(f.id).isFailure)
         assertEquals(1, f.protected.reads); assertEquals(0, f.native.terminals)
         assertTrue(f.coordinator.start(f.id).isSuccess)
@@ -431,7 +701,7 @@ class SigningRoundAdapterTest {
     @Test fun `staging closes old presentation aliases while keeping the native response recoverable`() {
         val f = Fixture(); val old = f.response()
         val alias = f.coordinator.start(f.id).getOrThrow().handle
-        assertNull(f.coordinator.frame(f.id, old["displayId"] as String, 0))
+        assertNull(f.frame(old["displayId"] as String, 0))
         assertTrue(f.coordinator.redisplay(f.id).isFailure)
         f.coordinator.cancelScan(f.id, alias) {}; f.scheduler.drain()
         assertTrue(f.coordinator.redisplay(f.id).isSuccess)
