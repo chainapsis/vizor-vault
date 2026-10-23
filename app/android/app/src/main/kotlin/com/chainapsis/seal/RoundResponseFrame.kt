@@ -1,0 +1,91 @@
+package com.chainapsis.seal
+
+import java.nio.ByteBuffer
+import io.flutter.plugin.common.MethodChannel
+
+/** Public response facts only; the retained native response pair stays in the adapter. */
+internal data class RoundResponseMetadata(
+    val roundDigest: String,
+    val aggregateReviewHash: String,
+    val acceptedPrefixDigest: String,
+    val itemCount: Int,
+    val canonicalBytes: Int,
+    val frameCount: Int,
+    val maxSide: Int,
+) {
+    companion object {
+        fun parse(root: Map<String, Any?>, operation: String, round: Long): RoundResponseMetadata {
+            fun invalid(): Nothing = throw VaultFailure(VaultFailureCode.NATIVE)
+            fun integer(name: String, range: IntRange): Int {
+                val value = when (val raw = root[name]) { is Int -> raw.toLong(); is Long -> raw; else -> invalid() }
+                if (value !in range.first.toLong()..range.last.toLong()) invalid()
+                return value.toInt()
+            }
+            fun digest(name: String): String = (root[name] as? String)?.takeIf {
+                it.length == 64 && it.all { char -> char in "0123456789abcdef" }
+            } ?: invalid()
+            if (root.keys != setOf("ok", "kind", "protocolVersion", "operationId", "roundIndex", "roundDigest",
+                    "aggregateReviewHash", "acceptedPrefixDigest", "itemCount", "canonicalBytes", "frameCount", "maxSide") ||
+                root["ok"] != true || root["kind"] != "signingRoundResponse" ||
+                integer("protocolVersion", 1..1) != 1 || root["operationId"] != operation ||
+                (when (val index = root["roundIndex"]) { is Int -> index.toLong(); is Long -> index; else -> invalid() }) != round) invalid()
+            val side = integer("maxSide", 21..117)
+            if (side % 4 != 1) invalid()
+            return RoundResponseMetadata(digest("roundDigest"), digest("aggregateReviewHash"), digest("acceptedPrefixDigest"),
+                integer("itemCount", 1..64), integer("canonicalBytes", 1..70 * 1024), integer("frameCount", 1..12), side)
+        }
+    }
+}
+
+/** One mutable matrix, erased after the original Main channel acknowledgement. */
+internal class RoundResponseFrame(
+    val index: Int, val count: Int, val size: Int, val modules: ByteArray, val lifetime: AndroidQrLifetime,
+) : AutoCloseable {
+    override fun close() { modules.fill(0) }
+}
+
+internal fun parseRoundResponseFrame(
+    packet: ByteArray, requested: Int, metadata: RoundResponseMetadata,
+    retained: AndroidQrLifetime, now: Long,
+): RoundResponseFrame {
+    fun invalid(): Nothing = throw VaultFailure(VaultFailureCode.NATIVE)
+    if (packet.size < 24) invalid()
+    val value = ByteBuffer.wrap(packet)
+    val status = value.int
+    val index = value.int; val count = value.int; val side = value.int
+    val kind = value.int; val remaining = value.int
+    if (status != 0) {
+        if (packet.size != 24 || listOf(index, count, side, kind, remaining).any { it != 0 }) invalid()
+        throw VaultFailure(when (status) {
+            4 -> VaultFailureCode.BUSY; 5 -> VaultFailureCode.EXPIRED
+            13 -> VaultFailureCode.RESOURCE_LIMIT; 20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+            else -> VaultFailureCode.NATIVE
+        })
+    }
+    if (requested !in 0 until metadata.frameCount || index != requested || count != metadata.frameCount ||
+        side !in 21..metadata.maxSide || side % 4 != 1 || packet.size != 24 + side * side) invalid()
+    val observed = AndroidQrLifetime.capture(kind, remaining, now) ?: invalid()
+    when (retained) {
+        AndroidQrLifetime.Untimed -> if (observed !is AndroidQrLifetime.Untimed) invalid()
+        is AndroidQrLifetime.Timed -> if (observed !is AndroidQrLifetime.Timed || retained.failure(now) != null) invalid()
+    }
+    for (offset in 24 until packet.size) if (packet[offset] != 0x30.toByte() && packet[offset] != 0x31.toByte()) invalid()
+    val tightened = retained.tightened(kind, remaining, now) ?: invalid()
+    return RoundResponseFrame(index, count, side, packet.copyOfRange(24, packet.size), tightened)
+}
+
+/** The adapter retains its original frame worker until this codec reply returns. */
+internal fun deliverRoundResponseFrame(
+    id: String, displayId: String, reply: Result<RoundResponseFrame>, result: MethodChannel.Result,
+) {
+    try {
+        val frame = reply.getOrThrow()
+        result.success(mapOf("version" to 1, "id" to id, "displayId" to displayId,
+            "index" to frame.index, "count" to frame.count, "size" to frame.size, "modules" to frame.modules))
+    } catch (failure: Throwable) {
+        val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+        result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "The response frame is unavailable.", null)
+    } finally {
+        reply.getOrNull()?.close()
+    }
+}

@@ -2677,9 +2677,8 @@ class RecoveryInstrumentation : Instrumentation() {
             allow(activity)
         }
         awaitFlutter("Show to your wallet app")
-        var matrices: JSONObject? = null
-        mainNow { matrices = activity.signingRoundFrameSnapshot() }
-        val frameEvidence = matrices ?: error("Missing signing-round response matrices")
+        val frameEvidence = signingRoundFrameSnapshot(activity)
+            ?: error("Missing signing-round response matrices")
         val decodedFrames = decodeSigningRoundMatrices(frameEvidence)
         val uiFrames = captureSigningRoundResponseFrames(
             activity,
@@ -2995,6 +2994,23 @@ class RecoveryInstrumentation : Instrumentation() {
         } finally {
             bytes.fill(0)
         }
+    }
+
+    private fun signingRoundFrameSnapshot(activity: E2EMainActivity): JSONObject? {
+        val completed = java.util.concurrent.CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicReference<Result<JSONObject?>?>()
+        val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+        mainNow {
+            activity.signingRoundFrameSnapshot {
+                check(delivered.compareAndSet(false, true))
+                result.set(it)
+                completed.countDown()
+            }
+        }
+        check(completed.await(30, java.util.concurrent.TimeUnit.SECONDS)) {
+            "Indexed signing-round response snapshot timed out"
+        }
+        return checkNotNull(result.get()).getOrThrow()
     }
 
     private fun runSigningRoundPath(report: Bundle) {
@@ -3940,7 +3956,7 @@ class RecoveryInstrumentation : Instrumentation() {
             stage = "canonical paired response presentation"
             awaitFlutter("Show to your wallet app")
             stage = "canonical paired native matrix snapshot"
-            val frameEvidence = mainNowResult { activity.signingRoundFrameSnapshot() }
+            val frameEvidence = signingRoundFrameSnapshot(activity)
                 ?: error("Missing canonical signing-round response matrices")
             fun diagnostic(name: String, value: JSONObject): JSONObject =
                 if (contract.linkedPhase != null) contract.publishLinkedDiagnostic(name, value)

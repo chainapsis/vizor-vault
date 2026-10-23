@@ -598,9 +598,10 @@ open class MainActivity : FlutterActivity() {
                 val display = source?.get("displayId") as? String
                 if (!exact("displayId") || display == null || !CameraFramePolicy.isValidHandle(display)) invalid()
                 else {
-                    val concealed = sharedSpends.concealRound(id, display)
-                    if (concealed) { qrPresentation.revoke(display); if (sharedDisplayId == display) sharedDisplayId = null }
-                    result.success(mapOf("version" to 1, "id" to id, "status" to if (concealed) "hidden" else "absent"))
+                    sharedSpends.concealRound(id, display) { concealed ->
+                        if (concealed) { qrPresentation.revoke(display); if (sharedDisplayId == display) sharedDisplayId = null }
+                        result.success(mapOf("version" to 1, "id" to id, "status" to if (concealed) "hidden" else "absent"))
+                    }
                 }
             }
             "redisplaySharedSpendResponse" -> if (!exact()) invalid() else sharedSpends.redisplayRound(id).fold(::reply, ::failed)
@@ -1058,6 +1059,10 @@ open class MainActivity : FlutterActivity() {
                             ?.let { VaultReviewScanRequest.parse(mapOf("version" to it["version"], "id" to it["id"])) }
                         val displayId = source?.get("displayId") as? String
                         val index = source?.get("index") as? Int
+                        if (id != null && displayId != null && index != null && CameraFramePolicy.isValidHandle(displayId) &&
+                            sharedSpends.roundResponseFrame(id, displayId, index) { reply ->
+                                deliverRoundResponseFrame(id, displayId, reply, result)
+                            }) return@setMethodCallHandler
                         val frame = if (id != null && displayId != null && index != null &&
                             CameraFramePolicy.isValidHandle(displayId)) sharedSpends.frame(id, displayId, index) else null
                         if (frame == null) result.error("invalid_argument", "Invalid response frame.", null)
