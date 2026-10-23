@@ -31,13 +31,13 @@ class QrDecoderInstrumentation : Instrumentation() {
             )
             val decoder = QrFrameDecoder()
             fixtures.forEach { fixture ->
-                val bytes = targetContext.assets.open("qr-decoder/${fixture.name}.y.z").use { input ->
+                val bytes = context.assets.open("qr-decoder/${fixture.name}.y.z").use { input ->
                     InflaterInputStream(input).use { it.readBytes() }
                 }
                 check(bytes.size == fixture.width * fixture.height) {
                     "Unexpected Y-plane size for ${fixture.name}"
                 }
-                val expected = targetContext.assets.open("qr-decoder/${fixture.name}.y.z.txt")
+                val expected = context.assets.open("qr-decoder/${fixture.name}.y.z.txt")
                     .bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val image = FixtureImageProxy(bytes, fixture.width, fixture.height, fixture.rotation)
                 val decoded = try {
