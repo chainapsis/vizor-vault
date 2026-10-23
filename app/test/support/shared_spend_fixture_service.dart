@@ -281,7 +281,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
         'id': id,
         'phase': phase,
         'result': result,
-      }),
+      }, signingRound: canonicalRound),
     );
   }
 
@@ -346,7 +346,12 @@ final class RecordingSharedSpendService implements SharedSpendService {
         'index': arguments['index'],
         'count': 2,
         'size': presentationFrame?['size'] ?? 21,
-        'modules': presentationFrame?['modules'] ?? '0' * (21 * 21),
+        'modules': canonicalRound
+            ? Uint8List.fromList(
+                (presentationFrame?['modules'] as String? ?? '0' * (21 * 21))
+                    .codeUnits,
+              )
+            : presentationFrame?['modules'] ?? '0' * (21 * 21),
       },
       'cancelSigningScan' => {'version': 1, 'id': id, 'status': 'revoked'},
       'acknowledgeSharedSpendHidden' => {

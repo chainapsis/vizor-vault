@@ -249,9 +249,11 @@ final class SharedSpendResponse {
     required this.displayId,
     required this.frameCount,
     required this.lifetime,
+    required this.isSigningRound,
   });
   final String id;
   final String displayId;
+  final bool isSigningRound;
   final int frameCount;
   final QrLifetime lifetime;
 }
@@ -292,7 +294,10 @@ sealed class SharedSpendEvent {
   const SharedSpendEvent(this.id);
   final String id;
 
-  static SharedSpendEvent fromNative(Object? value) {
+  static SharedSpendEvent fromNative(
+    Object? value, {
+    bool signingRound = false,
+  }) {
     try {
       final envelope = _exactMap(value, const {
         'version',
@@ -309,7 +314,7 @@ sealed class SharedSpendEvent {
       final id = _hex64(envelope['id']);
       final result = envelope['result'];
       return switch (envelope['phase']) {
-        'scanProgress' => _scanProgress(id, result),
+        'scanProgress' => _scanProgress(id, result, signingRound: signingRound),
         'scanReady' => _scanReady(id, result),
         'review' => _reviewReady(id, result),
         'revoked' => _revoked(id, result),
@@ -478,10 +483,15 @@ final class PlatformSharedSpendService implements SharedSpendService {
 
   final PlatformPrivacyEvents _privacy;
   final MethodChannel _channel;
+  String? _roundScanId;
 
   @override
-  Stream<SharedSpendEvent> get events =>
-      _privacy.sharedSpendEvents.map(SharedSpendEvent.fromNative);
+  Stream<SharedSpendEvent> get events => _privacy.sharedSpendEvents.map(
+    (value) => SharedSpendEvent.fromNative(
+      value,
+      signingRound: value is Map && value['id'] == _roundScanId,
+    ),
+  );
 
   @override
   Future<SharedSpendScanSession> start(String id) async {
@@ -503,7 +513,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
         reply['stagedFinalCandidate'] is! bool) {
       throw const NativeFailure('invalid_shared_spend_session');
     }
-    return SharedSpendScanSession._(
+    final session = SharedSpendScanSession._(
       id: id,
       handle: _requireHex(reply['handle'], 'invalid_shared_spend_session'),
       stagedFinalCandidate: reply['stagedFinalCandidate'] as bool,
@@ -512,6 +522,8 @@ final class PlatformSharedSpendService implements SharedSpendService {
         'invalid_shared_spend_session',
       ),
     );
+    _roundScanId = id;
+    return session;
   }
 
   @override
@@ -582,7 +594,9 @@ final class PlatformSharedSpendService implements SharedSpendService {
           ..remove('outcome')
           ..remove('ownerId')
           ..['id'] = ownerId;
-        return SharedRoundReplay(_response(ownerId, response));
+        return SharedRoundReplay(
+          _response(ownerId, response, signingRound: true),
+        );
       default:
         throw const NativeFailure('shared_spend_cleanup');
     }
@@ -603,37 +617,11 @@ final class PlatformSharedSpendService implements SharedSpendService {
         'binding': binding.toChannelValue(),
     });
     _throwMethodError(value, id);
-    final reply = _reply(value, const {
-      'version',
-      'id',
-      'phase',
-      'displayId',
-      'frameCount',
-      'lifetime',
-    }, 'invalid_shared_spend_response');
-    final frameCount = reply['frameCount'];
-    const maximumFrames = 12;
-    if (reply['version'] is! int ||
-        reply['version'] != 1 ||
-        reply['id'] != id ||
-        reply['phase'] != 'response' ||
-        frameCount is! int ||
-        frameCount < 1 ||
-        frameCount > maximumFrames) {
+    try {
+      return _response(id, value, signingRound: binding is SharedRoundBinding);
+    } catch (_) {
       throw const NativeFailure('invalid_shared_spend_response');
     }
-    return SharedSpendResponse._(
-      id: id,
-      displayId: _requireHex(
-        reply['displayId'],
-        'invalid_shared_spend_response',
-      ),
-      frameCount: frameCount,
-      lifetime: _requireLifetime(
-        reply['lifetime'],
-        'invalid_shared_spend_response',
-      ),
-    );
   }
 
   @override
@@ -652,39 +640,51 @@ final class PlatformSharedSpendService implements SharedSpendService {
       'displayId': response.displayId,
       'index': index,
     });
-    _throwMethodError(value, id);
-    final reply = _reply(value, const {
-      'version',
-      'id',
-      'displayId',
-      'index',
-      'count',
-      'size',
-      'modules',
-    }, 'invalid_shared_spend_frame');
-    if (reply['version'] is! int ||
-        reply['version'] != 1 ||
-        reply['id'] != id ||
-        reply['displayId'] != response.displayId ||
-        reply['index'] is! int ||
-        reply['index'] != index ||
-        reply['count'] is! int ||
-        reply['count'] != response.frameCount) {
-      throw const NativeFailure('invalid_shared_spend_frame');
-    }
+    var adopted = false;
     try {
-      return SharedSpendResponseFrame._(
-        id: id,
-        displayId: response.displayId,
-        index: index,
-        count: response.frameCount,
-        frame: QrFrame.fromNative({
-          'size': reply['size'],
-          'modules': reply['modules'],
-        }),
-      );
-    } catch (_) {
-      throw const NativeFailure('invalid_shared_spend_frame');
+      _throwMethodError(value, id);
+      final reply = _reply(value, const {
+        'version',
+        'id',
+        'displayId',
+        'index',
+        'count',
+        'size',
+        'modules',
+      }, 'invalid_shared_spend_frame');
+      if (reply['version'] is! int ||
+          reply['version'] != 1 ||
+          reply['id'] != id ||
+          reply['displayId'] != response.displayId ||
+          reply['index'] is! int ||
+          reply['index'] != index ||
+          reply['count'] is! int ||
+          reply['count'] != response.frameCount) {
+        throw const NativeFailure('invalid_shared_spend_frame');
+      }
+      try {
+        final frame = response.isSigningRound
+            ? QrFrame.fromNativeBytes(reply['size'], reply['modules'])
+            : QrFrame.fromNative({
+                'size': reply['size'],
+                'modules': reply['modules'],
+              });
+        adopted = true;
+        return SharedSpendResponseFrame._(
+          id: id,
+          displayId: response.displayId,
+          index: index,
+          count: response.frameCount,
+          frame: frame,
+        );
+      } catch (_) {
+        throw const NativeFailure('invalid_shared_spend_frame');
+      }
+    } finally {
+      if (!adopted && value is Map && value['modules'] is Uint8List) {
+        final bytes = value['modules'] as Uint8List;
+        bytes.fillRange(0, bytes.length, 0);
+      }
     }
   }
 
@@ -708,6 +708,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
         !const {'revoked', 'absent'}.contains(reply['status'])) {
       throw const NativeFailure('shared_spend_cleanup');
     }
+    if (_roundScanId == id) _roundScanId = null;
   }
 
   @override
@@ -741,7 +742,11 @@ final class PlatformSharedSpendService implements SharedSpendService {
       'id': id,
     });
     _throwMethodError(value, id);
-    return _response(id, value);
+    try {
+      return _response(id, value, signingRound: true);
+    } catch (_) {
+      throw const NativeFailure('invalid_shared_spend_response');
+    }
   }
 
   @override
@@ -825,7 +830,11 @@ final class PlatformSharedSpendService implements SharedSpendService {
   }
 }
 
-SharedSpendScanProgress _scanProgress(String id, Object? value) {
+SharedSpendScanProgress _scanProgress(
+  String id,
+  Object? value, {
+  required bool signingRound,
+}) {
   final result = _exactMap(value, const {
     'uniqueFragments',
     'expectedFragments',
@@ -835,10 +844,10 @@ SharedSpendScanProgress _scanProgress(String id, Object? value) {
   final expected = result['expectedFragments'];
   if (unique is! int ||
       unique < 1 ||
-      unique > 256 ||
+      unique > (signingRound ? 512 : 256) ||
       expected is! int ||
       expected < 1 ||
-      expected > 128) {
+      expected > (signingRound ? 180 : 128)) {
     throw const FormatException();
   }
   return SharedSpendScanProgress._(
@@ -917,7 +926,11 @@ SharedSpendRevoked _revoked(String id, Object? value) {
   return SharedSpendRevoked._(id);
 }
 
-SharedSpendResponse _response(String id, Object? value) {
+SharedSpendResponse _response(
+  String id,
+  Object? value, {
+  required bool signingRound,
+}) {
   final reply = _exactMap(value, const {
     'version',
     'id',
@@ -927,7 +940,8 @@ SharedSpendResponse _response(String id, Object? value) {
     'lifetime',
   });
   final frameCount = reply['frameCount'];
-  if (reply['version'] != 1 ||
+  if (reply['version'] is! int ||
+      reply['version'] != 1 ||
       reply['id'] != id ||
       reply['phase'] != 'response' ||
       frameCount is! int ||
@@ -937,6 +951,7 @@ SharedSpendResponse _response(String id, Object? value) {
   }
   return SharedSpendResponse._(
     id: id,
+    isSigningRound: signingRound,
     displayId: _hex64(reply['displayId']),
     frameCount: frameCount,
     lifetime: _lifetime(reply['lifetime']),

@@ -70,6 +70,83 @@ void main() {
     });
   });
 
+  test(
+    'foreign finish during cleanup never adopts its display or response',
+    () async {
+      final service = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      final heldFinish = Completer<SharedSpendResponse>();
+      final hidden = Completer<void>();
+      var hiddenCalls = 0;
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () =>
+            ++hiddenCalls == 2 ? hidden.future : Future<void>.value(),
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await service.dispose();
+      });
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await _flush();
+      final round = controller.review! as SharedRoundReviewReady;
+      final foreign = await service.response(
+        _replacementOwnerId,
+        round.binding,
+      );
+      service.onFinish = (_, _) => heldFinish.future;
+      final approval = controller.approve();
+      await _flush();
+      final closing = controller.close(terminal: true);
+      await _flush();
+      expect(controller.phase, RequestPhase.closing);
+      heldFinish.complete(foreign);
+      await _flush();
+      hidden.complete();
+      await Future.wait([approval, closing]);
+      expect(controller.phase, RequestPhase.idle);
+      expect(controller.response, isNull);
+      expect(controller.hasUnconfirmedResponse, isFalse);
+      expect(service.terminated, [id]);
+      expect(service.frameRequests, isEmpty);
+    },
+  );
+
+  test(
+    'foreign finish cannot publish under the current review owner',
+    () async {
+      final service = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await _flush();
+      final round = controller.review! as SharedRoundReviewReady;
+      final foreign = await service.response(
+        _replacementOwnerId,
+        round.binding,
+      );
+      service.onFinish = (_, _) async => foreign;
+      await controller.approve();
+      expect(controller.response, isNull);
+      expect(controller.hasUnconfirmedResponse, isFalse);
+      expect(service.frameRequests, isEmpty);
+    },
+  );
+
   testWidgets('canonical single round keeps the ordinary payment title', (
     tester,
   ) async {

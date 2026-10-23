@@ -1,0 +1,362 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/qr_frame.dart';
+import 'package:vault/data/shared_response_frame_source.dart';
+import 'package:vault/data/shared_spend_service.dart';
+
+import 'support/shared_spend_fixture_service.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final id = '11' * 32;
+  final other = '22' * 32;
+  late RecordingSharedSpendService service;
+
+  setUp(() {
+    service = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel();
+  });
+  tearDown(() => service.dispose());
+
+  Future<SharedSpendResponse> response({String? owner}) async {
+    final ready = await service.acknowledgeRoundScanHidden(
+      owner ?? id,
+      sharedSpendFixtureHandle,
+    ) as SharedRoundReviewed;
+    return service.response(owner ?? id, ready.ready.binding);
+  }
+
+  test('round ASCII buffer is owned in place and erased on close', () {
+    final bytes = Uint8List.fromList(List.filled(117 * 117, 49));
+    final frame = QrFrame.fromNativeBytes(117, bytes);
+    expect(frame.size, 117);
+    expect(frame.isDark(116, 116), isTrue);
+    expect(bytes.every((value) => value == 1), isTrue);
+    frame.close();
+    expect(bytes.every((value) => value == 0), isTrue);
+    expect(frame.isDark(116, 116), isFalse);
+  });
+
+  test('invalid round shape and partially decoded ASCII erase the buffer', () {
+    for (final size in [20, 22, 121, 21.0, null]) {
+      final bytes = Uint8List.fromList(List.filled(441, 49));
+      expect(
+        () => QrFrame.fromNativeBytes(size, bytes),
+        throwsA(isA<NativeFailure>()),
+      );
+      expect(bytes.every((value) => value == 0), isTrue);
+    }
+    for (final bytes in [
+      Uint8List.fromList(List.filled(440, 49)),
+      Uint8List.fromList(List.filled(441, 49))..[220] = 50,
+      Uint8List.fromList(List.filled(441, 1)),
+    ]) {
+      expect(
+        () => QrFrame.fromNativeBytes(21, bytes),
+        throwsA(isA<NativeFailure>()),
+      );
+      expect(bytes.every((value) => value == 0), isTrue);
+    }
+  });
+
+  test('round decoder rejects strings and generic lists without fallback', () {
+    for (final value in ['1' * 441, List.filled(441, 49)]) {
+      expect(
+        () => QrFrame.fromNativeBytes(21, value),
+        throwsA(isA<NativeFailure>()),
+      );
+    }
+    final ordinary = QrFrame.fromNative({'size': 21, 'modules': '1' * 441});
+    expect(ordinary.isDark(0, 0), isTrue);
+    ordinary.close();
+  });
+
+  test(
+    'round channel requires bytes and exact four-field frame request',
+    () async {
+      final descriptor = await response();
+      expect(descriptor.isSigningRound, isTrue);
+      final frame = await service.responseFrame(id, descriptor, 1);
+      frame.close();
+      expect(service.channelCalls.last.arguments, {
+        'version': 1,
+        'id': id,
+        'displayId': descriptor.displayId,
+        'index': 1,
+      });
+      service.transformReply = (method, reply) {
+        if (method != 'sharedSpendResponseFrame') return reply;
+        return Map<Object?, Object?>.from(reply as Map)
+          ..['modules'] = '1' * 441;
+      };
+      await expectLater(
+        service.responseFrame(id, descriptor, 0),
+        throwsA(isA<NativeFailure>()),
+      );
+    },
+  );
+
+  test(
+    'round frame rejects malformed identity and extra reply fields',
+    () async {
+      final descriptor = await response();
+      for (final mutation in <Map<String, Object>>[
+        {'id': other},
+        {'displayId': other},
+        {'index': 1},
+        {'count': 3},
+        {'version': 1.0},
+        {'presentationId': other},
+      ]) {
+        service.transformReply = (method, reply) =>
+            method == 'sharedSpendResponseFrame'
+            ? (Map<Object?, Object?>.from(reply as Map)..addAll(mutation))
+            : reply;
+        await expectLater(
+          service.responseFrame(id, descriptor, 0),
+          throwsA(isA<NativeFailure>()),
+        );
+      }
+    },
+  );
+
+  test('round descriptor retains the current twelve-frame limit', () async {
+    for (final count in [12, 13]) {
+      service.transformReply = (method, reply) => method == 'finishSharedSpend'
+          ? (Map<Object?, Object?>.from(reply as Map)..['frameCount'] = count)
+          : reply;
+      if (count == 12) {
+        expect((await response()).frameCount, 12);
+      } else {
+        await expectLater(response(), throwsA(isA<NativeFailure>()));
+      }
+    }
+  });
+
+  test(
+    'lazy round source erases the previous frame and closed late reply',
+    () async {
+      service.presentationFrame = {'size': 21, 'modules': '1' * 441};
+      final descriptor = await response();
+      final source = SharedResponseFrameSource(
+        service: service,
+        response: descriptor,
+      );
+      final first = await source.load(0);
+      final second = await source.load(1);
+      expect(first.isDark(0, 0), isFalse);
+      expect(second.isDark(0, 0), isTrue);
+      final late = await service.responseFrame(id, descriptor, 0);
+      final held = Completer<SharedSpendResponseFrame>();
+      service.onResponseFrame = (_, _, _) => held.future;
+      final pending = source.load(0);
+      final rejected = expectLater(pending, throwsA(isA<NativeFailure>()));
+      source.close();
+      held.complete(late);
+      await rejected;
+      expect(late.frame.isDark(0, 0), isFalse);
+      expect(second.isDark(0, 0), isFalse);
+      expect(source.isClosed, isTrue);
+    },
+  );
+
+  test('typed foreign owner cannot replace the issued source frame', () async {
+    service.presentationFrame = {'size': 21, 'modules': '1' * 441};
+    final descriptor = await response();
+    final source = SharedResponseFrameSource(
+      service: service,
+      response: descriptor,
+    );
+    final first = await source.load(0);
+    final foreignDescriptor = await response(owner: other);
+    final foreign = await service.responseFrame(other, foreignDescriptor, 1);
+    service.onResponseFrame = (_, _, _) async => foreign;
+    await expectLater(source.load(1), throwsA(isA<NativeFailure>()));
+    expect(first.isDark(0, 0), isFalse);
+    expect(foreign.frame.isDark(0, 0), isFalse);
+    expect(source.isClosed, isTrue);
+  });
+  test(
+    'ordinary channel keeps String matrices and rejects round bytes',
+    () async {
+      final ordinary = RecordingSharedSpendService()..installChannel();
+      final binding = SharedSpendBinding.fromNative({
+        'handle': id,
+        'requestId': id,
+        'requestDigest': id,
+        'accountCommitment': id,
+        'reviewHash': id,
+        'effectHash': id,
+        'shieldedSighash': id,
+      });
+      final descriptor = await ordinary.response(id, binding);
+      expect(descriptor.isSigningRound, isFalse);
+      (await ordinary.responseFrame(id, descriptor, 0)).close();
+      ordinary.transformReply = (method, reply) =>
+          method == 'sharedSpendResponseFrame'
+          ? (Map<Object?, Object?>.from(reply as Map)
+              ..['modules'] = Uint8List.fromList(List.filled(441, 49)))
+          : reply;
+      await expectLater(
+        ordinary.responseFrame(id, descriptor, 0),
+        throwsA(isA<NativeFailure>()),
+      );
+      await ordinary.dispose();
+    },
+  );
+
+  test(
+    'progress uses round limits only for the locally admitted scan',
+    () async {
+      final platform = PlatformSharedSpendService();
+      final received = <SharedSpendEvent>[];
+      final errors = <Object>[];
+      final subscription = platform.events.listen(
+        received.add,
+        onError: errors.add,
+      );
+      addTearDown(subscription.cancel);
+      Future<void> emit(String owner) => TestDefaultBinaryMessengerBinding
+          .instance
+          .defaultBinaryMessenger
+          .handlePlatformMessage(
+            'com.chainapsis.seal/native',
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('sharedSpendEvent', {
+                'version': 1,
+                'kind': 'sharedSpend',
+                'id': owner,
+                'phase': 'scanProgress',
+                'result': {
+                  'uniqueFragments': 512,
+                  'expectedFragments': 180,
+                  'lifetime': {'kind': 'timed', 'remainingMs': 1000},
+                },
+              }),
+            ),
+            (_) {},
+          );
+      await emit(id);
+      expect(errors, hasLength(1));
+      await platform.start(id);
+      await emit(id);
+      expect(received.single, isA<SharedSpendScanProgress>());
+      await emit(other);
+      expect(errors, hasLength(2));
+      await platform.cancel(id);
+      await emit(id);
+      expect(errors, hasLength(3));
+      expect(received, hasLength(1));
+    },
+  );
+
+  test('generic and round progress enforce their separate upper bounds', () {
+    Object event(int unique, int expected) => {
+      'version': 1,
+      'kind': 'sharedSpend',
+      'id': id,
+      'phase': 'scanProgress',
+      'result': {
+        'uniqueFragments': unique,
+        'expectedFragments': expected,
+        'lifetime': {'kind': 'timed', 'remainingMs': 1000},
+      },
+    };
+    for (final round in [false, true]) {
+      final unique = round ? 512 : 256;
+      final expected = round ? 180 : 128;
+      expect(
+        SharedSpendEvent.fromNative(
+          event(unique, expected),
+          signingRound: round,
+        ),
+        isA<SharedSpendScanProgress>(),
+      );
+      for (final invalid in [
+        event(unique + 1, expected),
+        event(unique, expected + 1),
+      ]) {
+        expect(
+          () => SharedSpendEvent.fromNative(invalid, signingRound: round),
+          throwsA(isA<NativeFailure>()),
+        );
+      }
+    }
+  });
+  test(
+    'round lazy source reads first middle last and rejects one past',
+    () async {
+      service.transformReply = (method, reply) {
+        final value = Map<Object?, Object?>.from(reply as Map);
+        if (method == 'finishSharedSpend') value['frameCount'] = 12;
+        if (method == 'sharedSpendResponseFrame') value['count'] = 12;
+        return value;
+      };
+      final descriptor = await response();
+      final source = SharedResponseFrameSource(
+        service: service,
+        response: descriptor,
+      );
+      for (final index in [0, 6, 11]) {
+        await source.load(index);
+      }
+      await expectLater(source.load(12), throwsA(isA<NativeFailure>()));
+      expect(service.frameRequests.map((call) => call.index), [0, 6, 11]);
+      source.close();
+    },
+  );
+
+  for (final field in ['displayId', 'index', 'count']) {
+    test('typed mismatched $field closes and erases the source', () async {
+      service.presentationFrame = {'size': 21, 'modules': '1' * 441};
+      final descriptor = await response();
+      final source = SharedResponseFrameSource(
+        service: service,
+        response: descriptor,
+      );
+      final first = await source.load(0);
+      service.transformReply = (method, reply) {
+        final value = Map<Object?, Object?>.from(reply as Map);
+        if (field == 'displayId' && method == 'finishSharedSpend') {
+          value['displayId'] = other;
+        }
+        if (field == 'count') {
+          if (method == 'finishSharedSpend') value['frameCount'] = 3;
+          if (method == 'sharedSpendResponseFrame') value['count'] = 3;
+        }
+        return value;
+      };
+      final otherDescriptor = await response();
+      final mismatched = await service.responseFrame(
+        id,
+        otherDescriptor,
+        field == 'index' ? 0 : 1,
+      );
+      service.onResponseFrame = (_, _, _) async => mismatched;
+      await expectLater(source.load(1), throwsA(isA<NativeFailure>()));
+      expect(first.isDark(0, 0), isFalse);
+      expect(mismatched.frame.isDark(0, 0), isFalse);
+      expect(source.isClosed, isTrue);
+    });
+  }
+  test(
+    'round metadata rejects non-integer version and eager frame arrays',
+    () async {
+      for (final mutation in <Map<String, Object>>[
+        {'version': 1.0},
+        {'id': other},
+        {'frameCount': 0},
+        {'frames': <Object>[]},
+      ]) {
+        service.transformReply = (method, reply) =>
+            method == 'finishSharedSpend'
+            ? (Map<Object?, Object?>.from(reply as Map)..addAll(mutation))
+            : reply;
+        await expectLater(response(), throwsA(isA<NativeFailure>()));
+      }
+    },
+  );
+}

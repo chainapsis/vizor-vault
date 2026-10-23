@@ -35,6 +35,31 @@ class QrFrame {
     );
   }
 
+  /// Takes the current round channel's one mutable ASCII buffer. No module
+  /// list is retained elsewhere; close also erases the original message view.
+  factory QrFrame.fromNativeBytes(Object? size, Object? modules) {
+    if (modules is! Uint8List) {
+      throw const NativeFailure('invalid_qr_frame');
+    }
+    if (size is! int ||
+        size < 21 ||
+        size > 117 ||
+        size % 4 != 1 ||
+        modules.length != size * size) {
+      modules.fillRange(0, modules.length, 0);
+      throw const NativeFailure('invalid_qr_frame');
+    }
+    for (var index = 0; index < modules.length; index++) {
+      final unit = modules[index];
+      if (unit != 48 && unit != 49) {
+        modules.fillRange(0, modules.length, 0);
+        throw const NativeFailure('invalid_qr_frame');
+      }
+      modules[index] = unit - 48;
+    }
+    return QrFrame._(size, modules);
+  }
+
   void close() {
     _closed = true;
     _modules.fillRange(0, _modules.length, 0);
