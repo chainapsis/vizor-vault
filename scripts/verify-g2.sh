@@ -65,7 +65,8 @@ if [[ "$lane" == ios-tests || "$lane" == all ]]; then
   task_test_result="$task_test_directory/RunnerTests.xcresult"
   xcodebuild -workspace app/ios/Runner.xcworkspace -scheme Runner \
     -configuration Debug -sdk iphonesimulator -destination "$VAULT_IOS_TEST_DESTINATION" \
-    CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO -collect-test-diagnostics never -only-testing:RunnerTests \
+    CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+    -parallel-testing-enabled NO -collect-test-diagnostics never -only-testing:RunnerTests \
     -resultBundlePath "$task_test_result" test
   python3 scripts/verify-ios-native-vault.py "$task_test_result"
   swift scripts/verify-ios-pairing-qr.swift "$task_test_result"
