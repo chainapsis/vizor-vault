@@ -1090,13 +1090,61 @@ final class VaultTests: XCTestCase {
     onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
     let started = genericValue(genericCall(messenger, ["op": "scanbegin", "account": fixture("account-export", "cbor").hex]))
     let handle = try XCTUnwrap(started?["handle"] as? String)
+    XCTAssertTrue(IOSQrLifetime.validatesChannelValue(started?["lifetime"]))
     expectRemovalBlocked(gate, by: .busy)
+    let document = try XCTUnwrap(
+      try JSONSerialization.jsonObject(with: fixture("request-frames", "json")) as? [String: Any])
+    let fragment = try XCTUnwrap((document["frames"] as? [String])?.first)
+    let progress = genericValue(genericCall(messenger, ["op": "scanframe", "handle": handle, "fragment": fragment]))
+    XCTAssertEqual(progress?["handle"] as? String, handle)
+    XCTAssertEqual(progress?["status"] as? String, "incomplete")
+    XCTAssertTrue(IOSQrLifetime.validatesChannelValue(progress?["lifetime"]))
     let invalid = genericValue(genericCall(messenger, ["op": "scanframe", "handle": handle, "fragment": "invalid-fragment"]))
     XCTAssertEqual(invalid?["ok"] as? Bool, false)
     onMain { XCTAssertNil(bridge.reserveCamera(viewId: 32, handle: handle)) }
     let removal = try gate.reserveRemoval(); removal.close()
     XCTAssertEqual(vault_custody_create().status, 0)
     _ = nativeJSON(["op": "reset"])
+  }
+
+  func testGenericBridgeRejectsMissingOrMalformedScanLifetimeAndVerifiesReset() throws {
+    for stage in ["begin", "progress"] {
+      for mutation in ["missing", "malformed"] {
+        let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
+        let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+          testExpectations: SyntheticVaultExpectations(), admission: admission, storageGate: gate)
+        var resets = 0
+        let bridge = NativeBridge(testVault: coordinator, admission: admission,
+          testPresentationSafe: { true }, testCameraAuthorized: { true },
+          testGenericResult: { actual in
+            guard let actual,
+                  var value = try? JSONSerialization.jsonObject(with: actual) as? [String: Any],
+                  (stage == "begin" && value["status"] as? String == "scanning") ||
+                    (stage == "progress" && value["status"] as? String == "incomplete") else { return actual }
+            if mutation == "missing" { value.removeValue(forKey: "lifetime") }
+            else { value["lifetime"] = ["kind": "timed", "remainingMs": 0] }
+            return try? JSONSerialization.data(withJSONObject: value)
+          }, testGenericReset: { resets += 1; return IOSNativeOwner.reset() })
+        let messenger = NativeBridgeTestMessenger()
+        onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+        let started = genericCall(messenger, ["op": "scanbegin", "account": fixture("account-export", "cbor").hex])
+        if stage == "begin" {
+          XCTAssertEqual((started as? FlutterError)?.code, "native_failure")
+        } else {
+          let handle = try XCTUnwrap(genericValue(started)?["handle"] as? String)
+          let document = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: fixture("request-frames", "json")) as? [String: Any])
+          let fragment = try XCTUnwrap((document["frames"] as? [String])?.first)
+          let reply = genericCall(messenger, ["op": "scanframe", "handle": handle, "fragment": fragment])
+          XCTAssertEqual((reply as? FlutterError)?.code, "native_failure")
+        }
+        XCTAssertEqual(resets, 1)
+        let removal = try gate.reserveRemoval(); removal.close()
+        let available = vault_custody_create()
+        XCTAssertEqual(available.status, 0)
+        XCTAssertEqual(vault_custody_abort(available.lease), 0)
+      }
+    }
   }
 
   func testGenericExpiredReviewAndCancelReplyRequireVerifiedResetBeforeRelease() throws {
@@ -1482,9 +1530,10 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testCoordinatorBorrowedRootCancellationWaitsForActualProtectedWorkerDrain() throws {
-    let gate = IOSVaultStorageGate(), keychain = SyntheticVaultKeychain()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), storageGate: gate)
+  func testCoordinatorBorrowedRootCancellationWaitsForActualViewingWorkerDrain() throws {
+    let gate = IOSVaultStorageGate(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), storageGate: gate, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let root = try gate.reserveOwner()
@@ -1492,7 +1541,7 @@ final class VaultTests: XCTestCase {
     let terminal = expectation(description: "cancelled protected result")
     let drained = expectation(description: "actual worker drain")
     let release = DispatchSemaphore(value: 0)
-    keychain.onCopy = {
+    sessions.beforePairingFinish = {
       XCTAssertTrue(root.isCurrent)
       XCTAssertTrue(gate.hasForeignOwner(nil))
       entered.fulfill()
@@ -1602,24 +1651,29 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testCoordinatorClosedRootCannotBeginAuthenticationAfterMarkerInspection() throws {
-    let gate = IOSVaultStorageGate(), keychain = SyntheticVaultKeychain()
-    let marker = SyntheticVaultExpectations()
-    let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker, storageGate: gate)
+  func testAcceptedViewingExportDrainsBorrowedRootAfterCallerClosesIt() throws {
+    let gate = IOSVaultStorageGate()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), storageGate: gate)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
     let root = try gate.reserveOwner()
-    let finished = expectation(description: "closed root refused authentication")
-    marker.onRead = { root.close() }
+    let finished = expectation(description: "accepted viewing export drains its borrowed use")
+    var display: IOSVaultDisplayBuffer?
     onMain {
       coordinator.withStorageOwner(root) {
         coordinator.exportAccount(id: Self.accountRevealId) { result in
-          XCTAssertEqual(result.failure, .cancelled); finished.fulfill()
+          XCTAssertNil(result.failure)
+          display = try? result.get().0
+          finished.fulfill()
         }
       }
+      root.close()
     }
     wait(for: [finished], timeout: 8)
-    XCTAssertTrue(keychain.contexts.isEmpty)
+    XCTAssertNotNil(display?.withBytes { $0.count })
+    discard(coordinator)
+    XCTAssertNil(display?.withBytes { $0.count })
     XCTAssertFalse(gate.hasCleanupFault)
     let removal = try gate.reserveRemoval(); removal.close()
   }
@@ -1762,25 +1816,13 @@ final class VaultTests: XCTestCase {
         install.install, protected.baseAddress, protected.count), 0)
       XCTAssertEqual(vault_viewing_install_commit(install.install), 0)
       let multiple = vault_custody_begin_multiple_recipient_review_scan()
-      if IOSVaultNetwork.selected == .mainnet {
-        // Mainnet rejects the unsupported profile before deriving the account.
-        XCTAssertEqual(multiple.status, 1)
-        XCTAssertTrue(withUnsafeBytes(of: multiple.handle.bytes) { $0.allSatisfy { $0 == 0 } })
-      } else {
-        XCTAssertEqual(multiple.status, 0)
-        XCTAssertTrue(withUnsafeBytes(of: multiple.handle.bytes) { $0.contains { $0 != 0 } })
-        XCTAssertEqual(vault_native_cancel_handle(multiple.handle), 0)
-      }
+      XCTAssertEqual(multiple.status, 0)
+      XCTAssertTrue(withUnsafeBytes(of: multiple.handle.bytes) { $0.contains { $0 != 0 } })
+      XCTAssertEqual(vault_native_cancel_handle(multiple.handle), 0)
       let batch = vault_custody_begin_independent_batch_review_scan()
-      if IOSVaultNetwork.selected == .mainnet {
-        // Mainnet rejects the unsupported profile before deriving the account.
-        XCTAssertEqual(batch.status, 1)
-        XCTAssertTrue(withUnsafeBytes(of: batch.handle.bytes) { $0.allSatisfy { $0 == 0 } })
-      } else {
-        XCTAssertEqual(batch.status, 0)
-        XCTAssertTrue(withUnsafeBytes(of: batch.handle.bytes) { $0.contains { $0 != 0 } })
-        XCTAssertEqual(vault_native_cancel_handle(batch.handle), 0)
-      }
+      XCTAssertEqual(batch.status, 0)
+      XCTAssertTrue(withUnsafeBytes(of: batch.handle.bytes) { $0.contains { $0 != 0 } })
+      XCTAssertEqual(vault_native_cancel_handle(batch.handle), 0)
     }
   }
 
@@ -3871,7 +3913,7 @@ final class VaultTests: XCTestCase {
     _ = acceptAddress(current, registry: registry, address: receiveCases()[1]["address"] as! String)
     XCTAssertEqual(vault_viewing_invalidate(), 0)
     let denied = expectation(description: "address process view unavailable")
-    onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .unavailable); denied.fulfill() } }
+    onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .native); denied.fulfill() } }
     wait(for: [denied], timeout: 8)
     XCTAssertTrue(keychain.readPolicies.isEmpty)
     acknowledgeAddress(current)
@@ -4388,17 +4430,8 @@ final class VaultTests: XCTestCase {
     create(coordinator, expected: .alreadyExists)
     XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
     XCTAssertEqual(keychain.additionMetadata.count, 1)
-    XCTAssertEqual(keychain.contexts.count, 2)
-    XCTAssertFalse(keychain.contexts[0] === keychain.contexts[1])
-    for policy in keychain.readPolicies {
-      XCTAssertEqual(policy.reuse, 0)
-      XCTAssertFalse(policy.reason.isEmpty)
-    }
-    for context in keychain.contexts {
-      var error: NSError?
-      XCTAssertFalse(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error))
-      XCTAssertEqual(error?.code, LAError.invalidContext.rawValue)
-    }
+    XCTAssertTrue(keychain.contexts.isEmpty)
+    XCTAssertTrue(keychain.readPolicies.isEmpty)
   }
 
   func testWrongBackupAnswerCannotReachKeychainAndConsumesDraft() {
@@ -4656,7 +4689,7 @@ final class VaultTests: XCTestCase {
     onMain {
       XCTAssertEqual(try? coordinator.classifyInventory(observation).get().state, .locked)
     }
-    XCTAssertTrue(keychain.contexts.allSatisfy(\.interactionNotAllowed))
+    XCTAssertTrue(keychain.copyTrace.allSatisfy(\.interactionNotAllowed))
   }
 
   func testColdBootstrapAuthenticatesOneCombinedResultBeforeReadyAndPassiveK03Reuse() {
@@ -4839,6 +4872,7 @@ final class VaultTests: XCTestCase {
   func testFailedInventoryNeverTreatsAuthenticationOrStorageFailureAsAnEmptyVault() {
     let expectations = SyntheticVaultExpectations()
     let keychain = InventoryKeychain()
+    keychain.result = protectedInventoryAttributes()
     for (status, expected, issue) in [
       (errSecItemNotFound, IOSVaultInventory.empty, nil as IOSVaultInspectionIssue?),
       (errSecDecode, .corrupt, .keychainCorrupt),
@@ -5051,8 +5085,9 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(error?.code, code)
       let details = error?.details as? [String: Any]
       XCTAssertEqual(details?["version"] as? Int, 1)
-      XCTAssertEqual(details?["phase"] as? String, "inventory")
-      XCTAssertEqual(details?["reason"] as? String, reason)
+      XCTAssertEqual(details?["phase"] as? String, "protected-read")
+      XCTAssertEqual(details?["reason"] as? String,
+                     status == errSecAuthFailed ? "auth-failed" : reason)
       XCTAssertFalse(reply is [String: Any], "Authentication failure published an inventory map")
       XCTAssertFalse(coordinator.isBusy)
       do { let use = try gate.acquireObservation(); use.close() }
@@ -5060,10 +5095,11 @@ final class VaultTests: XCTestCase {
     }
 
     keychain.status = errSecParam
-    let unavailable = bridgeCall(messenger, "vaultInspect", nil) as? [String: Any]
-    XCTAssertEqual(unavailable?["state"] as? String, IOSVaultInventory.unavailable.rawValue)
-    XCTAssertEqual(unavailable?["inspectionCode"] as? String, IOSVaultInspectionIssue.keychainFailure.rawValue)
-    XCTAssertNil(unavailable?["profile"])
+    let unavailable = bridgeCall(messenger, "vaultInspect", nil) as? FlutterError
+    XCTAssertEqual(unavailable?.code, "vault_storage")
+    let unavailableDetails = unavailable?.details as? [String: Any]
+    XCTAssertEqual(unavailableDetails?["phase"] as? String, "protected-read")
+    XCTAssertEqual(unavailableDetails?["reason"] as? String, "invalid-parameter")
     XCTAssertFalse(coordinator.isBusy)
   }
 
@@ -5225,7 +5261,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(keychain.additionMetadata.count, 1)
       XCTAssertTrue(marker.present)
       XCTAssertNil(marker.pending)
-      XCTAssertEqual(export(reopened), currentAccountPairingDisplayFixture())
+      XCTAssertNil(export(reopened, expected: .unavailable))
     }
   }
 
@@ -5269,22 +5305,8 @@ final class VaultTests: XCTestCase {
       XCTAssertNotNil(marker.pending)
       XCTAssertFalse(marker.present)
     }
-    do {
-      let marker = SyntheticVaultExpectations(); marker.pending = try journal(.authorized, .mainnet)
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: marker)
-      XCTAssertTrue(coordinator.hasCleanupFault); XCTAssertNotNil(marker.pending)
-    }
-    do {
-      let keychain = NetworkVaultKeychain(), marker = SyntheticVaultExpectations(present: true)
-      let identity = IOSVaultIdentity.bound
-      keychain.seed(identity, CurrentCustodyFixture.mainnetRecord)
-      marker.explicitForm = .bound(.mainnet)
-      marker.pending = try journal(.authorized, .testnet)
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: marker)
-      XCTAssertTrue(coordinator.hasCleanupFault)
-      XCTAssertNotNil(marker.pending)
-      XCTAssertEqual(marker.explicitForm, .bound(.mainnet))
-      XCTAssertEqual(keychain.data(identity), CurrentCustodyFixture.mainnetRecord)
+    XCTAssertThrowsError(try journal(.authorized, .testnet)) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .corrupt)
     }
   }
 
@@ -6263,7 +6285,7 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual($0.failure, field == "id" || field == "handle" ? .cancelled : .native); completed.fulfill()
       } }
       wait(for: [completed], timeout: 8)
-      XCTAssertEqual(keychain.readPolicies.count, 1)
+      XCTAssertEqual(keychain.readPolicies.count, 0)
       XCTAssertEqual(sessions.begins, 0)
       if field == "id" || field == "handle" { onMain { XCTAssertTrue(owner.cancel(id: fields["id"] as! String)) } }
       acknowledgeReview(owner, id: fields["id"] as! String)
@@ -6718,8 +6740,6 @@ final class VaultTests: XCTestCase {
   func testCancelDuringConfirmationWaitsForCleanupAndBlocksReplacement() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    sessions.abortStatus = 9
-    sessions.resetSucceeds = false
     let derived = expectation(description: "worker derivation complete")
     let release = DispatchSemaphore(value: 0)
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions,
@@ -6727,11 +6747,11 @@ final class VaultTests: XCTestCase {
     onMain { coordinator.didBecomeActive() }
     let (token, answers) = draft()
     var callbacks = 0
-    let cancelled = expectation(description: "terminal storage failure")
+    let cancelled = expectation(description: "terminal cancellation")
     onMain {
       answers.withUnsafeBytes { bytes in
         coordinator.createConfirmedDraft(token: token, answers: bytes, deadline: IOSMonotonicClock.now() + 300) { result in
-          XCTAssertEqual(result.failure, .storage)
+          XCTAssertEqual(result.failure, .cancelled)
           callbacks += 1
         }
       }
@@ -6740,7 +6760,7 @@ final class VaultTests: XCTestCase {
     let started = IOSMonotonicClock.now()
     onMain {
       coordinator.cancel { result in
-        XCTAssertEqual(result.failure, .storage)
+        XCTAssertNil(result.failure)
         cancelled.fulfill()
       }
       XCTAssertTrue(coordinator.isBusy)
@@ -6751,19 +6771,18 @@ final class VaultTests: XCTestCase {
     release.signal()
     wait(for: [cancelled], timeout: 8)
     onMain {
-      XCTAssertTrue(coordinator.hasCleanupFault)
-      coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .storage) }
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      coordinator.exportAccount(id: Self.accountRevealId) { XCTAssertEqual($0.failure, .unavailable) }
       XCTAssertEqual(callbacks, 1)
     }
-    XCTAssertEqual(sessions.resets, 1)
+    XCTAssertEqual(sessions.resets, 0)
     XCTAssertTrue(keychain.additionMetadata.isEmpty)
     XCTAssertTrue(keychain.contexts.isEmpty)
   }
 
-  func testUnknownAbortRequiresOneVerifiedResetBeforeCleanCancellation() {
+  func testCancellationAfterConfirmationConsumptionDoesNotAbortOrResetSession() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
-    sessions.abortStatus = 6
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     let (token, answers) = draft()
@@ -6779,26 +6798,25 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(coordinator.isBusy)
     }
     wait(for: [done], timeout: 8)
-    XCTAssertEqual(sessions.resets, 1)
+    XCTAssertEqual(sessions.resets, 0)
     XCTAssertFalse(coordinator.hasCleanupFault)
     create(coordinator)
     XCTAssertEqual(export(coordinator), currentAccountPairingDisplayFixture())
   }
 
-  func testBackgroundDuringPendingCleanupCannotStartAnUnacknowledgedSecondReset() {
+  func testBackgroundDuringConfirmationCleanupDoesNotResetConsumedDraft() {
     let sessions = FaultVaultSessions()
-    sessions.resetSucceeds = false
     let derived = expectation(description: "confirmation worker paused")
     let release = DispatchSemaphore(value: 0)
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions,
       beforeCreateCommit: { derived.fulfill(); _ = release.wait(timeout: .now() + 8) })
     onMain { coordinator.didBecomeActive() }
     let (token, answers) = draft()
-    let done = expectation(description: "failed cleanup acknowledged once")
+    let done = expectation(description: "exact cleanup acknowledged once")
     onMain {
       answers.withUnsafeBytes { bytes in
         coordinator.createConfirmedDraft(token: token, answers: bytes, deadline: IOSMonotonicClock.now() + 300) {
-          XCTAssertEqual($0.failure, .storage)
+          XCTAssertEqual($0.failure, .cancelled)
           done.fulfill()
         }
       }
@@ -6806,16 +6824,15 @@ final class VaultTests: XCTestCase {
     wait(for: [derived], timeout: 8)
     onMain {
       coordinator.cancel()
-      XCTAssertEqual(sessions.resets, 1)
-      sessions.resetSucceeds = true
+      XCTAssertEqual(sessions.resets, 0)
       coordinator.didEnterBackground()
-      XCTAssertEqual(sessions.resets, 1)
+      XCTAssertEqual(sessions.resets, 0)
       XCTAssertTrue(coordinator.isBusy)
     }
     release.signal()
     wait(for: [done], timeout: 8)
-    XCTAssertTrue(coordinator.hasCleanupFault)
-    XCTAssertEqual(sessions.resets, 1)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertEqual(sessions.resets, 0)
   }
 
   func testAccountExportDoesNotResetAnExistingGenericReview() {
@@ -6980,37 +6997,21 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 0)
   }
 
-  func testRejectedProtectedScanPreservesStorageAndAnOccupiedRequest() {
+  func testViewingScanUsesInstalledIdentityWithoutProtectedKeychainReadOrReset() {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
+    let reads = keychain.readPolicies.count
     keychain.copyFailure = errSecAuthFailed
-    XCTAssertNil(scan(coordinator, expected: .denied))
-    keychain.copyFailure = nil
-    for length in [0, 79, 80, 81] {
-      keychain.replaceSyntheticRecord(Data(repeating: 255, count: length))
-      XCTAssertNil(scan(coordinator, expected: .custodyCorrupt))
-    }
-    let words = Data(repeating: 0, count: 47) + Data([102])
-    let draft = words.withUnsafeBytes { vault_custody_restore($0.baseAddress, $0.count) }
-    XCTAssertEqual(draft.status, 0)
-    let confirmed = vault_custody_complete_restore(draft.lease)
-    defer { vault_mobile_free(confirmed.response) }
-    XCTAssertEqual(confirmed.status, 0)
-    keychain.replaceSyntheticRecord(Data(bytes: confirmed.response.data!, count: confirmed.response.len))
-    let binding = reviewedBinding()
-    XCTAssertNil(scan(coordinator, expected: .native))
-    let original = vault_native_begin(binding)
-    XCTAssertEqual(original.status, 0)
-    XCTAssertEqual(vault_native_abort(original.lease, 1), 0)
+    let owner = scan(coordinator)
+    XCTAssertNotNil(owner?.copyHandle())
+    XCTAssertEqual(keychain.readPolicies.count, reads)
+    awaitCleanup(coordinator)
     XCTAssertEqual(sessions.cancellations, 0)
     XCTAssertEqual(sessions.resets, 0)
     XCTAssertFalse(coordinator.hasCleanupFault)
-    let owner = scan(coordinator)!
-    XCTAssertNotNil(owner.copyHandle())
-    awaitCleanup(coordinator)
   }
 
   func testBackgroundBeforeScanAdoptionRejectsLateViewingResultUntilDrain() {
@@ -7432,6 +7433,14 @@ final class VaultTests: XCTestCase {
       let sessions = FaultVaultSessions()
       let clock = VaultTestClock()
       let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
+      if deadlineCrossing {
+        sessions.reviewScanOverride = { _ in
+          var result = vault_custody_begin_review_scan()
+          result.lifetime_kind = IOSQrLifetime.timedTag
+          result.remaining_ms = 120_000
+          return result
+        }
+      }
       let registry = IOSCameraAdmissionRegistry()
       let owner = reviewOwner(coordinator, registry: registry, sessions: sessions, now: clock.now)
       onMain { coordinator.didBecomeActive() }
@@ -7905,7 +7914,7 @@ final class VaultTests: XCTestCase {
         vault_spend_scan_frame(begin.handle, $0.baseAddress, $0.count)
       }
     }
-    XCTAssertEqual(terminal.status, 1)
+    XCTAssertEqual(terminal.status, 11)
     XCTAssertEqual(vault_request_profile(begin.handle), 0)
     var replacement = vault_spend_scan_begin()
     XCTAssertEqual(replacement.status, 0)
