@@ -94,13 +94,15 @@ private class SystemVaultKeys : VaultKeys, VaultRemovalKeys {
     override fun generate(profile: AndroidVaultProfile): VaultWrappingKey {
         if (Build.VERSION.SDK_INT < 31) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
         if (contains()) throw VaultFailure(VaultFailureCode.ALREADY_EXISTS)
-        val spec = KeyGenParameterSpec.Builder(ALIAS, AndroidVaultPolicy.PURPOSES)
+        val spec = KeyGenParameterSpec.Builder(
+            ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
             .setKeySize(256)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setRandomizedEncryptionRequired(true)
             .setUserAuthenticationRequired(true)
-            .setUserAuthenticationParameters(0, AndroidVaultPolicy.AUTHENTICATION_TYPES)
+            .setUserAuthenticationParameters(0, KeyProperties.AUTH_DEVICE_CREDENTIAL)
             .setIsStrongBoxBacked(profile == AndroidVaultProfile.STRONGBOX)
             .build()
         val key = KeyGenerator.getInstance("AES", "AndroidKeyStore")

@@ -23,6 +23,39 @@ def release_output(certificate_dn, certificate_sha256):
 
 
 class AndroidBuildHardeningTests(unittest.TestCase):
+    def test_native_back_ownership_preserves_legacy_and_predictive_paths(self):
+        source = (ROOT / "app/android/app/src/main/kotlin/com/chainapsis/seal/MainActivity.kt").read_text()
+        self.assertIn("open class MainActivity : FlutterActivity()", source)
+        legacy = source.split("override fun onBackPressed() {", 1)[1].split(
+            "private object RecoveryBack", 1,
+        )[0]
+        routes = [
+            "retirementFlow?.let { it.cancel {}; return }",
+            "passphraseOverlay?.let { it.close(); return }",
+            "phraseOverlay?.let { it.close(); return }",
+            "if (overlay != null) overlay.close() else super.onBackPressed()",
+        ]
+        offsets = [legacy.index(route) for route in routes]
+        self.assertEqual(offsets, sorted(offsets))
+        modern = source.split("private object RecoveryBack", 1)[1].split(
+            "override fun configureFlutterEngine", 1,
+        )[0]
+        self.assertIn("@androidx.annotation.RequiresApi(33)", modern)
+        self.assertIn("registerOnBackInvokedCallback(", modern)
+        self.assertIn("OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)", modern)
+        self.assertIn("unregisterOnBackInvokedCallback(callback)", modern)
+        for registration in (
+            "if (Build.VERSION.SDK_INT >= 33) retirementBack = RecoveryBack.register(this, cancel)",
+            "if (Build.VERSION.SDK_INT >= 33) recoveryBack = RecoveryBack.register(this) { overlay.close() }",
+            "if (phraseOverlay === overlay && Build.VERSION.SDK_INT >= 33) phraseBack = RecoveryBack.register(this) { overlay.close() }",
+        ):
+            self.assertIn(registration, source)
+        for owner in ("retirementBack", "recoveryBack", "phraseBack"):
+            self.assertIn(f"{owner}?.close()", source)
+            self.assertIn(f"{owner} = null", source)
+        manifest = (ROOT / "app/android/app/src/main/AndroidManifest.xml").read_text()
+        self.assertNotIn('enableOnBackInvokedCallback="false"', manifest)
+
     def test_strict_gradle_report_selectors_resolve_to_the_pinned_versions(self):
         report = "\n".join((
             "+--- androidx.camera:camera-core:{strictly 1.6.2} -> 1.6.2",
