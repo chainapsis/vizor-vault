@@ -187,7 +187,10 @@ impl QrLifetime {
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum QrLifetimeJson {
-    Timed { remaining_ms: u32 },
+    Timed {
+        #[serde(rename = "remainingMs")]
+        remaining_ms: u32,
+    },
     Untimed,
 }
 
@@ -276,6 +279,23 @@ pub(crate) fn reset_for_test() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn json_contract_uses_camel_case_for_timed_remaining_duration() {
+        assert_eq!(
+            serde_json::to_value(QrLifetimeJson::Timed { remaining_ms: 1234 }).unwrap(),
+            json!({"kind": "timed", "remainingMs": 1234}),
+        );
+    }
+
+    #[test]
+    fn json_contract_keeps_untimed_lifetime_minimal() {
+        assert_eq!(
+            serde_json::to_value(QrLifetimeJson::Untimed).unwrap(),
+            json!({"kind": "untimed"}),
+        );
+    }
 
     #[test]
     fn policy_is_revisioned_only_on_change_and_captures_per_exchange() {

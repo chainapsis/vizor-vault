@@ -139,7 +139,7 @@ pub fn write_public_native_vault_fixture(destination: &Path) -> Result<()> {
         );
     }
     let manifest = json!({
-        "schema": "vault-mobile-multiple-recipient-native-vault-fixture-v2",
+        "schema": "seal-mobile-multiple-recipient-native-vault-fixture-v2",
         "synthetic_only": true,
         "synthetic_seed_public": true,
         "source": "public BIP39 entropy-zero native vault account",

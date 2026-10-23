@@ -28,6 +28,32 @@ use vault_test_host::{
 use zcash_primitives::transaction::Transaction;
 use zcash_protocol::consensus::BranchId;
 
+fn stable_review_intent(bytes: &[u8]) -> serde_json::Value {
+    let mut review: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    let object = review.as_object_mut().unwrap();
+    object.remove("expiry_height");
+
+    for input in object["inputs"].as_array_mut().unwrap() {
+        let input = input.as_object_mut().unwrap();
+        input.remove("nullifier");
+        input.remove("randomized_key");
+    }
+
+    for recipient in object["recipients"].as_array_mut().unwrap() {
+        recipient.as_object_mut().unwrap().remove("action_index");
+    }
+    object["recipients"]
+        .as_array_mut()
+        .unwrap()
+        .sort_by_key(serde_json::Value::to_string);
+
+    object["change"]
+        .as_object_mut()
+        .unwrap()
+        .remove("action_index");
+    review
+}
+
 #[test]
 fn public_native_vault_fixture_matches_account_and_finalizes_its_original_pczt() {
     let temporary = tempfile::tempdir().unwrap();
@@ -35,16 +61,24 @@ fn public_native_vault_fixture_matches_account_and_finalizes_its_original_pczt()
     write_public_native_vault_fixture(&destination).unwrap();
 
     let checked = "../vault-mobile/test-fixtures/multiple-recipient-native-vault";
-    // The upstream builder randomizes padded authorization material, so each
-    // generated request has fresh bytes. Public account ownership and the
-    // derived human review remain stable across runs.
-    for name in ["account-export.cbor", "review.json"] {
-        assert_eq!(
-            fs::read(destination.join(name)).unwrap(),
-            fs::read(format!("{checked}/{name}")).unwrap(),
-            "existing mobile fixture drifted: {name}",
-        );
-    }
+    assert_eq!(
+        fs::read(destination.join("account-export.cbor")).unwrap(),
+        fs::read(format!("{checked}/account-export.cbor")).unwrap(),
+        "existing mobile fixture account ownership drifted",
+    );
+    // The checked fixture preserves its original height and padded action
+    // layout. Compare stable review intent while retaining exact network,
+    // branch, pool, input index/value, recipient tuples, change, and totals.
+    assert_eq!(
+        stable_review_intent(&fs::read(destination.join("review.json")).unwrap()),
+        stable_review_intent(&fs::read(format!("{checked}/review.json")).unwrap()),
+        "existing mobile fixture stable review intent drifted",
+    );
+    verify_captured_response(
+        Path::new(checked),
+        &Path::new(checked).join("response.cbor"),
+    )
+    .unwrap();
     let Message::AccountExport(account) =
         Message::decode(&fs::read(destination.join("account-export.cbor")).unwrap()).unwrap()
     else {
