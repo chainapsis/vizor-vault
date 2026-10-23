@@ -5,6 +5,33 @@ import LocalAuthentication
 import Security
 import UIKit
 
+enum IOSSharedSpendResponseFrameRouter {
+  typealias Reply = Result<[String: Any], IOSVaultFailure>
+  typealias Completion = (String, Reply) -> Void
+
+  @discardableResult
+  static func route(
+    _ arguments: Any?,
+    signingRoundOwns: (String, String) -> Bool,
+    signingRoundFrame: (
+      String, String, Int, @escaping (Reply) -> Void
+    ) -> Void,
+    genericFrame: (String, String, Int) -> Reply,
+    completion: @escaping Completion
+  ) -> Bool {
+    guard let candidate = IOSSigningRoundRequest.frame(arguments) else { return false }
+    if signingRoundOwns(candidate.id, candidate.displayId) {
+      signingRoundFrame(candidate.id, candidate.displayId, candidate.index) {
+        completion(candidate.id, $0)
+      }
+      return true
+    }
+    guard let request = IOSSharedSpendRequest.frame(arguments) else { return false }
+    completion(request.id, genericFrame(request.id, request.displayId, request.index))
+    return true
+  }
+}
+
 enum IOSAppVersionMetadata {
   static func payload(name: String?, build: String?) -> [String: Any] {
     func valid(_ value: String?) -> Bool {
@@ -1357,14 +1384,23 @@ final class NativeBridge {
         }
       }
     case "sharedSpendResponseFrame":
-      guard let request = IOSSharedSpendRequest.frame(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid response frame request.")); return
-      }
-      signingRounds.frame(id: request.id, displayId: request.displayId, index: request.index) { completion in
+      let routed = IOSSharedSpendResponseFrameRouter.route(
+        call.arguments,
+        signingRoundOwns: { self.signingRounds.ownsResponse(id: $0, displayId: $1) },
+        signingRoundFrame: { id, displayId, index, completion in
+          self.signingRounds.frame(
+            id: id, displayId: displayId, index: index, completion: completion
+          )
+        },
+        genericFrame: { self.sharedSpends.frame(id: $0, displayId: $1, index: $2) }
+      ) { id, completion in
         switch completion {
         case .success(let frame): result(frame)
-        case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
+        case .failure(let failure): result(Self.sharedSpendError(id: id, failure: failure))
         }
+      }
+      guard routed else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid response frame request.")); return
       }
     case "cancelSigningScan":
       guard let request = IOSSigningRoundRequest.cancelScan(call.arguments) else {
