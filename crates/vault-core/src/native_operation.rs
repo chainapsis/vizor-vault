@@ -1104,6 +1104,16 @@ impl CompletedSigningRound {
             self.candidate,
         )
     }
+
+    #[cfg(feature = "test-authorization")]
+    pub fn replace_response_for_test(
+        mut self,
+        typed_response: SigningRoundResponse,
+    ) -> Result<Self, vault_protocol::Error> {
+        self.canonical_response = typed_response.encode_sensitive()?;
+        self.typed_response = typed_response;
+        Ok(self)
+    }
 }
 
 #[cfg(feature = "native-vault")]

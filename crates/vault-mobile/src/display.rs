@@ -23,6 +23,7 @@ const FRAGMENT_BYTES: usize = 256;
 const MAX_FRAMES: usize = 6;
 const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 400;
 const MAX_SPEND_RESPONSE_FRAMES: usize = 12;
+pub(super) const MAX_SIGNING_ROUND_RESPONSE_FRAMES: usize = 32;
 const MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES: usize = 12;
 const MAX_SIDE: usize = 117;
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
@@ -273,7 +274,7 @@ fn signing_round_encoder(
     let encoder =
         UrFragmentEncoder::for_signing_round_response(response, SPEND_RESPONSE_FRAGMENT_BYTES)
             .map_err(|_| StableError::TransportLimit)?;
-    if encoder.fragment_count() > MAX_SPEND_RESPONSE_FRAMES {
+    if encoder.fragment_count() > MAX_SIGNING_ROUND_RESPONSE_FRAMES {
         return Err(StableError::TransportLimit);
     }
     Ok(encoder)
@@ -325,9 +326,8 @@ pub(crate) fn signing_round_response_geometry(
         drop(fragment);
     }
     drop(encoder);
-    if qr_payload_bytes > MAX_SPEND_DISPLAY_BYTES {
-        return Err(StableError::TransportLimit);
-    }
+    // Diagnostic sum only. Round presentation retains one derived frame at a
+    // time, unlike eager response families governed by MAX_SPEND_DISPLAY_BYTES.
     Ok(SigningRoundResponseGeometry {
         canonical_bytes,
         fragment_count,
@@ -726,12 +726,55 @@ mod tests {
         VaultNativeToken, VaultNativeTransparentOperationBinding,
     };
     use vault_core::native_vault::{VaultDraft, WORD_COUNT};
+    use vault_core::signing_round_capacity_fixture::{
+        SigningRoundCapacityShape, signing_round_capacity_fixture,
+    };
     use vault_protocol::{
         AccountCommitment, ActionSignature, OperationContextCommitment, OperationDigest,
         RequestDigest, RequestId, ReviewHash, SigningResponse, TransparentOperationResponse,
     };
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
+
+    #[test]
+    fn signing_round_capacity_geometry_is_lazy_and_exact_at_32_frames() {
+        for (shape, expected_bytes) in [
+            (SigningRoundCapacityShape::LowIndices, 12_651),
+            (SigningRoundCapacityShape::HighIndices, 12_747),
+        ] {
+            let fixture = signing_round_capacity_fixture(shape);
+            let geometry = signing_round_response_geometry(&fixture.response).unwrap();
+            assert_eq!(geometry.canonical_bytes, expected_bytes);
+            assert_eq!(geometry.fragment_count, MAX_SIGNING_ROUND_RESPONSE_FRAMES);
+            assert!(geometry.max_side <= MAX_SIDE);
+            assert!(geometry.qr_payload_bytes > MAX_SPEND_DISPLAY_BYTES);
+
+            let metadata = signing_round_response_display(&fixture.response, geometry).unwrap();
+            let metadata: serde_json::Value = serde_json::from_slice(&metadata).unwrap();
+            assert_eq!(
+                metadata["frameCount"].as_u64(),
+                Some(MAX_SIGNING_ROUND_RESPONSE_FRAMES as u64)
+            );
+            assert!(metadata.get("frames").is_none());
+
+            for index in 0..geometry.fragment_count {
+                let first =
+                    signing_round_response_frame(&fixture.response, geometry, index).unwrap();
+                let second =
+                    signing_round_response_frame(&fixture.response, geometry, index).unwrap();
+                assert_eq!(first.side, second.side);
+                assert_eq!(first.modules.as_slice(), second.modules.as_slice());
+                assert_eq!(first.modules.len(), first.side * first.side);
+                assert!(first.modules.iter().all(|byte| matches!(byte, b'0' | b'1')));
+            }
+        }
+
+        let one_over = signing_round_capacity_fixture(SigningRoundCapacityShape::OneOver);
+        assert!(matches!(
+            signing_round_response_geometry(&one_over.response),
+            Err(StableError::TransportLimit)
+        ));
+    }
 
     #[test]
     fn selected_network_display_accepts_and_labels_derived_export() {
@@ -958,6 +1001,7 @@ mod tests {
         assert_eq!(FRAGMENT_BYTES, 256);
         assert_eq!(MAX_FRAMES, 6);
         assert_eq!(MAX_SPEND_RESPONSE_FRAMES, 12);
+        assert_eq!(MAX_SIGNING_ROUND_RESPONSE_FRAMES, 32);
         assert_eq!(MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES, 12);
         assert_eq!(MAX_RESPONSE_DISPLAY_INPUT, 1_536);
         assert_eq!(MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT, 8 * 1_024);
