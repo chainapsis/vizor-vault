@@ -568,6 +568,11 @@ void main() {
         renderedEntry['details_sheets'] = detailsByViewport;
       }
       await tester.pumpWidget(const SizedBox.shrink());
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            AppVersionService.channel,
+            _catalogMetadataCall,
+          );
     }
 
     for (final viewport in [..._phoneViewports, ..._denseViewports]) {
