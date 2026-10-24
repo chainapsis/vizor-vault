@@ -6,6 +6,10 @@ import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'task_components.dart';
 
+const _sharedScanGeometryMessage =
+    'Show a signing request or receiving address from your wallet app.';
+const _sharedScanProgressHeight = 6.0;
+
 /// The stable camera presentation shared by neutral and selected QR scans.
 ///
 /// Selection changes only the status copy and progress value. The camera,
@@ -33,44 +37,68 @@ class SharedScanPresentation extends StatelessWidget {
   final bool cancelEnabled;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: hazeAppBar(
-      context,
-      title: const Text('Scan request'),
-      trailing: trailing,
-    ),
-    body: SafeArea(
-      child: HazePage(
-        child: LayoutBuilder(
-          builder:
-              (context, bounds) => SingleChildScrollView(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: bounds.maxHeight),
-                  child: Align(
-                    alignment: Alignment.bottomCenter,
-                    child: SharedScanViewport(
-                      maxSide: bounds.maxWidth,
-                      camera: camera,
-                      message: message,
-                      contextLabel: contextLabel,
-                      progress: progress,
-                      verifying: verifying,
+  Widget build(BuildContext context) {
+    final compactHeight = usesCompactConsentLayout(context);
+    return Scaffold(
+      appBar: hazeAppBar(
+        context,
+        title: compactHeight
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Scan request'),
+                  ExcludeSemantics(
+                    child: SizedBox(
+                      key: const ValueKey('shared-scan-context-slot'),
+                      width: double.infinity,
+                      child: Text(
+                        contextLabel ?? ' ',
+                        maxLines: 1,
+                        style: Theme.of(context).textTheme.labelSmall,
+                      ),
                     ),
+                  ),
+                ],
+              )
+            : const Text('Scan request'),
+        trailing: trailing,
+      ),
+      body: SafeArea(
+        child: HazePage(
+          verticalInset: compactHeight ? 0 : HazeSpacing.md,
+          child: LayoutBuilder(
+            builder: (context, bounds) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: bounds.maxHeight),
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: SharedScanViewport(
+                    maxSide: bounds.maxWidth,
+                    maxHeight: bounds.maxHeight,
+                    compactHeight: compactHeight,
+                    camera: camera,
+                    message: message,
+                    contextLabel: contextLabel,
+                    progress: progress,
+                    verifying: verifying,
                   ),
                 ),
               ),
+            ),
+          ),
         ),
       ),
-    ),
-    bottomNavigationBar: HazeActionDock(
-      key: const ValueKey('shared-scan-action-dock'),
-      child: HazeButton(
-        label: 'Cancel',
-        kind: HazeButtonKind.secondary,
-        onPressed: cancelEnabled ? onCancel : null,
+      bottomNavigationBar: HazeActionDock(
+        key: const ValueKey('shared-scan-action-dock'),
+        child: HazeButton(
+          label: 'Cancel',
+          kind: HazeButtonKind.secondary,
+          onPressed: cancelEnabled ? onCancel : null,
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class SharedScanViewport extends StatelessWidget {
@@ -82,6 +110,8 @@ class SharedScanViewport extends StatelessWidget {
     this.progress,
     this.verifying = false,
     this.maxSide = double.infinity,
+    this.maxHeight = double.infinity,
+    this.compactHeight = false,
   });
 
   final Widget camera;
@@ -90,85 +120,142 @@ class SharedScanViewport extends StatelessWidget {
   final double? progress;
   final bool verifying;
   final double maxSide;
+  final double maxHeight;
+  final bool compactHeight;
 
   @override
   Widget build(BuildContext context) {
-    final textStyle = Theme.of(context).textTheme.bodyMedium;
-    final lineHeight = _lineHeight(context, textStyle);
-    final semanticsLabel =
-        contextLabel == null ? message : '$contextLabel. $message';
+    final textStyle = compactHeight
+        ? Theme.of(context).textTheme.bodySmall
+        : Theme.of(context).textTheme.bodyMedium;
+    final semanticsLabel = contextLabel == null
+        ? message
+        : '$contextLabel. $message';
     return Semantics(
       container: true,
       liveRegion: true,
       label: semanticsLabel,
       child: ExcludeSemantics(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: compactHeight
+            ? _compactContent(context, textStyle)
+            : _standardContent(context, textStyle),
+      ),
+    );
+  }
+
+  Widget _standardContent(BuildContext context, TextStyle? textStyle) {
+    final lineHeight = _lineHeight(context, textStyle);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ConstrainedBox(
+          key: const ValueKey('shared-scan-context-slot'),
+          constraints: BoxConstraints(minHeight: lineHeight),
+          child: Text(contextLabel ?? '', style: textStyle),
+        ),
+        const SizedBox(height: HazeSpacing.sm),
+        Center(child: _cameraSurface(context, maxSide)),
+        const SizedBox(height: HazeSpacing.md),
+        ConstrainedBox(
+          key: const ValueKey('shared-scan-message-slot'),
+          constraints: BoxConstraints(minHeight: lineHeight * 4),
+          child: Text(message, style: textStyle),
+        ),
+        const SizedBox(height: HazeSpacing.sm),
+        _progress(context),
+      ],
+    );
+  }
+
+  Widget _compactContent(BuildContext context, TextStyle? textStyle) {
+    final width = maxSide.isFinite ? maxSide : MediaQuery.sizeOf(context).width;
+    final messageHeight = [
+      _textHeight(context, textStyle, message, width),
+      _textHeight(context, textStyle, _sharedScanGeometryMessage, width),
+    ].reduce((left, right) => left > right ? left : right);
+    final fixedHeight =
+        HazeSpacing.xs +
+        messageHeight +
+        HazeSpacing.xs +
+        _sharedScanProgressHeight;
+    final heightBudget = maxHeight.isFinite
+        ? (maxHeight - fixedHeight).clamp(0.0, double.infinity)
+        : width;
+    final cameraSide = width < heightBudget ? width : heightBudget;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Center(child: _cameraSurface(context, cameraSide)),
+        const SizedBox(height: HazeSpacing.xs),
+        ConstrainedBox(
+          key: const ValueKey('shared-scan-message-slot'),
+          constraints: BoxConstraints(minHeight: messageHeight),
+          child: Text(message, style: textStyle),
+        ),
+        const SizedBox(height: HazeSpacing.xs),
+        _progress(context),
+      ],
+    );
+  }
+
+  Widget _cameraSurface(BuildContext context, double side) => ConstrainedBox(
+    constraints: BoxConstraints(maxWidth: side),
+    child: AspectRatio(
+      key: const ValueKey('scan-viewport-square'),
+      aspectRatio: 1,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(HazeRadii.surface),
+        child: Stack(
+          key: const ValueKey('shared-scan-camera-stack'),
+          fit: StackFit.expand,
           children: [
-            ConstrainedBox(
-              key: const ValueKey('shared-scan-context-slot'),
-              constraints: BoxConstraints(minHeight: lineHeight),
-              child: Text(contextLabel ?? '', style: textStyle),
+            const ColoredBox(
+              key: ValueKey('shared-scan-black-backing'),
+              color: Colors.black,
             ),
-            const SizedBox(height: HazeSpacing.sm),
-            Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: maxSide),
-                child: AspectRatio(
-                  key: const ValueKey('scan-viewport-square'),
-                  aspectRatio: 1,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(HazeRadii.surface),
-                    child: Stack(
-                      key: const ValueKey('shared-scan-camera-stack'),
-                      fit: StackFit.expand,
-                      children: [
-                        const ColoredBox(
-                          key: ValueKey('shared-scan-black-backing'),
-                          color: Colors.black,
-                        ),
-                        camera,
-                        const IgnorePointer(
-                          child: CustomPaint(painter: _ScanCorners()),
-                        ),
-                        if (verifying)
-                          const ColoredBox(
-                            color: Color(0xB3000000),
-                            child: Center(
-                              child: CircularProgressIndicator(
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
+            camera,
+            const IgnorePointer(child: CustomPaint(painter: _ScanCorners())),
+            if (verifying)
+              const ColoredBox(
+                color: Color(0xB3000000),
+                child: Center(
+                  child: CircularProgressIndicator(color: Colors.white),
                 ),
               ),
-            ),
-            const SizedBox(height: HazeSpacing.md),
-            ConstrainedBox(
-              key: const ValueKey('shared-scan-message-slot'),
-              constraints: BoxConstraints(minHeight: lineHeight * 4),
-              child: Text(message, style: textStyle),
-            ),
-            const SizedBox(height: HazeSpacing.sm),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(HazeRadii.pill),
-              child: LinearProgressIndicator(
-                key: const ValueKey('shared-scan-progress'),
-                minHeight: 6,
-                borderRadius: BorderRadius.circular(3),
-                value: verifying ? 1 : (progress ?? 0).clamp(0, 1),
-                color: Theme.of(context).colorScheme.primary,
-                backgroundColor: context.raisedSurface,
-              ),
-            ),
           ],
         ),
       ),
-    );
+    ),
+  );
+
+  Widget _progress(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(HazeRadii.pill),
+    child: LinearProgressIndicator(
+      key: const ValueKey('shared-scan-progress'),
+      minHeight: _sharedScanProgressHeight,
+      borderRadius: BorderRadius.circular(3),
+      value: verifying ? 1 : (progress ?? 0).clamp(0, 1),
+      color: Theme.of(context).colorScheme.primary,
+      backgroundColor: context.raisedSurface,
+    ),
+  );
+
+  double _textHeight(
+    BuildContext context,
+    TextStyle? style,
+    String text,
+    double width,
+  ) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: width);
+    final height = painter.height;
+    painter.dispose();
+    return height;
   }
 
   double _lineHeight(BuildContext context, TextStyle? style) {
@@ -189,12 +276,11 @@ class _ScanCorners extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint =
-        Paint()
-          ..color = Colors.white
-          ..strokeWidth = 3
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round;
+    final paint = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 3
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
     const inset = 16.0;
     const length = 20.0;
     for (final (x, y, dx, dy) in [

@@ -235,19 +235,27 @@ void main() {
           final cancel = find.text('Cancel');
           expect(camera.hitTestable(), findsOneWidget);
           expect(cancel.hitTestable(), findsOneWidget);
-          expect(guidance.hitTestable(), dense ? findsNothing : findsOneWidget);
+          expect(guidance.hitTestable(), findsOneWidget);
           expect(tester.widget<LinearProgressIndicator>(progress).value, 0);
           expect(
             find.byKey(const ValueKey('scroll-bottom-fade')),
             findsNothing,
           );
           final viewport = tester.getRect(camera);
+          final messageSlot = tester.getRect(
+            find.byKey(const ValueKey('shared-scan-message-slot')),
+          );
+          final progressRect = tester.getRect(progress);
           final initialCancel = tester.getRect(cancel);
           expect(viewport.center.dy, lessThan(initialCancel.top));
-          if (!dense) {
-            expect(viewport.bottom, lessThan(initialCancel.top));
-            expect(progress.hitTestable(), findsOneWidget);
-          }
+          expect(viewport.bottom, lessThan(initialCancel.top));
+          expect(
+            tester.getRect(guidance).bottom,
+            lessThanOrEqualTo(initialCancel.top),
+          );
+          expect(progressRect.bottom, lessThanOrEqualTo(initialCancel.top));
+          expect(progress.hitTestable(), findsOneWidget);
+          if (dense) expect(viewport.width, greaterThanOrEqualTo(100));
           await _capture(tester, boundary, name, 'empty');
 
           final scroll = tester.state<ScrollableState>(
@@ -258,27 +266,21 @@ void main() {
                 )
                 .first,
           );
-          if (dense) {
-            expect(scroll.position.maxScrollExtent, greaterThan(0));
-          }
-          await tester.ensureVisible(guidance);
-          await tester.ensureVisible(progress);
-          await _frames(tester);
-          expect(guidance.hitTestable(), findsOneWidget);
-          expect(progress.hitTestable(), findsOneWidget);
-          expect(cancel.hitTestable(), findsOneWidget);
-          expect(tester.getRect(cancel), initialCancel);
-          scroll.position.jumpTo(scroll.position.maxScrollExtent);
-          await tester.pump();
-          expect(scroll.position.pixels, scroll.position.maxScrollExtent);
-          expect(guidance.hitTestable(), findsOneWidget);
-          expect(progress.hitTestable(), findsOneWidget);
-          expect(cancel.hitTestable(), findsOneWidget);
-          expect(tester.getRect(cancel), initialCancel);
+          expect(scroll.position.maxScrollExtent, 0);
+          expect(scroll.position.pixels, 0);
           expect(tester.takeException(), isNull);
 
           service.emitProgress(controller.operationId!, remainingMs: 120000);
           await _frames(tester);
+          expect(tester.getRect(camera), viewport);
+          expect(
+            tester.getRect(
+              find.byKey(const ValueKey('shared-scan-message-slot')),
+            ),
+            messageSlot,
+          );
+          expect(tester.getRect(progress), progressRect);
+          expect(tester.getRect(cancel), initialCancel);
           await _capture(tester, boundary, name, 'receiving');
           service.emitScanReady(controller.operationId!, remainingMs: 120000);
           await _frames(tester);
@@ -291,6 +293,15 @@ void main() {
                 .value,
             1,
           );
+          expect(tester.getRect(camera), viewport);
+          expect(
+            tester.getRect(
+              find.byKey(const ValueKey('shared-scan-message-slot')),
+            ),
+            messageSlot,
+          );
+          expect(tester.getRect(progress), progressRect);
+          expect(tester.getRect(cancel), initialCancel);
           expect(
             find.byType(CircularProgressIndicator).hitTestable(),
             findsOneWidget,
