@@ -392,7 +392,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                     : math.min(
                                         constraints.maxWidth,
                                         4 +
-                                            _knobDiameter +
+                                            (_knobDiameter + height) / 2 +
                                             travel * _position.value,
                                       );
                                 return Stack(
@@ -406,7 +406,15 @@ class _SlideToApproveState extends State<SlideToApprove>
                                           ),
                                           width: fillWidth,
                                           height: double.infinity,
-                                          child: ColoredBox(color: fill),
+                                          child: DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              color: fill,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    height / 2,
+                                                  ),
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -418,7 +426,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                         'slide-to-approve-label',
                                       ),
                                     ),
-                                    ClipRect(
+                                    ClipRRect(
                                       clipper: _LeadingClipper(fillWidth),
                                       child: _label(
                                         context,
@@ -597,14 +605,16 @@ double _approvalTrackHeight(BuildContext context, double width, String label) {
   return height;
 }
 
-class _LeadingClipper extends CustomClipper<Rect> {
+class _LeadingClipper extends CustomClipper<RRect> {
   const _LeadingClipper(this.width);
 
   final double width;
 
   @override
-  Rect getClip(Size size) =>
-      Rect.fromLTWH(0, 0, width.clamp(0, size.width), size.height);
+  RRect getClip(Size size) => RRect.fromRectAndRadius(
+    Rect.fromLTWH(0, 0, width.clamp(0, size.width), size.height),
+    Radius.circular(size.height / 2),
+  );
 
   @override
   bool shouldReclip(_LeadingClipper oldClipper) => oldClipper.width != width;
