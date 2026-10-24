@@ -2759,6 +2759,10 @@ class RecoveryInstrumentation : Instrumentation() {
             awaitFlutter(when {
                 voting && fixture.round > 0 -> "Continue voting delegation"
                 voting -> "Delegate voting power"
+                fixture.case in setOf(
+                    "base-owned-transparent-two-round",
+                    "nfkd-hidden-owned-transparent-two-round",
+                ) && fixture.round == 0 -> "Review internal move"
                 else -> "Review payment"
             })
             if (voting) verifyVotingRoundReview(fixture.case)

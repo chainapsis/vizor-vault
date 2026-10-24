@@ -927,7 +927,7 @@ final class AppFlowUITests: XCTestCase {
 
     tap("Scan request")
     allowCameraIfPrompted()
-    wait("Review payment")
+    wait("Review internal move")
     wait("Request 1 of 2")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     slideToApprove(currentSharedSigningAction())
@@ -983,7 +983,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Scan request")
     allowCameraIfPrompted()
     for round in 0..<2 {
-      wait("Review payment")
+      wait(round == 0 ? "Review internal move" : "Review payment")
       XCTAssertFalse(app.alerts["Synthetic key access"].exists)
       slideToApprove(currentSharedSigningAction())
       authenticate("Allow")
