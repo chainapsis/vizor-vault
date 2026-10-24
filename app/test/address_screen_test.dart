@@ -16,13 +16,13 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/product_shell.dart';
-import 'package:vault/ui/qr_camera.dart';
 import 'package:vault/ui/vault_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/unified_scan_fakes.dart';
 import 'support/passphrase_fakes.dart';
 
 const _externalTitle = 'Receive address verified';
@@ -40,9 +40,11 @@ Future<AddressController> _externalResult(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final service = RecordingAddressService()
-    ..onVerify = ((id, handle) async =>
-        addressResult(id, handle, name: 'rotated_external'));
+  final service =
+      RecordingAddressService()
+        ..onVerify =
+            ((id, handle) async =>
+                addressResult(id, handle, name: 'rotated_external'));
   final controller = AddressController(
     service,
     camera: RequestCamera(),
@@ -126,9 +128,11 @@ void main() {
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.resetPhysicalSize);
           addTearDown(tester.view.resetDevicePixelRatio);
-          final service = RecordingAddressService()
-            ..onVerify = ((id, handle) async =>
-                addressResult(id, handle, name: name));
+          final service =
+              RecordingAddressService()
+                ..onVerify =
+                    ((id, handle) async =>
+                        addressResult(id, handle, name: name));
           final controller = AddressController(
             service,
             camera: RequestCamera(),
@@ -150,14 +154,15 @@ void main() {
           await tester.pumpWidget(
             MaterialApp(
               theme: buildAppTheme(theme),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(
-                  textScaler: TextScaler.linear(scale),
-                  padding: const EdgeInsets.only(top: 47, bottom: 34),
-                  viewPadding: const EdgeInsets.only(top: 47, bottom: 34),
-                ),
-                child: child!,
-              ),
+              builder:
+                  (context, child) => MediaQuery(
+                    data: MediaQuery.of(context).copyWith(
+                      textScaler: TextScaler.linear(scale),
+                      padding: const EdgeInsets.only(top: 47, bottom: 34),
+                      viewPadding: const EdgeInsets.only(top: 47, bottom: 34),
+                    ),
+                    child: child!,
+                  ),
               home: RepaintBoundary(
                 key: boundary,
                 child: AddressScreen(
@@ -258,9 +263,11 @@ void main() {
       );
       const fixture = 'rotated_external';
       final address = addressFields(fixture)['address'] as String;
-      final service = RecordingAddressService()
-        ..onVerify = ((id, handle) async =>
-            addressResult(id, handle, name: fixture));
+      final service =
+          RecordingAddressService()
+            ..onVerify =
+                ((id, handle) async =>
+                    addressResult(id, handle, name: fixture));
       final controller = AddressController(
         service,
         camera: RequestCamera(),
@@ -334,30 +341,31 @@ void main() {
           tester,
           size: Size(width, width == 390 ? 844 : 568),
         );
-        final titleLeft = tester
-            .getTopLeft(find.text('Check receive address'))
-            .dx;
+        final titleLeft =
+            tester.getTopLeft(find.text('Check receive address')).dx;
         expect(titleLeft, closeTo(inset, 1));
         final edges = <String, double>{
           'status notice': tester.getTopLeft(find.byType(HazeNotice).first).dx,
-          'address well': tester
-              .getTopLeft(
-                find
-                    .ancestor(
-                      of: find.text('Shielded address'),
-                      matching: find.byType(Container),
-                    )
-                    .first,
-              )
-              .dx,
-          'decision dock': tester
-              .getTopLeft(
-                find.ancestor(
-                  of: find.text('Hide and return home'),
-                  matching: find.byType(FilledButton),
-                ),
-              )
-              .dx,
+          'address well':
+              tester
+                  .getTopLeft(
+                    find
+                        .ancestor(
+                          of: find.text('Shielded address'),
+                          matching: find.byType(Container),
+                        )
+                        .first,
+                  )
+                  .dx,
+          'decision dock':
+              tester
+                  .getTopLeft(
+                    find.ancestor(
+                      of: find.text('Hide and return home'),
+                      matching: find.byType(FilledButton),
+                    ),
+                  )
+                  .dx,
         };
         for (final MapEntry(:key, :value) in edges.entries) {
           expect(value, closeTo(titleLeft, 1), reason: key);
@@ -377,6 +385,7 @@ void main() {
       final native = CustodyObservationNative();
       final signer = VaultController(native);
       final service = RecordingAddressService();
+      final unified = RecordingUnifiedScanService(selectionKind: 'address');
       final vault = MemoryVaultService(
         state: VaultState.locked,
         profile: RecoveryProfile.androidStrongBox.wireId,
@@ -389,41 +398,32 @@ void main() {
         sharedSpendService: RecordingSharedSpendService(),
         addressService: service,
         addressCameraService: RequestCamera(),
+        unifiedScanService: unified,
+        unifiedCameraService: RequestCamera(),
         waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
       );
       addTearDown(() async {
         app.dispose();
         signer.dispose();
         await service.privacy.close();
+        await unified.dispose();
       });
       await app.refreshInventory();
-      CameraResult? emit;
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
           home: ProductShell(
             controller: app,
-            cameraBuilder: (_, onResult) {
-              emit = onResult;
-              return const Text('Injected camera');
-            },
+            cameraBuilder: (_, _) => const Text('Injected camera'),
           ),
         ),
       );
-      await tester.scrollUntilVisible(
-        find.text('Check receive address').hitTestable(),
-        250,
-      );
-      await tester.ensureVisible(find.text('Check receive address'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Check receive address'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Scan address'));
+      await tester.ensureVisible(find.text('Scan request'));
+      await tester.tap(find.text('Scan request').hitTestable());
       await tester.pumpAndSettle();
       expect(find.text('Injected camera'), findsOneWidget);
       expect(service.verifications, isEmpty);
-      final handle = app.addresses.scanHandle!;
-      emit!({'ok': true, 'handle': handle, 'status': 'addressAccepted'});
+      unified.emitCandidate();
       await tester.pumpAndSettle();
       expect(find.text('Injected camera'), findsNothing);
       expect(find.text(_externalTitle), findsOneWidget);
@@ -480,8 +480,8 @@ void main() {
       await app.refreshInventory();
       app.openAddressCheck();
       await app.addresses.start();
-      service.onAcknowledge = (_) async =>
-          throw const NativeFailure('vault_storage');
+      service.onAcknowledge =
+          (_) async => throw const NativeFailure('vault_storage');
       await app.closeAddressCheck();
       await tester.pumpWidget(MaterialApp(home: ProductShell(controller: app)));
       await tester.pump();

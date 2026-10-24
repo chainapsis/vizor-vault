@@ -1,0 +1,434 @@
+import 'package:flutter/services.dart';
+
+import 'address_service.dart';
+import 'native_service.dart';
+import 'privacy_events.dart';
+import 'qr_lifetime.dart';
+import 'shared_spend_service.dart';
+
+const _stableUnifiedFailureCodes = {
+  'inactive',
+  'busy',
+  'cancelled',
+  'expired',
+  'denied',
+  'unavailable',
+  'camera_permission',
+  'network_mismatch',
+  'resource_limit',
+  'storage',
+  'native',
+};
+
+final class UnifiedScanSession {
+  const UnifiedScanSession._({
+    required this.id,
+    required this.handle,
+    required this.generation,
+    required this.lifetime,
+  });
+
+  final String id;
+  final String handle;
+  final int generation;
+  final QrLifetime lifetime;
+
+  factory UnifiedScanSession.fromReply(Object? value, String id) {
+    final map = _exactMap(value, const {
+      'version',
+      'id',
+      'handle',
+      'generation',
+      'phase',
+      'lifetime',
+    });
+    if (!isPrivateOperationId(id) ||
+        map['version'] is! int ||
+        map['version'] != 1 ||
+        map['id'] != id ||
+        id == '0' * 64 ||
+        map['phase'] != 'scanning' ||
+        !isPrivateOperationId(map['handle']) ||
+        map['handle'] == '0' * 64 ||
+        map['generation'] is! int ||
+        (map['generation'] as int) < 1 ||
+        (map['generation'] as int) > 0x7fffffffffffffff) {
+      throw const NativeFailure('invalid_unified_scan_session');
+    }
+    return UnifiedScanSession._(
+      id: id,
+      handle: map['handle'] as String,
+      generation: map['generation'] as int,
+      lifetime: _lifetime(map['lifetime']),
+    );
+  }
+}
+
+sealed class UnifiedScanEvent {
+  const UnifiedScanEvent(this.id, this.handle, this.generation);
+
+  final String id;
+  final String handle;
+  final int generation;
+
+  factory UnifiedScanEvent.fromNative(Object? value) {
+    try {
+      final map = _exactMap(value, const {
+        'version',
+        'id',
+        'handle',
+        'generation',
+        'phase',
+        'result',
+      });
+      if (map['version'] is! int ||
+          map['version'] != 1 ||
+          !isPrivateOperationId(map['id']) ||
+          map['id'] == '0' * 64 ||
+          !isPrivateOperationId(map['handle']) ||
+          map['handle'] == '0' * 64 ||
+          map['generation'] is! int ||
+          (map['generation'] as int) < 1 ||
+          (map['generation'] as int) > 0x7fffffffffffffff) {
+        throw const FormatException();
+      }
+      final id = map['id'] as String;
+      final handle = map['handle'] as String;
+      final generation = map['generation'] as int;
+      return switch (map['phase']) {
+        'unsupported' => _unsupported(map['result'], id, handle, generation),
+        'candidate' => _candidate(map['result'], id, handle, generation),
+        'error' => _error(map['result'], id, handle, generation),
+        _ => throw const FormatException(),
+      };
+    } catch (failure) {
+      if (failure is NativeFailure &&
+          _stableUnifiedFailureCodes.contains(failure.code)) {
+        rethrow;
+      }
+      throw const NativeFailure('invalid_unified_scan_event');
+    }
+  }
+
+  static UnifiedScanUnsupported _unsupported(
+    Object? value,
+    String id,
+    String handle,
+    int generation,
+  ) {
+    final result = _exactMap(value, const {'code'});
+    if (result['code'] != 'unsupported_qr') throw const FormatException();
+    return UnifiedScanUnsupported._(id, handle, generation);
+  }
+
+  static UnifiedScanCandidate _candidate(
+    Object? value,
+    String id,
+    String handle,
+    int generation,
+  ) {
+    final result = _exactMap(value, const {'lifetime'});
+    return UnifiedScanCandidate._(
+      id,
+      handle,
+      generation,
+      _lifetime(result['lifetime']),
+    );
+  }
+
+  static UnifiedScanError _error(
+    Object? value,
+    String id,
+    String handle,
+    int generation,
+  ) {
+    final result = _exactMap(value, const {'code'});
+    final code = result['code'];
+    if (code is! String || !_stableUnifiedFailureCodes.contains(code)) {
+      throw const FormatException();
+    }
+    return UnifiedScanError._(id, handle, generation, NativeFailure(code));
+  }
+}
+
+final class UnifiedScanUnsupported extends UnifiedScanEvent {
+  const UnifiedScanUnsupported._(super.id, super.handle, super.generation);
+}
+
+final class UnifiedScanCandidate extends UnifiedScanEvent {
+  const UnifiedScanCandidate._(
+    super.id,
+    super.handle,
+    super.generation,
+    this.lifetime,
+  );
+
+  final QrLifetime lifetime;
+}
+
+final class UnifiedScanError extends UnifiedScanEvent {
+  const UnifiedScanError._(
+    super.id,
+    super.handle,
+    super.generation,
+    this.failure,
+  );
+
+  final NativeFailure failure;
+}
+
+enum UnifiedRequestState { scanning, scanReady }
+
+sealed class UnifiedScanSelection {
+  const UnifiedScanSelection(this.selectedHandle);
+  final String selectedHandle;
+
+  factory UnifiedScanSelection.fromReply(
+    Object? value,
+    UnifiedScanSession session,
+    QrLifetime maximumLifetime,
+  ) {
+    final map = _exactMap(
+      value,
+      value is Map && value['selection'] == 'request'
+          ? const {
+            'version',
+            'id',
+            'handle',
+            'generation',
+            'selection',
+            'session',
+            'requestState',
+          }
+          : const {
+            'version',
+            'id',
+            'handle',
+            'generation',
+            'selection',
+            'session',
+          },
+    );
+    _requireIdentity(map, session);
+    final UnifiedScanSelection selection;
+    switch (map['selection']) {
+      case 'request':
+        final selected = SharedSpendScanSession.fromUnifiedReply(
+          map['session'],
+          session.id,
+        );
+        final state = switch (map['requestState']) {
+          'scanning' => UnifiedRequestState.scanning,
+          'scanReady' => UnifiedRequestState.scanReady,
+          _ => throw const NativeFailure('invalid_unified_scan_selection'),
+        };
+        selection = UnifiedRequestSelection._(selected, state);
+      case 'address':
+        selection = UnifiedAddressSelection._(
+          AddressScanSession.fromReply(
+            _asStringMap(map['session']),
+            session.id,
+          ),
+        );
+      default:
+        throw const NativeFailure('invalid_unified_scan_selection');
+    }
+    if (selection.selectedHandle == '0' * 64 ||
+        selection.selectedHandle == session.handle ||
+        !_lifetimeDoesNotExtend(
+          maximumLifetime,
+          _selectionLifetime(selection),
+        )) {
+      throw const NativeFailure('invalid_unified_scan_selection');
+    }
+    return selection;
+  }
+}
+
+final class UnifiedRequestSelection extends UnifiedScanSelection {
+  UnifiedRequestSelection._(this.session, this.requestState)
+    : super(session.handle);
+  final SharedSpendScanSession session;
+  final UnifiedRequestState requestState;
+}
+
+final class UnifiedAddressSelection extends UnifiedScanSelection {
+  UnifiedAddressSelection._(this.session) : super(session.handle);
+  final AddressScanSession session;
+}
+
+abstract interface class UnifiedScanService {
+  Stream<UnifiedScanEvent> get events;
+  Stream<String> get privacyRevocations;
+  Future<UnifiedScanSession> start(String id);
+  Future<UnifiedScanSelection> acknowledgeHidden(
+    UnifiedScanSession session,
+    QrLifetime maximumLifetime,
+  );
+  Future<void> acknowledgeSelection(
+    UnifiedScanSession session,
+    UnifiedScanSelection selection,
+  );
+  Future<void> cancel(UnifiedScanSession session);
+  Future<void> acknowledgeCancelledHidden(UnifiedScanSession session);
+}
+
+final class PlatformUnifiedScanService implements UnifiedScanService {
+  PlatformUnifiedScanService()
+    : _privacy = PlatformPrivacyEvents.instance,
+      _channel = const MethodChannel('com.chainapsis.seal/native');
+
+  final PlatformPrivacyEvents _privacy;
+  final MethodChannel _channel;
+
+  @override
+  Stream<UnifiedScanEvent> get events =>
+      _privacy.unifiedScanEvents.map(UnifiedScanEvent.fromNative);
+
+  @override
+  Stream<String> get privacyRevocations =>
+      _privacy.forOperation(PrivateOperation.unifiedScan);
+
+  @override
+  Future<UnifiedScanSession> start(String id) async {
+    _requireId(id);
+    return UnifiedScanSession.fromReply(
+      await _invoke('startUnifiedScan', {'version': 1, 'id': id}),
+      id,
+    );
+  }
+
+  @override
+  Future<UnifiedScanSelection> acknowledgeHidden(
+    UnifiedScanSession session,
+    QrLifetime maximumLifetime,
+  ) async {
+    return UnifiedScanSelection.fromReply(
+      await _invoke('acknowledgeUnifiedScanHidden', _identity(session)),
+      session,
+      maximumLifetime,
+    );
+  }
+
+  @override
+  Future<void> acknowledgeSelection(
+    UnifiedScanSession session,
+    UnifiedScanSelection selection,
+  ) => _expectStatus(
+    'acknowledgeUnifiedScanSelection',
+    {
+      ..._identity(session),
+      'selection': selection is UnifiedRequestSelection ? 'request' : 'address',
+      'selectedHandle': selection.selectedHandle,
+    },
+    session,
+    const {'adopted'},
+  );
+
+  @override
+  Future<void> cancel(UnifiedScanSession session) => _expectStatus(
+    'cancelUnifiedScan',
+    _identity(session),
+    session,
+    const {'revoked', 'absent'},
+  );
+
+  @override
+  Future<void> acknowledgeCancelledHidden(UnifiedScanSession session) =>
+      _expectStatus(
+        'acknowledgeUnifiedScanCancelledHidden',
+        _identity(session),
+        session,
+        const {'closed'},
+      );
+
+  Map<String, dynamic> _identity(UnifiedScanSession session) => {
+    'version': 1,
+    'id': session.id,
+    'handle': session.handle,
+    'generation': session.generation,
+  };
+
+  Future<void> _expectStatus(
+    String method,
+    Map<String, dynamic> arguments,
+    UnifiedScanSession session,
+    Set<String> statuses,
+  ) async {
+    final map = _exactMap(await _invoke(method, arguments), const {
+      'version',
+      'id',
+      'handle',
+      'generation',
+      'status',
+    });
+    _requireIdentity(map, session);
+    if (!statuses.contains(map['status'])) {
+      throw const NativeFailure('unified_scan_cleanup');
+    }
+  }
+
+  Future<Object?> _invoke(String method, Map<String, dynamic> arguments) async {
+    try {
+      return await _channel.invokeMethod<Object?>(method, arguments);
+    } on PlatformException catch (failure) {
+      throw NativeFailure(
+        _stableUnifiedFailureCodes.contains(failure.code)
+            ? failure.code
+            : 'unified_scan_unavailable',
+      );
+    } catch (_) {
+      throw const NativeFailure('unified_scan_unavailable');
+    }
+  }
+}
+
+Map<String, dynamic> _exactMap(Object? value, Set<String> keys) {
+  if (value is! Map ||
+      value.length != keys.length ||
+      !value.keys.every(keys.contains)) {
+    throw const NativeFailure('invalid_unified_scan_reply');
+  }
+  return Map<String, dynamic>.from(value);
+}
+
+Map<String, dynamic>? _asStringMap(Object? value) =>
+    value is Map ? Map<String, dynamic>.from(value) : null;
+
+void _requireId(String id) {
+  if (!isPrivateOperationId(id) || id == '0' * 64) {
+    throw const NativeFailure('invalid_unified_scan_session');
+  }
+}
+
+void _requireIdentity(Map<String, dynamic> value, UnifiedScanSession session) {
+  if (value['version'] is! int ||
+      value['version'] != 1 ||
+      value['id'] != session.id ||
+      value['handle'] != session.handle ||
+      value['generation'] is! int ||
+      value['generation'] != session.generation) {
+    throw const NativeFailure('invalid_unified_scan_reply');
+  }
+}
+
+QrLifetime _lifetime(Object? value) {
+  try {
+    return QrLifetime.fromNative(value);
+  } catch (_) {
+    throw const NativeFailure('invalid_unified_scan_reply');
+  }
+}
+
+QrLifetime _selectionLifetime(UnifiedScanSelection selection) =>
+    switch (selection) {
+      UnifiedRequestSelection(:final session) => session.lifetime,
+      UnifiedAddressSelection(:final session) => session.lifetime,
+    };
+
+bool _lifetimeDoesNotExtend(QrLifetime maximum, QrLifetime selected) {
+  if (maximum is UntimedQrLifetime) return selected is UntimedQrLifetime;
+  return maximum is TimedQrLifetime &&
+      selected is TimedQrLifetime &&
+      selected.remaining <= maximum.remaining;
+}

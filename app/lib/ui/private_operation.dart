@@ -7,6 +7,7 @@ enum PrivateOperationKind {
   account,
   request,
   address,
+  unifiedScan,
   retirement,
 }
 
@@ -16,8 +17,9 @@ enum PrivateCloseOutcome { released, retainedResponse, failed }
 
 /// A presentation lease does not replace or grant a native custody lease.
 final class PrivateOperationLease {
-  PrivateOperationLease._(this.kind, this.generation);
-  final PrivateOperationKind kind;
+  PrivateOperationLease._(this._kind, this.generation);
+  PrivateOperationKind _kind;
+  PrivateOperationKind get kind => _kind;
   final int generation;
   PrivateOperationPhase _phase = PrivateOperationPhase.opening;
   PrivateOperationPhase get phase => _phase;
@@ -44,6 +46,23 @@ final class PrivateOperationOwner {
       return false;
     }
     lease._phase = PrivateOperationPhase.nativeOwned;
+    return true;
+  }
+
+  bool transferUnified(
+    PrivateOperationLease lease,
+    PrivateOperationKind selected,
+  ) {
+    if (!owns(lease) ||
+        lease.phase != PrivateOperationPhase.nativeOwned ||
+        lease.kind != PrivateOperationKind.unifiedScan ||
+        !const {
+          PrivateOperationKind.request,
+          PrivateOperationKind.address,
+        }.contains(selected)) {
+      return false;
+    }
+    lease._kind = selected;
     return true;
   }
 

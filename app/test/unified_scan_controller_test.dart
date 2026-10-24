@@ -1,0 +1,442 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/camera_service.dart';
+import 'package:vault/data/qr_lifetime.dart';
+import 'package:vault/data/unified_scan_service.dart';
+import 'package:vault/ui/private_operation.dart';
+import 'package:vault/ui/unified_scan_controller.dart';
+
+const _neutral =
+    '2222222222222222222222222222222222222222222222222222222222222222';
+const _selected =
+    '3333333333333333333333333333333333333333333333333333333333333333';
+
+Map<String, dynamic> _lifetime(bool timed, [int remaining = 300000]) =>
+    timed ? {'kind': 'timed', 'remainingMs': remaining} : {'kind': 'untimed'};
+
+UnifiedScanSession _session(String id, {bool timed = true}) =>
+    UnifiedScanSession.fromReply({
+      'version': 1,
+      'id': id,
+      'handle': _neutral,
+      'generation': 7,
+      'phase': 'scanning',
+      'lifetime': _lifetime(timed),
+    }, id);
+
+UnifiedScanSelection _selection(
+  UnifiedScanSession session, {
+  bool timed = true,
+  String kind = 'request',
+  String requestState = 'scanning',
+  int remaining = 250000,
+}) => UnifiedScanSelection.fromReply(
+  {
+    'version': 1,
+    'id': session.id,
+    'handle': session.handle,
+    'generation': session.generation,
+    'selection': kind,
+    'session': {
+      'version': 1,
+      'id': session.id,
+      'handle': _selected,
+      if (kind == 'request') ...{
+        'phase': 'scanning',
+        'lifetime': _lifetime(timed, remaining),
+        'stagedFinalCandidate': false,
+      } else
+        'lifetime': _lifetime(timed, remaining),
+    },
+    if (kind == 'request') 'requestState': requestState,
+  },
+  session,
+  session.lifetime,
+);
+
+UnifiedScanEvent _event(
+  UnifiedScanSession session,
+  String phase, {
+  bool timed = true,
+  int remaining = 250000,
+  String? id,
+  String? handle,
+  int? generation,
+}) => UnifiedScanEvent.fromNative({
+  'version': 1,
+  'id': id ?? session.id,
+  'handle': handle ?? session.handle,
+  'generation': generation ?? session.generation,
+  'phase': phase,
+  'result':
+      phase == 'unsupported'
+          ? {'code': 'unsupported_qr'}
+          : {'lifetime': _lifetime(timed, remaining)},
+});
+
+final class _Camera implements CameraService {
+  int requests = 0;
+  bool allowed = true;
+  @override
+  Future<bool> requestPermission() async {
+    requests++;
+    return allowed;
+  }
+}
+
+final class _Prepared implements PreparedUnifiedSelection {
+  _Prepared(this.selectedHandle, this.log, this.onCleanup);
+  @override
+  final String selectedHandle;
+  final List<String> log;
+  final void Function(String handle) onCleanup;
+  PrivateCloseOutcome outcome = PrivateCloseOutcome.released;
+  int commits = 0;
+  int cleanups = 0;
+  @override
+  void commit() {
+    commits++;
+    log.add('commit');
+  }
+
+  @override
+  Future<PrivateCloseOutcome> cleanup() async {
+    cleanups++;
+    log.add('selected-cleanup');
+    if (outcome != PrivateCloseOutcome.failed) onCleanup(selectedHandle);
+    return outcome;
+  }
+}
+
+final class _Service implements UnifiedScanService {
+  _Service({this.timed = true});
+  final bool timed;
+  final eventsController = StreamController<UnifiedScanEvent>.broadcast(
+    sync: true,
+  );
+  final privacyController = StreamController<String>.broadcast(sync: true);
+  final log = <String>[];
+  final starts = <String>[];
+  final cancels = <String>[];
+  final cancelledHidden = <String>[];
+  final selectionAcks = <String>[];
+  bool passiveOwner = false;
+  bool selectionAckProcessed = false;
+  Completer<void>? selectionReceipt;
+  Completer<UnifiedScanSelection>? hiddenReply;
+  late UnifiedScanSession session;
+  UnifiedScanSelection? selection;
+
+  @override
+  Stream<UnifiedScanEvent> get events => eventsController.stream;
+  @override
+  Stream<String> get privacyRevocations => privacyController.stream;
+  @override
+  Future<UnifiedScanSession> start(String id) async {
+    starts.add(id);
+    passiveOwner = true;
+    selectionAckProcessed = false;
+    session = _session(id, timed: timed);
+    selection = _selection(session, timed: timed);
+    return session;
+  }
+
+  @override
+  Future<UnifiedScanSelection> acknowledgeHidden(
+    UnifiedScanSession session,
+    QrLifetime maximumLifetime,
+  ) async {
+    log.add('neutral-hidden-ack');
+    return hiddenReply?.future ?? selection!;
+  }
+
+  @override
+  Future<void> acknowledgeSelection(
+    UnifiedScanSession session,
+    UnifiedScanSelection selection,
+  ) async {
+    selectionAcks.add(selection.selectedHandle);
+    selectionAckProcessed = true;
+    log.add('selection-ack');
+    await selectionReceipt?.future;
+  }
+
+  @override
+  Future<void> cancel(UnifiedScanSession session) async {
+    cancels.add(session.id);
+    log.add('unified-cancel');
+  }
+
+  @override
+  Future<void> acknowledgeCancelledHidden(UnifiedScanSession session) async {
+    cancelledHidden.add(session.id);
+    passiveOwner = false;
+    log.add('unified-cancel-hidden-ack');
+  }
+
+  void cleanupSelected(String handle) {
+    expect(handle, selection!.selectedHandle);
+    passiveOwner = false;
+  }
+
+  Future<void> dispose() async {
+    await eventsController.close();
+    await privacyController.close();
+  }
+}
+
+Future<void> _flush([int count = 4]) async {
+  for (var i = 0; i < count; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+void main() {
+  final controllers = <UnifiedScanController>[];
+  final services = <_Service>[];
+  tearDown(() async {
+    for (final controller in controllers.reversed) {
+      if (controller.hasOwner) await controller.close();
+      controller.dispose();
+    }
+    controllers.clear();
+    await _flush();
+    for (final service in services.reversed) {
+      if (service.selectionReceipt case final receipt?
+          when !receipt.isCompleted) {
+        receipt.complete();
+      }
+      if (service.hiddenReply case final reply?
+          when !reply.isCompleted && service.selection != null) {
+        reply.complete(service.selection!);
+      }
+      await service.dispose();
+    }
+    services.clear();
+  });
+
+  ({
+    _Service service,
+    _Camera camera,
+    UnifiedScanController controller,
+    List<_Prepared> prepared,
+    List<String> log,
+  })
+  rig({bool timed = true, Duration Function()? now}) {
+    final service = _Service(timed: timed);
+    final camera = _Camera();
+    final prepared = <_Prepared>[];
+    final log = service.log;
+    final controller = UnifiedScanController(
+      service,
+      camera: camera,
+      now: now,
+      waitForHiddenFrame: () async => log.add('hidden-frame'),
+      prepareSelection: (selection) {
+        log.add('prepare');
+        final value = _Prepared(
+          selection.selectedHandle,
+          log,
+          service.cleanupSelected,
+        );
+        prepared.add(value);
+        return value;
+      },
+    );
+    services.add(service);
+    controllers.add(controller);
+    return (
+      service: service,
+      camera: camera,
+      controller: controller,
+      prepared: prepared,
+      log: log,
+    );
+  }
+
+  test(
+    'requests permission once and commits only after exact receipt',
+    () async {
+      final value = rig();
+      value.service.selectionReceipt = Completer<void>();
+      await value.controller.start();
+      expect(
+        value.controller.phase,
+        UnifiedScanPhase.scanning,
+        reason: value.controller.message,
+      );
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+      expect(value.camera.requests, 1);
+      expect(value.prepared, hasLength(1));
+      expect(value.prepared.single.commits, 0);
+      expect(value.controller.phase, UnifiedScanPhase.adopting);
+      expect(value.log, [
+        'hidden-frame',
+        'neutral-hidden-ack',
+        'prepare',
+        'selection-ack',
+      ]);
+      value.service.selectionReceipt!.complete();
+      await _flush();
+      expect(value.prepared.single.commits, 1);
+      expect(value.controller.hasOwner, isFalse);
+    },
+  );
+
+  test(
+    'unsupported guidance deduplicates and stale identity is ignored',
+    () async {
+      final value = rig();
+      var notifications = 0;
+      value.controller.addListener(() => notifications++);
+      await value.controller.start();
+      final baseline = notifications;
+      value.service.eventsController.add(
+        _event(value.service.session, 'unsupported'),
+      );
+      expect(value.controller.message, UnifiedScanController.guidance);
+      final once = notifications;
+      value.service.eventsController.add(
+        _event(value.service.session, 'unsupported'),
+      );
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate', generation: 8),
+      );
+      expect(notifications, once);
+      expect(once, baseline + 1);
+      expect(value.prepared, isEmpty);
+    },
+  );
+
+  test('background before preparation drains only the neutral owner', () async {
+    final value = rig();
+    value.service.hiddenReply = Completer<UnifiedScanSelection>();
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+    expect(value.prepared, isEmpty);
+    value.controller.onLifecycle(AppLifecycleState.paused);
+    await _flush();
+    expect(value.service.cancels, [value.service.session.id]);
+    expect(value.service.cancelledHidden, [value.service.session.id]);
+  });
+
+  test(
+    'ACK not reached uses one selected cleanup to retire the passive wrapper',
+    () async {
+      final value = rig();
+      value.controller.addListener(() {
+        if (value.controller.phase == UnifiedScanPhase.adopting) {
+          value.controller.onLifecycle(AppLifecycleState.paused);
+        }
+      });
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+      expect(value.prepared.single.cleanups, 1);
+      expect(value.service.selectionAckProcessed, isFalse);
+      expect(value.service.passiveOwner, isFalse);
+      expect(value.service.selectionAcks, isEmpty);
+      expect(value.service.cancels, isEmpty);
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+      expect(value.controller.canStart, isTrue);
+      await value.controller.start();
+      expect(value.service.starts, hasLength(2));
+    },
+  );
+
+  test(
+    'ACK processed but reply lost uses idempotent selected cleanup only',
+    () async {
+      final value = rig();
+      value.service.selectionReceipt = Completer<void>();
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+      expect(value.service.selectionAcks, [_selected]);
+      expect(value.service.selectionAckProcessed, isTrue);
+      expect(value.service.passiveOwner, isTrue);
+      await value.controller.close();
+      expect(value.prepared.single.cleanups, 1);
+      expect(value.service.passiveOwner, isFalse);
+      expect(value.controller.canStart, isTrue);
+      expect(value.service.cancels, isEmpty);
+      expect(value.service.cancelledHidden, isEmpty);
+      await value.controller.start();
+      expect(value.service.starts, hasLength(2));
+    },
+  );
+
+  test('selected cleanup failure keeps admission blocked', () async {
+    final value = rig();
+    value.service.selectionReceipt = Completer<void>();
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+    value.prepared.single.outcome = PrivateCloseOutcome.failed;
+    await value.controller.close();
+    expect(value.prepared.single.cleanups, 1);
+    expect(value.service.cancels, isEmpty);
+    expect(value.service.passiveOwner, isTrue);
+    expect(value.controller.hasCleanupFault, isTrue);
+    expect(value.controller.canStart, isFalse);
+  });
+
+  test(
+    'untimed session stays live beyond 120 seconds without a Dart timer',
+    () async {
+      var now = Duration.zero;
+      final value = rig(timed: false, now: () => now);
+      await value.controller.start();
+      now = const Duration(minutes: 3);
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate', timed: false),
+      );
+      await _flush();
+      expect(value.prepared.single.commits, 1);
+      expect(value.controller.message, isNull);
+    },
+  );
+
+  test('timed adoption keeps the first original finite deadline', () async {
+    var now = Duration.zero;
+    final value = rig(now: () => now);
+    value.service.hiddenReply = Completer<UnifiedScanSelection>();
+    await value.controller.start();
+    now = const Duration(minutes: 4, seconds: 59);
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate', remaining: 100000),
+    );
+    await _flush();
+    now = const Duration(minutes: 5, milliseconds: 1);
+    value.service.hiddenReply!.complete(value.service.selection);
+    await _flush();
+    expect(value.prepared, isEmpty);
+    expect(value.controller.message, UnifiedScanController.expiredMessage);
+    expect(value.service.cancels, [value.service.session.id]);
+  });
+
+  test('transient inactive covers and resumes without cleanup', () async {
+    final value = rig();
+    await value.controller.start();
+    value.controller.onLifecycle(AppLifecycleState.inactive);
+    expect(value.controller.covered, isTrue);
+    expect(value.service.cancels, isEmpty);
+    value.controller.onLifecycle(AppLifecycleState.resumed);
+    expect(value.controller.covered, isFalse);
+    expect(value.controller.phase, UnifiedScanPhase.scanning);
+  });
+}

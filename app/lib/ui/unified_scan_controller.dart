@@ -1,0 +1,474 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../data/camera_service.dart';
+import '../data/native_service.dart';
+import '../data/privacy_events.dart';
+import '../data/qr_lifetime.dart';
+import '../data/unified_scan_service.dart';
+import 'private_operation.dart';
+
+enum UnifiedScanPhase {
+  idle,
+  permission,
+  starting,
+  scanning,
+  candidate,
+  adopting,
+  closing,
+  blocked,
+}
+
+abstract interface class PreparedUnifiedSelection {
+  String get selectedHandle;
+  void commit();
+  Future<PrivateCloseOutcome> cleanup();
+}
+
+typedef UnifiedSelectionPreparer =
+    PreparedUnifiedSelection Function(UnifiedScanSelection selection);
+
+final class _UnifiedOperation {
+  _UnifiedOperation(this.id);
+
+  final String id;
+  Future<UnifiedScanSession>? start;
+  UnifiedScanSession? session;
+  QrLifetime? lifetime;
+  Duration? deadline;
+  PreparedUnifiedSelection? prepared;
+  Future<void>? cleanup;
+}
+
+Duration Function() _unifiedClock() {
+  final watch = Stopwatch()..start();
+  return () => watch.elapsed;
+}
+
+final class UnifiedScanController extends ChangeNotifier {
+  UnifiedScanController(
+    this._service, {
+    required this.prepareSelection,
+    required Future<void> Function() waitForHiddenFrame,
+    CameraService? camera,
+    Duration Function()? now,
+  }) : _hiddenFrame = waitForHiddenFrame,
+       _camera = camera ?? PlatformCameraService(),
+       _now = now ?? _unifiedClock() {
+    _events = _service.events.listen(_acceptEvent, onError: _acceptEventError);
+    _privacy = _service.privacyRevocations.listen((id) {
+      if (_operation?.id == id) unawaited(close());
+    });
+  }
+
+  static const guidance =
+      'Show a signing request or receiving address from your wallet app.';
+  static const cleanupMessage =
+      'Vizor Vault could not finish closing this scan. Close and reopen the app.';
+  static const expiredMessage =
+      'This scan expired. Start a new scan when you are ready.';
+
+  final UnifiedScanService _service;
+  final UnifiedSelectionPreparer prepareSelection;
+  final Future<void> Function() _hiddenFrame;
+  final CameraService _camera;
+  final Duration Function() _now;
+  late final StreamSubscription<UnifiedScanEvent> _events;
+  late final StreamSubscription<String> _privacy;
+
+  _UnifiedOperation? _operation;
+  Timer? _timeout;
+  Completer<void>? _resume;
+  int _generation = 0;
+  bool _active = true;
+  bool _disposed = false;
+  bool _cleanupFault = false;
+  PrivateCloseOutcome? _settledOutcome;
+
+  UnifiedScanPhase phase = UnifiedScanPhase.idle;
+  String? message;
+
+  bool get covered => !_active;
+  bool get hasOwner => _operation != null;
+  bool get hasCleanupFault => _cleanupFault;
+  PrivateCloseOutcome? get settledOutcome => _settledOutcome;
+  String? get operationId => _operation?.id;
+  String? get scanHandle =>
+      phase == UnifiedScanPhase.scanning ? _operation?.session?.handle : null;
+  bool get busy =>
+      !_active ||
+      const {
+        UnifiedScanPhase.permission,
+        UnifiedScanPhase.starting,
+        UnifiedScanPhase.candidate,
+        UnifiedScanPhase.adopting,
+        UnifiedScanPhase.closing,
+      }.contains(phase);
+  bool get canStart =>
+      !_disposed &&
+      _active &&
+      !_cleanupFault &&
+      phase == UnifiedScanPhase.idle &&
+      _operation == null;
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void _wake() {
+    _resume?.complete();
+    _resume = null;
+  }
+
+  bool _current(_UnifiedOperation operation, int generation) =>
+      !_disposed &&
+      identical(_operation, operation) &&
+      _generation == generation &&
+      operation.cleanup == null;
+
+  Future<void> start() async {
+    if (!canStart) return;
+    _settledOutcome = null;
+    final generation = ++_generation;
+    phase = UnifiedScanPhase.permission;
+    message = null;
+    _notify();
+    try {
+      final allowed = await _camera.requestPermission();
+      while (!_disposed && generation == _generation && !_active) {
+        await (_resume ??= Completer<void>()).future;
+      }
+      if (_disposed || generation != _generation) return;
+      if (!allowed) {
+        phase = UnifiedScanPhase.idle;
+        message =
+            'Camera permission is required. Allow it in settings and retry.';
+        _notify();
+        return;
+      }
+    } catch (_) {
+      if (!_disposed && generation == _generation) {
+        phase = UnifiedScanPhase.idle;
+        message = 'Camera access is unavailable. Return to this app and retry.';
+        _notify();
+      }
+      return;
+    }
+
+    final current = _UnifiedOperation(newPrivateOperationId());
+    _operation = current;
+    phase = UnifiedScanPhase.starting;
+    _notify();
+    final pending = _service.start(current.id);
+    current.start = pending;
+    try {
+      final session = await pending;
+      if (!_current(current, generation)) return;
+      if (session.id != current.id) {
+        throw const NativeFailure('invalid_unified_scan_session');
+      }
+      current.session = session;
+      _observeLifetime(current, session.lifetime);
+      if (_expired(current)) {
+        await close(message: expiredMessage);
+        return;
+      }
+      phase = UnifiedScanPhase.scanning;
+      _notify();
+    } catch (failure) {
+      if (_current(current, generation)) {
+        await close(message: _failureMessage(failure));
+      }
+    }
+  }
+
+  void acceptCameraResult(
+    String id,
+    String handle,
+    Map<String, dynamic> result,
+  ) {
+    final current = _operation;
+    if (_disposed ||
+        !_active ||
+        phase != UnifiedScanPhase.scanning ||
+        current?.id != id ||
+        current?.session?.handle != handle) {
+      return;
+    }
+    if (result.length == 2 &&
+        result['ok'] == false &&
+        const {
+          'camera_start_failed',
+          'camera_resource_limit',
+          'camera_result_invalid',
+        }.contains(result['error'])) {
+      unawaited(
+        close(
+          message:
+              result['error'] == 'camera_resource_limit'
+                  ? 'The camera is unavailable because another scan is active.'
+                  : 'Camera access is unavailable. Try scanning again.',
+        ),
+      );
+      return;
+    }
+    unawaited(close(message: 'The camera result could not be read safely.'));
+  }
+
+  void _acceptEvent(UnifiedScanEvent event) {
+    final current = _operation;
+    final session = current?.session;
+    if (_disposed ||
+        current == null ||
+        session == null ||
+        current.cleanup != null ||
+        event.id != current.id ||
+        event.handle != session.handle ||
+        event.generation != session.generation) {
+      return;
+    }
+    if (!_active) return;
+    switch (event) {
+      case UnifiedScanUnsupported():
+        if (phase != UnifiedScanPhase.scanning) return;
+        if (message != guidance) {
+          message = guidance;
+          _notify();
+        }
+      case UnifiedScanCandidate(:final lifetime):
+        if (phase != UnifiedScanPhase.scanning) return;
+        try {
+          _observeLifetime(current, lifetime);
+        } catch (failure) {
+          unawaited(close(message: _failureMessage(failure)));
+          return;
+        }
+        if (_expired(current)) {
+          unawaited(close(message: expiredMessage));
+          return;
+        }
+        phase = UnifiedScanPhase.candidate;
+        message = null;
+        _notify();
+        unawaited(_adopt(current, _generation));
+      case UnifiedScanError(:final failure):
+        unawaited(close(message: _failureMessage(failure)));
+    }
+  }
+
+  void _acceptEventError(Object failure, StackTrace stackTrace) {
+    if (_operation?.cleanup == null) {
+      unawaited(close(message: _failureMessage(failure)));
+    }
+  }
+
+  Future<void> _adopt(_UnifiedOperation current, int generation) async {
+    try {
+      await _hiddenFrame();
+      if (!_current(current, generation) || !_active || _expired(current)) {
+        if (_current(current, generation) && _expired(current)) {
+          await close(message: expiredMessage);
+        }
+        return;
+      }
+      final selection = await _service.acknowledgeHidden(
+        current.session!,
+        _remainingLifetime(current),
+      );
+      if (!_current(current, generation) || !_active || _expired(current)) {
+        if (_current(current, generation) && _expired(current)) {
+          await close(message: expiredMessage);
+        }
+        return;
+      }
+      final prepared = prepareSelection(selection);
+      if (prepared.selectedHandle != selection.selectedHandle) {
+        throw const NativeFailure('invalid_unified_scan_selection');
+      }
+      current.prepared = prepared;
+      phase = UnifiedScanPhase.adopting;
+      _notify();
+      if (!_current(current, generation) || !_active || _expired(current)) {
+        if (_current(current, generation) && _expired(current)) {
+          await close(message: expiredMessage);
+        }
+        return;
+      }
+      await _service.acknowledgeSelection(current.session!, selection);
+      if (!_current(current, generation) || !_active || _expired(current)) {
+        if (_current(current, generation) && _expired(current)) {
+          await close(message: expiredMessage);
+        }
+        return;
+      }
+      prepared.commit();
+      _timeout?.cancel();
+      _timeout = null;
+      if (identical(_operation, current)) _operation = null;
+      phase = UnifiedScanPhase.idle;
+      message = null;
+      _notify();
+    } catch (failure) {
+      if (_current(current, generation)) {
+        await close(message: _failureMessage(failure));
+      }
+    }
+  }
+
+  Future<void> close({String? message}) {
+    final current = _operation;
+    if (current?.cleanup case final pending?) return pending;
+    if (current != null || phase == UnifiedScanPhase.permission) ++_generation;
+    _wake();
+    _timeout?.cancel();
+    _timeout = null;
+    this.message = message;
+    if (current == null) {
+      _settledOutcome =
+          _cleanupFault
+              ? PrivateCloseOutcome.failed
+              : PrivateCloseOutcome.released;
+      phase = _cleanupFault ? UnifiedScanPhase.blocked : UnifiedScanPhase.idle;
+      _notify();
+      return Future<void>.value();
+    }
+    final done = Completer<void>();
+    current.cleanup = done.future;
+    phase = UnifiedScanPhase.closing;
+    _notify();
+    unawaited(Future<void>.microtask(() => _cleanup(current, done)));
+    return done.future;
+  }
+
+  Future<PrivateCloseOutcome> closePresentation() async {
+    await close();
+    return _settledOutcome ?? PrivateCloseOutcome.failed;
+  }
+
+  Future<void> _cleanup(_UnifiedOperation current, Completer<void> done) async {
+    var failed = false;
+    final prepared = current.prepared;
+    if (prepared != null) {
+      try {
+        failed = await prepared.cleanup() == PrivateCloseOutcome.failed;
+      } catch (_) {
+        failed = true;
+      }
+    } else {
+      try {
+        final session = current.session ?? await current.start;
+        if (session != null) {
+          current.session = session;
+          await _service.cancel(session);
+          await _hiddenFrame();
+          await _service.acknowledgeCancelledHidden(session);
+        }
+      } catch (_) {
+        failed = true;
+      }
+    }
+    if (failed) _cleanupFault = true;
+    if (identical(_operation, current)) _operation = null;
+    phase = _cleanupFault ? UnifiedScanPhase.blocked : UnifiedScanPhase.idle;
+    if (_cleanupFault) message = cleanupMessage;
+    _settledOutcome =
+        _cleanupFault
+            ? PrivateCloseOutcome.failed
+            : PrivateCloseOutcome.released;
+    _notify();
+    done.complete();
+  }
+
+  void _observeLifetime(_UnifiedOperation operation, QrLifetime lifetime) {
+    final current = operation.lifetime;
+    if (current != null &&
+        (current is UntimedQrLifetime) != (lifetime is UntimedQrLifetime)) {
+      throw const NativeFailure('invalid_unified_scan_lifetime');
+    }
+    if (current is TimedQrLifetime &&
+        lifetime is TimedQrLifetime &&
+        lifetime.remaining > current.remaining) {
+      throw const NativeFailure('invalid_unified_scan_lifetime');
+    }
+    operation.lifetime = lifetime;
+    if (lifetime case TimedQrLifetime(:final remaining)) {
+      final candidate = _now() + remaining;
+      final deadline = operation.deadline;
+      operation.deadline =
+          deadline == null || candidate < deadline ? candidate : deadline;
+      _armDeadline(operation);
+    }
+  }
+
+  void _armDeadline(_UnifiedOperation operation) {
+    final deadline = operation.deadline;
+    if (deadline == null) return;
+    _timeout?.cancel();
+    final remaining = deadline - _now();
+    if (remaining <= Duration.zero) {
+      scheduleMicrotask(() => unawaited(close(message: expiredMessage)));
+      return;
+    }
+    _timeout = Timer(remaining, () {
+      if (identical(_operation, operation)) {
+        unawaited(close(message: expiredMessage));
+      }
+    });
+  }
+
+  bool _expired(_UnifiedOperation operation) => switch (operation.deadline) {
+    final deadline? when _now() >= deadline => true,
+    _ => false,
+  };
+
+  QrLifetime _remainingLifetime(_UnifiedOperation operation) {
+    if (operation.lifetime is UntimedQrLifetime) {
+      return const UntimedQrLifetime();
+    }
+    final deadline = operation.deadline;
+    if (deadline == null) {
+      throw const NativeFailure('invalid_unified_scan_lifetime');
+    }
+    final remaining = deadline - _now();
+    if (remaining <= Duration.zero) {
+      throw const NativeFailure('expired');
+    }
+    return TimedQrLifetime(remaining);
+  }
+
+  String _failureMessage(Object failure) => switch (failure) {
+    NativeFailure(code: 'expired') => expiredMessage,
+    NativeFailure(code: 'camera_permission') =>
+      'Camera permission is required. Allow it in settings and retry.',
+    _ => 'The scan could not be completed. Return home and try again.',
+  };
+
+  void onLifecycle(AppLifecycleState state) {
+    _active = state == AppLifecycleState.resumed;
+    if (_active) {
+      _wake();
+      if (_operation case final current? when _expired(current)) {
+        unawaited(close(message: expiredMessage));
+        return;
+      }
+      _notify();
+    } else if (state == AppLifecycleState.inactive) {
+      _notify();
+    } else if (hasOwner || phase == UnifiedScanPhase.permission) {
+      unawaited(close());
+    } else {
+      _notify();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _timeout?.cancel();
+    unawaited(_events.cancel());
+    unawaited(_privacy.cancel());
+    unawaited(close());
+    super.dispose();
+  }
+}

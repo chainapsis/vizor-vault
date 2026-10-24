@@ -7,6 +7,26 @@ import 'package:flutter/services.dart';
 typedef CameraResult = void Function(Map<String, dynamic> response);
 typedef CameraBuilder = Widget Function(String handle, CameraResult onResult);
 
+class QrCameraSurface extends StatelessWidget {
+  const QrCameraSurface({
+    super.key,
+    required this.handle,
+    required this.onResult,
+    this.builder,
+  });
+
+  final String handle;
+  final CameraResult onResult;
+  final CameraBuilder? builder;
+
+  @override
+  Widget build(BuildContext context) => QrCameraPreviewSemantics(
+    child:
+        builder?.call(handle, onResult) ??
+        QrCamera(key: ValueKey(handle), handle: handle, onResult: onResult),
+  );
+}
+
 /// Keeps the platform preview's accessibility surface free of decoded data.
 class QrCameraPreviewSemantics extends StatelessWidget {
   const QrCameraPreviewSemantics({super.key, required this.child});

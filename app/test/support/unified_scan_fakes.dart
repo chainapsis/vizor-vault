@@ -1,0 +1,120 @@
+import 'dart:async';
+
+import 'package:vault/data/qr_lifetime.dart';
+import 'package:vault/data/unified_scan_service.dart';
+
+final class RecordingUnifiedScanService implements UnifiedScanService {
+  RecordingUnifiedScanService({
+    this.selectionKind = 'request',
+    this.requestState = 'scanning',
+    this.timed = true,
+  });
+
+  final String selectionKind;
+  final String requestState;
+  final bool timed;
+  final eventsController = StreamController<UnifiedScanEvent>.broadcast(
+    sync: true,
+  );
+  final privacyController = StreamController<String>.broadcast(sync: true);
+  final starts = <String>[];
+  final selections = <String>[];
+  final cancellations = <String>[];
+  final cancelledHidden = <String>[];
+  Completer<void>? selectionReceipt;
+  late UnifiedScanSession session;
+
+  Map<String, Object> _lifetime(int milliseconds) =>
+      timed
+          ? {'kind': 'timed', 'remainingMs': milliseconds}
+          : {'kind': 'untimed'};
+
+  UnifiedScanSelection get selected => UnifiedScanSelection.fromReply(
+    {
+      'version': 1,
+      'id': session.id,
+      'handle': session.handle,
+      'generation': session.generation,
+      'selection': selectionKind,
+      'session': {
+        'version': 1,
+        'id': session.id,
+        'handle': selectionKind == 'request' ? 'ef' * 32 : 'b' * 64,
+        if (selectionKind == 'request') ...{
+          'phase': 'scanning',
+          'lifetime': _lifetime(110000),
+          'stagedFinalCandidate': false,
+        } else
+          'lifetime': _lifetime(110000),
+      },
+      if (selectionKind == 'request') 'requestState': requestState,
+    },
+    session,
+    session.lifetime,
+  );
+
+  @override
+  Stream<UnifiedScanEvent> get events => eventsController.stream;
+
+  @override
+  Stream<String> get privacyRevocations => privacyController.stream;
+
+  @override
+  Future<UnifiedScanSession> start(String id) async {
+    starts.add(id);
+    return session = UnifiedScanSession.fromReply({
+      'version': 1,
+      'id': id,
+      'handle': 'a' * 64,
+      'generation': 1,
+      'phase': 'scanning',
+      'lifetime': _lifetime(120000),
+    }, id);
+  }
+
+  void emitCandidate() {
+    eventsController.add(
+      UnifiedScanEvent.fromNative({
+        'version': 1,
+        'id': session.id,
+        'handle': session.handle,
+        'generation': session.generation,
+        'phase': 'candidate',
+        'result': {'lifetime': _lifetime(115000)},
+      }),
+    );
+  }
+
+  @override
+  Future<UnifiedScanSelection> acknowledgeHidden(
+    UnifiedScanSession session,
+    QrLifetime maximumLifetime,
+  ) async => selected;
+
+  @override
+  Future<void> acknowledgeSelection(
+    UnifiedScanSession session,
+    UnifiedScanSelection selection,
+  ) async {
+    selections.add(selection.selectedHandle);
+    await selectionReceipt?.future;
+  }
+
+  @override
+  Future<void> cancel(UnifiedScanSession session) async {
+    cancellations.add(session.id);
+  }
+
+  @override
+  Future<void> acknowledgeCancelledHidden(UnifiedScanSession session) async {
+    cancelledHidden.add(session.id);
+  }
+
+  Future<void> dispose() async {
+    if (selectionReceipt case final receipt? when !receipt.isCompleted) {
+      receipt.complete();
+    }
+    await eventsController.close();
+    await privacyController.close();
+  }
+}

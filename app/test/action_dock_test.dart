@@ -40,7 +40,7 @@ void main() {
     for (final (scenario, label) in const [
       ('account', 'Slide to show QR'),
       ('phrase', 'Slide to view words'),
-      ('address', 'Scan address'),
+      ('address', 'Close'),
       ('request', 'Cancel'),
       ('preparation', 'Check device protection'),
       ('protection', 'Create wallet'),

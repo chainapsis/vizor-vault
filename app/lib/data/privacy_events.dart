@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'native_service.dart';
 
-enum PrivateOperation { account, reviewScan, addressScan }
+enum PrivateOperation { account, reviewScan, addressScan, unifiedScan }
 
 enum CredentialHandoffPurpose { entry, signing, qrPreference }
 
@@ -108,6 +108,7 @@ class PrivacyRevocation {
       'account' => PrivateOperation.account,
       'reviewScan' => PrivateOperation.reviewScan,
       'addressScan' => PrivateOperation.addressScan,
+      'unifiedScan' => PrivateOperation.unifiedScan,
       _ => null,
     };
     return kind == null
@@ -126,6 +127,8 @@ class PlatformPrivacyEvents implements CredentialHandoffEvents {
         if (event != null) _events.add(event);
       } else if (call.method == 'sharedSpendEvent') {
         _sharedSpendEvents.add(call.arguments);
+      } else if (call.method == 'unifiedScanEvent') {
+        _unifiedScanEvents.add(call.arguments);
       } else if (call.method == 'credentialHandoff') {
         final event = CredentialHandoffEvent.parse(call.arguments);
         if (event != null) _credentialHandoffs.add(event);
@@ -138,6 +141,7 @@ class PlatformPrivacyEvents implements CredentialHandoffEvents {
   static const _channel = MethodChannel('com.chainapsis.seal/native');
   final _events = StreamController<PrivacyRevocation>.broadcast(sync: true);
   final _sharedSpendEvents = StreamController<Object?>.broadcast(sync: true);
+  final _unifiedScanEvents = StreamController<Object?>.broadcast(sync: true);
   final _credentialHandoffs =
       StreamController<CredentialHandoffEvent>.broadcast(sync: true);
 
@@ -146,6 +150,8 @@ class PlatformPrivacyEvents implements CredentialHandoffEvents {
       .map((event) => event.id);
 
   Stream<Object?> get sharedSpendEvents => _sharedSpendEvents.stream;
+
+  Stream<Object?> get unifiedScanEvents => _unifiedScanEvents.stream;
 
   @override
   Stream<CredentialHandoffEvent> get credentialHandoffs =>

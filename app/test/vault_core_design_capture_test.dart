@@ -70,8 +70,6 @@ void main() {
       'settings',
       'name',
       'removal',
-      'address-ready',
-      'address-scanning',
       'address-result',
     ]) {
       testWidgets('core $scene ${viewport.name}', (tester) async {
@@ -138,7 +136,7 @@ void main() {
           );
           expect(find.text('6/48'), findsOneWidget);
         }
-        if (scene == 'address-scanning' || scene == 'address-result') {
+        if (scene == 'address-result') {
           await app.addresses.start();
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 200));
@@ -223,10 +221,9 @@ void main() {
           expect(mark.excludeFromSemantics, isTrue);
           expect(
             mark.color,
-            Theme.of(tester.element(find.byType(HazeZcashSeal)))
-                .textTheme
-                .headlineSmall
-                ?.color,
+            Theme.of(
+              tester.element(find.byType(HazeZcashSeal)),
+            ).textTheme.headlineSmall?.color,
           );
         }
         if (scene == 'home' && viewport.textScale == 1) {
@@ -243,14 +240,14 @@ void main() {
           primaryControls: [
             if (scene.endsWith('home') || scene == 'home') 'Scan request',
             if (scene == 'removal') 'Slide to remove',
-            if (scene == 'address-ready') 'Scan address',
           ],
           evidence: const {
             'scope':
                 'production widgets; synthetic public custody and camera input',
             'safeAreaTop': 47,
             'safeAreaBottom': 34,
-            'versionMetadata': 'public synthetic package fields; candidate metadata is checked separately',
+            'versionMetadata':
+                'public synthetic package fields; candidate metadata is checked separately',
           },
         );
         if (scene.startsWith('address-')) {

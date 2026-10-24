@@ -10,6 +10,7 @@ import 'data/retirement_service.dart';
 import 'data/phrase_service.dart';
 import 'data/passphrase_service.dart';
 import 'data/shared_spend_service.dart';
+import 'data/unified_scan_service.dart';
 import 'data/vault_service.dart';
 import 'data/signer_network.dart';
 import 'data/presentation_preferences_service.dart';
@@ -50,6 +51,8 @@ class VaultApp extends StatefulWidget {
     this.requestCameraService,
     this.addressService,
     this.addressCameraService,
+    this.unifiedScanService,
+    this.unifiedCameraService,
   });
 
   final VaultController controller;
@@ -68,6 +71,8 @@ class VaultApp extends StatefulWidget {
   final CameraService? requestCameraService;
   final AddressService? addressService;
   final CameraService? addressCameraService;
+  final UnifiedScanService? unifiedScanService;
+  final CameraService? unifiedCameraService;
 
   @override
   State<VaultApp> createState() => _VaultAppState();
@@ -89,10 +94,13 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     requestCameraService: widget.requestCameraService,
     addressService: widget.addressService,
     addressCameraService: widget.addressCameraService,
+    unifiedScanService: widget.unifiedScanService,
+    unifiedCameraService: widget.unifiedCameraService,
     waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
-    initialStage: widget.startInSyntheticReview
-        ? AppStage.syntheticReview
-        : AppStage.loading,
+    initialStage:
+        widget.startInSyntheticReview
+            ? AppStage.syntheticReview
+            : AppStage.loading,
   );
 
   @override

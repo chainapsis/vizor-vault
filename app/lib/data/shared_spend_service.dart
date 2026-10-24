@@ -242,6 +242,34 @@ final class SharedSpendScanSession {
   final String handle;
   final QrLifetime lifetime;
   final bool stagedFinalCandidate;
+
+  factory SharedSpendScanSession.fromUnifiedReply(Object? value, String id) {
+    try {
+      final reply = _exactMap(value, const {
+        'version',
+        'id',
+        'handle',
+        'phase',
+        'lifetime',
+        'stagedFinalCandidate',
+      });
+      if (reply['version'] is! int ||
+          reply['version'] != 1 ||
+          reply['id'] != id ||
+          reply['phase'] != 'scanning' ||
+          reply['stagedFinalCandidate'] != false) {
+        throw const FormatException();
+      }
+      return SharedSpendScanSession._(
+        id: id,
+        handle: _hex64(reply['handle']),
+        lifetime: _lifetime(reply['lifetime']),
+        stagedFinalCandidate: false,
+      );
+    } catch (_) {
+      throw const NativeFailure('invalid_shared_spend_session');
+    }
+  }
 }
 
 final class SharedSpendResponse {
@@ -459,6 +487,7 @@ final class SharedSpendError extends SharedSpendEvent {
 abstract interface class SharedSpendService {
   Stream<SharedSpendEvent> get events;
   Future<SharedSpendScanSession> start(String id);
+  void prepareAdoptedSession(SharedSpendScanSession session);
   Future<SharedRoundScanOutcome?> acknowledgeRoundScanHidden(
     String id,
     String handle,
@@ -525,6 +554,16 @@ final class PlatformSharedSpendService implements SharedSpendService {
     );
     _roundScanId = id;
     return session;
+  }
+
+  @override
+  void prepareAdoptedSession(SharedSpendScanSession session) {
+    _requireId(session.id, 'invalid_shared_spend_session');
+    _requireId(session.handle, 'invalid_shared_spend_session');
+    if (session.stagedFinalCandidate) {
+      throw const NativeFailure('invalid_shared_spend_session');
+    }
+    _roundScanId = session.id;
   }
 
   @override

@@ -39,6 +39,11 @@ class _AddressOperation {
   CustodyFault? terminalFault;
 }
 
+final class AddressAdoption {
+  const AddressAdoption._(this._operation);
+  final _AddressOperation _operation;
+}
+
 Duration Function() _clock() {
   final watch = Stopwatch()..start();
   return () => watch.elapsed;
@@ -122,6 +127,43 @@ class AddressController extends ChangeNotifier {
 
   bool _current(_AddressOperation current) =>
       !_disposed && identical(_operation, current) && current.cleanup == null;
+
+  AddressAdoption prepareUnifiedSelection(AddressScanSession session) {
+    if (_disposed ||
+        !_active ||
+        _cleanupFault ||
+        _custodyFault != null ||
+        phase != AddressPhase.idle ||
+        _operation != null) {
+      throw const NativeFailure('invalid_address_session');
+    }
+    ++_generation;
+    final current =
+        _AddressOperation(session.id, _now())
+          ..session = session
+          ..lifetime = session.lifetime;
+    if (session.lifetime case TimedQrLifetime(:final remaining)) {
+      current.deadline = _now() + remaining;
+    }
+    _operation = current;
+    return AddressAdoption._(current);
+  }
+
+  void commitUnifiedSelection(AddressAdoption adoption) {
+    final current = adoption._operation;
+    if (_disposed ||
+        !_active ||
+        !identical(_operation, current) ||
+        current.cleanup != null ||
+        phase != AddressPhase.idle) {
+      throw const NativeFailure('invalid_address_session');
+    }
+    _settledOutcome = null;
+    message = null;
+    phase = AddressPhase.verifying;
+    _notify();
+    unawaited(_verify(current));
+  }
 
   Future<void> start() async {
     if (!canStart) return;
@@ -282,9 +324,10 @@ class AddressController extends ChangeNotifier {
             _cleanupFault = true;
           }
           _custodyFault ??= current.terminalFault;
-          phase = _cleanupFault || _custodyFault != null
-              ? AddressPhase.blocked
-              : AddressPhase.idle;
+          phase =
+              _cleanupFault || _custodyFault != null
+                  ? AddressPhase.blocked
+                  : AddressPhase.idle;
           message = _cleanupFault ? cleanupMessage : _failureMessage(failure);
           _notify();
         }
@@ -296,7 +339,8 @@ class AddressController extends ChangeNotifier {
     NativeFailure(code: 'vault_expired') => expiredMessage,
     NativeFailure(code: 'vault_denied' || 'vault_cancelled') =>
       'Authentication was cancelled. Start a new scan when you are ready.',
-    CustodyFault() => 'Protected vault access failed. Review recovery steps before another protected action.',
+    CustodyFault() =>
+      'Protected vault access failed. Review recovery steps before another protected action.',
     _ => 'The address could not be checked. Retry while this app is active.',
   };
 
@@ -321,12 +365,14 @@ class AddressController extends ChangeNotifier {
     current?.pending = null;
     this.message = message;
     if (current == null) {
-      _settledOutcome = _cleanupFault || _custodyFault != null
-          ? PrivateCloseOutcome.failed
-          : PrivateCloseOutcome.released;
-      phase = _cleanupFault || _custodyFault != null
-          ? AddressPhase.blocked
-          : AddressPhase.idle;
+      _settledOutcome =
+          _cleanupFault || _custodyFault != null
+              ? PrivateCloseOutcome.failed
+              : PrivateCloseOutcome.released;
+      phase =
+          _cleanupFault || _custodyFault != null
+              ? AddressPhase.blocked
+              : AddressPhase.idle;
       _notify();
       return Future<void>.value();
     }
@@ -357,13 +403,15 @@ class AddressController extends ChangeNotifier {
     }
     if (identical(_operation, current)) _operation = null;
     _custodyFault ??= current.terminalFault;
-    phase = _cleanupFault || _custodyFault != null
-        ? AddressPhase.blocked
-        : AddressPhase.idle;
+    phase =
+        _cleanupFault || _custodyFault != null
+            ? AddressPhase.blocked
+            : AddressPhase.idle;
     if (_cleanupFault) message = cleanupMessage;
-    _settledOutcome = _cleanupFault || _custodyFault != null
-        ? PrivateCloseOutcome.failed
-        : PrivateCloseOutcome.released;
+    _settledOutcome =
+        _cleanupFault || _custodyFault != null
+            ? PrivateCloseOutcome.failed
+            : PrivateCloseOutcome.released;
     _notify();
     done.complete();
   }

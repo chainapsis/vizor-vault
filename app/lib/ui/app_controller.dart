@@ -20,6 +20,7 @@ import '../data/recovery_service.dart';
 import '../data/retirement_service.dart';
 import '../data/retirement_diagnostic.dart';
 import '../data/shared_spend_service.dart';
+import '../data/unified_scan_service.dart';
 import '../data/setup_metadata_service.dart';
 import '../data/vault_service.dart';
 import '../data/custody_fault.dart';
@@ -33,6 +34,26 @@ import 'request_controller.dart' show RequestPhase;
 import 'vault_controller.dart';
 import 'shared_request_controller.dart';
 import 'address_controller.dart';
+import 'unified_scan_controller.dart';
+
+final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
+  const _PreparedAppUnifiedSelection({
+    required this.selectedHandle,
+    required this._commit,
+    required this._cleanup,
+  });
+
+  @override
+  final String selectedHandle;
+  final void Function() _commit;
+  final Future<PrivateCloseOutcome> Function() _cleanup;
+
+  @override
+  void commit() => _commit();
+
+  @override
+  Future<PrivateCloseOutcome> cleanup() => _cleanup();
+}
 
 class _PrivateRead {
   _PrivateRead(this.id, this.lease);
@@ -67,9 +88,9 @@ final class _EntryInspectionFailure {
 
   static String _supportCode(String code) =>
       NativeFailureInfo(NativeFailure(code)).terminal ||
-          code == 'vault_inventory_unavailable'
-      ? code
-      : 'vault_inventory_unavailable';
+              code == 'vault_inventory_unavailable'
+          ? code
+          : 'vault_inventory_unavailable';
 
   final String supportCode;
   final VaultInspectionCode? classificationCode;
@@ -172,6 +193,8 @@ class AppController extends ChangeNotifier {
     CameraService? requestCameraService,
     AddressService? addressService,
     CameraService? addressCameraService,
+    UnifiedScanService? unifiedScanService,
+    CameraService? unifiedCameraService,
     CredentialHandoffEvents? credentialHandoffEvents,
     Future<void> Function()? waitForHiddenFrame,
     Duration Function()? accountNow,
@@ -200,6 +223,12 @@ class AppController extends ChangeNotifier {
          waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
        ),
        _state = AppState(initialStage) {
+    unified = UnifiedScanController(
+      unifiedScanService ?? PlatformUnifiedScanService(),
+      prepareSelection: _prepareUnifiedSelection,
+      waitForHiddenFrame: waitForHiddenFrame ?? Future<void>.value,
+      camera: unifiedCameraService,
+    )..addListener(_forwardUnifiedChange);
     if (initialStage == AppStage.loading) {
       _pendingInventory = (
         reason: _InventoryReason.coldEntry,
@@ -221,10 +250,10 @@ class AppController extends ChangeNotifier {
         unawaited(closeAccountReveal());
       }
     });
-    _credentialSubscription =
-        (credentialHandoffEvents ?? PlatformPrivacyEvents.instance)
-            .credentialHandoffs
-            .listen(_acceptCredentialHandoff);
+    _credentialSubscription = (credentialHandoffEvents ??
+            PlatformPrivacyEvents.instance)
+        .credentialHandoffs
+        .listen(_acceptCredentialHandoff);
   }
 
   final VaultController signer;
@@ -232,6 +261,7 @@ class AppController extends ChangeNotifier {
   late final AccountDisplayNameController accountNames;
   final SharedRequestController requests;
   final AddressController addresses;
+  late final UnifiedScanController unified;
   final VaultService _vault;
   final NetworkService _network;
   final RecoveryService _recovery;
@@ -653,11 +683,12 @@ class AppController extends ChangeNotifier {
       _walletContext != WalletContextKind.unavailable;
   bool get accountNameAvailable =>
       _accountNameAvailable && hasViewingContext && !hasPassphraseWallet;
-  AccountDisplayName get accountDisplayName => hasPassphraseWallet
-      ? _passphraseDisplayName
-      : _accountNameAvailable
-      ? accountNames.value
-      : AccountDisplayName.defaultAccount0;
+  AccountDisplayName get accountDisplayName =>
+      hasPassphraseWallet
+          ? _passphraseDisplayName
+          : _accountNameAvailable
+          ? accountNames.value
+          : AccountDisplayName.defaultAccount0;
   bool get _hasRetainedHomePresentation =>
       _foregroundPresentationRefresh &&
       _homePresentationContext != null &&
@@ -670,14 +701,16 @@ class AppController extends ChangeNotifier {
       hasLockedVault &&
       (_homePresentationRefreshFailed ||
           (!hasViewingContext && !_hasRetainedHomePresentation));
-  String get homeAccountLabel => _hasRetainedHomePresentation
-      ? _homePresentationName!.homeLabel
-      : hasViewingContext
-      ? accountDisplayName.homeLabel
-      : 'Wallet unavailable';
-  String get signingAccountLabel => hasViewingContext
-      ? accountDisplayName.signingLabel
-      : 'Wallet unavailable';
+  String get homeAccountLabel =>
+      _hasRetainedHomePresentation
+          ? _homePresentationName!.homeLabel
+          : hasViewingContext
+          ? accountDisplayName.homeLabel
+          : 'Wallet unavailable';
+  String get signingAccountLabel =>
+      hasViewingContext
+          ? accountDisplayName.signingLabel
+          : 'Wallet unavailable';
   int get setupCompletionSerial => _setupCompletionSerial;
   bool get _privateWork =>
       _inventoryAuthenticating ||
@@ -699,9 +732,10 @@ class AppController extends ChangeNotifier {
   bool get guideFromStorage => _guideOrigin == AppStage.storageBlocked;
   VaultProblem get storageProblem {
     final entryInspection = _entryInspectionFailure;
-    final currentInspectionCode = _inventoryContextIsEntry
-        ? null
-        : _inventoryFailure ?? inventory?.inspectionCode;
+    final currentInspectionCode =
+        _inventoryContextIsEntry
+            ? null
+            : _inventoryFailure ?? inventory?.inspectionCode;
     final classificationCode =
         currentInspectionCode ?? entryInspection?.classificationCode;
     final primaryPhraseCode = _phraseSupportCode(_phraseAttemptFailure?.code);
@@ -868,6 +902,8 @@ class AppController extends ChangeNotifier {
       requests.hasCleanupFault ||
       addresses.busy ||
       addresses.hasCleanupFault ||
+      unified.busy ||
+      unified.hasCleanupFault ||
       !_active;
   bool get hasLockedVault =>
       _networkVerified &&
@@ -876,6 +912,7 @@ class AppController extends ChangeNotifier {
       custodyFault == null &&
       !requests.hasCleanupFault &&
       !addresses.hasCleanupFault &&
+      !unified.hasCleanupFault &&
       _expectedCreatedProfile == null &&
       inventory?.state == VaultState.locked &&
       (_establishedProfile == null ||
@@ -987,6 +1024,7 @@ class AppController extends ChangeNotifier {
           _retirementAttempt == null &&
           stage != AppStage.syntheticReview &&
           stage != AppStage.requestReview &&
+          stage != AppStage.unifiedScan &&
           stage != AppStage.addressCheck &&
           stage != AppStage.phraseView &&
           stage != AppStage.accountReveal &&
@@ -1224,7 +1262,10 @@ class AppController extends ChangeNotifier {
         recoveryMessage = _setupCompletedMessage;
       } else {
         _dispatch(AppEvent.storageFault);
-        recoveryMessage = _inventoryRequiresAuthentication ? null : 'Vault setup could not be verified. Keep your recovery backup. Inspect storage again before continuing.';
+        recoveryMessage =
+            _inventoryRequiresAuthentication
+                ? null
+                : 'Vault setup could not be verified. Keep your recovery backup. Inspect storage again before continuing.';
       }
     } else if (_establishedProfile != null &&
         (observed?.state != VaultState.locked ||
@@ -1232,8 +1273,10 @@ class AppController extends ChangeNotifier {
       _establishedInventoryFault = true;
       _dispatch(AppEvent.storageFault);
       recoveryMessage = switch (observed?.state) {
-        VaultState.empty => 'This app previously observed a protected vault. Its storage is now absent. Keep your recovery backup before taking any recovery steps.',
-        VaultState.locked => 'The vault protection profile has changed. Keep your recovery backup and inspect this device before continuing.',
+        VaultState.empty =>
+          'This app previously observed a protected vault. Its storage is now absent. Keep your recovery backup before taking any recovery steps.',
+        VaultState.locked =>
+          'The vault protection profile has changed. Keep your recovery backup and inspect this device before continuing.',
         _ => null,
       };
     } else if (observed == null ||
@@ -1350,14 +1393,14 @@ class AppController extends ChangeNotifier {
     // Actual background ends a hidden wallet. Its public Home snapshot must
     // not imply that the old hidden identity remains selected on return.
     final returningToBase = endsPassphraseContext && hasPassphraseWallet;
-    _homePresentationContext = returningToBase
-        ? WalletContextKind.base
-        : _walletContext;
-    _homePresentationName = returningToBase
-        ? _accountNameAvailable
-              ? accountNames.value
-              : AccountDisplayName.defaultAccount0
-        : accountDisplayName;
+    _homePresentationContext =
+        returningToBase ? WalletContextKind.base : _walletContext;
+    _homePresentationName =
+        returningToBase
+            ? _accountNameAvailable
+                ? accountNames.value
+                : AccountDisplayName.defaultAccount0
+            : accountDisplayName;
     _foregroundPresentationRefresh = true;
     _homePresentationRefreshFailed = false;
   }
@@ -1467,13 +1510,14 @@ class AppController extends ChangeNotifier {
       }
       _walletContext = selected;
       _passphraseMessageContext = selected;
-      passphraseMessage = close
-          ? 'Passphrase wallet closed.'
-          : opened
-          ? selected == WalletContextKind.passphrase
-                ? 'Passphrase wallet opened.'
-                : 'Passphrase wallet closed.'
-          : 'Opening cancelled.';
+      passphraseMessage =
+          close
+              ? 'Passphrase wallet closed.'
+              : opened
+              ? selected == WalletContextKind.passphrase
+                  ? 'Passphrase wallet opened.'
+                  : 'Passphrase wallet closed.'
+              : 'Opening cancelled.';
     } on NativeFailure catch (failure) {
       if (_disposed || epoch != _passphraseEpoch) return;
       if (failure is CustodyFault) _ownCustodyFault ??= failure;
@@ -1494,12 +1538,14 @@ class AppController extends ChangeNotifier {
       }
       if (_disposed || epoch != _passphraseEpoch) return;
       passphraseMessage = switch (failure.code) {
-        'vault_denied' => 'Device authentication was cancelled. The passphrase wallet was not opened.',
+        'vault_denied' =>
+          'Device authentication was cancelled. The passphrase wallet was not opened.',
         'vault_expired' =>
           'Opening expired. Enter the passphrase again to start over.',
         'passphrase_not_supported' || 'vault_unavailable' =>
           'Passphrase wallets are unavailable on this phone.',
-        _ => 'The wallet could not be changed. Close and reopen the app before continuing.',
+        _ =>
+          'The wallet could not be changed. Close and reopen the app before continuing.',
       };
     } catch (_) {
       if (_disposed || epoch != _passphraseEpoch) return;
@@ -1513,7 +1559,8 @@ class AppController extends ChangeNotifier {
       } else {
         _setupCleanupFault = true;
       }
-      passphraseMessage = 'The wallet could not be changed. Close and reopen the app before continuing.';
+      passphraseMessage =
+          'The wallet could not be changed. Close and reopen the app before continuing.';
     } finally {
       if (!_disposed && epoch == _passphraseEpoch) {
         _passphraseId = null;
@@ -1535,9 +1582,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> launchRecovery(RecoveryMode mode) => _launchRecovery(
     mode,
-    restoreRouteEpoch: mode == RecoveryMode.restore && _restoreEntryRoute
-        ? _navigationEpoch
-        : null,
+    restoreRouteEpoch:
+        mode == RecoveryMode.restore && _restoreEntryRoute
+            ? _navigationEpoch
+            : null,
   );
 
   Future<void> _launchRecovery(
@@ -1590,13 +1638,16 @@ class AppController extends ChangeNotifier {
             'Setup time ran out. Start again in a private space.',
           'vault_denied' =>
             'Device authentication was denied. Your vault was not confirmed.',
-          'vault_storage' => 'Storage cleanup could not be confirmed. Close and reopen the app before another setup attempt.',
-          _ => 'Vault setup did not complete. Inspect storage before trying again.',
+          'vault_storage' =>
+            'Storage cleanup could not be confirmed. Close and reopen the app before another setup attempt.',
+          _ =>
+            'Vault setup did not complete. Inspect storage before trying again.',
         };
       }
     } catch (_) {
       if (!_disposed) {
-        recoveryMessage = 'Vault setup did not complete. Inspect storage before trying again.';
+        recoveryMessage =
+            'Vault setup did not complete. Inspect storage before trying again.';
       }
     } finally {
       while (!_disposed && !_active) {
@@ -1689,9 +1740,10 @@ class AppController extends ChangeNotifier {
       final outcome = result.valueOrThrow;
       if (_disposed || epoch != _phraseEpoch) return;
       _phraseAttemptFailure = null;
-      phraseMessage = outcome == PhraseOutcome.closed
-          ? 'Recovery words hidden.'
-          : 'Phrase viewing cancelled.';
+      phraseMessage =
+          outcome == PhraseOutcome.closed
+              ? 'Recovery words hidden.'
+              : 'Phrase viewing cancelled.';
     } on NativeFailure catch (failure) {
       if (_disposed || epoch != _phraseEpoch) {
         if (failure is CustodyFault) {
@@ -1717,17 +1769,20 @@ class AppController extends ChangeNotifier {
         if (_disposed || epoch != _phraseEpoch) return;
         if (uncertain) _setupCleanupFault = true;
       }
-      phraseMessage = _setupCleanupFault
-          ? 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.'
-          : switch (failure.code) {
-              'vault_cancelled' => 'Phrase viewing cancelled.',
-              'vault_denied' => 'Device authentication was denied. Your recovery words were not shown.',
-              'vault_expired' =>
-                'Phrase viewing expired. Start again in a private space.',
-              'vault_unavailable' || 'phrase_not_supported' =>
-                'Phrase viewing is unavailable on this device.',
-              _ => 'Phrase viewing did not complete. Try again while this app is active.',
-            };
+      phraseMessage =
+          _setupCleanupFault
+              ? 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.'
+              : switch (failure.code) {
+                'vault_cancelled' => 'Phrase viewing cancelled.',
+                'vault_denied' =>
+                  'Device authentication was denied. Your recovery words were not shown.',
+                'vault_expired' =>
+                  'Phrase viewing expired. Start again in a private space.',
+                'vault_unavailable' || 'phrase_not_supported' =>
+                  'Phrase viewing is unavailable on this device.',
+                _ =>
+                  'Phrase viewing did not complete. Try again while this app is active.',
+              };
     } catch (_) {
       var uncertain = false;
       try {
@@ -1762,9 +1817,10 @@ class AppController extends ChangeNotifier {
   Future<void> closePhraseView() {
     if (_phraseClosing) return _phraseCleanup ?? Future<void>.value();
     if (_disposed || stage != AppStage.phraseView) return Future<void>.value();
-    final lease = _privateOwner.isKind(PrivateOperationKind.phrase)
-        ? _privateOwner.current
-        : null;
+    final lease =
+        _privateOwner.isKind(PrivateOperationKind.phrase)
+            ? _privateOwner.current
+            : null;
     if (lease != null) _privateOwner.close(lease);
     final route = _state.stamp;
     final done = Completer<void>();
@@ -1799,7 +1855,8 @@ class AppController extends ChangeNotifier {
         );
         _blockAfterCleanup();
         if (_setupCleanupFault) {
-          recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
+          recoveryMessage =
+              'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
         }
         notifyListeners();
       }
@@ -1835,6 +1892,7 @@ class AppController extends ChangeNotifier {
 
   void onLifecycle(AppLifecycleState state) {
     qrAutoClose.onLifecycle(state);
+    unified.onLifecycle(state);
     requests.onLifecycle(state);
     addresses.onLifecycle(state);
     if (const {
@@ -1897,6 +1955,110 @@ class AppController extends ChangeNotifier {
         !requests.hasCredentialHandoff) {
       unawaited(closeRequestReview());
     }
+  }
+
+  PreparedUnifiedSelection _prepareUnifiedSelection(
+    UnifiedScanSelection selection,
+  ) {
+    final lease = _privateOwner.current;
+    final route = _state.stamp;
+    if (_disposed ||
+        stage != AppStage.unifiedScan ||
+        lease == null ||
+        lease.kind != PrivateOperationKind.unifiedScan ||
+        lease.phase != PrivateOperationPhase.nativeOwned ||
+        !_privateOwner.owns(lease)) {
+      throw const NativeFailure('invalid_unified_scan_selection');
+    }
+
+    void transfer(AppEvent event, PrivateOperationKind kind) {
+      if (_disposed ||
+          _state.stamp != route ||
+          stage != AppStage.unifiedScan ||
+          !_privateOwner.owns(lease) ||
+          lease.kind != PrivateOperationKind.unifiedScan ||
+          lease.phase != PrivateOperationPhase.nativeOwned) {
+        throw const NativeFailure('invalid_unified_scan_selection');
+      }
+      if (!_privateOwner.transferUnified(lease, kind) ||
+          !_dispatch(event, from: route)) {
+        throw const NativeFailure('invalid_unified_scan_selection');
+      }
+    }
+
+    return switch (selection) {
+      UnifiedRequestSelection(:final session, :final requestState) => () {
+        final adoption = requests.prepareUnifiedSelection(
+          session,
+          requestState,
+        );
+        return _PreparedAppUnifiedSelection(
+          selectedHandle: session.handle,
+          commit: () {
+            transfer(
+              AppEvent.selectUnifiedRequest,
+              PrivateOperationKind.request,
+            );
+            requests.commitUnifiedSelection(adoption);
+            notifyListeners();
+          },
+          cleanup: () => requests.closePresentation(terminal: true),
+        );
+      }(),
+      UnifiedAddressSelection(:final session) => () {
+        final adoption = addresses.prepareUnifiedSelection(session);
+        return _PreparedAppUnifiedSelection(
+          selectedHandle: session.handle,
+          commit: () {
+            transfer(
+              AppEvent.selectUnifiedAddress,
+              PrivateOperationKind.address,
+            );
+            addresses.commitUnifiedSelection(adoption);
+            notifyListeners();
+          },
+          cleanup: addresses.closePresentation,
+        );
+      }(),
+    };
+  }
+
+  Future<void> openUnifiedScan() async {
+    if (busy ||
+        !hasLockedVault ||
+        !hasViewingContext ||
+        stage != AppStage.shell ||
+        _setupCleanupFault ||
+        requests.hasOwner ||
+        addresses.hasOwner ||
+        !unified.canStart) {
+      return;
+    }
+    final lease = _beginOperation(PrivateOperationKind.unifiedScan);
+    if (lease == null) return;
+    _newPrivateRoute();
+    _dispatch(AppEvent.openUnifiedScan);
+    notifyListeners();
+    await unified.start();
+  }
+
+  Future<void> closeUnifiedScan() async {
+    if (stage != AppStage.unifiedScan) return;
+    final route = _state.stamp;
+    final lease = _privateOwner.current;
+    if (lease != null) _privateOwner.close(lease);
+    final epoch = ++_navigationEpoch;
+    final outcome = await unified.closePresentation();
+    if (_privateOwner.owns(lease)) _settleOperation(lease, outcome);
+    if (_disposed || epoch != _navigationEpoch) return;
+    if (outcome == PrivateCloseOutcome.failed) {
+      _setupCleanupFault = true;
+      recoveryMessage = UnifiedScanController.cleanupMessage;
+      _dispatch(AppEvent.storageFault);
+    } else {
+      _dispatch(AppEvent.closeUnifiedScan, from: route);
+    }
+    notifyListeners();
   }
 
   Future<void> openRequestReview() async {
@@ -2130,15 +2292,18 @@ class AppController extends ChangeNotifier {
           'vault_expired' => _accountExpiredMessage,
           'vault_denied' || 'vault_cancelled' =>
             'Account QR was cancelled. Slide again when you are ready.',
-          'vault_storage' => 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.',
-          _ => 'The account could not be revealed. Keep your recovery backup and inspect this device before retrying.',
+          'vault_storage' =>
+            'Custody cleanup could not be confirmed. Close and reopen the app before continuing.',
+          _ =>
+            'The account could not be revealed. Keep your recovery backup and inspect this device before retrying.',
         };
       } else if (failure is CustodyFault) {
         await _latePrivateFault(read, failure, phrase: false);
       }
     } catch (_) {
       if (!_disposed && epoch == _accountEpoch) {
-        accountMessage = 'The account could not be revealed. Try again while this app is active.';
+        accountMessage =
+            'The account could not be revealed. Try again while this app is active.';
       }
     } finally {
       if (!_disposed && epoch == _accountEpoch) {
@@ -2160,9 +2325,10 @@ class AppController extends ChangeNotifier {
     if (stage != AppStage.accountReveal && _accountId == null) {
       return Future<void>.value();
     }
-    final lease = _privateOwner.isKind(PrivateOperationKind.account)
-        ? _privateOwner.current
-        : null;
+    final lease =
+        _privateOwner.isKind(PrivateOperationKind.account)
+            ? _privateOwner.current
+            : null;
     if (lease != null) _privateOwner.close(lease);
     final route = _state.stamp;
     _accountReturnHomeAfterCleanup = returnHome;
@@ -2208,7 +2374,8 @@ class AppController extends ChangeNotifier {
         }
         _blockAfterCleanup();
         if (_setupCleanupFault) {
-          recoveryMessage = 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
+          recoveryMessage =
+              'Custody cleanup could not be confirmed. Close and reopen the app before continuing.';
         }
         notifyListeners();
       }
@@ -2368,12 +2535,12 @@ class AppController extends ChangeNotifier {
       _beginOperation(PrivateOperationKind.retirement);
     }
     retirementMessage = null;
-    attempt.pending = attempt.receipt == null
-        ? Completer<RetirementStatus>()
-        : null;
-    final reply = attempt.receipt == null
-        ? attempt.pending!.future
-        : Future.value(attempt.receipt!);
+    attempt.pending =
+        attempt.receipt == null ? Completer<RetirementStatus>() : null;
+    final reply =
+        attempt.receipt == null
+            ? attempt.pending!.future
+            : Future.value(attempt.receipt!);
     final task = _finishRetirement(attempt, reply);
     attempt.task = task;
     notifyListeners();
@@ -2389,16 +2556,18 @@ class AppController extends ChangeNotifier {
       if (_disposed || !identical(_retirementAttempt, attempt)) return;
       if (status == RetirementStatus.cancelled) {
         _retirementAttempt = null;
-        retirementMessage = 'Removal cancelled. Your wallet has not been removed by this attempt.';
+        retirementMessage =
+            'Removal cancelled. Your wallet has not been removed by this attempt.';
       } else {
         await _verifyRemovedInventory(attempt);
       }
     } catch (error) {
       _retainRetirementFailure(attempt, error);
       if (!_disposed && identical(_retirementAttempt, attempt)) {
-        retirementMessage = _retirementCleanupSafe
-            ? 'Removal could not be confirmed. Keep your recovery backup. Check this attempt again before continuing.'
-            : 'Custody cleanup could not be confirmed. Keep your recovery backup and close and reopen the app before continuing.';
+        retirementMessage =
+            _retirementCleanupSafe
+                ? 'Removal could not be confirmed. Keep your recovery backup. Check this attempt again before continuing.'
+                : 'Custody cleanup could not be confirmed. Keep your recovery backup and close and reopen the app before continuing.';
       }
     } finally {
       attempt.task = null;
@@ -2704,6 +2873,10 @@ class AppController extends ChangeNotifier {
       await closeAddressCheck();
       return;
     }
+    if (stage == AppStage.unifiedScan) {
+      await closeUnifiedScan();
+      return;
+    }
     if (stage == AppStage.requestReview) {
       if (requests.phase == RequestPhase.responded &&
           requests.response != null) {
@@ -2735,6 +2908,7 @@ class AppController extends ChangeNotifier {
         await closeSyntheticReview();
         return;
       case AppStage.accountReveal:
+      case AppStage.unifiedScan:
       case AppStage.requestReview:
       case AppStage.addressCheck:
       case AppStage.phraseView:
@@ -2761,6 +2935,25 @@ class AppController extends ChangeNotifier {
     if (outcome != null) _settleOperation(lease, outcome);
     if (requests.hasOwner || addresses.hasOwner) {
       _consumeSetupCompletedMessage();
+    }
+    _blockAfterCleanup();
+    notifyListeners();
+  }
+
+  void _forwardUnifiedChange() {
+    if (_disposed) return;
+    final lease = _privateOwner.current;
+    final outcome = unified.settledOutcome;
+    if (lease?.kind == PrivateOperationKind.unifiedScan && outcome != null) {
+      final route = _state.stamp;
+      _settleOperation(lease, outcome);
+      if (outcome == PrivateCloseOutcome.failed) {
+        _setupCleanupFault = true;
+        recoveryMessage = UnifiedScanController.cleanupMessage;
+        _dispatch(AppEvent.storageFault, from: route);
+      } else if (stage == AppStage.unifiedScan) {
+        _dispatch(AppEvent.closeUnifiedScan, from: route);
+      }
     }
     _blockAfterCleanup();
     notifyListeners();
@@ -2835,6 +3028,8 @@ class AppController extends ChangeNotifier {
     requests.dispose();
     addresses.removeListener(_forwardSignerChange);
     addresses.dispose();
+    unified.removeListener(_forwardUnifiedChange);
+    unified.dispose();
     super.dispose();
   }
 }
