@@ -136,6 +136,40 @@ void main() {
     );
   });
 
+  for (final tone in ApprovalTone.values) {
+    testWidgets(
+      '${tone.name} fill paints the complete track height during a drag',
+      (tester) async {
+        var approvals = 0;
+        await tester.pumpWidget(
+          subject(
+            reviewBinding: 'fill-${tone.name}',
+            tone: tone,
+            onCompleted: () => approvals++,
+          ),
+        );
+        final track = tester.getRect(
+          find.byKey(const ValueKey('slide-to-approve-control')),
+        );
+        final knob = tester.getRect(
+          find.byKey(const ValueKey('slide-to-approve-knob')),
+        );
+        final gesture = await startSlide(tester);
+        await gesture.moveBy(Offset((track.width - knob.width - 8) / 2, 0));
+        await tester.pump();
+        final progress = tester.getSize(
+          find.byKey(const ValueKey('slide-to-approve-progress')),
+        );
+        expect(progress.height, track.height);
+        expect(progress.width, greaterThan(track.width / 2));
+        expect(approvals, 0);
+        await gesture.cancel();
+        await tester.pumpAndSettle();
+        expect(approvals, 0);
+      },
+    );
+  }
+
   testWidgets('drag from the knob to the end completes exactly once', (
     tester,
   ) async {

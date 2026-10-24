@@ -405,6 +405,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                             'slide-to-approve-progress',
                                           ),
                                           width: fillWidth,
+                                          height: double.infinity,
                                           child: ColoredBox(color: fill),
                                         ),
                                       ),

@@ -351,6 +351,37 @@ void main() {
             expect(dock.height, lessThan(220));
           }
           await _capture(tester, boundary, name, 'review');
+          final knob = tester.getRect(
+            find.byKey(const ValueKey('slide-to-approve-knob')),
+          );
+          final track = tester.getRect(
+            find.byKey(const ValueKey('slide-to-approve-control')),
+          );
+          final gesture = await tester.startGesture(knob.center);
+          await gesture.moveBy(Offset((track.width - knob.width - 8) / 2, 0));
+          await _frames(tester);
+          expect(service.approvals, isEmpty);
+          expect(
+            tester
+                .getSize(
+                  find.byKey(const ValueKey('slide-to-approve-progress')),
+                )
+                .width,
+            greaterThan(track.width / 2),
+          );
+          expect(
+            tester
+                .getSize(
+                  find.byKey(const ValueKey('slide-to-approve-progress')),
+                )
+                .height,
+            track.height,
+            reason: 'The colored fill must paint the whole track, not a zero-height box.',
+          );
+          await _capture(tester, boundary, name, 'slide-half');
+          await gesture.cancel();
+          await tester.pumpAndSettle();
+          expect(service.approvals, isEmpty);
           final approval = controller.approve();
           await _frames(tester);
           expect(controller.phase, RequestPhase.authorizing);
