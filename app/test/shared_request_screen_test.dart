@@ -146,10 +146,13 @@ void _expectApprovalNumeralLines(WidgetTester tester, String exact) {
     for (var index = 0; index < text.length; index++) {
       final numeric = RegExp(r'[0-9.]').hasMatch(text[index]);
       if (text[index].trim().isEmpty ||
-          const ['\uFFFC', '\u200B', '\u2060'].contains(text[index])) continue;
+          const ['\uFFFC', '\u200B', '\u2060'].contains(text[index])) {
+        continue;
+      }
       final boxes = paragraph.getBoxesForSelection(TextSelection(baseOffset: index, extentOffset: index + 1));
       expect(boxes, hasLength(1), reason: 'Each visible amount character must be laid out');
-      final rect = boxes.single.toRect().shift(paragraph.localToGlobal(Offset.zero));
+      final rect = MatrixUtils.transformRect(
+        paragraph.getTransformTo(null), boxes.single.toRect());
       expect(rect.left, greaterThanOrEqualTo(track.left - 1));
       expect(rect.right, lessThanOrEqualTo(track.right + 1));
       expect(rect.top, greaterThanOrEqualTo(track.top - 1));
