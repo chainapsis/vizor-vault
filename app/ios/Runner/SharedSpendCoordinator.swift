@@ -2242,7 +2242,7 @@ final class IOSSigningRoundCoordinator {
           }
           switch result {
           case .failure(let failure):
-            predecessor.diagnostics.fail(failure.diagnosticReason, nativeStatus: 0)
+            predecessor.diagnostics.fail(failure.diagnosticReason)
             completion(.failure(failure)); self.terminateCurrent(failure)
           case .success(let (metadata, responseLifetime)):
             guard let committedLifetime = lifetime.tightened(with: responseLifetime) else {
@@ -2370,12 +2370,12 @@ final class IOSSigningRoundCoordinator {
     stage.diagnostics = diagnostics
     guard foreground(), current.storageOwner.isCurrent else {
       diagnostics.mark("signing-admission")
-      diagnostics.fail("cancelled", nativeStatus: 0)
+      diagnostics.fail("cancelled")
       completion(.failure(.cancelled)); terminateCurrent(.cancelled); return
     }
     guard let actionDeadline = stage.lifetime.protectedActionDeadline(now: now()) else {
       diagnostics.mark("signing-lifetime")
-      diagnostics.fail("expired", nativeStatus: 0)
+      diagnostics.fail("expired")
       completion(.failure(.expired)); terminateCurrent(.expired); return
     }
     stage.phase = .authorizing
@@ -2386,7 +2386,7 @@ final class IOSSigningRoundCoordinator {
       }
       switch result {
       case .failure(let failure):
-        diagnostics.fail(failure.diagnosticReason, nativeStatus: 0)
+        diagnostics.fail(failure.diagnosticReason)
         if failure == .authenticationCancelled {
           stage.phase = .reviewing
           completion(.failure(failure))
@@ -2410,7 +2410,7 @@ final class IOSSigningRoundCoordinator {
           }
           switch displayed {
           case .failure(let failure):
-            diagnostics.fail(failure.diagnosticReason, nativeStatus: 0)
+            diagnostics.fail(failure.diagnosticReason)
             completion(.failure(failure)); self.terminateCurrent(failure)
           case .success(let (metadata, displayLifetime)):
             guard let originalLifetime = responseLifetime.tightened(with: displayLifetime),
@@ -2496,7 +2496,7 @@ final class IOSSigningRoundCoordinator {
       }
       switch result {
       case .failure(let failure):
-        response.diagnostics.fail(failure.diagnosticReason, nativeStatus: 0)
+        response.diagnostics.fail(failure.diagnosticReason)
         reply(.failure(failure))
       case .success(let (frame, observed)):
         defer { frame.close() }
@@ -2542,7 +2542,7 @@ final class IOSSigningRoundCoordinator {
       }
       switch result {
       case .failure(let failure):
-        response.diagnostics.fail(failure.diagnosticReason, nativeStatus: 0)
+        response.diagnostics.fail(failure.diagnosticReason)
         completion(.failure(failure))
       case .success(let (metadata, observed)):
         guard metadata.identity == response.metadataIdentity else {

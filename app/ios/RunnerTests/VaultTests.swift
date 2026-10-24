@@ -3411,10 +3411,23 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keychain.wire?["osStatus"] as? OSStatus, errSecAuthFailed)
     XCTAssertNil(keychain.wire?["nativeStatus"])
 
-    let guardFailure = IOSPhraseDiagnosticTrace(signing: true)
-    guardFailure.mark("signing-response-handle")
-    guardFailure.fail("native", nativeStatus: 0)
-    XCTAssertEqual(guardFailure.wire?["nativeStatus"] as? UInt32, 0)
+    let beforeCallGuard = IOSPhraseDiagnosticTrace(signing: true)
+    beforeCallGuard.mark("signing-admission")
+    beforeCallGuard.fail("cancelled")
+    XCTAssertNil(beforeCallGuard.wire?["nativeStatus"])
+
+    let attributeFailure = IOSPhraseDiagnosticTrace(signing: true)
+    attributeFailure.mark("protected-attributes")
+    attributeFailure.fail("IOS-A03")
+    XCTAssertEqual(attributeFailure.wire?["phase"] as? String, "signing-admission")
+    XCTAssertEqual(attributeFailure.wire?["reason"] as? String, "IOS-A03")
+    XCTAssertNil(attributeFailure.wire?["osStatus"])
+    XCTAssertNil(attributeFailure.wire?["nativeStatus"])
+
+    let observedZero = IOSPhraseDiagnosticTrace(signing: true)
+    observedZero.mark("signing-response-handle")
+    observedZero.fail("native", nativeStatus: 0)
+    XCTAssertEqual(observedZero.wire?["nativeStatus"] as? UInt32, 0)
   }
 
   func testPhraseBackgroundDuringAuthBlocksReplacementUntilWorkerDrainAndRejectsLateRead() {

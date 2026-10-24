@@ -71,7 +71,7 @@ void main() {
     }
   });
 
-  test('accepts only phase-bound signing numeric status fields', () {
+  test('accepts only optional phase-bound signing numeric status fields', () {
     expect(
       NativeSupportDiagnostic.phases,
       containsAll(const {
@@ -97,6 +97,33 @@ void main() {
     });
     expect(keychain.osStatus, -25293);
     expect(keychain.nativeStatus, isNull);
+
+    final protectedFailureWithoutStatus = NativeSupportDiagnostic.fromNative({
+      'version': 1,
+      'phase': 'signing-protected-read',
+      'reason': 'corrupt',
+    });
+    expect(protectedFailureWithoutStatus.osStatus, isNull);
+    expect(protectedFailureWithoutStatus.nativeStatus, isNull);
+
+    for (var index = 0; index <= 7; index++) {
+      final reason = 'IOS-A0$index';
+      final attributeFailureWithoutStatus = NativeSupportDiagnostic.fromNative({
+        'version': 1,
+        'phase': 'signing-admission',
+        'reason': reason,
+      });
+      expect(attributeFailureWithoutStatus.reason, reason);
+      expect(attributeFailureWithoutStatus.osStatus, isNull);
+      expect(attributeFailureWithoutStatus.nativeStatus, isNull);
+    }
+
+    final finishWithoutStatus = NativeSupportDiagnostic.fromNative({
+      'version': 1,
+      'phase': 'signing-round-finish',
+      'reason': 'native',
+    });
+    expect(finishWithoutStatus.nativeStatus, isNull);
 
     final finish = NativeSupportDiagnostic.fromNative({
       'version': 1,
@@ -134,6 +161,13 @@ void main() {
         'reason': 'auth-failed',
         'nativeStatus': 8,
       },
+      {
+        'version': 1,
+        'phase': 'signing-admission',
+        'reason': 'IOS-A03',
+        'osStatus': -25293,
+      },
+      {'version': 1, 'phase': 'signing-admission', 'reason': 'IOS-A08'},
       {
         'version': 1,
         'phase': 'signing-round-finish',

@@ -58,7 +58,7 @@ final class IOSPhraseDiagnosticTrace {
     guard reason == nil else { return }
     reason = Self.reasons.contains(value) ? value : "native"
     if signing, phase == "signing-protected-read" { self.osStatus = osStatus }
-    else if signing { self.nativeStatus = nativeStatus ?? 0 }
+    else if signing { self.nativeStatus = nativeStatus }
   }
 
   func failKeychain(_ status: OSStatus) {

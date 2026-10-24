@@ -89,6 +89,14 @@ final class NativeSupportDiagnostic {
     'inactive',
     'busy',
     'invalid-input',
+    'IOS-A00',
+    'IOS-A01',
+    'IOS-A02',
+    'IOS-A03',
+    'IOS-A04',
+    'IOS-A05',
+    'IOS-A06',
+    'IOS-A07',
   };
 
   static const _androidReasons = {
@@ -188,8 +196,8 @@ final class NativeSupportDiagnostic {
     if ((phase.startsWith('signing-') && !_signingReasons.contains(reason)) ||
         (_keystoreStatusPhases.contains(phase) &&
             !_androidReasons.contains(reason)) ||
-        hasOsStatus != (phase == 'signing-protected-read') ||
-        hasNativeStatus != _nativeStatusPhases.contains(phase) ||
+        (hasOsStatus && phase != 'signing-protected-read') ||
+        (hasNativeStatus && !_nativeStatusPhases.contains(phase)) ||
         (hasKeystoreStatus && !_keystoreStatusPhases.contains(phase)) ||
         (_keystoreStatusPhases.contains(phase) &&
             (hasOsStatus || hasNativeStatus)) ||

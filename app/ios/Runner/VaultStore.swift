@@ -1357,7 +1357,7 @@ private final class IOSVaultStore {
       if case .signingRoundFinish(let owner) = intent {
         guard admission.isCurrent(admissionTicket) else {
           diagnostics?.mark("signing-admission")
-          diagnostics?.fail("cancelled", nativeStatus: 0)
+          diagnostics?.fail("cancelled")
           return .failure(.cancelled)
         }
         let finished: Result<IOSVaultReadResult, IOSVaultFailure>? = owner.withToken { lease in
@@ -1388,15 +1388,15 @@ private final class IOSVaultStore {
           }
           diagnostics?.mark("signing-admission")
           guard isCurrent(), admission.isCurrent(admissionTicket) else {
-            diagnostics?.fail("cancelled", nativeStatus: 0)
-            return .failure(.cancelled)
+            diagnostics?.fail("native", nativeStatus: native.status)
+            return .failure(.native)
           }
           owner.close()
           return .success(.signingRoundResponse(native.response, qrLifetime))
         }
         guard isCurrent(), admission.isCurrent(admissionTicket) else {
           diagnostics?.mark("signing-admission")
-          diagnostics?.fail("cancelled", nativeStatus: 0)
+          diagnostics?.fail("cancelled")
           return .failure(.cancelled)
         }
         return finished ?? .failure(.cancelled)
@@ -2979,12 +2979,12 @@ final class IOSVaultCoordinator {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure {
       diagnostics.mark("signing-admission")
-      diagnostics.fail(failure.diagnosticReason, nativeStatus: 0)
+      diagnostics.fail(failure.diagnosticReason)
       completion(.failure(failure)); return
     }
     guard binding.count == 32 else {
       diagnostics.mark("signing-admission")
-      diagnostics.fail("invalid-input", nativeStatus: 0)
+      diagnostics.fail("invalid-input")
       completion(.failure(.invalidInput)); return
     }
     let custody: Custody
@@ -2992,7 +2992,7 @@ final class IOSVaultCoordinator {
     catch {
       let failure = (error as? IOSVaultFailure) ?? .storage
       diagnostics.mark("signing-admission")
-      diagnostics.fail(failure.diagnosticReason, nativeStatus: 0)
+      diagnostics.fail(failure.diagnosticReason)
       completion(.failure(failure)); return
     }
     var retained = false
@@ -3048,7 +3048,7 @@ final class IOSVaultCoordinator {
       return nil
     }
     if let failure {
-      diagnostics.fail(failure.diagnosticReason, nativeStatus: 0)
+      diagnostics.fail(failure.diagnosticReason)
       completion(.failure(failure))
     }
   }
@@ -3064,7 +3064,7 @@ final class IOSVaultCoordinator {
     diagnostics.mark("signing-response-frame-0")
     guard fence.isCurrent, (0..<metadata.frameCount).contains(index),
       originalLifetime.failure(now: now()) == nil else {
-      diagnostics.fail("cancelled", nativeStatus: 0)
+      diagnostics.fail("cancelled")
       completion(.failure(.cancelled)); return
     }
     let custody: Custody
@@ -3084,7 +3084,7 @@ final class IOSVaultCoordinator {
         buffer.close()
       } else {
         diagnostics.mark("signing-admission")
-        diagnostics.fail("cancelled", nativeStatus: 0)
+        diagnostics.fail("cancelled")
         parsed = .failure(.cancelled)
       }
       DispatchQueue.main.async {
@@ -3105,20 +3105,20 @@ final class IOSVaultCoordinator {
     precondition(Thread.isMainThread)
     diagnostics.mark("signing-round-redisplay")
     guard deadline.isFinite, deadline > now(), deadline - now() <= 300 else {
-      diagnostics.fail("expired", nativeStatus: 0)
+      diagnostics.fail("expired")
       completion(.failure(.expired)); return
     }
     let custody: Custody
     do { custody = try captureCustody() }
     catch {
       let failure = (error as? IOSVaultFailure) ?? .storage
-      diagnostics.fail(failure.diagnosticReason, nativeStatus: 0)
+      diagnostics.fail(failure.diagnosticReason)
       completion(.failure(failure)); return
     }
     let ticket = admission.ticket()
     worker.async {
       guard custody.isCurrent, self.now() < deadline, self.admission.isCurrent(ticket) else {
-        diagnostics.fail("cancelled", nativeStatus: 0)
+        diagnostics.fail("cancelled")
         DispatchQueue.main.async { custody.close(released: !self.hasCleanupFault); completion(.failure(.cancelled)) }
         return
       }

@@ -366,6 +366,24 @@ void main() {
       expect(event.failure.diagnostic?.reason, 'native');
       expect(event.failure.diagnostic?.nativeStatus, 8);
 
+      final protectedAttribute = SharedSpendEvent.fromNative(
+        _event('error', {
+          'code': 'custody_corrupt',
+          'diagnostic': {
+            'version': 1,
+            'phase': 'signing-admission',
+            'reason': 'IOS-A03',
+          },
+        }),
+      ) as SharedSpendError;
+      expect(protectedAttribute.failure, isA<CustodyFault>());
+      expect(
+        (protectedAttribute.failure as CustodyFault).kind,
+        CustodyFaultKind.corrupt,
+      );
+      expect(protectedAttribute.failure.diagnostic?.reason, 'IOS-A03');
+      expect(protectedAttribute.failure.diagnostic?.nativeStatus, isNull);
+
       for (final invalid in <Object?>[
         _event('error', {
           'code': 'native',
