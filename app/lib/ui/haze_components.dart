@@ -489,7 +489,10 @@ class HazeAmountText extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text.rich(
     TextSpan(
-      style: style,
+      style: (style ?? const TextStyle()).copyWith(
+        fontFeatures:
+            style?.fontFeatures ?? const [FontFeature.tabularFigures()],
+      ),
       children: hazeAmountSpans(
         context,
         amount,
