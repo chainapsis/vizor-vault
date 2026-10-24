@@ -223,6 +223,7 @@ void main() {
         RepaintBoundary(
           key: key,
           child: MaterialApp(
+            debugShowCheckedModeBanner: false,
             theme: buildAppTheme(viewport.brightness),
             home: SharedScanPresentation(
               camera: const ColoredBox(color: Colors.black),
@@ -307,6 +308,7 @@ void main() {
           RepaintBoundary(
             key: key,
             child: MaterialApp(
+              debugShowCheckedModeBanner: false,
               theme: buildAppTheme(viewport.brightness),
               home: SharedRequestScreen(
                 controller: controller,
