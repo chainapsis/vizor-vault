@@ -772,8 +772,8 @@ void main() {
             expect(thumbBounds.width, greaterThan(0), reason: state);
             expect(thumbBounds.height, greaterThan(0), reason: state);
             expect(
-              Offset.zero & viewport.size,
-              contains(thumbBounds.center),
+              (Offset.zero & viewport.size).contains(thumbBounds.center),
+              isTrue,
               reason: '$state thumb must be inside the visible viewport',
             );
           },
