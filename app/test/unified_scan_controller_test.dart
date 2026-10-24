@@ -316,20 +316,27 @@ void main() {
   );
 
   test('candidate received while inactive is adopted after resume', () async {
-    final value = rig();
+    var now = Duration.zero;
+    final value = rig(now: () => now);
     await value.controller.start();
+    now = const Duration(seconds: 10);
     value.controller.onLifecycle(AppLifecycleState.inactive);
     value.service.eventsController.add(
-      _event(value.service.session, 'candidate'),
+      _event(value.service.session, 'candidate', remaining: 20000),
     );
     await _flush();
     expect(value.prepared, isEmpty);
     expect(value.service.cancels, isEmpty);
 
+    now = const Duration(seconds: 25);
     value.controller.onLifecycle(AppLifecycleState.resumed);
     await _flush();
     expect(value.prepared, hasLength(1));
     expect(value.prepared.single.commits, 1);
+    expect(
+      (value.prepared.single.committedLifetime! as TimedQrLifetime).remaining,
+      const Duration(seconds: 5),
+    );
   });
 
   test(

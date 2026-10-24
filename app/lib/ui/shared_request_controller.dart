@@ -135,10 +135,10 @@ final class SharedRequestAdoption {
 }
 
 final class SharedRequestAdoptionCommit {
-  const SharedRequestAdoptionCommit._(this._adoption, this._lifetime);
+  const SharedRequestAdoptionCommit._(this._adoption, this._deadline);
 
   final SharedRequestAdoption _adoption;
-  final QrLifetime _lifetime;
+  final Duration? _deadline;
 }
 
 /// Presents a native-owned shared spend without retaining QR frame payloads.
@@ -509,7 +509,7 @@ final class SharedRequestController extends ChangeNotifier {
     }
     return SharedRequestAdoptionCommit._(
       adoption,
-      _adoptionLifetime(adoption, maximumLifetime),
+      _adoptionDeadline(adoption, maximumLifetime),
     );
   }
 
@@ -538,33 +538,47 @@ final class SharedRequestController extends ChangeNotifier {
         adoption._state == UnifiedRequestState.scanning
             ? RequestPhase.scanning
             : RequestPhase.verifying;
-    _setPhaseBudget(prepared._lifetime);
+    _setAdoptionBudget(prepared._deadline);
     _notify();
     if (adoption._state == UnifiedRequestState.scanReady) {
       unawaited(_completeScanReady(current, handle: current.session!.handle));
     }
   }
 
-  QrLifetime _adoptionLifetime(
+  Duration? _adoptionDeadline(
     SharedRequestAdoption adoption,
     QrLifetime maximumLifetime,
   ) {
     final selected = adoption._operation.session!.lifetime;
     if (selected is UntimedQrLifetime && maximumLifetime is UntimedQrLifetime) {
-      return const UntimedQrLifetime();
+      return null;
     }
     if (selected is! TimedQrLifetime ||
         maximumLifetime is! TimedQrLifetime ||
         adoption._deadline == null) {
       throw const NativeFailure('invalid_shared_spend_session');
     }
-    final selectedRemaining = adoption._deadline! - _now();
-    final remaining =
-        selectedRemaining < maximumLifetime.remaining
-            ? selectedRemaining
-            : maximumLifetime.remaining;
-    if (remaining <= Duration.zero) throw const NativeFailure('expired');
-    return TimedQrLifetime(remaining);
+    final maximumDeadline = _now() + maximumLifetime.remaining;
+    final deadline =
+        adoption._deadline! < maximumDeadline
+            ? adoption._deadline!
+            : maximumDeadline;
+    if (_now() >= deadline) throw const NativeFailure('expired');
+    return deadline;
+  }
+
+  void _setAdoptionBudget(Duration? deadline) {
+    _clearBudget();
+    if (deadline == null) {
+      _budgetLifetime = const UntimedQrLifetime();
+      return;
+    }
+    _deadline = deadline;
+    final remaining = deadline - _now();
+    _budgetLifetime = TimedQrLifetime(
+      remaining > Duration.zero ? remaining : Duration.zero,
+    );
+    _armBudget(remaining.inMilliseconds < 0 ? 0 : remaining.inMilliseconds);
   }
 
   Future<void> start() async {

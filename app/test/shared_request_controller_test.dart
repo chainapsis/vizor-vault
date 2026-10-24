@@ -379,8 +379,9 @@ void main() {
       adoption,
       const TimedQrLifetime(Duration(seconds: 100)),
     );
+    now = const Duration(seconds: 40);
     controller.commitUnifiedSelection(prepared);
-    expect(controller.remaining, const Duration(seconds: 90));
+    expect(controller.remaining, const Duration(seconds: 80));
     expect(service.starts, isEmpty);
   });
 

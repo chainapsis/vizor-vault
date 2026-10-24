@@ -86,6 +86,7 @@ final class UnifiedScanController extends ChangeNotifier {
   bool _cleanupFault = false;
   PrivateCloseOutcome? _settledOutcome;
   UnifiedScanEvent? _inactiveEvent;
+  bool _inactiveCandidateObserved = false;
 
   UnifiedScanPhase phase = UnifiedScanPhase.idle;
   String? message;
@@ -132,6 +133,7 @@ final class UnifiedScanController extends ChangeNotifier {
     if (!canStart) return;
     _settledOutcome = null;
     _inactiveEvent = null;
+    _inactiveCandidateObserved = false;
     final generation = ++_generation;
     phase = UnifiedScanPhase.permission;
     message = null;
@@ -231,24 +233,39 @@ final class UnifiedScanController extends ChangeNotifier {
       return;
     }
     if (!_active) {
-      _retainInactiveEvent(event);
+      _retainInactiveEvent(event, current);
       return;
     }
     _processEvent(event, current);
   }
 
-  void _retainInactiveEvent(UnifiedScanEvent event) {
+  void _retainInactiveEvent(UnifiedScanEvent event, _UnifiedOperation current) {
     if (event is UnifiedScanError || event is UnifiedScanInvalid) {
       _inactiveEvent = event;
+      _inactiveCandidateObserved = false;
     } else if (event is UnifiedScanCandidate &&
         (_inactiveEvent == null || _inactiveEvent is UnifiedScanUnsupported)) {
+      try {
+        // Native remaining time is a receipt-time snapshot. Tighten the
+        // absolute deadline now so inactive residence cannot renew it.
+        _observeLifetime(current, event.lifetime);
+      } catch (failure) {
+        unawaited(close(message: _failureMessage(failure)));
+        return;
+      }
       _inactiveEvent = event;
+      _inactiveCandidateObserved = true;
     } else if (event is UnifiedScanUnsupported && _inactiveEvent == null) {
       _inactiveEvent = event;
+      _inactiveCandidateObserved = false;
     }
   }
 
-  void _processEvent(UnifiedScanEvent event, _UnifiedOperation current) {
+  void _processEvent(
+    UnifiedScanEvent event,
+    _UnifiedOperation current, {
+    bool candidateLifetimeObserved = false,
+  }) {
     switch (event) {
       case UnifiedScanUnsupported():
         if (phase != UnifiedScanPhase.scanning) return;
@@ -258,11 +275,13 @@ final class UnifiedScanController extends ChangeNotifier {
         }
       case UnifiedScanCandidate(:final lifetime):
         if (phase != UnifiedScanPhase.scanning) return;
-        try {
-          _observeLifetime(current, lifetime);
-        } catch (failure) {
-          unawaited(close(message: _failureMessage(failure)));
-          return;
+        if (!candidateLifetimeObserved) {
+          try {
+            _observeLifetime(current, lifetime);
+          } catch (failure) {
+            unawaited(close(message: _failureMessage(failure)));
+            return;
+          }
         }
         if (_expired(current)) {
           unawaited(close(message: expiredMessage));
@@ -348,6 +367,7 @@ final class UnifiedScanController extends ChangeNotifier {
     _timeout?.cancel();
     _timeout = null;
     _inactiveEvent = null;
+    _inactiveCandidateObserved = false;
     this.message = message;
     if (current == null) {
       _settledOutcome =
@@ -478,9 +498,18 @@ final class UnifiedScanController extends ChangeNotifier {
         return;
       }
       final deferred = _inactiveEvent;
+      final candidateLifetimeObserved = _inactiveCandidateObserved;
       _inactiveEvent = null;
+      _inactiveCandidateObserved = false;
       if (deferred != null) {
-        _acceptEvent(deferred);
+        final current = _operation;
+        if (current != null) {
+          _processEvent(
+            deferred,
+            current,
+            candidateLifetimeObserved: candidateLifetimeObserved,
+          );
+        }
       } else {
         _notify();
       }
