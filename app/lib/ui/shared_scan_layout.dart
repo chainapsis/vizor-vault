@@ -145,6 +145,24 @@ class SharedScanViewport extends StatelessWidget {
 
   Widget _standardContent(BuildContext context, TextStyle? textStyle) {
     final lineHeight = _lineHeight(context, textStyle);
+    final width = maxSide.isFinite ? maxSide : MediaQuery.sizeOf(context).width;
+    final messageHeight = _reservedMessageHeight(
+      context,
+      textStyle,
+      width,
+      minimumHeight: lineHeight * 4,
+    );
+    final fixedHeight =
+        lineHeight +
+        HazeSpacing.sm +
+        HazeSpacing.md +
+        messageHeight +
+        HazeSpacing.sm +
+        _sharedScanProgressHeight;
+    final heightBudget = maxHeight.isFinite
+        ? (maxHeight - fixedHeight).clamp(0.0, double.infinity)
+        : width;
+    final cameraSide = width < heightBudget ? width : heightBudget;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -155,11 +173,11 @@ class SharedScanViewport extends StatelessWidget {
           child: Text(contextLabel ?? '', style: textStyle),
         ),
         const SizedBox(height: HazeSpacing.sm),
-        Center(child: _cameraSurface(context, maxSide)),
+        Center(child: _cameraSurface(context, cameraSide)),
         const SizedBox(height: HazeSpacing.md),
         ConstrainedBox(
           key: const ValueKey('shared-scan-message-slot'),
-          constraints: BoxConstraints(minHeight: lineHeight * 4),
+          constraints: BoxConstraints(minHeight: messageHeight),
           child: Text(message, style: textStyle),
         ),
         const SizedBox(height: HazeSpacing.sm),
@@ -170,10 +188,7 @@ class SharedScanViewport extends StatelessWidget {
 
   Widget _compactContent(BuildContext context, TextStyle? textStyle) {
     final width = maxSide.isFinite ? maxSide : MediaQuery.sizeOf(context).width;
-    final messageHeight = [
-      _textHeight(context, textStyle, message, width),
-      _textHeight(context, textStyle, _sharedScanGeometryMessage, width),
-    ].reduce((left, right) => left > right ? left : right);
+    final messageHeight = _reservedMessageHeight(context, textStyle, width);
     final fixedHeight =
         HazeSpacing.xs +
         messageHeight +
@@ -257,6 +272,17 @@ class SharedScanViewport extends StatelessWidget {
     painter.dispose();
     return height;
   }
+
+  double _reservedMessageHeight(
+    BuildContext context,
+    TextStyle? style,
+    double width, {
+    double minimumHeight = 0,
+  }) => [
+    minimumHeight,
+    _textHeight(context, style, message, width),
+    _textHeight(context, style, _sharedScanGeometryMessage, width),
+  ].reduce((left, right) => left > right ? left : right);
 
   double _lineHeight(BuildContext context, TextStyle? style) {
     final painter = TextPainter(

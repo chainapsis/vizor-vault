@@ -21,6 +21,30 @@ const _viewports = <CaptureViewport>[
     brightness: Brightness.dark,
   ),
   (
+    name: '320-short-light',
+    size: Size(320, 568),
+    textScale: 1,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '320-short-dark',
+    size: Size(320, 568),
+    textScale: 1,
+    brightness: Brightness.dark,
+  ),
+  (
+    name: '375-short-light',
+    size: Size(375, 667),
+    textScale: 1,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '375-short-dark',
+    size: Size(375, 667),
+    textScale: 1,
+    brightness: Brightness.dark,
+  ),
+  (
     name: '320-200-light',
     size: Size(320, 568),
     textScale: 2,
