@@ -65,13 +65,23 @@ void configureCaptureViewport(
   WidgetTester tester,
   CaptureViewport viewport, {
   bool safeArea = false,
+  double devicePixelRatio = 1,
 }) {
   tester.view
-    ..physicalSize = viewport.size
-    ..devicePixelRatio = 1;
+    ..physicalSize = Size(
+      viewport.size.width * devicePixelRatio,
+      viewport.size.height * devicePixelRatio,
+    )
+    ..devicePixelRatio = devicePixelRatio;
   if (safeArea) {
-    tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
-    tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+    tester.view.padding = FakeViewPadding(
+      top: 47 * devicePixelRatio,
+      bottom: 34 * devicePixelRatio,
+    );
+    tester.view.viewPadding = FakeViewPadding(
+      top: 47 * devicePixelRatio,
+      bottom: 34 * devicePixelRatio,
+    );
   }
   tester.platformDispatcher
     ..platformBrightnessTestValue = viewport.brightness
@@ -96,12 +106,13 @@ Future<void> captureDesignSurface(
   required List<String> primaryControls,
   String? focusEvidence,
   Map<String, Object?> evidence = const {},
+  double devicePixelRatio = 1,
 }) async {
   expect(tester.takeException(), isNull);
   await precacheVisibleImages(tester);
   final media = MediaQuery.of(tester.element(find.byType(Scaffold).first));
   expect(media.size, viewport.size);
-  expect(media.devicePixelRatio, 1);
+  expect(media.devicePixelRatio, devicePixelRatio);
   expect(
     media.padding,
     EdgeInsets.fromViewPadding(tester.view.padding, media.devicePixelRatio),
@@ -113,7 +124,7 @@ Future<void> captureDesignSurface(
   final boundary =
       boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   await tester.runAsync(() async {
-    final image = await boundary.toImage();
+    final image = await boundary.toImage(pixelRatio: devicePixelRatio);
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
     final bytes = png!.buffer.asUint8List();
     image.dispose();
@@ -137,7 +148,7 @@ Future<void> captureDesignSurface(
       'viewport': {
         'logicalWidth': viewport.size.width,
         'logicalHeight': viewport.size.height,
-        'devicePixelRatio': 1,
+        'devicePixelRatio': devicePixelRatio,
         'textScale': viewport.textScale,
         'brightness': viewport.brightness.name,
         'safeArea': {

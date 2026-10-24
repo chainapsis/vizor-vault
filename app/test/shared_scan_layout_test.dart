@@ -112,7 +112,12 @@ void main() {
     testWidgets(
       'all scan states keep one full-range geometry at ${viewport.name}',
       (tester) async {
-        configureCaptureViewport(tester, viewport, safeArea: true);
+        configureCaptureViewport(
+          tester,
+          viewport,
+          safeArea: true,
+          devicePixelRatio: 3,
+        );
         final semantics = tester.ensureSemantics();
         final boundary = GlobalKey();
 
@@ -263,6 +268,7 @@ void main() {
               'progressBottom': geometry.progress.bottom,
               'dockTop': dock.top,
             },
+            devicePixelRatio: 3,
           );
 
           expect(
