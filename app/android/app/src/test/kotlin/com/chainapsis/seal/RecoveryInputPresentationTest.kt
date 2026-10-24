@@ -5,18 +5,23 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
+import android.text.method.PasswordTransformationMethod
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.File
 import java.lang.reflect.Proxy
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.crypto.Cipher
+import kotlin.math.roundToInt
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +40,50 @@ class RecoveryInputPresentationTest {
     @Test fun invalidRestoreInputUsesDarkErrorInk() = checkPresentation(false, true)
     @Test fun invalidConfirmationInputReturnsToOrdinaryGuidanceAfterEditing() = checkPresentation(true, false)
     @Test fun invalidConfirmationInputUsesDarkErrorInk() = checkPresentation(true, true)
+
+    @Test fun passphraseOverlayUsesAlignedCopySurfaceAndPrivateFields() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            object : VaultAuthenticator {
+                override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
+                    failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
+            }, RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+            { error("No custody owner") }, {})
+        val overlay = AndroidPassphraseOverlay(activity, "presentation", coordinator, { true }) {}
+        try {
+            val fields = descendants(overlay).filterIsInstance<EditText>()
+            assertEquals(listOf("Enter passphrase", "Enter it again"), fields.map { it.hint.toString() })
+            fields.forEach { field ->
+                assertTrue(field.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD != 0)
+                assertTrue(field.transformationMethod is PasswordTransformationMethod)
+                assertEquals(1, field.maxLines)
+                assertFalse(field.isSaveEnabled)
+                assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, field.importantForAutofill)
+                assertEquals(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO, field.importantForContentCapture)
+                assertNotNull(field.background)
+            }
+            val buttons = descendants(overlay).filterIsInstance<Button>()
+            val submit = buttons.single { it.text.toString() == "Open wallet" }
+            val cancel = buttons.single { it.text.toString() == "Cancel" }
+            assertSame(submit.parent, cancel.parent)
+            val parent = submit.parent as ViewGroup
+            assertTrue(parent.indexOfChild(submit) < parent.indexOfChild(cancel))
+            assertEquals(android.view.Gravity.CENTER, cancel.gravity)
+        } finally {
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
+    @Test fun phraseExpiryCopyPromisesOnlyAutomaticClosure() {
+        assertEquals("Do not photograph or share this screen. It closes automatically.",
+            PHRASE_EXPIRY_MESSAGE)
+    }
 
     private fun checkPresentation(confirming: Boolean, dark: Boolean) {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
@@ -65,6 +114,21 @@ class RecoveryInputPresentationTest {
             val input = descendants(overlay).filterIsInstance<EditText>().single()
             val initialTitle = descendants(overlay).filterIsInstance<TextView>().single {
                 if (confirming) it.text.startsWith("Enter word ") else it.text.startsWith("0 of 24")
+            }
+            assertSame(input.parent, initialTitle.parent)
+            assertTrue((input.parent as ViewGroup).indexOfChild(initialTitle) <
+                (input.parent as ViewGroup).indexOfChild(input))
+            val timeRemaining = descendants(overlay).filterIsInstance<TextView>()
+                .single { it.text.startsWith("Time remaining ") }
+            assertEquals((12f * activity.resources.displayMetrics.density).roundToInt(),
+                (timeRemaining.layoutParams as LinearLayout.LayoutParams).topMargin)
+            if (confirming) {
+                val protect = descendants(overlay).filterIsInstance<Button>()
+                    .single { it.text.toString() == "Protect vault" }
+                assertFalse(protect.isEnabled)
+                assertEquals(1f, protect.alpha)
+                assertEquals(Color.parseColor(if (dark) "#98A5A5" else "#5E6C6F"),
+                    protect.currentTextColor)
             }
             val ordinal = initialTitle.text.toString()
             input.setText("zzzzzzzz")

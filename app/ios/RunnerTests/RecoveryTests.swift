@@ -134,6 +134,25 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
 }
 
 final class RecoveryTests: XCTestCase {
+  func testDisabledProtectVaultButtonUsesDedicatedSurfaceWithoutOpacityFade() throws {
+    try IOSRecoveryStyle.registerFonts()
+    onMain {
+      let button = IOSRecoveryButton(title: "Protect vault", filled: true)
+      button.isEnabled = false
+      button.updateConfiguration()
+      XCTAssertEqual(button.alpha, 1)
+      XCTAssertEqual(button.configuration?.baseForegroundColor?.resolvedColor(with: button.traitCollection),
+                     IOSRecoveryStyle.secondary.resolvedColor(with: button.traitCollection))
+      XCTAssertEqual(button.configuration?.background.backgroundColor?.resolvedColor(with: button.traitCollection),
+                     IOSRecoveryStyle.disabledFill.resolvedColor(with: button.traitCollection))
+    }
+  }
+
+  func testPhraseExpiryCopyPromisesOnlyAutomaticClosure() {
+    XCTAssertEqual(iosPhraseExpiryMessage,
+                   "Do not photograph or share this screen. It closes automatically.")
+  }
+
   func testSensitiveAccessibilityFrozenWordCellPublishesItsIndividualValue() {
     onMain {
       let cell = IOSSecretWordCell(position: 0, label: "Recovery word 1", readWord: { "abandon" })
@@ -807,6 +826,10 @@ final class RecoveryTests: XCTestCase {
     }
     wait(for: [shown, initialFocused], timeout: 8)
     try onMain {
+      let header = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? IOSSecretWordHeader }.first)
+      XCTAssertEqual(header.titleLabel.numberOfLines, 1)
+      XCTAssertTrue(header.titleLabel.adjustsFontSizeToFitWidth)
       let cells = NativeRecoveryTestUI.descendants(ui!.controller.view).filter { $0 is IOSSecretWordCell }
       XCTAssertEqual(cells.count, 24)
       XCTAssertEqual((cells.first?.superview?.superview as? IOSSecretWordGrid)?.columns, 3)
@@ -814,6 +837,9 @@ final class RecoveryTests: XCTestCase {
     }
     wait(for: [confirmationFocused], timeout: 2)
     try onMain {
+      let header = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? IOSSecretWordHeader }.first)
+      XCTAssertEqual(header.titleLabel.numberOfLines, 1)
       suppressFocus = true
       try ui!.click("Show words again")
       ui!.controller.close()
@@ -850,6 +876,9 @@ final class RecoveryTests: XCTestCase {
       let texts = NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { ($0 as? UILabel)?.text }
       XCTAssertTrue(texts.contains("Time remaining 5:00"))
+      let time = NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? UILabel }.first { $0.text == "Time remaining 5:00" }!
+      XCTAssertEqual((time.superview as? UIStackView)?.spacing, 12)
       ui!.hide()
       XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
     }

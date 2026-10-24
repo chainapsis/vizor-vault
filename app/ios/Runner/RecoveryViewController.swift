@@ -888,11 +888,12 @@ final class IOSSecretWordHeader: UIStackView {
   init(title: String, closeLabel: String, close: @escaping () -> Void) {
     super.init(frame: .zero)
     axis = .horizontal; spacing = 8; alignment = .center
-    titleLabel.text = title; titleLabel.numberOfLines = 0
+    titleLabel.text = title
     titleLabel.font = IOSRecoveryStyle.font(28, "SemiBold")
     titleLabel.textColor = IOSRecoveryStyle.heading
     titleLabel.adjustsFontForContentSizeCategory = true
     titleLabel.accessibilityTraits.insert(.header)
+    updateTitleLinePolicy()
     closeButton.setImage(UIImage(systemName: "xmark", withConfiguration:
       UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)), for: .normal)
     closeButton.tintColor = IOSRecoveryStyle.heading
@@ -903,6 +904,19 @@ final class IOSSecretWordHeader: UIStackView {
     addArrangedSubview(titleLabel); addArrangedSubview(closeButton)
   }
   required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
+
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    guard previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory else { return }
+    updateTitleLinePolicy()
+  }
+
+  private func updateTitleLinePolicy() {
+    let accessibilitySize = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+    titleLabel.numberOfLines = accessibilitySize ? 0 : 1
+    titleLabel.adjustsFontSizeToFitWidth = !accessibilitySize
+    titleLabel.minimumScaleFactor = accessibilitySize ? 1 : 0.85
+  }
 }
 
 class IOSPrivateTextField: UITextField {

@@ -105,8 +105,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     heading.accessibilityTraits.insert(.header)
     column.addArrangedSubview(heading)
     column.addArrangedSubview(label("A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your recovery words and this exact passphrase, which is not saved."))
-    configure(first, label: "Passphrase")
-    configure(confirmation, label: "Confirm passphrase")
+    configure(first, label: "Passphrase", placeholder: "Enter passphrase")
+    configure(confirmation, label: "Confirm passphrase", placeholder: "Enter it again")
     column.addArrangedSubview(inputGroup(label: firstLabel, field: first))
     column.addArrangedSubview(inputGroup(label: confirmationLabel, field: confirmation))
     errorLabel.numberOfLines = 0
@@ -193,7 +193,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     cancel()
   }
 
-  private func configure(_ field: UITextField, label: String) {
+  private func configure(_ field: UITextField, label: String, placeholder: String) {
     field.delegate = self
     field.isSecureTextEntry = true
     field.textContentType = nil
@@ -208,7 +208,18 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     field.accessibilityLabel = label
     field.accessibilityValue = nil
     field.restorationIdentifier = nil
-    field.borderStyle = .roundedRect
+    field.borderStyle = .none
+    field.backgroundColor = IOSRecoveryStyle.base
+    field.layer.cornerRadius = 12
+    field.clipsToBounds = true
+    field.attributedPlaceholder = NSAttributedString(
+      string: placeholder,
+      attributes: [.foregroundColor: IOSRecoveryStyle.secondary]
+    )
+    field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1))
+    field.leftViewMode = .always
+    field.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1))
+    field.rightViewMode = .always
     field.font = IOSRecoveryStyle.font(18, "Regular")
     field.adjustsFontForContentSizeCategory = true
     field.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true

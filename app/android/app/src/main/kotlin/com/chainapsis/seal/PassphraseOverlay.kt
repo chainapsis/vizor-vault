@@ -50,7 +50,7 @@ internal class AndroidPassphraseOverlay(
         isSaveEnabled = false
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private val submit = button("Continue") { submit() }
+    private val submit = button("Open wallet") { submit() }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var closing = false
     private var accepted = false
@@ -78,7 +78,6 @@ internal class AndroidPassphraseOverlay(
         scroll.isFillViewport = true
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        column.addView(button("Cancel", primary = false) { close() })
         column.addView(label("Open a passphrase wallet", 28f, true))
         column.addView(label("A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your recovery words and this exact passphrase, which is not saved.", 16f, false))
         column.addView(fieldLabel("Passphrase", first), rowParams(24))
@@ -87,6 +86,9 @@ internal class AndroidPassphraseOverlay(
         column.addView(confirmation, rowParams(8))
         column.addView(status, rowParams(12))
         column.addView(submit, rowParams(20))
+        column.addView(button("Cancel", primary = false) { close() }.apply {
+            gravity = Gravity.CENTER
+        }, rowParams(12))
     }
 
     fun present(parent: ViewGroup) {

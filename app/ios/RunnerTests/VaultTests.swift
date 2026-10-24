@@ -3012,7 +3012,14 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(field.smartInsertDeleteType, .no)
         XCTAssertEqual(field.autocapitalizationType, .none)
         XCTAssertNil(field.restorationIdentifier)
+        XCTAssertEqual(field.borderStyle, .none)
+        XCTAssertEqual(field.backgroundColor, IOSRecoveryStyle.base)
+        XCTAssertEqual(field.layer.cornerRadius, 12)
+        XCTAssertEqual(field.leftView?.frame.width, 12)
+        XCTAssertEqual(field.rightView?.frame.width, 12)
       }
+      XCTAssertEqual(controller.testFirstField.placeholder, "Enter passphrase")
+      XCTAssertEqual(controller.testConfirmationField.placeholder, "Enter it again")
       XCTAssertEqual(controller.testFirstLabel.text, "Passphrase")
       XCTAssertEqual(controller.testConfirmationLabel.text, "Confirm passphrase")
       XCTAssertFalse(controller.testFirstLabel.isAccessibilityElement)
@@ -3029,6 +3036,14 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testFirstField.isDescendant(of: controller.testScrollView))
       XCTAssertTrue(controller.testSubmitButton.isDescendant(of: controller.testScrollView))
       XCTAssertTrue(controller.testCancelButton.isDescendant(of: controller.testScrollView))
+      XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Open wallet")
+      XCTAssertTrue(controller.testSubmitButton.superview === controller.testCancelButton.superview)
+      if let stack = controller.testSubmitButton.superview as? UIStackView {
+        XCTAssertLessThan(stack.arrangedSubviews.firstIndex(of: controller.testSubmitButton)!,
+                          stack.arrangedSubviews.firstIndex(of: controller.testCancelButton)!)
+      } else {
+        XCTFail("Passphrase actions must share the vertical stack")
+      }
       XCTAssertGreaterThan(controller.testScrollView.contentSize.height, 0)
       controller.testFirstField.text = "unfinished"
       controller.testConfirmationField.text = "unfinished"

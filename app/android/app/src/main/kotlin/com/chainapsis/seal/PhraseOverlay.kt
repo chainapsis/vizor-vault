@@ -19,6 +19,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
+internal const val PHRASE_EXPIRY_MESSAGE =
+    "Do not photograph or share this screen. It closes automatically."
+
 /// Viewing has its own native owner and original lifetime. It never opens a
 /// recovery draft, an input connection, a clipboard or a Flutter secret DTO.
 internal class AndroidPhraseOverlay(
@@ -129,7 +132,7 @@ internal class AndroidPhraseOverlay(
         column.addView(text("Anyone with these words can spend your funds. Keep them private and in order.", 16f, regular, body, 12))
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
         column.addView(button("Done viewing", true) { finish(Result.success(Unit)) }, rowParams(16))
-        column.addView(text("Do not photograph or share this screen. It closes within two minutes of starting authentication.", 14f, regular, secondary, 16))
+        column.addView(text(PHRASE_EXPIRY_MESSAGE, 14f, regular, secondary, 16))
     }
 
     private fun finish(result: Result<Unit>) {

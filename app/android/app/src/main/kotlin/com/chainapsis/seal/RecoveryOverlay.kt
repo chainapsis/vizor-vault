@@ -67,6 +67,7 @@ internal class AndroidRecoveryOverlay(
     private val errorInk = color(if (dark) "#ED9FA7" else "#963E49")
     private val buttonFill = color(if (dark) "#E7ECE8" else "#283334")
     private val buttonInk = color(if (dark) "#151B1D" else "#F8F7F3")
+    private val disabledFill = color(if (dark) "#283235" else "#E7ECE8")
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
@@ -195,7 +196,7 @@ internal class AndroidRecoveryOverlay(
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         }
         val container = column
-        container.addView(label, minOf(1, container.childCount), rowParams(0))
+        container.addView(label, minOf(1, container.childCount), rowParams(12))
         timeRemainingView = label
         updateTimeRemaining()
     }
@@ -386,7 +387,7 @@ internal class AndroidRecoveryOverlay(
         }
         inputTitle = text("", if (restoring) 13f else 16f, semibold, heading, 8).apply {
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-        }.also { column.addView(it) }
+        }.also { inputColumn.addView(it) }
         if (restoring) selectedWords?.let(column::addView)
         restoreError?.let { column.addView(recoveryErrorNotice(it), rowParams(12)) }
         prefixInput = SecureRecoveryEditText(activity).apply {
@@ -632,10 +633,10 @@ internal class AndroidRecoveryOverlay(
         prefixInput?.isEnabled = if (restoring) {
             session.editingPosition != null || session.selectedCount < 24
         } else session.answerCount < 3
-        primary?.isEnabled = if (restoring) {
+        val primaryEnabled = if (restoring) {
             session.readyForConfirmation
         } else session.answerCount == 3
-        primary?.alpha = if (primary?.isEnabled == true) 1f else 0.45f
+        primary?.let { updateProtectVaultEnabled(it, primaryEnabled) }
         keepCurrent?.visibility = if (restoring && session.editingPosition != null) View.VISIBLE else View.GONE
         if (restoring && session.selectedCount == 24 && session.editingPosition == null) {
             prefixInput?.clearFocus()
@@ -837,6 +838,15 @@ internal class AndroidRecoveryOverlay(
         isSaveEnabled = false
         filterTouchesWhenObscured = true
         setOnClickListener { if (!closed) action() }
+    }
+
+    private fun updateProtectVaultEnabled(button: Button, enabled: Boolean) {
+        button.isEnabled = enabled
+        button.alpha = 1f
+        val fill = if (enabled) buttonFill else disabledFill
+        val ink = if (enabled) buttonInk else secondary
+        button.setTextColor(ink)
+        button.background = nativeRecoveryControl(fill, ink, dp(14).toFloat(), dp(2))
     }
 
     private fun rowParams(top: Int) = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {

@@ -1,5 +1,8 @@
 import UIKit
 
+let iosPhraseExpiryMessage =
+  "Do not photograph or share this screen. It closes automatically."
+
 /// Native secret UI. No UITextInput, IME, clipboard, state restoration or
 /// complete-phrase String is used. Screen capture prevention is not promised.
 final class IOSPhraseViewController: UIViewController {
@@ -283,7 +286,7 @@ final class IOSPhraseViewController: UIViewController {
     addText("Anyone with these words can spend your funds. Keep them private and in order.")
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSPhraseWordView(words, dictionary, $0) }))
     addButton("Done viewing", filled: true) { self.finish(.success(())) }
-    addText("Do not photograph or share this screen. It closes within two minutes of starting authentication.", size: 14)
+    addText(iosPhraseExpiryMessage, size: 14)
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
     guard IOSMonotonicClock.now() < deadline, words.wordIndex(at: 23) != nil else { finish(.failure(.expired)); return }
     guard !closed, coordinator.phrasePresentationState(id: id).current else {
