@@ -238,6 +238,17 @@ final class _ScreenRig {
         'id': operationId,
         'status': 'revoked',
       },
+      'cancelSharedSpendReview' => {
+        'version': 1,
+        'id': operationId,
+        'status': 'absent',
+        'retained': false,
+      },
+      'terminateSigningOperation' => {
+        'version': 1,
+        'id': operationId,
+        'status': 'closed',
+      },
       'acknowledgeSharedSpendHidden' => {
         'version': 1,
         'id': operationId,
@@ -909,6 +920,56 @@ void main() {
     await _closeController(tester, value.controller);
     semantics.dispose();
   });
+
+  testWidgets(
+    'signing failure shows bounded status only in collapsed support details',
+    (tester) async {
+      final finish = Completer<Map<String, dynamic>>();
+      final value = rig(finishReply: finish);
+      await _reachReview(tester, value);
+      unawaited(value.controller.approve());
+      finish.complete(
+        _event(value.id!, 'error', {
+          'code': 'native',
+          'diagnostic': {
+            'version': 1,
+            'phase': 'signing-round-finish',
+            'reason': 'native',
+            'nativeStatus': 8,
+          },
+        }),
+      );
+      await value.flush();
+      await _pumpFrames(tester, count: 6);
+
+      expect(find.text('Signed response unavailable'), findsOneWidget);
+      expect(find.text('Details for support'), findsOneWidget);
+      expect(find.text('Signing phase: signing-round-finish'), findsNothing);
+      expect(find.text('Native status: 8'), findsNothing);
+
+      await tester.tap(find.text('Details for support'));
+      await _pumpFrames(tester);
+      expect(find.text('Signing phase: signing-round-finish'), findsOneWidget);
+      expect(find.text('Failure reason: native'), findsOneWidget);
+      expect(find.text('Native status: 8'), findsOneWidget);
+      expect(find.textContaining(value.id!), findsNothing);
+      for (final forbidden in const [
+        'request digest',
+        'review hash',
+        'account commitment',
+        'UFVK',
+        'address',
+        'seed',
+        'QR',
+      ]) {
+        expect(
+          find.textContaining(forbidden, findRichText: true),
+          findsNothing,
+        );
+      }
+      await _closeController(tester, value.controller);
+    },
+  );
 
   testWidgets(
     'response summarizes all retained outputs without a zero payment',

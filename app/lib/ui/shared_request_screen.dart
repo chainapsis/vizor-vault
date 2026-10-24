@@ -206,6 +206,23 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                         message: controller.message ?? 'Show the request QR in your wallet app, then scan it here.',
                         centerContent: true,
                         primary: const SizedBox.shrink(),
+                        supportDetails: switch (controller.supportDiagnostic) {
+                          final diagnostic? => Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text('Signing phase: ${diagnostic.phase}'),
+                              Text('Failure reason: ${diagnostic.reason}'),
+                              if (diagnostic.osStatus case final status?)
+                                Text('Keychain OSStatus: $status'),
+                              if (diagnostic.nativeStatus case final status?)
+                                Text('Native status: $status'),
+                              if (diagnostic.keystoreStatus case final status?)
+                                Text('Keystore status: $status'),
+                            ],
+                          ),
+                          null => null,
+                        },
                       );
               },
             ),

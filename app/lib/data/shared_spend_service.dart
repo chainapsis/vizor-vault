@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'custody_fault.dart';
 import 'linked_tex_review.dart';
 import 'native_service.dart';
+import 'native_support_diagnostic.dart';
 import 'native_signing_round_review.dart';
 import 'native_spend_review.dart';
 import 'privacy_events.dart';
@@ -819,10 +820,17 @@ final class PlatformSharedSpendService implements SharedSpendService {
         arguments,
       );
     } on PlatformException catch (failure) {
-      final custody = CustodyFault.fromCode(failure.code);
+      final diagnostic = NativeSupportDiagnostic.tryParse(failure.details);
+      final custody = CustodyFault.fromCode(
+        failure.code,
+        diagnostic: diagnostic,
+      );
       if (custody != null) throw custody;
       final code = _platformErrorCode(failure.code);
-      throw NativeFailure(code ?? 'shared_spend_unavailable');
+      throw NativeFailure(
+        code ?? 'shared_spend_unavailable',
+        diagnostic: diagnostic,
+      );
     } catch (failure) {
       if (failure is NativeFailure) rethrow;
       throw const NativeFailure('shared_spend_unavailable');
@@ -910,14 +918,24 @@ SharedReviewReady _reviewReady(String id, Object? value) {
 }
 
 SharedSpendError _error(String id, Object? value) {
-  final result = _exactMap(value, const {'code'});
+  if (value is! Map) throw const FormatException();
+  final result = _exactMap(
+    value,
+    value.containsKey('diagnostic')
+        ? const {'code', 'diagnostic'}
+        : const {'code'},
+  );
   final code = result['code'];
   if (code is! String || !_stableErrorCodes.contains(code)) {
     throw const FormatException();
   }
+  final diagnostic = result.containsKey('diagnostic')
+      ? NativeSupportDiagnostic.fromNative(result['diagnostic'])
+      : null;
   return SharedSpendError._(
     id,
-    CustodyFault.fromCode('vault_$code') ?? NativeFailure(code),
+    CustodyFault.fromCode('vault_$code', diagnostic: diagnostic) ??
+        NativeFailure(code, diagnostic: diagnostic),
   );
 }
 

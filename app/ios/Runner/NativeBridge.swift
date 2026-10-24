@@ -334,22 +334,25 @@ final class NativeBridge {
         self.vault.reviewSigningRound(token: token, deadline: deadline, completion: completion)
       }
     },
-    finish: { [unowned self] review, binding, deadline, owner, completion in
+    finish: { [unowned self] review, binding, deadline, owner, diagnostics, completion in
       self.vault.withStorageOwner(owner) {
         self.vault.finishSigningRound(
-          review: review, binding: binding, deadline: deadline, completion: completion)
+          review: review, binding: binding, deadline: deadline,
+          diagnostics: diagnostics, completion: completion)
       }
     },
-    redisplay: { [unowned self] response, deadline, owner, completion in
+    redisplay: { [unowned self] response, deadline, owner, diagnostics, completion in
       self.vault.withStorageOwner(owner) {
         self.vault.redisplaySigningRound(
-          response: response, deadline: deadline, completion: completion)
+          response: response, deadline: deadline,
+          diagnostics: diagnostics, completion: completion)
       }
     },
-    frame: { [unowned self] response, index, metadata, lifetime, owner, fence, completion in
+    frame: { [unowned self] response, index, metadata, lifetime, owner, fence, diagnostics, completion in
       self.vault.withStorageOwner(owner) {
         self.vault.signingRoundFrame(response: response, index: index, metadata: metadata,
-          originalLifetime: lifetime, fence: fence, completion: completion)
+          originalLifetime: lifetime, fence: fence,
+          diagnostics: diagnostics, completion: completion)
       }
     },
     cancelIntake: { [unowned self] scan in
@@ -1377,7 +1380,9 @@ final class NativeBridge {
       signingRounds.finish(id: request.id, reviewId: request.reviewId, binding: request.binding) { completion in
         switch completion {
         case .failure(let failure):
-          result(Self.sharedSpendError(id: request.id, failure: failure))
+          result(Self.sharedSpendError(
+            id: request.id, failure: failure,
+            diagnostic: self.signingRounds.diagnostic(id: request.id)))
         case .success(let response):
           self.responseDisplayId = response["displayId"] as? String
           result(response)
@@ -1396,7 +1401,8 @@ final class NativeBridge {
       ) { id, completion in
         switch completion {
         case .success(let frame): result(frame)
-        case .failure(let failure): result(Self.sharedSpendError(id: id, failure: failure))
+        case .failure(let failure): result(Self.sharedSpendError(
+          id: id, failure: failure, diagnostic: self.signingRounds.diagnostic(id: id)))
         }
       }
       guard routed else {
@@ -1435,7 +1441,8 @@ final class NativeBridge {
         case .success(let value):
           self.responseDisplayId = value["displayId"] as? String
           result(value)
-        case .failure(let failure): result(Self.sharedSpendError(id: id, failure: failure))
+        case .failure(let failure): result(Self.sharedSpendError(
+          id: id, failure: failure, diagnostic: self.signingRounds.diagnostic(id: id)))
         }
       }
     case "terminateSigningOperation":
@@ -2308,18 +2315,27 @@ final class NativeBridge {
     FlutterError(code: code, message: message, details: diagnostic)
   }
 
-  private static func sharedSpendError(id: String, code: String) -> [String: Any] {
-    [
+  private static func sharedSpendError(
+    id: String, code: String, diagnostic: [String: Any]? = nil
+  ) -> [String: Any] {
+    var value: [String: Any] = [
       "version": 1, "kind": "sharedSpend", "id": id,
       "phase": "error", "result": ["code": code],
     ]
+    if let diagnostic {
+      value["result"] = ["code": code, "diagnostic": diagnostic]
+    }
+    return value
   }
 
-  private static func sharedSpendError(id: String, failure: IOSVaultFailure) -> [String: Any] {
+  private static func sharedSpendError(
+    id: String, failure: IOSVaultFailure, diagnostic: [String: Any]? = nil
+  ) -> [String: Any] {
     let channelCode = failure.channelCode
     return sharedSpendError(
       id: id,
-      code: channelCode.hasPrefix("vault_") ? String(channelCode.dropFirst(6)) : channelCode
+      code: channelCode.hasPrefix("vault_") ? String(channelCode.dropFirst(6)) : channelCode,
+      diagnostic: diagnostic
     )
   }
 
