@@ -57,7 +57,7 @@ class SigningUiGateTest(unittest.TestCase):
         return {
             "schema": "vizor.signing-ui-adapter-receipt.v1", "caseId": case["id"],
             "source": copy.deepcopy(self.identity), "manifestSha256": "8" * 64,
-            "runId": "run-id",
+            "resourceManifestSha256": "9" * 64, "runId": "run-id",
             "build": {
                 "source": copy.deepcopy(self.identity), "command": ["xcodebuild"],
                 "exitCode": 0, "startedNs": 1, "finishedNs": 2,

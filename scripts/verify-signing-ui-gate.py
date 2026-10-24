@@ -243,8 +243,8 @@ def load_run_config(path: Path, cases: dict[str, dict]) -> list[dict]:
 
 def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
                              adapter_output: Path) -> None:
-    ios_keys = {"schema", "caseId", "source", "manifestSha256", "runId",
-                "build", "invocations"}
+    ios_keys = {"schema", "caseId", "source", "manifestSha256",
+                "resourceManifestSha256", "runId", "build", "invocations"}
     android_keys = {"schema", "caseId", "platform", "source",
                     "resourceManifestSha256", "resourceOwner", "device", "build",
                     "installation", "invocations", "status"}
@@ -266,6 +266,8 @@ def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
         if set(build) != build_keys or build.get("source") != identity:
             raise GateError(f"iOS adapter build contract changed: {case['id']}")
         require_sha(receipt.get("manifestSha256"), "iOS adapter manifest digest")
+        require_sha(receipt.get("resourceManifestSha256"),
+                    "iOS resource manifest digest")
         if not isinstance(receipt.get("runId"), str) or not receipt["runId"]:
             raise GateError(f"missing iOS adapter run identity: {case['id']}")
     else:

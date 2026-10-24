@@ -70,6 +70,41 @@ Simulator `RunnerTests` 450/450 result is a separate unit suite and supplies no
 receipt here. An unimplemented manifest slot also fails before receipt review;
 do not replace it with a nearby test or a catalog-only claim.
 
+Both adapters consume the same task-owned resource manifest. The iOS `name`
+must exactly match the live `simctl` device name for the UUID; the Android name
+is the AVD name. Additional resource entries are allowed.
+
+```json
+{
+  "owner": "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6",
+  "ios_simulator": {
+    "id": "<SIMULATOR-UUID>",
+    "name": "<EXACT-SIMCTL-DEVICE-NAME>"
+  },
+  "android_emulator": {
+    "port": 5582,
+    "name": "<EXACT-AVD-NAME>"
+  }
+}
+```
+
+The run configuration is a complete JSON object, not a command list. Replace
+the placeholders with fresh paths and the exact owned resource values:
+
+```json
+{
+  "schema": "vizor.signing-ui-run-config.v1",
+  "cases": [
+    {"id": "android-ordinary-completion", "adapterOutput": "<fresh>/android-ordinary", "arguments": ["--resource-manifest", "<resources.json>", "--serial", "emulator-5582", "--avd", "<AVD-NAME>"]},
+    {"id": "android-batch-completion", "adapterOutput": "<fresh>/android-batch", "arguments": ["--resource-manifest", "<resources.json>", "--serial", "emulator-5582", "--avd", "<AVD-NAME>"]},
+    {"id": "android-voting-completion", "adapterOutput": "<fresh>/android-voting", "arguments": ["--resource-manifest", "<resources.json>", "--serial", "emulator-5582", "--avd", "<AVD-NAME>"]},
+    {"id": "ios-ordinary-completion", "adapterOutput": "<fresh>/ios-ordinary", "arguments": ["--destination", "platform=iOS Simulator,id=<SIMULATOR-UUID>", "--resource-manifest", "<resources.json>", "--derived-data", "<fresh>/derived-ios-ordinary"]},
+    {"id": "ios-batch-completion", "adapterOutput": "<fresh>/ios-batch", "arguments": ["--destination", "platform=iOS Simulator,id=<SIMULATOR-UUID>", "--resource-manifest", "<resources.json>", "--derived-data", "<fresh>/derived-ios-batch"]},
+    {"id": "ios-voting-completion", "adapterOutput": "<fresh>/ios-voting", "arguments": ["--destination", "platform=iOS Simulator,id=<SIMULATOR-UUID>", "--resource-manifest", "<resources.json>", "--derived-data", "<fresh>/derived-ios-voting"]}
+  ]
+}
+```
+
 ### Companion production compilation evidence
 
 The snapshot verifier requires `--production-context` from

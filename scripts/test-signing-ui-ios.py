@@ -40,12 +40,31 @@ def xctestrun(path: Path) -> None:
 class SigningUiIosTest(unittest.TestCase):
     simulator = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
     destination = "platform=iOS Simulator,id=" + simulator
+    simulator_name = "Vizor signing gate"
+
+    def resources(self, owner=MODULE["OWNER"], simulator=None, name=None):
+        return {"owner": owner, "ios_simulator": {
+            "id": simulator or self.simulator,
+            "name": name or self.simulator_name,
+        }}
+
+    def simctl_inventory(self, simulator=None, name=None):
+        return json.dumps({"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{
+            "udid": simulator or self.simulator,
+            "name": name or self.simulator_name,
+            "state": "Booted", "isAvailable": True,
+        }]}})
 
     def test_destination_is_explicit_owned_simulator_only(self):
         with tempfile.TemporaryDirectory() as directory:
             resources = Path(directory) / "resources.json"
-            write_json(resources, {"ios_simulator": {"id": self.simulator}})
-            self.assertEqual(MODULE["parse_destination"](self.destination, resources), self.simulator)
+            write_json(resources, self.resources())
+            with mock.patch.dict(MODULE["parse_destination"].__globals__, {
+                    "checked": mock.Mock(return_value=self.simctl_inventory())}):
+                actual, resource_sha = MODULE["parse_destination"](
+                    self.destination, resources)
+            self.assertEqual(actual, self.simulator)
+            self.assertEqual(resource_sha, MODULE["digest"](resources))
             for invalid in (
                 "platform=iOS,id=" + self.simulator,
                 "platform=iOS Simulator,name=iPhone 17",
@@ -54,6 +73,34 @@ class SigningUiIosTest(unittest.TestCase):
             ):
                 with self.assertRaises(AdapterError):
                     MODULE["parse_destination"](invalid, resources)
+
+    def test_destination_rejects_owner_uuid_and_actual_name_mismatches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            resources = Path(directory) / "resources.json"
+            for value, inventory in (
+                (self.resources(owner="another-task"), self.simctl_inventory()),
+                (self.resources(simulator="11111111-2222-3333-4444-555555555555"),
+                 self.simctl_inventory()),
+                (self.resources(), self.simctl_inventory(
+                    simulator="11111111-2222-3333-4444-555555555555")),
+                (self.resources(), self.simctl_inventory(name="Another Simulator")),
+            ):
+                write_json(resources, value)
+                with self.subTest(value=value), mock.patch.dict(
+                        MODULE["parse_destination"].__globals__, {
+                            "checked": mock.Mock(return_value=inventory)}), \
+                        self.assertRaises(AdapterError):
+                    MODULE["parse_destination"](self.destination, resources)
+
+    def test_resource_manifest_tamper_after_start_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            resources = Path(directory) / "resources.json"
+            write_json(resources, self.resources())
+            before = MODULE["digest"](resources)
+            MODULE["verify_resource_manifest_unchanged"](resources, before)
+            write_json(resources, self.resources(name="Changed Simulator"))
+            with self.assertRaises(AdapterError):
+                MODULE["verify_resource_manifest_unchanged"](resources, before)
 
     def test_build_and_test_commands_are_fixed_and_argument_vector_only(self):
         command = MODULE["build_command"](self.destination, Path("/tmp/derived"))

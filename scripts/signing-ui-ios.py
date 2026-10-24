@@ -18,6 +18,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "scripts/signing-ui-cases.json"
+OWNER = "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6"
 PACKAGE = "com.chainapsis.seal.e2e"
 RUNNER_PACKAGE = PACKAGE + ".uitests.xctrunner"
 SOURCE = ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift"
@@ -160,14 +161,42 @@ def source_identity() -> dict:
             "dirty": bool(git("status", "--porcelain=v1", "--untracked-files=all"))}
 
 
-def parse_destination(destination: str, resources: Path) -> str:
+def parse_destination(destination: str, resources: Path) -> tuple[str, str]:
     match = DESTINATION_RE.fullmatch(destination)
     if match is None:
         raise AdapterError("destination must be one explicit iOS Simulator UUID")
-    value = strict_json(resources, 64 * 1024)
-    if not isinstance(value, dict) or value.get("ios_simulator", {}).get("id") != match.group(1):
+    raw = regular_bytes(resources, 64 * 1024)
+    try:
+        value = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise AdapterError(f"invalid JSON: {resources}") from error
+    simulator = value.get("ios_simulator") if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or value.get("owner") != OWNER
+            or not isinstance(simulator, dict)
+            or simulator.get("id") != match.group(1)
+            or not isinstance(simulator.get("name"), str) or not simulator["name"]):
         raise AdapterError("destination does not match the explicitly owned Simulator")
-    return match.group(1)
+    try:
+        devices = json.loads(checked(
+            ["xcrun", "simctl", "list", "devices", "available", "--json"]))
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise AdapterError("simctl emitted invalid device JSON") from error
+    groups = devices.get("devices") if isinstance(devices, dict) else None
+    if not isinstance(groups, dict) or any(not isinstance(items, list)
+                                           for items in groups.values()):
+        raise AdapterError("simctl device inventory has an invalid shape")
+    matches = [item for items in groups.values() for item in items
+               if isinstance(item, dict) and item.get("udid") == match.group(1)]
+    if (len(matches) != 1 or matches[0].get("name") != simulator["name"]
+            or matches[0].get("state") != "Booted"
+            or matches[0].get("isAvailable") is False):
+        raise AdapterError("owned Simulator UUID, name, or boot state does not match simctl")
+    return match.group(1), sha256_bytes(raw)
+
+
+def verify_resource_manifest_unchanged(resources: Path, expected_sha256: str) -> None:
+    if digest(resources) != expected_sha256:
+        raise AdapterError("platform test resource manifest changed during the gate")
 
 
 def validate_manifest_contract(case_id: str) -> None:
@@ -548,7 +577,7 @@ def normalized_result(case_id: str, invocation_id: str, selector: str, source: d
 def run_case(args: argparse.Namespace) -> dict:
     case = CASES[args.case_id]
     validate_manifest_contract(args.case_id)
-    simulator = parse_destination(args.destination, args.resource_manifest)
+    simulator, resource_sha = parse_destination(args.destination, args.resource_manifest)
     before = source_identity()
     if before["dirty"]:
         raise AdapterError("signing UI adapter requires a clean exact source")
@@ -563,7 +592,8 @@ def run_case(args: argparse.Namespace) -> dict:
     if source_identity() != before:
         raise AdapterError("source changed during iOS UI build")
     receipt = {"schema": "vizor.signing-ui-adapter-receipt.v1", "caseId": args.case_id,
-               "source": before, "manifestSha256": digest(MANIFEST), "runId": run_id,
+               "source": before, "manifestSha256": digest(MANIFEST),
+               "resourceManifestSha256": resource_sha, "runId": run_id,
                "build": {"source": before, "command": build_argv,
                          "exitCode": build_result.returncode,
                          "startedNs": build_started, "finishedNs": build_finished,
@@ -648,6 +678,7 @@ def run_case(args: argparse.Namespace) -> dict:
         atomic_json(result_path, result)
         record.update({"resultPath": str(result_path), "resultSha256": digest(result_path)})
         atomic_json(output / "adapter-receipt.json", receipt)
+    verify_resource_manifest_unchanged(args.resource_manifest, resource_sha)
     atomic_json(output / "adapter-receipt.json", receipt)
     return receipt
 
