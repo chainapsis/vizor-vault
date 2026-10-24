@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.nio.ByteBuffer
 
-private class RoundScheduler : VaultScheduler {
+internal class RoundScheduler : VaultScheduler {
     class Timer(val due: Long, val body: () -> Unit) : AutoCloseable {
         var closed = false
         override fun close() { closed = true }
@@ -31,7 +31,7 @@ private class RoundScheduler : VaultScheduler {
     }
 }
 
-private class RoundNativeFake : SigningRoundNative {
+internal class RoundNativeFake : SigningRoundNative {
     var frameStatusOverride: Int? = null
     var frameState = 3
     var uniqueOverride: Int? = null
@@ -50,6 +50,9 @@ private class RoundNativeFake : SigningRoundNative {
     var lifetimeKind = AndroidQrLifetime.TIMED_TAG
     var remaining = 60_000
     var beginDelay: () -> Unit = {}
+    var begins = 0
+    var intakeFrames = 0
+    var physicalStops = 0
     var reviewDelay: () -> Unit = {}
     val scan = ByteArray(32) { 1 }
     val review = ByteArray(32) { 2 }
@@ -61,12 +64,13 @@ private class RoundNativeFake : SigningRoundNative {
     private fun number(value: Int) = ByteBuffer.allocate(4).putInt(value).array()
     override fun begin() = packet(
         scan, number(0), number(0), number(lifetimeKind), number(remaining), number(beginState),
-    ).also { beginDelay() }
+    ).also { begins++; beginDelay() }
     override fun frame(scan: ByteArray, fragment: ByteArray) = packet(this.scan, number(uniqueOverride ?: 1),
         number(expectedOverride ?: if (frameState == 3) 1 else 2), number(lifetimeKind), number(remaining), number(frameState)).also {
+        intakeFrames++
         ByteBuffer.wrap(it).putInt(frameStatusOverride ?: if (frameState == 3) 0 else 4)
     }
-    override fun stopped(scan: ByteArray) = packet(this.scan, number(lifetimeKind), number(remaining))
+    override fun stopped(scan: ByteArray) = packet(this.scan, number(lifetimeKind), number(remaining)).also { physicalStops++ }
     override fun hidden(hidden: ByteArray): ByteArray {
         if (hiddenStatus != 0) return ByteBuffer.allocate(176).putInt(hiddenStatus).array()
         return packet(number(outcome), if (outcome in setOf(1, 3)) review else ByteArray(32),
@@ -119,8 +123,10 @@ private class RoundNativeFake : SigningRoundNative {
     )
 }
 
-private class RoundProtectedFake(private val native: RoundNativeFake) : SharedSpendProtectedAccess {
+internal class RoundProtectedFake(private val native: RoundNativeFake) : SharedSpendProtectedAccess {
     var reads = 0
+    var deferCancellation = false
+    var pendingCancellation: ((Result<Unit>) -> Unit)? = null
     var failure: VaultFailureCode? = null
     var lastDeadline: Long? = null
     override fun review(profile: SharedSpendProfile, handle: ByteArray, deadline: Long, completion: (Result<ByteArray>) -> Unit) = error("review must be keyless")
@@ -133,7 +139,10 @@ private class RoundProtectedFake(private val native: RoundNativeFake) : SharedSp
         completion(Result.success(ByteBuffer.allocate(72).put(native.pair)
             .putInt(native.lifetimeKind).putInt(native.remaining).array()))
     }
-    override fun cancel(completion: ((Result<Unit>) -> Unit)?) { completion?.invoke(Result.success(Unit)) }
+    override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
+        if (deferCancellation) pendingCancellation = completion
+        else completion?.invoke(Result.success(Unit))
+    }
 }
 
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
@@ -147,7 +156,8 @@ class SigningRoundAdapterTest {
         val gate = AndroidVaultStorageGate()
         val owner = gate.reserveOwner()
         var foreground = true
-        val coordinator = AndroidSigningRoundAdapter(scheduler, native, protected, { foreground }, { true }, {}, events::add, native::decode)
+        var cameraRegistrations = 0
+        val coordinator = AndroidSigningRoundAdapter(scheduler, native, protected, { foreground }, { cameraRegistrations++; true }, {}, events::add, native::decode)
         val id = "ab".repeat(32)
         fun capture(id: String = this.id): String {
             val alias = coordinator.start(id).getOrThrow().handle
@@ -183,6 +193,65 @@ class SigningRoundAdapterTest {
             coordinator.finish(id, review["reviewId"] as String, review["binding"] as String) { response = it }
             return response!!.getOrThrow()
         }
+    }
+
+    @Test fun unifiedReadyUsesTheObservedStopAndWaitsForSelectedHiddenWithoutReplaying() {
+        val f = Fixture()
+        val capture = CameraAdmission(1, 2, "cc".repeat(32), 0, CameraPurpose.UNIFIED)
+        val stop = UnifiedCaptureStop(capture.handle, capture).transfer(capture)
+        val packet = ByteBuffer.allocate(56).putInt(0).put(f.native.scan).putInt(1).putInt(1)
+            .putInt(1).putInt(60_000).putInt(3).array()
+        UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Timed(f.scheduler.now() + 60_000), f.scheduler.now()).use { first ->
+            val adopted = f.coordinator.adoptInitial(f.id, first, stop, true).getOrThrow()
+            assertEquals(0, f.native.begins)
+            assertEquals(0, f.native.intakeFrames)
+            assertEquals(1, f.native.physicalStops)
+            assertEquals(0, f.cameraRegistrations)
+            assertTrue(f.events.isEmpty())
+            assertFalse(f.coordinator.allowsCamera(adopted.handle))
+            var reviewed: Result<Map<String, Any?>>? = null
+            f.coordinator.acknowledgeHidden(f.id, adopted.handle) { reviewed = it }
+            assertNull(reviewed)
+            f.scheduler.drain()
+            assertEquals("reviewing", reviewed!!.getOrThrow()["phase"])
+            assertEquals(0, f.protected.reads)
+        }
+    }
+
+    @Test fun unifiedIncompleteStartsOnlyTheFreshCameraAndCancellationBeforePublicationDoesNot() {
+        for (activate in listOf(true, false)) {
+            val f = Fixture()
+            f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG; f.native.remaining = 0
+            val capture = CameraAdmission(1, 2, "cc".repeat(32), 0, CameraPurpose.UNIFIED)
+            val stop = UnifiedCaptureStop(capture.handle, capture).transfer(capture)
+            val packet = ByteBuffer.allocate(56).putInt(4).put(f.native.scan).putInt(1).putInt(2)
+                .putInt(2).putInt(0).putInt(1).array()
+            UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Untimed, f.scheduler.now()).use { first ->
+                val adopted = f.coordinator.adoptInitial(f.id, first, stop, activate)
+                assertEquals(activate, adopted.isSuccess)
+                assertEquals(if (activate) 1 else 0, f.cameraRegistrations)
+                assertEquals(0, f.native.begins + f.native.intakeFrames + f.native.physicalStops)
+                if (activate) {
+                    f.scheduler.advance(120_001)
+                    assertTrue(f.coordinator.allowsCamera(adopted.getOrThrow().handle))
+                }
+                f.coordinator.terminate(f.id) {}
+                f.scheduler.drain()
+                assertEquals(1, f.native.cancellations)
+            }
+        }
+    }
+
+    @Test fun backgroundJoinsAnAlreadyCancellingStageInsteadOfDispatchingAnotherNativeCancel() {
+        val f = Fixture()
+        val alias = f.coordinator.start(f.id).getOrThrow().handle
+        var cleaned: Result<Boolean>? = null
+        f.coordinator.cancelScan(f.id, alias) { cleaned = it }
+        f.coordinator.interrupt()
+        f.scheduler.drain()
+        assertTrue(cleaned!!.isSuccess)
+        assertEquals(1, f.native.cancellations)
+        assertFalse(f.coordinator.hasOwner)
     }
 
     @Test fun `native progress and physical stop publish the events that advance Flutter`() {

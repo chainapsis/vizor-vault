@@ -170,6 +170,8 @@ internal class AndroidVaultReviewScan(
             foreground() && current.lifetime.failure(scheduler.now()) == null && !hasCleanupFault
     }
 
+    fun cameraLifetime(handle: String) = operation?.takeIf { it.hex == handle }?.lifetime
+
     fun completeReview(handle: String, binding: VaultReviewBinding, completeCamera: () -> Boolean): Boolean {
         scheduler.requireMain()
         val current = operation

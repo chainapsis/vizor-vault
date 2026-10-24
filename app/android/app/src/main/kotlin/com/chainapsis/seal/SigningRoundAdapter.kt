@@ -99,6 +99,9 @@ internal class AndroidSigningRoundAdapter(
     val hasOwner get() = synchronized(this) { operation != null }
     val hasCleanupFault get() = synchronized(this) { fault }
     fun owns(id: String) = synchronized(this) { operation?.id == id }
+    @Synchronized fun ownsStage(id: String, alias: String) = operation?.let {
+        it.id == id && it.phase != Phase.CLOSING && it.stage?.let { stage -> stage.alias == alias && stage.phase != Phase.CLOSING } == true
+    } == true
 
     @Synchronized fun start(id: String): Result<SharedSpendAdoption> = runCatching {
         scheduler.requireMain()
@@ -148,6 +151,40 @@ internal class AndroidSigningRoundAdapter(
     }
 
     @Synchronized fun ownsCamera(alias: String): Boolean = operation?.stage?.alias == alias
+    @Synchronized fun cameraLifetime(alias: String) = operation?.stage?.takeIf { it.alias == alias }?.lifetime
+
+    @Synchronized fun rejectUnified(scan: ByteArray) {
+        if (runCatching { native.cancel(scan) }.getOrNull() !in setOf(0, 2, 5)) fault = true
+    }
+
+    @Synchronized fun adoptInitial(id: String, first: UnifiedRoundAdoption,
+        stopped: UnifiedStoppedTransfer, activate: Boolean): Result<SharedSpendAdoption> = runCatching {
+        scheduler.requireMain()
+        if (operation != null || fault) {
+            rejectUnified(first.scan)
+            fail(VaultFailureCode.STORAGE)
+        }
+        val current = Operation(id)
+        val alias = randomId()
+        val stage = Stage(alias, first.scan.copyOf(), first.lifetime, false)
+        current.stage = stage
+        operation = current
+        try {
+            stopped.claim(alias)
+            if (!activate || !foreground()) fail(VaultFailureCode.CANCELLED)
+            if (first.ready) {
+                stage.phase = Phase.STOPPING
+                recordStopped(current, stage, publish = false)
+            } else if (!registerCamera(alias)) fail(VaultFailureCode.BUSY)
+            if (!beginKeepAwake(id)) fail(VaultFailureCode.BUSY)
+            arm(current)
+            SharedSpendAdoption(alias, stage.lifetime, false)
+        } catch (failure: Exception) {
+            if ((failure as? VaultFailure)?.code == VaultFailureCode.STORAGE) fault = true
+            cancelStage(current, stage) {}
+            throw failure
+        }
+    }
     @Synchronized fun allowsCamera(alias: String): Boolean = operation?.let {
         it.stage?.let { stage -> stage.alias == alias && stage.phase == Phase.SCANNING && live(it, stage.lifetime) }
     } == true
@@ -198,6 +235,11 @@ internal class AndroidSigningRoundAdapter(
         scheduler.requireMain()
         val current = operation ?: return false
         val stage = current.stage?.takeIf { it.alias == alias && it.phase == Phase.STOPPING } ?: return false
+        recordStopped(current, stage, publish = true)
+        true
+    }.getOrDefault(false)
+
+    private fun recordStopped(current: Operation, stage: Stage, publish: Boolean) {
         val packet = native.stopped(stage.scan)
         try {
             requirePacket(packet, 44)
@@ -205,13 +247,12 @@ internal class AndroidSigningRoundAdapter(
             val value = ByteBuffer.wrap(packet); value.position(36)
             stage.lifetime = tighten(stage.lifetime, lifetime(value.int, value.int))
             stage.phase = Phase.STOPPED
-            clearCamera(alias)
-            publishStageEvent(current, stage, "scanReady", mapOf(
-                "handle" to alias, "lifetime" to channel(stage.lifetime),
+            clearCamera(stage.alias)
+            if (publish) publishStageEvent(current, stage, "scanReady", mapOf(
+                "handle" to stage.alias, "lifetime" to channel(stage.lifetime),
             ))
-            true
         } finally { packet.fill(0) }
-    }.getOrDefault(false)
+    }
 
     @Synchronized fun acknowledgeHidden(id: String, alias: String, completion: (Result<Map<String, Any?>>) -> Unit) {
         scheduler.requireMain()
@@ -502,6 +543,15 @@ internal class AndroidSigningRoundAdapter(
     @Synchronized fun terminate(id: String, completion: (Result<Boolean>) -> Unit = {}) {
         val current = operation?.takeIf { it.id == id } ?: return completion(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(false))
         val pendingStage = current.stage
+        if (pendingStage?.phase == Phase.CLOSING && current.phase != Phase.CLOSING) {
+            // Adoption rejection may already be draining this exact scan.
+            // Join it instead of starting a competing native.cancel future.
+            pendingStage.cancelWaiters.add {
+                if (operation === current) terminate(id, completion)
+                else completion(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true))
+            }
+            return
+        }
         if (pendingStage?.workerRunning == true && current.phase != Phase.CLOSING) {
             pendingStage.terminalWaiters.add(completion)
             return
@@ -541,7 +591,12 @@ internal class AndroidSigningRoundAdapter(
             } }
         }
     }
-    @Synchronized fun interrupt() { operation?.let { if (!it.terminating) terminateCurrent(it) } }
+    @Synchronized fun interrupt() { operation?.let {
+        if (!it.terminating) {
+            if (it.stage?.phase == Phase.CLOSING && it.phase != Phase.CLOSING) terminate(it.id) {}
+            else terminateCurrent(it)
+        }
+    } }
 
     private fun awaitStageWorker(current: Operation, done: () -> Unit) {
         val stage = current.stage

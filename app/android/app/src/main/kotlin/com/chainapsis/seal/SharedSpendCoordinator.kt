@@ -273,6 +273,18 @@ internal class AndroidSharedSpendCoordinator(
     val hasOwner get() = synchronized(this) { operation != null || rounds.hasOwner }
     val hasCleanupFault get() = synchronized(this) { cleanupFault || rounds.hasCleanupFault }
     fun ownsRound(id: String) = rounds.owns(id)
+    fun ownsUnifiedRound(id: String, handle: String) = rounds.ownsStage(id, handle)
+    fun cameraLifetime(handle: String) = if (rounds.ownsCamera(handle)) rounds.cameraLifetime(handle)
+        else operation?.takeIf { it.handle.hex() == handle }?.lifetime
+    @Synchronized fun adoptUnifiedRound(id: String, first: UnifiedRoundAdoption, stopped: UnifiedStoppedTransfer,
+        activate: Boolean): Result<SharedSpendAdoption> {
+        if (operation != null) {
+            cleanupFault = true
+            rounds.rejectUnified(first.scan)
+            return Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+        }
+        return rounds.adoptInitial(id, first, stopped, activate)
+    }
     @Synchronized fun startRound(id: String): Result<SharedSpendAdoption> {
         if (operation != null) return Result.failure(VaultFailure(VaultFailureCode.BUSY))
         return rounds.start(id)

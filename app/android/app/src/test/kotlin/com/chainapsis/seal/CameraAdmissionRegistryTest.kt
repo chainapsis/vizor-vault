@@ -10,6 +10,38 @@ class CameraAdmissionRegistryTest {
     private val firstHandle = "1".repeat(64)
     private val secondHandle = "2".repeat(64)
 
+    @Test fun unifiedStopJoinsTheRealCaptureAndStaleReceiptCannotRetireItsSuccessor() {
+        val registry = CameraAdmissionRegistry()
+        assertTrue(registry.beginScan(firstHandle, CameraPurpose.UNIFIED))
+        val admission = checkNotNull(registry.reserve(1, firstHandle))
+        var stopped: ((Result<CameraStopEvidence>) -> Unit)? = null
+        var requested = 0
+        assertTrue(registry.attach(admission, {}, { reply -> requested++; stopped = reply }))
+        val replies = mutableListOf<UnifiedCaptureStop>()
+        repeat(2) { registry.stopUnified(firstHandle) { replies.add(it.getOrThrow()) } }
+        assertTrue(registry.release(admission))
+        assertTrue(replies.isEmpty())
+        org.junit.Assert.assertEquals(1, requested)
+        checkNotNull(stopped).invoke(Result.success(CameraStopEvidence.CLOSED))
+        org.junit.Assert.assertEquals(2, replies.size)
+        org.junit.Assert.assertEquals(admission, replies.first().admission)
+        assertTrue(registry.retireUnifiedStop(replies.first()))
+        assertTrue(registry.beginScan(secondHandle, CameraPurpose.SHARED_SPEND))
+        val successor = checkNotNull(registry.reserve(2, secondHandle))
+        assertFalse(registry.retireUnifiedStop(replies.last()))
+        assertTrue(registry.isActive(successor))
+    }
+
+    @Test fun unifiedCancellationBeforeAViewExistsRecordsOnlyNoCameraStartedEvidence() {
+        val registry = CameraAdmissionRegistry()
+        assertTrue(registry.beginScan(firstHandle, CameraPurpose.UNIFIED))
+        var stopped: UnifiedCaptureStop? = null
+        registry.stopUnified(firstHandle) { stopped = it.getOrThrow() }
+        org.junit.Assert.assertEquals(CameraStopEvidence.NEVER_STARTED, stopped!!.evidence)
+        assertNull(stopped!!.admission)
+        assertTrue(registry.retireUnifiedStop(stopped!!))
+    }
+
     @Test
     fun `only the observed scan handle can reserve the single camera`() {
         val registry = CameraAdmissionRegistry()

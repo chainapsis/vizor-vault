@@ -1569,6 +1569,35 @@ class VaultCoordinatorTest {
         return handle!!
     }
 
+    @Test fun unifiedAddressAdoptionDoesNotBeginAgainOrReadProtectedCustodyAndJoinsHiddenCleanup() {
+        val f = fixture(); f.existingVault()
+        val token = ByteArray(32) { 88 }
+        f.native.activeScan = token.copyOf()
+        val bytes = syntheticReceiveAddress()
+        val capture = CameraAdmission(1, 2, "cc".repeat(32), 0, CameraPurpose.UNIFIED)
+        val stopped = UnifiedCaptureStop(capture.handle, capture).transfer(capture)
+        val adopted = f.addressScans.adoptCandidate(addressId,
+            AndroidQrLifetimeLease(token, AndroidQrLifetime.Untimed), bytes, stopped).getOrThrow()
+        bytes.fill(0); token.fill(0)
+        assertEquals(0, f.addressBegins)
+        assertFalse(f.addressScans.allowsCamera(adopted.handle))
+        f.addressScans.verify(addressId) { f.addressResults.add(it) }
+        f.scheduler.drain()
+        assertTrue(f.addressResults.single().isSuccess)
+        assertEquals(1, f.native.addressVerifications)
+        assertTrue(f.auth.prompts.isEmpty())
+        var drained: Result<Unit>? = null
+        f.addressScans.cancelAndDrain(addressId) { drained = it }
+        f.scheduler.drain()
+        assertTrue(drained!!.isSuccess)
+        assertTrue(f.addressScans.hasOwner)
+        var hidden: Result<Boolean>? = null
+        f.addressScans.acknowledgeHidden(addressId) { hidden = it }
+        assertTrue(hidden!!.isSuccess)
+        assertFalse(f.addressScans.hasOwner)
+        assertEquals(0, f.addressBegins)
+    }
+
     @Test fun `address check authenticates only a frozen candidate and distinguishes all ownership results`() {
         for ((ownership, expected) in listOf(1 to "external", 2 to "internal", 3 to "notOwned")) {
             val f = fixture(); f.existingVault(); f.native.addressOwnership = ownership

@@ -1,0 +1,109 @@
+package com.chainapsis.seal
+
+import java.nio.ByteBuffer
+
+internal fun unifiedIdentity(value: Any?): String? = (value as? String)?.takeIf {
+    CameraFramePolicy.isValidHandle(it) && it.any { digit -> digit != '0' }
+}
+
+internal data class UnifiedScanCommand(
+    val method: String, val id: String, val handle: String? = null, val generation: Long? = null,
+    val selection: String? = null, val selectedHandle: String? = null,
+) {
+    companion object {
+        val methods = setOf("startUnifiedScan", "acknowledgeUnifiedScanHidden", "acknowledgeUnifiedScanSelection",
+            "cancelUnifiedScan", "acknowledgeUnifiedScanCancelledHidden")
+        fun parse(method: String, value: Any?): UnifiedScanCommand? {
+            if (method !in methods) return null
+            val source = value as? Map<*, *> ?: return null
+            if (source["version"] !is Int || source["version"] != 1) return null
+            val id = unifiedIdentity(source["id"]) ?: return null
+            if (method == "startUnifiedScan") return if (source.keys == setOf("version", "id")) UnifiedScanCommand(method, id) else null
+            val extras = if (method == "acknowledgeUnifiedScanSelection") setOf("selection", "selectedHandle") else emptySet()
+            if (source.keys != setOf("version", "id", "handle", "generation") + extras) return null
+            val handle = unifiedIdentity(source["handle"]) ?: return null
+            val generation = when (val raw = source["generation"]) {
+                is Int -> raw.toLong()
+                is Long -> raw
+                else -> return null
+            }.takeIf { it > 0 } ?: return null
+            if (extras.isEmpty()) return UnifiedScanCommand(method, id, handle, generation)
+            val selection = (source["selection"] as? String)?.takeIf { it in setOf("request", "address") } ?: return null
+            val selected = unifiedIdentity(source["selectedHandle"])?.takeIf { it != handle } ?: return null
+            return UnifiedScanCommand(method, id, handle, generation, selection, selected)
+        }
+    }
+}
+
+internal fun unifiedFailure(status: Int): VaultFailureCode = when (status) {
+    2, 6 -> VaultFailureCode.CANCELLED
+    4 -> VaultFailureCode.BUSY
+    5 -> VaultFailureCode.EXPIRED
+    7, 14, 15 -> VaultFailureCode.UNAVAILABLE
+    9 -> VaultFailureCode.STORAGE
+    11 -> VaultFailureCode.NETWORK_MISMATCH
+    13 -> VaultFailureCode.RESOURCE_LIMIT
+    19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
+    20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
+    else -> VaultFailureCode.NATIVE
+}
+
+internal fun consumeUnifiedLease(packet: ByteArray?, now: Long): AndroidQrLifetimeLease {
+    if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
+    if (packet.size != 44 || ByteBuffer.wrap(packet).int !in (0..20).filter { it != 12 }) {
+        packet.fill(0)
+        throw VaultFailure(VaultFailureCode.STORAGE)
+    }
+    return consumeQrLifetimeLeasePacket(packet, now)
+}
+
+internal class UnifiedRoundAdoption private constructor(
+    val scan: ByteArray, val unique: Int, val expected: Int, val lifetime: AndroidQrLifetime, val ready: Boolean,
+) : AutoCloseable {
+    override fun close() { scan.fill(0) }
+    companion object {
+        fun consume(packet: ByteArray?, original: AndroidQrLifetime, now: Long): UnifiedRoundAdoption {
+            if (packet == null) throw VaultFailure(VaultFailureCode.STORAGE)
+            var scan: ByteArray? = null
+            try {
+                if (packet.size != 56) throw VaultFailure(VaultFailureCode.STORAGE)
+                val value = ByteBuffer.wrap(packet)
+                val status = value.int
+                if (status !in (0..20).filter { it != 12 }) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (status == 4 && (4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.BUSY)
+                if (status !in setOf(0, 4)) {
+                    if ((4 until packet.size).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.STORAGE)
+                    throw VaultFailure(unifiedFailure(status))
+                }
+                val token = ByteArray(32).also(value::get)
+                scan = token
+                val unique = value.int; val expected = value.int
+                val lifetime = original.tightened(value.int, value.int, now)
+                val state = value.int
+                if (token.all { it == 0.toByte() } || unique !in 0..512 || expected !in 0..180 ||
+                    state !in 1..3 || (status == 0) != (state == 3) || lifetime == null) throw VaultFailure(VaultFailureCode.STORAGE)
+                lifetime.failure(now)?.let { throw VaultFailure(it) }
+                return UnifiedRoundAdoption(token, unique, expected, lifetime, state == 3).also { scan = null }
+            } finally { scan?.fill(0); packet.fill(0) }
+        }
+    }
+}
+
+/** One observed capture stop, not a copied flag attached to a new handle. */
+internal class UnifiedCaptureStop internal constructor(val handle: String, val admission: CameraAdmission?,
+    val evidence: CameraStopEvidence = CameraStopEvidence.CLOSED) {
+    private var consumed = false
+    fun transfer(expected: CameraAdmission): UnifiedStoppedTransfer {
+        check(!consumed && admission == expected && handle == expected.handle && evidence == CameraStopEvidence.CLOSED)
+        consumed = true
+        return UnifiedStoppedTransfer(expected)
+    }
+}
+
+internal class UnifiedStoppedTransfer internal constructor(private val capture: CameraAdmission) {
+    private var claimed = false
+    fun claim(selected: String) {
+        if (claimed || unifiedIdentity(selected) == null || selected == capture.handle) throw VaultFailure(VaultFailureCode.STORAGE)
+        claimed = true
+    }
+}

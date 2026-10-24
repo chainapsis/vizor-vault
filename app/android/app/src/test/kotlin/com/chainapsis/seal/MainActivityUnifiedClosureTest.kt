@@ -1,0 +1,231 @@
+package com.chainapsis.seal
+
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.lang.reflect.Proxy
+import java.nio.ByteBuffer
+import javax.crypto.Cipher
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Production MethodCall handlers in a host Activity; no engine, device, JNI or auth prompt is started. */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
+class MainActivityUnifiedClosureTest {
+    private class Reply(val loseDelivery: Boolean = false) : MethodChannel.Result {
+        var value: Any? = null
+        var error: String? = null
+        override fun success(result: Any?) {
+            if (loseDelivery) throw IllegalStateException("synthetic channel delivery loss")
+            value = result
+        }
+        override fun error(code: String, message: String?, details: Any?) { error = code }
+        override fun notImplemented() = fail("Unexpected method")
+    }
+
+    private class Fixture(val ready: Boolean = true, val address: Boolean = false) {
+        val id = "ab".repeat(32)
+        val alias = "cd".repeat(32)
+        val scheduler = RoundScheduler()
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner()
+        val cameras = CameraAdmissionRegistry()
+        val native = RoundNativeFake().apply { lifetimeKind = 2; remaining = 0 }
+        val protected = RoundProtectedFake(native)
+        val admissionGate = AndroidRustAdmission()
+        val vault = AndroidVaultCoordinator({ error("No protected store access") }, admissionGate,
+            object : VaultAuthenticator {
+                override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
+                    failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
+            }, scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No protected native session") } as VaultNativeSessions,
+            { owner }, {})
+        var addressCancels = 0
+        val addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { cameras.hasOwner },
+            { error("Do not restart address scan") }, { 0 }, { error("Adopted address cannot reopen a camera") }, {},
+            { addressCancels++; 0 }, { field(activity, "addressPrivacyId", it) }, { "testnet" })
+        val rounds = AndroidSigningRoundAdapter(scheduler, native, protected, { true },
+            { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {})
+        val shared = AndroidSharedSpendCoordinator(scheduler, DirectSharedSpendNative, protected, { true },
+            { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {})
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        private val scopeKind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
+        private val scopeType = MainActivity::class.java.declaredClasses.single { it.simpleName == "NativeScope" }
+        private fun kind(name: String) = checkNotNull(scopeKind.enumConstants).single { (it as Enum<*>).name == name }
+        private val scope = scopeType.declaredConstructors.single().apply { isAccessible = true }
+            .newInstance(kind("UNIFIED"), id, owner)
+        var neutralCancels = 0
+        var targetCancels = 0
+        var targetHidden = 0
+        var physicalStop: ((Result<CameraStopEvidence>) -> Unit)? = null
+        val coordinator = AndroidUnifiedScanCoordinator(scheduler, object : UnifiedScanNative {
+            override fun begin() = ByteBuffer.allocate(44).putInt(0).put(ByteArray(32) { 9 }).putInt(2).putInt(0).array()
+            override fun validateAddress(address: ByteArray) = if (this@Fixture.address) 0 else 1
+            override fun adoptAddress(neutral: ByteArray, address: ByteArray): ByteArray = ByteBuffer.allocate(44)
+                .putInt(0).put(ByteArray(32) { 2 }).putInt(2).putInt(0).array()
+            override fun adoptRound(neutral: ByteArray, fragment: ByteArray) = ByteBuffer.allocate(56)
+                .putInt(if (ready) 0 else 4).put(native.scan).putInt(1).putInt(if (ready) 1 else 2)
+                .putInt(2).putInt(0).putInt(if (ready) 3 else 1).array()
+            override fun cancel(neutral: ByteArray): Int { neutralCancels++; return 0 }
+        }, object : UnifiedScanTarget {
+            override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray, stop: UnifiedStoppedTransfer)
+                = addresses.adoptCandidate(id, lease, address, stop).map { adopted ->
+                    mapOf("version" to 1, "id" to id, "handle" to adopted.handle,
+                        "lifetime" to adopted.lifetime.channelValue(scheduler.now()))
+                }
+            override fun request(id: String, round: UnifiedRoundAdoption, stop: UnifiedStoppedTransfer, activate: Boolean)
+                = shared.adoptUnifiedRound(id, round, stop, activate).map { adopted ->
+                    mapOf("version" to 1, "id" to id, "handle" to adopted.handle, "phase" to "scanning",
+                        "lifetime" to adopted.lifetime.channelValue(scheduler.now()), "stagedFinalCandidate" to false)
+                }
+            override fun current(id: String, selection: String, handle: String) =
+                if (selection == "request") shared.ownsUnifiedRound(id, handle) else addresses.owns(id, handle)
+            override fun cancel(id: String, selection: String, completion: (Result<Unit>) -> Unit) {
+                targetCancels++
+                if (selection == "request") shared.terminateRound(id) { completion(it.map { Unit }) }
+                else addresses.cancelAndDrain(id, completion)
+            }
+            override fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit) {
+                targetHidden++
+                if (selection == "request") completion(Result.success(Unit))
+                else addresses.acknowledgeHidden(id) { completion(it.map { Unit }) }
+            }
+        }, { true }, { cameras.beginScan(it, CameraPurpose.UNIFIED) }, cameras::stopUnified, cameras::retireUnifiedStop,
+            { _, selection -> scopeType.getDeclaredField("kind").apply { isAccessible = true }
+                .set(scope, kind(if (selection == "request") "SHARED_SPEND" else "ADDRESS")) },
+            {}, { field(activity, "unifiedPrivacyId", it) }, { _, verified ->
+                invoke("finishScope", arrayOf(scopeType, Boolean::class.javaPrimitiveType!!, Function0::class.java), scope, verified,
+                    { invoke("clearUnifiedPrivacy", arrayOf(String::class.java), id); Unit })
+            }, { alias })
+
+        init {
+            field(shared, "rounds", rounds)
+            field(activity, "sharedSpends\$delegate", lazyOf(shared))
+            field(activity, "addressScans\$delegate", lazyOf(addresses))
+            field(activity, "unifiedScans\$delegate", lazyOf(coordinator))
+            field(activity, "rustAdmission", admissionGate)
+            field(activity, "nativeScope", scope)
+        }
+
+        private fun invoke(method: String, types: Array<Class<*>>, vararg values: Any?): Any? =
+            MainActivity::class.java.getDeclaredMethod(method, *types).apply { isAccessible = true }.invoke(activity, *values)
+        fun channel(handler: String, method: String, arguments: Map<String, Any?>, loseDelivery: Boolean = false): Reply {
+            val reply = Reply(loseDelivery)
+            assertEquals(true, invoke(handler, arrayOf(MethodCall::class.java, MethodChannel.Result::class.java), MethodCall(method, arguments), reply))
+            return reply
+        }
+        fun transfer(): Map<*, *> {
+            coordinator.start(id).getOrThrow()
+            val admission = cameras.reserve(8, alias)!!
+            assertTrue(cameras.attach(admission, {}, { physicalStop = it }))
+            assertTrue(coordinator.frame(admission, if (address) syntheticReceiveAddress() else "ur:bytes/public".encodeToByteArray()))
+            physicalStop!!.invoke(Result.success(CameraStopEvidence.CLOSED))
+            val reply = channel("handleUnifiedCall", "acknowledgeUnifiedScanHidden", neutral())
+            assertNull(reply.error)
+            assertTrue(coordinator.passiveSelection(id)); assertTrue(owner.isCurrent)
+            return reply.value as Map<*, *>
+        }
+        fun neutral() = mapOf("version" to 1, "id" to id, "handle" to alias, "generation" to 1L)
+        fun terminate() = channel("handleRoundCall", "terminateSigningOperation", mapOf("version" to 1, "id" to id))
+        fun assertReleased() {
+            assertFalse(shared.hasOwner)
+            assertFalse(addresses.hasOwner)
+            assertFalse(coordinator.hasOwner)
+            assertFalse(cameras.hasOwner)
+            assertFalse(coordinator.hasCleanupFault)
+            assertFalse(owner.isCurrent)
+            assertNull(MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }.get(activity))
+            for (name in listOf("addressPrivacyId", "unifiedPrivacyId")) {
+                assertNull(MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity))
+            }
+            gate.reserveOwner().close()
+            assertEquals(if (address) 0 else 1, native.cancellations)
+            assertEquals(if (address) 1 else 0, addressCancels)
+            assertEquals(0, neutralCancels)
+            assertEquals(0, targetCancels)
+            assertEquals(0, targetHidden)
+            assertEquals(0, protected.reads)
+        }
+    }
+
+    @Test fun selectionCallNeverReachedNativeAndOneSelectedTerminateReleasesPassiveRoot() {
+        for (ready in listOf(false, true)) {
+            val f = Fixture(ready); f.transfer()
+            // No selection ACK, unified cancel or invented cancelled-hidden ACK is sent.
+            val terminated = f.terminate(); f.scheduler.drain()
+            assertNull(terminated.error)
+            assertEquals("closed", (terminated.value as Map<*, *>)["status"])
+            f.assertReleased()
+        }
+    }
+
+    @Test fun selectionWasProcessedButItsReplyWasLostAndSelectedTerminateStillReleasesRoot() {
+        val f = Fixture(); val transfer = f.transfer()
+        val session = transfer["session"] as Map<*, *>
+        f.channel("handleUnifiedCall", "acknowledgeUnifiedScanSelection", f.neutral() +
+            mapOf("selection" to "request", "selectedHandle" to session["handle"]), loseDelivery = true)
+        assertFalse(f.coordinator.hasOwner)
+        assertTrue(f.owner.isCurrent)
+        f.terminate(); f.scheduler.drain()
+        f.assertReleased()
+    }
+
+    @Test fun selectedScanCancelWithoutSelectionReceiptClosesTheSameRoot() {
+        val f = Fixture(false); val transfer = f.transfer()
+        val session = transfer["session"] as Map<*, *>
+        val cancelled = f.channel("handleRoundCall", "cancelSigningScan",
+            mapOf("version" to 1, "id" to f.id, "handle" to session["handle"]))
+        f.scheduler.drain()
+        assertNull(cancelled.error)
+        f.assertReleased()
+    }
+
+    @Test fun selectedAddressCancelKeepsTheRootUntilItsRealHiddenAcknowledgement() {
+        val f = Fixture(address = true); f.transfer()
+        val arguments = mapOf("version" to 1, "id" to f.id)
+        val cancelled = f.channel("handleAddressCloseCall", "cancelVaultAddressScan", arguments)
+        f.scheduler.drain()
+        assertNull(cancelled.error)
+        assertTrue(f.owner.isCurrent)
+        assertTrue(f.coordinator.hasOwner)
+        assertTrue(f.addresses.hasOwner)
+        val hidden = f.channel("handleAddressCloseCall", "acknowledgeVaultAddressScanHidden", arguments)
+        assertNull(hidden.error)
+        assertEquals("closed", (hidden.value as Map<*, *>)["status"])
+        f.assertReleased()
+    }
+
+    @Test fun foreignSelectedTerminalCallCannotReleaseThePendingDeliveryRoot() {
+        val f = Fixture(); f.transfer()
+        f.channel("handleRoundCall", "terminateSigningOperation", mapOf("version" to 1, "id" to "ef".repeat(32)))
+        assertTrue(f.coordinator.hasOwner)
+        assertTrue(f.owner.isCurrent)
+        assertEquals(0, f.native.cancellations)
+        f.terminate(); f.scheduler.drain()
+        f.assertReleased()
+    }
+
+    @Test fun selectedTerminalCallbackWaitsForTheRealProtectedWorkerDrain() {
+        val f = Fixture(); f.transfer()
+        f.protected.deferCancellation = true
+        val terminal = f.terminate(); f.scheduler.drain()
+        assertNull(terminal.value)
+        assertTrue(f.owner.isCurrent)
+        assertTrue(f.coordinator.hasOwner)
+        assertTrue(f.shared.hasOwner)
+        assertEquals(1, f.native.cancellations)
+        checkNotNull(f.protected.pendingCancellation).invoke(Result.success(Unit))
+        f.scheduler.drain()
+        assertNull(terminal.error)
+        f.assertReleased()
+    }
+
+    companion object {
+        private fun field(target: Any, name: String, value: Any?) = target.javaClass.getDeclaredField(name)
+            .apply { isAccessible = true }.set(target, value)
+    }
+}

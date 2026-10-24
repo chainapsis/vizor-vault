@@ -38,7 +38,8 @@ internal class QrCameraViewFactory(
         val handle = (args as? Map<*, *>)?.get("handle") as? String
         val admission = handle?.let { activity.reserveCamera(viewId, it) }
         val view = QrCameraView(activity, messenger, viewId, handle, admission)
-        if (admission == null || !activity.attachCamera(admission, view::closeForLifecycle)) {
+        if (admission == null || !activity.attachCamera(admission, view::closeForLifecycle,
+                if (admission.purpose == CameraPurpose.UNIFIED) view::stopForUnifiedTransfer else null)) {
             view.rejectStale()
         }
         return view
@@ -73,6 +74,11 @@ internal class QrCameraView(
     private var startRequested = false
     private var startupError: String? = null
     private var closed = false
+    private var unifiedStop: Result<CameraStopEvidence>? = null
+    private var unifiedStopping = false
+    private var unifiedBindingAttempted = false
+    private var unifiedStopObserver: AutoCloseable? = null
+    private val unifiedStopWaiters = mutableListOf<(Result<CameraStopEvidence>) -> Unit>()
 
     private val timeout = Runnable { fatal("camera_timeout") }
 
@@ -114,7 +120,12 @@ internal class QrCameraView(
             fatal("camera_permission")
             return
         }
-        mainHandler.postDelayed(timeout, CAMERA_TIMEOUT_MILLIS)
+        val lifetime = activity.cameraLifetime(admission)
+        if (lifetime == null) { fatal("camera_stale"); return }
+        lifetime.remainingMilliseconds(android.os.SystemClock.elapsedRealtime())?.let { remaining ->
+            if (remaining <= 0) { fatal("camera_timeout"); return }
+            mainHandler.postDelayed(timeout, remaining.toLong())
+        }
         val providerFuture = ProcessCameraProvider.getInstance(activity)
         providerFuture.addListener(
             {
@@ -143,6 +154,10 @@ internal class QrCameraView(
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                             .build()
                             .also { it.setAnalyzer(analysisExecutor, ::analyze) }
+                    if (admission.purpose == CameraPurpose.UNIFIED) {
+                        cameraProvider = provider; preview = localPreview; analysis = localAnalysis
+                        unifiedBindingAttempted = true
+                    }
                     camera = provider.bindToLifecycle(
                         activity,
                         CameraSelector.DEFAULT_BACK_CAMERA,
@@ -184,10 +199,22 @@ internal class QrCameraView(
         }
         var releaseAfterAnalyze = true
         var addressCandidate: String? = null
+        var unifiedCandidate: ByteArray? = null
         try {
             val fragment = decoder.decode(image) ?: return
             if (fragment == lastFragment) return
             lastFragment = fragment
+            if (localAdmission.purpose == CameraPurpose.UNIFIED) {
+                // Bound before encoding. The owned first-frame buffer remains
+                // Kotlin/JNI-only and is never a PlatformView channel result.
+                if (fragment.length > CameraFramePolicy.MAX_FRAGMENT_BYTES) {
+                    mainHandler.post { activity.failUnifiedCamera(localAdmission, VaultFailureCode.RESOURCE_LIMIT) }
+                } else if (fragment.any { it.code > 127 }) {
+                    mainHandler.post { activity.unsupportedUnifiedCamera(localAdmission); analyzing.set(false) }
+                } else unifiedCandidate = fragment.toByteArray(Charsets.US_ASCII)
+                releaseAfterAnalyze = false
+                return
+            }
             if (localAdmission.purpose == CameraPurpose.RECEIVE_ADDRESS) {
                 addressCandidate = fragment
                 releaseAfterAnalyze = false
@@ -212,6 +239,10 @@ internal class QrCameraView(
         } finally {
             image.close()
             addressCandidate?.let { deliverAddressCandidate(localAdmission, it) }
+            unifiedCandidate?.let { bytes -> mainHandler.post {
+                if (closed || !activity.isCameraActive(localAdmission)) { bytes.fill(0); analyzing.set(false) }
+                else if (!activity.acceptUnifiedCamera(localAdmission, bytes)) analyzing.set(false)
+            } }
             if (releaseAfterAnalyze) analyzing.set(false)
         }
     }
@@ -338,6 +369,15 @@ internal class QrCameraView(
                 analyzing.set(false)
                 return@post
             }
+            if (localAdmission?.purpose == CameraPurpose.UNIFIED) {
+                activity.failUnifiedCamera(localAdmission, when (error) {
+                    "camera_timeout" -> VaultFailureCode.EXPIRED
+                    "camera_resource_limit" -> VaultFailureCode.RESOURCE_LIMIT
+                    "camera_permission", "camera_unavailable" -> VaultFailureCode.UNAVAILABLE
+                    else -> VaultFailureCode.NATIVE
+                })
+                return@post
+            }
             if (localAdmission != null && activity.isCameraActive(localAdmission)) {
                 val rejected = error == "camera_resource_limit" &&
                     activity.rejectSharedSpendCameraResource(localAdmission)
@@ -381,16 +421,51 @@ internal class QrCameraView(
     }
 
     private fun stopLocal() {
+        if (admission?.purpose == CameraPurpose.UNIFIED) {
+            stopForUnifiedTransfer { activity.releaseCamera(admission) }
+            return
+        }
         admission?.let(activity::releaseCamera)
         closeLocalCamera()
     }
 
     fun closeForLifecycle() {
+        if (admission?.purpose == CameraPurpose.UNIFIED) {
+            if (Looper.myLooper() == Looper.getMainLooper()) stopForUnifiedTransfer {}
+            else mainHandler.post { stopForUnifiedTransfer {} }
+            return
+        }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             closeLocalCamera()
         } else {
             mainHandler.post(::closeLocalCamera)
         }
+    }
+
+    fun stopForUnifiedTransfer(completion: (Result<CameraStopEvidence>) -> Unit) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        unifiedStop?.let { completion(it); return }
+        unifiedStopWaiters.add(completion)
+        if (unifiedStopping) return
+        unifiedStopping = true
+        val state = camera?.cameraInfo?.cameraState
+        closeLocalCamera()
+        fun done(result: Result<CameraStopEvidence>) {
+            if (unifiedStop != null) return
+            unifiedStop = result
+            unifiedStopObserver?.close(); unifiedStopObserver = null
+            unifiedStopWaiters.toList().also { unifiedStopWaiters.clear() }.forEach { it(result) }
+        }
+        if (state == null) {
+            done(if (unifiedBindingAttempted) Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+                else Result.success(CameraStopEvidence.NEVER_STARTED))
+            return
+        }
+        val observer = Observer<CameraState> { value ->
+            if (value.type == CameraState.Type.CLOSED) done(Result.success(CameraStopEvidence.CLOSED))
+        }
+        unifiedStopObserver = AutoCloseable { state.removeObserver(observer) }
+        state.observeForever(observer)
     }
 
     private fun closeLocalCamera() {
@@ -420,6 +495,5 @@ internal class QrCameraView(
         const val START_METHOD = "start"
         const val STOP_METHOD = "stop"
         const val RESULT_METHOD = "result"
-        const val CAMERA_TIMEOUT_MILLIS = 120_000L
     }
 }

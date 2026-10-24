@@ -1,6 +1,6 @@
 package com.chainapsis.seal
 
-internal enum class CameraPurpose { REQUEST_REVIEW, RECEIVE_ADDRESS, SHARED_SPEND }
+internal enum class CameraPurpose { REQUEST_REVIEW, RECEIVE_ADDRESS, SHARED_SPEND, UNIFIED }
 
 internal data class CameraAdmission(
     val token: Long,
@@ -10,10 +10,16 @@ internal data class CameraAdmission(
     val purpose: CameraPurpose,
 )
 
+internal enum class CameraStopEvidence { CLOSED, NEVER_STARTED }
+
 internal class CameraAdmissionRegistry {
     private data class Entry(
         val admission: CameraAdmission,
         var close: (() -> Unit)? = null,
+        var stop: (((Result<CameraStopEvidence>) -> Unit) -> Unit)? = null,
+        var stopping: Boolean = false,
+        var stopped: Result<UnifiedCaptureStop>? = null,
+        val stopWaiters: MutableList<(Result<UnifiedCaptureStop>) -> Unit> = mutableListOf(),
     )
 
     private val lock = Any()
@@ -45,13 +51,17 @@ internal class CameraAdmissionRegistry {
             admission
         }
 
-    fun attach(admission: CameraAdmission, close: () -> Unit): Boolean =
+    fun attach(admission: CameraAdmission, close: () -> Unit): Boolean = attach(admission, close, null)
+
+    fun attach(admission: CameraAdmission, close: () -> Unit,
+        stop: (((Result<CameraStopEvidence>) -> Unit) -> Unit)?): Boolean =
         synchronized(lock) {
             val current = entry ?: return@synchronized false
             if (current.admission != admission || admission.generation != generation) {
                 return@synchronized false
             }
             current.close = close
+            current.stop = stop
             true
         }
 
@@ -75,9 +85,56 @@ internal class CameraAdmissionRegistry {
             if (entry?.admission != admission || admission.generation != generation) {
                 return@synchronized false
             }
-            entry = null
+            if (admission.purpose != CameraPurpose.UNIFIED) entry = null
             true
         }
+
+    fun stopUnified(handle: String, completion: (Result<UnifiedCaptureStop>) -> Unit) {
+        var immediate: Result<UnifiedCaptureStop>? = null
+        val current = synchronized(lock) {
+            if (scanHandle != handle || purpose != CameraPurpose.UNIFIED) {
+                immediate = Result.failure(VaultFailure(VaultFailureCode.CANCELLED))
+                null
+            } else {
+                val current = entry
+                when {
+                    current == null -> { immediate = Result.success(UnifiedCaptureStop(handle, null, CameraStopEvidence.NEVER_STARTED)); null }
+                    current.stopped != null -> { immediate = current.stopped; null }
+                    else -> {
+                        current.stopWaiters.add(completion)
+                        if (current.stopping) null else { current.stopping = true; current }
+                    }
+                }
+            }
+        }
+        immediate?.let { completion(it); return }
+        if (current == null) return
+        fun done(result: Result<CameraStopEvidence>) {
+            val callbacks: List<(Result<UnifiedCaptureStop>) -> Unit>
+            val observed = result.map { UnifiedCaptureStop(handle, current.admission, it) }
+            synchronized(lock) {
+                if (current.stopped != null) return
+                current.stopped = observed
+                callbacks = current.stopWaiters.toList()
+                current.stopWaiters.clear()
+            }
+            callbacks.forEach { it(observed) }
+        }
+        val stop = current.stop
+        if (stop != null) try { stop(::done) } catch (_: Exception) { done(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
+        else if (current.close == null) done(Result.success(CameraStopEvidence.NEVER_STARTED))
+        else done(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+    }
+
+    fun retireUnifiedStop(receipt: UnifiedCaptureStop): Boolean = synchronized(lock) {
+        if (scanHandle == null && entry == null) return@synchronized true
+        if (scanHandle != receipt.handle || purpose != CameraPurpose.UNIFIED) return@synchronized false
+        val observed = receipt.admission
+        if (observed != null && (entry?.admission != observed || observed.generation != generation)) return@synchronized false
+        if (observed == null && entry != null) return@synchronized false
+        entry = null; scanHandle = null
+        true
+    }
 
     fun clearHandle(handle: String): (() -> Unit)? =
         synchronized(lock) {

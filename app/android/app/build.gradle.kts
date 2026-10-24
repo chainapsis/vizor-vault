@@ -62,6 +62,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions.unitTests.all {
+        // Host Android SDK artifacts stay inside this worktree's build cache.
+        it.systemProperty("maven.repo.local", layout.buildDirectory.dir("robolectric-maven").get().asFile.absolutePath)
+    }
+
     defaultConfig {
         applicationId = "com.chainapsis.seal"
         minSdk = 30
@@ -661,4 +666,5 @@ dependencies {
     implementation("androidx.camera:camera-view") { version { strictly("1.6.2") } }
     implementation("io.github.zxing-cpp:android") { version { strictly("3.1.1") } }
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.17")
 }

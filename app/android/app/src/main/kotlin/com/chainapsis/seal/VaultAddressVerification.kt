@@ -70,6 +70,7 @@ internal class AndroidVaultAddressScan(
         var timer: AutoCloseable? = null
         var cleanup: Result<Boolean>? = null
         val acknowledgements = mutableListOf<(Result<Boolean>) -> Unit>()
+        val cleanupWaiters = mutableListOf<(Result<Unit>) -> Unit>()
     }
     @Volatile private var operation: Operation? = null
     @Volatile private var cleanupFault = false
@@ -114,6 +115,44 @@ internal class AndroidVaultAddressScan(
     }
 
     fun ownsHandle(handle: String) = operation?.hex == handle
+    fun owns(id: String, handle: String) = operation?.let { it.id == id && it.hex == handle && it.phase != Phase.RETIRING } == true
+    fun cameraLifetime(handle: String) = operation?.takeIf { it.hex == handle }?.lifetime
+
+    fun adoptCandidate(id: String, lease: AndroidQrLifetimeLease, candidate: ByteArray,
+        stopped: UnifiedStoppedTransfer): Result<Adoption> = runCatching {
+        scheduler.requireMain()
+        if (hasCleanupFault || hasOwner) {
+            if (runCatching { cancelNative(lease.lease) }.getOrNull() !in setOf(0, 2, 5)) cleanupFault = true
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
+        val current = Operation(id, lease.lifetime)
+        current.handle = lease.lease.copyOf()
+        current.hex = current.handle!!.joinToString("") { "%02x".format(it) }
+        current.candidate = candidate.copyOf()
+        operation = current
+        try {
+            stopped.claim(current.hex!!)
+            activeFailure(current)?.let { throw VaultFailure(it) }
+            // The selected address owner never started another camera. This
+            // permit belongs to the actually stopped neutral capture only.
+            current.phase = Phase.CANDIDATE
+            scheduleExpiry(current)
+            Adoption(current.hex!!, current.lifetime)
+        } catch (failure: Exception) {
+            retire(current, (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE)
+            throw failure
+        }
+    }
+
+    fun cancelAndDrain(id: String, completion: (Result<Unit>) -> Unit) {
+        scheduler.requireMain()
+        val current = operation
+        if (current == null) { completion(if (hasCleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else Result.success(Unit)); return }
+        if (current.id != id) { completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))); return }
+        if (current.phase != Phase.RETIRING) retire(current, VaultFailureCode.CANCELLED)
+        val cleanup = current.cleanup
+        if (cleanup != null) completion(cleanup.map { Unit }) else current.cleanupWaiters.add(completion)
+    }
     fun allowsCamera(handle: String): Boolean {
         val current = operation ?: return false
         return current.phase == Phase.SCANNING && current.hex == handle && activeFailure(current) == null
@@ -223,6 +262,9 @@ internal class AndroidVaultAddressScan(
             val failure = VaultFailure(if (hasCleanupFault) VaultFailureCode.STORAGE else reason)
             runCatching { callback?.invoke(Result.failure(failure)) }
             current.cleanup = if (hasCleanupFault) Result.failure(failure) else Result.success(true)
+            current.cleanupWaiters.toList().also { current.cleanupWaiters.clear() }.forEach { waiter ->
+                runCatching { waiter(checkNotNull(current.cleanup).map { Unit }) }
+            }
             finishAcknowledged(current)
         }
     }
