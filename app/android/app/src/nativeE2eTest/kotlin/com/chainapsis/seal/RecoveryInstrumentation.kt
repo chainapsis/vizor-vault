@@ -2758,6 +2758,9 @@ class RecoveryInstrumentation : Instrumentation() {
             val voting = fixture.case in setOf("voting-single", "voting-multi")
             awaitFlutter(if (voting) "Delegate voting power" else "Review payment")
             if (voting) verifyVotingRoundReview(fixture.case)
+            if (fixture.case in setOf("base-owned-transparent-two-round", "nfkd-hidden-owned-transparent-two-round")) {
+                awaitFlutter("Request ${fixture.round + 1} of 2")
+            }
             if (assertReviewHasNoAuthorization) {
                 check(E2EVaultKeys.protectedReads.get() == reads)
                 check(activity.testAuth.snapshot().length() == auth)
@@ -3216,7 +3219,12 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { activity.unifiedAddressFixture = null; activity.twoAppRequestFrames = listOf("not a vault QR") }
         clickFlutter("Scan request")
         await { activity.unifiedCaptures.snapshot().optJSONObject(3)?.optBoolean("unsupportedObserved") == true }
-        awaitFlutter("Show a signing request or receiving address from your wallet app.")
+        // The native unsupported observation above proves an active neutral
+        // owner. Do not mistake the Home Scan request action for its heading.
+        awaitFlutter("Scan request")
+        awaitFlutter("Cancel")
+        check(flutterNode("Scan request", action = true) == null)
+        awaitFlutter("This QR isn't a request or address from your wallet app.")
         clickFlutter("Cancel")
         awaitSigningRoundHome(expectedOwners = 0)
         mainNow { activity.unifiedCaptures.completeRejected(activity) }

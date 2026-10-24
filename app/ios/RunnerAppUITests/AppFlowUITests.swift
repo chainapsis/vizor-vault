@@ -928,6 +928,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Scan request")
     allowCameraIfPrompted()
     wait("Review payment")
+    wait("Request 1 of 2")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
@@ -938,6 +939,7 @@ final class AppFlowUITests: XCTestCase {
     // admit the exact child with the response-specific continuation action.
     tap("Scan next request")
     wait("Review payment")
+    wait("Request 2 of 2")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
@@ -3216,7 +3218,14 @@ final class AppFlowUITests: XCTestCase {
       name: "com.chainapsis.seal.unified-scan-e2e.unknown-observed", oneShot: true)
     tap("Scan request")
     wait(for: [unknown.expectation], timeout: 15)
-    wait("Show a signing request or receiving address from your wallet app.")
+    // A Home CTA shares the title: require a non-button scan heading,
+    // Cancel, and the actual native unsupported-frame observation above.
+    let scanHeading = app.descendants(matching: .any).matching(NSPredicate(
+      format: "label == %@ AND elementType != %d", "Scan request",
+      Int(XCUIElement.ElementType.button.rawValue))).firstMatch
+    XCTAssertTrue(scanHeading.waitForExistence(timeout: 10))
+    XCTAssertTrue(element("Cancel").exists)
+    wait("This QR isn't a request or address from your wallet app.")
     tap("Cancel")
     waitForLockedHome()
     observeUnifiedExit()

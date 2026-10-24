@@ -4,6 +4,8 @@ import copy
 import hashlib
 import json
 import re
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 import runpy
 import unittest
@@ -168,21 +170,39 @@ class UnifiedSupplementTests(unittest.TestCase):
         bad = copy.deepcopy(receipt); bad["manifestSha256"] = gate["load_manifest"](manifest)[0]
         with self.assertRaises(gate["GateError"]):
             M["validate_manifest_receipt"](bad, manifest, fixture.identity)
+        bad = copy.deepcopy(receipt); bad["manifestSha256"] = "0" * 64
+        with self.assertRaises(gate["GateError"]):
+            M["validate_manifest_receipt"](bad, manifest, fixture.identity)
         bad = copy.deepcopy(receipt); bad["source"]["head"] = "9" * 40
         with self.assertRaises(gate["GateError"]):
             M["validate_manifest_receipt"](bad, manifest, fixture.identity)
 
-    def test_runner_can_only_differ_in_the_two_explicit_tooling_files(self):
-        identity = {"dirty": False}
-        M["validate_runner_boundary"](identity, M["ACCEPTED_BUILD"]["tree"], M["RUNNER_ONLY_PATHS"])
-        for dirty, tree, paths in [
-            (True, M["ACCEPTED_BUILD"]["tree"], M["RUNNER_ONLY_PATHS"]),
-            (False, "0" * 40, M["RUNNER_ONLY_PATHS"]),
-            (False, M["ACCEPTED_BUILD"]["tree"], M["RUNNER_ONLY_PATHS"] | {"app/lib/main.dart"}),
-            (False, M["ACCEPTED_BUILD"]["tree"], {"scripts/verify-unified-scan-supplement.py"}),
-        ]:
+    def test_current_authority_requires_clean_source_and_every_fresh_case(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
             with self.assertRaises(RuntimeError):
-                M["validate_runner_boundary"]({"dirty": dirty}, tree, paths)
+                M["current_authority"](directory, {"dirty": True})
+            # Missing fresh receipts must fail, never fall back to archived builds.
+            with self.assertRaises(OSError):
+                M["current_authority"](directory, {"dirty": False})
+
+    def test_current_authority_checks_all_six_against_one_identity(self):
+        identity = {"head": "1" * 40, "tree": "2" * 40, "filesSha256": "3" * 64, "dirty": False}
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary); (directory / "receipts").mkdir()
+            _, definitions = M["GATE"]["load_manifest"](Path(__file__).with_name("signing-ui-cases.json"))
+            for case_id in definitions:
+                (directory / "receipts" / (case_id + ".json")).write_text(json.dumps({"caseId": case_id}))
+            # The real loader/digest integration is tested above with the actual
+            # validator. Here isolate orchestration: all six must use one source.
+            globals_ = M["current_authority"].__globals__
+            with patch.dict(globals_, validate_manifest_receipt=lambda receipt, manifest, source:
+                            self.assertEqual(source, identity)):
+                result = M["current_authority"](directory, identity)
+            self.assertEqual(set(result["receiptSha256"]), set(definitions))
+            self.assertEqual(result["buildSource"], identity)
+            self.assertEqual(result["runnerSource"], identity)
+            self.assertNotIn("acceptedBuildSource", result)
 
     def test_android_requires_address_ui_native_release_and_usable_settings(self):
         good = self.android(); M["validate_android"](good)

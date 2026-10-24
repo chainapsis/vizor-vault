@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute the bounded F1 address/unknown supplement using the accepted UI build."""
+"""Execute the bounded F1 address/unknown supplement using the exact-current-source UI build."""
 from __future__ import annotations
 
 import argparse
@@ -17,25 +17,6 @@ GATE = runpy.run_path(str(ROOT / "scripts/verify-signing-ui-gate.py"))
 CASES = ["rotated_external", "internal_change", "other_account"]
 TITLES = ["Receive address verified", "This is a change address", "Not from this wallet"]
 IOS_LEAF = "testUnifiedScanAddressOwnershipAndUnknownCancellation"
-# One explicitly accepted build, not a fallback for arbitrary stale receipts.
-ACCEPTED_BUILD = {
-    "head": "c86530e33c6f44e491742ffd5a06c5107be76d18",
-    "tree": "ac5463df0c6cd48654ea93ec2b79759d3f851d6c",
-    "filesSha256": "16b31f224a3fd5ad838dedaf8719a28f0a92d27c477401bebcf214d3e4ca92bd",
-    "dirty": False,
-}
-ACCEPTED_MANIFEST_SHA = "44e7d1ac10c54cadbaf0115e741600a8897ccffffbc2f4fa9b783f0f6a43d35c"
-RUNNER_ONLY_PATHS = {
-    "scripts/verify-unified-scan-supplement.py", "scripts/test-unified-scan-supplement.py",
-}
-ACCEPTED_RECEIPTS = {
-    "android-batch-completion": "67bca0d062100e4e14e090984c876422a94df8abb5e0c1c26137d00953aaa7d2",
-    "android-ordinary-completion": "9659c7b583f23b2d5f46591c9ee6e56ab63801d489f3586bf8cc11fbc1e8a3ea",
-    "android-voting-completion": "dcc4999563c5072413ba0f65ad64a0a4d00f9c3946eafed42a49acdd62c0cb6b",
-    "ios-batch-completion": "27d25beb8533a913c5d316f3bb6cee687256af5a23ca3dba5c2e9a89eed55976",
-    "ios-ordinary-completion": "0591abf426c2f9a589be865753d7ec5c30a98f6c5d360629f8191cf1526ffbb7",
-    "ios-voting-completion": "90791c07d1ba870385a3db67bf7435d4aa43454c41cee2b25b5e4e1f750af396",
-}
 
 
 def require(condition: bool, message: str) -> None:
@@ -43,34 +24,27 @@ def require(condition: bool, message: str) -> None:
         raise RuntimeError(message)
 
 
-def validate_runner_boundary(identity: dict, tree: str, changed: set[str]) -> None:
-    require(identity.get("dirty") is False, "supplement requires clean runner source")
-    require(tree == ACCEPTED_BUILD["tree"], "accepted build tree changed")
-    require(changed == RUNNER_ONLY_PATHS, "runner differs from accepted build outside the two tooling files")
-
-
 def validate_manifest_receipt(receipt: dict, manifest_path: Path, identity: dict) -> None:
     _, definitions = GATE["load_manifest"](manifest_path)
-    # load_manifest returns contents, not a digest. Use the exact on-disk bytes.
+    # load_manifest returns contents, not a digest. Use exact on-disk bytes.
     manifest_sha = GATE["digest"](manifest_path)
-    require(manifest_sha == ACCEPTED_MANIFEST_SHA, "accepted manifest changed")
-    GATE["validate_receipt"](receipt, definitions[receipt["caseId"]], manifest_sha, identity)
+    case_id = receipt.get("caseId")
+    require(case_id in definitions, "unknown central receipt case")
+    GATE["validate_receipt"](receipt, definitions[case_id], manifest_sha, identity)
 
 
-def accepted_authority(gate_root: Path, identity: dict) -> dict:
-    IOS["checked"](["git", "merge-base", "--is-ancestor", ACCEPTED_BUILD["head"], "HEAD"])
-    tree = IOS["git"]("rev-parse", ACCEPTED_BUILD["head"] + "^{tree}")
-    changed = set(IOS["git"]("diff", "--name-only", "--no-renames", ACCEPTED_BUILD["head"], "HEAD").splitlines())
-    validate_runner_boundary(identity, tree, changed)
+def current_authority(gate_root: Path, identity: dict) -> dict:
+    require(identity.get("dirty") is False, "supplement requires exact clean current source")
     manifest_path = ROOT / "scripts/signing-ui-cases.json"
-    for case_id, expected_sha in ACCEPTED_RECEIPTS.items():
+    _, definitions = GATE["load_manifest"](manifest_path)
+    receipt_hashes = {}
+    for case_id in sorted(definitions):
         path = gate_root / "receipts" / (case_id + ".json")
-        require(IOS["digest"](path) == expected_sha, "accepted execution receipt changed: " + case_id)
         receipt = IOS["strict_json"](path, 4 * 1024 * 1024)
-        validate_manifest_receipt(receipt, manifest_path, ACCEPTED_BUILD)
-    return {"acceptedBuildSource": ACCEPTED_BUILD, "runnerSource": identity,
-            "manifestSha256": ACCEPTED_MANIFEST_SHA, "receiptSha256": ACCEPTED_RECEIPTS,
-            "runnerOnlyDiff": sorted(changed)}
+        validate_manifest_receipt(receipt, manifest_path, identity)
+        receipt_hashes[case_id] = IOS["digest"](path)
+    return {"buildSource": identity, "runnerSource": identity,
+            "manifestSha256": GATE["digest"](manifest_path), "receiptSha256": receipt_hashes}
 
 
 def zero(value: object, fields: list[str]) -> None:
@@ -142,15 +116,15 @@ def main() -> int:
             or (args.platform == "ios" and bool(args.destination) and args.serial is None and args.avd is None),
             "provide only explicit platform-owned resource arguments")
     identity = IOS["source_identity"]()
-    authority_binding = accepted_authority(args.gate_root, identity)
+    authority_binding = current_authority(args.gate_root, identity)
     output = args.output.absolute()
     require(not output.exists() and not output.is_symlink(), "output must be fresh")
     output.mkdir(parents=True, mode=0o700)
     authority = args.gate_root / "adapters" / (args.platform + "-voting-completion")
     gate_receipt = IOS["strict_json"](authority / "adapter-receipt.json", 4 * 1024 * 1024)
-    accepted_central = IOS["strict_json"](
+    current_central = IOS["strict_json"](
         args.gate_root / "receipts" / (args.platform + "-voting-completion.json"), 4 * 1024 * 1024)
-    require(gate_receipt == accepted_central["adapter"]["receipt"], "accepted adapter authority changed")
+    require(gate_receipt == current_central["adapter"]["receipt"], "current adapter authority changed")
     IOS["atomic_json"](output / "authority.json", authority_binding)
     started = time.time_ns()
     if args.platform == "android":
@@ -160,7 +134,7 @@ def main() -> int:
         target, device = ANDROID["validate_owned_emulator"](adb, args.serial, args.avd)
         app, test = authority / "installed-app.apk", authority / "installed-test.apk"
         require(ANDROID["digest"](app) == gate_receipt["build"]["appSha256"]
-                and ANDROID["digest"](test) == gate_receipt["build"]["testArtifactSha256"], "wrong accepted APK build")
+                and ANDROID["digest"](test) == gate_receipt["build"]["testArtifactSha256"], "wrong current APK build")
         _, installed = ANDROID["install_build"](target, aapt, app, test, output)
         require(ANDROID["command"](target + ["shell", "pm", "clear", ANDROID["PACKAGE"]]) == "Success", "E2E clear failed")
         command = target + ["shell", "am", "instrument", "-r", "-w", "-e", "lane", "unified-scan",
@@ -180,7 +154,7 @@ def main() -> int:
         simulator, resource_sha = IOS["parse_destination"](args.destination, args.resource_manifest, args.resource_owner)
         built = IOS["resolve_build"](args.gate_root / "derived-data/ios-voting-completion")
         require(built["appSha256"] == gate_receipt["build"]["appSha256"]
-                and built["testArtifactSha256"] == gate_receipt["build"]["testArtifactSha256"], "wrong accepted iOS build")
+                and built["testArtifactSha256"] == gate_receipt["build"]["testArtifactSha256"], "wrong current iOS build")
         selector = "RunnerAppUITests/AppFlowUITests/" + IOS_LEAF
         effective = output / "selected.xctestrun"
         IOS["inject_manifest"](built["manifest"], effective, selector, secrets.token_hex(32), secrets.token_hex(32))
@@ -189,7 +163,7 @@ def main() -> int:
         process = IOS["execute"](command, timeout=1800, stdout_path=output / "test.log")
         require(process.returncode == 0, "iOS supplement execution failed")
         require(IOS["tree_digest"](built["app"]) == built["appSha256"]
-                and IOS["tree_digest"](built["runner"]) == built["testArtifactSha256"], "accepted built bundle changed")
+                and IOS["tree_digest"](built["runner"]) == built["testArtifactSha256"], "current built bundle changed")
         installed_sha = IOS["validate_installed_artifacts"](simulator, built, output / "installed")
         summary = IOS["strict_json_from_command"](["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", xcresult, "--compact"])
         tests = IOS["strict_json_from_command"](["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", xcresult, "--compact"])
@@ -199,6 +173,7 @@ def main() -> int:
         result = {"exactInvocation": selector, "counts": counts, "evidenceSha256": evidence_sha,
                   "installedArtifactsSha256": installed_sha, "nativeExits": evidence["unifiedExits"]}
     require(IOS["source_identity"]() == identity, "source changed during supplement")
+    require(current_authority(args.gate_root, identity) == authority_binding, "central authority changed during supplement")
     require(IOS["digest"](args.resource_manifest) == resource_sha, "resource manifest changed")
     IOS["atomic_json"](output / "result.json", {"schema": "vizor.unified-scan-supplement.v1", "source": identity, "authority": authority_binding,
         "platform": args.platform, "startedNs": started, "finishedNs": time.time_ns(), "status": "Passed", **result})
