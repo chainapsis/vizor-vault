@@ -9,6 +9,7 @@ import 'package:vault/ui/action_dock.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/design_tokens.dart';
 import 'package:vault/data/review.dart' show formatZat;
 
 import 'support/design_capture.dart' show loadCaptureFonts;
@@ -22,12 +23,17 @@ const useCompactCaptions = bool.fromEnvironment(
   'VAULT_POLISH3_COMPACT_CAPTIONS',
 );
 const captions = {
-  'payment-small': 'Send 0.00075 ZEC',
-  'payment': 'Send 0.002 ZEC',
-  'payment-long': 'Send 79999999.12345678 ZEC',
+  'payment-small': 'Send',
+  'payment': 'Send',
+  'payment-long': 'Send',
   'keep': 'Keep in wallet',
   'migration': 'Move funds',
   'delegate': 'Delegate',
+};
+const amounts = {
+  'payment-small': 75000,
+  'payment': 200000,
+  'payment-long': 7999999912345678,
 };
 
 void main() {
@@ -89,7 +95,7 @@ void main() {
             bottomNavigationBar: ReviewApprovalDock(
               binding: binding,
               label: full,
-              compactLabel: 'Send 0.00075 ZEC',
+              compactLabel: 'Send',
               onCompleted: () => completions++,
               onCancel: () => cancellations++,
             ),
@@ -100,10 +106,7 @@ void main() {
         final knob = find.byKey(const ValueKey('slide-to-approve-knob'));
         final text = find.byKey(const ValueKey('slide-to-approve-label'));
         void checkIntent() {
-          expect(
-            tester.widget<Text>(text).data,
-            dense ? 'Send 0.00075 ZEC' : full,
-          );
+          expect(tester.widget<Text>(text).data, dense ? 'Send' : full);
           expect(tester.getSemantics(find.byType(SlideToApprove)).label, full);
         }
 
@@ -189,6 +192,7 @@ void main() {
               tester.platformDispatcher.clearTextScaleFactorTestValue,
             );
             final metrics = <Map<String, Object?>>[];
+            final semantics = tester.ensureSemantics();
             for (final entry in const {
               'payment-small': 'Slide to send 0.00075 ZEC',
               'payment': 'Slide to send 0.002 ZEC',
@@ -209,7 +213,16 @@ void main() {
                     home: Scaffold(
                       body: SafeArea(
                         child: ListView(
-                          children: const [Text('Review payment')],
+                          padding: EdgeInsets.all(
+                            HazeSpacing.pageInset(size.width),
+                          ),
+                          children: [
+                            const Text('Review payment'),
+                            if (amounts[entry.key] case final amount?) ...[
+                              const Text('Recipient receives'),
+                              HazeAmountText(amount, style: HazeType.value),
+                            ],
+                          ],
                         ),
                       ),
                       bottomNavigationBar: ReviewApprovalDock(
@@ -252,6 +265,10 @@ void main() {
                 'safeTop': 47,
                 'safeBottom': bottom,
                 'label': entry.value,
+                'bodyAmountZat': amounts[entry.key],
+                'bodyCanonicalAmount': amounts[entry.key] == null
+                    ? null
+                    : formatZat(amounts[entry.key]!),
                 'compactCaptionProvided': useCompactCaptions,
                 'visibleCaption': dense && useCompactCaptions
                     ? captions[entry.key]
@@ -279,6 +296,42 @@ void main() {
                 slider.contains(tester.getRect(label).bottomRight),
                 isTrue,
               );
+              expect(
+                tester.getSemantics(find.byType(SlideToApprove)).label,
+                entry.value,
+              );
+              if (amounts[entry.key] case final amount?) {
+                final body = find.descendant(
+                  of: find.byType(HazeAmountText),
+                  matching: find.byType(Text),
+                );
+                expect(
+                  tester.widget<Text>(body).semanticsLabel,
+                  formatZat(amount),
+                );
+                final valueParagraph = tester.renderObject<RenderParagraph>(
+                  find.descendant(
+                    of: find.byType(HazeAmountText),
+                    matching: find.byType(RichText),
+                  ),
+                );
+                final value = valueParagraph.text.toPlainText();
+                expect(
+                  value,
+                  '${amount ~/ 100000000}.${(amount % 100000000).toString().padLeft(8, '0')} ZEC',
+                );
+                final numberBoxes = valueParagraph.getBoxesForSelection(
+                  TextSelection(
+                    baseOffset: 0,
+                    extentOffset: value.indexOf(' ZEC'),
+                  ),
+                );
+                expect(
+                  numberBoxes.map((box) => box.top).toSet(),
+                  hasLength(1),
+                  reason: 'Body number remains whole',
+                );
+              }
               if (output.isNotEmpty) {
                 final name =
                     '${entry.key}-${dense ? 'dense' : 'normal'}-${dark ? 'dark' : 'light'}-${bottom.toInt()}';
@@ -304,6 +357,7 @@ void main() {
                 '$output/metrics-${dense ? 'dense' : 'normal'}-${dark ? 'dark' : 'light'}-${bottom.toInt()}.json',
               ).writeAsStringSync('${jsonEncode(metrics)}\n');
             }
+            semantics.dispose();
           },
         );
       }
