@@ -319,6 +319,32 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        final (fullIntent, compactCaption) = switch (scenario) {
+          'multiple-recipient-review' => (
+            'Slide to send 0.0004 ZEC',
+            'Send 0.0004 ZEC',
+          ),
+          'migration-private-round-1-review' => (
+            'Slide to keep in wallet',
+            'Keep in wallet',
+          ),
+          'voting-round-2-review' => ('Slide to delegate', 'Delegate'),
+          _ => ('Slide to send 0.002 ZEC', 'Send 0.002 ZEC'),
+        };
+        final slide = tester.widget<SlideToApprove>(
+          find.byType(SlideToApprove),
+        );
+        expect(slide.label, fullIntent);
+        expect(slide.compactLabel, compactCaption);
+        expect(find.bySemanticsLabel(fullIntent), findsOneWidget);
+        expect(
+          tester
+              .widget<Text>(
+                find.byKey(const ValueKey('slide-to-approve-label')),
+              )
+              .data,
+          viewport.textScale == 2 ? compactCaption : fullIntent,
+        );
         if (scenario == 'multiple-recipient-review') {
           final route = tester.widget<ReviewRoute>(find.byType(ReviewRoute));
           expect(route.destinations, hasLength(1));

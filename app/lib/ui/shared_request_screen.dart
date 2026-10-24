@@ -328,6 +328,17 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                 (sum, output) => sum + output.amountZat,
               )
               : review.externalPaymentZat);
+      final approvalAction = votingRound != null
+          ? 'delegate'
+          : shielding
+          ? 'shield'
+          : migrationOutput != null
+          ? 'move funds'
+          : batchRound && roundReview.externalOutgoingZat == 0
+          ? 'move funds'
+          : presentationReview != null && presentationReview.payments.isEmpty
+          ? 'keep in wallet'
+          : 'send ${formatReviewZecAmount(responseAmount)} ZEC';
       final responseDestination =
           votingRound != null
               ? votingRound.roundName
@@ -698,19 +709,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                         '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
                     enabled: controller.canApprove,
                     progressLabel: authorizing ? signingInstruction : null,
-                    label:
-                        votingRound != null
-                            ? 'Slide to delegate'
-                            : shielding
-                            ? 'Slide to shield'
-                            : migrationOutput != null
-                            ? 'Slide to move funds'
-                            : batchRound && roundReview.externalOutgoingZat == 0
-                            ? 'Slide to move funds'
-                            : presentationReview != null &&
-                                presentationReview.payments.isEmpty
-                            ? 'Slide to keep in wallet'
-                            : 'Slide to send ${formatReviewZecAmount(responseAmount)} ZEC',
+                    label: 'Slide to $approvalAction',
+                    compactLabel:
+                        '${approvalAction[0].toUpperCase()}${approvalAction.substring(1)}',
                     onProgressChanged: (value) {
                       if (mounted) _approvalProgress.value = value;
                     },

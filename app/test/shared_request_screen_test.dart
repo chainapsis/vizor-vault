@@ -571,6 +571,11 @@ void main() {
       expect(find.text('Transaction 2 of 2'), findsOneWidget);
       expect(find.text('This payment uses two linked transactions, signed together.'), findsOneWidget);
       expect(find.text('1 of 2'), findsNothing);
+      final slide = tester.widget<SlideToApprove>(find.byType(SlideToApprove));
+      expect(slide.label, 'Slide to send 0.00075 ZEC');
+      expect(slide.compactLabel, 'Send 0.00075 ZEC');
+      expect(find.bySemanticsLabel('Slide to send 0.00075 ZEC'), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('slide-to-approve-label'))).data, viewport.textScale == 2 ? 'Send 0.00075 ZEC' : 'Slide to send 0.00075 ZEC');
       if (const bool.fromEnvironment('POLISH3_FLOW_CAPTURE')) {
         final scroll = tester.widget<SingleChildScrollView>(find.byKey(const ValueKey('shared-request-scroll'))).controller!;
         var segment = 0;
