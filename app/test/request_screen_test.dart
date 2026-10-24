@@ -184,7 +184,7 @@ void main() {
         expect(service.starts, isEmpty);
         expect(unified.starts, hasLength(1));
         final firstId = unified.starts.single;
-        expect(find.text('Step 1 of 2'), findsOneWidget);
+        expect(_scanRequestAppBarTitle, findsOneWidget);
         expect(
           find.byKey(const ValueKey('request-camera'), skipOffstage: false),
           findsOneWidget,
@@ -194,7 +194,7 @@ void main() {
 
         cameraResult!({'ok': true, 'review': 'untrusted preview result'});
         await _pumpSharedRoute(tester);
-        expect(find.text('Step 1 of 2'), findsOneWidget);
+        expect(_scanRequestAppBarTitle, findsOneWidget);
         expect(service.approvals, isEmpty);
 
         service.emitProgress(firstId, uniqueFragments: 4, expectedFragments: 4);
@@ -260,7 +260,7 @@ void main() {
         await _pumpSharedRoute(tester);
         expect(unified.starts, hasLength(2));
         expect(service.starts, isEmpty);
-        expect(find.text('Step 1 of 2'), findsOneWidget);
+        expect(_scanRequestAppBarTitle, findsOneWidget);
         expect(find.text('Start scan'), findsNothing);
         expect(
           find.text('Response shown. Finish in your wallet app.'),
@@ -275,6 +275,11 @@ void main() {
     );
   }
 }
+
+Finder get _scanRequestAppBarTitle => find.descendant(
+  of: find.byType(AppBar),
+  matching: find.text('Scan request'),
+);
 
 Future<void> _pumpSharedRoute(WidgetTester tester) async {
   await tester.pump();

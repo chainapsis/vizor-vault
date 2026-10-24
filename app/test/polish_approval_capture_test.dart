@@ -229,32 +229,54 @@ void main() {
           );
           await _frames(tester);
           final name = 'scan-${dense ? 'dense' : 'normal'}-${brightness.name}';
-          expect(
-            find.text('Point your camera at the request').hitTestable(),
-            findsOneWidget,
-          );
-          expect(
-            tester
-                .widget<LinearProgressIndicator>(
-                  find.byType(LinearProgressIndicator),
-                )
-                .value,
-            0,
-          );
+          final guidance = find.text('Point your camera at the request');
+          final progress = find.byKey(const ValueKey('shared-scan-progress'));
+          final camera = find.byKey(const ValueKey('scan-viewport-square'));
+          final cancel = find.text('Cancel');
+          expect(camera.hitTestable(), findsOneWidget);
+          expect(cancel.hitTestable(), findsOneWidget);
+          expect(guidance.hitTestable(), dense ? findsNothing : findsOneWidget);
+          expect(tester.widget<LinearProgressIndicator>(progress).value, 0);
           expect(
             find.byKey(const ValueKey('scroll-bottom-fade')),
             findsNothing,
           );
-          final viewport = tester.getRect(
-            find.byKey(const ValueKey('scan-viewport-square')),
-          );
-          final cancel = tester.getRect(find.text('Cancel'));
-          expect(viewport.bottom, lessThan(cancel.top));
-          expect(
-            find.byType(LinearProgressIndicator).hitTestable(),
-            findsOneWidget,
-          );
+          final viewport = tester.getRect(camera);
+          final initialCancel = tester.getRect(cancel);
+          expect(viewport.center.dy, lessThan(initialCancel.top));
+          if (!dense) {
+            expect(viewport.bottom, lessThan(initialCancel.top));
+            expect(progress.hitTestable(), findsOneWidget);
+          }
           await _capture(tester, boundary, name, 'empty');
+
+          final scroll = tester.state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(SingleChildScrollView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+          if (dense) {
+            expect(scroll.position.maxScrollExtent, greaterThan(0));
+          }
+          await tester.ensureVisible(guidance);
+          await tester.ensureVisible(progress);
+          await _frames(tester);
+          expect(guidance.hitTestable(), findsOneWidget);
+          expect(progress.hitTestable(), findsOneWidget);
+          expect(cancel.hitTestable(), findsOneWidget);
+          expect(tester.getRect(cancel), initialCancel);
+          scroll.position.jumpTo(scroll.position.maxScrollExtent);
+          await tester.pump();
+          expect(scroll.position.pixels, scroll.position.maxScrollExtent);
+          expect(guidance.hitTestable(), findsOneWidget);
+          expect(progress.hitTestable(), findsOneWidget);
+          expect(cancel.hitTestable(), findsOneWidget);
+          expect(tester.getRect(cancel), initialCancel);
+          expect(tester.takeException(), isNull);
+
           service.emitProgress(controller.operationId!, remainingMs: 120000);
           await _frames(tester);
           await _capture(tester, boundary, name, 'receiving');
