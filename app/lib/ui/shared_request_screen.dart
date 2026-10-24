@@ -104,6 +104,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
     );
   }
 
+  Widget? _remainingRoundClose(SharedRequestController controller) =>
+      controller.remainingRoundExitFence == null
+      ? null
+      : IconButton(
+          tooltip: 'Close',
+          onPressed: widget.onExit,
+          icon: const Icon(Icons.close),
+        );
+
   Widget _scanPage(
     SharedRequestController controller,
     String? id,
@@ -143,7 +152,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
     return _ReviewPhaseSemantics(
       phase: controller.phase,
       child: Scaffold(
-        appBar: hazeAppBar(context, title: const Text('Step 1 of 2')),
+        appBar: hazeAppBar(
+          context,
+          title: const Text('Step 1 of 2'),
+          trailing: _remainingRoundClose(controller),
+        ),
         body: SafeArea(
           child: HazePage(
             child: LayoutBuilder(
@@ -411,7 +424,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
         child: Scaffold(
           appBar: compactReview
               ? null
-              : hazeAppBar(context, title: Text(pageTitle)),
+              : hazeAppBar(
+                  context,
+                  title: Text(pageTitle),
+                  trailing: _remainingRoundClose(controller),
+                ),
           body: _ReviewPhaseSemantics(
             phase: controller.phase,
             child: SafeArea(

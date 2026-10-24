@@ -114,6 +114,17 @@ enum ResponseFailureBoundary {
   final String supportLabel;
 }
 
+/// Exact owner/generation snapshot for one remaining-round exit decision.
+///
+/// The UI must revalidate this after asynchronous confirmation. It grants no
+/// cleanup authority by itself and cannot be reused for a replacement owner.
+final class RemainingRoundExitFence {
+  const RemainingRoundExitFence._(this.operationId, this.generation);
+
+  final String operationId;
+  final int generation;
+}
+
 /// Presents a native-owned shared spend without retaining QR frame payloads.
 ///
 /// Native code owns the scan, authorization and response bytes. This
@@ -210,6 +221,53 @@ final class SharedRequestController extends ChangeNotifier {
   bool get hasCleanupFault => _cleanupFault;
   bool get hasUnconfirmedResponse => _hasUnconfirmedResponse;
   bool get signedResponseExpired => _signedResponseExpired;
+  bool _lifetimeIsLive(QrLifetime? lifetime, Duration? deadline) {
+    if (lifetime is UntimedQrLifetime) return true;
+    return lifetime is TimedQrLifetime && deadline != null && _now() < deadline;
+  }
+
+  bool get _requiresRemainingRoundConfirmation {
+    final current = _operation;
+    final previous = current?.responseReview;
+    if (_disposed ||
+        !_active ||
+        current == null ||
+        current.cleanup != null ||
+        !current.canonicalRound ||
+        !current.retainedOwner) {
+      return false;
+    }
+    final retainedLive = _lifetimeIsLive(
+      _retainedResponseLifetime,
+      _retainedResponseDeadline,
+    );
+    final activeLive = _lifetimeIsLive(_budgetLifetime, _deadline);
+    final previousHasMore =
+        previous is SharedRoundReviewReady && !previous.review.finalRound;
+    return switch (phase) {
+      RequestPhase.responded => previousHasMore && retainedLive,
+      RequestPhase.permission ||
+      RequestPhase.authenticating => previousHasMore && retainedLive,
+      RequestPhase.scanning ||
+      RequestPhase.verifying => previousHasMore && (activeLive || retainedLive),
+      RequestPhase.reviewing => _review is SharedRoundReviewReady && activeLive,
+      RequestPhase.authorizing => _review is SharedRoundReviewReady,
+      _ => false,
+    };
+  }
+
+  RemainingRoundExitFence? get remainingRoundExitFence {
+    final current = _operation;
+    return _requiresRemainingRoundConfirmation && current != null
+        ? RemainingRoundExitFence._(current.id, _generation)
+        : null;
+  }
+
+  bool acceptsRemainingRoundExitFence(RemainingRoundExitFence fence) =>
+      _requiresRemainingRoundConfirmation &&
+      _operation?.id == fence.operationId &&
+      _generation == fence.generation;
+
   bool get canRedisplayResponse =>
       !_disposed &&
       _active &&

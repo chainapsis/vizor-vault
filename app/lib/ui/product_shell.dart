@@ -14,6 +14,7 @@ import 'address_screen.dart';
 import 'app_controller.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
+import 'shared_request_controller.dart';
 import 'shared_request_screen.dart';
 import 'phrase_screen.dart';
 import 'vault_screen.dart';
@@ -42,6 +43,8 @@ class _ProductShellState extends State<ProductShell> {
   RecoveryMode _setupMode = RecoveryMode.create;
   late int _seenSetupSerial;
   int _entrySerial = 0;
+  RemainingRoundExitFence? _remainingRoundExitFence;
+  BuildContext? _remainingRoundPromptContext;
   AppController get controller => widget.controller;
 
   @override
@@ -63,6 +66,21 @@ class _ProductShellState extends State<ProductShell> {
   }
 
   void _observeSetup() {
+    final fence = _remainingRoundExitFence;
+    if (fence != null &&
+        (controller.stage != AppStage.requestReview ||
+            !controller.requests.acceptsRemainingRoundExitFence(fence))) {
+      final prompt = _remainingRoundPromptContext;
+      _remainingRoundExitFence = null;
+      _remainingRoundPromptContext = null;
+      if (prompt != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (prompt.mounted && Navigator.of(prompt).canPop()) {
+            Navigator.of(prompt).pop(false);
+          }
+        });
+      }
+    }
     if (controller.stage != AppStage.shell && _entrySerial != 0) {
       setState(() => _entrySerial = 0);
     }
@@ -101,7 +119,63 @@ class _ProductShellState extends State<ProductShell> {
       controller.selectSection(AppSection.home);
       return;
     }
+    if (controller.stage == AppStage.requestReview) {
+      await _requestRequestExit(controller.goBack);
+      return;
+    }
     await controller.goBack();
+  }
+
+  Future<void> _requestRequestExit(Future<void> Function() directExit) async {
+    final fence = controller.requests.remainingRoundExitFence;
+    if (fence == null) {
+      await directExit();
+      return;
+    }
+    if (_remainingRoundExitFence != null) return;
+    _remainingRoundExitFence = fence;
+    bool? confirmed;
+    try {
+      confirmed = await showHazeDetailsSheet<bool>(
+        context,
+        title: 'Cancel remaining requests?',
+        child: Builder(
+          builder: (promptContext) {
+            _remainingRoundPromptContext = promptContext;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'The signed response already shown cannot be cancelled. Your wallet app will need to start this operation again.',
+                ),
+                const SizedBox(height: 16),
+                HazeButton(
+                  label: 'Keep signing',
+                  onPressed: () => Navigator.of(promptContext).pop(false),
+                ),
+                HazeButton(
+                  label: 'Cancel remaining requests',
+                  kind: HazeButtonKind.destructive,
+                  onPressed: () => Navigator.of(promptContext).pop(true),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    } finally {
+      if (identical(_remainingRoundExitFence, fence)) {
+        _remainingRoundExitFence = null;
+        _remainingRoundPromptContext = null;
+      }
+    }
+    if (confirmed == true &&
+        mounted &&
+        controller.stage == AppStage.requestReview &&
+        controller.requests.acceptsRemainingRoundExitFence(fence)) {
+      await controller.closeRequestReview();
+    }
   }
 
   @override
@@ -158,7 +232,7 @@ class _ProductShellState extends State<ProductShell> {
           controller: controller.requests,
           accountName: controller.accountDisplayName,
           cameraBuilder: widget.cameraBuilder,
-          onExit: controller.closeRequestReview,
+          onExit: () => _requestRequestExit(controller.closeRequestReview),
           onResponseDone: controller.completeRequestResponse,
         ),
         AppStage.addressCheck => AddressScreen(

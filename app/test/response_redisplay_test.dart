@@ -145,6 +145,86 @@ void main() {
     expect(service.redisplays, [id]);
   });
 
+  test('remaining-round exit fence expires with its exact authority', () async {
+    late RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) => {
+        ...service.defaultRoundReview(id),
+        'roundCount': 2,
+        'final_round': false,
+      },
+    )..installChannel();
+    var now = Duration.zero;
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: RequestCamera(),
+      now: () => now,
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+
+    await _sign(controller, service);
+    final fence = controller.remainingRoundExitFence;
+    expect(fence, isNotNull);
+    expect(controller.acceptsRemainingRoundExitFence(fence!), isTrue);
+
+    now = const Duration(seconds: 120);
+    expect(controller.remainingRoundExitFence, isNull);
+    expect(controller.acceptsRemainingRoundExitFence(fence), isFalse);
+  });
+
+  test('remaining-round exit fence follows successor scan review and authorization', () async {
+    late RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      autoClose: false,
+      roundReviewBuilder: (id) => {
+        ...service.defaultRoundReview(id),
+        'roundCount': 2,
+        'final_round': false,
+      },
+    )..installChannel();
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: RequestCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+
+    await _sign(controller, service);
+    final responseFence = controller.remainingRoundExitFence!;
+    await controller.hideResponse(completedNormally: true);
+    await controller.start();
+    expect(controller.phase, RequestPhase.scanning);
+    final scanFence = controller.remainingRoundExitFence!;
+    expect(controller.acceptsRemainingRoundExitFence(responseFence), isFalse);
+    expect(controller.acceptsRemainingRoundExitFence(scanFence), isTrue);
+
+    service.emitScanReady(controller.operationId!);
+    await _flush();
+    expect(controller.phase, RequestPhase.reviewing);
+    expect(controller.remainingRoundExitFence, isNotNull);
+
+    final finish = Completer<SharedSpendResponse>();
+    service.onFinish = (_, _) => finish.future;
+    final approval = controller.approve();
+    await _flush();
+    expect(controller.phase, RequestPhase.authorizing);
+    expect(controller.remainingRoundExitFence, isNotNull);
+
+    await controller.close(terminal: true);
+    await approval;
+  });
+
   test(
     'background terminates a pending redisplay and a late reply cannot publish',
     () async {
@@ -360,6 +440,18 @@ void main() {
 
       expect(find.text('Scan next request'), findsOneWidget);
       expect(find.text('Done'), findsNothing);
+      expect(find.byTooltip('Close'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cancel remaining requests?'), findsOneWidget);
+      await tester.tap(find.text('Keep signing'));
+      await tester.pumpAndSettle();
+      expect(app.stage, AppStage.requestReview);
+      expect(app.requests.operationId, id);
+      expect(app.requests.phase, RequestPhase.responded);
+      expect(service.terminated, isEmpty);
+
       await tester.tap(find.text('Scan next request'));
       await tester.pump();
 
@@ -369,13 +461,128 @@ void main() {
       expect(service.starts, [id, id]);
       expect(service.terminated, isEmpty);
 
-      await app.goBack();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cancel remaining requests?'), findsOneWidget);
+      await tester.tap(find.text('Keep signing'));
+      await tester.pumpAndSettle();
+      expect(app.requests.phase, RequestPhase.scanning);
+      expect(app.requests.operationId, id);
+      expect(service.terminated, isEmpty);
+
+      final terminate = Completer<void>();
+      service.onTerminate = (_) => terminate.future;
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Cancel remaining requests?'), findsOneWidget);
+      await tester.tap(find.text('Cancel remaining requests'));
       await tester.pump();
+      expect(app.stage, AppStage.requestReview);
+      expect(service.terminated, [id]);
+
+      terminate.complete();
+      await tester.pumpAndSettle();
       expect(app.stage, AppStage.shell);
       expect(app.requests.hasOwner, isFalse);
       expect(service.terminated, [id]);
     },
   );
+
+  testWidgets('first request cancel exits without a remaining-round prompt', (
+    tester,
+  ) async {
+    final service = RecordingSharedSpendService(canonicalRound: true)
+      ..installChannel();
+    final signer = VaultController(CustodyObservationNative());
+    final app = AppController(
+      signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      ),
+      passphraseService: PassphraseFake(),
+      sharedSpendService: service,
+      requestCameraService: RequestCamera(),
+    );
+    addTearDown(() async {
+      app.dispose();
+      signer.dispose();
+      await service.dispose();
+    });
+    await app.refreshInventory();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: app),
+      ),
+    );
+    await app.openRequestReview();
+    await tester.pump();
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cancel remaining requests?'), findsNothing);
+    expect(app.stage, AppStage.shell);
+    expect(service.terminated, hasLength(1));
+  });
+
+  testWidgets('background wins over an open remaining-round prompt', (
+    tester,
+  ) async {
+    late RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      autoClose: false,
+      roundReviewBuilder: (id) => {
+        ...service.defaultRoundReview(id),
+        'roundCount': 2,
+        'final_round': false,
+      },
+    )..installChannel();
+    final signer = VaultController(CustodyObservationNative());
+    final app = AppController(
+      signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      ),
+      passphraseService: PassphraseFake(),
+      sharedSpendService: service,
+      requestCameraService: RequestCamera(),
+    );
+    addTearDown(() async {
+      app.dispose();
+      signer.dispose();
+      await service.dispose();
+    });
+    await app.refreshInventory();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: app),
+      ),
+    );
+    await app.openRequestReview();
+    final id = app.requests.operationId!;
+    service.emitScanReady(id);
+    await tester.runAsync(_flush);
+    await app.requests.approve();
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cancel remaining requests?'), findsOneWidget);
+
+    app.onLifecycle(AppLifecycleState.hidden);
+    await tester.runAsync(_flush);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cancel remaining requests?'), findsNothing);
+    expect(app.stage, AppStage.shell);
+    expect(app.requests.hasOwner, isFalse);
+    expect(service.terminated, [id]);
+  });
   for (final viewport in captureViewports) {
     for (final completed in [true, false]) {
       testWidgets(
