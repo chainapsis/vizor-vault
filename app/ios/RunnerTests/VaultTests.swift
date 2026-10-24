@@ -3391,6 +3391,45 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(diagnostics.wire?["reason"] as? String, "auth-failed")
   }
 
+  func testSigningDiagnosticKeepsFirstFixedStageAndBoundedNumericStatus() {
+    let native = IOSPhraseDiagnosticTrace(signing: true)
+    native.mark("signing-round-finish")
+    native.fail("native", nativeStatus: 10)
+    native.mark("signing-round-redisplay")
+    native.fail("storage", nativeStatus: 9)
+    XCTAssertEqual(native.wire?["version"] as? Int, 1)
+    XCTAssertEqual(native.wire?["phase"] as? String, "signing-round-finish")
+    XCTAssertEqual(native.wire?["reason"] as? String, "native")
+    XCTAssertEqual(native.wire?["nativeStatus"] as? UInt32, 10)
+    XCTAssertNil(native.wire?["osStatus"])
+
+    let keychain = IOSPhraseDiagnosticTrace(signing: true)
+    keychain.mark("protected-read")
+    keychain.failKeychain(errSecAuthFailed)
+    XCTAssertEqual(keychain.wire?["phase"] as? String, "signing-protected-read")
+    XCTAssertEqual(keychain.wire?["reason"] as? String, "auth-failed")
+    XCTAssertEqual(keychain.wire?["osStatus"] as? OSStatus, errSecAuthFailed)
+    XCTAssertNil(keychain.wire?["nativeStatus"])
+
+    let beforeCallGuard = IOSPhraseDiagnosticTrace(signing: true)
+    beforeCallGuard.mark("signing-admission")
+    beforeCallGuard.fail("cancelled")
+    XCTAssertNil(beforeCallGuard.wire?["nativeStatus"])
+
+    let attributeFailure = IOSPhraseDiagnosticTrace(signing: true)
+    attributeFailure.mark("protected-attributes")
+    attributeFailure.fail("IOS-A03")
+    XCTAssertEqual(attributeFailure.wire?["phase"] as? String, "signing-admission")
+    XCTAssertEqual(attributeFailure.wire?["reason"] as? String, "IOS-A03")
+    XCTAssertNil(attributeFailure.wire?["osStatus"])
+    XCTAssertNil(attributeFailure.wire?["nativeStatus"])
+
+    let observedZero = IOSPhraseDiagnosticTrace(signing: true)
+    observedZero.mark("signing-response-handle")
+    observedZero.fail("native", nativeStatus: 0)
+    XCTAssertEqual(observedZero.wire?["nativeStatus"] as? UInt32, 0)
+  }
+
   func testPhraseBackgroundDuringAuthBlocksReplacementUntilWorkerDrainAndRejectsLateRead() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)

@@ -6,6 +6,7 @@ import '../data/camera_service.dart';
 import '../data/custody_fault.dart';
 import '../data/native_service.dart';
 import '../data/native_outcome.dart';
+import '../data/native_support_diagnostic.dart';
 import '../data/privacy_events.dart';
 import '../data/shared_response_frame_source.dart';
 import '../data/shared_spend_service.dart';
@@ -145,6 +146,7 @@ final class SharedRequestController extends ChangeNotifier {
   QrLifetime? _retainedResponseLifetime;
   Timer? _retainedResponseTimer;
   CustodyFault? _custodyFault;
+  NativeSupportDiagnostic? _supportDiagnostic;
   SharedSpendEvent? _inactiveEvent;
 
   RequestPhase phase = RequestPhase.idle;
@@ -177,6 +179,7 @@ final class SharedRequestController extends ChangeNotifier {
       ? unconfirmedVotingSignatureMessage
       : unconfirmedResponseMessage;
   CustodyFault? get custodyFault => _custodyFault;
+  NativeSupportDiagnostic? get supportDiagnostic => _supportDiagnostic;
   bool get covered => !_active;
   bool get busy =>
       !_active ||
@@ -345,6 +348,7 @@ final class SharedRequestController extends ChangeNotifier {
   Future<void> start() async {
     if (!canStart) return;
     _settledOutcome = null;
+    _supportDiagnostic = null;
     final generation = ++_generation;
     _hasUnconfirmedResponse = false;
     _hasUnconfirmedVotingSignature = false;
@@ -1162,6 +1166,9 @@ final class SharedRequestController extends ChangeNotifier {
   }
 
   void _recordFailure(Object failure) {
+    if (failure is NativeFailure) {
+      _supportDiagnostic ??= failure.diagnostic;
+    }
     if (failure is CustodyFault) _custodyFault ??= failure;
     if (failure is NativeFailure && failure.code == 'storage') {
       _cleanupFault = true;

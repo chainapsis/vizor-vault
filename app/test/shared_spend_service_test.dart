@@ -350,6 +350,64 @@ void main() {
   });
 
   test(
+    'preserves only a strict bounded signing diagnostic on errors',
+    () async {
+      final diagnostic = {
+        'version': 1,
+        'phase': 'signing-round-finish',
+        'reason': 'native',
+        'nativeStatus': 8,
+      };
+      final event = SharedSpendEvent.fromNative(
+        _event('error', {'code': 'native', 'diagnostic': diagnostic}),
+      ) as SharedSpendError;
+      expect(event.failure.code, 'native');
+      expect(event.failure.diagnostic?.phase, 'signing-round-finish');
+      expect(event.failure.diagnostic?.reason, 'native');
+      expect(event.failure.diagnostic?.nativeStatus, 8);
+
+      final protectedAttribute = SharedSpendEvent.fromNative(
+        _event('error', {
+          'code': 'custody_corrupt',
+          'diagnostic': {
+            'version': 1,
+            'phase': 'signing-admission',
+            'reason': 'IOS-A03',
+          },
+        }),
+      ) as SharedSpendError;
+      expect(protectedAttribute.failure, isA<CustodyFault>());
+      expect(
+        (protectedAttribute.failure as CustodyFault).kind,
+        CustodyFaultKind.corrupt,
+      );
+      expect(protectedAttribute.failure.diagnostic?.reason, 'IOS-A03');
+      expect(protectedAttribute.failure.diagnostic?.nativeStatus, isNull);
+
+      for (final invalid in <Object?>[
+        _event('error', {
+          'code': 'native',
+          'diagnostic': {...diagnostic, 'requestId': _id},
+        }),
+        _event('error', {
+          'code': 'native',
+          'diagnostic': {
+            'version': 1,
+            'phase': 'signing-round-finish',
+            'reason': 'native',
+            'nativeStatus': '8',
+          },
+        }),
+      ]) {
+        expect(
+          () => SharedSpendEvent.fromNative(invalid),
+          _failure('invalid_shared_spend_event'),
+        );
+      }
+    },
+  );
+
+  test(
     'multiplexes shared events without replacing privacy revocations',
     () async {
       final service = PlatformSharedSpendService();

@@ -20,26 +20,58 @@ final class IOSPhraseDiagnosticTrace {
     "capture-unknown", "capture-detected", "app-inactive", "scene-inactive", "handoff-missing",
     "IOS-A00", "IOS-A01", "IOS-A02", "IOS-A03", "IOS-A04", "IOS-A05", "IOS-A06", "IOS-A07",
   ]
+  private static let signingPhases: Set<String> = [
+    "signing-protected-read", "signing-custody-validate", "signing-network-status",
+    "signing-round-approve", "signing-round-finish", "signing-response-handle",
+    "signing-round-redisplay", "signing-metadata-match", "signing-round-match",
+    "signing-lifetime", "signing-admission", "signing-response-frame-0",
+  ]
   private let lock = NSLock()
-  private var phase = "phrase-presentation"
+  private let signing: Bool
+  private var phase: String
   private var reason: String?
+  private var osStatus: OSStatus?
+  private var nativeStatus: UInt32?
+
+  init(signing: Bool = false) {
+    self.signing = signing
+    phase = signing ? "signing-admission" : "phrase-presentation"
+  }
 
   func mark(_ value: String) {
     lock.lock(); defer { lock.unlock() }
-    guard reason == nil, Self.phases.contains(value) else { return }
-    phase = value
+    guard reason == nil else { return }
+    if signing {
+      let mapped = value == "protected-read"
+        ? "signing-protected-read"
+        : (value.hasPrefix("protected-") ? "signing-admission" : value)
+      guard Self.signingPhases.contains(mapped) else { return }
+      phase = mapped
+    } else {
+      guard Self.phases.contains(value) else { return }
+      phase = value
+    }
   }
 
-  func fail(_ value: String) {
+  func fail(_ value: String, osStatus: OSStatus? = nil, nativeStatus: UInt32? = nil) {
     lock.lock(); defer { lock.unlock() }
     guard reason == nil else { return }
     reason = Self.reasons.contains(value) ? value : "native"
+    if signing, phase == "signing-protected-read" { self.osStatus = osStatus }
+    else if signing { self.nativeStatus = nativeStatus }
+  }
+
+  func failKeychain(_ status: OSStatus) {
+    fail(IOSVaultFailure.keychainDiagnosticReason(status), osStatus: status)
   }
 
   var wire: [String: Any]? {
     lock.lock(); defer { lock.unlock() }
     guard let reason else { return nil }
-    return ["version": 1, "phase": phase, "reason": reason]
+    var value: [String: Any] = ["version": 1, "phase": phase, "reason": reason]
+    if let osStatus { value["osStatus"] = osStatus }
+    if let nativeStatus { value["nativeStatus"] = nativeStatus }
+    return value
   }
 }
 

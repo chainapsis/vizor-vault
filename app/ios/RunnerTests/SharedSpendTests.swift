@@ -712,8 +712,8 @@ final class SharedSpendTests: XCTestCase {
         let coordinator = IOSSigningRoundCoordinator(
           foreground: { true },
           acknowledge: { _, _ in }, review: { _, _, _, _ in },
-          finish: { _, _, _, _, _ in }, redisplay: { _, _, _, _ in },
-          frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) },
+          finish: { _, _, _, _, _, _ in }, redisplay: { _, _, _, _, _ in },
+          frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) },
           cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
           clearCamera: { _ in }, makeAlias: { String(repeating: "1", count: 64) },
           event: { _ in }
@@ -1884,13 +1884,13 @@ final class SharedSpendTests: XCTestCase {
             operationId: String(repeating: "ab", count: 32), roundIndex: 0
           ), self.roundLifetime())))
         },
-        finish: { _, _, _, _, completion in
+        finish: { _, _, _, _, _, completion in
           completion(.success((self.roundReplay(12).response, self.roundLifetime())))
         },
-        redisplay: { _, _, _, completion in
+        redisplay: { _, _, _, _, completion in
           completion(.success((self.roundFrames(roundIndex: redisplayRoundIndex), self.roundLifetime())))
         },
-        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+        frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
         clearCamera: { _ in },
         makeAlias: { defer { nextAlias += 1 }; return aliases[nextAlias] },
         event: { _ in }
@@ -1981,13 +1981,13 @@ final class SharedSpendTests: XCTestCase {
               operationId: reviewOperationId, roundIndex: reviewRoundIndex
             ), reviewLifetime)))
           },
-          finish: { _, _, _, _, completion in
+          finish: { _, _, _, _, _, completion in
             completion(.success((self.roundReplay(12).response, oldLifetime)))
           },
-          redisplay: { _, _, _, completion in
+          redisplay: { _, _, _, _, completion in
             completion(.success((self.roundFrames(roundIndex: 0), oldLifetime)))
           },
-          frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+          frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
           clearCamera: { _ in },
           makeAlias: {
             defer { alias += 1 }
@@ -2092,17 +2092,17 @@ final class SharedSpendTests: XCTestCase {
             self.roundLifetime(now: 100)
           )))
         },
-        finish: { _, _, _, _, completion in
+        finish: { _, _, _, _, _, completion in
           completion(.success((
             self.roundReplay(30).response, self.roundLifetime(now: 100)
           )))
         },
-        redisplay: { _, _, _, completion in
+        redisplay: { _, _, _, _, completion in
           completion(.success((
             self.roundFrames(roundIndex: 0, frameCount: 32), self.roundLifetime(now: 100)
           )))
         },
-        frame: { _, _, _, _, _, _, completion in
+        frame: { _, _, _, _, _, _, _, completion in
           frameRequests += 1
           frameCompletions.append(completion)
         },
@@ -2209,13 +2209,13 @@ final class SharedSpendTests: XCTestCase {
             operationId: operationId, roundIndex: 0
           ), oldLifetime)))
         },
-        finish: { _, _, _, _, completion in
+        finish: { _, _, _, _, _, completion in
           completion(.success((self.roundReplay(30).response, oldLifetime)))
         },
-        redisplay: { _, _, _, completion in
+        redisplay: { _, _, _, _, completion in
           completion(.success((self.roundFrames(roundIndex: 0), oldLifetime)))
         },
-        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 },
+        frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 },
         terminalCancel: { _ in terminalCount += 1; return 0 },
         clearCamera: { _ in },
         makeAlias: {
@@ -2284,11 +2284,11 @@ final class SharedSpendTests: XCTestCase {
       let coordinator = IOSSigningRoundCoordinator(
         foreground: { true }, acknowledge: { _, completion in acknowledgement = completion },
         review: { _, _, _, completion in reviewCompletion = completion },
-        finish: { _, _, _, _, completion in finishCompletion = completion },
-        redisplay: { _, _, _, completion in
+        finish: { _, _, _, _, _, completion in finishCompletion = completion },
+        redisplay: { _, _, _, _, completion in
           completion(.success((self.roundFrames(), self.roundLifetime())))
         },
-        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 },
+        frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 },
         concealRequest: { _ in requestRetireCount += 1; return 0 },
         terminalCancel: { _ in terminalCount += 1; return 0 },
         clearCamera: { _ in },
@@ -2377,11 +2377,11 @@ final class SharedSpendTests: XCTestCase {
           reviewCalls += 1
           completion(.success((self.roundReview(operationId: operationId), self.roundLifetime(now: 100))))
         },
-        finish: { _, _, _, _, completion in
+        finish: { _, _, _, _, _, completion in
           finishCalls += 1
           completion(.success((response, self.roundLifetime(now: 100))))
         },
-        redisplay: { actual, deadline, _, completion in
+        redisplay: { actual, deadline, _, _, completion in
           redisplayCalls += 1
           redisplayDeadlines.append(deadline)
           XCTAssertEqual(
@@ -2390,7 +2390,7 @@ final class SharedSpendTests: XCTestCase {
           )
           completion(.success((self.roundFrames(roundIndex: 1), self.roundLifetime(now: 100))))
         },
-        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+        frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
         clearCamera: { _ in },
         makeAlias: {
           defer { alias += 1 }
@@ -2507,13 +2507,13 @@ final class SharedSpendTests: XCTestCase {
             operationId: String(repeating: "ab", count: 32), roundIndex: 0
           ), self.roundLifetime(now: 100))))
         },
-        finish: { _, _, _, _, completion in
+        finish: { _, _, _, _, _, completion in
           completion(.success((self.roundReplay(42).response, self.roundLifetime(now: 100))))
         },
-        redisplay: { _, _, _, completion in
+        redisplay: { _, _, _, _, completion in
           completion(.success((self.roundFrames(), self.roundLifetime(now: 100))))
         },
-        frame: { _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in XCTFail("Preparing cancellation must drain off the caller"); return 9 },
+        frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) }, cancelIntake: { _ in XCTFail("Preparing cancellation must drain off the caller"); return 9 },
         drainIntake: { _, _, completion in
           observedDrainStatuses.append(4)
           drainCompletion = {

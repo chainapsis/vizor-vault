@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/ui/request_controller.dart';
@@ -1091,7 +1092,40 @@ void main() {
       signingController.message,
       'Signed response unavailable. Check your wallet app before signing again.',
     );
+    expect(signingController.supportDiagnostic, isNull);
   });
+
+  test(
+    'signing failure retains bounded support details without changing copy',
+    () async {
+      final (service, controller) = fixtureController();
+      service.onFinish = (_, _) async {
+        throw NativeFailure(
+          'native',
+          diagnostic: NativeSupportDiagnostic.fromNative({
+            'version': 1,
+            'phase': 'signing-round-finish',
+            'reason': 'native',
+            'nativeStatus': 8,
+          }),
+        );
+      };
+      await controller.start();
+      service.emitScanReady(controller.operationId!);
+      await flush();
+      service.emitReview(controller.operationId!);
+
+      await controller.approve();
+
+      expect(
+        controller.message,
+        'Signed response unavailable. Check your wallet app before signing again.',
+      );
+      expect(controller.supportDiagnostic?.phase, 'signing-round-finish');
+      expect(controller.supportDiagnostic?.reason, 'native');
+      expect(controller.supportDiagnostic?.nativeStatus, 8);
+    },
+  );
 
   test('authentication cancellation restores the exact review and original deadline', () async {
     final clock = _Clock();

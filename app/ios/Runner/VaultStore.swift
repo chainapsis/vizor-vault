@@ -1118,6 +1118,7 @@ private final class IOSVaultStore {
       let (status, object) = keychain.copy(IOSVaultQueries.retrieval(context: context, identity: identity))
       endRead()
       guard status == errSecSuccess else {
+        if case .signingRoundFinish = intent { diagnostics?.failKeychain(status) }
         let authentication = IOSVaultFailure.keychain(status).custodyReadFailure
         let rollbackEligible: Bool
         switch intent {
@@ -1129,8 +1130,8 @@ private final class IOSVaultStore {
           rollbackEligible ? .authenticationCancelled : authentication,
           reason: IOSVaultFailure.keychainDiagnosticReason(status))
       }
-      guard isCurrent() else { return failed(.cancelled) }
       diagnostics?.mark("protected-postcheck")
+      guard isCurrent() else { return failed(.cancelled) }
       do {
         guard try IOSVaultStorage.withLock({
           let currentForm = try expectations.readForm()
@@ -1159,22 +1160,37 @@ private final class IOSVaultStore {
             let pointer = CFDataGetBytePtr(value) else { return failed(.custodyCorrupt) }
       // Validate the authenticated record before any purpose-specific primitive.
       // Generic native status codes after this point cannot prove key corruption.
-      switch vault_custody_validate(pointer, IOSVaultQueries.payloadBytes) {
+      if case .signingRoundFinish = intent { diagnostics?.mark("signing-custody-validate") }
+      let custodyStatus = vault_custody_validate(pointer, IOSVaultQueries.payloadBytes)
+      switch custodyStatus {
       case 0: break
-      case 1: return failed(.custodyCorrupt)
-      default: return failed(.native)
+      case 1:
+        diagnostics?.fail("corrupt", nativeStatus: custodyStatus)
+        return failed(.custodyCorrupt)
+      default:
+        diagnostics?.fail("native", nativeStatus: custodyStatus)
+        return failed(.native)
       }
       // The complete canonical Mainnet custody record passed. Phrase viewing
       // needs no derived account; other purposes use native-selected derivation.
       let targetEntry: Bool
       if case .networkEntry = intent { targetEntry = true } else { targetEntry = false }
       if !phrase && !targetEntry {
-        switch sessions.networkStatus(UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)) {
+        if case .signingRoundFinish = intent { diagnostics?.mark("signing-network-status") }
+        let networkStatus = sessions.networkStatus(
+          UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
+        switch networkStatus {
         case 0: break
-        case 11: return failed(.networkMismatch)
+        case 11:
+          diagnostics?.fail("network-mismatch", nativeStatus: networkStatus)
+          return failed(.networkMismatch)
 
-        case 1: return failed(.custodyCorrupt)
-        default: return failed(.native)
+        case 1:
+          diagnostics?.fail("corrupt", nativeStatus: networkStatus)
+          return failed(.custodyCorrupt)
+        default:
+          diagnostics?.fail("native", nativeStatus: networkStatus)
+          return failed(.native)
         }
       }
       guard isCurrent() else { return failed(.cancelled) }
@@ -1339,27 +1355,48 @@ private final class IOSVaultStore {
         return finished ?? .failure(.cancelled)
       }
       if case .signingRoundFinish(let owner) = intent {
-        guard admission.isCurrent(admissionTicket) else { return .failure(.cancelled) }
+        guard admission.isCurrent(admissionTicket) else {
+          diagnostics?.mark("signing-admission")
+          diagnostics?.fail("cancelled")
+          return .failure(.cancelled)
+        }
         let finished: Result<IOSVaultReadResult, IOSVaultFailure>? = owner.withToken { lease in
           let protected = UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes)
+          diagnostics?.mark("signing-round-finish")
           let native = sessions.finishRound(lease, protected)
-          guard native.status == 0, IOSSigningRoundCoordinator.validResponse(native.response),
-                let qrLifetime = IOSQrLifetime.capture(
-                  kind: native.lifetime_kind, remainingMs: native.remaining_ms, now: now()),
-                isCurrent(), admission.isCurrent(admissionTicket)
-          else {
+          guard native.status == 0 else {
+            let failure: IOSVaultFailure
             switch native.status {
-            case 3: return .failure(.custodyCorrupt)
-            case 5: return .failure(.expired)
-            case 11: return .failure(.networkMismatch)
-
-            default: return .failure(.native)
+            case 3: failure = .custodyCorrupt
+            case 5: failure = .expired
+            case 11: failure = .networkMismatch
+            default: failure = .native
             }
+            diagnostics?.fail(failure.diagnosticReason, nativeStatus: native.status)
+            return .failure(failure)
+          }
+          diagnostics?.mark("signing-response-handle")
+          guard IOSSigningRoundCoordinator.validResponse(native.response) else {
+            diagnostics?.fail("native", nativeStatus: 0)
+            return .failure(.native)
+          }
+          diagnostics?.mark("signing-lifetime")
+          guard let qrLifetime = IOSQrLifetime.capture(
+            kind: native.lifetime_kind, remainingMs: native.remaining_ms, now: now()) else {
+            diagnostics?.fail("native", nativeStatus: 0)
+            return .failure(.native)
+          }
+          diagnostics?.mark("signing-admission")
+          guard isCurrent(), admission.isCurrent(admissionTicket) else {
+            diagnostics?.fail("native", nativeStatus: native.status)
+            return .failure(.native)
           }
           owner.close()
           return .success(.signingRoundResponse(native.response, qrLifetime))
         }
         guard isCurrent(), admission.isCurrent(admissionTicket) else {
+          diagnostics?.mark("signing-admission")
+          diagnostics?.fail("cancelled")
           return .failure(.cancelled)
         }
         return finished ?? .failure(.cancelled)
@@ -2937,41 +2974,68 @@ final class IOSVaultCoordinator {
 
   /// Approval is admitted on main before the one and only protected read.
   func finishSigningRound(review: VaultNativeToken, binding: [UInt8], deadline _: TimeInterval,
+                          diagnostics: IOSPhraseDiagnosticTrace,
                           completion: @escaping SigningRoundFinishCompletion) {
     precondition(Thread.isMainThread)
-    if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
-    guard binding.count == 32 else { completion(.failure(.invalidInput)); return }
+    if let failure = lifetime.admissionFailure {
+      diagnostics.mark("signing-admission")
+      diagnostics.fail(failure.diagnosticReason)
+      completion(.failure(failure)); return
+    }
+    guard binding.count == 32 else {
+      diagnostics.mark("signing-admission")
+      diagnostics.fail("invalid-input")
+      completion(.failure(.invalidInput)); return
+    }
     let custody: Custody
     do { custody = try captureCustody() }
-    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    catch {
+      let failure = (error as? IOSVaultFailure) ?? .storage
+      diagnostics.mark("signing-admission")
+      diagnostics.fail(failure.diagnosticReason)
+      completion(.failure(failure)); return
+    }
     var retained = false
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
     let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
+      diagnostics.mark("signing-round-approve")
       var begun = binding.withUnsafeBufferPointer { sessions.approveRound(review, $0) }
       defer { withUnsafeMutableBytes(of: &begun.lease) { IOSSharedSpendBinding.erase($0) } }
       let nonzero = withUnsafeBytes(of: begun.lease) { $0.contains { $0 != 0 } }
-      guard begun.status == 0, nonzero,
-            let qrLifetime = IOSQrLifetime.capture(
+      guard begun.status == 0, nonzero else {
+        if begun.status != 0, nonzero {
+          diagnostics.fail("storage", nativeStatus: begun.status)
+          latchCleanupFault(custody); return .storage
+        }
+        let mapped: IOSVaultFailure
+        switch begun.status {
+        case 4: mapped = .busy
+        case 5: mapped = .expired
+        case 7, 14, 15: mapped = .unavailable
+        case 13: mapped = .resourceLimit
+        default: mapped = .native
+        }
+        diagnostics.fail(mapped.diagnosticReason, nativeStatus: begun.status)
+        return mapped
+      }
+      diagnostics.mark("signing-lifetime")
+      guard let qrLifetime = IOSQrLifetime.capture(
               kind: begun.lifetime_kind, remainingMs: begun.remaining_ms, now: now()),
             let actionDeadline = qrLifetime.protectedActionDeadline(now: now()) else {
-        if nonzero { latchCleanupFault(custody); return .storage }
-        switch begun.status {
-        case 4: return .busy
-        case 5: return .expired
-        case 7, 14, 15: return .unavailable
-        case 13: return .resourceLimit
-        default: return .native
-        }
+        diagnostics.fail("storage", nativeStatus: 0)
+        latchCleanupFault(custody); return .storage
       }
       guard let ticket = lifetime.reserve(deadline: actionDeadline) else {
         // The terminal owner retained by IOSSigningRoundCoordinator performs
         // exact cleanup; this lease is never exposed or reused here.
+        diagnostics.mark("signing-lifetime")
+        diagnostics.fail("inactive", nativeStatus: 0)
         return .inactive
       }
       let owner = IOSSigningRoundLeaseOwner(taking: &begun.lease)
       read(ticket: ticket, intent: .signingRoundFinish(owner), custody: custody,
            admissionTicket: admissionTicket,
-           reason: "Authenticate to sign the reviewed transaction.") { result in
+           reason: "Authenticate to sign the reviewed transaction.", diagnostics: diagnostics) { result in
         switch result {
         case .failure(let failure): completion(.failure(failure))
         case .success(.signingRoundResponse(let response, let lifetime)):
@@ -2983,7 +3047,10 @@ final class IOSVaultCoordinator {
       retained = true
       return nil
     }
-    if let failure { completion(.failure(failure)) }
+    if let failure {
+      diagnostics.fail(failure.diagnosticReason)
+      completion(.failure(failure))
+    }
   }
 
   /// Acquires the original counted use before enqueueing on the existing
@@ -2991,10 +3058,15 @@ final class IOSVaultCoordinator {
   func signingRoundFrame(response: VaultRoundResponseHandle, index: Int,
                          metadata: IOSSigningRoundMetadata.Identity, originalLifetime: IOSQrLifetime,
                          fence: IOSSigningRoundFrameFence,
+                         diagnostics: IOSPhraseDiagnosticTrace,
                          completion: @escaping (Result<(IOSSharedSpendFrame, IOSQrLifetime), IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
+    diagnostics.mark("signing-response-frame-0")
     guard fence.isCurrent, (0..<metadata.frameCount).contains(index),
-      originalLifetime.failure(now: now()) == nil else { completion(.failure(.cancelled)); return }
+      originalLifetime.failure(now: now()) == nil else {
+      diagnostics.fail("cancelled")
+      completion(.failure(.cancelled)); return
+    }
     let custody: Custody
     do { custody = try captureCustody() }
     catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
@@ -3003,10 +3075,18 @@ final class IOSVaultCoordinator {
       let parsed: Result<(IOSSharedSpendFrame, IOSQrLifetime), IOSVaultFailure>
       if custody.isCurrent, fence.isCurrent, self.admission.isCurrent(ticket),
         originalLifetime.failure(now: self.now()) == nil {
+        diagnostics.mark("signing-response-frame-0")
         let buffer = IOSSigningRoundFrameBuffer(self.sessions.responseFrameRound(response, UInt32(index)))
         parsed = buffer.copy(index: index, metadata: metadata, lifetime: originalLifetime, now: self.now())
+        if case .failure(let failure) = parsed {
+          diagnostics.fail(failure.diagnosticReason, nativeStatus: buffer.nativeStatus)
+        }
         buffer.close()
-      } else { parsed = .failure(.cancelled) }
+      } else {
+        diagnostics.mark("signing-admission")
+        diagnostics.fail("cancelled")
+        parsed = .failure(.cancelled)
+      }
       DispatchQueue.main.async {
         defer { custody.close(released: !self.hasCleanupFault) }
         guard custody.isCurrent, fence.isCurrent, self.admission.isCurrent(ticket),
@@ -3020,21 +3100,30 @@ final class IOSVaultCoordinator {
   }
 
   func redisplaySigningRound(response: VaultRoundResponseHandle, deadline: TimeInterval,
+                             diagnostics: IOSPhraseDiagnosticTrace,
                              completion: @escaping SigningRoundRedisplayCompletion) {
     precondition(Thread.isMainThread)
+    diagnostics.mark("signing-round-redisplay")
     guard deadline.isFinite, deadline > now(), deadline - now() <= 300 else {
+      diagnostics.fail("expired")
       completion(.failure(.expired)); return
     }
     let custody: Custody
     do { custody = try captureCustody() }
-    catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    catch {
+      let failure = (error as? IOSVaultFailure) ?? .storage
+      diagnostics.fail(failure.diagnosticReason)
+      completion(.failure(failure)); return
+    }
     let ticket = admission.ticket()
     worker.async {
       guard custody.isCurrent, self.now() < deadline, self.admission.isCurrent(ticket) else {
+        diagnostics.fail("cancelled")
         DispatchQueue.main.async { custody.close(released: !self.hasCleanupFault); completion(.failure(.cancelled)) }
         return
       }
       let native = self.sessions.redisplayRound(response)
+      diagnostics.mark("signing-round-redisplay")
       let buffer = IOSNativeVaultBuffer(native)
       let parsed: Result<(IOSSigningRoundMetadata, IOSQrLifetime), IOSVaultFailure>
       if native.status == 0,
@@ -3043,15 +3132,19 @@ final class IOSVaultCoordinator {
          let frames = buffer.withBytes({ IOSSigningRoundMetadata(bytes: $0) }) ?? nil {
         parsed = .success((frames, qrLifetime))
       } else if native.status != 0 && (!buffer.isEmptyAllocation || native.lifetime_kind != 0 || native.remaining_ms != 0) {
+        diagnostics.fail("native", nativeStatus: native.status)
         parsed = .failure(.native)
       } else {
+        let failure: IOSVaultFailure
         switch native.status {
-        case 5: parsed = .failure(.expired)
-        case 11: parsed = .failure(.networkMismatch)
-        case 13: parsed = .failure(.resourceLimit)
-        case 20: parsed = .failure(.consensusBranchExpiry)
-        default: parsed = .failure(.native)
+        case 5: failure = .expired
+        case 11: failure = .networkMismatch
+        case 13: failure = .resourceLimit
+        case 20: failure = .consensusBranchExpiry
+        default: failure = .native
         }
+        diagnostics.fail(failure.diagnosticReason, nativeStatus: native.status)
+        parsed = .failure(failure)
       }
       buffer.close()
       DispatchQueue.main.async {
