@@ -11,6 +11,10 @@ import 'support/shared_spend_fixture_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('com.chainapsis.seal/native');
+  const codec = StandardMethodCodec();
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final id = '11' * 32;
   final other = '22' * 32;
   late RecordingSharedSpendService service;
@@ -28,6 +32,20 @@ void main() {
     ) as SharedRoundReviewed;
     return service.response(owner ?? id, ready.ready.binding);
   }
+
+  ByteData frameEnvelope(
+    SharedSpendResponse descriptor,
+    Uint8List modules, {
+    int size = 21,
+  }) => codec.encodeSuccessEnvelope({
+    'version': 1,
+    'id': id,
+    'displayId': descriptor.displayId,
+    'index': 0,
+    'count': descriptor.frameCount,
+    'size': size,
+    'modules': modules,
+  });
 
   test('round ASCII buffer is owned in place and erased on close', () {
     final bytes = Uint8List.fromList(List.filled(117 * 117, 49));
@@ -98,6 +116,142 @@ void main() {
       );
     },
   );
+
+  for (final readOnly in [false, true]) {
+    test(
+      'round source owns ${readOnly ? 'read-only' : 'mutable'} codec bytes',
+      () async {
+        final descriptor = await response();
+        final envelope = frameEnvelope(
+          descriptor,
+          Uint8List.fromList(List.filled(21 * 21, 49)),
+        );
+        messenger.setMockMessageHandler(channel.name, (message) async {
+          final call = codec.decodeMethodCall(message);
+          expect(call.method, 'sharedSpendResponseFrame');
+          expect(call.arguments, {
+            'version': 1,
+            'id': id,
+            'displayId': descriptor.displayId,
+            'index': 0,
+          });
+          return readOnly ? envelope.asUnmodifiableView() : envelope;
+        });
+        final source = SharedResponseFrameSource(
+          service: service,
+          response: descriptor,
+        );
+
+        final frame = await source.load(0);
+        expect(frame.isDark(0, 0), isTrue);
+        source.close();
+        expect(frame.isDark(0, 0), isFalse);
+        final original =
+            (codec.decodeEnvelope(envelope.asUnmodifiableView())
+                    as Map)['modules']
+                as Uint8List;
+        expect(original.every((value) => value == 49), isTrue);
+      },
+    );
+  }
+
+  test('malformed read-only round bytes keep their typed failure', () async {
+    final descriptor = await response();
+    final modules = Uint8List.fromList(List.filled(21 * 21, 49))..[220] = 50;
+    final envelope = frameEnvelope(descriptor, modules);
+    messenger.setMockMessageHandler(
+      channel.name,
+      (_) async => envelope.asUnmodifiableView(),
+    );
+    final source = SharedResponseFrameSource(
+      service: service,
+      response: descriptor,
+    );
+
+    await expectLater(
+      source.load(0),
+      throwsA(
+        isA<NativeFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'invalid_shared_spend_frame',
+        ),
+      ),
+    );
+    expect(source.isClosed, isTrue);
+    final original =
+        (codec.decodeEnvelope(envelope.asUnmodifiableView()) as Map)['modules']
+            as Uint8List;
+    expect(original[220], 50);
+    expect(original.where((value) => value == 49), hasLength(440));
+  });
+
+  test('oversized read-only round bytes fail before ownership', () async {
+    final descriptor = await response();
+    final envelope = frameEnvelope(
+      descriptor,
+      Uint8List.fromList(List.filled(121 * 121, 49)),
+      size: 121,
+    );
+    messenger.setMockMessageHandler(
+      channel.name,
+      (_) async => envelope.asUnmodifiableView(),
+    );
+    final source = SharedResponseFrameSource(
+      service: service,
+      response: descriptor,
+    );
+
+    await expectLater(
+      source.load(0),
+      throwsA(
+        isA<NativeFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'invalid_shared_spend_frame',
+        ),
+      ),
+    );
+    final original =
+        (codec.decodeEnvelope(envelope.asUnmodifiableView()) as Map)['modules']
+            as Uint8List;
+    expect(original, hasLength(121 * 121));
+    expect(original.every((value) => value == 49), isTrue);
+  });
+
+  test('late read-only round frame is owned and erased after close', () async {
+    final descriptor = await response();
+    final envelope = frameEnvelope(
+      descriptor,
+      Uint8List.fromList(List.filled(21 * 21, 49)),
+    );
+    final reply = Completer<ByteData?>();
+    messenger.setMockMessageHandler(channel.name, (_) => reply.future);
+    final source = SharedResponseFrameSource(
+      service: service,
+      response: descriptor,
+    );
+
+    final pending = source.load(0);
+    await Future<void>.delayed(Duration.zero);
+    source.close();
+    reply.complete(envelope.asUnmodifiableView());
+    await expectLater(
+      pending,
+      throwsA(
+        isA<NativeFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'response_closed',
+        ),
+      ),
+    );
+    expect(source.isClosed, isTrue);
+    final original =
+        (codec.decodeEnvelope(envelope.asUnmodifiableView()) as Map)['modules']
+            as Uint8List;
+    expect(original.every((value) => value == 49), isTrue);
+  });
 
   test(
     'round frame rejects malformed identity and extra reply fields',
