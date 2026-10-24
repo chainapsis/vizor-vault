@@ -13,6 +13,7 @@ import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/data/signer_network.dart';
+import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/account_screen.dart';
 import 'package:vault/ui/address_controller.dart';
@@ -26,6 +27,7 @@ import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/retirement_screen.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
+import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 
 import 'support/address_fakes.dart';
@@ -34,6 +36,7 @@ import 'support/design_capture.dart' show loadCaptureFonts;
 import 'support/passphrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/unified_scan_fakes.dart';
 
 const _captureEnabled = bool.fromEnvironment('POLISH_FOLLOWUP_CAPTURE');
 const _captureDirectory = String.fromEnvironment(
@@ -53,7 +56,7 @@ const _sourceRevision = String.fromEnvironment(
   'VAULT_CAPTURE_SOURCE_REVISION',
   defaultValue: 'working-tree',
 );
-const _expectedSourceRevision = '526184b1adead76e730bcafa533cb46c67363822';
+const _expectedSourceRevision = '16d894532f0a28f753f7b15c6cffdc7af76d6e56';
 const _devicePixelRatio = 3.0;
 const _safeAreaTop = 47.0;
 const _safeAreaBottom = 34.0;
@@ -173,6 +176,7 @@ Future<void> _captureFullRange(
   required String scenario,
   required _Viewport viewport,
   required List<String> primaryControls,
+  Finder? scrollable,
   Map<String, Object?> evidence = const {},
 }) async {
   expect(tester.takeException(), isNull);
@@ -182,7 +186,9 @@ Future<void> _captureFullRange(
   expect(media.padding.top, _safeAreaTop);
   expect(media.padding.bottom, _safeAreaBottom);
 
-  final scroll = _longestVerticalScroll(tester);
+  final scroll = scrollable == null
+      ? _longestVerticalScroll(tester)
+      : tester.state<ScrollableState>(scrollable);
   final maximum = scroll?.position.maxScrollExtent ?? 0;
   final span = scroll?.position.viewportDimension ?? viewport.size.height;
   final offsets = <double>[0];
@@ -427,6 +433,156 @@ Future<void> _captureAddressNames(
   await service.privacy.close();
 }
 
+Future<void> _captureUnifiedSurfaces(
+  WidgetTester tester,
+  _Viewport viewport,
+) async {
+  final mainnetAddresses = jsonDecode(
+    File('../fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json')
+        .readAsStringSync(),
+  ) as Map<String, dynamic>;
+  expect(mainnetAddresses['network'], 'mainnet');
+  final rotated = (mainnetAddresses['cases'] as List)
+      .cast<Map<String, dynamic>>()
+      .singleWhere((entry) => entry['name'] == 'rotated_external');
+  final addressService = RecordingAddressService()
+    ..onVerify = (id, handle) async => AddressVerification.fromReply(
+      {
+        'version': 1,
+        'id': id,
+        'verification': {
+          'handle': handle,
+          'network': 'mainnet',
+          'accountIndex': 0,
+          'ownership': rotated['ownership'],
+          'address': rotated['address'],
+        },
+      },
+      id: id,
+      handle: handle,
+    );
+  final unifiedService = RecordingUnifiedScanService(selectionKind: 'address');
+  final signer = VaultController(CustodyObservationNative());
+  final app = AppController(
+    signer,
+    vaultService: MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    ),
+    passphraseService: PassphraseFake(),
+    addressService: addressService,
+    addressCameraService: RequestCamera(),
+    unifiedScanService: unifiedService,
+    unifiedCameraService: RequestCamera(),
+    waitForHiddenFrame: () async {},
+  );
+  await app.refreshInventory();
+  expect(app.stage, AppStage.shell);
+
+  final boundary = GlobalKey();
+  await tester.pumpWidget(
+    _surface(
+      viewport,
+      boundary,
+      ProductShell(
+        controller: app,
+        cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  expect(find.text('Scan request'), findsOneWidget);
+  await _captureFullRange(
+    tester,
+    boundary: boundary,
+    scenario: 'home-single-scan-request',
+    viewport: viewport,
+    primaryControls: const ['Scan request'],
+    evidence: const {
+      'network': 'mainnet',
+      'scanEntryCount': 1,
+      'nativeUiClaimed': false,
+    },
+  );
+
+  await app.openUnifiedScan();
+  await tester.pumpAndSettle();
+  expect(app.stage, AppStage.unifiedScan);
+  expect(find.text('Scan request'), findsOneWidget);
+  expect(find.text(UnifiedScanController.guidance), findsOneWidget);
+  await _captureFullRange(
+    tester,
+    boundary: boundary,
+    scenario: 'unified-scan-neutral',
+    viewport: viewport,
+    primaryControls: const ['Cancel'],
+    evidence: const {
+      'cameraInput': 'synthetic black host surface',
+      'nativeScannerClaimed': false,
+      'nativeUiClaimed': false,
+    },
+  );
+
+  final session = unifiedService.session;
+  unifiedService.eventsController.add(
+    UnifiedScanEvent.fromNative({
+      'version': 1,
+      'id': session.id,
+      'handle': session.handle,
+      'generation': session.generation,
+      'phase': 'unsupported',
+      'result': {'code': 'unsupported_qr'},
+    }),
+  );
+  await tester.pump();
+  expect(app.unified.phase, UnifiedScanPhase.scanning);
+  expect(find.text(UnifiedScanController.guidance), findsOneWidget);
+  await _captureFullRange(
+    tester,
+    boundary: boundary,
+    scenario: 'unified-scan-unsupported',
+    viewport: viewport,
+    primaryControls: const ['Cancel'],
+    evidence: const {
+      'nativeEvent': 'unsupported_qr',
+      'visiblePolicy': 'return to neutral guidance without persistent error',
+      'cameraInput': 'synthetic black host surface',
+      'nativeScannerClaimed': false,
+      'nativeUiClaimed': false,
+    },
+  );
+
+  unifiedService.emitCandidate();
+  await tester.runAsync(_flush);
+  await tester.pumpAndSettle();
+  expect(app.stage, AppStage.addressCheck);
+  expect(app.addresses.verification, isNotNull);
+  expect(find.text('Shielded address'), findsOneWidget);
+  await _captureFullRange(
+    tester,
+    boundary: boundary,
+    scenario: 'unified-adopted-address-result',
+    viewport: viewport,
+    primaryControls: const ['Hide and return home'],
+    evidence: const {
+      'network': 'mainnet',
+      'selection': 'address',
+      'adoptionPath': 'unified scan candidate to address result',
+      'fixture':
+          'fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json',
+      'publicSyntheticAddress': true,
+      'nativeUiClaimed': false,
+    },
+  );
+
+  await tester.pumpWidget(const SizedBox.shrink());
+  await app.addresses.close();
+  app.dispose();
+  signer.dispose();
+  await addressService.privacy.close();
+  await unifiedService.dispose();
+}
+
 Future<void> _capturePhraseNames(
   WidgetTester tester,
   _Viewport viewport,
@@ -544,7 +700,7 @@ Future<void> _captureResponseExit(
   )..installChannel();
   service.transformReply = (method, reply) {
     if (method != 'finishSharedSpend') return reply;
-    return {...Map<String, dynamic>.from(reply! as Map), 'frameCount': 2};
+    return {...Map<String, dynamic>.from(reply! as Map), 'frameCount': 32};
   };
   service.onTerminate = (_) async {};
   final signer = VaultController(CustodyObservationNative());
@@ -581,7 +737,7 @@ Future<void> _captureResponseExit(
         'id': arguments['id'],
         'displayId': arguments['displayId'],
         'index': arguments['index'],
-        'count': 2,
+        'count': 32,
         'size': responseFrame['size'],
         'modules': Uint8List.fromList(
           (responseFrame['modules'] as String).codeUnits,
@@ -602,7 +758,7 @@ Future<void> _captureResponseExit(
   );
   await tester.pumpAndSettle();
   expect(find.text('Step 2 of 2'), findsOneWidget);
-  expect(find.text('Part 1 of 2'), findsOneWidget);
+  expect(find.text('Part 1 of 32'), findsOneWidget);
   expect(find.text('Request 1 of 2'), findsOneWidget);
   expect(
     find.text(
@@ -634,12 +790,19 @@ Future<void> _captureResponseExit(
     scenario: 'response-exit-confirmation',
     viewport: viewport,
     primaryControls: const ['Keep signing', 'Cancel remaining requests'],
+    scrollable: find
+        .ancestor(
+          of: find.text('Keep signing'),
+          matching: find.byType(Scrollable),
+        )
+        .last,
     evidence: const {
       'network': 'mainnet',
-      'responseFrame': 'canonical public mainnet-ordinary response matrix repeated for two-part control geometry',
+      'responseFrame': 'canonical public mainnet-ordinary response matrix repeated for 32-part control geometry',
       'responseSha256':
           'cc50ebf89ff8e66184ee92d76f2289059162449e2ae84f5dff213802e1f6b521',
       'multipartControlGeometry': true,
+      'frameCount': 32,
       'nativeUiClaimed': false,
     },
   );
@@ -666,10 +829,11 @@ Future<void> _captureResponseExit(
     evidence: const {
       'operationRetained': true,
       'network': 'mainnet',
-      'responseFrame': 'canonical public mainnet-ordinary response matrix repeated for two-part control geometry',
+      'responseFrame': 'canonical public mainnet-ordinary response matrix repeated for 32-part control geometry',
       'responseSha256':
           'cc50ebf89ff8e66184ee92d76f2289059162449e2ae84f5dff213802e1f6b521',
       'multipartControlGeometry': true,
+      'frameCount': 32,
       'nativeUiClaimed': false,
     },
   );
@@ -813,6 +977,7 @@ void main() {
     ) async {
       _configureViewport(tester, viewport);
       await _captureAccount(tester, viewport);
+      await _captureUnifiedSurfaces(tester, viewport);
       await _captureAddressNames(tester, viewport);
       await _capturePhraseNames(tester, viewport);
       await _captureRemovalNames(tester, viewport);
