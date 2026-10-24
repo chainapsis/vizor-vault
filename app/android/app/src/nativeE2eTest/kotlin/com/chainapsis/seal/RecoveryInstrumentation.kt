@@ -2688,6 +2688,50 @@ class RecoveryInstrumentation : Instrumentation() {
         error("Missing result-labelled signing approval")
     }
 
+    private fun allowSigningRoundCameraIfPrompted() {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val previousStage = stage
+        stage = "signing-round real OS camera permission"
+        fun granted() = targetContext.checkSelfPermission(android.Manifest.permission.CAMERA) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val alreadyGranted = granted()
+        var clicked: String? = null
+        repeat(300) {
+            if (granted()) {
+                sendStatus(2, Bundle().apply {
+                    putString("signingRoundCameraPermission", JSONObject()
+                        .put("alreadyGranted", alreadyGranted)
+                        .put("osPromptChoice", clicked ?: JSONObject.NULL)
+                        .put("granted", true).toString())
+                })
+                stage = previousStage
+                return
+            }
+            val root = uiAutomation.rootInActiveWindow
+            if (clicked == null && root?.packageName?.toString()?.contains("permissioncontroller") == true) {
+                fun find(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                    if (node.isVisibleToUser && node.isEnabled &&
+                        node.text?.toString() in setOf("While using the app", "Only this time")) return node
+                    repeat(node.childCount) { index ->
+                        node.getChild(index)?.let { child -> find(child)?.let { return it } }
+                    }
+                    return null
+                }
+                val node = find(root)
+                if (node != null) {
+                    var action: AccessibilityNodeInfo? = node
+                    while (action != null && !action.isClickable) action = action.parent
+                    val target = checkNotNull(action)
+                    check(target.isVisibleToUser && target.isEnabled)
+                    check(target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    clicked = if (node.text?.toString() == "While using the app") "foreground" else "oneTime"
+                }
+            }
+            Thread.sleep(50)
+        }
+        error("Real OS camera permission was not granted for the signing round")
+    }
+
     private fun presentSigningRound(
         activity: E2EMainActivity,
         fixture: SigningRoundAsset,
@@ -2701,6 +2745,9 @@ class RecoveryInstrumentation : Instrumentation() {
         activity.twoAppRequestFrames = fixture.frames
         scrollFlutterToTop()
         clickFlutter(if (fixture.round == 0) "Scan request" else "Scan next request")
+        if (signingRoundPath && signingRoundProfile in setOf(null, "continuation", "voting-single", "voting-multi")) {
+            allowSigningRoundCameraIfPrompted()
+        }
         if (!replay) {
             val voting = fixture.case in setOf("voting-single", "voting-multi")
             awaitFlutter(if (voting) "Delegate voting power" else "Review payment")
