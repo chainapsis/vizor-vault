@@ -27,7 +27,7 @@ def main():
         run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-frames", str(rendered / "decoded-frames.json")])
     (OUTPUT / "report.json").write_text(json.dumps({
         "schema": "seal.flutter-account-qr.v1", "status": "pass", "synthetic": True,
-        "logicalWidths": [308, 342, 272], "framesPerWidth": 2,
+        "logicalWidths": [308, 342, 272], "framesPerWidth": 1,
         "verified": ["current Rust display matches frozen public DTO",
                      "actual Flutter widget raster", "macOS Vision QR decoding", "exact original public account CBOR"],
         "notEstablished": ["camera scan reliability", "paired Vizor integration", "physical privacy protection"],

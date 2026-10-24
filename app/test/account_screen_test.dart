@@ -116,6 +116,56 @@ void main() {
     await account.privacy.close();
     semantics.dispose();
   });
+  testWidgets(
+    'one authoritative account frame omits account playback controls',
+    (tester) async {
+      final source = fixture();
+      source['frames'] = [(source['frames'] as List).first];
+      final display = AccountDisplay.fromNative(
+        source,
+        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+      );
+      final account = RecordingAccountService()..onReveal = () async => display;
+      final signer = VaultController(CustodyObservationNative());
+      final controller = AppController(
+        signer,
+        passphraseService: PassphraseFake(),
+        accountService: account,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        ),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        signer.dispose();
+        await account.privacy.close();
+      });
+      await controller.refreshInventory();
+      controller.openAccountReveal();
+      controller.acknowledgeAccount(true);
+      await controller.revealAccount();
+      expect(display.frameCount, 1);
+
+      await tester.pumpWidget(
+        MaterialApp(home: AccountScreen(controller: controller)),
+      );
+      await tester.pumpAndSettle();
+
+      final player = tester.widget<QrFramePlayer>(
+        find.byType(QrFramePlayer).last,
+      );
+      expect(player.showControls, isFalse);
+      expect(find.byKey(const ValueKey('qr-frame-controls')), findsNothing);
+      expect(find.textContaining('Part '), findsNothing);
+      expect(find.text('Pause'), findsNothing);
+      expect(find.text('Next'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await controller.closeAccountReveal();
+      expect(display.isClosed, isTrue);
+    },
+  );
   for (final width in [308, 342, 272]) {
     testWidgets('actual Flutter QR raster is exported at $width logical pixels', (
       tester,
@@ -262,28 +312,12 @@ void main() {
         expect(qrRect.width, qrRect.height);
         expect(qrRect.top, greaterThanOrEqualTo(qrViewport.top));
         expect(qrRect.bottom, lessThanOrEqualTo(qrViewport.bottom));
-        final bar = find.byKey(const ValueKey('qr-frame-controls'));
-        await tester.ensureVisible(bar);
-        await tester.pumpAndSettle();
         final plateRect = tester.getRect(
           find.byKey(const ValueKey('qr-plate-square')),
         );
-        final barRect = tester.getRect(bar);
         expect(plateRect.size, qrRect.size);
-        expect(barRect.width, closeTo(plateRect.width, 1));
-        expect(barRect.left, closeTo(plateRect.left, 1));
-        expect(barRect.top, greaterThanOrEqualTo(plateRect.bottom));
-        expect(
-          find.textContaining(RegExp(r'^Part [12] of 2$')),
-          findsOneWidget,
-        );
-        for (final key in ['qr-frame-play-pause', 'qr-frame-next']) {
-          final button = tester.getRect(find.byKey(ValueKey(key)));
-          expect(button.width, greaterThanOrEqualTo(48), reason: key);
-          expect(button.height, greaterThanOrEqualTo(48), reason: key);
-          expect(button.overlaps(plateRect), isFalse, reason: key);
-        }
-        // The instruction immediately follows the playback controls.
+        expect(find.byKey(const ValueKey('qr-frame-controls')), findsNothing);
+        expect(find.textContaining('Part '), findsNothing);
         final direction = find.text(
           'Use your wallet app to scan this QR and connect your account.',
           skipOffstage: false,
@@ -291,7 +325,7 @@ void main() {
         expect(direction, findsOneWidget);
         final directionRect = tester.getRect(direction);
         expect(directionRect.overlaps(plateRect), isFalse);
-        expect(directionRect.top, greaterThanOrEqualTo(barRect.bottom));
+        expect(directionRect.top, greaterThanOrEqualTo(plateRect.bottom));
         await tester.ensureVisible(direction);
         await tester.pumpAndSettle();
         expect(
@@ -316,20 +350,6 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Viewing key · shielded account'), findsNothing);
-        await tester.scrollUntilVisible(find.text('Next'), -150);
-        // Lay out the final ensureVisible jump before reading the bar.
-        await tester.pump();
-        final previousFrame = tester
-            .widget<Text>(find.textContaining(RegExp(r'^Part [12] of 2$')))
-            .data;
-        await tester.tap(find.text('Next'));
-        await tester.pump();
-        expect(
-          tester
-              .widget<Text>(find.textContaining(RegExp(r'^Part [12] of 2$')))
-              .data,
-          isNot(previousFrame),
-        );
         await tester.scrollUntilVisible(find.text('Hide account QR'), 200);
         await tester.tap(find.text('Hide account QR'));
         await tester.pumpAndSettle();

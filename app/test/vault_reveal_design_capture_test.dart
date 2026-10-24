@@ -93,7 +93,10 @@ void main() {
               home: ListenableBuilder(
                 listenable: app,
                 builder: (_, _) => scene == 'phrase-consent'
-                    ? PhraseScreen(controller: app)
+                    ? PhraseScreen(
+                        controller: app,
+                        accountName: app.accountDisplayName,
+                      )
                     : AccountScreen(
                         controller: app,
                         presentationService: presentation,
@@ -194,34 +197,6 @@ void main() {
             'safeAreaBottom': 34,
           },
         );
-        if (scene == 'account-display') {
-          final next = find.byKey(const ValueKey('qr-frame-next'));
-          if (next.hitTestable().evaluate().isEmpty) {
-            await tester.ensureVisible(next);
-            await tester.pump();
-          }
-          await tester.tap(find.byKey(const ValueKey('qr-frame-next')));
-          await tester.pumpAndSettle();
-          expect(find.text('Part 2 of 2'), findsOneWidget);
-          final plate = find.byKey(const ValueKey('qr-plate-square'));
-          final rect = tester.getRect(plate);
-          final viewportRect = tester.getRect(find.byType(Scrollable).first);
-          if (rect.top < viewportRect.top ||
-              rect.bottom > viewportRect.bottom) {
-            await tester.ensureVisible(plate);
-            await tester.pump();
-          }
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundary,
-            scenario: 'reveal-account-display-part-2',
-            viewport: viewport,
-            primaryControls: ['Hide account QR'],
-            evidence: const {
-              'scope': 'production QR widget; second public fixture frame',
-            },
-          );
-        }
         if (viewport.textScale == 2 && scene.endsWith('consent')) {
           final dock = tester.getRect(find.byType(ReviewApprovalDock));
           final warning = scene == 'phrase-consent'

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/account_display_name.dart';
 import 'app_controller.dart';
 import 'action_dock.dart';
 import 'haze_components.dart';
@@ -9,8 +10,13 @@ import 'vault_problem.dart';
 import 'vault_problem_details.dart';
 
 class RetirementScreen extends StatefulWidget {
-  const RetirementScreen({super.key, required this.controller});
+  const RetirementScreen({
+    super.key,
+    required this.controller,
+    required this.accountName,
+  });
   final AppController controller;
+  final AccountDisplayName accountName;
   @override
   State<RetirementScreen> createState() => _RetirementScreenState();
 }
@@ -52,8 +58,8 @@ class _RetirementScreenState extends State<RetirementScreen> {
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 16),
-              const Text(
-                'This phone will stop signing for Account 0; your recovery words can restore it later. You’ll confirm removal on the next screen.',
+              Text(
+                'This phone will stop signing for ${widget.accountName.signingLabel}; your recovery words can restore it later. You’ll confirm removal on the next screen.',
               ),
               const SizedBox(height: 20),
               const HazeNotice(

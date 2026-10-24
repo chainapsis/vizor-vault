@@ -149,6 +149,23 @@ void main() {
     },
   );
 
+  testWidgets('one response frame keeps the existing response presentation', (
+    tester,
+  ) async {
+    final source = _FakeSource(1);
+    await _showFirst(tester, source);
+
+    expect(
+      find.bySemanticsLabel(
+        'Signed response QR frame 1 of 1. Scan with your wallet app.',
+      ),
+      findsOneWidget,
+    );
+    expect(_controls, findsNothing);
+    expect(find.textContaining('Part '), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('loads only the current frame and advances after each success', (
     tester,
   ) async {

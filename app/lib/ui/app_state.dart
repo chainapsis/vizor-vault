@@ -7,6 +7,7 @@ enum AppStage {
   shell,
   syntheticReview,
   accountReveal,
+  unifiedScan,
   requestReview,
   addressCheck,
   phraseView,
@@ -29,6 +30,10 @@ enum AppEvent {
   closeSyntheticReview,
   openAccount,
   closeAccount,
+  openUnifiedScan,
+  selectUnifiedRequest,
+  selectUnifiedAddress,
+  closeUnifiedScan,
   openRequest,
   closeRequest,
   openAddress,
@@ -104,6 +109,14 @@ final class AppState {
       AppEvent.openAccount when _stage == AppStage.shell =>
         AppStage.accountReveal,
       AppEvent.closeAccount when _stage == AppStage.accountReveal =>
+        AppStage.shell,
+      AppEvent.openUnifiedScan when _stage == AppStage.shell =>
+        AppStage.unifiedScan,
+      AppEvent.selectUnifiedRequest when _stage == AppStage.unifiedScan =>
+        AppStage.requestReview,
+      AppEvent.selectUnifiedAddress when _stage == AppStage.unifiedScan =>
+        AppStage.addressCheck,
+      AppEvent.closeUnifiedScan when _stage == AppStage.unifiedScan =>
         AppStage.shell,
       AppEvent.openRequest when _stage == AppStage.shell =>
         AppStage.requestReview,

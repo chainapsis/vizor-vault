@@ -9,8 +9,10 @@ import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/native_support_diagnostic.dart';
+import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/spend_review.dart';
+import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 
@@ -27,9 +29,9 @@ const _display =
 const _foreign =
     'cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
 
-final _review = jsonDecode(
-  File('test/fixtures/spend_v2_review.json').readAsStringSync(),
-) as Map<String, dynamic>;
+final _review =
+    jsonDecode(File('test/fixtures/spend_v2_review.json').readAsStringSync())
+        as Map<String, dynamic>;
 
 final class _AllowedCamera implements CameraService {
   @override
@@ -297,6 +299,91 @@ void main() {
     fixtureControllers.add(controller);
     return (service, controller);
   }
+
+  SharedSpendScanSession adoptedSession(String id, {bool timed = true}) =>
+      SharedSpendScanSession.fromUnifiedReply({
+        'version': 1,
+        'id': id,
+        'handle': _handle,
+        'phase': 'scanning',
+        'lifetime':
+            timed
+                ? {'kind': 'timed', 'remainingMs': 120000}
+                : {'kind': 'untimed'},
+        'stagedFinalCandidate': false,
+      }, id);
+
+  test(
+    'unified request preparation is silent and starts no selected work',
+    () async {
+      final (service, controller) = fixtureController();
+      var notifications = 0;
+      controller.addListener(() => notifications++);
+      final adoption = controller.prepareUnifiedSelection(
+        adoptedSession('1' * 64),
+        UnifiedRequestState.scanning,
+      );
+      expect(controller.phase, RequestPhase.idle);
+      expect(controller.hasOwner, isTrue);
+      expect(notifications, 0);
+      expect(service.starts, isEmpty);
+      expect(service.roundScanAcknowledgements, isEmpty);
+
+      final prepared = controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      );
+      controller.commitUnifiedSelection(prepared);
+      expect(controller.phase, RequestPhase.scanning);
+      expect(notifications, 1);
+      expect(service.starts, isEmpty);
+      expect(service.roundScanAcknowledgements, isEmpty);
+    },
+  );
+
+  test(
+    'scan-ready adoption waits for selected hidden barrier after commit',
+    () async {
+      final hidden = Completer<void>();
+      final (service, controller) = fixtureController(
+        waitForHiddenFrame: () => hidden.future,
+      );
+      final adoption = controller.prepareUnifiedSelection(
+        adoptedSession('2' * 64),
+        UnifiedRequestState.scanReady,
+      );
+      expect(service.roundScanAcknowledgements, isEmpty);
+      final prepared = controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      );
+      controller.commitUnifiedSelection(prepared);
+      await flush();
+      expect(controller.phase, RequestPhase.verifying);
+      expect(service.roundScanAcknowledgements, isEmpty);
+      hidden.complete();
+      await flush();
+      expect(service.roundScanAcknowledgements, ['2' * 64]);
+    },
+  );
+
+  test('unified request commit preserves the prepared absolute deadline', () {
+    var now = Duration.zero;
+    final (service, controller) = fixtureController(now: () => now);
+    final adoption = controller.prepareUnifiedSelection(
+      adoptedSession('3' * 64),
+      UnifiedRequestState.scanning,
+    );
+    now = const Duration(seconds: 30);
+    final prepared = controller.prepareUnifiedSelectionCommit(
+      adoption,
+      const TimedQrLifetime(Duration(seconds: 100)),
+    );
+    now = const Duration(seconds: 40);
+    controller.commitUnifiedSelection(prepared);
+    expect(controller.remaining, const Duration(seconds: 80));
+    expect(service.starts, isEmpty);
+  });
 
   _Rig rig({
     _Clock? clock,
@@ -713,26 +800,23 @@ void main() {
     },
   );
 
-  test(
-    'unsupported address closes before review with actionable copy',
-    () async {
-      final value = rig();
-      await value.controller.start();
-      await value.emit(
-        _event(value.id!, 'error', {'code': 'unsupported_address'}),
-      );
-      await value.waitForClosed();
-      expect(
-        value.controller.message,
-        'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.',
-      );
-      expect(value.controller.review, isNull);
-      expect(
-        value.calls.where((call) => call.method == 'finishSharedSpend'),
-        isEmpty,
-      );
-    },
-  );
+  test('unsupported address closes before review with actionable copy', () async {
+    final value = rig();
+    await value.controller.start();
+    await value.emit(
+      _event(value.id!, 'error', {'code': 'unsupported_address'}),
+    );
+    await value.waitForClosed();
+    expect(
+      value.controller.message,
+      'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.',
+    );
+    expect(value.controller.review, isNull);
+    expect(
+      value.calls.where((call) => call.method == 'finishSharedSpend'),
+      isEmpty,
+    );
+  });
 
   test(
     'consensus branch expiry closes before review with actionable copy',
@@ -762,8 +846,8 @@ void main() {
       final concealment = Completer<void>();
       final value = rig(
         finishReply: finish,
-        onHiddenFrame: (count) =>
-            count == 2 ? concealment.future : Future<void>.value(),
+        onHiddenFrame:
+            (count) => count == 2 ? concealment.future : Future<void>.value(),
       );
       await value.controller.start();
       await value.scanReady();
@@ -932,23 +1016,26 @@ void main() {
     },
   );
 
-  test('typed start fault after cleanup ACK blocks until retirement invalidates it', () async {
-    final (service, controller) = fixtureController();
-    final opening = Completer<SharedSpendScanSession>();
-    service.onStart = (_) => opening.future;
+  test(
+    'typed start fault after cleanup ACK blocks until retirement invalidates it',
+    () async {
+      final (service, controller) = fixtureController();
+      final opening = Completer<SharedSpendScanSession>();
+      service.onStart = (_) => opening.future;
 
-    final starting = controller.start();
-    await flush();
-    await controller.close();
-    expect(controller.phase, RequestPhase.idle);
+      final starting = controller.start();
+      await flush();
+      await controller.close();
+      expect(controller.phase, RequestPhase.idle);
 
-    opening.completeError(const CustodyFault.corrupt());
-    await starting;
+      opening.completeError(const CustodyFault.corrupt());
+      await starting;
 
-    expect(controller.phase, RequestPhase.blocked);
-    expect(controller.custodyFault?.kind, CustodyFaultKind.corrupt);
-    expect(controller.message, SharedRequestController.walletAccessMessage);
-  });
+      expect(controller.phase, RequestPhase.blocked);
+      expect(controller.custodyFault?.kind, CustodyFaultKind.corrupt);
+      expect(controller.message, SharedRequestController.walletAccessMessage);
+    },
+  );
 
   test('a replacement generation ignores the old typed start fault', () async {
     final (service, controller) = fixtureController();
@@ -1127,42 +1214,45 @@ void main() {
     },
   );
 
-  test('authentication cancellation restores the exact review and original deadline', () async {
-    final clock = _Clock();
-    final (service, controller) = fixtureController(now: clock.call);
-    var finishes = 0;
-    service.onFinish = (id, binding) async {
-      finishes++;
-      if (finishes == 1) {
-        throw const NativeFailure('authentication_cancelled');
-      }
-      return service.response(id, binding);
-    };
+  test(
+    'authentication cancellation restores the exact review and original deadline',
+    () async {
+      final clock = _Clock();
+      final (service, controller) = fixtureController(now: clock.call);
+      var finishes = 0;
+      service.onFinish = (id, binding) async {
+        finishes++;
+        if (finishes == 1) {
+          throw const NativeFailure('authentication_cancelled');
+        }
+        return service.response(id, binding);
+      };
 
-    await controller.start();
-    final id = controller.operationId!;
-    service.emitScanReady(id);
-    await flush();
-    service.emitReview(id, remainingMs: 1500);
-    final review = controller.review;
-    clock.advance(const Duration(milliseconds: 400));
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await flush();
+      service.emitReview(id, remainingMs: 1500);
+      final review = controller.review;
+      clock.advance(const Duration(milliseconds: 400));
 
-    await controller.approve();
+      await controller.approve();
 
-    expect(controller.phase, RequestPhase.reviewing);
-    expect(controller.review, same(review));
-    expect(controller.remainingMs, 1100);
-    expect(controller.canApprove, isTrue);
-    expect(controller.hasOwner, isTrue);
-    expect(service.acknowledgements, isEmpty);
+      expect(controller.phase, RequestPhase.reviewing);
+      expect(controller.review, same(review));
+      expect(controller.remainingMs, 1100);
+      expect(controller.canApprove, isTrue);
+      expect(controller.hasOwner, isTrue);
+      expect(service.acknowledgements, isEmpty);
 
-    clock.advance(const Duration(milliseconds: 100));
-    await controller.approve();
+      clock.advance(const Duration(milliseconds: 100));
+      await controller.approve();
 
-    expect(finishes, 2);
-    expect(controller.phase, RequestPhase.responded);
-    expect(controller.response, isNotNull);
-  });
+      expect(finishes, 2);
+      expect(controller.phase, RequestPhase.responded);
+      expect(controller.response, isNotNull);
+    },
+  );
 
   test(
     'response failure visibility fences identity and bounds support fields',
@@ -1296,11 +1386,11 @@ void main() {
       () async {
         final (service, controller) = fixtureController();
         if (signing) {
-          service.onFinish = (_, _) async =>
-              throw const NativeFailure('denied');
+          service.onFinish =
+              (_, _) async => throw const NativeFailure('denied');
         } else {
-          service.onScanAcknowledge = (_) async =>
-              throw const NativeFailure('denied');
+          service.onScanAcknowledge =
+              (_) async => throw const NativeFailure('denied');
         }
         await controller.start();
         final id = controller.operationId!;
@@ -1312,9 +1402,10 @@ void main() {
         }
         expect(controller.phase, RequestPhase.idle);
         expect(controller.hasOwner, isFalse);
-        final expected = signing
-            ? 'Signing was not approved. Scan a new request when you are ready.'
-            : 'This request was not approved. Scan a new request when you are ready.';
+        final expected =
+            signing
+                ? 'Signing was not approved. Scan a new request when you are ready.'
+                : 'This request was not approved. Scan a new request when you are ready.';
         expect(controller.message, expected);
         final acknowledgements = List.of(service.acknowledgements);
         for (final state in [
@@ -1366,26 +1457,32 @@ void main() {
     },
   );
 
-  test('settled cleanup failure stays blocked with its message after lifecycle changes', () async {
-    final value = rig(failHiddenAck: true);
-    await value.controller.start();
-    await value.controller.close();
-    expect(value.controller.hasOwner, isFalse);
-    expect(value.controller.phase, RequestPhase.blocked);
-    final calls = value.calls.length;
-    for (final state in [
-      AppLifecycleState.inactive,
-      AppLifecycleState.paused,
-      AppLifecycleState.resumed,
-    ]) {
-      value.controller.onLifecycle(state);
-      await value.flush();
-      expect(value.controller.message, SharedRequestController.cleanupMessage);
-      expect(value.controller.hasCleanupFault, isTrue);
-      expect(value.controller.canStart, isFalse);
-      expect(value.calls, hasLength(calls));
-    }
-  });
+  test(
+    'settled cleanup failure stays blocked with its message after lifecycle changes',
+    () async {
+      final value = rig(failHiddenAck: true);
+      await value.controller.start();
+      await value.controller.close();
+      expect(value.controller.hasOwner, isFalse);
+      expect(value.controller.phase, RequestPhase.blocked);
+      final calls = value.calls.length;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.paused,
+        AppLifecycleState.resumed,
+      ]) {
+        value.controller.onLifecycle(state);
+        await value.flush();
+        expect(
+          value.controller.message,
+          SharedRequestController.cleanupMessage,
+        );
+        expect(value.controller.hasCleanupFault, isTrue);
+        expect(value.controller.canStart, isFalse);
+        expect(value.calls, hasLength(calls));
+      }
+    },
+  );
 
   for (final phase in [
     RequestPhase.scanning,

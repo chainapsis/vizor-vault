@@ -963,7 +963,7 @@ void main() {
     await _pumpFrames(tester, count: 6);
     expect(value.controller.phase, RequestPhase.responded);
     expect(value.controller.review, same(frozen));
-    expect(find.text('Show to your wallet app'), findsOneWidget);
+    expect(find.text('Step 2 of 2'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('142.22500001 ZEC'),
       160,
@@ -1229,7 +1229,7 @@ void main() {
 
     expect(value.controller.phase, RequestPhase.responded);
     expect(value.controller.review, same(frozen));
-    expect(find.text('Show to your wallet app'), findsOneWidget);
+    expect(find.text('Step 2 of 2'), findsOneWidget);
     expect(find.text('0.00075000 ZEC'), findsOneWidget);
     expect(find.text('Done'), findsOneWidget);
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -800));
@@ -1285,7 +1285,7 @@ void main() {
         await _pumpFrames(tester, count: 6);
 
         expect(value.controller.phase, RequestPhase.responded);
-        expect(find.text('Show to your wallet app'), findsOneWidget);
+        expect(find.text('Step 2 of 2'), findsOneWidget);
         expect(
           find.text('0.00075000 ZEC'),
           presentation == 'shielding' ? findsNothing : findsOneWidget,
@@ -1741,7 +1741,7 @@ void main() {
 
       expect(value.controller.phase, RequestPhase.responded);
       expect(value.controller.review, same(frozen));
-      expect(find.text('Show to your wallet app'), findsOneWidget);
+      expect(find.text('Step 2 of 2'), findsOneWidget);
       expect(find.text('Done'), findsOneWidget);
       expect(value.presentation.beginIds, [_display]);
 

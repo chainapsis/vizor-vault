@@ -12,6 +12,7 @@ import 'support/custody_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/unified_scan_fakes.dart';
 
 const _sharedChannel = MethodChannel('com.chainapsis.seal/native');
 
@@ -118,9 +119,8 @@ void main() {
               'id': id,
               'status': 'closed',
             },
-            _ => throw StateError(
-              'Unexpected shared route call ${call.method}',
-            ),
+            _ =>
+              throw StateError('Unexpected shared route call ${call.method}'),
           };
         });
         addTearDown(
@@ -129,14 +129,19 @@ void main() {
 
         final service = RecordingSharedSpendService();
         addTearDown(service.dispose);
+        final unified = RecordingUnifiedScanService();
+        addTearDown(unified.dispose);
         final vault = MemoryVaultService(
           state: VaultState.locked,
           profile: RecoveryProfile.androidStrongBox.wireId,
         );
         final signer = VaultController(
           CustodyObservationNative(),
-          fixtureLoader: () async =>
-              throw StateError('The production route must not load a fixture'),
+          fixtureLoader:
+              () async =>
+                  throw StateError(
+                    'The production route must not load a fixture',
+                  ),
         );
         addTearDown(signer.dispose);
         CameraResult? cameraResult;
@@ -148,11 +153,19 @@ void main() {
             accountService: RecordingAccountService(),
             sharedSpendService: service,
             requestCameraService: RequestCamera(),
+            unifiedScanService: unified,
+            unifiedCameraService: RequestCamera(),
             cameraBuilder: (handle, result) {
-              expect(handle, sharedSpendFixtureHandle);
-              cameraResult = result;
+              if (handle == sharedSpendFixtureHandle) {
+                cameraResult = result;
+                return const ColoredBox(
+                  key: ValueKey('request-camera'),
+                  color: Colors.black,
+                );
+              }
+              expect(handle, unified.session.handle);
               return const ColoredBox(
-                key: ValueKey('request-camera'),
+                key: ValueKey('unified-camera'),
                 color: Colors.black,
               );
             },
@@ -164,10 +177,14 @@ void main() {
         await _pumpSharedRoute(tester);
         await tester.tap(find.text('Scan request').hitTestable());
         await _pumpSharedRoute(tester);
+        expect(find.byKey(const ValueKey('unified-camera')), findsOneWidget);
+        unified.emitCandidate();
+        await _pumpSharedRoute(tester);
 
-        expect(service.starts, hasLength(1));
-        final firstId = service.starts.single;
-        expect(find.text('Scan request'), findsOneWidget);
+        expect(service.starts, isEmpty);
+        expect(unified.starts, hasLength(1));
+        final firstId = unified.starts.single;
+        expect(find.text('Step 1 of 2'), findsOneWidget);
         expect(
           find.byKey(const ValueKey('request-camera'), skipOffstage: false),
           findsOneWidget,
@@ -177,7 +194,7 @@ void main() {
 
         cameraResult!({'ok': true, 'review': 'untrusted preview result'});
         await _pumpSharedRoute(tester);
-        expect(find.text('Scan request'), findsOneWidget);
+        expect(find.text('Step 1 of 2'), findsOneWidget);
         expect(service.approvals, isEmpty);
 
         service.emitProgress(firstId, uniqueFragments: 4, expectedFragments: 4);
@@ -208,7 +225,7 @@ void main() {
 
         expect(service.approvals, [firstId]);
         expect(service.approvalBindings, hasLength(frozenBinding + 1));
-        expect(find.text('Show to your wallet app'), findsOneWidget);
+        expect(find.text('Step 2 of 2'), findsOneWidget);
         expect(find.text('Done'), findsOneWidget);
         expect(find.byType(LazyQrFramePlayer), findsOneWidget);
         expect(
@@ -239,8 +256,11 @@ void main() {
         await _pumpSharedRoute(tester);
         await tester.tap(find.text('Scan request').hitTestable());
         await _pumpSharedRoute(tester);
-        expect(service.starts, hasLength(2));
-        expect(find.text('Scan request'), findsOneWidget);
+        unified.emitCandidate();
+        await _pumpSharedRoute(tester);
+        expect(unified.starts, hasLength(2));
+        expect(service.starts, isEmpty);
+        expect(find.text('Step 1 of 2'), findsOneWidget);
         expect(find.text('Start scan'), findsNothing);
         expect(
           find.text('Response shown. Finish in your wallet app.'),

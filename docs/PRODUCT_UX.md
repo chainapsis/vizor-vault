@@ -79,7 +79,7 @@ The current Flutter presentation follows the Haze system in [DESIGN.md](../DESIG
 
 A stored vault opens through the phone's passcode, PIN, pattern or password on cold launch. Native reads the protected record once, derives only the process viewing identity, clears/relinquishes the protected material and storage owner, then publishes Home. Creation/restoration use already-owned final material and do not add another prompt. Ready viewing context may survive background and host recreation; it grants no signing, phrase or account-export authority.
 
-Scan request opens the camera directly. After capture stops, Verifying request checks the immutable request against that viewing identity without a prompt. Address ownership checking also has no protected read. Only the exact Slide to sign approval starts fresh signing authentication, over the unchanged review. Account QR consent reveals the selected viewing context without another OS prompt; phrase viewing retains its fresh protected action. Background return performs metadata validation without app-entry authentication. Cancelled/denied/expired cold entry offers Unlock wallet; it never loops the prompt automatically. A storage or stale-generation fault follows the normal blocked recovery guidance and is not silently repaired with another protected read. Biometric alternatives and a custom app PIN are outside this feature.
+Scan request opens the camera directly. After capture stops, Verifying request checks the immutable request against that viewing identity without a prompt. Address ownership checking also has no protected read. Only the exact Slide to sign approval starts fresh signing authentication, over the unchanged review. Account QR consent reveals the selected viewing context without another OS prompt; phrase viewing retains its fresh protected action. Account QR is one static frame without playback controls; signed-response part labels remain unchanged. Address, recovery-word and removal surfaces use the same selected display name as Home and signing review. Background return performs metadata validation without app-entry authentication. Cancelled/denied/expired cold entry offers Unlock wallet; it never loops the prompt automatically. A storage or stale-generation fault follows the normal blocked recovery guidance and is not silently repaired with another protected read. Biometric alternatives and a custom app PIN are outside this feature.
 
 ## Screen and state map
 
@@ -143,6 +143,10 @@ Scan request opens the camera directly. After capture stops, Verifying request c
 - Text scaling to 200% wraps content; actions stay in normal flow and nothing uses a fixed height.
 - Erase and retire use a distinct outline treatment, name the consequence and require confirmation that the paper backup exists.
 - A public metadata check cannot clear a fault confirmed during protected retrieval. Native custody missing/corrupt and cleanup uncertainty block private routes while permitting public guidance after the cleanup attempt settles. Guidance preserves its fault context and distinguishes a broken device from possibly exposed words; it does not retrieve keys or erase storage.
+
+After an accepted non-final signing round, leaving through X, Cancel or Back asks whether to cancel the remaining requests. Dismissal preserves the current owner, prefix and original deadline. Confirmation drains the exact owner before leaving; background, lock and expiry do not wait for this dialog. Final Done still ends the exchange without a Home redisplay card.
+
+Android wallet saving keeps its existing screen-lock prompt and explains that it protects this wallet on this phone. Native passphrase entry explains, on the same screen, that a different passphrase opens a different valid wallet and that recovery needs both the words and exact unsaved passphrase. No new step or authentication point is added.
 
 ## Native custody, recovery and authentication boundaries
 

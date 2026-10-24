@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/retirement_diagnostic.dart';
 import 'package:vault/data/retirement_service.dart';
@@ -171,8 +172,17 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
-          home: RetirementScreen(controller: app),
+          home: RetirementScreen(
+            controller: app,
+            accountName: AccountDisplayName.fromLocalInput('Travel vault'),
+          ),
         ),
+      );
+      expect(
+        find.textContaining(
+          'This phone will stop signing for Travel vault (Account 0)',
+        ),
+        findsOneWidget,
       );
       expect(
         find.text('Removal phase: retirement-cancel-presentation'),
@@ -234,7 +244,10 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
-          home: RetirementScreen(controller: app),
+          home: RetirementScreen(
+            controller: app,
+            accountName: app.accountDisplayName,
+          ),
         ),
       );
       expect(find.byType(VaultProblemDetails), findsOneWidget);

@@ -16,12 +16,17 @@ class QrFramePlayer extends StatefulWidget {
     required this.label,
     this.maxSide = 360,
     this.preparing = false,
+    this.showControls,
   });
   final List<QrFrame> frames;
   final bool Function() isClosed;
   final String label;
   final double maxSide;
   final bool preparing;
+
+  /// Overrides the default multipart-only control policy for a caller whose
+  /// authoritative frame count is owned outside this widget.
+  final bool? showControls;
   @override
   State<QrFramePlayer> createState() => _QrFramePlayerState();
 }
@@ -61,43 +66,36 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final side = math.min(widget.maxSide, constraints.maxWidth);
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Semantics(
-              container: true,
-              label: widget.preparing
-                  ? 'Preparing QR…'
-                  : '${widget.label} frame ${_index + 1} of $count. Scan with your wallet app.',
-              image: !widget.preparing,
-              child: ExcludeSemantics(
-                child: Center(
-                  child: HazeQrPlate(
-                    size: side,
-                    child: widget.preparing
-                        ? null
-                        : CustomPaint(
-                            painter: QrMatrixPainter(widget.frames[_index]),
-                          ),
-                  ),
+        return QrPresentationLayout(
+          maxSide: side,
+          plate: Semantics(
+            container: true,
+            label: widget.preparing
+                ? 'Preparing QR…'
+                : '${widget.label} frame ${_index + 1} of $count. Scan with your wallet app.',
+            image: !widget.preparing,
+            child: ExcludeSemantics(
+              child: Center(
+                heightFactor: 1,
+                child: HazeQrPlate(
+                  size: side,
+                  child: widget.preparing
+                      ? null
+                      : CustomPaint(
+                          painter: QrMatrixPainter(widget.frames[_index]),
+                        ),
                 ),
               ),
             ),
-            if (count > 1) ...[
-              const SizedBox(height: HazeSpacing.sm),
-              Center(
-                child: SizedBox(
-                  width: side,
-                  child: QrPlaybackControls(
-                    part: 'Part ${_index + 1} of $count',
-                    playing: _playing,
-                    onTogglePlaying: widget.preparing ? null : _togglePlaying,
-                    onNext: widget.preparing ? null : _showNext,
-                  ),
-                ),
-              ),
-            ],
-          ],
+          ),
+          controls: (widget.showControls ?? count > 1)
+              ? QrPlaybackControls(
+                  part: 'Part ${_index + 1} of $count',
+                  playing: _playing,
+                  onTogglePlaying: widget.preparing ? null : _togglePlaying,
+                  onNext: widget.preparing ? null : _showNext,
+                )
+              : null,
         );
       },
     );
@@ -224,4 +222,38 @@ class QrMatrixPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(QrMatrixPainter oldDelegate) => oldDelegate.frame != frame;
+}
+
+/// Reserves actual playback-control height before fitting the square QR plate.
+/// Encoding, fragments and display admission are unchanged by this layout.
+class QrPresentationLayout extends StatelessWidget {
+  const QrPresentationLayout({
+    super.key,
+    required this.plate,
+    required this.maxSide,
+    this.controls,
+  });
+
+  final Widget plate;
+  final Widget? controls;
+  final double maxSide;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (bounds.hasBoundedHeight) Flexible(child: plate) else plate,
+        if (controls case final controls?) ...[
+          const SizedBox(height: HazeSpacing.sm),
+          Center(
+            child: SizedBox(
+              width: math.min(maxSide, bounds.maxWidth),
+              child: controls,
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
 }

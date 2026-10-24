@@ -22,6 +22,7 @@ const MAX_ACCOUNT_BYTES: usize = 1536;
 const FRAGMENT_BYTES: usize = 256;
 const MAX_FRAMES: usize = 6;
 const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 400;
+const MAX_ACCOUNT_FRAMES: usize = 1;
 const MAX_SPEND_RESPONSE_FRAMES: usize = 12;
 pub(super) const MAX_SIGNING_ROUND_RESPONSE_FRAMES: usize = 32;
 const MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES: usize = 12;
@@ -211,7 +212,7 @@ fn account_message_display(
     {
         return Err(StableError::InvalidAccount);
     }
-    let frames = qr_frames(message)?;
+    let frames = account_qr_frames(message)?;
     let display = AccountDisplay {
         ok: true,
         kind: "account",
@@ -258,6 +259,10 @@ pub(crate) fn tex_account_extension_display(bytes: &[u8]) -> Result<Vec<u8>, Sta
 
 fn qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
     qr_frames_with(message, FRAGMENT_BYTES, MAX_FRAMES)
+}
+
+fn account_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
+    qr_frames_with(message, SPEND_RESPONSE_FRAGMENT_BYTES, MAX_ACCOUNT_FRAMES)
 }
 
 fn spend_response_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
@@ -725,9 +730,12 @@ mod tests {
         MAX_RESPONSE_DISPLAY_INPUT, MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT,
         VaultNativeToken, VaultNativeTransparentOperationBinding,
     };
-    use vault_core::native_vault::{VaultDraft, WORD_COUNT};
     use vault_core::signing_round_capacity_fixture::{
         SigningRoundCapacityShape, signing_round_capacity_fixture,
+    };
+    use vault_core::{
+        native_vault::{VaultDraft, WORD_COUNT},
+        passphrase::NativePassphrase,
     };
     use vault_protocol::{
         AccountCommitment, ActionSignature, OperationContextCommitment, OperationDigest,
@@ -853,8 +861,9 @@ mod tests {
             );
         }
         let message = Message::decode(&encoded).unwrap();
-        let mut encoder = UrFragmentEncoder::new(&message, FRAGMENT_BYTES).unwrap();
+        let mut encoder = UrFragmentEncoder::new(&message, SPEND_RESPONSE_FRAGMENT_BYTES).unwrap();
         let frames = value["frames"].as_array().unwrap();
+        assert_eq!(frames.len(), MAX_ACCOUNT_FRAMES);
         assert_eq!(frames.len(), encoder.fragment_count());
         for frame in frames {
             let qr = QrCode::with_error_correction_level(
@@ -871,6 +880,111 @@ mod tests {
                     .zip(modules.bytes())
                     .all(|(color, bit)| (*color == Color::Dark) == (bit == b'1'))
             );
+        }
+    }
+
+    #[test]
+    fn account_frame_policy_is_one_400_byte_frame_and_rejects_first_overflow() {
+        assert_eq!(FRAGMENT_BYTES, 256);
+        assert_eq!(MAX_FRAMES, 6);
+        assert_eq!(SPEND_RESPONSE_FRAGMENT_BYTES, 400);
+        assert_eq!(MAX_ACCOUNT_FRAMES, 1);
+
+        let frozen = Message::decode(ACCOUNT).unwrap();
+        assert_eq!(account_qr_frames(&frozen).unwrap().len(), 1);
+        assert_eq!(qr_frames(&frozen).unwrap().len(), 2);
+
+        let capabilities =
+            AccountCapabilities::new(AccountCapabilities::LEGACY_ORDINARY_MASK).unwrap();
+        let mut last_single = None;
+        let mut first_overflow = None;
+        for ufvk_bytes in 1..=vault_protocol::MAX_UFVK_BYTES {
+            let account = vault_protocol::AccountExport::new(
+                NetworkId::Testnet,
+                0,
+                vault_protocol::SeedFingerprint::new([0x42; 32]),
+                "u".repeat(ufvk_bytes),
+                capabilities,
+            )
+            .unwrap();
+            let message = Message::AccountExport(account);
+            if UrFragmentEncoder::new(&message, SPEND_RESPONSE_FRAGMENT_BYTES)
+                .unwrap()
+                .fragment_count()
+                == 1
+            {
+                last_single = Some(message);
+            } else {
+                first_overflow = Some(message);
+                break;
+            }
+        }
+        let last_single = last_single.unwrap();
+        let first_overflow = first_overflow.unwrap();
+        assert_eq!(account_qr_frames(&last_single).unwrap().len(), 1);
+        assert!(matches!(
+            account_qr_frames(&first_overflow),
+            Err(StableError::TransportLimit)
+        ));
+        assert!(qr_frames(&first_overflow).unwrap().len() > 1);
+    }
+
+    #[test]
+    fn base_and_passphrase_accounts_keep_canonical_bytes_and_commitments_on_both_networks() {
+        let passphrase = NativePassphrase::from_utf8("Café".as_bytes().to_vec().into()).unwrap();
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let mut words = [0; WORD_COUNT];
+            words[23] = 102;
+            let draft = VaultDraft::restore_for_network(&words, network).unwrap();
+            let answers = Zeroizing::new(
+                draft
+                    .confirmation_positions()
+                    .map(|position| words[position as usize]),
+            );
+            let material = draft.confirm(answers.as_slice()).unwrap();
+
+            let base = material.account_export().unwrap();
+            let hidden = material
+                .account_export_with_passphrase(&passphrase)
+                .unwrap();
+            let paired = material.paired_account_export().unwrap();
+            let paired_hidden = material
+                .paired_account_export_with_passphrase(&passphrase)
+                .unwrap();
+            let messages = [
+                Message::AccountExport(base),
+                Message::AccountExport(hidden),
+                Message::AccountPairingEnvelopeV1(Box::new(
+                    material.account_pairing_envelope(paired).unwrap(),
+                )),
+                Message::AccountPairingEnvelopeV1(Box::new(
+                    material
+                        .account_pairing_envelope_with_passphrase(paired_hidden, &passphrase)
+                        .unwrap(),
+                )),
+            ];
+
+            for message in messages {
+                let before = message.encode().unwrap();
+                let before_commitment = match &message {
+                    Message::AccountExport(account) => account.account_commitment,
+                    Message::AccountPairingEnvelopeV1(envelope) => {
+                        envelope.base_account.account_commitment
+                    }
+                    _ => unreachable!(),
+                };
+                assert_eq!(Message::decode(&before).unwrap().encode().unwrap(), before);
+                assert_eq!(account_qr_frames(&message).unwrap().len(), 1);
+                assert_eq!(message.encode().unwrap(), before);
+                let after_commitment = match &message {
+                    Message::AccountExport(account) => account.account_commitment,
+                    Message::AccountPairingEnvelopeV1(envelope) => {
+                        envelope.base_account.account_commitment
+                    }
+                    _ => unreachable!(),
+                };
+                assert_eq!(after_commitment, before_commitment);
+            }
         }
     }
 

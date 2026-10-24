@@ -36,6 +36,12 @@ final class RecordingSharedSpendService implements SharedSpendService {
   final _messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final PlatformSharedSpendService _platform;
+
+  @override
+  void prepareAdoptedSession(SharedSpendScanSession session) {
+    _platform.prepareAdoptedSession(session);
+  }
+
   final Map<String, dynamic> _review;
   final bool canonicalRound;
   final bool autoClose;

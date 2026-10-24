@@ -766,7 +766,7 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("shared-spend-v2-review.png")
     slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
-    wait("Show to your wallet app")
+    wait("Step 2 of 2")
     let response = app.images.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")
     ).firstMatch
@@ -1023,7 +1023,7 @@ final class AppFlowUITests: XCTestCase {
 
   @discardableResult
   private func captureCanonicalSigningRoundResponse(profile: String, suffix: String) -> Int {
-    wait("Show to your wallet app")
+    wait("Step 2 of 2")
     return captureNativeProducerQr(
       profile: profile, label: "Signed response QR", suffix: suffix)
   }
@@ -1128,7 +1128,7 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     XCTAssertEqual(scenario, "consumed_lease_replay")
-    wait("Show to your wallet app")
+    wait("Step 2 of 2")
     let responseQr = app.images
       .matching(NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")).firstMatch
     XCTAssertTrue(responseQr.waitForExistence(timeout: 15))
@@ -1340,7 +1340,7 @@ final class AppFlowUITests: XCTestCase {
       .press(forDuration: 0.15, thenDragTo:
         slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
     authenticate("Allow")
-    wait("Show to your wallet app")
+    wait("Step 2 of 2")
     let response = app.images.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")
     ).firstMatch
@@ -1351,7 +1351,7 @@ final class AppFlowUITests: XCTestCase {
     add(responseCapture)
     tap("Done")
     waitForLockedHome()
-    XCTAssertFalse(element("Show to your wallet app").exists)
+    XCTAssertFalse(element("Step 2 of 2").exists)
   }
 
   func testCurrentSharedPairingOrdinaryFlow() throws {
@@ -1389,7 +1389,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
-    wait("Show to your wallet app")
+    wait("Step 2 of 2")
     let responseConsumed = DarwinSignal(test: self, name: prefix + "response-consumed")
     _ = try captureCanonicalPairedQr(
       namespace: namespace, label: "Signed response QR", phase: "response")
@@ -1433,7 +1433,7 @@ final class AppFlowUITests: XCTestCase {
       .press(forDuration: 0.15, thenDragTo:
         slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
     authenticate("Allow")
-    wait("Show to your wallet app")
+    wait("Step 2 of 2")
     let responseFrames = captureCurrentSharedQr(
       namespace: namespace, label: "Signed response QR", suffix: "response")
     let consumed = DarwinSignal(test: self, name: prefix + "response-consumed")
@@ -2118,7 +2118,7 @@ final class AppFlowUITests: XCTestCase {
       observed("slide-approved")
       authenticate("Allow")
       observed("finish-authenticated")
-      wait("Show to your wallet app")
+      wait("Step 2 of 2")
       if Self.nativeCorpusDescriptor?.schema == "seal.ios-native-immediate-ui.v1",
          let expected = Self.nativeCorpusDescriptor?.cases.first(where: { $0.profile == profile }) {
         verifyNativeImmediateResponse(expected)
@@ -2129,7 +2129,7 @@ final class AppFlowUITests: XCTestCase {
       captureNativeProducer(profile, "response")
       tap("Done")
       waitForLockedHome()
-      XCTAssertFalse(element("Show to your wallet app").exists)
+      XCTAssertFalse(element("Step 2 of 2").exists)
       observed("response-hidden-home")
       captureNativeProducer(profile, "complete")
       observed("native-cleanup-captured")
@@ -3393,7 +3393,7 @@ final class AppFlowUITests: XCTestCase {
     slideToApprove(currentSharedSigningAction())
     authenticate("Deny")
     wait("Signing stopped. Scan a new request when you are ready.")
-    XCTAssertFalse(element("Show to your wallet app").exists)
+    XCTAssertFalse(element("Step 2 of 2").exists)
     capturePassphraseEvidence("signingDenied")
 
     tap("Try again")
@@ -3403,7 +3403,7 @@ final class AppFlowUITests: XCTestCase {
     capturePassphraseEvidence("secondReview")
     slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
-    wait("Show to your wallet app")
+    wait("Step 2 of 2")
     capturePassphraseEvidence("signed")
     let responseQrFrames = captureExpandedResponse(profile: "passphrase-hidden")
     tap("Done")

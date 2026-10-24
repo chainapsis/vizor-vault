@@ -17,6 +17,7 @@ import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/unified_scan_fakes.dart';
 
 const _sharedChannel = MethodChannel('com.chainapsis.seal/native');
 
@@ -98,9 +99,8 @@ void main() {
               'id': id,
               'status': 'closed',
             },
-            _ => throw StateError(
-              'Unexpected shared route call ${call.method}',
-            ),
+            _ =>
+              throw StateError('Unexpected shared route call ${call.method}'),
           };
         });
         addTearDown(
@@ -109,7 +109,9 @@ void main() {
 
         final signer = VaultController(CustodyObservationNative());
         final service = RecordingSharedSpendService();
+        final unified = RecordingUnifiedScanService();
         addTearDown(service.dispose);
+        addTearDown(unified.dispose);
         final app = AppController(
           signer,
           passphraseService: PassphraseFake(),
@@ -120,6 +122,8 @@ void main() {
           accountService: RecordingAccountService(),
           sharedSpendService: service,
           requestCameraService: RequestCamera(),
+          unifiedScanService: unified,
+          unifiedCameraService: RequestCamera(),
         );
         addTearDown(() async {
           await app.requests.close();
@@ -135,10 +139,11 @@ void main() {
               key: boundary,
               child: ProductShell(
                 controller: app,
-                cameraBuilder: (_, _) => const ColoredBox(
-                  key: ValueKey('request-camera'),
-                  color: Colors.black,
-                ),
+                cameraBuilder:
+                    (_, _) => const ColoredBox(
+                      key: ValueKey('request-camera'),
+                      color: Colors.black,
+                    ),
               ),
             ),
           ),
@@ -149,11 +154,13 @@ void main() {
         await _pumpSharedRoute(tester);
         await tester.tap(find.text('Scan request').hitTestable());
         await _pumpSharedRoute(tester);
+        unified.emitCandidate();
+        await _pumpSharedRoute(tester);
         expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
         expect(find.text('Start scan'), findsNothing);
         expect(find.text('Cancel').hitTestable(), findsOneWidget);
 
-        final firstId = service.starts.single;
+        final firstId = unified.starts.single;
         service.emitScanReady(firstId);
         await _pumpSharedRoute(tester);
         service.emitReview(firstId);
@@ -210,7 +217,10 @@ void main() {
         await _pumpSharedRoute(tester);
         await tester.tap(find.text('Scan request').hitTestable());
         await _pumpSharedRoute(tester);
-        expect(service.starts, hasLength(2));
+        unified.emitCandidate();
+        await _pumpSharedRoute(tester);
+        expect(unified.starts, hasLength(2));
+        expect(service.starts, isEmpty);
         expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
         expect(find.text('Start scan'), findsNothing);
         expect(
@@ -247,7 +257,9 @@ void main() {
 
       final signer = VaultController(CustodyObservationNative());
       final service = RecordingSharedSpendService();
+      final unified = RecordingUnifiedScanService();
       addTearDown(service.dispose);
+      addTearDown(unified.dispose);
       addTearDown(signer.dispose);
       await tester.pumpWidget(
         VaultApp(
@@ -260,10 +272,13 @@ void main() {
           accountService: RecordingAccountService(),
           sharedSpendService: service,
           requestCameraService: RequestCamera(),
-          cameraBuilder: (_, _) => const ColoredBox(
-            key: ValueKey('request-camera'),
-            color: Colors.black,
-          ),
+          unifiedScanService: unified,
+          unifiedCameraService: RequestCamera(),
+          cameraBuilder:
+              (_, _) => const ColoredBox(
+                key: ValueKey('request-camera'),
+                color: Colors.black,
+              ),
         ),
       );
       await tester.pumpAndSettle();
@@ -271,7 +286,9 @@ void main() {
       await tester.ensureVisible(find.text('Scan request'));
       await tester.tap(find.text('Scan request').hitTestable());
       await _pumpSharedRoute(tester);
-      final scanningId = service.starts.single;
+      unified.emitCandidate();
+      await _pumpSharedRoute(tester);
+      final scanningId = unified.starts.single;
       expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
 
       binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -293,7 +310,9 @@ void main() {
       await tester.ensureVisible(find.text('Scan request'));
       await tester.tap(find.text('Scan request').hitTestable());
       await _pumpSharedRoute(tester);
-      final responseId = service.starts.last;
+      unified.emitCandidate();
+      await _pumpSharedRoute(tester);
+      final responseId = unified.starts.last;
       expect(responseId, isNot(scanningId));
       expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
       service.emitScanReady(responseId);
@@ -331,7 +350,10 @@ void main() {
       await tester.ensureVisible(find.text('Scan request'));
       await tester.tap(find.text('Scan request').hitTestable());
       await _pumpSharedRoute(tester);
-      expect(service.starts, hasLength(3));
+      unified.emitCandidate();
+      await _pumpSharedRoute(tester);
+      expect(unified.starts, hasLength(3));
+      expect(service.starts, isEmpty);
       expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
       expect(find.text('Start scan'), findsNothing);
       await tester.tap(find.text('Cancel'));

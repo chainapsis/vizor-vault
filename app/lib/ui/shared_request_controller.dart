@@ -10,6 +10,7 @@ import '../data/native_support_diagnostic.dart';
 import '../data/privacy_events.dart';
 import '../data/shared_response_frame_source.dart';
 import '../data/shared_spend_service.dart';
+import '../data/unified_scan_service.dart';
 import '../data/qr_lifetime.dart';
 import '../data/signer_network.dart';
 import '../data/spend_review.dart';
@@ -114,6 +115,32 @@ enum ResponseFailureBoundary {
   final String supportLabel;
 }
 
+/// Exact owner/generation snapshot for one remaining-round exit decision.
+///
+/// The UI must revalidate this after asynchronous confirmation. It grants no
+/// cleanup authority by itself and cannot be reused for a replacement owner.
+final class RemainingRoundExitFence {
+  const RemainingRoundExitFence._(this.operationId, this.generation);
+
+  final String operationId;
+  final int generation;
+}
+
+final class SharedRequestAdoption {
+  const SharedRequestAdoption._(this._operation, this._state, this._deadline);
+
+  final _SharedRequestOperation _operation;
+  final UnifiedRequestState _state;
+  final Duration? _deadline;
+}
+
+final class SharedRequestAdoptionCommit {
+  const SharedRequestAdoptionCommit._(this._adoption, this._deadline);
+
+  final SharedRequestAdoption _adoption;
+  final Duration? _deadline;
+}
+
 /// Presents a native-owned shared spend without retaining QR frame payloads.
 ///
 /// Native code owns the scan, authorization and response bytes. This
@@ -210,6 +237,53 @@ final class SharedRequestController extends ChangeNotifier {
   bool get hasCleanupFault => _cleanupFault;
   bool get hasUnconfirmedResponse => _hasUnconfirmedResponse;
   bool get signedResponseExpired => _signedResponseExpired;
+  bool _lifetimeIsLive(QrLifetime? lifetime, Duration? deadline) {
+    if (lifetime is UntimedQrLifetime) return true;
+    return lifetime is TimedQrLifetime && deadline != null && _now() < deadline;
+  }
+
+  bool get _requiresRemainingRoundConfirmation {
+    final current = _operation;
+    final previous = current?.responseReview;
+    if (_disposed ||
+        !_active ||
+        current == null ||
+        current.cleanup != null ||
+        !current.canonicalRound ||
+        !current.retainedOwner) {
+      return false;
+    }
+    final retainedLive = _lifetimeIsLive(
+      _retainedResponseLifetime,
+      _retainedResponseDeadline,
+    );
+    final activeLive = _lifetimeIsLive(_budgetLifetime, _deadline);
+    final previousHasMore =
+        previous is SharedRoundReviewReady && !previous.review.finalRound;
+    return switch (phase) {
+      RequestPhase.responded => previousHasMore && retainedLive,
+      RequestPhase.permission ||
+      RequestPhase.authenticating => previousHasMore && retainedLive,
+      RequestPhase.scanning ||
+      RequestPhase.verifying => previousHasMore && (activeLive || retainedLive),
+      RequestPhase.reviewing => _review is SharedRoundReviewReady && activeLive,
+      RequestPhase.authorizing => _review is SharedRoundReviewReady,
+      _ => false,
+    };
+  }
+
+  RemainingRoundExitFence? get remainingRoundExitFence {
+    final current = _operation;
+    return _requiresRemainingRoundConfirmation && current != null
+        ? RemainingRoundExitFence._(current.id, _generation)
+        : null;
+  }
+
+  bool acceptsRemainingRoundExitFence(RemainingRoundExitFence fence) =>
+      _requiresRemainingRoundConfirmation &&
+      _operation?.id == fence.operationId &&
+      _generation == fence.generation;
+
   bool get canRedisplayResponse =>
       !_disposed &&
       _active &&
@@ -224,8 +298,8 @@ final class SharedRequestController extends ChangeNotifier {
               _now() < _retainedResponseDeadline!));
   String get unconfirmedResponseMessageForCurrent =>
       _hasUnconfirmedVotingSignature
-      ? unconfirmedVotingSignatureMessage
-      : unconfirmedResponseMessage;
+          ? unconfirmedVotingSignatureMessage
+          : unconfirmedResponseMessage;
   CustodyFault? get custodyFault => _custodyFault;
   NativeSupportDiagnostic? get supportDiagnostic => _supportDiagnostic;
   ResponseFailureBoundary? get responseFailureBoundary =>
@@ -396,6 +470,117 @@ final class SharedRequestController extends ChangeNotifier {
     _resume = null;
   }
 
+  SharedRequestAdoption prepareUnifiedSelection(
+    SharedSpendScanSession session,
+    UnifiedRequestState state,
+  ) {
+    if (_disposed ||
+        !_active ||
+        _cleanupFault ||
+        _custodyFault != null ||
+        phase != RequestPhase.idle ||
+        _operation != null ||
+        session.stagedFinalCandidate) {
+      throw const NativeFailure('invalid_shared_spend_session');
+    }
+    ++_generation;
+    final current = _SharedRequestOperation(session.id)..session = session;
+    _service.prepareAdoptedSession(session);
+    _observeLifetime(current, session.lifetime);
+    _operation = current;
+    final deadline = switch (session.lifetime) {
+      TimedQrLifetime(:final remaining) => _now() + remaining,
+      UntimedQrLifetime() => null,
+    };
+    return SharedRequestAdoption._(current, state, deadline);
+  }
+
+  SharedRequestAdoptionCommit prepareUnifiedSelectionCommit(
+    SharedRequestAdoption adoption,
+    QrLifetime maximumLifetime,
+  ) {
+    final current = adoption._operation;
+    if (_disposed ||
+        !_active ||
+        !identical(_operation, current) ||
+        current.cleanup != null ||
+        phase != RequestPhase.idle) {
+      throw const NativeFailure('invalid_shared_spend_session');
+    }
+    return SharedRequestAdoptionCommit._(
+      adoption,
+      _adoptionDeadline(adoption, maximumLifetime),
+    );
+  }
+
+  void commitUnifiedSelection(SharedRequestAdoptionCommit prepared) {
+    final adoption = prepared._adoption;
+    final current = adoption._operation;
+    if (_disposed ||
+        !_active ||
+        !identical(_operation, current) ||
+        current.cleanup != null ||
+        phase != RequestPhase.idle) {
+      throw const NativeFailure('invalid_shared_spend_session');
+    }
+    _settledOutcome = null;
+    _supportDiagnostic = null;
+    _responseFailureBoundary = null;
+    _responseFailureCode = null;
+    _hasUnconfirmedResponse = false;
+    _hasUnconfirmedVotingSignature = false;
+    _signedResponseExpired = false;
+    _approvalAttempt = 0;
+    uniqueFragments = 0;
+    expectedFragments = 0;
+    message = null;
+    phase =
+        adoption._state == UnifiedRequestState.scanning
+            ? RequestPhase.scanning
+            : RequestPhase.verifying;
+    _setAdoptionBudget(prepared._deadline);
+    _notify();
+    if (adoption._state == UnifiedRequestState.scanReady) {
+      unawaited(_completeScanReady(current, handle: current.session!.handle));
+    }
+  }
+
+  Duration? _adoptionDeadline(
+    SharedRequestAdoption adoption,
+    QrLifetime maximumLifetime,
+  ) {
+    final selected = adoption._operation.session!.lifetime;
+    if (selected is UntimedQrLifetime && maximumLifetime is UntimedQrLifetime) {
+      return null;
+    }
+    if (selected is! TimedQrLifetime ||
+        maximumLifetime is! TimedQrLifetime ||
+        adoption._deadline == null) {
+      throw const NativeFailure('invalid_shared_spend_session');
+    }
+    final maximumDeadline = _now() + maximumLifetime.remaining;
+    final deadline =
+        adoption._deadline! < maximumDeadline
+            ? adoption._deadline!
+            : maximumDeadline;
+    if (_now() >= deadline) throw const NativeFailure('expired');
+    return deadline;
+  }
+
+  void _setAdoptionBudget(Duration? deadline) {
+    _clearBudget();
+    if (deadline == null) {
+      _budgetLifetime = const UntimedQrLifetime();
+      return;
+    }
+    _deadline = deadline;
+    final remaining = deadline - _now();
+    _budgetLifetime = TimedQrLifetime(
+      remaining > Duration.zero ? remaining : Duration.zero,
+    );
+    _armBudget(remaining.inMilliseconds < 0 ? 0 : remaining.inMilliseconds);
+  }
+
   Future<void> start() async {
     if (!canStart) return;
     _settledOutcome = null;
@@ -506,9 +691,10 @@ final class SharedRequestController extends ChangeNotifier {
       }
       unawaited(
         close(
-          message: current.revokedWhileSigning
-              ? 'Signing stopped. Scan a new request when you are ready.'
-              : 'Request closed. Start a new scan when you are ready.',
+          message:
+              current.revokedWhileSigning
+                  ? 'Signing stopped. Scan a new request when you are ready.'
+                  : 'Request closed. Start a new scan when you are ready.',
         ),
       );
       return;
@@ -589,6 +775,13 @@ final class SharedRequestController extends ChangeNotifier {
     // profile. Linked flows return the remainder of their original lifetime.
     _setPhaseBudget(event.lifetime);
     _notify();
+    await _completeScanReady(current, handle: event.handle);
+  }
+
+  Future<void> _completeScanReady(
+    _SharedRequestOperation current, {
+    required String handle,
+  }) async {
     final generation = _generation;
     final operationId = current.id;
     try {
@@ -613,7 +806,7 @@ final class SharedRequestController extends ChangeNotifier {
       current.scanHiddenAcknowledgementStarted = true;
       final outcome = await _service.acknowledgeRoundScanHidden(
         current.id,
-        event.handle,
+        handle,
       );
       if (_disposed ||
           !identical(_operation, current) ||
@@ -656,9 +849,8 @@ final class SharedRequestController extends ChangeNotifier {
           }
           current.stagedFinalCandidate = false;
           if (current.id != response.id) current.responseIsVoting = false;
-          final retainedReview = current.id == response.id
-              ? current.responseReview
-              : null;
+          final retainedReview =
+              current.id == response.id ? current.responseReview : null;
           current.canonicalRound = true;
           current.id = response.id;
           _publishResponse(
@@ -686,9 +878,10 @@ final class SharedRequestController extends ChangeNotifier {
         event.network != _expectedNetwork) {
       unawaited(
         close(
-          message: event.network != _expectedNetwork
-              ? wrongNetworkMessage
-              : 'The request could not be verified. Scan it again.',
+          message:
+              event.network != _expectedNetwork
+                  ? wrongNetworkMessage
+                  : 'The request could not be verified. Scan it again.',
         ),
       );
       return;
@@ -824,8 +1017,9 @@ final class SharedRequestController extends ChangeNotifier {
       final outcome = await Future.any<_FinishOutcome>([
         raw.then<_FinishOutcome>(
           _FinishCompleted.new,
-          onError: (Object failure, StackTrace stackTrace) =>
-              _FinishFailed(failure, stackTrace),
+          onError:
+              (Object failure, StackTrace stackTrace) =>
+                  _FinishFailed(failure, stackTrace),
         ),
         current.cleanupStarted.future.then<_FinishOutcome>(
           (_) => const _FinishClosing(),
@@ -1087,17 +1281,20 @@ final class SharedRequestController extends ChangeNotifier {
     _responseSource = null;
     uniqueFragments = 0;
     expectedFragments = 0;
-    this.message = _hasUnconfirmedResponse
-        ? unconfirmedResponseMessageForCurrent
-        : message;
+    this.message =
+        _hasUnconfirmedResponse
+            ? unconfirmedResponseMessageForCurrent
+            : message;
 
     if (current == null) {
-      _settledOutcome = _cleanupFault || _custodyFault != null
-          ? PrivateCloseOutcome.failed
-          : PrivateCloseOutcome.released;
-      phase = _cleanupFault || _custodyFault != null
-          ? RequestPhase.blocked
-          : RequestPhase.idle;
+      _settledOutcome =
+          _cleanupFault || _custodyFault != null
+              ? PrivateCloseOutcome.failed
+              : PrivateCloseOutcome.released;
+      phase =
+          _cleanupFault || _custodyFault != null
+              ? RequestPhase.blocked
+              : RequestPhase.idle;
       _notify();
       return Future<void>.value();
     }
@@ -1188,19 +1385,21 @@ final class SharedRequestController extends ChangeNotifier {
     }
     if (failed) _cleanupFault = true;
     if (identical(_operation, current)) {
-      _operation = !failed && retainOwner
-          ? (_SharedRequestOperation(current.id)
-              ..canonicalRound = true
-              ..retainedOwner = true
-              ..responseReview = current.responseReview
-              ..responseIsVoting = current.responseIsVoting)
-          : null;
+      _operation =
+          !failed && retainOwner
+              ? (_SharedRequestOperation(current.id)
+                ..canonicalRound = true
+                ..retainedOwner = true
+                ..responseReview = current.responseReview
+                ..responseIsVoting = current.responseIsVoting)
+              : null;
     }
     if (failed || !retainOwner) _retainedResponseTimer?.cancel();
     _custodyFault ??= current.terminalFault;
-    phase = _cleanupFault || _custodyFault != null
-        ? RequestPhase.blocked
-        : RequestPhase.idle;
+    phase =
+        _cleanupFault || _custodyFault != null
+            ? RequestPhase.blocked
+            : RequestPhase.idle;
     if (_cleanupFault) {
       message = cleanupMessage;
     } else if (_hasUnconfirmedResponse) {
@@ -1209,11 +1408,12 @@ final class SharedRequestController extends ChangeNotifier {
       message = walletAccessMessage;
     }
     _recordProtectedReadReturn(current);
-    _settledOutcome = _cleanupFault || _custodyFault != null
-        ? PrivateCloseOutcome.failed
-        : _operation == null
-        ? PrivateCloseOutcome.released
-        : PrivateCloseOutcome.retainedResponse;
+    _settledOutcome =
+        _cleanupFault || _custodyFault != null
+            ? PrivateCloseOutcome.failed
+            : _operation == null
+            ? PrivateCloseOutcome.released
+            : PrivateCloseOutcome.retainedResponse;
     _notify();
     done.complete();
   }
@@ -1230,8 +1430,8 @@ final class SharedRequestController extends ChangeNotifier {
     }
     current.readReturn =
         failure is NativeFailure && NativeFailureInfo(failure).deferred
-        ? ProtectedReadReturn.notAdmitted
-        : ProtectedReadReturn.returned;
+            ? ProtectedReadReturn.notAdmitted
+            : ProtectedReadReturn.returned;
     if (current.readReturn == ProtectedReadReturn.returned) {
       ++_protectedReadSerial;
     }
@@ -1280,16 +1480,18 @@ final class SharedRequestController extends ChangeNotifier {
         failure.code == 'storage') {
       _cleanupFault = true;
     }
-    phase = _cleanupFault || _custodyFault != null
-        ? RequestPhase.blocked
-        : RequestPhase.idle;
-    message = _cleanupFault
-        ? cleanupMessage
-        : _custodyFault != null
-        ? walletAccessMessage
-        : current.revokedWhileSigning
-        ? _failureMessage(failure, signing: true)
-        : 'Request closed. Start a new scan when you are ready.';
+    phase =
+        _cleanupFault || _custodyFault != null
+            ? RequestPhase.blocked
+            : RequestPhase.idle;
+    message =
+        _cleanupFault
+            ? cleanupMessage
+            : _custodyFault != null
+            ? walletAccessMessage
+            : current.revokedWhileSigning
+            ? _failureMessage(failure, signing: true)
+            : 'Request closed. Start a new scan when you are ready.';
     _notify();
   }
 
