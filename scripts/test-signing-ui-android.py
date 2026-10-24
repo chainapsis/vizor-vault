@@ -147,8 +147,34 @@ class SigningUiAndroidTest(unittest.TestCase):
             "doneTerminallyRetiresOwner": True,
             "continuationUsesPrivateNativePrefix": not voting,
             "votingReviewValidated": voting,
+            "finalNative": {"ownerPresent": False, "passivePresent": False, "selectedOwnerCount": 0},
+            "unifiedHandoffs": self.handoffs(invocation),
         }
         return apk, evidence
+
+    @staticmethod
+    def handoffs(invocation):
+        counts = {"ordinary": [9, None, 10], "continuation": [10],
+                  "voting-single": [12], "voting-multi": [23]}[invocation]
+        result = []
+        for count in counts:
+            row = {"cameraAuthorized": True, "neutralFragments": 1, "closedCount": 1, "stopEvidence": "CLOSED"}
+            if count is None:
+                row["retiredWithoutSelection"] = True
+            else:
+                row.update(hiddenAdoptionObserved=True, selection="request", selectedTailFirstOrdinal=2,
+                           selectedTailCount=count - 1, firstFragmentReinjected=False)
+            result.append(row)
+        return result
+
+    def test_unified_handoff_requires_real_stop_hidden_and_no_first_fragment_reinjection(self):
+        for key, bad in (("closedCount", 0), ("stopEvidence", "NEVER_STARTED"),
+                         ("hiddenAdoptionObserved", False), ("firstFragmentReinjected", True),
+                         ("selectedTailFirstOrdinal", 1), ("cameraAuthorized", False)):
+            rows = self.handoffs("continuation")
+            rows[0][key] = bad
+            with self.subTest(key=key), self.assertRaises(MODULE.AdapterError):
+                MODULE.validate_unified_handoffs(rows, "continuation")
 
     def test_each_profile_requires_exact_cases_apk_fixtures_and_done_evidence(self):
         for invocation in MODULE.PROFILES:

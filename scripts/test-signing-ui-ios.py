@@ -387,12 +387,15 @@ class SigningUiIosTest(unittest.TestCase):
     @staticmethod
     def final_home():
         return {"source": "NativeBridge.signingRounds.hasOwner", "witness": "post-done-home",
-                "canonicalOwnerPresent": False, "observations": 1}
+                "canonicalOwnerPresent": False, "observations": 1,
+                "unifiedOwnerPresent": False, "unifiedPassivePresent": False}
 
     def test_final_home_requires_fresh_canonical_zero_not_legacy_or_setup(self):
         MODULE["validate_final_home"](self.final_home())
         invalid = [None, {}, {"sharedOwner": False}]
         for key, values in {"canonicalOwnerPresent": [True, 0, "false", None],
+                            "unifiedOwnerPresent": [True, 0, "false", None],
+                            "unifiedPassivePresent": [True, 0, "false", None],
                             "witness": ["setup", "response-visible"],
                             "source": ["sharedSpends.hasOwner"],
                             "observations": [0, 2, True]}.items():
@@ -406,7 +409,12 @@ class SigningUiIosTest(unittest.TestCase):
         evidence = {"schema": "seal.ios-signing-round-app-e2e.v1", "network": "testnet",
                     "signingRound": {"profile": "two-round", "scanCount": 2,
                                      "reviewCalls": 2, "approveCalls": 2, "finishCalls": 2,
-                                     "finalHome": self.final_home()}}
+                                     "finalHome": self.final_home(), "unifiedHandoffs": [{
+                                         "cameraAuthorized": True, "neutralFragments": 1, "closedCount": 1,
+                                         "stopConfirmed": True, "stopEvidence": "CLOSED", "hiddenAdoptionObserved": True,
+                                         "selection": "request", "selectedAckObserved": True,
+                                         "selectedTailFirstOrdinal": 2, "selectedTailCount": 9,
+                                         "firstFragmentReinjected": False}]}}
         MODULE["validate_app_evidence"](evidence, "two-round")
         evidence["signingRound"]["finishCalls"] = 1
         with self.assertRaises(AdapterError):

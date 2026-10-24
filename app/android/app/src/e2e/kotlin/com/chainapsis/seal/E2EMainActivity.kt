@@ -1014,6 +1014,25 @@ class E2EMainActivity : MainActivity() {
     @Volatile internal var sharedSpendAfterCameraStop: org.json.JSONObject? = null
     @Volatile internal var sharedSpendResponse: ByteArray? = null
     @Volatile internal var pairingContextExport: ByteArray? = null
+    internal val unifiedCaptures = E2EUnifiedCaptures()
+    internal var unifiedAddressFixture: String? = null
+
+    internal fun unifiedOperationForObservation(): Any? {
+        check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+        val lazy = MainActivity::class.java.getDeclaredField("unifiedScans\$delegate")
+            .apply { isAccessible = true }.get(this) as Lazy<*>
+        val coordinator = checkNotNull(lazy.value)
+        return coordinator.javaClass.getDeclaredField("operation").apply { isAccessible = true }.get(coordinator)
+    }
+
+    internal fun unifiedRuntimeDiagnostic(): org.json.JSONObject {
+        val operation = unifiedOperationForObservation()
+        val selection = operation?.javaClass?.getDeclaredField("selection")
+            ?.apply { isAccessible = true }?.get(operation)
+        return org.json.JSONObject().put("ownerPresent", operation != null)
+            .put("passivePresent", selection != null)
+    }
+
     @Volatile internal var twoAppRequestFrames: List<String>? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
 

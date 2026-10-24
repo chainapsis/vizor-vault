@@ -391,6 +391,23 @@ def validate_round(value: object, expected: tuple[str, int, int], app_apk: Path)
     return value
 
 
+def validate_unified_handoffs(value: object, invocation: str) -> None:
+    first_count = {"ordinary": 9, "continuation": 10, "voting-single": 12, "voting-multi": 23}[invocation]
+    counts = [first_count, None, 10] if invocation == "ordinary" else [first_count]
+    if not isinstance(value, list) or len(value) != len(counts):
+        raise AdapterError("missing exact neutral handoffs")
+    for record, count in zip(value, counts):
+        expected = {"cameraAuthorized": True, "neutralFragments": 1,
+                    "closedCount": 1, "stopEvidence": "CLOSED"}
+        if count is None:
+            expected["retiredWithoutSelection"] = True
+        else:
+            expected.update(hiddenAdoptionObserved=True, selection="request", selectedTailFirstOrdinal=2,
+                            selectedTailCount=count - 1, firstFragmentReinjected=False)
+        if (record != expected or any(type(record.get(k)) is not type(v) for k, v in expected.items())):
+            raise AdapterError("unified intake did not close, hide and transfer exactly once")
+
+
 def validate_evidence(value: dict, invocation: str, app_apk: Path,
                       expected_app_sha: str) -> list[dict]:
     bounded_regular(app_apk, 512 * 1024 * 1024, "installed fixture app APK")
@@ -401,7 +418,7 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
         "schema", "syntheticOnly", "network", "profile", "pairingSha256",
         "hiddenOpen", "hiddenPairing", "hiddenBackground", "cases",
         "badStageRejectedBeforeProtectedRead", "doneTerminallyRetiresOwner",
-        "continuationUsesPrivateNativePrefix", "votingReviewValidated",
+        "continuationUsesPrivateNativePrefix", "votingReviewValidated", "unifiedHandoffs", "finalNative",
     }
     profile = PROFILES[invocation] or "all"
     voting = invocation.startswith("voting-")
@@ -417,6 +434,12 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
             or value.get("continuationUsesPrivateNativePrefix") is not (not voting)
             or value.get("votingReviewValidated") is not voting):
         raise AdapterError("Android signing-round aggregate evidence changed")
+    validate_unified_handoffs(value.get("unifiedHandoffs"), invocation)
+    final = value.get("finalNative")
+    if (final != {"ownerPresent": False, "passivePresent": False, "selectedOwnerCount": 0}
+            or final.get("ownerPresent") is not False or final.get("passivePresent") is not False
+            or type(final.get("selectedOwnerCount")) is not int):
+        raise AdapterError("selected or unified/passive owner remains after Done")
     cases = value.get("cases")
     expected = EXPECTED_ROUNDS[invocation]
     if not isinstance(cases, list) or len(cases) != len(expected):

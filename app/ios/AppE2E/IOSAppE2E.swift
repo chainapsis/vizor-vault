@@ -24,6 +24,119 @@ private let iosSigningRoundFinalHomeCallback: CFNotificationCallback = { _, _, _
   IOSSigningRoundE2E.observeFinalHome()
 }
 
+private let iosUnifiedScanExitCallback: CFNotificationCallback = { _, _, _, _, _ in
+  DispatchQueue.main.async { IOSUnifiedScanE2E.observeExit() }
+}
+
+private enum IOSUnifiedScanE2E {
+  static var supplement: Bool {
+    ProcessInfo.processInfo.arguments.contains("--seal-unified-scan-supplement")
+  }
+  private static var prefix: String?
+  private static var supplementIndex = 0
+  private static var baselineReads: Int?
+  private static var snapshot: (() -> IOSAppE2ERuntimeSnapshot)?
+  private(set) static var exits: [[String: Any]] = []
+
+  static func configure(_ read: @escaping () -> IOSAppE2ERuntimeSnapshot) {
+    guard supplement else { return }
+    snapshot = read
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      iosUnifiedScanExitCallback, "com.chainapsis.seal.unified-scan-e2e.observe-exit" as CFString,
+      nil, .deliverImmediately)
+  }
+
+  static func observeExit() {
+    precondition(Thread.isMainThread)
+    let value = snapshot!()
+    let clean = !value.canonicalSigningOwner && !value.sharedOwner && !value.addressOwner &&
+      !value.unifiedOwner && !value.unifiedPassive && !value.cameraOwner && !value.vaultBusy
+    let additionalReads = IOSAppE2E.keychain.reads - baselineReads!
+    exits.append(["canonicalOwnerPresent": value.canonicalSigningOwner, "addressOwnerPresent": value.addressOwner,
+      "unifiedOwnerPresent": value.unifiedOwner, "unifiedPassivePresent": value.unifiedPassive,
+      "cameraOwnerPresent": value.cameraOwner, "vaultBusy": value.vaultBusy,
+      "additionalProtectedReads": additionalReads])
+    if clean { prefix = nil }
+    IOSAppE2E.flushEvidence()
+    if clean && additionalReads == 0 {
+      CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName("com.chainapsis.seal.unified-scan-e2e.exit-zero" as CFString), nil, nil, true)
+    }
+  }
+
+  static func unsupported() {
+    records[records.count - 1]["unsupportedObserved"] = true
+    if supplement {
+      CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName("com.chainapsis.seal.unified-scan-e2e.unknown-observed" as CFString), nil, nil, true)
+    }
+  }
+
+  private(set) static var records: [[String: Any]] = []
+
+  static func begin(handle: String) -> (frames: [String], address: Int?) {
+    precondition(Thread.isMainThread && (IOSSigningRoundE2E.enabled || supplement))
+    precondition(prefix == nil && records.count < 8)
+    let authorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+    precondition(authorized)
+    let frames: [String]
+    let address: Int?
+    if supplement {
+      let sequence = ["rotated_external", "internal_change", "other_account", "unknown"]
+      precondition(supplementIndex < sequence.count)
+      let name = sequence[supplementIndex]; supplementIndex += 1
+      if name == "unknown" { frames = ["not a vault QR"]; address = nil }
+      else {
+        let input = IOSAppE2E.beginAddress(handle, name: name)
+        frames = [input.1]; address = input.0
+      }
+    } else {
+      frames = IOSSigningRoundE2E.nextFrames(advance: false); address = nil
+    }
+    if baselineReads == nil { baselineReads = IOSAppE2E.keychain.reads }
+    prefix = frames.first!
+    records.append(["cameraAuthorized": authorized, "neutralFragments": 1])
+    return (frames, address)
+  }
+
+  static func stopped(confirmed: Bool) {
+    precondition(Thread.isMainThread && confirmed && !records.isEmpty)
+    precondition(records[records.count - 1]["closedCount"] == nil)
+    records[records.count - 1]["closedCount"] = 1
+    records[records.count - 1]["stopConfirmed"] = confirmed
+    records[records.count - 1]["stopEvidence"] = "CLOSED"
+  }
+
+  static func hidden(_ value: [String: Any]) {
+    precondition(Thread.isMainThread && prefix != nil)
+    let session = value["session"] as! [String: Any]
+    precondition(value["handle"] as? String != session["handle"] as? String)
+    precondition(records[records.count - 1]["closedCount"] as? Int == 1)
+    records[records.count - 1]["hiddenAdoptionObserved"] = true
+    records[records.count - 1]["selection"] = value["selection"] as! String
+  }
+
+  static func selected() {
+    precondition(Thread.isMainThread && records.last?["hiddenAdoptionObserved"] as? Bool == true)
+    records[records.count - 1]["selectedAckObserved"] = true
+    if records.last?["selection"] as? String == "address" {
+      prefix = nil
+      records[records.count - 1]["firstFragmentReinjected"] = false
+    }
+  }
+
+  static func selectedTail(_ frames: [String]) -> [String] {
+    guard let first = prefix else { return frames } // Current retained-prefix continuation.
+    precondition(frames.first == first && records.last?["selectedAckObserved"] as? Bool == true)
+    let tail = Array(frames.dropFirst())
+    records[records.count - 1]["selectedTailFirstOrdinal"] = 2
+    records[records.count - 1]["selectedTailCount"] = tail.count
+    records[records.count - 1]["firstFragmentReinjected"] = false
+    prefix = nil
+    return tail
+  }
+}
+
 private var iosPresentationE2EEnabled: Bool {
   ProcessInfo.processInfo.arguments.contains("--seal-presentation-preferences-e2e")
 }
@@ -161,10 +274,12 @@ private enum IOSSigningRoundE2E {
       finalHome = [
         "source": "NativeBridge.signingRounds.hasOwner", "witness": "post-done-home",
         "canonicalOwnerPresent": snapshot.canonicalSigningOwner, "observations": 1,
+        "unifiedOwnerPresent": snapshot.unifiedOwner, "unifiedPassivePresent": snapshot.unifiedPassive,
       ]
       lock.unlock()
       IOSAppE2E.flushEvidence()
-      let result = snapshot.canonicalSigningOwner ? "owner-retained" : "owner-zero"
+      let retained = snapshot.canonicalSigningOwner || snapshot.unifiedOwner || snapshot.unifiedPassive
+      let result = retained ? "owner-retained" : "owner-zero"
       CFNotificationCenterPostNotification(
         CFNotificationCenterGetDarwinNotifyCenter(),
         CFNotificationName("com.chainapsis.seal.signing-round-e2e.final-home-\(result)" as CFString),
@@ -300,12 +415,12 @@ private enum IOSSigningRoundE2E {
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
 
-  static func nextFrames() -> [String] {
+  static func nextFrames(advance: Bool = true) -> [String] {
     precondition(Thread.isMainThread)
     lock.lock()
     let index = scans
-    precondition(scanBaselines.count == index + 1)
-    scans += 1
+    precondition(scanBaselines.count == index + (advance ? 1 : 0))
+    if advance { scans += 1 }
     lock.unlock()
     let selected: (caseName: String, round: Int)
     switch (profile, index) {
@@ -458,7 +573,7 @@ private enum IOSSigningRoundE2E {
       "profile": profile!.rawValue, "scanCount": scans, "reviewCalls": reviews,
       "approveCalls": approvals, "finishCalls": finishes, "redisplayCalls": redisplays,
       "finalHome": finalHome.map { $0 as Any } ?? NSNull(),
-      "scanBaselines": scanBaselines,
+      "scanBaselines": scanBaselines, "unifiedHandoffs": IOSUnifiedScanE2E.records,
       "nativeResults": nativeResults, "coordinatorRejects": coordinatorRejects,
       "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
       "backgroundCompletionVerified": backgroundCompletionVerified,
@@ -2214,7 +2329,15 @@ enum IOSAppE2E {
       })
     IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
     IOSSigningRoundE2E.configureFinalHomeSnapshot { bridge.appE2ERuntimeSnapshot() }
+    IOSUnifiedScanE2E.configure { bridge.appE2ERuntimeSnapshot() }
     return bridge
+  }
+
+  static func recordUnifiedHiddenForE2E(_ value: [String: Any]) {
+    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement { IOSUnifiedScanE2E.hidden(value) }
+  }
+  static func recordUnifiedSelectionForE2E() {
+    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement { IOSUnifiedScanE2E.selected() }
   }
 
   static func recoveryNative(_ direct: IOSDirectRecoveryNative) -> IOSRecoveryNative {
@@ -2531,7 +2654,7 @@ enum IOSAppE2E {
     }
   }
 
-  static func beginAddress(_ handle: String) -> (Int, String) {
+  static func beginAddress(_ handle: String, name: String? = nil) -> (Int, String) {
     precondition(Thread.isMainThread)
     let sequence = ["rotated_external", "rotated_external", "internal_change", "other_account"]
     precondition(addressCaptures.count < sequence.count)
@@ -2540,7 +2663,7 @@ enum IOSAppE2E {
     precondition(fixture["schema"] as? String == "seal.receive-qr-decoded.v1" && fixture["syntheticOnly"] as? Bool == true)
     let cases = fixture["cases"] as! [[String: String]]
     precondition(cases.count == 6)
-    let item = cases.first { $0["name"] == sequence[addressCaptures.count] }!
+    let item = cases.first { $0["name"] == (name ?? sequence[addressCaptures.count]) }!
     addressCaptures.append(["handle": handle, "name": item["name"]!, "address": item["address"]!, "stopped": false])
     return (addressCaptures.count - 1, item["address"]!)
   }
@@ -3182,6 +3305,10 @@ enum IOSAppE2E {
       object["signingRound"] = IOSSigningRoundE2E.evidence()
       object["syntheticOnly"] = ["vault custody", "authentication", "decoded camera frames"]
       object["network"] = "testnet"
+    }
+    if IOSUnifiedScanE2E.supplement {
+      object["unifiedHandoffs"] = IOSUnifiedScanE2E.records
+      object["unifiedExits"] = IOSUnifiedScanE2E.exits
     }
     if sharedRouteCase != nil {
       object["viewingStatusBeforeScan"] = sharedRouteViewingStatus.map { Int($0) as Any } ?? NSNull()
@@ -3867,6 +3994,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private var frames: [String] = []
   private var closed = false
   private var started = false
+  private var unifiedStopConfirmed = false
   private let cameraFixture = IOSAppE2ECameraFixture()
   private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
     guard let self else { completion(IOSQrCameraResponse.error("camera_inactive")); return }
@@ -3879,6 +4007,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     }
   }, emit: { [weak self] response, delivered in
     guard let self else { delivered(); return }
+    if self.admission.purpose == .unified {
+      if IOSQrCameraResponse.isUnifiedUnsupported(response) { IOSUnifiedScanE2E.unsupported() }
+      delivered(); return
+    }
     IOSAppE2E.recordIntakeBudgetCameraEmission(response, captureIndex: self.capture)
     IOSAppE2E.recordByteBoundaryCameraEmission(response, captureIndex: self.capture)
     if self.addressCapture == nil && !IOSAppE2E.recordsIntakeFrameCompletions {
@@ -3919,6 +4051,17 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         if confirmed { stopped() } else { self.coordinator.invalidate() }
       }
     )
+  }, stopUnified: { [weak self] stopped in
+    guard let self else { return }
+    self.cameraFixture.stop { wasRunning in
+      precondition(wasRunning)
+      let confirmed = self.bridge.confirmUnifiedCameraStopped(self.admission)
+      IOSUnifiedScanE2E.stopped(confirmed: confirmed)
+      self.unifiedStopConfirmed = confirmed
+      self.closed = true
+      if let index = self.addressCapture { IOSAppE2E.addressStopped(index) }
+      if confirmed { stopped() } else { self.coordinator.invalidate() }
+    }
   })
 
   init(frame: CGRect, viewId: Int64, arguments: Any?, messenger: FlutterBinaryMessenger, bridge: NativeBridge) {
@@ -3946,7 +4089,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       : nil
     retiredAdmission = intakeInput?.retiredAdmission
     retiredFrame = intakeInput?.retiredFrame
-    if admission.purpose == .receiveAddress {
+    if admission.purpose == .unified {
+      let input = IOSUnifiedScanE2E.begin(handle: handle)
+      addressCapture = input.address; capture = -1; frames = [input.frames.first!]
+    } else if admission.purpose == .receiveAddress {
       let input = IOSAppE2E.beginAddress(handle)
       addressCapture = input.0
       capture = -1
@@ -4003,6 +4149,9 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           precondition((1...128).contains(frames.count) && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
         }
       }
+    }
+    if admission.purpose == .requestReview && IOSSigningRoundE2E.enabled {
+      frames = IOSUnifiedScanE2E.selectedTail(frames)
     }
     channel = FlutterMethodChannel(name: "com.chainapsis.seal/qr-camera/\(viewId)", binaryMessenger: messenger)
     surface = UILabel(frame: frame)
@@ -4075,12 +4224,12 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private func stop() {
     closed = true
     coordinator.invalidate()
-    bridge.releaseCamera(admission)
+    if !unifiedStopConfirmed { bridge.releaseCamera(admission) }
   }
   deinit {
     channel.setMethodCallHandler(nil)
-    let owner = bridge, token = admission
-    DispatchQueue.main.async { owner.releaseCamera(token) }
+    let owner = bridge, token = admission, confirmed = unifiedStopConfirmed
+    DispatchQueue.main.async { if !confirmed { owner.releaseCamera(token) } }
   }
 }
 #endif

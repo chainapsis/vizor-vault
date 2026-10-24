@@ -462,6 +462,9 @@ final class AppFlowUITests: XCTestCase {
     if let signingRoundProfile {
       app.launchArguments += ["--seal-signing-round-e2e", signingRoundProfile]
     }
+    if name.contains("testUnifiedScanAddressOwnershipAndUnknownCancellation") {
+      app.launchArguments += ["--seal-unified-scan-supplement"]
+    }
     if let signingRoundLifecycleCase {
       app.launchArguments += ["--seal-signing-round-lifecycle-e2e", signingRoundLifecycleCase]
     }
@@ -3191,6 +3194,45 @@ final class AppFlowUITests: XCTestCase {
       ? "phrase-return-before-active.json" : "phrase-return-after-active.json"
     attachment.lifetime = .keepAlways
     add(attachment)
+  }
+
+  func testUnifiedScanAddressOwnershipAndUnknownCancellation() throws {
+    restoreFixture()
+    let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
+    let source = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+    let cases = source["cases"] as! [[String: String]]
+    for name in ["rotated_external", "internal_change", "other_account"] {
+      tap("Scan request")
+      allowCameraIfPrompted()
+      let title = name == "rotated_external" ? "Receive address verified" :
+        name == "internal_change" ? "This is a change address" : "Not from this wallet"
+      wait(title)
+      reveal(cases.first { $0["name"] == name }!["address"]!)
+      tap("Hide and return home")
+      waitForLockedHome()
+      observeUnifiedExit()
+    }
+    let unknown = DarwinSignal(test: self,
+      name: "com.chainapsis.seal.unified-scan-e2e.unknown-observed", oneShot: true)
+    tap("Scan request")
+    wait(for: [unknown.expectation], timeout: 15)
+    wait("Show a signing request or receiving address from your wallet app.")
+    tap("Cancel")
+    waitForLockedHome()
+    observeUnifiedExit()
+    openSettings()
+    let toggle = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Testnet")).firstMatch
+    XCTAssertTrue(toggle.waitForExistence(timeout: 10) && toggle.isEnabled)
+    tap("Back")
+    waitForLockedHome()
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+  }
+
+  private func observeUnifiedExit() {
+    let zero = DarwinSignal(test: self,
+      name: "com.chainapsis.seal.unified-scan-e2e.exit-zero", oneShot: true)
+    DarwinSignal.post("com.chainapsis.seal.unified-scan-e2e.observe-exit")
+    wait(for: [zero.expectation], timeout: 10)
   }
 
   func testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning() throws {

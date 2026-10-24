@@ -45,7 +45,7 @@ class SigningUiGateTest(unittest.TestCase):
                            "nativeFinalHome": {
                                "source": "NativeBridge.signingRounds.hasOwner",
                                "witness": "post-done-home", "canonicalOwnerPresent": False,
-                               "observations": 1}},
+                               "observations": 1, "unifiedOwnerPresent": False, "unifiedPassivePresent": False}},
             "originalPczt": {"required": True, "verified": True,
                              "verifier": "existing-original-pczt-verifier",
                              "receiptSha256": "7" * 64},
@@ -145,6 +145,8 @@ class SigningUiGateTest(unittest.TestCase):
     def test_ios_completion_rejects_missing_retained_or_noncanonical_owner_evidence(self):
         self.assert_result_fails(lambda result: result["completion"].pop("nativeFinalHome"))
         for key, values in {"canonicalOwnerPresent": [True, 0, "false", None],
+                            "unifiedOwnerPresent": [True, 0, "false", None],
+                            "unifiedPassivePresent": [True, 0, "false", None],
                             "witness": ["setup"], "source": ["sharedSpends.hasOwner"],
                             "observations": [0, 2, True]}.items():
             for value in values:

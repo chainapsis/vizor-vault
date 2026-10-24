@@ -78,10 +78,73 @@ internal class E2ESharedSpendStops {
     @Synchronized fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
 }
 
+internal class E2EUnifiedCaptures {
+    private val records = mutableListOf<JSONObject>()
+    private var first: String? = null
+    private var nativeOperation: Any? = null
+
+    fun begin(activity: E2EMainActivity, fragment: String) {
+        check(records.size < 8)
+        // A previous rejected neutral candidate may have no selected view.
+        if (first != null) completeRejected(activity)
+        first = fragment
+        nativeOperation = checkNotNull(activity.unifiedOperationForObservation())
+        val authorized = activity.checkSelfPermission(android.Manifest.permission.CAMERA) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        check(authorized)
+        records.add(JSONObject().put("cameraAuthorized", authorized).put("neutralFragments", 1))
+    }
+
+    fun stopped(wasRunning: Boolean) {
+        check(wasRunning)
+        val record = records.last()
+        check(!record.has("closedCount"))
+        record.put("closedCount", 1).put("stopEvidence", "CLOSED")
+    }
+
+    private fun field(name: String): Any? = checkNotNull(nativeOperation).let { operation ->
+        operation.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(operation)
+    }
+
+    fun selectedTail(handle: String, frames: List<String>): List<String> {
+        val prefix = first ?: return frames // Existing retained-prefix continuation has no neutral intake.
+        check(frames.first() == prefix)
+        check(field("selectedHandle") == handle && field("phase").toString() == "HANDOFF")
+        check(field("cameraRetired") == true && field("frame") == null)
+        val record = records.last()
+        check(record.getInt("closedCount") == 1)
+        record.put("hiddenAdoptionObserved", true).put("selection", field("selection"))
+            .put("selectedTailFirstOrdinal", 2).put("selectedTailCount", frames.size - 1)
+            .put("firstFragmentReinjected", false)
+        first = null; nativeOperation = null
+        return frames.drop(1)
+    }
+
+    fun completeAddress() {
+        check(first != null && field("selection") == "address")
+        check(field("phase").toString() == "HANDOFF" && field("frame") == null && field("cameraRetired") == true)
+        records.last().put("hiddenAdoptionObserved", true).put("selection", "address")
+            .put("firstFragmentReinjected", false)
+        first = null; nativeOperation = null
+    }
+
+    fun completeRejected(activity: E2EMainActivity) {
+        check(!activity.unifiedRuntimeDiagnostic().getBoolean("ownerPresent"))
+        records.last().put("retiredWithoutSelection", true)
+        first = null; nativeOperation = null
+    }
+
+    fun unsupported() {
+        check(field("unsupported") == true)
+        records.last().put("unsupportedObserved", true)
+    }
+    fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
+}
+
 internal class E2EAddressCaptures {
     private val records = mutableListOf<JSONObject>()
     private val sequence = listOf("rotated_external", "rotated_external", "internal_change", "other_account")
-    @Synchronized fun begin(activity: E2EMainActivity, handle: String): Pair<Int, String> {
+    @Synchronized fun begin(activity: E2EMainActivity, handle: String, name: String? = null): Pair<Int, String> {
         check(records.size < sequence.size)
         val fixture = activity.assets.open("native-vault/receive-qr-decoded.json").use {
             JSONObject(it.readBytes().toString(Charsets.UTF_8))
@@ -90,7 +153,7 @@ internal class E2EAddressCaptures {
         val cases = fixture.getJSONArray("cases")
         check(cases.length() == 6)
         val item = (0 until cases.length()).map { cases.getJSONObject(it) }
-            .single { it.getString("name") == sequence[records.size] }
+            .single { it.getString("name") == (name ?: sequence[records.size]) }
         records.add(JSONObject().put("handle", handle).put("name", item.getString("name"))
             .put("address", item.getString("address")).put("stopped", false))
         return records.lastIndex to item.getString("address")
@@ -110,7 +173,8 @@ internal class E2EReviewQrViewFactory(
         check(map?.size == 1 && handle != null)
         val admission = activity.reserveCamera(viewId, handle) ?: error("Camera admission rejected")
         val view = E2EReviewQrView(activity, messenger, viewId, admission, captures)
-        check(activity.attachCamera(admission, view::closeForLifecycle))
+        check(activity.attachCamera(admission, view::closeForLifecycle,
+            if (admission.purpose == CameraPurpose.UNIFIED) view::stopForUnifiedTransfer else null))
         return view
     }
 }
@@ -130,9 +194,10 @@ internal class E2EReviewQrView(
     private val worker = Executors.newSingleThreadExecutor()
     private val capture = if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null && admission.purpose in setOf(CameraPurpose.REQUEST_REVIEW, CameraPurpose.SHARED_SPEND))
         captures.begin(admission.handle) else -1
-    private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS)
-        activity.addressCaptures.begin(activity, admission.handle) else null
-    private val frames: List<String> = if (addressInput != null) emptyList() else
+    private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS ||
+        (admission.purpose == CameraPurpose.UNIFIED && activity.unifiedAddressFixture != null))
+        activity.addressCaptures.begin(activity, admission.handle, activity.unifiedAddressFixture) else null
+    private val sourceFrames: List<String> = if (addressInput != null) listOf(addressInput.second) else
         activity.byteBoundaryInput?.frames ?: activity.intakeBudgetInput?.let { input -> List(input.attempts, input::frame) }
             ?: activity.twoAppRequestFrames?.toList() ?: activity.assets.open(
             when {
@@ -201,6 +266,9 @@ internal class E2EReviewQrView(
                 check(frame.length in 1..2048 && CameraFramePolicy.fragmentError(frame) == null)
             } }
         }
+    private val frames = if (admission.purpose == CameraPurpose.SHARED_SPEND)
+        activity.unifiedCaptures.selectedTail(admission.handle, sourceFrames) else sourceFrames
+    private var unifiedStop: Result<CameraStopEvidence>? = null
     private var started = false
     private var syntheticCameraRunning = false
     @Volatile private var closed = false
@@ -236,6 +304,18 @@ internal class E2EReviewQrView(
 
     private fun submit(index: Int) {
         if (closed) return
+        if (admission.purpose == CameraPurpose.UNIFIED) {
+            check(index == 0)
+            main.post {
+                if (closed || !activity.isCameraActive(admission)) return@post
+                activity.unifiedCaptures.begin(activity, frames.first())
+                // Raw decoded bytes enter only the production native unified gate.
+                if (!activity.acceptUnifiedCamera(admission, frames.first().toByteArray(Charsets.US_ASCII))) {
+                    activity.unifiedCaptures.unsupported()
+                }
+            }
+            return
+        }
         if (addressInput != null) {
             main.post {
                 if (closed || !activity.isCameraActive(admission)) return@post
@@ -374,6 +454,21 @@ internal class E2EReviewQrView(
         if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null) {
             captures.frameResult(capture, ordinal, bytes)
         }
+    }
+
+    fun stopForUnifiedTransfer(completion: (Result<CameraStopEvidence>) -> Unit) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        unifiedStop?.let { completion(it); return }
+        val wasRunning = syntheticCameraRunning
+        closeForLifecycle()
+        val evidence = if (wasRunning) CameraStopEvidence.CLOSED else CameraStopEvidence.NEVER_STARTED
+        if (wasRunning) {
+            activity.unifiedCaptures.stopped(true)
+            addressInput?.let { activity.addressCaptures.stopped(it.first) }
+        }
+        val stopped = Result.success(evidence)
+        unifiedStop = stopped
+        main.post { completion(stopped) }
     }
 
     fun closeForLifecycle() {

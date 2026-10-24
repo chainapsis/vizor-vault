@@ -33,6 +33,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var independentBatch = false
     private var cameraPath = false
     private var sharedSpendPath = false
+    private var unifiedSupplementPath = false
     private var signingRoundPath = false
     private var signingRoundLifetimePath = false
     private var canonicalPairedPath = false
@@ -87,6 +88,7 @@ class RecoveryInstrumentation : Instrumentation() {
         appFlow = lane == "app" || restoreEntryPath
         cameraPath = lane == "camera"
         sharedSpendPath = lane == "shared-spend"
+        unifiedSupplementPath = lane == "unified-scan"
         signingRoundPath = lane == "signing-round"
         signingRoundLifetimePath = lane == "signing-round-lifetime"
         canonicalPairedPath = lane == "canonical-paired"
@@ -324,6 +326,10 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             if (sharedSpendPath) {
                 runSharedSpendPath(report)
+                return
+            }
+            if (unifiedSupplementPath) {
+                runUnifiedScanSupplement(report)
                 return
             }
             if (signingRoundPath) {
@@ -2759,7 +2765,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activateFlutterAssistive(currentSharedSigningAction())
             allow(activity)
         }
-        awaitFlutter("Show to your wallet app")
+        awaitFlutter("Step 2 of 2")
         val frameEvidence = signingRoundFrameSnapshot(activity)
             ?: error("Missing signing-round response matrices")
         val decodedFrames = decodeSigningRoundMatrices(frameEvidence)
@@ -3171,6 +3177,63 @@ class RecoveryInstrumentation : Instrumentation() {
         return snapshot
     }
 
+    private fun runUnifiedScanSupplement(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        verifyAppNavigation(activity)
+        enterAndRestore(activity)
+        allow(activity)
+        awaitSharedSpendHome()
+        val reads = E2EVaultKeys.protectedReads.get()
+        val authentication = activity.testAuth.snapshot().length()
+        val results = JSONArray()
+        for (name in listOf("rotated_external", "internal_change", "other_account")) {
+            stage = "unified address $name through Home Scan request"
+            mainNow { activity.unifiedAddressFixture = name }
+            clickFlutter("Scan request")
+            allowSigningRoundCameraIfPrompted()
+            val title = when (name) {
+                "rotated_external" -> "Receive address verified"
+                "internal_change" -> "This is a change address"
+                else -> "Not from this wallet"
+            }
+            awaitFlutter(title)
+            mainNow { activity.unifiedCaptures.completeAddress() }
+            clickFlutter("Hide and return home")
+            awaitSigningRoundHome(expectedOwners = 0)
+            results.put(JSONObject().put("case", name).put("visibleTitle", title)
+                .put("native", mainNowResult { activity.unifiedRuntimeDiagnostic() }))
+            check(E2EVaultKeys.protectedReads.get() == reads)
+            check(activity.testAuth.snapshot().length() == authentication)
+        }
+        stage = "unknown unified QR cancel and Settings recovery"
+        mainNow { activity.unifiedAddressFixture = null; activity.twoAppRequestFrames = listOf("not a vault QR") }
+        clickFlutter("Scan request")
+        await { activity.unifiedCaptures.snapshot().optJSONObject(3)?.optBoolean("unsupportedObserved") == true }
+        awaitFlutter("Show a signing request or receiving address from your wallet app.")
+        clickFlutter("Cancel")
+        awaitSigningRoundHome(expectedOwners = 0)
+        mainNow { activity.unifiedCaptures.completeRejected(activity) }
+        clickFlutter("Settings")
+        awaitFlutter("Settings")
+        revealFlutter("Testnet")
+        val toggle = flutterNode("Testnet", action = true) ?: error("Network switch is not enabled after cancelled scan")
+        check(toggle.isEnabled && toggle.isVisibleToUser)
+        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+        awaitSigningRoundHome(expectedOwners = 0)
+        check(E2EVaultKeys.protectedReads.get() == reads)
+        check(activity.testAuth.snapshot().length() == authentication)
+        report.putString("unifiedScanEvidence", JSONObject()
+            .put("schema", "vizor.android-unified-scan-supplement.v1")
+            .put("cases", results).put("handoffs", mainNowResult { activity.unifiedCaptures.snapshot() })
+            .put("unknownCancelled", true).put("settingsAndNetworkEnabled", true)
+            .put("additionalProtectedReads", E2EVaultKeys.protectedReads.get() - reads)
+            .put("finalNative", mainNowResult { activity.unifiedRuntimeDiagnostic() }).toString())
+        finish(Activity.RESULT_OK, report)
+    }
+
     private fun runSigningRoundPath(report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
         val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
@@ -3274,11 +3337,12 @@ class RecoveryInstrumentation : Instrumentation() {
             val readsBeforeBadStage = E2EVaultKeys.protectedReads.get()
             activity.twoAppRequestFrames = linked1.frames
             scrollFlutterToTop()
+            val neutralBeforeRejection = mainNowResult { activity.unifiedCaptures.snapshot().length() }
             clickFlutter("Scan request")
-            awaitFlutter("Try again")
-            check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
-            clickFlutter("Close request")
+            await { activity.unifiedCaptures.snapshot().length() == neutralBeforeRejection + 1 }
             awaitSigningRoundHome(expectedOwners = 0)
+            check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
+            mainNow { activity.unifiedCaptures.completeRejected(activity) }
 
             cases.put(presentSigningRound(activity, linked0, replay = false))
             cases.put(presentSigningRound(activity, linked1, replay = false))
@@ -3326,6 +3390,11 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("cases", cases)
                 .put("badStageRejectedBeforeProtectedRead", !continuationOnly && !hiddenOnly && !votingOnly)
                 .put("doneTerminallyRetiresOwner", true)
+                .put("unifiedHandoffs", mainNowResult { activity.unifiedCaptures.snapshot() })
+                .put("finalNative", mainNowResult {
+                    activity.unifiedRuntimeDiagnostic().put("selectedOwnerCount",
+                        activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount"))
+                })
                 .put("continuationUsesPrivateNativePrefix", !votingOnly)
                 .put("votingReviewValidated", votingOnly)
                 .toString(),
@@ -7279,13 +7348,17 @@ class RecoveryInstrumentation : Instrumentation() {
             val activity = currentActivity ?: error("Missing owned app activity")
             activity.lastInventoryState == VaultInventoryState.LOCKED &&
                 !activity.nativeVault.isBusy &&
-                activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == expectedOwners
+                activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == expectedOwners &&
+                !activity.unifiedRuntimeDiagnostic().getBoolean("ownerPresent") &&
+                !activity.unifiedRuntimeDiagnostic().getBoolean("passivePresent")
         }
         mainNow {
             val activity = currentActivity ?: error("Missing owned app activity")
             check(activity.lastInventoryState == VaultInventoryState.LOCKED)
             check(!activity.nativeVault.isBusy)
             check(activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == expectedOwners)
+            check(!activity.unifiedRuntimeDiagnostic().getBoolean("ownerPresent"))
+            check(!activity.unifiedRuntimeDiagnostic().getBoolean("passivePresent"))
         }
     }
 

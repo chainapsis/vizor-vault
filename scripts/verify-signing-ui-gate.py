@@ -197,9 +197,12 @@ def validate_result(result: dict, case: dict, invocation: dict, identity: dict) 
         require_sha(completion.get("installedArtifactsSha256"), "installed artifacts evidence digest")
         final_home = completion.get("nativeFinalHome")
         expected_home = {"source": "NativeBridge.signingRounds.hasOwner", "witness": "post-done-home",
-                         "canonicalOwnerPresent": False, "observations": 1}
+                         "canonicalOwnerPresent": False, "observations": 1,
+                         "unifiedOwnerPresent": False, "unifiedPassivePresent": False}
         if (not isinstance(final_home, dict) or final_home != expected_home
                 or final_home.get("canonicalOwnerPresent") is not False
+                or final_home.get("unifiedOwnerPresent") is not False
+                or final_home.get("unifiedPassivePresent") is not False
                 or type(final_home.get("observations")) is not int):
             raise GateError("missing post-Done canonical owner-zero observation")
     if completion.get("observed") is not True or completion.get("label") != invocation["completion"]:

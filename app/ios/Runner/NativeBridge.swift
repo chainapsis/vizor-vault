@@ -88,6 +88,9 @@ final class IOSLifecycleGate {
 #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
 struct IOSAppE2ERuntimeSnapshot {
   let canonicalSigningOwner: Bool
+  let unifiedOwner: Bool
+  let addressOwner: Bool
+  let unifiedPassive: Bool
   let sharedOwner: Bool
   let sharedPhase: String?
   let responseLeaseRetained: Bool
@@ -536,6 +539,9 @@ final class NativeBridge {
     let shared = sharedSpends.e2eDiagnostics()
     return IOSAppE2ERuntimeSnapshot(
       canonicalSigningOwner: signingRounds.hasOwner,
+      unifiedOwner: unifiedScans.hasOwner,
+      addressOwner: addressScans.hasOwner,
+      unifiedPassive: unifiedScans.ownsSelected(.request) || unifiedScans.ownsSelected(.address),
       sharedOwner: shared.hasOwner,
       sharedPhase: shared.phase,
       responseLeaseRetained: shared.responseLeaseRetained,
@@ -1281,7 +1287,11 @@ final class NativeBridge {
       }
       unifiedScans.acknowledgeHidden(request) { outcome in
         switch outcome {
-        case .success(let value): result(value)
+        case .success(let value):
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+          IOSAppE2E.recordUnifiedHiddenForE2E(value)
+          #endif
+          result(value)
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Unified scan handoff did not complete."))
         }
@@ -1292,7 +1302,11 @@ final class NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid unified selection acknowledgement.")); return
       }
       switch unifiedScans.acknowledgeSelection(request) {
-      case .success(let value): result(value)
+      case .success(let value):
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+        IOSAppE2E.recordUnifiedSelectionForE2E()
+        #endif
+        result(value)
       case .failure(let failure):
         result(Self.flutterError(code: failure.channelCode, message: "Unified selection was not current."))
       }

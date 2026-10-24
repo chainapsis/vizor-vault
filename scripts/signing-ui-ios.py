@@ -504,9 +504,11 @@ def completion_source_evidence(leaf_id: str) -> dict:
 
 def validate_final_home(value: object) -> dict:
     expected = {"source": "NativeBridge.signingRounds.hasOwner", "witness": "post-done-home",
-                "canonicalOwnerPresent": False, "observations": 1}
+                "canonicalOwnerPresent": False, "observations": 1,
+                "unifiedOwnerPresent": False, "unifiedPassivePresent": False}
     if (not isinstance(value, dict) or value != expected
             or value.get("canonicalOwnerPresent") is not False
+            or value.get("unifiedOwnerPresent") is not False or value.get("unifiedPassivePresent") is not False
             or type(value.get("observations")) is not int):
         raise AdapterError("missing post-Done canonical owner-zero observation")
     return value
@@ -525,6 +527,15 @@ def validate_app_evidence(value: object, profile: str) -> None:
             or signing.get("finishCalls") != expected_count):
         raise AdapterError("application evidence does not match the executed signing profile")
     validate_final_home(signing.get("finalHome"))
+    handoffs = signing.get("unifiedHandoffs")
+    count = {"ordinary": 9, "two-round": 10, "voting-single": 12, "voting-multi": 23}[profile]
+    expected_handoff = {"cameraAuthorized": True, "neutralFragments": 1, "closedCount": 1,
+                        "stopConfirmed": True, "stopEvidence": "CLOSED", "hiddenAdoptionObserved": True,
+                        "selection": "request", "selectedAckObserved": True, "selectedTailFirstOrdinal": 2,
+                        "selectedTailCount": count - 1, "firstFragmentReinjected": False}
+    if (not isinstance(handoffs, list) or len(handoffs) != 1 or handoffs[0] != expected_handoff
+            or any(type(handoffs[0].get(k)) is not type(v) for k, v in expected_handoff.items())):
+        raise AdapterError("missing exact CLOSED/hidden/native-only first-fragment handoff")
 
 
 def collect_attachments(result: Path, leaf_id: str, output: Path) -> tuple[Path, list[dict]]:
