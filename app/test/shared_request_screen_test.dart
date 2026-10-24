@@ -573,9 +573,9 @@ void main() {
       expect(find.text('1 of 2'), findsNothing);
       final slide = tester.widget<SlideToApprove>(find.byType(SlideToApprove));
       expect(slide.label, 'Slide to send 0.00075 ZEC');
-      expect(slide.compactLabel, 'Send 0.00075 ZEC');
+      expect(slide.compactLabel, 'Send');
       expect(find.bySemanticsLabel('Slide to send 0.00075 ZEC'), findsOneWidget);
-      expect(tester.widget<Text>(find.byKey(const ValueKey('slide-to-approve-label'))).data, viewport.textScale == 2 ? 'Send 0.00075 ZEC' : 'Slide to send 0.00075 ZEC');
+      expect(tester.widget<Text>(find.byKey(const ValueKey('slide-to-approve-label'))).data, viewport.textScale == 2 ? 'Send' : 'Slide to send 0.00075 ZEC');
       if (const bool.fromEnvironment('POLISH3_FLOW_CAPTURE')) {
         final scroll = tester.widget<SingleChildScrollView>(find.byKey(const ValueKey('shared-request-scroll'))).controller!;
         var segment = 0;
@@ -601,6 +601,56 @@ void main() {
       expect(tester.takeException(), isNull);
       await _closeController(tester, value.controller);
     });
+  }
+
+  for (final viewport in <CaptureViewport>[
+    (name: '375-light', size: Size(375, 812), textScale: 1, brightness: Brightness.light),
+    (name: '375-dark', size: Size(375, 812), textScale: 1, brightness: Brightness.dark),
+    (name: '320-200-light', size: Size(320, 568), textScale: 2, brightness: Brightness.light),
+    (name: '320-200-dark', size: Size(320, 568), textScale: 2, brightness: Brightness.dark),
+  ]) {
+    for (final (amount, exact) in <(int, String)>[
+      (1, '0.00000001'),
+      (200000, '0.002'),
+      (799999912345678, '7999999.12345678'),
+      (2099999999990000, '20999999.9999'),
+    ]) {
+      testWidgets('payment caption keeps exact intent $exact at ${viewport.name}', (tester) async {
+        configureCaptureViewport(tester, viewport, safeArea: true, devicePixelRatio: 3);
+        final native = _nativeMigrationReview('large-amount');
+        for (final input in (native['inputs'] as List).cast<Map>()) {
+          if (input['authorization'] == 'required') input['value_zat'] = amount + 10000;
+        }
+        ((native['outputs'] as List).single as Map)['amount_zat'] = amount;
+        for (final pool in (native['pool_balances'] as List).cast<Map>()) {
+          if (pool['pool'] == 'ironwood') {
+            pool['input_zat'] = amount + 10000;
+            pool['output_zat'] = amount;
+          }
+        }
+        native['external_payment_zat'] = amount;
+        native['external_debit_zat'] = amount + 10000;
+        final value = rig(nativeReview: native);
+        await _reachReview(tester, value);
+        final slide = tester.widget<SlideToApprove>(find.byType(SlideToApprove));
+        expect(slide.label, 'Slide to send $exact ZEC');
+        expect(slide.compactLabel, 'Send');
+        expect(find.bySemanticsLabel('Slide to send $exact ZEC'), findsOneWidget);
+        final visible = tester.widget<Text>(find.byKey(const ValueKey('slide-to-approve-label'))).data!;
+        expect(visible, viewport.textScale == 2 ? 'Send' : 'Slide to send $exact ZEC');
+        if (viewport.textScale == 2) expect(RegExp(r'[0-9]').hasMatch(visible), isFalse);
+        expect(tester.widget<ReviewActionAmount>(find.byType(ReviewActionAmount)).amountZat, amount);
+        expect(tester.getSemantics(find.byKey(const ValueKey('review-action-amount'))).label, 'Send $exact ZEC');
+        final number = tester.widget<RichText>(find.descendant(
+          of: find.byKey(const ValueKey('review-headline-number')),
+          matching: find.byType(RichText),
+        ).first).text.toPlainText(includeSemanticsLabels: false);
+        expect(number == exact || number == '$exact ZEC', isTrue,
+          reason: 'The verified headline keeps the complete numeral unbroken; only the unit may move');
+        expect(tester.takeException(), isNull);
+        await _closeController(tester, value.controller);
+      });
+    }
   }
 
   for (final (message, title, icon) in [

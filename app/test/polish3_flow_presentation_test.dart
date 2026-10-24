@@ -322,14 +322,14 @@ void main() {
         final (fullIntent, compactCaption) = switch (scenario) {
           'multiple-recipient-review' => (
             'Slide to send 0.0004 ZEC',
-            'Send 0.0004 ZEC',
+            'Send',
           ),
           'migration-private-round-1-review' => (
             'Slide to keep in wallet',
             'Keep in wallet',
           ),
           'voting-round-2-review' => ('Slide to delegate', 'Delegate'),
-          _ => ('Slide to send 0.002 ZEC', 'Send 0.002 ZEC'),
+          _ => ('Slide to send 0.002 ZEC', 'Send'),
         };
         final slide = tester.widget<SlideToApprove>(
           find.byType(SlideToApprove),

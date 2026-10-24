@@ -711,7 +711,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                     progressLabel: authorizing ? signingInstruction : null,
                     label: 'Slide to $approvalAction',
                     compactLabel:
-                        '${approvalAction[0].toUpperCase()}${approvalAction.substring(1)}',
+                        approvalAction.startsWith('send ')
+                            ? 'Send'
+                            : '${approvalAction[0].toUpperCase()}${approvalAction.substring(1)}',
                     onProgressChanged: (value) {
                       if (mounted) _approvalProgress.value = value;
                     },
