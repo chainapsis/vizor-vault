@@ -14,6 +14,7 @@ const CURRENT_SINGLE_SPEND_CAPABILITIES: u32 =
 const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.cbor");
 const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
 const VAULT_REQUEST: &[u8] = include_bytes!("../../../fixtures/native-vault/request.cbor");
+const ACCOUNT_FRAGMENT_DATA_BYTES: usize = 400;
 const MAX_FRAGMENT_DATA_BYTES: usize = 250;
 const IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES: usize = 200;
 const IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS: usize = 200;
@@ -34,7 +35,12 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
 }
 
 pub fn write_account_fixture(destination: &Path) -> Result<()> {
-    write_message(destination, ACCOUNT, 256, "AccountExport")
+    write_message(
+        destination,
+        ACCOUNT,
+        ACCOUNT_FRAGMENT_DATA_BYTES,
+        "AccountExport",
+    )
 }
 
 /// Write the canonical kind-1 account export produced by this mobile build.
@@ -54,7 +60,12 @@ pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
 /// oracle, not a producer-seed shortcut or a live-account export.
 pub fn write_vault_pairing_context_fixture(destination: &Path) -> Result<()> {
     let bytes = synthetic_vault_pairing_context()?;
-    write_message(destination, &bytes, 256, "AccountPairingEnvelopeV1")?;
+    write_message(
+        destination,
+        &bytes,
+        ACCOUNT_FRAGMENT_DATA_BYTES,
+        "AccountPairingEnvelopeV1",
+    )?;
     fs::write(destination.join("pairing-context.cbor"), bytes)?;
     Ok(())
 }
@@ -719,7 +730,7 @@ draw();setInterval(()=>{{if(!paused&&!document.hidden){{index=(index+1)%frames.l
 }
 
 pub fn verify_account_frames(path: &Path) -> Result<()> {
-    verify_frames(path, ACCOUNT, 6)
+    verify_frames(path, ACCOUNT, 1)
 }
 
 pub fn verify_vault_request_frames(path: &Path) -> Result<()> {
@@ -1334,9 +1345,15 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         write_account_fixture(directory.path()).unwrap();
         let path = directory.path().join("frames.json");
-        verify_account_frames(&path).unwrap();
-        let mut manifest: serde_json::Value =
+        let manifest: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            manifest["maxFragmentDataBytes"],
+            ACCOUNT_FRAGMENT_DATA_BYTES
+        );
+        assert_eq!(manifest["frames"].as_array().unwrap().len(), 1);
+        verify_account_frames(&path).unwrap();
+        let mut manifest = manifest;
         manifest["frames"].as_array_mut().unwrap().pop();
         fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
         assert!(verify_account_frames(&path).is_err());
@@ -1462,6 +1479,13 @@ mod tests {
         let path = directory.path().join("frames.json");
         write_vault_pairing_context_fixture(directory.path()).unwrap();
         let expected = fs::read(directory.path().join("pairing-context.cbor")).unwrap();
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            manifest["maxFragmentDataBytes"],
+            ACCOUNT_FRAGMENT_DATA_BYTES
+        );
+        assert_eq!(manifest["frames"].as_array().unwrap().len(), 1);
         verify_vault_pairing_context_frames(&path, &expected).unwrap();
 
         let Message::AccountPairingEnvelopeV1(envelope) = Message::decode(&expected).unwrap()

@@ -29,9 +29,9 @@ void main() {
       fixture(),
       lifetime: const TimedQrLifetime(Duration(seconds: 120)),
     );
-    expect(display.frames, hasLength(2));
-    expect(display.frameCount, 2);
-    expect(display.frames.first.size, 69);
+    expect(display.frames, hasLength(1));
+    expect(display.frameCount, 1);
+    expect(display.frames.first.size, 93);
     expect(display.frames.first.isDark(0, 0), isTrue);
     expect(() => display.frames.clear(), throwsUnsupportedError);
     display.close();
@@ -75,13 +75,13 @@ void main() {
       (v) => v['seedFingerprint'] = '0' * 64,
       (v) => v['frames'] = [],
       (v) => v['frames'] = List.filled(7, (v['frames'] as List).first),
-      (v) => v['frames'][0]['size'] = 69.0,
+      (v) => v['frames'][0]['size'] = 93.0,
       (v) => v['frames'][0]['size'] = 70,
       (v) => v['frames'][0]['size'] = 121,
       (v) => v['frames'][0]['modules'] = '0',
       (v) => v['frames'][0]['modules'] =
-          '${List.filled(69 * 69 - 1, '0').join()}\n',
-      (v) => v['frames'][1]['extra'] = true,
+          '${List.filled(93 * 93 - 1, '0').join()}\n',
+      (v) => v['frames'][0]['extra'] = true,
     ];
     for (final mutate in mutations) {
       final value = fixture();
