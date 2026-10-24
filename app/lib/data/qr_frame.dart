@@ -35,8 +35,9 @@ class QrFrame {
     );
   }
 
-  /// Takes the current round channel's one mutable ASCII buffer. No module
-  /// list is retained elsewhere; close also erases the original message view.
+  /// Takes ownership of one mutable ASCII working buffer. Callers copy unowned
+  /// platform codec views before entry. Close erases this owned buffer, not
+  /// platform codec copies.
   factory QrFrame.fromNativeBytes(Object? size, Object? modules) {
     if (modules is! Uint8List) {
       throw const NativeFailure('invalid_qr_frame');
