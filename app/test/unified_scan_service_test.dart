@@ -79,6 +79,26 @@ void main() {
     }
   });
 
+  test(
+    'platform event parsing scopes malformed traffic by strict identity',
+    () {
+      final malformedCurrent = UnifiedScanEvent.fromPlatform({
+        'version': 1,
+        'id': _id,
+        'handle': _neutral,
+        'generation': 7,
+        'phase': 'candidate',
+        'result': {'lifetime': _lifetime(timed: true)},
+        'extra': true,
+      });
+      expect(malformedCurrent, isA<UnifiedScanInvalid>());
+      expect(
+        UnifiedScanEvent.fromPlatform({'phase': 'candidate', 'extra': true}),
+        isNull,
+      );
+    },
+  );
+
   test('parses exact unsupported, candidate, and stable error events', () {
     final unsupported = UnifiedScanEvent.fromNative({
       'version': 1,

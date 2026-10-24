@@ -45,11 +45,11 @@ final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
 
   @override
   final String selectedHandle;
-  final void Function() _commit;
+  final void Function(QrLifetime maximumLifetime) _commit;
   final Future<PrivateCloseOutcome> Function() _cleanup;
 
   @override
-  void commit() => _commit();
+  void commit(QrLifetime maximumLifetime) => _commit(maximumLifetime);
 
   @override
   Future<PrivateCloseOutcome> cleanup() => _cleanup();
@@ -1994,12 +1994,16 @@ class AppController extends ChangeNotifier {
         );
         return _PreparedAppUnifiedSelection(
           selectedHandle: session.handle,
-          commit: () {
+          commit: (maximumLifetime) {
+            final preparedCommit = requests.prepareUnifiedSelectionCommit(
+              adoption,
+              maximumLifetime,
+            );
             transfer(
               AppEvent.selectUnifiedRequest,
               PrivateOperationKind.request,
             );
-            requests.commitUnifiedSelection(adoption);
+            requests.commitUnifiedSelection(preparedCommit);
             notifyListeners();
           },
           cleanup: () => requests.closePresentation(terminal: true),
@@ -2009,12 +2013,16 @@ class AppController extends ChangeNotifier {
         final adoption = addresses.prepareUnifiedSelection(session);
         return _PreparedAppUnifiedSelection(
           selectedHandle: session.handle,
-          commit: () {
+          commit: (maximumLifetime) {
+            final preparedCommit = addresses.prepareUnifiedSelectionCommit(
+              adoption,
+              maximumLifetime,
+            );
             transfer(
               AppEvent.selectUnifiedAddress,
               PrivateOperationKind.address,
             );
-            addresses.commitUnifiedSelection(adoption);
+            addresses.commitUnifiedSelection(preparedCommit);
             notifyListeners();
           },
           cleanup: addresses.closePresentation,

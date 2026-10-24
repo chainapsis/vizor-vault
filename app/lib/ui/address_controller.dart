@@ -44,6 +44,12 @@ final class AddressAdoption {
   final _AddressOperation _operation;
 }
 
+final class AddressAdoptionCommit {
+  const AddressAdoptionCommit._(this._adoption, this._deadline);
+  final AddressAdoption _adoption;
+  final Duration? _deadline;
+}
+
 Duration Function() _clock() {
   final watch = Stopwatch()..start();
   return () => watch.elapsed;
@@ -149,7 +155,10 @@ class AddressController extends ChangeNotifier {
     return AddressAdoption._(current);
   }
 
-  void commitUnifiedSelection(AddressAdoption adoption) {
+  AddressAdoptionCommit prepareUnifiedSelectionCommit(
+    AddressAdoption adoption,
+    QrLifetime maximumLifetime,
+  ) {
     final current = adoption._operation;
     if (_disposed ||
         !_active ||
@@ -158,6 +167,32 @@ class AddressController extends ChangeNotifier {
         phase != AddressPhase.idle) {
       throw const NativeFailure('invalid_address_session');
     }
+    final selected = current.lifetime;
+    Duration? deadline;
+    if (selected is UntimedQrLifetime && maximumLifetime is UntimedQrLifetime) {
+      deadline = null;
+    } else if (selected is TimedQrLifetime &&
+        maximumLifetime is TimedQrLifetime &&
+        current.deadline != null) {
+      final candidate = _now() + maximumLifetime.remaining;
+      deadline = candidate < current.deadline! ? candidate : current.deadline;
+      if (_now() >= deadline!) throw const NativeFailure('expired');
+    } else {
+      throw const NativeFailure('invalid_address_session');
+    }
+    return AddressAdoptionCommit._(adoption, deadline);
+  }
+
+  void commitUnifiedSelection(AddressAdoptionCommit prepared) {
+    final current = prepared._adoption._operation;
+    if (_disposed ||
+        !_active ||
+        !identical(_operation, current) ||
+        current.cleanup != null ||
+        phase != AddressPhase.idle) {
+      throw const NativeFailure('invalid_address_session');
+    }
+    current.deadline = prepared._deadline;
     _settledOutcome = null;
     message = null;
     phase = AddressPhase.verifying;

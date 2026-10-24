@@ -95,9 +95,11 @@ final class _Prepared implements PreparedUnifiedSelection {
   PrivateCloseOutcome outcome = PrivateCloseOutcome.released;
   int commits = 0;
   int cleanups = 0;
+  QrLifetime? committedLifetime;
   @override
-  void commit() {
+  void commit(QrLifetime maximumLifetime) {
     commits++;
+    committedLifetime = maximumLifetime;
     log.add('commit');
   }
 
@@ -313,6 +315,47 @@ void main() {
     },
   );
 
+  test('candidate received while inactive is adopted after resume', () async {
+    final value = rig();
+    await value.controller.start();
+    value.controller.onLifecycle(AppLifecycleState.inactive);
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+    expect(value.prepared, isEmpty);
+    expect(value.service.cancels, isEmpty);
+
+    value.controller.onLifecycle(AppLifecycleState.resumed);
+    await _flush();
+    expect(value.prepared, hasLength(1));
+    expect(value.prepared.single.commits, 1);
+  });
+
+  test(
+    'malformed foreign or unscoped stream errors cannot close owner',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      final malformedForeign = UnifiedScanEvent.fromPlatform({
+        'version': 1,
+        'id': '4' * 64,
+        'handle': '5' * 64,
+        'generation': 9,
+        'phase': 'candidate',
+        'result': {'lifetime': _lifetime(true)},
+        'extra': true,
+      });
+      expect(malformedForeign, isA<UnifiedScanInvalid>());
+      value.service.eventsController.add(malformedForeign!);
+      value.service.eventsController.addError(const FormatException('foreign'));
+      await _flush();
+      expect(value.controller.phase, UnifiedScanPhase.scanning);
+      expect(value.controller.hasOwner, isTrue);
+      expect(value.service.cancels, isEmpty);
+    },
+  );
+
   test('background before preparation drains only the neutral owner', () async {
     final value = rig();
     value.service.hiddenReply = Completer<UnifiedScanSelection>();
@@ -428,6 +471,29 @@ void main() {
     expect(value.controller.message, UnifiedScanController.expiredMessage);
     expect(value.service.cancels, [value.service.session.id]);
   });
+
+  test(
+    'selection receipt delay passes only original remaining lifetime',
+    () async {
+      var now = Duration.zero;
+      final value = rig(now: () => now);
+      value.service.selectionReceipt = Completer<void>();
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+      now = const Duration(seconds: 40);
+      value.service.selectionReceipt!.complete();
+      await _flush();
+      final lifetime = value.prepared.single.committedLifetime;
+      expect(lifetime, isA<TimedQrLifetime>());
+      expect(
+        (lifetime! as TimedQrLifetime).remaining,
+        const Duration(seconds: 210),
+      );
+    },
+  );
 
   test('transient inactive covers and resumes without cleanup', () async {
     final value = rig();

@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/address_service.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/data/signer_network.dart';
 import 'package:vault/ui/address_controller.dart';
 
@@ -68,13 +69,44 @@ void main() {
       expect(service.verifications, isEmpty);
 
       now = const Duration(minutes: 3);
-      controller.commitUnifiedSelection(adoption);
+      final prepared = controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const UntimedQrLifetime(),
+      );
+      controller.commitUnifiedSelection(prepared);
       await settle();
       expect(notifications, greaterThan(0));
       expect(camera.permissions, 0);
       expect(service.starts, isEmpty);
       expect(service.verifications, ['1' * 64]);
       expect(controller.verification, isNotNull);
+    },
+  );
+
+  test(
+    'unified address commit preserves the prepared absolute deadline',
+    () async {
+      hidden = Completer<void>();
+      final adoption = controller.prepareUnifiedSelection(
+        AddressScanSession.fromReply({
+          'version': 1,
+          'id': '3' * 64,
+          'handle': '4' * 64,
+          'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+        }, '3' * 64),
+      );
+      now = const Duration(seconds: 30);
+      final prepared = controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 100)),
+      );
+      controller.commitUnifiedSelection(prepared);
+      now = const Duration(seconds: 121);
+      hidden!.complete();
+      await settle();
+      await settle();
+      expect(service.verifications, isEmpty);
+      expect(controller.message, AddressController.expiredMessage);
     },
   );
 

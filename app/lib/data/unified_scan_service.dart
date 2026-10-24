@@ -110,6 +110,25 @@ sealed class UnifiedScanEvent {
     }
   }
 
+  /// Parses platform events without turning malformed foreign traffic into an
+  /// unscoped stream error. A malformed event with a strict identity remains
+  /// attributable so its owning controller can fail closed; one without a
+  /// usable identity is ignored because it cannot authorize current cleanup.
+  static UnifiedScanEvent? fromPlatform(Object? value) {
+    try {
+      return UnifiedScanEvent.fromNative(value);
+    } catch (_) {
+      final identity = _eventIdentity(value);
+      return identity == null
+          ? null
+          : UnifiedScanInvalid._(
+            identity.id,
+            identity.handle,
+            identity.generation,
+          );
+    }
+  }
+
   static UnifiedScanUnsupported _unsupported(
     Object? value,
     String id,
@@ -175,6 +194,10 @@ final class UnifiedScanError extends UnifiedScanEvent {
   );
 
   final NativeFailure failure;
+}
+
+final class UnifiedScanInvalid extends UnifiedScanEvent {
+  const UnifiedScanInvalid._(super.id, super.handle, super.generation);
 }
 
 enum UnifiedRequestState { scanning, scanReady }
@@ -283,7 +306,10 @@ final class PlatformUnifiedScanService implements UnifiedScanService {
 
   @override
   Stream<UnifiedScanEvent> get events =>
-      _privacy.unifiedScanEvents.map(UnifiedScanEvent.fromNative);
+      _privacy.unifiedScanEvents
+          .map(UnifiedScanEvent.fromPlatform)
+          .where((event) => event != null)
+          .cast<UnifiedScanEvent>();
 
   @override
   Stream<String> get privacyRevocations =>
@@ -431,4 +457,22 @@ bool _lifetimeDoesNotExtend(QrLifetime maximum, QrLifetime selected) {
   return maximum is TimedQrLifetime &&
       selected is TimedQrLifetime &&
       selected.remaining <= maximum.remaining;
+}
+
+({String id, String handle, int generation})? _eventIdentity(Object? value) {
+  if (value is! Map ||
+      !isPrivateOperationId(value['id']) ||
+      value['id'] == '0' * 64 ||
+      !isPrivateOperationId(value['handle']) ||
+      value['handle'] == '0' * 64 ||
+      value['generation'] is! int ||
+      (value['generation'] as int) < 1 ||
+      (value['generation'] as int) > 0x7fffffffffffffff) {
+    return null;
+  }
+  return (
+    id: value['id'] as String,
+    handle: value['handle'] as String,
+    generation: value['generation'] as int,
+  );
 }

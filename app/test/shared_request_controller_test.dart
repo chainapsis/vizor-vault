@@ -9,6 +9,7 @@ import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/native_support_diagnostic.dart';
+import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/data/unified_scan_service.dart';
@@ -328,7 +329,11 @@ void main() {
       expect(service.starts, isEmpty);
       expect(service.roundScanAcknowledgements, isEmpty);
 
-      controller.commitUnifiedSelection(adoption);
+      final prepared = controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      );
+      controller.commitUnifiedSelection(prepared);
       expect(controller.phase, RequestPhase.scanning);
       expect(notifications, 1);
       expect(service.starts, isEmpty);
@@ -348,7 +353,11 @@ void main() {
         UnifiedRequestState.scanReady,
       );
       expect(service.roundScanAcknowledgements, isEmpty);
-      controller.commitUnifiedSelection(adoption);
+      final prepared = controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      );
+      controller.commitUnifiedSelection(prepared);
       await flush();
       expect(controller.phase, RequestPhase.verifying);
       expect(service.roundScanAcknowledgements, isEmpty);
@@ -357,6 +366,23 @@ void main() {
       expect(service.roundScanAcknowledgements, ['2' * 64]);
     },
   );
+
+  test('unified request commit preserves the prepared absolute deadline', () {
+    var now = Duration.zero;
+    final (service, controller) = fixtureController(now: () => now);
+    final adoption = controller.prepareUnifiedSelection(
+      adoptedSession('3' * 64),
+      UnifiedRequestState.scanning,
+    );
+    now = const Duration(seconds: 30);
+    final prepared = controller.prepareUnifiedSelectionCommit(
+      adoption,
+      const TimedQrLifetime(Duration(seconds: 100)),
+    );
+    controller.commitUnifiedSelection(prepared);
+    expect(controller.remaining, const Duration(seconds: 90));
+    expect(service.starts, isEmpty);
+  });
 
   _Rig rig({
     _Clock? clock,

@@ -127,10 +127,18 @@ final class RemainingRoundExitFence {
 }
 
 final class SharedRequestAdoption {
-  const SharedRequestAdoption._(this._operation, this._state);
+  const SharedRequestAdoption._(this._operation, this._state, this._deadline);
 
   final _SharedRequestOperation _operation;
   final UnifiedRequestState _state;
+  final Duration? _deadline;
+}
+
+final class SharedRequestAdoptionCommit {
+  const SharedRequestAdoptionCommit._(this._adoption, this._lifetime);
+
+  final SharedRequestAdoption _adoption;
+  final QrLifetime _lifetime;
 }
 
 /// Presents a native-owned shared spend without retaining QR frame payloads.
@@ -480,10 +488,33 @@ final class SharedRequestController extends ChangeNotifier {
     _service.prepareAdoptedSession(session);
     _observeLifetime(current, session.lifetime);
     _operation = current;
-    return SharedRequestAdoption._(current, state);
+    final deadline = switch (session.lifetime) {
+      TimedQrLifetime(:final remaining) => _now() + remaining,
+      UntimedQrLifetime() => null,
+    };
+    return SharedRequestAdoption._(current, state, deadline);
   }
 
-  void commitUnifiedSelection(SharedRequestAdoption adoption) {
+  SharedRequestAdoptionCommit prepareUnifiedSelectionCommit(
+    SharedRequestAdoption adoption,
+    QrLifetime maximumLifetime,
+  ) {
+    final current = adoption._operation;
+    if (_disposed ||
+        !_active ||
+        !identical(_operation, current) ||
+        current.cleanup != null ||
+        phase != RequestPhase.idle) {
+      throw const NativeFailure('invalid_shared_spend_session');
+    }
+    return SharedRequestAdoptionCommit._(
+      adoption,
+      _adoptionLifetime(adoption, maximumLifetime),
+    );
+  }
+
+  void commitUnifiedSelection(SharedRequestAdoptionCommit prepared) {
+    final adoption = prepared._adoption;
     final current = adoption._operation;
     if (_disposed ||
         !_active ||
@@ -507,11 +538,33 @@ final class SharedRequestController extends ChangeNotifier {
         adoption._state == UnifiedRequestState.scanning
             ? RequestPhase.scanning
             : RequestPhase.verifying;
-    _setPhaseBudget(current.session!.lifetime);
+    _setPhaseBudget(prepared._lifetime);
     _notify();
     if (adoption._state == UnifiedRequestState.scanReady) {
       unawaited(_completeScanReady(current, handle: current.session!.handle));
     }
+  }
+
+  QrLifetime _adoptionLifetime(
+    SharedRequestAdoption adoption,
+    QrLifetime maximumLifetime,
+  ) {
+    final selected = adoption._operation.session!.lifetime;
+    if (selected is UntimedQrLifetime && maximumLifetime is UntimedQrLifetime) {
+      return const UntimedQrLifetime();
+    }
+    if (selected is! TimedQrLifetime ||
+        maximumLifetime is! TimedQrLifetime ||
+        adoption._deadline == null) {
+      throw const NativeFailure('invalid_shared_spend_session');
+    }
+    final selectedRemaining = adoption._deadline! - _now();
+    final remaining =
+        selectedRemaining < maximumLifetime.remaining
+            ? selectedRemaining
+            : maximumLifetime.remaining;
+    if (remaining <= Duration.zero) throw const NativeFailure('expired');
+    return TimedQrLifetime(remaining);
   }
 
   Future<void> start() async {

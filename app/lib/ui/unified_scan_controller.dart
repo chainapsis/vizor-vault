@@ -22,7 +22,7 @@ enum UnifiedScanPhase {
 
 abstract interface class PreparedUnifiedSelection {
   String get selectedHandle;
-  void commit();
+  void commit(QrLifetime maximumLifetime);
   Future<PrivateCloseOutcome> cleanup();
 }
 
@@ -85,6 +85,7 @@ final class UnifiedScanController extends ChangeNotifier {
   bool _disposed = false;
   bool _cleanupFault = false;
   PrivateCloseOutcome? _settledOutcome;
+  UnifiedScanEvent? _inactiveEvent;
 
   UnifiedScanPhase phase = UnifiedScanPhase.idle;
   String? message;
@@ -130,6 +131,7 @@ final class UnifiedScanController extends ChangeNotifier {
   Future<void> start() async {
     if (!canStart) return;
     _settledOutcome = null;
+    _inactiveEvent = null;
     final generation = ++_generation;
     phase = UnifiedScanPhase.permission;
     message = null;
@@ -228,7 +230,25 @@ final class UnifiedScanController extends ChangeNotifier {
         event.generation != session.generation) {
       return;
     }
-    if (!_active) return;
+    if (!_active) {
+      _retainInactiveEvent(event);
+      return;
+    }
+    _processEvent(event, current);
+  }
+
+  void _retainInactiveEvent(UnifiedScanEvent event) {
+    if (event is UnifiedScanError || event is UnifiedScanInvalid) {
+      _inactiveEvent = event;
+    } else if (event is UnifiedScanCandidate &&
+        (_inactiveEvent == null || _inactiveEvent is UnifiedScanUnsupported)) {
+      _inactiveEvent = event;
+    } else if (event is UnifiedScanUnsupported && _inactiveEvent == null) {
+      _inactiveEvent = event;
+    }
+  }
+
+  void _processEvent(UnifiedScanEvent event, _UnifiedOperation current) {
     switch (event) {
       case UnifiedScanUnsupported():
         if (phase != UnifiedScanPhase.scanning) return;
@@ -254,13 +274,17 @@ final class UnifiedScanController extends ChangeNotifier {
         unawaited(_adopt(current, _generation));
       case UnifiedScanError(:final failure):
         unawaited(close(message: _failureMessage(failure)));
+      case UnifiedScanInvalid():
+        unawaited(
+          close(message: 'The scan could not be completed safely. Try again.'),
+        );
     }
   }
 
   void _acceptEventError(Object failure, StackTrace stackTrace) {
-    if (_operation?.cleanup == null) {
-      unawaited(close(message: _failureMessage(failure)));
-    }
+    // A stream error has no identity and therefore has no authority to close
+    // the current owner. Platform parsing projects attributable malformed
+    // events as [UnifiedScanInvalid] instead.
   }
 
   Future<void> _adopt(_UnifiedOperation current, int generation) async {
@@ -302,7 +326,7 @@ final class UnifiedScanController extends ChangeNotifier {
         }
         return;
       }
-      prepared.commit();
+      prepared.commit(_remainingLifetime(current));
       _timeout?.cancel();
       _timeout = null;
       if (identical(_operation, current)) _operation = null;
@@ -323,6 +347,7 @@ final class UnifiedScanController extends ChangeNotifier {
     _wake();
     _timeout?.cancel();
     _timeout = null;
+    _inactiveEvent = null;
     this.message = message;
     if (current == null) {
       _settledOutcome =
@@ -452,7 +477,13 @@ final class UnifiedScanController extends ChangeNotifier {
         unawaited(close(message: expiredMessage));
         return;
       }
-      _notify();
+      final deferred = _inactiveEvent;
+      _inactiveEvent = null;
+      if (deferred != null) {
+        _acceptEvent(deferred);
+      } else {
+        _notify();
+      }
     } else if (state == AppLifecycleState.inactive) {
       _notify();
     } else if (hasOwner || phase == UnifiedScanPhase.permission) {
