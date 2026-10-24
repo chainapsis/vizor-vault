@@ -123,63 +123,91 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
     final largeScan =
         MediaQuery.textScalerOf(context).scale(16) >= 24 ||
         MediaQuery.sizeOf(context).height < 640;
-    final viewport = HazeScanViewport(
+    final scanMessage = verifying
+        ? 'Checking this request…'
+        : controller.phase == RequestPhase.permission
+        ? 'Allow camera access to scan.'
+        : estimate == null
+        ? 'Point your camera at the request'
+        : 'Receiving request… ${(estimate * 100).floor()}% estimated';
+    Widget viewport(double maxSide) => HazeScanViewport(
+      maxSide: maxSide,
       camera: receiving && !verifying
           ? _camera(id, handle)
           : const ColoredBox(color: Colors.black),
       verifying: verifying,
       progress: estimate,
-      message: verifying
-          ? 'Checking this request…'
-          : controller.phase == RequestPhase.permission
-          ? 'Allow camera access to scan.'
-          : estimate == null
-          ? 'Receiving request…'
-          : 'Receiving request… ${(estimate * 100).floor()}% estimated',
+      message: scanMessage,
     );
     return _ReviewPhaseSemantics(
       phase: controller.phase,
       child: Scaffold(
-        appBar: hazeAppBar(context, title: const Text('Scan request')),
+        appBar: hazeAppBar(context, title: const Text('Step 1 of 2')),
         body: SafeArea(
           child: HazePage(
-            child: pending
-                ? ScrollAffordance(
-                    builder: (scroll) => ListView(
-                      controller: scroll,
-                      children: [
-                        if (roundLabel != null) ...[
-                          Text(roundLabel),
-                          const SizedBox(height: 12),
-                        ],
-                        if (largeScan) ...[
-                          viewport,
-                          const SizedBox(height: 16),
-                        ],
-                        const Text('Scan the request'),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Scan the request shown in your wallet app.',
-                        ),
-                        if (!largeScan) ...[
-                          const SizedBox(height: 24),
-                          viewport,
-                        ],
-                      ],
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                double textHeight(String text) {
+                  final painter = TextPainter(
+                    text: TextSpan(
+                      text: text,
+                      style: Theme.of(context).textTheme.bodyMedium,
                     ),
-                  )
-                : HazeStatusPanel(
-                    icon: _requestStatusPresentation(
-                      controller,
-                      refusal: refusal,
-                    ).icon,
-                    title: _requestStatusPresentation(
-                      controller,
-                      refusal: refusal,
-                    ).title,
-                    message: controller.message ?? 'Show the request QR in your wallet app, then scan it here.',
-                    primary: const SizedBox.shrink(),
-                  ),
+                    textDirection: Directionality.of(context),
+                    textScaler: MediaQuery.textScalerOf(context),
+                  )..layout(maxWidth: bounds.maxWidth);
+                  final height = painter.height;
+                  painter.dispose();
+                  return height;
+                }
+
+                final cameraSide =
+                    (bounds.maxHeight -
+                            textHeight(scanMessage) -
+                            34 -
+                            (roundLabel == null
+                                ? 0
+                                : textHeight(roundLabel) + 12))
+                        .clamp(0.0, bounds.maxWidth);
+                return pending
+                    ? ScrollAffordance(
+                        fadeEnabled: false,
+                        builder: (scroll) => ListView(
+                          controller: scroll,
+                          children: [
+                            if (roundLabel != null) ...[
+                              Text(roundLabel),
+                              const SizedBox(height: 12),
+                            ],
+                            if (largeScan) ...[
+                              viewport(cameraSide),
+                              const SizedBox(height: 16),
+                            ],
+                            if (!largeScan)
+                              const Text(
+                                'Scan the request shown in your wallet app.',
+                              ),
+                            if (!largeScan) ...[
+                              const SizedBox(height: 24),
+                              viewport(cameraSide),
+                            ],
+                          ],
+                        ),
+                      )
+                    : HazeStatusPanel(
+                        icon: _requestStatusPresentation(
+                          controller,
+                          refusal: refusal,
+                        ).icon,
+                        title: _requestStatusPresentation(
+                          controller,
+                          refusal: refusal,
+                        ).title,
+                        message: controller.message ?? 'Show the request QR in your wallet app, then scan it here.',
+                        primary: const SizedBox.shrink(),
+                      );
+              },
+            ),
           ),
         ),
         bottomNavigationBar: HazeActionDock(

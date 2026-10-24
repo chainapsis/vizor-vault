@@ -1390,7 +1390,8 @@ void main() {
       await value.controller.start();
       await _mountScreen(tester, value);
 
-      expect(find.text('Scan the request'), findsOneWidget);
+      expect(find.text('Step 1 of 2'), findsOneWidget);
+      expect(find.text('Scan the request'), findsNothing);
       expect(
         find.text('Scan the request shown in your wallet app.'),
         findsOneWidget,
@@ -1401,7 +1402,15 @@ void main() {
         findsOneWidget,
       );
       expect(value.camera.handle, _handle);
-      expect(find.text('Receiving request…'), findsOneWidget);
+      expect(find.text('Point your camera at the request'), findsOneWidget);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        0,
+      );
 
       await value.progress(unique: 3, expected: 2);
       await _pumpFrames(tester);
@@ -1489,6 +1498,15 @@ void main() {
       expect(value.controller.phase, RequestPhase.verifying);
       expect(find.byKey(const ValueKey('shared-camera-preview')), findsNothing);
       expect(find.text('Checking this request…'), findsOneWidget);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        1,
+      );
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(find.textContaining('system prompt'), findsNothing);
       expect(value.hiddenFrames, 1);
       expect(

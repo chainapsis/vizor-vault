@@ -13,7 +13,6 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/main.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/account_screen.dart';
-import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -284,20 +283,23 @@ void main() {
           expect(button.height, greaterThanOrEqualTo(48), reason: key);
           expect(button.overlaps(plateRect), isFalse, reason: key);
         }
-        // Rendered order below the plate: control bar, direction label,
-        // heading. Off-viewport list children keep valid layout rects.
-        final direction = find.byType(HazeDirectionLabel, skipOffstage: false);
-        expect(direction, findsOneWidget);
-        expect(
-          tester.widget<HazeDirectionLabel>(direction).direction,
-          HazeDirection.toWalletApp,
+        // The instruction immediately follows the playback controls.
+        final direction = find.text(
+          'Use your wallet app to scan this QR and connect your account.',
+          skipOffstage: false,
         );
+        expect(direction, findsOneWidget);
         final directionRect = tester.getRect(direction);
         expect(directionRect.overlaps(plateRect), isFalse);
         expect(directionRect.top, greaterThanOrEqualTo(barRect.bottom));
         await tester.ensureVisible(direction);
         await tester.pumpAndSettle();
-        expect(find.bySemanticsLabel('To your wallet app'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel(
+            'Use your wallet app to scan this QR and connect your account.',
+          ),
+          findsOneWidget,
+        );
         await tester.drag(find.byType(Scrollable).first, const Offset(0, 1000));
         await tester.pumpAndSettle();
         await _captureScreen(tester, captureKey, 'account-display-$suffix');

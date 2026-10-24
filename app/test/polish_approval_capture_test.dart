@@ -39,6 +39,104 @@ void main() {
   );
   for (final dense in [false, true]) {
     for (final brightness in Brightness.values) {
+      testWidgets(
+        'polish scan ${dense ? 'dense' : 'normal'}-${brightness.name}',
+        (tester) async {
+          final size = dense ? const Size(320, 568) : const Size(375, 812);
+          tester.view
+            ..physicalSize = size * 3
+            ..devicePixelRatio = 3
+            ..padding = const FakeViewPadding(top: 141, bottom: 102)
+            ..viewPadding = const FakeViewPadding(top: 141, bottom: 102);
+          tester.platformDispatcher
+            ..textScaleFactorTestValue = dense ? 2 : 1
+            ..platformBrightnessTestValue = brightness;
+          addTearDown(tester.view.reset);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          addTearDown(
+            tester.platformDispatcher.clearPlatformBrightnessTestValue,
+          );
+          final service = RecordingSharedSpendService(canonicalRound: true)
+            ..installChannel();
+          final hidden = Completer<void>();
+          final controller = SharedRequestController(
+            service,
+            camera: _AllowedCamera(),
+            waitForHiddenFrame: () => hidden.future,
+          );
+          final boundary = GlobalKey();
+          await controller.start();
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(brightness),
+                home: SharedRequestScreen(
+                  controller: controller,
+                  cameraBuilder: (_, _) =>
+                      const ColoredBox(color: Colors.black),
+                  onExit: () async {},
+                ),
+              ),
+            ),
+          );
+          await _frames(tester);
+          final name = 'scan-${dense ? 'dense' : 'normal'}-${brightness.name}';
+          expect(
+            find.text('Point your camera at the request').hitTestable(),
+            findsOneWidget,
+          );
+          expect(
+            tester
+                .widget<LinearProgressIndicator>(
+                  find.byType(LinearProgressIndicator),
+                )
+                .value,
+            0,
+          );
+          expect(
+            find.byKey(const ValueKey('scroll-bottom-fade')),
+            findsNothing,
+          );
+          final viewport = tester.getRect(
+            find.byKey(const ValueKey('scan-viewport-square')),
+          );
+          final cancel = tester.getRect(find.text('Cancel'));
+          expect(viewport.bottom, lessThan(cancel.top));
+          expect(
+            find.byType(LinearProgressIndicator).hitTestable(),
+            findsOneWidget,
+          );
+          await _capture(tester, boundary, name, 'empty');
+          service.emitProgress(controller.operationId!, remainingMs: 120000);
+          await _frames(tester);
+          await _capture(tester, boundary, name, 'receiving');
+          service.emitScanReady(controller.operationId!, remainingMs: 120000);
+          await _frames(tester);
+          expect(controller.phase, RequestPhase.verifying);
+          expect(
+            tester
+                .widget<LinearProgressIndicator>(
+                  find.byType(LinearProgressIndicator),
+                )
+                .value,
+            1,
+          );
+          expect(
+            find.byType(CircularProgressIndicator).hitTestable(),
+            findsOneWidget,
+          );
+          await _capture(tester, boundary, name, 'verifying');
+          await tester.pumpWidget(const SizedBox.shrink());
+          final closing = controller.close(terminal: true);
+          hidden.complete();
+          await _frames(tester);
+          await closing;
+          controller.dispose();
+          await service.dispose();
+        },
+      );
       for (final scenario in ['single', 'shielding', 'forty', 'voting']) {
         final size = dense ? const Size(320, 568) : const Size(375, 812);
         final name =
@@ -168,7 +266,7 @@ Future<void> _capture(
         'devicePixelRatio': 3,
         'syntheticOnly': true,
         'nativeAuthenticationExecuted': false,
-        'renderPath': 'SharedRequestScreen canonical round',
+        'renderPath': 'SharedRequestScreen canonical round or scan',
         'logicalSize': [
           tester.view.physicalSize.width / 3,
           tester.view.physicalSize.height / 3,

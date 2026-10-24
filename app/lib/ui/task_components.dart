@@ -212,47 +212,57 @@ class HazeScanViewport extends StatelessWidget {
     required this.message,
     this.progress,
     this.verifying = false,
+    this.maxSide = double.infinity,
   });
   final Widget camera;
   final String message;
   final double? progress;
   final bool verifying;
+  final double maxSide;
 
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      AspectRatio(
-        key: const ValueKey('scan-viewport-square'),
-        aspectRatio: 1,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(HazeRadii.surface),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              camera,
-              IgnorePointer(child: CustomPaint(painter: _ScanCorners())),
-              if (verifying)
-                const ColoredBox(
-                  color: Color(0xB3000000),
-                  child: Center(
-                    child: CircularProgressIndicator(color: Colors.white),
-                  ),
-                ),
-            ],
+      Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxSide),
+          child: AspectRatio(
+            key: const ValueKey('scan-viewport-square'),
+            aspectRatio: 1,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(HazeRadii.surface),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  camera,
+                  IgnorePointer(child: CustomPaint(painter: _ScanCorners())),
+                  if (verifying)
+                    const ColoredBox(
+                      color: Color(0xB3000000),
+                      child: Center(
+                        child: CircularProgressIndicator(color: Colors.white),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
       const SizedBox(height: HazeSpacing.md),
-      Semantics(liveRegion: true, child: Text(message)),
+      Semantics(
+        liveRegion: true,
+        child: Text(message, style: Theme.of(context).textTheme.bodyMedium),
+      ),
       const SizedBox(height: HazeSpacing.sm),
       ClipRRect(
         borderRadius: BorderRadius.circular(HazeRadii.pill),
         child: LinearProgressIndicator(
           minHeight: 6,
           borderRadius: BorderRadius.circular(3),
-          value: verifying ? null : progress?.clamp(0, 1),
+          value: verifying ? 1 : (progress ?? 0).clamp(0, 1),
           color: Theme.of(context).colorScheme.primary,
           backgroundColor: context.raisedSurface,
         ),

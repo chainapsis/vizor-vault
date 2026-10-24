@@ -85,7 +85,7 @@ class AccountScreen extends StatelessWidget {
         child: HazePage(
           child: LayoutBuilder(
             builder: (context, bodyBounds) => ScrollAffordance(
-              fadeEnabled: true,
+              fadeEnabled: false,
               builder: (scroll) => SingleChildScrollView(
                 controller: scroll,
                 child: ConstrainedBox(
@@ -140,7 +140,9 @@ class AccountScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      const HazeDirectionLabel(HazeDirection.toWalletApp),
+                      const Text(
+                        'Use your wallet app to scan this QR and connect your account.',
+                      ),
                       const SizedBox(height: 12),
                       if (qrFirst) ...[scope, const SizedBox(height: 12)],
                       _AccountAside(
