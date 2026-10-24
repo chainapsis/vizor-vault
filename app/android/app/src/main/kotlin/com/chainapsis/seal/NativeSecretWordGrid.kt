@@ -39,6 +39,7 @@ internal abstract class NativeSecretWordCell(
         importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         isFocusable = true
         filterTouchesWhenObscured = true
+        SensitiveAccessibility.protect(this) { wordLabel() }
         background = GradientDrawable().apply { setColor(surface); cornerRadius = dp(6).toFloat() }
     }
     private val wordX: Float get() = dp(8) + ceil(numberPaint.measureText("24")) + dp(6)
@@ -60,7 +61,7 @@ internal abstract class NativeSecretWordCell(
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.contentDescription = wordLabel()
-        info.text = word()
+        info.text = null
         if (isClickable) {
             info.className = Button::class.java.name
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)

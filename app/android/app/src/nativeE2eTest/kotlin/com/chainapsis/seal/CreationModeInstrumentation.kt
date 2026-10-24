@@ -119,14 +119,15 @@ class CreationModeInstrumentation : Instrumentation() {
         stage = "public creation words"
         awaitNativeText(owned, "Write down your recovery words")
         assertNativeFocusTarget(owned, "Write down your recovery words")
-        val words = mainValue {
-            descendants(owned.window.decorView).mapNotNull { view ->
-                val node = view.createAccessibilityNodeInfo()
-                if (node.contentDescription?.toString()?.startsWith("Recovery word ") == true) node.text?.toString() else null
-            }.toList()
+        mainValue {
+            val cells = descendants(owned.window.decorView).filterIsInstance<NativeSecretWordCell>().toList()
+            check(cells.size == 24)
+            cells.forEachIndexed { position, cell ->
+                assertPublicNativeWordCell(cell, position)
+                val node = cell.createAccessibilityNodeInfo()
+                check(node.text == null && node.contentDescription == "Recovery word ${position + 1}")
+            }
         }
-        check(words.size == 24)
-        check(words.dropLast(1).all { it == "abandon" } && words.last() == "art")
         click(owned, "I've written all 24 words")
         backupChallengePositions = answerChallenge(owned)
         commit(owned)

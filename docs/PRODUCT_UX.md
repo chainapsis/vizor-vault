@@ -259,6 +259,7 @@ The current single-request schema, singular external-output review, mobile owner
 - D5: MVP default resolved to per-access native protection and lifecycle concealment, with no separate custom app PIN or reusable app-unlock credential. Physical authentication and privacy acceptance remain pending. The wireframe unlock cover is reference material.
 - D6: Whether denial or cancel keeps the review session or requires a rescan.
 - D7: Native implementation default is 24 English BIP39 words and an empty passphrase. Create and create-with-dice require three random distinct confirmation positions; restore validates the entered words and checksum without another backup challenge. Physical recovery and accessibility acceptance remain to be verified.
+- Android secret accessibility: expose word positions, field purpose, progress and nonsecret actions, but never actual words, typed prefixes, contextual suggestions or passphrases in app-owned nodes or events. TalkBack cannot speak these secret values, which can prevent independent backup/verification/restoration for blind users. API 34+ sensitive-view filtering does not make a self-declared accessibility service trusted. iOS VoiceOver behavior is unchanged by this Android decision. Physical accessibility acceptance remains open.
 - D8: Shared native phase caps are implemented as described above; physical scan and review usability acceptance remains open.
 - D9: Android and iOS distribution and update lanes.
 - D10: Product name and mark.

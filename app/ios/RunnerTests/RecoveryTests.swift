@@ -134,6 +134,17 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
 }
 
 final class RecoveryTests: XCTestCase {
+  func testSensitiveAccessibilityFrozenWordCellPublishesItsIndividualValue() {
+    onMain {
+      let cell = IOSSecretWordCell(position: 0, label: "Recovery word 1", readWord: { "abandon" })
+      XCTAssertTrue(cell.isAccessibilityElement)
+      XCTAssertTrue(cell.accessibilityLabel == "Recovery word 1")
+      XCTAssertTrue(cell.accessibilityValue == "abandon",
+                    "Characterization only: the current word value is intentionally available to VoiceOver")
+      XCTAssertNil(cell.accessibilityHint)
+    }
+  }
+
   func testRecoveryButtonRecalculatesConfigurationTypographyAndHeightForDynamicType() throws {
     try IOSRecoveryStyle.registerFonts()
     let scene = try waitForForegroundScene()

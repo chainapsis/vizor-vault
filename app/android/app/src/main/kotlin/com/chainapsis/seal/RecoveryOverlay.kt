@@ -584,8 +584,8 @@ internal class AndroidRecoveryOverlay(
         prefixView?.invalidate()
         matches?.removeAllViews()
         if (restoring && session.editingPosition != null) keepCurrent?.let { matches?.addView(it) }
-        session.candidates().take(5).forEach { index ->
-            matches?.addView(button(session.dictionary[index], false) {
+        session.candidates().take(5).forEachIndexed { ordinal, index ->
+            val suggestion = button(session.dictionary[index], false) {
                 mutate {
                     val replaced = session.editingPosition
                     session.select(index)
@@ -596,7 +596,9 @@ internal class AndroidRecoveryOverlay(
                     refreshInput()
                     if (replaced != null) prefixInput?.announceForAccessibility("Word ${replaced + 1} replaced")
                 }
-            })
+            }
+            SensitiveAccessibility.protect(suggestion) { "Word suggestion ${ordinal + 1}" }
+            matches?.addView(suggestion)
         }
         selectedWords?.removeAllViews()
         if (restoring) {
@@ -713,6 +715,7 @@ internal class AndroidRecoveryOverlay(
         init {
             isLongClickable = false
             setTextIsSelectable(false)
+            SensitiveAccessibility.protect(this) { "Recovery word input" }
         }
         override fun onTextContextMenuItem(id: Int): Boolean = false
     }

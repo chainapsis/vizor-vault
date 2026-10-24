@@ -44,6 +44,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var diceDraftPath = false
     private var diceDirectPath = false
     private var nativeAccessibilityPath = false
+    private var sensitiveAccessibilityBaseline = false
     private var nativeAccessibilityTheme = "dark"
     private var appFaultsPath = false
     private var sourcePartBoundaryPath = false
@@ -99,6 +100,7 @@ class RecoveryInstrumentation : Instrumentation() {
         diceDirectPath = lane == "dice-direct"
         check(!passphraseUiOnly || passphrasePath)
         nativeAccessibilityPath = lane == "native-accessibility"
+        sensitiveAccessibilityBaseline = lane == "sensitive-accessibility-baseline"
         nativeAccessibilityTheme = arguments?.getString("nativeAccessibilityTheme") ?: "dark"
         check(nativeAccessibilityTheme in setOf("dark", "light"))
         check(nativeAccessibilityPath || arguments?.getString("nativeAccessibilityTheme") == null)
@@ -260,6 +262,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 return
             }
             if (retirementAuthPath) { runRetirementAuth(report); return }
+            if (sensitiveAccessibilityBaseline) { runSensitiveAccessibilityBaseline(report); return }
             selectFixtureNetworkThroughSettings(report)
             if (diceDraftPath) {
                 runPublicDiceDraft(report)
@@ -6258,6 +6261,292 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putBoolean("flutterAddressFlow", true)
     }
 
+    // App-owned AX policy regression with public probes. Never call the broad
+    // component capture helpers or retain node/event values in this lane.
+    private fun runSensitiveAccessibilityBaseline(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        check(!Files.exists(root.resolve("vault/vault.bin"))) {
+            "Accessibility baseline requires a new disposable app sandbox"
+        }
+        val prefixEventCount = java.util.concurrent.atomic.AtomicInteger()
+        val inputEventCount = java.util.concurrent.atomic.AtomicInteger()
+        val exposedServiceCells = java.util.concurrent.atomic.AtomicInteger()
+        val automation = getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        fun configureServices(value: String) {
+            val command = "settings put secure enabled_accessibility_services " +
+                if (value.isEmpty()) "null" else value
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes() }
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(
+                "settings put secure accessibility_enabled " + if (value.isEmpty()) "0" else "1"
+            )).use { it.readBytes() }
+        }
+        val runNonce = java.util.UUID.randomUUID().toString().replace("-", "")
+        configureServices("")
+        for (name in listOf("SensitiveAxToolService", "SensitiveAxNonToolService")) {
+            val file = java.io.File(targetContext.filesDir, "$name.json")
+            check(!file.exists() || file.delete())
+        }
+        java.io.File(targetContext.filesDir, "SensitiveAxRun.json").writeText(
+            JSONObject().put("nonce", runNonce).toString())
+        // Instrumentation startup may stop packages and clear enabled services.
+        // Enable these excluded services only after the audit owns its process.
+        configureServices(listOf("SensitiveAxToolService", "SensitiveAxNonToolService").joinToString(":") {
+            "com.chainapsis.seal.e2e/com.chainapsis.seal.$it"
+        })
+        automation.setOnAccessibilityEventListener { event ->
+            if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+                inputEventCount.incrementAndGet()
+                if (event.text.any { it?.toString()?.contains("aban") == true } ||
+                    event.beforeText?.toString()?.contains("aban") == true) {
+                    prefixEventCount.incrementAndGet()
+                }
+            }
+        }
+        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("vaultCreationMode", true)) as E2EMainActivity
+        currentActivity = activity
+        val evidence = JSONObject().put("schema", "vault.sensitive-accessibility-baseline.v1")
+            .put("syntheticOnly", true).put("sdk", android.os.Build.VERSION.SDK_INT)
+            .put("rawValuesRetained", false).put("screenshotsTaken", false)
+            .put("scope", "actual restore overlay; direct nodes and UiAutomation events/tree")
+        try {
+            waitForIdleSync()
+            mainNow { activity.beginRestore() }
+            await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+            mainNow {
+                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+                val input = descendants(overlay).filterIsInstance<EditText>().single()
+                input.requestFocus()
+                input.setText("aban")
+                val node = input.createAccessibilityNodeInfo()
+                val prefixExposed = node.text?.toString()?.contains("aban") == true
+                evidence.put("prefixExposedInDirectNode", prefixExposed)
+                check(!prefixExposed && node.contentDescription == "Recovery word input")
+                check(node.extras.isEmpty && node.availableExtraData.isEmpty())
+                check(input.accessibilityNodeProvider == null)
+                val suggestions = descendants(overlay).filterIsInstance<Button>().count {
+                    it.text.toString() == "abandon"
+                }
+                evidence.put("visualContextualSuggestionPresent", suggestions > 0)
+                check(suggestions > 0) { "The public prefix must produce a contextual suggestion" }
+                val candidate = descendants(overlay).filterIsInstance<Button>().single { it.text == "abandon" }
+                val candidateNode = candidate.createAccessibilityNodeInfo()
+                check(candidateNode.text == null && candidateNode.contentDescription == "Word suggestion 1")
+                check(candidateNode.extras.isEmpty && candidateNode.availableExtraData.isEmpty())
+            }
+            waitForIdleSync()
+            // The accepted words are the existing public BIP39 fixture only.
+            repeat(24) { position ->
+                mainNow {
+                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+                    descendants(overlay).filterIsInstance<EditText>().single()
+                        .setText(if (position == 23) "art" else "abandon")
+                }
+                mainNow {
+                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+                    val suggestion = descendants(overlay).filterIsInstance<Button>().single {
+                        it.text.toString() == if (position == 23) "art" else "abandon"
+                    }
+                    check(suggestion.isEnabled && suggestion.performClick())
+                }
+                waitForIdleSync()
+            }
+            mainNow {
+                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+                val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>().toList()
+                val exposed = cells.withIndex().count { (position, cell) ->
+                    cell.createAccessibilityNodeInfo().text?.toString() == if (position == 23) "art" else "abandon"
+                }
+                evidence.put("directWordCellCount", cells.size).put("directExposedWordCount", exposed)
+                check(cells.size == 24 && exposed == 0) { "Recovery word values must stay out of AX" }
+                cells.forEachIndexed { position, cell ->
+                    val node = cell.createAccessibilityNodeInfo()
+                    check(node.contentDescription == "Recovery word ${position + 1}")
+                    check(node.extras.isEmpty && node.availableExtraData.isEmpty())
+                    check(cell.accessibilityNodeProvider == null)
+                    check(cell.isClickable && node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK })
+                    if (android.os.Build.VERSION.SDK_INT >= 34) check(cell.isAccessibilityDataSensitive)
+                }
+            }
+            fun countPublishedWords(node: AccessibilityNodeInfo?) {
+                if (node == null) return
+                if (node.text?.toString() in setOf("abandon", "art")) exposedServiceCells.incrementAndGet()
+                for (index in 0 until node.childCount) countPublishedWords(node.getChild(index))
+            }
+            waitForIdleSync()
+            countPublishedWords(automation.rootInActiveWindow)
+            evidence.put("uiautomationExposedWordNodeCount", exposedServiceCells.get())
+            check(exposedServiceCells.get() == 0)
+            evidence.put("textChangeEventsObserved", inputEventCount.get())
+            evidence.put("prefixBearingEventsObserved", prefixEventCount.get())
+            mainNow {
+                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+                val first = descendants(overlay).filterIsInstance<NativeSecretWordCell>().first()
+                check(first.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+                val input = descendants(overlay).filterIsInstance<EditText>().single()
+                check(input.isEnabled && input.text.isEmpty())
+                check(input.createAccessibilityNodeInfo().contentDescription == "Recovery word input")
+            }
+            evidence.put("ordinalReplaceActionWorks", true)
+            // Delivery depends on the platform/service classification. A zero
+            // count is an observation, not proof that all services are blocked.
+            mainNow {
+                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+                val close = descendants(overlay).single { it.isClickable && it.contentDescription == "Cancel" }
+                check(close.performClick())
+            }
+            await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
+            mainNow {
+                check((activity.recoveryResult!!.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
+                check(descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay })
+            }
+            check(!Files.exists(root.resolve("vault/vault.bin")))
+            evidence.put("cancelledAndDrained", true).put("protectedRecordCreated", false)
+            verifyAdditionalSensitiveSurfaces(activity, evidence, runNonce)
+            check(prefixEventCount.get() == 0) { "Private input text reached UiAutomation events" }
+            val serviceEvidence = JSONObject()
+            for (name in listOf("SensitiveAxToolService", "SensitiveAxNonToolService")) {
+                val file = java.io.File(targetContext.filesDir, "$name.json")
+                await {
+                    runCatching {
+                        val value = JSONObject(file.readText())
+                        value.getString("runNonce") == runNonce && value.getInt("eventsExamined") > 0
+                    }.getOrDefault(false)
+                }
+                val value = JSONObject(file.readText())
+                check(value.getBoolean("connected") && value.getString("runNonce") == runNonce)
+                check(value.getBoolean("isAccessibilityTool") == (name == "SensitiveAxToolService"))
+                check(!value.getBoolean("rawNodeDetected") && !value.getBoolean("rawEventDetected") &&
+                    !value.getBoolean("rawExtraDetected")) { "App-owned private values reached an accessibility service" }
+                if (name == "SensitiveAxToolService" || android.os.Build.VERSION.SDK_INT < 34) {
+                    check(value.getInt("ordinalNodes") > 0 && value.getInt("taggedProbeEvents") >= 2)
+                }
+                serviceEvidence.put(name, value)
+            }
+            evidence.put("serviceResults", serviceEvidence)
+            report.putString("sensitiveAccessibilityBaseline", evidence.toString())
+        } finally {
+            automation.setOnAccessibilityEventListener(null)
+            mainNow {
+                descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().forEach { it.close() }
+            }
+            configureServices("")
+        }
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun verifyAdditionalSensitiveSurfaces(activity: E2EMainActivity, evidence: JSONObject, runNonce: String) {
+        fun recovery() = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+        fun recoveryButton(label: String) = descendants(recovery()).filterIsInstance<Button>()
+            .single { it.text.toString() == label }
+        fun closeRecovery() {
+            mainNow { recovery().close() }
+            await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
+            mainNow {
+                check((activity.recoveryResult!!.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
+            }
+        }
+        mainNow { activity.beginCreate() }
+        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        mainNow {
+            check(activity.nativeProductionCreates.get() == 0 && activity.nativePublicDraftRestores.get() == 1)
+            val cells = descendants(recovery()).filterIsInstance<NativeSecretWordCell>().toList()
+            check(cells.size == 24)
+            cells.forEachIndexed { position, cell ->
+                assertPublicNativeWordCell(cell, position)
+                check(cell.createAccessibilityNodeInfo().text == null)
+            }
+            check(recoveryButton("I've written all 24 words").performClick())
+            val input = descendants(recovery()).filterIsInstance<EditText>().single()
+            input.setText("aban")
+            check(input.createAccessibilityNodeInfo().text == null)
+        }
+        closeRecovery()
+        evidence.put("publicCreateAndConfirmationProtected", true)
+
+        // Persist only the fixed public fixture to exercise the real stored-word
+        // and passphrase overlays. All authorization below is the existing mock.
+        mainNow { activity.beginRestore() }
+        repeat(24) { position ->
+            mainNow {
+                descendants(recovery()).filterIsInstance<EditText>().single()
+                    .setText((if (position == 23) "art" else "abandon") + " ")
+            }
+        }
+        mainNow { check(recoveryButton("Restore wallet").performClick()) }
+        allow(activity)
+        await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
+        mainNow { check(activity.recoveryResult!!.isSuccess) }
+        evidence.put("publicFixtureRecordCreated", true)
+
+        var phraseClosed: Result<Unit>? = null
+        mainNow { activity.presentPhrase("a7".repeat(32)) { phraseClosed = it } }
+        allow(activity)
+        await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
+        mainNow {
+            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPhraseOverlay>().single()
+            descendants(overlay).filterIsInstance<NativeSecretWordCell>().forEachIndexed { position, cell ->
+                assertPublicNativeWordCell(cell, position)
+                check(cell.createAccessibilityNodeInfo().text == null)
+            }
+            val done = descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "Done viewing" }
+            check(done.performClick())
+        }
+        await { phraseClosed != null && !activity.nativeVault.isBusy }
+        mainNow { check(phraseClosed!!.isSuccess) }
+        evidence.put("storedPhraseProtectedAndClosed", true)
+
+        var passphraseClosed: Result<Unit>? = null
+        mainNow { activity.presentPassphrase("a8".repeat(32)) { passphraseClosed = it } }
+        await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
+        val inputs = mainNowResult {
+            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
+            descendants(overlay).filterIsInstance<EditText>().toList().also { fields ->
+                check(fields.size == 2)
+                fields.forEach { field ->
+                    field.setText("public-ax-passphrase")
+                    check(field.text.toString() == "public-ax-passphrase")
+                    check(field.transformationMethod is android.text.method.PasswordTransformationMethod)
+                    val node = field.createAccessibilityNodeInfo()
+                    check(node.text == null && node.isPassword && node.isEditable)
+                    check(node.extras.isEmpty && node.availableExtraData.isEmpty())
+                    check(field.accessibilityNodeProvider == null)
+                    node.extras.putString("public-extra-probe", "public-ax-passphrase")
+                    checkNotNull(field.accessibilityDelegate).addExtraDataToAccessibilityNodeInfo(field, node,
+                        AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, Bundle())
+                    check(node.extras.isEmpty && node.text == null)
+                    val event = android.view.accessibility.AccessibilityEvent.obtain(
+                        android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)
+                    event.action = AccessibilityNodeInfo.ACTION_SET_TEXT
+                    event.text.add("public-ax-passphrase"); event.beforeText = "public-ax-passphrase"
+                    val record = android.view.accessibility.AccessibilityRecord.obtain()
+                    record.text.add("public-ax-passphrase"); record.beforeText = "public-ax-passphrase"
+                    record.parcelableData = Bundle().apply { putString("probe", "public-ax-passphrase") }
+                    event.appendRecord(record)
+                    field.sendAccessibilityEventUnchecked(event)
+                }
+            }
+        }
+        waitForIdleSync()
+        val toolFile = java.io.File(targetContext.filesDir, "SensitiveAxToolService.json")
+        await { runCatching {
+            val value = JSONObject(toolFile.readText())
+            value.getString("runNonce") == runNonce && value.getInt("taggedProbeEvents") >= 2
+        }.getOrDefault(false) }
+        mainNow {
+            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
+            val cancel = descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "Cancel" }
+            check(cancel.performClick())
+        }
+        await { passphraseClosed != null && !activity.nativeVault.isBusy }
+        mainNow {
+            check((passphraseClosed!!.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
+            check(inputs.all { it.text.isEmpty() && !it.isAttachedToWindow })
+        }
+        evidence.put("passphraseInputsAndRecordsProtected", true).put("passphraseCancelledAndCleared", true)
+    }
+
     private fun verifyNativeAccessibilitySurfaces(activity: E2EMainActivity, report: Bundle) {
         val configuration = activity.resources.configuration
         val dark = configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
@@ -6288,7 +6577,9 @@ class RecoveryInstrumentation : Instrumentation() {
             val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>().toList()
             check(cells.size == 24)
             cells.forEachIndexed { position, cell ->
-                check(cell.createAccessibilityNodeInfo().text.toString() == if (position == 23) "art" else "abandon")
+                assertPublicNativeWordCell(cell, position)
+                val node = cell.createAccessibilityNodeInfo()
+                check(node.text == null && node.contentDescription == "Recovery word ${position + 1}")
             }
         }
         capture(activity, report, "phraseAccessibilityTopPng")
@@ -6376,12 +6667,13 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(descendants(overlay).filterIsInstance<TextView>().single {
                     it.text.toString() == "Your recovery words"
                 }.isAccessibilityHeading)
-                val entries = descendants(overlay).map { it.createAccessibilityNodeInfo() }
-                    .filter { it.contentDescription?.startsWith("Recovery word ") == true }.toList()
-                check(entries.size == 24)
-                entries.forEachIndexed { position, info ->
+                val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>().toList()
+                check(cells.size == 24)
+                cells.forEachIndexed { position, cell ->
+                    assertPublicNativeWordCell(cell, position)
+                    val info = cell.createAccessibilityNodeInfo()
                     check(info.contentDescription.toString() == "Recovery word ${position + 1}")
-                    check(info.text.toString() == if (position == 23) "art" else "abandon")
+                    check(info.text == null)
                 }
                 check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
             }
