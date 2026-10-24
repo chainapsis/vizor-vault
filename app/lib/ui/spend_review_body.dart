@@ -61,11 +61,6 @@ class SigningRoundReviewBody extends StatelessWidget {
       (m) =>
           m.review.review.poolBalances.where((p) => p.netZat != 0).length > 1,
     );
-    final linkedInThisRequest = review.intermediates.any(
-      (item) =>
-          item.parentOrdinal >= review.firstOrdinal &&
-          item.parentOrdinal < review.endOrdinal,
-    );
     // Dependent members can spend each other's outputs. Do not sum their inputs.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -81,10 +76,8 @@ class SigningRoundReviewBody extends StatelessWidget {
             style: Theme.of(context).textTheme.titleLarge,
           ),
         const SizedBox(height: HazeSpacing.md),
-        if (linkedInThisRequest) ...[
-          const Text(
-            'Linked transactions in this request are signed together.',
-          ),
+        if (review.intermediates.isNotEmpty) ...[
+          const Text('This request is part of a linked transaction sequence.'),
           const SizedBox(height: HazeSpacing.sm),
         ],
         HazeFactRow(

@@ -163,6 +163,38 @@ void main() {
     expect(find.text('Transaction fee'), findsNWidgets(2));
   });
 
+  testWidgets(
+    'linked context does not promise future transactions are signed',
+    (tester) async {
+      final source = repeatIndependentRoundMembers(
+        RecordingSharedSpendService(canonicalRound: true).roundReview(_id),
+        count: 2,
+      );
+      source['roundCount'] = 2;
+      source['final_round'] = false;
+      (source['content'] as Map)['verified_intermediates'] = [
+        {
+          'parent_ordinal': 0,
+          'pool': 'ironwood',
+          'action_index': 1,
+          'value_zat': 790000,
+        },
+      ];
+      final review = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: sharedSpendFixtureHandle,
+      );
+      await tester.pumpWidget(_frame(review));
+      expect(
+        find.text('This request is part of a linked transaction sequence.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('signed together'), findsNothing);
+      expect(find.text('Transaction 1 of 2'), findsOneWidget);
+      expect(find.text('Transaction 2 of 2'), findsOneWidget);
+    },
+  );
+
   testWidgets('forty-member summary precedes all open recipient disclosures', (
     tester,
   ) async {
