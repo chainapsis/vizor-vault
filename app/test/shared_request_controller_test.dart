@@ -522,10 +522,7 @@ void main() {
       await denied.waitForClosed();
       expect(denied.controller.phase, RequestPhase.idle);
       expect(denied.controller.review, isNull);
-      expect(
-        denied.controller.message,
-        contains('Authentication was cancelled'),
-      );
+      expect(denied.controller.message, contains('not approved'));
       expect(
         denied.calls.where((call) => call.method == 'finishSharedSpend'),
         isEmpty,
@@ -1161,7 +1158,10 @@ void main() {
       finishing.completeError(const NativeFailure('denied'));
       await approval;
       await flush();
-      expect(controller.message, expected);
+      expect(
+        controller.message,
+        'Signing was not approved. Scan a new request when you are ready.',
+      );
       expect(controller.canStart, isTrue);
       expect(service.cancellations, [id]);
       expect(controller.response, isNull);
@@ -1177,7 +1177,7 @@ void main() {
     await openingController.start();
     expect(
       openingController.message,
-      'Authentication was cancelled. Start a new scan when you are ready.',
+      'This request was stopped. Start a new scan when you are ready.',
     );
 
     openingController.dispose();
@@ -1198,7 +1198,7 @@ void main() {
 
     expect(
       signingController.message,
-      'Signing stopped. Scan a new request when you are ready.',
+      'Signing was not approved. Scan a new request when you are ready.',
     );
   });
 
@@ -1225,8 +1225,8 @@ void main() {
         expect(controller.phase, RequestPhase.idle);
         expect(controller.hasOwner, isFalse);
         final expected = signing
-            ? 'Signing stopped. Scan a new request when you are ready.'
-            : 'Authentication was cancelled. Start a new scan when you are ready.';
+            ? 'Signing was not approved. Scan a new request when you are ready.'
+            : 'This request was not approved. Scan a new request when you are ready.';
         expect(controller.message, expected);
         final acknowledgements = List.of(service.acknowledgements);
         for (final state in [

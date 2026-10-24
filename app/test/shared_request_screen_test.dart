@@ -532,8 +532,8 @@ void main() {
     ),
     (
       'The request could not be verified. Try scanning again.',
-      "Couldn't read this QR code",
-      Icons.qr_code_scanner,
+      "Couldn't verify this request",
+      Icons.gpp_maybe_outlined,
     ),
     (
       'Signed response unavailable. Check your wallet app before signing again.',
@@ -557,8 +557,8 @@ void main() {
     ),
     (
       'Request closed. Start a new scan when you are ready.',
-      'Request unavailable',
-      Icons.info_outline_rounded,
+      'Request closed',
+      Icons.close_rounded,
     ),
     (
       SharedRequestController.unsupportedAddressMessage,
@@ -1996,7 +1996,8 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('unsupported_address'), findsNothing);
-      expect(find.text('Cancel').hitTestable(), findsOneWidget);
+      expect(find.text('Close request').hitTestable(), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
       expect(tester.takeException(), isNull);
 
       await captureDesignSurface(
@@ -2004,7 +2005,7 @@ void main() {
         boundaryKey: value.boundaryKey,
         scenario: 'unsupported-address',
         viewport: viewport,
-        primaryControls: const ['Try again', 'Cancel'],
+        primaryControls: const ['Close request'],
         evidence: {
           'renderPath': 'SharedRequestScreen with real SharedRequestController and PlatformSharedSpendService',
           'nativeAuthenticationExecuted': false,

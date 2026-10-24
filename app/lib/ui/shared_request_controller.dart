@@ -1203,26 +1203,33 @@ final class SharedRequestController extends ChangeNotifier {
     _notify();
   }
 
-  String _failureMessage(Object failure, {bool signing = false}) =>
-      switch (failure) {
-        NativeFailure(code: 'expired') => expiredMessage,
-        NativeFailure(code: 'denied' || 'cancelled') =>
-          signing ? 'Signing stopped. Scan a new request when you are ready.' : 'Authentication was cancelled. Start a new scan when you are ready.',
-        NativeFailure(code: 'camera_permission') =>
-          'Camera permission is required. Allow it in settings and retry.',
-        NativeFailure(code: 'network_mismatch') => wrongNetworkMessage,
-        NativeFailure(code: 'resource_limit') when !signing =>
-          resourceLimitMessage,
-        NativeFailure(code: 'unsupported_address') when !signing =>
-          unsupportedAddressMessage,
-        NativeFailure(code: 'consensus_branch_expiry') when !signing =>
-          consensusBranchExpiryMessage,
-        CustodyFault() => walletAccessMessage,
-        _ =>
-          signing
-              ? 'Signed response unavailable. Check your wallet app before signing again.'
-              : 'The request could not be verified. Try scanning again.',
-      };
+  String _failureMessage(
+    Object failure, {
+    bool signing = false,
+  }) => switch (failure) {
+    NativeFailure(code: 'expired') => expiredMessage,
+    NativeFailure(code: 'denied') =>
+      signing
+          ? 'Signing was not approved. Scan a new request when you are ready.'
+          : 'This request was not approved. Scan a new request when you are ready.',
+    NativeFailure(code: 'cancelled') =>
+      signing
+          ? 'Signing stopped. Scan a new request when you are ready.'
+          : 'This request was stopped. Start a new scan when you are ready.',
+    NativeFailure(code: 'camera_permission') =>
+      'Camera permission is required. Allow it in settings and retry.',
+    NativeFailure(code: 'network_mismatch') => wrongNetworkMessage,
+    NativeFailure(code: 'resource_limit') when !signing => resourceLimitMessage,
+    NativeFailure(code: 'unsupported_address') when !signing =>
+      unsupportedAddressMessage,
+    NativeFailure(code: 'consensus_branch_expiry') when !signing =>
+      consensusBranchExpiryMessage,
+    CustodyFault() => walletAccessMessage,
+    _ =>
+      signing
+          ? 'Signed response unavailable. Check your wallet app before signing again.'
+          : 'The request could not be verified. Try scanning again.',
+  };
 
   void _observeLifetime(
     _SharedRequestOperation operation,

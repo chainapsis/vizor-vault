@@ -1084,7 +1084,7 @@ final class AppFlowUITests: XCTestCase {
       Thread.sleep(forTimeInterval: 120.25)
       DarwinSignal.post(release)
       wait("Request expired. Scan it again to start a new review.")
-      try proveSigningFaultReplacement()
+      try proveSigningFaultReplacement(expired: true)
       return
     }
     if scenario == "custody_corrupt_at_sign" {
@@ -1111,8 +1111,8 @@ final class AppFlowUITests: XCTestCase {
     try proveSigningFaultReplacement(fromHome: true)
   }
 
-  private func proveSigningFaultReplacement(fromHome: Bool = false) throws {
-    tap(fromHome ? "Scan request" : "Try again")
+  private func proveSigningFaultReplacement(fromHome: Bool = false, expired: Bool = false) throws {
+    tap(fromHome ? "Scan request" : (expired ? "Scan new request" : "Try again"))
     wait("Receiving request… 20% estimated")
     tap("Cancel")
     waitForLockedHome()
@@ -1178,7 +1178,9 @@ final class AppFlowUITests: XCTestCase {
 
     tap("Scan request")
     wait("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
-    tap("Try again")
+    tap("Close request")
+    waitForLockedHome()
+    tap("Scan request")
     authenticate("Allow", timeout: 30)
     wait("Review migration")
     tap("Cancel request")
@@ -1193,7 +1195,9 @@ final class AppFlowUITests: XCTestCase {
       tap("Scan request")
       if index == 0 { allowCameraIfPrompted() }
       wait("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
-      tap("Try again")
+      tap("Close request")
+      waitForLockedHome()
+      tap("Scan request")
       authenticate("Allow", timeout: 30)
       wait("Review migration")
       tap("Cancel request")
@@ -1220,7 +1224,13 @@ final class AppFlowUITests: XCTestCase {
     for message in failureMessages {
       tap("Scan request")
       wait(message)
-      tap("Try again")
+      if message.hasPrefix("This request exceeds the supported limits.") {
+        tap("Close request")
+        waitForLockedHome()
+        tap("Scan request")
+      } else {
+        tap("Try again")
+      }
       authenticate("Allow", timeout: 30)
       wait("Review migration")
       tap("Cancel request")

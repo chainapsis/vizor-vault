@@ -204,6 +204,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                           refusal: refusal,
                         ).title,
                         message: controller.message ?? 'Show the request QR in your wallet app, then scan it here.',
+                        centerContent: true,
                         primary: const SizedBox.shrink(),
                       );
               },
@@ -221,14 +222,21 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (controller.canStart)
+                    if (controller.canStart &&
+                        !_needsNewPreparation(controller))
                       HazeButton(
-                        label: 'Try again',
+                        label:
+                            controller.message ==
+                                SharedRequestController.expiredMessage
+                            ? 'Scan new request'
+                            : 'Try again',
                         onPressed: controller.start,
                       ),
                     HazeButton(
-                      label: 'Cancel',
-                      kind: HazeButtonKind.secondary,
+                      label: 'Close request',
+                      kind: _needsNewPreparation(controller)
+                          ? HazeButtonKind.primary
+                          : HazeButtonKind.secondary,
                       onPressed: widget.onExit,
                     ),
                   ],
@@ -686,6 +694,13 @@ String? _visibleRoundLabel(SharedRequestController controller) {
   return 'Request ${index + 1} of $count';
 }
 
+bool _needsNewPreparation(SharedRequestController controller) => {
+  SharedRequestController.wrongNetworkMessage,
+  SharedRequestController.resourceLimitMessage,
+  SharedRequestController.unsupportedAddressMessage,
+  SharedRequestController.consensusBranchExpiryMessage,
+}.contains(controller.message);
+
 ({IconData icon, String title}) _requestStatusPresentation(
   SharedRequestController controller, {
   required bool refusal,
@@ -738,7 +753,10 @@ String? _visibleRoundLabel(SharedRequestController controller) {
     );
   }
   if (message == 'The request could not be verified. Try scanning again.') {
-    return (icon: Icons.qr_code_scanner, title: "Couldn't read this QR code");
+    return (
+      icon: Icons.gpp_maybe_outlined,
+      title: "Couldn't verify this request",
+    );
   }
   if (message ==
       'Signed response unavailable. Check your wallet app before signing again.') {
@@ -746,6 +764,19 @@ String? _visibleRoundLabel(SharedRequestController controller) {
       icon: Icons.qr_code_2_outlined,
       title: 'Signed response unavailable',
     );
+  }
+  if (message.startsWith('This request was not approved.')) {
+    return (icon: Icons.lock_outline, title: 'Request not approved');
+  }
+  if (message.startsWith('Signing was not approved.')) {
+    return (icon: Icons.lock_outline, title: 'Signing not approved');
+  }
+  if (message.startsWith('Signing stopped.')) {
+    return (icon: Icons.stop_circle_outlined, title: 'Signing stopped');
+  }
+  if (message.startsWith('This request was stopped.') ||
+      message.startsWith('Request closed.')) {
+    return (icon: Icons.close_rounded, title: 'Request closed');
   }
   return (icon: Icons.info_outline_rounded, title: 'Request unavailable');
 }

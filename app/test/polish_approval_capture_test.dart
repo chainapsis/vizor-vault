@@ -39,6 +39,75 @@ void main() {
   );
   for (final dense in [false, true]) {
     for (final brightness in Brightness.values) {
+      for (final (code, title, retry) in [
+        ('denied', 'Request not approved', true),
+        ('cancelled', 'Request closed', true),
+        ('network_mismatch', 'Wrong network', false),
+        ('resource_limit', 'Request exceeds supported limits', false),
+        ('unsupported_address', "This payment can't be signed here", false),
+      ]) {
+        testWidgets(
+          'polish error $code ${dense ? 'dense' : 'normal'}-${brightness.name}',
+          (tester) async {
+            final size = dense ? const Size(320, 568) : const Size(375, 812);
+            tester.view
+              ..physicalSize = size * 3
+              ..devicePixelRatio = 3
+              ..padding = const FakeViewPadding(top: 141, bottom: 102)
+              ..viewPadding = const FakeViewPadding(top: 141, bottom: 102);
+            tester.platformDispatcher
+              ..textScaleFactorTestValue = dense ? 2 : 1
+              ..platformBrightnessTestValue = brightness;
+            addTearDown(tester.view.reset);
+            addTearDown(
+              tester.platformDispatcher.clearTextScaleFactorTestValue,
+            );
+            addTearDown(
+              tester.platformDispatcher.clearPlatformBrightnessTestValue,
+            );
+            final service = RecordingSharedSpendService(canonicalRound: true)
+              ..installChannel();
+            service.onStart = (_) async => throw NativeFailure(code);
+            final controller = SharedRequestController(
+              service,
+              camera: _AllowedCamera(),
+              waitForHiddenFrame: () async {},
+            );
+            await controller.start();
+            final boundary = GlobalKey();
+            await tester.pumpWidget(
+              RepaintBoundary(
+                key: boundary,
+                child: MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  theme: buildAppTheme(brightness),
+                  home: SharedRequestScreen(
+                    controller: controller,
+                    onExit: () async {},
+                  ),
+                ),
+              ),
+            );
+            await _frames(tester);
+            expect(find.text(title), findsOneWidget);
+            expect(
+              find.text('Try again'),
+              retry ? findsOneWidget : findsNothing,
+            );
+            expect(find.text('Close request').hitTestable(), findsOneWidget);
+            expect(find.textContaining('cancelled'), findsNothing);
+            await _capture(
+              tester,
+              boundary,
+              'error-$code-${dense ? 'dense' : 'normal'}-${brightness.name}',
+              'settled',
+            );
+            await tester.pumpWidget(const SizedBox.shrink());
+            controller.dispose();
+            await service.dispose();
+          },
+        );
+      }
       testWidgets(
         'polish scan ${dense ? 'dense' : 'normal'}-${brightness.name}',
         (tester) async {
