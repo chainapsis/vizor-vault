@@ -167,6 +167,23 @@ class SigningUiAndroidTest(unittest.TestCase):
                 with self.assertRaises(MODULE.AdapterError):
                     MODULE.validate_evidence(changed, invocation, apk)
 
+    def test_selected_profiles_require_explicit_null_hidden_evidence_keys(self):
+        for invocation in MODULE.PROFILES:
+            apk, evidence = self._apk_and_evidence(invocation)
+            # JSON null is part of the exact producer contract, not an omitted key.
+            serialized = json.loads(MODULE.canonical(evidence))
+            MODULE.validate_evidence(serialized, invocation, apk)
+            for key in ("hiddenOpen", "hiddenPairing", "hiddenBackground"):
+                for omitted in (True, False):
+                    changed = copy.deepcopy(serialized)
+                    if omitted:
+                        changed.pop(key)
+                    else:
+                        changed[key] = {"unexpected": True}
+                    with self.subTest(invocation=invocation, key=key, omitted=omitted):
+                        with self.assertRaises(MODULE.AdapterError):
+                            MODULE.validate_evidence(changed, invocation, apk)
+
     def test_wrong_profile_case_count_or_apk_asset_fails_closed(self):
         apk, evidence = self._apk_and_evidence("continuation")
         for mutate in (
