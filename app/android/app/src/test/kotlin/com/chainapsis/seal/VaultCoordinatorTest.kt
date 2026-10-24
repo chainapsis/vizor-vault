@@ -2343,6 +2343,7 @@ class VaultCoordinatorTest {
         assertFalse(f.admission.isCurrent(previousAdmission))
         assertFalse(f.blobs.contains())
         assertEquals(0, f.native.confirmations)
+        assertEquals(listOf("Use your screen lock to protect this wallet on this phone."), f.auth.reasons)
         f.success()
         assertTrue(f.results.single().isSuccess)
         assertFalse(f.coordinator.isBusy)

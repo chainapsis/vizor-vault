@@ -80,7 +80,7 @@ internal class AndroidPassphraseOverlay(
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         column.addView(button("Cancel", primary = false) { close() })
         column.addView(label("Open a passphrase wallet", 28f, true))
-        column.addView(label("This passphrase is not saved. To recover this wallet, you need your recovery words and this exact passphrase.", 16f, false))
+        column.addView(label("A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your recovery words and this exact passphrase, which is not saved.", 16f, false))
         column.addView(fieldLabel("Passphrase", first), rowParams(24))
         column.addView(first, rowParams(8))
         column.addView(fieldLabel("Confirm passphrase", confirmation), rowParams(16))

@@ -104,7 +104,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     let heading = label("Open a passphrase wallet", size: 28, weight: "SemiBold")
     heading.accessibilityTraits.insert(.header)
     column.addArrangedSubview(heading)
-    column.addArrangedSubview(label("Enter the same passphrase twice. It is kept only while this wallet is open."))
+    column.addArrangedSubview(label("A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your recovery words and this exact passphrase, which is not saved."))
     configure(first, label: "Passphrase")
     configure(confirmation, label: "Confirm passphrase")
     column.addArrangedSubview(inputGroup(label: firstLabel, field: first))

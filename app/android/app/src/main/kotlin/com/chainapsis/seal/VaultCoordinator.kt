@@ -1930,7 +1930,7 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun reason(intent: Intent): String = when (intent) {
-        is Intent.Create -> "Protect the confirmed recovery phrase."
+        is Intent.Create -> "Use your screen lock to protect this wallet on this phone."
         is Intent.ViewingInstall -> "Unlock Vizor Vault."
         is Intent.NetworkEntry -> "Unlock your wallet."
         is Intent.Sign -> "Sign the reviewed transaction."
