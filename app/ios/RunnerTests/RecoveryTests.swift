@@ -134,6 +134,31 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
 }
 
 final class RecoveryTests: XCTestCase {
+  func testSecretWordHeaderWrapsLongTitleWithoutScalingOrClipping() throws {
+    try IOSRecoveryStyle.registerFonts()
+    onMain {
+      let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+      let header = IOSSecretWordHeader(
+        title: "Write down the recomputation base",
+        closeLabel: "Close",
+        close: {}
+      )
+      header.translatesAutoresizingMaskIntoConstraints = false
+      host.addSubview(header)
+      NSLayoutConstraint.activate([
+        header.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+        header.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+        header.topAnchor.constraint(equalTo: host.topAnchor),
+      ])
+      host.layoutIfNeeded()
+
+      XCTAssertEqual(header.titleLabel.numberOfLines, 0)
+      XCTAssertFalse(header.titleLabel.adjustsFontSizeToFitWidth)
+      XCTAssertGreaterThan(header.bounds.height, header.titleLabel.font.lineHeight)
+      XCTAssertLessThanOrEqual(header.titleLabel.frame.maxY, header.bounds.maxY)
+    }
+  }
+
   func testDisabledProtectVaultButtonUsesDedicatedSurfaceWithoutOpacityFade() throws {
     try IOSRecoveryStyle.registerFonts()
     onMain {
@@ -828,8 +853,8 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       let header = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? IOSSecretWordHeader }.first)
-      XCTAssertEqual(header.titleLabel.numberOfLines, 1)
-      XCTAssertTrue(header.titleLabel.adjustsFontSizeToFitWidth)
+      XCTAssertEqual(header.titleLabel.numberOfLines, 0)
+      XCTAssertFalse(header.titleLabel.adjustsFontSizeToFitWidth)
       let cells = NativeRecoveryTestUI.descendants(ui!.controller.view).filter { $0 is IOSSecretWordCell }
       XCTAssertEqual(cells.count, 24)
       XCTAssertEqual((cells.first?.superview?.superview as? IOSSecretWordGrid)?.columns, 3)
@@ -839,7 +864,7 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       let header = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? IOSSecretWordHeader }.first)
-      XCTAssertEqual(header.titleLabel.numberOfLines, 1)
+      XCTAssertEqual(header.titleLabel.numberOfLines, 0)
       suppressFocus = true
       try ui!.click("Show words again")
       ui!.controller.close()
