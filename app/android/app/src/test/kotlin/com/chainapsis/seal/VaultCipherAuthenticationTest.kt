@@ -23,6 +23,8 @@ private class CipherAuthenticationGate {
     val initialized = mutableListOf<AuthGatedVaultCipherSpi>()
     private val bindings = java.util.IdentityHashMap<Cipher, AuthGatedVaultCipherSpi>()
     var rejectAuthenticatedAad = false
+    var rejectFinal = false
+    var afterAad: (() -> Unit)? = null
 
     fun bind(cipher: Cipher) {
         val spi = initialized.last()
@@ -44,6 +46,7 @@ private class CipherAuthenticationGate {
         }
         events += event
         if (event == "aad" && rejectAuthenticatedAad) throw ProviderException("Synthetic AAD rejection")
+        if (event == "final" && rejectFinal) throw ProviderException("Synthetic final rejection")
     }
 
     companion object {
@@ -84,10 +87,12 @@ class AuthGatedVaultCipherSpi : CipherSpi() {
     override fun engineUpdateAAD(input: ByteArray, offset: Int, length: Int) {
         gate.requireAuthenticated(this, "aad")
         delegate.updateAAD(input, offset, length)
+        gate.afterAad?.invoke()
     }
     override fun engineUpdateAAD(input: ByteBuffer) {
         gate.requireAuthenticated(this, "aad")
         delegate.updateAAD(input)
+        gate.afterAad?.invoke()
     }
     override fun engineUpdate(input: ByteArray, offset: Int, length: Int): ByteArray? {
         gate.requireAuthenticated(this, "update")
@@ -144,9 +149,10 @@ class VaultCipherAuthenticationTest {
         }
     }
 
-    private fun fails(code: VaultFailureCode, body: () -> Unit) {
+    private fun fails(code: VaultFailureCode, body: () -> Unit): VaultFailure {
         try { body(); fail("Expected a fixed failure") }
-        catch (failure: VaultFailure) { assertEquals(code, failure.code) }
+        catch (failure: VaultFailure) { assertEquals(code, failure.code); return failure }
+        error("Expected failure was not thrown")
     }
 
     @Test fun probeRejectsEveryDataOperationBeforeItsExactCipherIsAuthenticated() {
@@ -294,9 +300,10 @@ class VaultCipherAuthenticationTest {
                 gate.bind(creation.cipher)
                 gate.authenticate(creation.cipher)
                 gate.rejectAuthenticatedAad = true
-                fails(VaultFailureCode.UNAVAILABLE) {
+                val failure = fails(VaultFailureCode.UNAVAILABLE) {
                     creation.confirmAndPersist(creation.cipher, ByteArray(32), ByteArray(6), f.lifetime, f.ticket)
                 }
+                assertEquals(mapOf("version" to 1, "phase" to "android-encrypt-aad", "reason" to "crypto"), failure.diagnostic?.wire())
                 assertEquals(listOf("init", "authenticate", "aad"), gate.events)
             }
             assertEquals(0, f.native.confirmations)
@@ -314,12 +321,116 @@ class VaultCipherAuthenticationTest {
                 gate.bind(read.cipher)
                 gate.authenticate(read.cipher)
                 gate.rejectAuthenticatedAad = true
-                fails(VaultFailureCode.UNAVAILABLE) { read.finish(read.cipher, f.lifetime, f.ticket) }
+                val failure = fails(VaultFailureCode.UNAVAILABLE) { read.finish(read.cipher, f.lifetime, f.ticket) }
+                assertEquals(mapOf("version" to 1, "phase" to "android-decrypt-aad", "reason" to "crypto"), failure.diagnostic?.wire())
                 assertEquals(listOf("init", "authenticate", "aad"), gate.events)
             }
             assertEquals(0, f.native.signatures)
             assertEquals(0, f.keys.deleted)
             assertArrayEquals(original, f.blobs.read())
         }
+    }
+
+    @Test fun failedCreationCleanupKeepsTheFirstCryptoStageAndStillFailsClosed() {
+        val f = Fixture()
+        withGate { gate ->
+            val creation = f.store.prepareCreation(AndroidVaultProfile.TEE)
+            gate.bind(creation.cipher)
+            gate.authenticate(creation.cipher)
+            gate.rejectAuthenticatedAad = true
+            f.keys.cleanupFails = true
+            val failure = fails(VaultFailureCode.STORAGE) {
+                creation.confirmAndPersist(creation.cipher, ByteArray(32), ByteArray(6), f.lifetime, f.ticket)
+            }
+            assertEquals(mapOf("version" to 1, "phase" to "android-encrypt-aad", "reason" to "crypto"), failure.diagnostic?.wire())
+            assertEquals(0, f.native.confirmations)
+            assertNotNull(f.keys.current)
+            assertFalse(f.blobs.contains())
+            fails(VaultFailureCode.STORAGE) { f.store.prepareCreation(AndroidVaultProfile.TEE) }
+        }
+    }
+
+    @Test fun expiryDuringAuthenticatedAadCannotObtainOrDecryptPlaintext() {
+        val creating = Fixture()
+        withGate { gate ->
+            creating.store.prepareCreation(AndroidVaultProfile.TEE).use { creation ->
+                gate.bind(creation.cipher)
+                gate.authenticate(creation.cipher)
+                gate.afterAad = { creating.now = 101 }
+                fails(VaultFailureCode.EXPIRED) {
+                    creation.confirmAndPersist(creation.cipher, ByteArray(32), ByteArray(6), creating.lifetime, creating.ticket)
+                }
+                assertEquals(listOf("init", "authenticate", "aad"), gate.events)
+                assertEquals(0, creating.native.confirmations)
+            }
+        }
+        val reading = Fixture().also { it.create() }
+        withGate { gate ->
+            reading.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+                gate.bind(read.cipher)
+                gate.authenticate(read.cipher)
+                gate.afterAad = { reading.now = 101 }
+                fails(VaultFailureCode.EXPIRED) { read.finish(read.cipher, reading.lifetime, reading.ticket) }
+                assertEquals(listOf("init", "authenticate", "aad"), gate.events)
+                assertEquals(0, reading.native.signatures)
+            }
+        }
+    }
+
+    @Test fun initializationFailureHasItsOwnPhaseAndRollsBackOnlyNewCustody() {
+        val creating = Fixture()
+        creating.keys.beforeGenerate = { throw ProviderException("Synthetic key generation rejection") }
+        withGate { gate ->
+            val failure = fails(VaultFailureCode.UNAVAILABLE) { creating.store.prepareCreation(AndroidVaultProfile.TEE) }
+            assertEquals("android-encrypt-init", failure.diagnostic?.wire()?.get("phase"))
+            assertEquals(0, creating.native.confirmations)
+            assertNull(creating.keys.current)
+            assertEquals(0, creating.keys.deleted)
+            assertTrue(gate.events.isEmpty())
+        }
+        val reading = Fixture().also { it.create() }
+        val original = reading.blobs.read()
+        reading.keys.beforeLoad = { throw ProviderException("Synthetic key loading rejection") }
+        withGate { gate ->
+            val failure = fails(VaultFailureCode.UNAVAILABLE) { reading.store.prepareSigning(ByteArray(32) { 1 }) }
+            assertEquals("android-decrypt-init", failure.diagnostic?.wire()?.get("phase"))
+            assertEquals(0, reading.native.signatures)
+            assertEquals(0, reading.keys.deleted)
+            assertArrayEquals(original, reading.blobs.read())
+            assertTrue(gate.events.isEmpty())
+        }
+    }
+
+    @Test fun finalFailureKeepsItsPhaseWipesPlaintextAndNeverPublishes() {
+        val f = Fixture()
+        withGate { gate ->
+            f.store.prepareCreation(AndroidVaultProfile.TEE).use { creation ->
+                gate.bind(creation.cipher)
+                gate.authenticate(creation.cipher)
+                gate.rejectFinal = true
+                val failure = fails(VaultFailureCode.UNAVAILABLE) {
+                    creation.confirmAndPersist(creation.cipher, ByteArray(32), ByteArray(6), f.lifetime, f.ticket)
+                }
+                assertEquals("android-encrypt-final", failure.diagnostic?.wire()?.get("phase"))
+                assertEquals(listOf("init", "authenticate", "aad", "final"), gate.events)
+            }
+        }
+        assertEquals(1, f.native.confirmations)
+        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+        assertFalse(f.blobs.contains())
+        assertEquals(1, f.keys.deleted)
+
+        val reading = Fixture().also { it.create() }
+        withGate { gate ->
+            reading.store.prepareSigning(ByteArray(32) { 1 }).use { read ->
+                gate.bind(read.cipher)
+                gate.authenticate(read.cipher)
+                gate.rejectFinal = true
+                val failure = fails(VaultFailureCode.UNAVAILABLE) { read.finish(read.cipher, reading.lifetime, reading.ticket) }
+                assertEquals("android-decrypt-final", failure.diagnostic?.wire()?.get("phase"))
+            }
+        }
+        assertEquals(0, reading.native.signatures)
+        assertEquals(0, reading.keys.deleted)
     }
 }

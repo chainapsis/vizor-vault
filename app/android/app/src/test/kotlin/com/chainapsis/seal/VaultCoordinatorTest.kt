@@ -1230,6 +1230,24 @@ class VaultCoordinatorTest {
         }
     }
 
+    @Test fun protectedReadFailureKeepsFixedCryptoDetailsThroughCleanupAndCallback() {
+        val f = fixture { _, _ -> throw javax.crypto.AEADBadTagException("private provider canary") }
+        f.existingVault()
+        f.coordinator.finishSigning(ByteArray(128), f.scheduler.now() + 120_000) { f.results.add(it.map { null }) }
+        f.scheduler.drain()
+        assertEquals(1, f.auth.prompts.size)
+        f.success()
+        val failure = f.results.single().exceptionOrNull() as VaultFailure
+        assertEquals(VaultFailureCode.CUSTODY_CORRUPT, failure.code)
+        assertEquals(mapOf("version" to 1, "phase" to "android-decrypt-final", "reason" to "authentication-tag"),
+            failure.diagnostic?.wire())
+        assertNull(failure.cause)
+        assertFalse(failure.toString().contains("private"))
+        assertEquals(0, f.native.signatures)
+        assertEquals(0, f.keys.deleted)
+        assertFalse(f.coordinator.isBusy)
+    }
+
     @Test fun linkedTexReviewUsesViewingContextAndSigningUsesOneFreshProtectedRead() {
         val f = fixture()
         f.existingVault()

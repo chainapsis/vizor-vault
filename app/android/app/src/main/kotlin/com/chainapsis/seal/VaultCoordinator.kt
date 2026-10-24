@@ -1776,7 +1776,7 @@ internal class AndroidVaultCoordinator(
                 cleanupCompletion?.invoke(cleaned)
                 notifyCleanupWaiters()
                 if (failure != null) callback?.invoke(Result.failure(
-                    if (cleaned.isFailure) VaultFailure(VaultFailureCode.STORAGE)
+                    if (cleaned.isFailure) VaultFailure(VaultFailureCode.STORAGE, failure.diagnostic)
                     else if (rollbackAuthentication) VaultFailure(VaultFailureCode.AUTHENTICATION_CANCELLED)
                     else failure,
                 ))
@@ -1788,7 +1788,7 @@ internal class AndroidVaultCoordinator(
             cleanupsPending--
             runCatching { cleanupCompletion?.invoke(cleanupResult()) }
             notifyCleanupWaiters()
-            runCatching { callback?.invoke(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
+            runCatching { callback?.invoke(Result.failure(VaultFailure(VaultFailureCode.STORAGE, failure?.diagnostic))) }
         }
     }
 
@@ -1946,7 +1946,7 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun stableFailure(failure: Throwable): VaultFailure =
-        VaultFailure(AndroidVaultStore.failureCode(failure as? Exception ?: Exception()))
+        VaultFailure(AndroidVaultStore.failureCode(failure as? Exception ?: Exception()), (failure as? VaultFailure)?.diagnostic)
 
     private fun activeFailure(ticket: AndroidVaultLifetime.Ticket): VaultFailure? =
         runCatching { lifetime.requireActive(ticket) }.exceptionOrNull()?.let(::stableFailure)

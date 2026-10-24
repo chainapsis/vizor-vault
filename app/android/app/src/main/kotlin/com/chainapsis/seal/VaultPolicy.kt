@@ -10,7 +10,10 @@ internal enum class VaultFailureCode {
 }
 
 // Stable codes only: provider exception messages can contain private metadata.
-internal class VaultFailure(val code: VaultFailureCode) : Exception(code.name)
+internal class VaultFailure(
+    val code: VaultFailureCode,
+    val diagnostic: VaultCryptoDiagnostic? = null,
+) : Exception(code.name)
 
 internal enum class AndroidVaultProfile(val wireId: String, val tag: Byte, val keyLevel: Int) {
     STRONGBOX("android-strongbox", 1, 2),
