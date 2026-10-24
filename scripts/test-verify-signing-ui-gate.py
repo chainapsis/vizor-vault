@@ -71,11 +71,14 @@ class SigningUiGateTest(unittest.TestCase):
                 "verifierSha256": "8" * 64,
                 "signatures": {
                     "app": {"bundleSha256": "5" * 64, "verifySha256": "1" * 64,
-                            "displaySha256": "2" * 64, "entitlementsSha256": "3" * 64},
+                            "displaySha256": "2" * 64, "entitlements": {"state": "present", "plistSha256": "3" * 64,
+                                "fileExtractionExitCode": 0, "fileExtractionLogSha256": "4" * 64}},
                     "uiRunner": {"bundleSha256": "6" * 64, "verifySha256": "1" * 64,
-                                 "displaySha256": "2" * 64, "entitlementsSha256": "3" * 64},
+                                 "displaySha256": "2" * 64, "entitlements": {"state": "present", "plistSha256": "3" * 64,
+                                "fileExtractionExitCode": 0, "fileExtractionLogSha256": "4" * 64}},
                     "uiTest": {"bundleSha256": "4" * 64, "verifySha256": "1" * 64,
-                               "displaySha256": "2" * 64, "entitlementsSha256": "3" * 64},
+                               "displaySha256": "2" * 64, "entitlements": {"state": "present", "plistSha256": "3" * 64,
+                                "fileExtractionExitCode": 0, "fileExtractionLogSha256": "4" * 64}},
                 },
             },
             "invocations": [{
@@ -169,6 +172,25 @@ class SigningUiGateTest(unittest.TestCase):
             with self.assertRaises(GateError):
                 GATE["validate_execution_record"](
                     {"exitCode": 1, "startedNs": 1, "finishedNs": 2}, label)
+
+    def test_signature_entitlements_require_explicit_observed_absence(self):
+        case = self.cases["ios-ordinary-completion"]
+        receipt = self.ios_adapter_receipt(case)
+        entitlements = {"state": "absent", "fileExtractionExitCode": 0,
+                        "fileExtractionLogSha256": "1" * 64, "stdoutExtractionExitCode": 0,
+                        "stdoutSha256": hashlib.sha256(b"").hexdigest(), "stdoutLogSha256": "2" * 64}
+        receipt["build"]["signatures"]["app"]["entitlements"] = entitlements
+        GATE["validate_adapter_receipt"](receipt, case, self.identity, Path("/tmp/output"))
+        for key, bad in (("state", "unknown"), ("stdoutSha256", "3" * 64),
+                         ("fileExtractionExitCode", 1), ("stdoutExtractionExitCode", False)):
+            changed = copy.deepcopy(receipt)
+            changed["build"]["signatures"]["app"]["entitlements"][key] = bad
+            with self.subTest(key=key), self.assertRaises(GateError):
+                GATE["validate_adapter_receipt"](changed, case, self.identity, Path("/tmp/output"))
+        changed = copy.deepcopy(receipt)
+        changed["build"]["signatures"]["app"]["entitlements"].pop("stdoutExtractionExitCode")
+        with self.assertRaises(GateError):
+            GATE["validate_adapter_receipt"](changed, case, self.identity, Path("/tmp/output"))
 
     def test_receipt_rejects_missing_second_voting_invocation(self):
         case = self.cases["ios-voting-completion"]

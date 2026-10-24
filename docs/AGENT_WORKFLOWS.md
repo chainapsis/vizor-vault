@@ -55,6 +55,13 @@ observation count is exactly one. Missing or retained-owner evidence fails;
 legacy shared-spend or setup snapshots cannot substitute. An accepted-prefix
 owner remains live only while continuing through `Scan next request` inside
 the same flow; leaving with `Done` or `Close request` requires no owner.
+The iOS signature records bind strict verification, proper ad-hoc/non-linker
+signing and bundle hashes independently of entitlements. Each
+`build.signatures.<bundle>.entitlements` explicitly records `present` with a
+strict dictionary plist hash, or `absent` only after both file and stdout
+extractions exit zero and stdout is empty. The absent record binds both
+extraction logs and the empty stdout hash; no replacement plist is created.
+Extraction failure, malformed data or contradictory observations fail.
 
 ```bash
 VAULT_SIGNING_UI_CONFIG=<run-config.json> \

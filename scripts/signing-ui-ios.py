@@ -280,6 +280,38 @@ def resolve_build(derived: Path) -> dict:
             "xctestrunSha256": digest(manifest_path)}
 
 
+def inspect_entitlements(bundle: Path, output: Path, label: str) -> dict:
+    path = output / f"{label}-entitlements.plist"
+    log = output / f"{label}-entitlements.log"
+    inspected = execute(
+        ["/usr/bin/codesign", "--display", "--xml", "--entitlements", path, bundle],
+        timeout=60, stdout_path=log)
+    if inspected.returncode:
+        raise AdapterError(f"{label} bundle entitlements could not be inspected")
+    record = {"fileExtractionExitCode": 0, "fileExtractionLogSha256": digest(log)}
+    if path.exists() or path.is_symlink():
+        try:
+            value = plistlib.loads(regular_bytes(path, 1024 * 1024))
+        except plistlib.InvalidFileException as error:
+            raise AdapterError(f"{label} bundle entitlements are invalid") from error
+        if not isinstance(value, dict):
+            raise AdapterError(f"{label} bundle entitlements are not a dictionary")
+        return {**record, "state": "present", "plistSha256": digest(path)}
+
+    # codesign(1): no entitlement data produces no file, without an error.
+    # Independently observe stdout; do not synthesize an empty plist.
+    stdout_path = output / f"{label}-entitlements-stdout.bin"
+    stderr_path = output / f"{label}-entitlements-stdout.log"
+    with stdout_path.open("xb") as stdout, stderr_path.open("xb") as stderr:
+        observed = subprocess.run(
+            ["/usr/bin/codesign", "--display", "--xml", "--entitlements", "-", str(bundle)],
+            cwd=ROOT, stdout=stdout, stderr=stderr, timeout=60, check=False)
+    if observed.returncode or stdout_path.stat().st_size != 0:
+        raise AdapterError(f"{label} absent entitlements contradict stdout extraction")
+    return {**record, "state": "absent", "stdoutExtractionExitCode": 0,
+            "stdoutSha256": digest(stdout_path), "stdoutLogSha256": digest(stderr_path)}
+
+
 def verify_adhoc_signatures(built: dict, output: Path) -> dict:
     output.mkdir(mode=0o700)
     bundles = {
@@ -305,24 +337,12 @@ def verify_adhoc_signatures(built: dict, output: Path) -> dict:
         if (displayed.returncode or "Signature=adhoc" not in details
                 or "linker-signed" in details.lower()):
             raise AdapterError(f"{label} bundle is not a proper ad-hoc signature")
-        entitlements_path = output / f"{label}-entitlements.plist"
-        entitlements_log = output / f"{label}-entitlements.log"
-        inspected = execute(
-            ["/usr/bin/codesign", "--display", "--xml", "--entitlements",
-             entitlements_path, bundle], timeout=60, stdout_path=entitlements_log)
-        if inspected.returncode:
-            raise AdapterError(f"{label} bundle entitlements could not be inspected")
-        try:
-            entitlements = plistlib.loads(regular_bytes(entitlements_path, 1024 * 1024))
-        except plistlib.InvalidFileException as error:
-            raise AdapterError(f"{label} bundle entitlements are invalid") from error
-        if not isinstance(entitlements, dict):
-            raise AdapterError(f"{label} bundle entitlements are not a dictionary")
+        entitlements = inspect_entitlements(bundle, output, label)
         records[label] = {
             "bundleSha256": tree_digest(bundle),
             "verifySha256": digest(verify_log),
             "displaySha256": digest(display_log),
-            "entitlementsSha256": digest(entitlements_path),
+            "entitlements": entitlements,
         }
     return records
 

@@ -305,14 +305,35 @@ def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
             require_sha(build.get(name), f"adapter {name}")
         signatures = build.get("signatures")
         signature_keys = {"bundleSha256", "verifySha256", "displaySha256",
-                          "entitlementsSha256"}
+                          "entitlements"}
         if not isinstance(signatures, dict) or set(signatures) != {"app", "uiRunner", "uiTest"}:
             raise GateError(f"iOS adapter signature evidence changed: {case['id']}")
         for label, record in signatures.items():
             if not isinstance(record, dict) or set(record) != signature_keys:
                 raise GateError(f"invalid iOS {label} signature evidence")
-            for name in signature_keys:
+            for name in signature_keys - {"entitlements"}:
                 require_sha(record.get(name), f"iOS {label} {name}")
+            entitlements = record.get("entitlements")
+            common = {"state", "fileExtractionExitCode", "fileExtractionLogSha256"}
+            if not isinstance(entitlements, dict):
+                raise GateError(f"missing iOS {label} entitlement observation")
+            if entitlements.get("state") == "present":
+                expected_keys = common | {"plistSha256"}
+            elif entitlements.get("state") == "absent":
+                expected_keys = common | {"stdoutExtractionExitCode", "stdoutSha256", "stdoutLogSha256"}
+            else:
+                raise GateError(f"invalid iOS {label} entitlement state")
+            if set(entitlements) != expected_keys:
+                raise GateError(f"incomplete iOS {label} entitlement observation")
+            for name in expected_keys - {"state"}:
+                if name.endswith("ExitCode"):
+                    if type(entitlements[name]) is not int or entitlements[name] != 0:
+                        raise GateError(f"iOS {label} entitlement extraction failed")
+                else:
+                    require_sha(entitlements[name], f"iOS {label} {name}")
+            if (entitlements["state"] == "absent"
+                    and entitlements["stdoutSha256"] != hashlib.sha256(b"").hexdigest()):
+                raise GateError(f"iOS {label} absent entitlements have nonempty stdout")
         if (signatures["app"]["bundleSha256"] != build["appSha256"]
                 or signatures["uiRunner"]["bundleSha256"] != build["testArtifactSha256"]):
             raise GateError(f"iOS signature evidence is bound to different bundles: {case['id']}")

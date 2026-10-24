@@ -214,7 +214,8 @@ class SigningUiIosTest(unittest.TestCase):
             self.assertEqual(set(records), {"app", "uiRunner", "uiTest"})
             for record in records.values():
                 self.assertEqual(set(record), {"bundleSha256", "verifySha256",
-                                               "displaySha256", "entitlementsSha256"})
+                                               "displaySha256", "entitlements"})
+                self.assertEqual(record["entitlements"]["state"], "present")
 
             def linker_execute(arguments, *, timeout, stdout_path=None):
                 stdout_path.write_text(
@@ -224,6 +225,47 @@ class SigningUiIosTest(unittest.TestCase):
             with mock.patch.dict(MODULE["verify_adhoc_signatures"].__globals__, {
                     "execute": linker_execute}), self.assertRaises(AdapterError):
                 MODULE["verify_adhoc_signatures"](built, root / "linker-evidence")
+
+    def test_entitlement_observation_distinguishes_absent_present_and_failures(self):
+        cases = ("absent", "present", "malformed", "not-dict", "nonzero",
+                 "missing-nonempty", "stdout-nonzero")
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory)
+                bundle = output / "App.app"; bundle.mkdir()
+
+                def extract(arguments, *, timeout, stdout_path):
+                    path = Path(arguments[arguments.index("--entitlements") + 1])
+                    if case == "present":
+                        path.write_bytes(plistlib.dumps({"get-task-allow": True}))
+                    elif case == "malformed":
+                        path.write_bytes(b"not a plist")
+                    elif case == "not-dict":
+                        path.write_bytes(plistlib.dumps(["unexpected"]))
+                    stdout_path.write_text("Executable=App.app\n")
+                    return subprocess.CompletedProcess(arguments, int(case == "nonzero"))
+
+                def stdout_extract(arguments, **kwargs):
+                    self.assertEqual(arguments[-2], "-")
+                    kwargs["stderr"].write(b"Executable=App.app\n")
+                    if case == "missing-nonempty":
+                        kwargs["stdout"].write(plistlib.dumps({}))
+                    return subprocess.CompletedProcess(arguments, int(case == "stdout-nonzero"))
+
+                with mock.patch.dict(MODULE["inspect_entitlements"].__globals__, {"execute": extract}), \
+                        mock.patch.object(subprocess, "run", side_effect=stdout_extract):
+                    if case in {"absent", "present"}:
+                        record = MODULE["inspect_entitlements"](bundle, output, "app")
+                        self.assertEqual(record["state"], case)
+                        if case == "absent":
+                            self.assertFalse((output / "app-entitlements.plist").exists())
+                            self.assertEqual(record["stdoutSha256"], MODULE["sha256_bytes"](b""))
+                            self.assertNotIn("plistSha256", record)
+                        else:
+                            self.assertNotIn("stdoutSha256", record)
+                    else:
+                        with self.assertRaises(AdapterError):
+                            MODULE["inspect_entitlements"](bundle, output, "app")
 
     def test_voting_reviews_come_from_both_actual_packaged_fixtures(self):
         with tempfile.TemporaryDirectory() as directory:
