@@ -133,13 +133,20 @@ void _expectApprovalNumeralLines(WidgetTester tester, String exact) {
   final currency = <({String char, Rect rect})>[];
   final visible = StringBuffer();
   final track = tester.getRect(find.byKey(const ValueKey('slide-to-approve-control')));
+  final clip = find.descendant(
+    of: find.byKey(const ValueKey('slide-to-approve-control')),
+    matching: find.byType(ClipRRect),
+  ).first;
+  final clipShape = tester.widget<ClipRRect>(clip).borderRadius
+      .resolve(TextDirection.ltr).toRRect(tester.getRect(clip));
   for (final element in paragraphs.evaluate()) {
     final paragraph = element.renderObject! as RenderParagraph;
     final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
     visible.write(text);
     for (var index = 0; index < text.length; index++) {
       final numeric = RegExp(r'[0-9.]').hasMatch(text[index]);
-      if (!numeric && !'ZEC'.contains(text[index])) continue;
+      if (text[index].trim().isEmpty ||
+          const ['\uFFFC', '\u200B', '\u2060'].contains(text[index])) continue;
       final boxes = paragraph.getBoxesForSelection(TextSelection(baseOffset: index, extentOffset: index + 1));
       expect(boxes, hasLength(1), reason: 'Each visible amount character must be laid out');
       final rect = boxes.single.toRect().shift(paragraph.localToGlobal(Offset.zero));
@@ -147,9 +154,15 @@ void _expectApprovalNumeralLines(WidgetTester tester, String exact) {
       expect(rect.right, lessThanOrEqualTo(track.right + 1));
       expect(rect.top, greaterThanOrEqualTo(track.top - 1));
       expect(rect.bottom, lessThanOrEqualTo(track.bottom + 1));
+      final inkBounds = rect.deflate(.5);
+      for (final corner in [inkBounds.topLeft, inkBounds.topRight,
+          inkBounds.bottomLeft, inkBounds.bottomRight]) {
+        expect(clipShape.contains(corner), isTrue,
+          reason: 'Every visible caption glyph must stay inside the actual rounded clip');
+      }
       if (numeric) {
         glyphs.add((char: text[index], rect: rect));
-      } else {
+      } else if ('ZEC'.contains(text[index])) {
         currency.add((char: text[index], rect: rect));
       }
     }
