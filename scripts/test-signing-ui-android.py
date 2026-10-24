@@ -154,25 +154,25 @@ class SigningUiAndroidTest(unittest.TestCase):
         for invocation in MODULE.PROFILES:
             with self.subTest(invocation=invocation):
                 apk, evidence = self._apk_and_evidence(invocation)
-                validated = MODULE.validate_evidence(evidence, invocation, apk)
+                validated = MODULE.validate_evidence(evidence, invocation, apk, MODULE.digest(apk))
                 self.assertEqual(len(validated), len(MODULE.EXPECTED_ROUNDS[invocation]))
 
                 changed = copy.deepcopy(evidence)
                 changed["doneTerminallyRetiresOwner"] = False
                 with self.assertRaises(MODULE.AdapterError):
-                    MODULE.validate_evidence(changed, invocation, apk)
+                    MODULE.validate_evidence(changed, invocation, apk, MODULE.digest(apk))
 
                 changed = copy.deepcopy(evidence)
                 changed["cases"][0]["displayedResponseFrames"]["frames"][0]["decoded"] = "ur:changed"
                 with self.assertRaises(MODULE.AdapterError):
-                    MODULE.validate_evidence(changed, invocation, apk)
+                    MODULE.validate_evidence(changed, invocation, apk, MODULE.digest(apk))
 
     def test_selected_profiles_require_explicit_null_hidden_evidence_keys(self):
         for invocation in MODULE.PROFILES:
             apk, evidence = self._apk_and_evidence(invocation)
             # JSON null is part of the exact producer contract, not an omitted key.
             serialized = json.loads(MODULE.canonical(evidence))
-            MODULE.validate_evidence(serialized, invocation, apk)
+            MODULE.validate_evidence(serialized, invocation, apk, MODULE.digest(apk))
             for key in ("hiddenOpen", "hiddenPairing", "hiddenBackground"):
                 for omitted in (True, False):
                     changed = copy.deepcopy(serialized)
@@ -182,7 +182,7 @@ class SigningUiAndroidTest(unittest.TestCase):
                         changed[key] = {"unexpected": True}
                     with self.subTest(invocation=invocation, key=key, omitted=omitted):
                         with self.assertRaises(MODULE.AdapterError):
-                            MODULE.validate_evidence(changed, invocation, apk)
+                            MODULE.validate_evidence(changed, invocation, apk, MODULE.digest(apk))
 
     def test_wrong_profile_case_count_or_apk_asset_fails_closed(self):
         apk, evidence = self._apk_and_evidence("continuation")
@@ -194,11 +194,29 @@ class SigningUiAndroidTest(unittest.TestCase):
             changed = copy.deepcopy(evidence)
             mutate(changed)
             with self.assertRaises(MODULE.AdapterError):
-                MODULE.validate_evidence(changed, "continuation", apk)
+                MODULE.validate_evidence(changed, "continuation", apk, MODULE.digest(apk))
+
+    def test_fixture_authority_is_only_the_hash_bound_installed_app(self):
+        generated, evidence = self._apk_and_evidence("ordinary")
+        app, test = self.root / "installed-app.apk", self.root / "installed-test.apk"
+        app.write_bytes(generated.read_bytes())
+        with zipfile.ZipFile(test, "w"):
+            pass
+        rounds = MODULE.validate_evidence(evidence, "ordinary", app, MODULE.digest(app))
+        self.assertEqual(len(rounds), 3)
+        # A correct test APK cannot replace missing fixtures in the selected app.
+        test.write_bytes(app.read_bytes())
+        with zipfile.ZipFile(app, "w"):
+            pass
+        with self.assertRaisesRegex(MODULE.AdapterError, "installed app APK omitted"):
+            MODULE.validate_evidence(evidence, "ordinary", app, MODULE.digest(app))
+        app.write_bytes(generated.read_bytes())
+        with self.assertRaisesRegex(MODULE.AdapterError, "fixture authority differs"):
+            MODULE.validate_evidence(evidence, "ordinary", app, "0" * 64)
 
     def test_original_pczt_receipt_is_from_executed_verifier(self):
         apk, evidence = self._apk_and_evidence("voting-single")
-        rounds = MODULE.validate_evidence(evidence, "voting-single", apk)
+        rounds = MODULE.validate_evidence(evidence, "voting-single", apk, MODULE.digest(apk))
 
         def execute(arguments, **kwargs):
             receipt = {
@@ -231,7 +249,8 @@ class SigningUiAndroidTest(unittest.TestCase):
         )
 
         def invocation(_target, invocation, invocation_output, case_id, flow,
-                       completion, source, build, test_apk):
+                       completion, source, build, app_apk):
+            self.assertEqual(app_apk, output / "installed-app.apk")
             result = invocation_output / "result.json"
             result.write_text(json.dumps({"invocation": invocation}))
             return {}, {

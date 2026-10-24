@@ -283,12 +283,12 @@ def parse_instrumentation(raw: str) -> dict:
     return value
 
 
-def apk_fixture(test_apk: Path, case: str, round_index: int, suffix: str) -> bytes:
+def apk_fixture(app_apk: Path, case: str, round_index: int, suffix: str) -> bytes:
     name = f"assets/signing-round-v1/{case}/rounds/{round_index:03d}-{suffix}"
-    with zipfile.ZipFile(test_apk) as archive:
+    with zipfile.ZipFile(app_apk) as archive:
         matches = [item for item in archive.infolist() if item.filename == name]
         if len(matches) != 1 or not 0 < matches[0].file_size <= 4 * 1024 * 1024:
-            raise AdapterError(f"test APK omitted exact signing-round asset {name}")
+            raise AdapterError(f"installed app APK omitted exact signing-round asset {name}")
         return archive.read(matches[0])
 
 
@@ -330,7 +330,7 @@ def validate_pixel_evidence(value: object, frames: list[str]) -> list[dict]:
     return records
 
 
-def validate_round(value: object, expected: tuple[str, int, int], test_apk: Path) -> dict:
+def validate_round(value: object, expected: tuple[str, int, int], app_apk: Path) -> dict:
     fields = {
         "case", "round", "replay", "requestFrameCount", "requestSha256",
         "acceptedFixtureResponseSha256", "protectedReadDelta", "authenticationEventDelta",
@@ -340,13 +340,13 @@ def validate_round(value: object, expected: tuple[str, int, int], test_apk: Path
     case, round_index, request_count = expected
     if not isinstance(value, dict) or set(value) != fields:
         raise AdapterError("Android signing-round case evidence shape changed")
-    request = apk_fixture(test_apk, case, round_index, "request.cbor")
-    response = apk_fixture(test_apk, case, round_index, "response.cbor")
+    request = apk_fixture(app_apk, case, round_index, "request.cbor")
+    response = apk_fixture(app_apk, case, round_index, "response.cbor")
     try:
         frame_manifest = json.loads(
-            apk_fixture(test_apk, case, round_index, "request-frames.json"))
+            apk_fixture(app_apk, case, round_index, "request-frames.json"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise AdapterError("test APK request-frame fixture is invalid") from error
+        raise AdapterError("installed app APK request-frame fixture is invalid") from error
     if (not isinstance(frame_manifest, dict)
             or set(frame_manifest) != {"schema", "message", "fragmentDataBytes", "frames"}
             or frame_manifest["schema"] != "seal.signing-round-app-e2e-frames.v1"
@@ -354,7 +354,7 @@ def validate_round(value: object, expected: tuple[str, int, int], test_apk: Path
             or frame_manifest["fragmentDataBytes"] != 200
             or not isinstance(frame_manifest["frames"], list)
             or len(frame_manifest["frames"]) != request_count):
-        raise AdapterError("test APK request-frame fixture changed")
+        raise AdapterError("installed app APK request-frame fixture changed")
     if (value["case"] != case or type(value["round"]) is not int or value["round"] != round_index
             or value["replay"] is not False
             or type(value["requestFrameCount"]) is not int
@@ -391,7 +391,12 @@ def validate_round(value: object, expected: tuple[str, int, int], test_apk: Path
     return value
 
 
-def validate_evidence(value: dict, invocation: str, test_apk: Path) -> list[dict]:
+def validate_evidence(value: dict, invocation: str, app_apk: Path,
+                      expected_app_sha: str) -> list[dict]:
+    bounded_regular(app_apk, 512 * 1024 * 1024, "installed fixture app APK")
+    require_sha(expected_app_sha, "selected app artifact digest")
+    if digest(app_apk) != expected_app_sha:
+        raise AdapterError("fixture authority differs from selected installed app artifact")
     fields = {
         "schema", "syntheticOnly", "network", "profile", "pairingSha256",
         "hiddenOpen", "hiddenPairing", "hiddenBackground", "cases",
@@ -416,8 +421,11 @@ def validate_evidence(value: dict, invocation: str, test_apk: Path) -> list[dict
     expected = EXPECTED_ROUNDS[invocation]
     if not isinstance(cases, list) or len(cases) != len(expected):
         raise AdapterError("Android signing-round invocation omitted or added a case")
-    return [validate_round(item, expected_item, test_apk)
-            for item, expected_item in zip(cases, expected)]
+    rounds = [validate_round(item, expected_item, app_apk)
+              for item, expected_item in zip(cases, expected)]
+    if digest(app_apk) != expected_app_sha:
+        raise AdapterError("fixture app artifact changed during validation")
+    return rounds
 
 
 def capture_pngs(target: list[object], rounds: list[dict], output: Path) -> list[dict]:
@@ -479,7 +487,7 @@ def verify_original_pczt(rounds: list[dict], output: Path) -> tuple[list[dict], 
 
 def run_instrumentation(target: list[object], invocation: str, output: Path,
                         case_id: str, flow: str, completion: str,
-                        identity: dict, build: dict, test_apk: Path) -> tuple[dict, dict]:
+                        identity: dict, build: dict, app_apk: Path) -> tuple[dict, dict]:
     clear = command(target + ["shell", "pm", "clear", PACKAGE])
     if clear != "Success":
         raise AdapterError("Failed to clear isolated E2E app state")
@@ -495,7 +503,7 @@ def run_instrumentation(target: list[object], invocation: str, output: Path,
     if result.returncode:
         raise AdapterError(f"Android instrumentation exited {result.returncode}")
     evidence = parse_instrumentation(result.stdout)
-    rounds = validate_evidence(evidence, invocation, test_apk)
+    rounds = validate_evidence(evidence, invocation, app_apk, build["appSha256"])
     pngs = capture_pngs(target, rounds, output)
     pczt_receipts, pczt_sha = verify_original_pczt(rounds, output)
     evidence_sha = sha_bytes(canonical({
@@ -573,7 +581,7 @@ def run_case(args: argparse.Namespace) -> Path:
         invocation_output.mkdir()
         _, record = run_instrumentation(
             target, invocation, invocation_output, args.case_id,
-            definition["flow"], definition["completion"], identity, build, test,
+            definition["flow"], definition["completion"], identity, build, output / "installed-app.apk",
         )
         invocation_records.append(record)
         if source_identity() != identity:
