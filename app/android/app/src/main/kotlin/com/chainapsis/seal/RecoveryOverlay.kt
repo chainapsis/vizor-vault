@@ -38,6 +38,7 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.HorizontalScrollView
+import android.widget.ProgressBar
 import android.widget.TextView
 
 internal const val SECRET_INPUT_PRIVATE_IME_OPTIONS =
@@ -164,8 +165,20 @@ internal class AndroidRecoveryOverlay(
             AndroidRecoverySession.Phase.ENTERING, AndroidRecoverySession.Phase.CONFIRMING -> renderInput()
             AndroidRecoverySession.Phase.READY_TO_PROTECT -> renderReadyToProtect()
             AndroidRecoverySession.Phase.COMMITTING -> {
-                addTaskHeading("Protecting vault")
-                column.addView(text("Complete the system key-access prompt on this device.", 16f, regular, body, 12))
+                addTaskHeading("Protecting your wallet")
+                val progress = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+                }
+                progress.addView(ProgressBar(activity).apply {
+                    isIndeterminate = true
+                    indeterminateTintList = ColorStateList.valueOf(heading)
+                    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(24), dp(24)))
+                progress.addView(text("Unlock your phone to finish protecting this wallet.", 16f, regular, body, 0),
+                    LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
+                column.addView(progress, rowParams(16))
             }
             AndroidRecoverySession.Phase.CLOSED -> Unit
         }
@@ -176,7 +189,7 @@ internal class AndroidRecoveryOverlay(
         val label = text("", 14f, medium, secondary, 0).apply {
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        val container = entryHeader ?: column
+        val container = column
         container.addView(label, minOf(1, container.childCount), rowParams(0))
         timeRemainingView = label
         updateTimeRemaining()
@@ -202,13 +215,13 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun renderDiceBase() {
-        revealHeading = addTaskHeading("Write down the recomputation base")
+        revealHeading = addTaskHeading("Write down your starting words")
         column.addView(text(
-            "These 24 words are input for independently recomputing the dice mix. They are not your wallet backup.",
+            "These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup.",
             16f, regular, body, 12,
         ))
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
-        column.addView(button("I've written all 24 base words", true) {
+        column.addView(button("I've written all 24 starting words", true) {
             mutate {
                 session.finishDiceBasePreview()
                 render()
@@ -217,7 +230,7 @@ internal class AndroidRecoveryOverlay(
             }
         }, rowParams(16))
         column.addView(text(
-            "Keep the base and the ordered physical rolls on paper until you have independently checked the final wallet words.",
+            "Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words.",
             14f, regular, secondary, 16,
         ))
     }
@@ -225,7 +238,7 @@ internal class AndroidRecoveryOverlay(
     private fun renderDiceEntry() {
         revealHeading = addTaskHeading("Enter physical dice rolls")
         column.addView(text(
-            "Roll a physical six-sided die and tap the matching face for every roll. Record the same ordered digits on paper for recomputation.",
+            "Roll a physical six-sided die and tap the matching face for every roll. Record the rolls in order on paper so you can check the final recovery words.",
             16f, regular, body, 12,
         ))
         revealRange = text("${session.diceCount} of at least ${AndroidRecoverySession.MIN_DICE_ROLLS} rolls", 18f,
@@ -354,11 +367,12 @@ internal class AndroidRecoveryOverlay(
             }
             entryHeader = header
             addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP))
-            header.addView(NativeSecretWordHeader(activity, heading("Restore wallet"),
+            header.addView(NativeSecretWordHeader(activity, text("Restore wallet", 20f, semibold, heading, 0).apply {
+                isAccessibilityHeading = true
+            },
                 makeCloseControl().also { closeControl = it }))
             header.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
             selectedWords = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-                .also { column.addView(it) }
             header
         } else {
             addTaskHeading("Confirm your backup")
@@ -367,7 +381,9 @@ internal class AndroidRecoveryOverlay(
         }
         inputTitle = text("", if (restoring) 13f else 16f, semibold, heading, 8).apply {
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-        }.also { inputColumn.addView(it) }
+        }.also { column.addView(it) }
+        if (restoring) selectedWords?.let(column::addView)
+        restoreError?.let { column.addView(recoveryErrorNotice(it), rowParams(12)) }
         prefixInput = SecureRecoveryEditText(activity).apply {
             keyListener = DigitsKeyListener.getInstance("abcdefghijklmnopqrstuvwxyz ")
             setSingleLine(true)
@@ -453,8 +469,11 @@ internal class AndroidRecoveryOverlay(
 
     private fun renderRestoreReview() {
         addTaskHeading("Check your 24 words")
-        column.addView(text(restoreError ?: "Compare with your paper, in order. Tap a word to fix it.",
-            15f, regular, body, 12))
+        if (restoreError == null) {
+            column.addView(text("Compare with your paper, in order. Tap a word to fix it.", 15f, regular, body, 12))
+        } else {
+            column.addView(recoveryErrorNotice(restoreError!!), rowParams(12))
+        }
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it, editable = true) }), rowParams(16))
         primary = button(if (restoreError == null) "Restore wallet" else "Fix a word to continue", true) {
                 mutate {
@@ -464,7 +483,7 @@ internal class AndroidRecoveryOverlay(
                     } catch (error: VaultFailure) {
                         if (error.code == VaultFailureCode.CORRUPT &&
                             session.phase == AndroidRecoverySession.Phase.ENTERING) {
-                            restoreError = "These words don't form a valid recovery phrase. Check your paper and tap a word to fix it."
+                            restoreError = "These recovery words are not valid together. Check your paper and tap a word to fix it."
                             render()
                         } else throw error
                     }
@@ -478,6 +497,21 @@ internal class AndroidRecoveryOverlay(
             it.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
             updateEntryLayout()
         }
+    }
+
+    private fun recoveryErrorNotice(message: String) = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        isSaveEnabled = false
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+        val errorInk = color(if (dark) "#ED9FA7" else "#963E49")
+        background = GradientDrawable().apply {
+            setColor(color(if (dark) "#33272B" else "#F6E8E9"))
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), errorInk)
+        }
+        addView(text("Check your recovery words", 16f, medium, errorInk, 0))
+        addView(text(message, 15f, regular, body, 8))
     }
 
     private fun updateEntryLayout() {
@@ -546,7 +580,6 @@ internal class AndroidRecoveryOverlay(
             } ?: "All 24 words entered"
         } else session.confirmationPosition()?.let { "Enter word ${it + 1}" } ?: "Three words entered"
         if (inputTitle?.text?.toString() != nextTitle) inputTitle?.text = nextTitle
-        restoreError?.let { inputTitle?.text = it }
         prefixView?.requestLayout()
         prefixView?.invalidate()
         matches?.removeAllViews()
@@ -742,7 +775,7 @@ internal class AndroidRecoveryOverlay(
         }
         override fun word(): String? = runCatching { session.wordIndex(position) }.getOrNull()?.let { session.dictionary[it] }
         override fun wordLabel(): String = if (session.phase == AndroidRecoverySession.Phase.DICE_BASE) {
-            "Recomputation base word ${position + 1}"
+            "Starting word ${position + 1}"
         } else "Recovery word ${position + 1}"
     }
 

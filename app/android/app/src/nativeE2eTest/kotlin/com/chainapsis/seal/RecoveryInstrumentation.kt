@@ -370,6 +370,9 @@ class RecoveryInstrumentation : Instrumentation() {
             var accessibilitySibling: View? = null
             waitForIdleSync()
             check(targetContext.packageName == "com.chainapsis.seal.e2e")
+            check(targetContext.packageManager.getApplicationIcon(targetContext.packageName)
+                is android.graphics.drawable.AdaptiveIconDrawable)
+            report.putBoolean("nativeRoninAdaptiveIconSelected", true)
             stage = "atomic vault publication"
             verifyAtomicPublication(activity)
             stage = "read-only vault inventory"
@@ -886,8 +889,8 @@ class RecoveryInstrumentation : Instrumentation() {
             }
 
             mainNow { activity.pauseAppFaultReplacementFrames() }
-            if (flutterNode("Cancel", action = true) != null) {
-                clickFlutter("Cancel")
+            if (scenario != AppFaultScenario.VALID_A_REVIEW_CANCEL) {
+                clickFlutter("Close request")
             }
             awaitSharedSpendHome()
             scrollFlutterToTop()
@@ -1002,6 +1005,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 awaitFlutter(if (input.expected.getString("expectedTerminal") == "resource_limit")
                     "This request exceeds the supported limits. Return to your wallet app to prepare a new request."
                     else "The request could not be verified. Try scanning again.")
+                if (input.expected.getString("expectedTerminal") == "resource_limit") {
+                    clickFlutter("Close request")
+                    awaitSharedSpendHome()
+                }
             }
             awaitAppFaultRetired(activity)
             val runtime = activity.appFaultRuntimeDiagnostic()
@@ -1088,6 +1095,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     awaitSharedSpendHome()
                 } else {
                     awaitFlutter("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
+                    clickFlutter("Close request")
+                    awaitSharedSpendHome()
                 }
                 awaitAppFaultRetired(activity)
                 val runtime = activity.appFaultRuntimeDiagnostic()
@@ -1208,6 +1217,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     "This request exceeds the supported limits. Return to your wallet app to prepare a new request.",
                 )
                 awaitAppFaultRetired(activity)
+                clickFlutter("Close request")
+                awaitSharedSpendHome()
             } else {
                 awaitFlutter("Review migration")
                 val packet = checkNotNull(activity.sharedSpendReviewPacket) {
@@ -1383,7 +1394,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
             if (scenario == SigningFaultScenario.REVIEW_AUTH_DENIED) {
                 deny(activity)
-                val message = "Authentication was cancelled. Start a new scan when you are ready."
+                val message = "This request was not approved. Scan a new request when you are ready."
                 awaitFlutter(message)
                 awaitSigningFaultRetired(activity)
                 activity.signingFaultControl.record("reviewAuthenticationDenied")
@@ -1409,7 +1420,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 SigningFaultScenario.SIGN_AUTH_DENIED -> {
                     await { activity.testAuth.dialog?.isShowing == true }
                     deny(activity)
-                    val message = "Signing stopped. Scan a new request when you are ready."
+                    val message = "Signing was not approved. Scan a new request when you are ready."
                     awaitFlutter(message)
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("signAuthenticationDenied")
@@ -1512,7 +1523,7 @@ class RecoveryInstrumentation : Instrumentation() {
                             replacementAfter.getString("ownerPhase") != replacementBefore.getString("ownerPhase")
                     check(!oldCompletionAffectedReplacement)
                     deny(activity)
-                    awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
+                    awaitFlutter("This request was not approved. Scan a new request when you are ready.")
                     awaitSigningFaultRetired(activity)
                     original.signingFaultControl.record("oldCompletionIgnoredByReplacement")
                     cases.put(signingFaultCase(
@@ -1537,6 +1548,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     activity.signingFaultControl.releaseHeldFinish()
                     val message = "Request expired. Scan it again to start a new review."
                     awaitFlutter(message)
+                    awaitFlutter("Scan new request")
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("expiredResponseRejected")
                     cases.put(signingFaultCase(
@@ -1687,8 +1699,8 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         try {
             stage = "direct native dice base preview"
-            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down the recomputation base" } }
-            click(activity, "I've written all 24 base words")
+            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your starting words" } }
+            click(activity, "I've written all 24 starting words")
 
             stage = "direct native dice entry"
             await { descendants(activity.window.decorView).any { it is TextView && it.text == "Enter physical dice rolls" } }
@@ -1800,7 +1812,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.beginCreateDice()
         }
         stage = "public dice recomputation base"
-        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down the recomputation base" } }
+        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your starting words" } }
         val overlay = mainNowResult {
             descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
         }
@@ -1810,7 +1822,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(overlay.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
         }
         capture(activity, report, "diceBasePng")
-        click(activity, "I've written all 24 base words")
+        click(activity, "I've written all 24 starting words")
         stage = "six fixed physical dice controls"
         await { descendants(activity.window.decorView).any { it is TextView && it.text == "Enter physical dice rolls" } }
         mainNow {
@@ -1912,8 +1924,8 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.recoveryNativeOverride = discontinuous
             activity.beginCreateDice()
         }
-        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down the recomputation base" } }
-        click(activity, "I've written all 24 base words")
+        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your starting words" } }
+        click(activity, "I've written all 24 starting words")
         click(activity, "1")
         await { activity.recoveryResult != null && descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
         mainNow {
@@ -2749,7 +2761,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .filterIsInstance<AndroidPassphraseOverlay>()
                 .single()
             val inputs = descendants(overlay).filterIsInstance<android.widget.EditText>().toList()
-            check(inputs.map { it.hint.toString() } == listOf("Passphrase", "Confirm passphrase"))
+            check(inputs.map { it.contentDescription.toString() } == listOf("Passphrase", "Confirm passphrase"))
             checkPassphraseInputPrivacy(inputs)
             inputs[0].setText("Café")
             inputs[1].setText("Cafe\u0301")
@@ -3120,7 +3132,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter("Scan request")
             awaitFlutter("Try again")
             check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
-            clickFlutter("Cancel")
+            clickFlutter("Close request")
             awaitSigningRoundHome()
 
             cases.put(presentSigningRound(activity, linked0, replay = false))
@@ -3329,7 +3341,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activateFlutterAssistive(currentSharedSigningAction())
             await { activity.testAuth.dialog?.isShowing == true }
             mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
-            awaitFlutter("Signing stopped. Scan a new request when you are ready.")
+            awaitFlutter("Signing was not approved. Scan a new request when you are ready.")
             clickFlutter("Try again")
 
             stage = "shared-spend post-approval background cancellation and late callback"
@@ -5356,6 +5368,11 @@ class RecoveryInstrumentation : Instrumentation() {
         deny(activity)
         await { activity.testAuth.dialog == null && descendants(checkNotNull(overlay())).filterIsInstance<Button>().any { it.text == "Remove wallet" && it.isEnabled } }
         check(mainNowResult { overlay() === sameOverlay }); check(completed == null)
+        mainNow {
+            check(descendants(checkNotNull(overlay())).filterIsInstance<TextView>().any {
+                it.text == "Removal not completed. Nothing was removed. Try again or keep this wallet." && it.isShown
+            })
+        }
         paths.forEachIndexed { index, path -> check(Files.readAllBytes(path).contentEquals(original[index])) }
         click(activity, "Remove wallet"); allow(activity)
         await { completed != null && overlay() == null && !AndroidVaultStorageGate.process.removalPending }
@@ -5442,6 +5459,9 @@ class RecoveryInstrumentation : Instrumentation() {
             launch("73".repeat(32)); consent(); click(activity, "Remove wallet"); allow(activity)
             check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
             mainNow {
+                val busyClose = descendants(checkNotNull(overlay())).filterIsInstance<Button>().single { it.text == "Close" }
+                check(!busyClose.isEnabled && !busyClose.hasOnClickListeners())
+                check(descendants(checkNotNull(overlay())).filterIsInstance<Button>().none { it.text == "Keep wallet" })
                 check(activity.testAuth.dialog == null)
                 check(AndroidVaultStorageGate.process.removalPending)
                 check(runCatching { AndroidVaultStorageGate.process.reserveOwner() }.exceptionOrNull() is VaultFailure)
@@ -5562,7 +5582,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("View recovery words")
         activateFlutterAssistive("Slide to view words"); allow(activity)
         awaitFlutter("Your wallet data didn't pass its check")
-        check(flutterNode("Inspect storage again") == null)
+        check(flutterNode("Check again") == null)
         openFinal(); remove()
 
         stage = "Flutter fresh restoration after exact removed receipt and empty proof"
@@ -5646,7 +5666,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow {
             val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
             val inputs = descendants(overlay).filterIsInstance<android.widget.EditText>().toList()
-            check(inputs.map { it.hint.toString() } == listOf("Passphrase", "Confirm passphrase"))
+            check(inputs.map { it.contentDescription.toString() } == listOf("Passphrase", "Confirm passphrase"))
             checkPassphraseInputPrivacy(inputs)
             inputs[0].setText(publicPassphrase)
             inputs[1].setText(mismatch)
@@ -6431,7 +6451,7 @@ class RecoveryInstrumentation : Instrumentation() {
         // Direct component prompts are outside Flutter's private-operation
         // state and can leave a public unavailable observation. Resolve it
         // through the real public retry before starting this app-owned intent.
-        if (flutterNode("Inspect storage again") != null) clickFlutter("Inspect storage again")
+        if (flutterNode("Check again") != null) clickFlutter("Check again")
         revealFlutter("View recovery words")
         val path = activity.testRoot.resolve("vault/vault.bin")
         val corrupted = Files.readAllBytes(path)
@@ -6444,7 +6464,7 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitFlutter("Your wallet data didn't pass its check")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
-        check(flutterNode("Inspect storage again") == null)
+        check(flutterNode("Check again") == null)
         check(flutterNode("Create wallet") == null)
         clickFlutter("Review recovery steps")
         awaitFlutter("Recover on another signer")
@@ -6458,7 +6478,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Protect a fresh wallet")
         clickFlutter("Back to wallet check")
         awaitFlutter("Your wallet data didn't pass its check")
-        check(flutterNode("Inspect storage again") == null)
+        check(flutterNode("Check again") == null)
         check(Files.readAllBytes(path).contentEquals(corrupted))
         check(Files.exists(path.parent.resolve("vault.expected")) && activity.testKeys.contains())
         corrupted.fill(0)
@@ -6688,7 +6708,7 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         // Only known public UI labels and structural test state enter diagnostics.
-        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "To your wallet app", "Create wallet", "Other options",
+        val visible = listOf("Wallet locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "To your wallet app", "Create wallet", "Other options",
             "Review payment", "Review transactions", "Review shielding", "Review migration",
             "Delegate voting power", "Show to your wallet app",
             "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
@@ -6888,7 +6908,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     .single()
                 val target = descendants(overlay).single {
                     when (it) {
-                        is android.widget.EditText -> it.hint.toString() == label
+                        is android.widget.EditText -> it.contentDescription.toString() == label
                         is android.widget.Button -> it.text.toString() == label
                         else -> false
                     }
@@ -7578,7 +7598,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val overlay = descendants(activity.window.decorView)
                 .filterIsInstance<AndroidPassphraseOverlay>().single()
             val inputs = descendants(overlay).filterIsInstance<EditText>().toList()
-            check(inputs.map { it.hint.toString() } == listOf("Passphrase", "Confirm passphrase"))
+            check(inputs.map { it.contentDescription.toString() } == listOf("Passphrase", "Confirm passphrase"))
             checkPassphraseInputPrivacy(inputs)
             val publicProbe = "public masking probe 42"
             try {
@@ -7592,6 +7612,12 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(input.filterTouchesWhenObscured)
                     check(!input.isTextSelectable)
                     input.setText(publicProbe)
+                    val fieldLabel = descendants(overlay).filterIsInstance<TextView>().single {
+                        it !is EditText && it.labelFor == input.id
+                    }
+                    check(fieldLabel.isShown && fieldLabel.text == input.contentDescription) {
+                        "A filled passphrase field must retain its visible label"
+                    }
                     val transformation = input.transformationMethod
                     check(transformation is android.text.method.PasswordTransformationMethod) {
                         "Passphrase fields must retain the platform password transformation"
@@ -7603,7 +7629,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     }
                     val node = input.createAccessibilityNodeInfo()
                     try {
-                        check(node.isPassword && node.text == null && node.contentDescription == input.hint)
+                        check(node.isPassword && node.text == null && node.contentDescription == input.contentDescription)
                     } finally {
                         node.recycle()
                     }

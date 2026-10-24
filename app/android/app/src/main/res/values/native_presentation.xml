@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_wallet_finishing_title">Finishing this step</string>
+    <string name="native_wallet_finishing_message">Finishing on this phone…</string>
+</resources>

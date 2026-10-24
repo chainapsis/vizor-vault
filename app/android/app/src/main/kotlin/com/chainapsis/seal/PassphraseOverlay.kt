@@ -41,8 +41,8 @@ internal class AndroidPassphraseOverlay(
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val scroll = ScrollView(activity)
-    private val first = SecretEditText("Passphrase")
-    private val confirmation = SecretEditText("Confirm passphrase")
+    private val first = SecretEditText("Passphrase", "Enter passphrase")
+    private val confirmation = SecretEditText("Confirm passphrase", "Enter it again")
     private val status = TextView(activity).apply {
         textSize = 14f
         typeface = regular
@@ -78,11 +78,13 @@ internal class AndroidPassphraseOverlay(
         scroll.isFillViewport = true
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        column.addView(button("Cancel") { close() })
+        column.addView(button("Cancel", primary = false) { close() })
         column.addView(label("Open a passphrase wallet", 28f, true))
-        column.addView(label("The passphrase stays in memory only and is cleared when this wallet closes.", 16f, false))
-        column.addView(first, rowParams(24))
-        column.addView(confirmation, rowParams(12))
+        column.addView(label("This passphrase is not saved. To recover this wallet, you need your recovery words and this exact passphrase.", 16f, false))
+        column.addView(fieldLabel("Passphrase", first), rowParams(24))
+        column.addView(first, rowParams(8))
+        column.addView(fieldLabel("Confirm passphrase", confirmation), rowParams(16))
+        column.addView(confirmation, rowParams(8))
         column.addView(status, rowParams(12))
         column.addView(submit, rowParams(20))
     }
@@ -219,9 +221,10 @@ internal class AndroidPassphraseOverlay(
         else coordinator.cancel { delivered(it) }
     }
 
-    private inner class SecretEditText(private val purpose: String) : EditText(activity) {
+    private inner class SecretEditText(private val purpose: String, placeholder: String) : EditText(activity) {
         init {
-            hint = purpose
+            id = View.generateViewId()
+            hint = placeholder
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -270,22 +273,27 @@ internal class AndroidPassphraseOverlay(
         isSaveEnabled = false
     }
 
-    private fun button(label: String, action: () -> Unit) = Button(activity).apply {
+    private fun fieldLabel(value: String, field: EditText) = label(value, 14f, false).apply {
+        labelFor = field.id
+        typeface = medium
+    }
+
+    private fun button(label: String, primary: Boolean = true, action: () -> Unit) = Button(activity).apply {
         text = label
         textSize = 16f
         typeface = medium
         isAllCaps = false
-        setTextColor(buttonInk)
+        setTextColor(if (primary) buttonInk else headingInk)
         backgroundTintList = null
         background = nativeRecoveryControl(
-            buttonFill,
-            buttonInk,
+            if (primary) buttonFill else ground,
+            if (primary) buttonInk else headingInk,
             dp(14).toFloat(),
             dp(2),
         )
         minHeight = dp(56)
         minimumWidth = 0
-        gravity = Gravity.CENTER
+        gravity = if (primary) Gravity.CENTER else Gravity.START
         setPadding(dp(12), dp(12), dp(12), dp(12))
         isSaveEnabled = false
         filterTouchesWhenObscured = true
