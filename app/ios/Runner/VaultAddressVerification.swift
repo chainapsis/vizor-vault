@@ -165,6 +165,59 @@ final class IOSVaultAddressScan {
     current.phase = .scanning
     completion(.success(Adoption(handle: current.hex!, lifetime: qrLifetime)))
   }
+
+  func adoptUnified(
+    id: String,
+    native: VaultQrLifetimeLeaseResult,
+    originalLifetime: IOSQrLifetime,
+    storageOwner: IOSVaultStorageGate.Owner,
+    candidate: IOSUnifiedFrozenFrame,
+    stopped: IOSUnifiedCaptureStop
+  ) -> Result<[String: Any], IOSVaultFailure> {
+    precondition(Thread.isMainThread)
+    let nonzero = withUnsafeBytes(of: native.lease) { $0.contains { $0 != 0 } }
+    guard native.status == 0, nonzero,
+          let observed = IOSQrLifetime.capture(
+            kind: native.lifetime_kind, remainingMs: native.remaining_ms, now: now()),
+          let lifetime = originalLifetime.tightened(with: observed),
+          var bytes = candidate.copy(), (1...128).contains(bytes.count),
+          bytes.allSatisfy({ $0 < 128 }) else {
+      if native.status == 9 { cleanupFault = true; storageOwner.block() }
+      if nonzero, ![UInt32(0), 2, 5].contains(cancelNative(native.lease)) {
+        cleanupFault = true; storageOwner.block()
+      }
+      return .failure(cleanupFault ? .storage : (native.status == 5 ? .expired : .native))
+    }
+    defer { bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    guard let channelLifetime = lifetime.channelValue(now: now()) else {
+      if ![UInt32(0), 2, 5].contains(cancelNative(native.lease)) {
+        cleanupFault = true; storageOwner.block()
+      }
+      return .failure(cleanupFault ? .storage : .expired)
+    }
+    let alias = withUnsafeBytes(of: native.lease) {
+      $0.map { String(format: "%02x", $0) }.joined()
+    }
+    guard !hasCleanupFault, !hasOwner, !coordinator.isBusy,
+          storageOwner.isCurrent, foreground(), alias != stopped.handle,
+          stopped.claim(selectedHandle: alias) else {
+      if ![UInt32(0), 2, 5].contains(cancelNative(native.lease)) {
+        cleanupFault = true; storageOwner.block()
+      }
+      return .failure(cleanupFault ? .storage : .cancelled)
+    }
+    let current = Operation(
+      id: id, lifetime: lifetime, storageOwner: storageOwner)
+    current.handle = native.lease
+    current.hex = alias
+    current.candidate = bytes.withUnsafeBufferPointer { IOSAddressBytes($0) }
+    current.phase = .candidate
+    operation = current
+    scheduleExpiry(current)
+    return .success([
+      "version": 1, "id": id, "handle": alias, "lifetime": channelLifetime,
+    ])
+  }
   func ownsHandle(_ handle: String) -> Bool { operation?.hex == handle }
   func storageOwner(for handle: String) -> IOSVaultStorageGate.Owner? {
     guard let current = operation, current.hex == handle, current.phase != .retiring,

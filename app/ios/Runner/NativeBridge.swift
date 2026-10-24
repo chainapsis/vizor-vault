@@ -128,6 +128,7 @@ final class NativeBridge {
   static let channelName = "com.chainapsis.seal/native"
   static let maximumPayloadBytes = 256 * 1024
   static let custodyAdmission = Notification.Name("com.chainapsis.seal.nativeCustodyAdmission")
+  static let custodyResumed = Notification.Name("com.chainapsis.seal.nativeCustodyResumed")
 
   private let rustQueue = DispatchQueue(label: "com.chainapsis.seal.native-rust")
   private let lifecycleGate = IOSLifecycleGate()
@@ -401,18 +402,112 @@ final class NativeBridge {
       NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
       self.channel?.invokeMethod("privacyRevoked", arguments: ["version": 1, "kind": "addressScan", "id": id])
     })
+  private lazy var unifiedScans = IOSUnifiedScanCoordinator(
+    storageGate: storageGate,
+    beginNative: { [unowned self] in
+      self.rustAdmission.transition { vault_unified_scan_begin() }
+    },
+    adoptAddressNative: { [unowned self] token, frame, completion in
+      let ticket = self.rustAdmission.ticket()
+      self.rustQueue.async {
+        let value = self.rustAdmission.dispatch(ticket) {
+          frame.withBytes {
+            vault_unified_scan_adopt_address(token, $0.baseAddress, $0.count)
+          }
+        } ?? nil
+        DispatchQueue.main.async { completion(value ?? nil) }
+      }
+    },
+    adoptRoundNative: { [unowned self] token, frame, completion in
+      let ticket = self.rustAdmission.ticket()
+      self.rustQueue.async {
+        let value = self.rustAdmission.dispatch(ticket) {
+          frame.withBytes {
+            vault_unified_scan_adopt_round(token, $0.baseAddress, $0.count)
+          }
+        } ?? nil
+        DispatchQueue.main.async { completion(value ?? nil) }
+      }
+    },
+    cancelNeutral: { [unowned self] token in
+      self.rustAdmission.transition { vault_native_cancel_handle(token) }
+    },
+    validateAddress: { [unowned self] bytes in
+      var owned = bytes
+      defer { owned.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+      return self.rustAdmission.transition {
+        owned.withUnsafeBufferPointer {
+          vault_address_validate_candidate($0.baseAddress, $0.count) == 0
+        }
+      }
+    },
+    registerCamera: { [unowned self] handle in
+      self.rustAdmission.transition {
+        self.cameraAdmissions.beginScan(handle, purpose: .unified)
+      }
+    },
+    clearCamera: { [unowned self] handle in
+      let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(handle) }
+      close?()
+    },
+    completeCamera: { [unowned self] admission in
+      self.cameraAdmissions.complete(admission)
+    },
+    adoptAddress: { [unowned self] id, native, lifetime, root, frame, stopped in
+      self.addressScans.adoptUnified(
+        id: id, native: native, originalLifetime: lifetime,
+        storageOwner: root, candidate: frame, stopped: stopped)
+    },
+    adoptRound: { [unowned self] id, native, lifetime, root, stopped in
+      let adopted = self.signingRounds.adoptUnified(
+        id: id, result: native, originalLifetime: lifetime,
+        storageOwner: root, stopped: stopped,
+        registerCamera: { alias in
+          self.rustAdmission.transition {
+            self.cameraAdmissions.beginScan(alias, purpose: .requestReview)
+          }
+        },
+        cameraStoppedNative: { token in
+          self.rustAdmission.transition { vault_round_camera_stopped(token) }
+        })
+      guard case .success(let selected) = adopted else {
+        return adopted.map { ($0.session, $0.requestState) }
+      }
+      guard self.signingRounds.activateKeepAwake(
+        id: id, begin: { self.requestKeepAwake.begin(id: $0) }) else {
+        self.signingRounds.terminate(id: id) { _ in }
+        return .failure(.busy)
+      }
+      return .success((selected.session, selected.requestState))
+    },
+    cancelSelected: { [unowned self] selection, id, _, completion in
+      switch selection {
+      case .address:
+        _ = self.addressScans.cancel(id: id)
+        self.addressScans.acknowledgeHidden(id: id) { result in
+          completion(result.map { _ in () })
+        }
+      case .request:
+        self.signingRounds.terminate(id: id) { result in
+          completion(result.map { _ in () })
+        }
+      }
+    },
+    event: { [unowned self] value in
+      self.channel?.invokeMethod("unifiedScanEvent", arguments: value)
+    })
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
-  var hasPrivatePresentation: Bool { phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault }
+  var hasPrivatePresentation: Bool { phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var requiresPrivacyCover: Bool {
-    hasPrivateAccountDisplay || reviewScans.requiresPrivacyCover || sharedSpends.requiresPrivacyCover || signingRounds.requiresPrivacyCover || addressScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
+    hasPrivateAccountDisplay || reviewScans.requiresPrivacyCover || sharedSpends.requiresPrivacyCover || signingRounds.requiresPrivacyCover || addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
   }
   static let accountDisplayClosed = Notification.Name("com.chainapsis.seal.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.chainapsis.seal.accountDisplayRevoked")
   private var custodyUnavailable: Bool {
     vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
       recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
-      reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault
+      reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
   }
   private enum VaultObservationAvailability {
     case fault
@@ -423,7 +518,7 @@ final class NativeBridge {
   private var vaultObservationAvailability: VaultObservationAvailability {
     if vault.hasCleanupFault || recoveryAdmission.hasFault || phraseAdmission.hasFault ||
        passphraseAdmission.hasFault || reviewScans.hasCleanupFault || sharedSpends.hasCleanupFault ||
-       signingRounds.hasCleanupFault || addressScans.hasCleanupFault {
+       signingRounds.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault {
       return .fault
     }
     if custodyUnavailable { return .busy }
@@ -502,6 +597,7 @@ final class NativeBridge {
   private var testBeforeGenericDispatch: (() -> Void)?
   private var testGenericResult: ((Data?) -> Data?)?
   private var testGenericReset: (() -> Bool)?
+  var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
        testInventory: (() -> IOSVaultInventory)? = nil, testCapabilities: (() -> [String: Any])? = nil,
@@ -522,6 +618,15 @@ final class NativeBridge {
     self.testGenericReset = testGenericReset
   }
   #endif
+
+  private func completeUnifiedSelectedCleanup(
+    _ selection: IOSUnifiedScanCommand.Selection, id: String
+  ) {
+    let closed = unifiedScans.selectedCleanupCompleted(selection, id: id)
+    #if DEBUG
+    testUnifiedSelectedCleanupObserver?(selection, id, closed)
+    #endif
+  }
 
   private func inspectVaultInventory() -> IOSVaultInventory {
     inspectVaultObservation().state
@@ -606,6 +711,22 @@ final class NativeBridge {
     let handle = admission.handle
     guard let root = cameraStorageOwner(handle), let frameUse = try? root.acquireUse() else {
       completion(IOSQrCameraResponse.error("camera_inactive")); return
+    }
+    if unifiedScans.ownsHandle(handle) {
+      defer { frameUse.close() }
+      guard cameraAdmissions.isActive(admission), cameraCanStart(handle),
+            admission.purpose == .unified else {
+        completion(IOSQrCameraResponse.error("camera_inactive")); return
+      }
+      let status: String
+      switch unifiedScans.receive(handle: handle, fragment: fragment) {
+      case .unsupported: status = "unifiedUnsupported"
+      case .candidate: status = "unifiedCandidate"
+      case .inactive:
+        completion(IOSQrCameraResponse.error("camera_inactive")); return
+      }
+      completion(Self.jsonData(["ok": true, "handle": handle, "status": status])!)
+      return
     }
     if admission.purpose == .receiveAddress {
       defer { frameUse.close() }
@@ -789,6 +910,7 @@ final class NativeBridge {
           !vault.hasCleanupFault, !recoveryAdmission.unavailable, !phraseAdmission.unavailable, !passphraseAdmission.unavailable, !hasAccountReveal else { return false }
     guard !reviewScans.hasCleanupFault, !addressScans.hasCleanupFault else { return false }
     if addressScans.hasOwner { return addressScans.allowsCamera(handle) }
+    if unifiedScans.ownsHandle(handle) { return unifiedScans.allowsCamera(handle) }
     if signingRounds.ownsHandle(handle) { return signingRounds.allowsCamera(handle) }
     if sharedSpends.hasOwner { return sharedSpends.allowsCamera(handle) }
     return !reviewScans.hasOwner || reviewScans.allowsCamera(handle)
@@ -801,7 +923,7 @@ final class NativeBridge {
   }
 
   private func cameraStorageOwner(_ handle: String) -> IOSVaultStorageGate.Owner? {
-    signingRounds.storageOwner(for: handle) ?? sharedSpends.storageOwner(for: handle) ?? reviewScans.storageOwner(for: handle) ?? addressScans.storageOwner(for: handle) ?? genericWork.storageOwner(for: handle)
+    unifiedScans.storageOwner(for: handle) ?? signingRounds.storageOwner(for: handle) ?? sharedSpends.storageOwner(for: handle) ?? reviewScans.storageOwner(for: handle) ?? addressScans.storageOwner(for: handle) ?? genericWork.storageOwner(for: handle)
   }
 
   func acquireCameraUse(_ admission: IOSCameraAdmission) -> IOSVaultStorageGate.Use? {
@@ -820,6 +942,12 @@ final class NativeBridge {
   func canStartCamera(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
     return cameraAdmissions.isActive(admission) && cameraCanStart(admission.handle)
+  }
+
+  func shouldRetainPausedUnifiedCamera(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    return admission.purpose == .unified && cameraAdmissions.isActive(admission) &&
+      unifiedScans.canPauseCamera(admission.handle)
   }
 
   func confirmAddressCameraStopped(_ admission: IOSCameraAdmission) -> Bool {
@@ -844,6 +972,11 @@ final class NativeBridge {
     }
   }
 
+  func confirmUnifiedCameraStopped(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    return unifiedScans.cameraStopped(admission)
+  }
+
   @discardableResult
   func rejectSharedSpendCameraResource(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
@@ -863,7 +996,9 @@ final class NativeBridge {
   func releaseCamera(_ admission: IOSCameraAdmission) {
     precondition(Thread.isMainThread)
     guard cameraAdmissions.release(admission) else { return }
-    if signingRounds.ownsHandle(admission.handle) {
+    if unifiedScans.ownsHandle(admission.handle) {
+      unifiedScans.cancelHandle(admission.handle)
+    } else if signingRounds.ownsHandle(admission.handle) {
       if let id = signingRounds.id(for: admission.handle) {
         _ = signingRounds.cancelScan(id: id, handle: admission.handle)
       }
@@ -942,11 +1077,14 @@ final class NativeBridge {
     retirements.interrupt()
     cameraPermission.interrupt()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-    let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
+    let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault || cameraAdmissions.hasOwner
+    let unifiedRequest = unifiedScans.ownsSelected(.request)
+    let unifiedAddress = unifiedScans.ownsSelected(.address)
+    revokeUnifiedScan()
     reviewScans.interrupt()
     sharedSpends.interrupt()
-    signingRounds.interrupt()
-    addressScans.interrupt()
+    if !unifiedRequest { signingRounds.interrupt() }
+    if !unifiedAddress { addressScans.interrupt() }
     closeGenericCamera()
     revokeAccountDisplay(cancelPending: true)
     recoveryPresenter?.close()
@@ -992,7 +1130,7 @@ final class NativeBridge {
     #endif
     retirements.inactive()
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
-    let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || cameraAdmissions.hasOwner
+    let externalOwner = phraseAdmission.unavailable || passphraseAdmission.unavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasOwner || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault || cameraAdmissions.hasOwner
     revokeAccountDisplay(cancelPending: false)
     recoveryPresenter?.close()
     // Only an expected protected Keychain read may survive temporary inactivity.
@@ -1005,7 +1143,10 @@ final class NativeBridge {
     reviewScans.interrupt(protectedReadHandoff: handoff)
     // SceneDelegate's opaque cover conceals a transient inactive interval.
     // Actual background still retires these owners in didEnterBackground().
-    addressScans.interrupt(protectedReadHandoff: handoff)
+    if !unifiedScans.ownsSelected(.address) {
+      addressScans.interrupt(protectedReadHandoff: handoff)
+    }
+    unifiedScans.didBecomeInactive()
   }
 
   func didBecomeActive() {
@@ -1016,6 +1157,7 @@ final class NativeBridge {
     vault.didBecomeActive()
     retirements.resume()
     cameraPermission.didBecomeActive()
+    NotificationCenter.default.post(name: Self.custodyResumed, object: nil)
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     IOSAppE2E.verifySigningRoundBackgroundDrainOnForeground()
     #endif
@@ -1045,13 +1187,24 @@ final class NativeBridge {
   private func revokePrivatePresentation(closePhrase: Bool) {
     precondition(Thread.isMainThread)
     NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+    let unifiedRequest = unifiedScans.ownsSelected(.request)
+    let unifiedAddress = unifiedScans.ownsSelected(.address)
+    revokeUnifiedScan()
     reviewScans.interrupt()
     sharedSpends.interrupt()
-    signingRounds.interrupt()
-    addressScans.interrupt()
+    if !unifiedRequest { signingRounds.interrupt() }
+    if !unifiedAddress { addressScans.interrupt() }
     revokeAccountDisplay(cancelPending: true)
     if closePhrase { phrasePresenter?.close() }
     passphrasePresenter?.close()
+  }
+
+  private func revokeUnifiedScan() {
+    guard let id = unifiedScans.currentId else { return }
+    channel?.invokeMethod(
+      "privacyRevoked",
+      arguments: ["version": 1, "kind": "unifiedScan", "id": id])
+    unifiedScans.interrupt()
   }
 
   private func beginAccountCleanup(_ id: String) {
@@ -1087,7 +1240,7 @@ final class NativeBridge {
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     if !qrPreferencePolicyReady && [
       "startSigningScan", "startVaultReviewScan", "startVaultMultipleRecipientReviewScan",
-      "startVaultIndependentTransactionBatchReviewScan", "startVaultAddressScan", "revealAccount", "nativeCall",
+      "startVaultIndependentTransactionBatchReviewScan", "startVaultAddressScan", "startUnifiedScan", "revealAccount", "nativeCall",
     ].contains(call.method) {
       result(Self.flutterError(code: "qr_preference_unavailable", message: "Check the QR setting before trying again.")); return
     }
@@ -1096,6 +1249,75 @@ final class NativeBridge {
       result(Self.flutterError(code: "vault_busy", message: "Finish changing the QR setting first.")); return
     }
     switch call.method {
+    case "startUnifiedScan":
+      guard let request = IOSUnifiedScanCommand.parse(
+        method: call.method, arguments: call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid unified scan.")); return
+      }
+      guard !vault.hasCleanupFault, !reviewScans.hasCleanupFault,
+            !sharedSpends.hasCleanupFault, !signingRounds.hasCleanupFault,
+            !addressScans.hasCleanupFault, !unifiedScans.hasCleanupFault,
+            !recoveryAdmission.hasFault, !phraseAdmission.hasFault,
+            !passphraseAdmission.hasFault else {
+        result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed.")); return
+      }
+      guard !custodyUnavailable, !cameraAdmissions.hasOwner else {
+        result(Self.flutterError(code: "vault_busy", message: "Unified scan is unavailable now.")); return
+      }
+      guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe, cameraAuthorized else {
+        let code = lifecycleGate.ticketIfActive() == nil || !accountDisplayIsSafe
+          ? "vault_inactive" : "vault_camera_permission"
+        result(Self.flutterError(code: code, message: "Private camera is unavailable now.")); return
+      }
+      switch unifiedScans.start(id: request.id) {
+      case .success(let value): result(value)
+      case .failure(let failure):
+        result(Self.flutterError(code: failure.channelCode, message: "Unified scan did not start."))
+      }
+    case "acknowledgeUnifiedScanHidden":
+      guard let request = IOSUnifiedScanCommand.parse(
+        method: call.method, arguments: call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid unified scan acknowledgement.")); return
+      }
+      unifiedScans.acknowledgeHidden(request) { outcome in
+        switch outcome {
+        case .success(let value): result(value)
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Unified scan handoff did not complete."))
+        }
+      }
+    case "acknowledgeUnifiedScanSelection":
+      guard let request = IOSUnifiedScanCommand.parse(
+        method: call.method, arguments: call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid unified selection acknowledgement.")); return
+      }
+      switch unifiedScans.acknowledgeSelection(request) {
+      case .success(let value): result(value)
+      case .failure(let failure):
+        result(Self.flutterError(code: failure.channelCode, message: "Unified selection was not current."))
+      }
+    case "cancelUnifiedScan":
+      guard let request = IOSUnifiedScanCommand.parse(
+        method: call.method, arguments: call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid unified scan cancellation.")); return
+      }
+      result(unifiedScans.cancel(request))
+    case "acknowledgeUnifiedScanCancelledHidden":
+      guard let request = IOSUnifiedScanCommand.parse(
+        method: call.method, arguments: call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid unified cleanup acknowledgement.")); return
+      }
+      unifiedScans.acknowledgeCancelledHidden(request) { outcome in
+        switch outcome {
+        case .success(let value):
+          if !self.requiresPrivacyCover {
+            NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
+          }
+          result(value)
+        case .failure(let failure):
+          result(Self.flutterError(code: failure.channelCode, message: "Unified cleanup was not confirmed."))
+        }
+      }
     case "qrAutoCloseRead":
       guard IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid QR setting read.")); return
@@ -1270,6 +1492,7 @@ final class NativeBridge {
       addressScans.acknowledgeHidden(id: id) { completion in
         switch completion {
         case .success(let closed):
+          self.completeUnifiedSelectedCleanup(.address, id: id)
           if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
           result(["version": 1, "status": closed ? "closed" : "absent"])
         case .failure(let failure): result(Self.flutterError(code: failure.channelCode, message: "Private address closure was not confirmed."))
@@ -1453,7 +1676,9 @@ final class NativeBridge {
       }
       signingRounds.terminate(id: id) { completion in
         switch completion {
-        case .success(let value): result(value)
+        case .success(let value):
+          self.completeUnifiedSelectedCleanup(.request, id: id)
+          result(value)
         case .failure(let failure): result(Self.sharedSpendError(id: id, failure: failure))
         }
       }

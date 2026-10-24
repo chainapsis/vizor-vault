@@ -47,6 +47,42 @@ enum IOSQrCameraResponse {
     return IOSQrFrameValidator.isValidHandle(handle)
   }
 
+  static func isUnifiedUnsupported(_ data: Data) -> Bool {
+    exactStatus(data, status: "unifiedUnsupported")
+  }
+
+  static func isUnifiedCandidate(_ data: Data) -> Bool {
+    exactStatus(data, status: "unifiedCandidate")
+  }
+
+  static func isUnifiedPaused(_ data: Data) -> Bool {
+    exactStatus(data, status: "unifiedPaused")
+  }
+
+  static func unifiedPaused(handle: String) -> Data {
+    (try? JSONSerialization.data(withJSONObject: [
+      "ok": true, "handle": handle, "status": "unifiedPaused",
+    ])) ?? Data()
+  }
+
+  static func isError(_ data: Data, code: String) -> Bool {
+    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          Set(value.keys) == ["ok", "error"],
+          let ok = value["ok"] as? NSNumber,
+          CFGetTypeID(ok) == CFBooleanGetTypeID(), !ok.boolValue else { return false }
+    return value["error"] as? String == code
+  }
+
+  private static func exactStatus(_ data: Data, status: String) -> Bool {
+    guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          Set(value.keys) == ["ok", "handle", "status"],
+          let ok = value["ok"] as? NSNumber,
+          CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
+          value["status"] as? String == status,
+          let handle = value["handle"] as? String else { return false }
+    return IOSQrFrameValidator.isValidHandle(handle)
+  }
+
   static func classify(_ data: Data) -> Classification {
     guard !data.isEmpty,
           data.count <= maximumBytes,
@@ -58,7 +94,10 @@ enum IOSQrCameraResponse {
     if !ok.boolValue {
       return .terminal
     }
-    if isAddressAccepted(data) || isSharedSpendAccepted(data) { return .terminal }
+    if isAddressAccepted(data) || isSharedSpendAccepted(data) || isUnifiedCandidate(data) {
+      return .terminal
+    }
+    if isUnifiedUnsupported(data) || isUnifiedPaused(data) { return .progress }
     if Set(dictionary.keys) == ["ok", "handle", "status"],
        dictionary["status"] as? String == "addressInvalid",
        IOSQrFrameValidator.isValidHandle(dictionary["handle"] as? String ?? "") { return .progress }
@@ -123,6 +162,7 @@ final class IOSQrFrameAdmission {
 final class IOSQrCaptureLifecycle {
   private let lock = NSLock()
   private var closed = false
+  private var paused = false
 
   @discardableResult
   func close() -> Bool {
@@ -130,6 +170,7 @@ final class IOSQrCaptureLifecycle {
     defer { lock.unlock() }
     guard !closed else { return false }
     closed = true
+    paused = false
     return true
   }
 
@@ -137,6 +178,27 @@ final class IOSQrCaptureLifecycle {
     lock.lock()
     defer { lock.unlock() }
     return closed
+  }
+
+  func canReceive() -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    return !closed && !paused
+  }
+
+  @discardableResult
+  func pause() -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    guard !closed, !paused else { return false }
+    paused = true
+    return true
+  }
+
+  @discardableResult
+  func resume() -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    guard !closed, paused else { return false }
+    paused = false
+    return true
   }
 
   func start(
@@ -197,6 +259,7 @@ final class IOSQrFrameCoordinator {
   typealias Stop = () -> Void
   typealias StopAddress = (@escaping () -> Void) -> Void
   typealias StopSharedSpend = (@escaping () -> Void) -> Void
+  typealias StopUnified = (@escaping () -> Void) -> Void
   typealias ResourceLimit = () -> Void
 
   private let submit: Submit
@@ -204,6 +267,7 @@ final class IOSQrFrameCoordinator {
   private let stop: Stop
   private let stopAddress: StopAddress
   private let stopSharedSpend: StopSharedSpend
+  private let stopUnified: StopUnified
   private let onResourceLimit: ResourceLimit
   private var active = true
   private var inFlight = false
@@ -218,7 +282,8 @@ final class IOSQrFrameCoordinator {
     onResourceLimit: @escaping ResourceLimit = {},
     stop: @escaping Stop,
     stopAddress: @escaping StopAddress,
-    stopSharedSpend: @escaping StopSharedSpend = { _ in }
+    stopSharedSpend: @escaping StopSharedSpend = { _ in },
+    stopUnified: @escaping StopUnified = { _ in }
   ) {
     self.submit = submit
     self.emit = emit
@@ -226,6 +291,7 @@ final class IOSQrFrameCoordinator {
     self.stop = stop
     self.stopAddress = stopAddress
     self.stopSharedSpend = stopSharedSpend
+    self.stopUnified = stopUnified
   }
 
   func receive(_ fragment: String, release: @escaping () -> Void = {}) {
@@ -294,6 +360,18 @@ final class IOSQrFrameCoordinator {
           self.addressStopPending = true
           let stoppedGeneration = self.generation
           self.stopSharedSpend { [weak self] in
+            guard let self, self.addressStopPending, self.generation == stoppedGeneration else { return }
+            self.addressStopPending = false
+            self.emit(response) {}
+          }
+          return
+        }
+        if IOSQrCameraResponse.isUnifiedCandidate(response) {
+          releaseOnce.run()
+          self.currentRelease = nil
+          self.addressStopPending = true
+          let stoppedGeneration = self.generation
+          self.stopUnified { [weak self] in
             guard let self, self.addressStopPending, self.generation == stoppedGeneration else { return }
             self.addressStopPending = false
             self.emit(response) {}
@@ -427,12 +505,29 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       }
       self.bridge.submitScanFrame(
         admission: admission,
-        fragment: fragment,
-        completion: completion
-      )
+        fragment: fragment
+      ) { [weak self] response in
+        guard let self else { completion(response); return }
+        if IOSQrCameraResponse.isUnifiedPaused(response) {
+          completion(response)
+        } else if admission.purpose == .unified,
+                  IOSQrCameraResponse.isError(response, code: "camera_inactive"),
+                  self.bridge.shouldRetainPausedUnifiedCamera(admission),
+                  !self.captureLifecycle.isClosed() {
+          completion(IOSQrCameraResponse.unifiedPaused(handle: admission.handle))
+        } else {
+          completion(response)
+        }
+      }
     },
     emit: { [weak self] response, delivered in
       guard let self else {
+        delivered()
+        return
+      }
+      if IOSQrCameraResponse.isUnifiedCandidate(response) ||
+          IOSQrCameraResponse.isUnifiedUnsupported(response) ||
+          IOSQrCameraResponse.isUnifiedPaused(response) {
         delivered()
         return
       }
@@ -474,6 +569,15 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
           else { self.coordinator.invalidate() }
         }
       )
+    },
+    stopUnified: { [weak self] stopped in
+      guard let self, let admission = self.cameraAdmission else { return }
+      self.stopCapture(releaseAdmission: false) { [weak self] in
+        guard let self else { return }
+        if self.bridge.confirmUnifiedCameraStopped(admission) { stopped() }
+        else { self.bridge.releaseCamera(admission); self.coordinator.invalidate() }
+        self.cameraAdmission = nil
+      }
     }
   )
 
@@ -543,7 +647,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     didOutput metadataObjects: [AVMetadataObject],
     from connection: AVCaptureConnection
   ) {
-    guard let code = metadataObjects.first(where: {
+    guard captureLifecycle.canReceive(), let code = metadataObjects.first(where: {
       ($0 as? AVMetadataMachineReadableCodeObject)?.type == .qr
     }) as? AVMetadataMachineReadableCodeObject,
       let fragment = code.stringValue,
@@ -552,6 +656,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     let admission = frameAdmission
     DispatchQueue.main.async { [weak self] in
       guard let self else {
+        admission.release()
+        return
+      }
+      guard self.captureLifecycle.canReceive() else {
         admission.release()
         return
       }
@@ -597,11 +705,19 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   }
 
   private func installLifecycleObservers() {
-    for name in [
-      UIApplication.willResignActiveNotification,
-      UIApplication.didEnterBackgroundNotification,
-      NativeBridge.custodyAdmission,
-    ] {
+    observers.append(NotificationCenter.default.addObserver(
+      forName: UIApplication.willResignActiveNotification,
+      object: nil, queue: .main
+    ) { [weak self] _ in
+      guard let self else { return }
+      if self.cameraAdmission?.purpose == .unified { self.pauseUnifiedCapture() }
+      else { self.invalidateAndStop() }
+    })
+    observers.append(NotificationCenter.default.addObserver(
+      forName: NativeBridge.custodyResumed,
+      object: nil, queue: .main
+    ) { [weak self] _ in self?.resumeUnifiedCapture() })
+    for name in [UIApplication.didEnterBackgroundNotification, NativeBridge.custodyAdmission] {
       observers.append(NotificationCenter.default.addObserver(
         forName: name,
         object: nil,
@@ -609,6 +725,27 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       ) { [weak self] _ in
         self?.invalidateAndStop()
       })
+    }
+  }
+
+  private func pauseUnifiedCapture() {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard cameraAdmission?.purpose == .unified, captureLifecycle.pause() else { return }
+    metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
+    let session = captureSession
+    sessionQueue.async { if session.isRunning { session.stopRunning() } }
+  }
+
+  private func resumeUnifiedCapture() {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard let admission = cameraAdmission, admission.purpose == .unified,
+          bridge.canStartCamera(admission), captureLifecycle.resume() else { return }
+    let output = metadataOutput, queue = metadataQueue, session = captureSession
+    sessionQueue.async { [weak self] in
+      guard let self, !self.captureLifecycle.isClosed() else { return }
+      output.setMetadataObjectsDelegate(self, queue: queue)
+      if !session.isRunning { session.startRunning() }
+      if self.captureLifecycle.isClosed(), session.isRunning { session.stopRunning() }
     }
   }
 

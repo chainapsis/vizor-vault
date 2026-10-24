@@ -4101,6 +4101,36 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 0)
   }
 
+  func testSelectedCleanupBridgeRoutesAddressAndRequestTerminalSuccess() {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission)
+    let messenger = NativeBridgeTestMessenger()
+    let id = String(repeating: "e", count: 64)
+    var observations: [(IOSUnifiedScanCommand.Selection, String, Bool)] = []
+    bridge.testUnifiedSelectedCleanupObserver = { observations.append(($0, $1, $2)) }
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+
+    let address = bridgeCall(
+      messenger, "acknowledgeVaultAddressScanHidden", ["version": 1, "id": id]) as! [String: Any]
+    XCTAssertEqual(Set(address.keys), ["version", "status"])
+    XCTAssertEqual(address["status"] as? String, "absent")
+
+    let request = bridgeCall(
+      messenger, "terminateSigningOperation", ["version": 1, "id": id]) as! [String: Any]
+    XCTAssertEqual(Set(request.keys), ["version", "id", "status"])
+    XCTAssertEqual(request["status"] as? String, "absent")
+    XCTAssertEqual(observations.count, 2)
+    XCTAssertEqual(observations[0].0, .address)
+    XCTAssertEqual(observations[0].1, id)
+    XCTAssertFalse(observations[0].2)
+    XCTAssertEqual(observations[1].0, .request)
+    XCTAssertEqual(observations[1].1, id)
+    XCTAssertFalse(observations[1].2)
+  }
+
   func testQueuedGenericAdmissionAndResultAreInvalidatedByCustodyTransition() {
     let admission = IOSRustAdmission()
     let queued = admission.ticket()

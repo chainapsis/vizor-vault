@@ -1,6 +1,6 @@
 import Foundation
 
-enum IOSCameraPurpose { case requestReview, receiveAddress }
+enum IOSCameraPurpose { case requestReview, receiveAddress, unified }
 
 struct IOSCameraAdmission: Equatable {
   let token: UInt64
@@ -8,6 +8,30 @@ struct IOSCameraAdmission: Equatable {
   let handle: String
   let generation: UInt64
   let purpose: IOSCameraPurpose
+}
+
+/// Proof that one exact neutral capture reached the physical CLOSED state.
+/// It is consumed once and only by a fresh selected owner.
+final class IOSUnifiedCaptureStop {
+  let handle: String
+  private let admission: IOSCameraAdmission
+  private let lock = NSLock()
+  private var consumed = false
+
+  init(handle: String, admission: IOSCameraAdmission) {
+    self.handle = handle
+    self.admission = admission
+  }
+
+  func claim(selectedHandle: String) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !consumed, handle == admission.handle,
+          selectedHandle != handle, IOSQrFrameValidator.isValidHandle(selectedHandle)
+    else { return false }
+    consumed = true
+    return true
+  }
 }
 
 /// Process-wide camera ownership. Worker queues use this lock-owned identity,

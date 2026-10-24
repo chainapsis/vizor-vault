@@ -1843,6 +1843,10 @@ final class IOSSigningRoundCoordinator {
       self.stagedFinalCandidate = stagedFinalCandidate
     }
   }
+  struct UnifiedAdoption {
+    let session: [String: Any]
+    let requestState: String
+  }
   typealias Acknowledge = (VaultNativeToken, @escaping (VaultRoundHiddenAcknowledgeResult) -> Void) -> Void
   typealias DrainIntake = (VaultNativeToken, TimeInterval, @escaping (UInt32) -> Void) -> Void
   typealias Review = (VaultNativeToken, TimeInterval, IOSVaultStorageGate.Owner,
@@ -2034,6 +2038,77 @@ final class IOSSigningRoundCoordinator {
       handle: alias, lifetime: lifetime, stagedFinalCandidate: stagedFinalCandidate))
   }
 
+  func adoptUnified(
+    id: String,
+    result: VaultRoundScanResult,
+    originalLifetime: IOSQrLifetime,
+    storageOwner: IOSVaultStorageGate.Owner,
+    stopped: IOSUnifiedCaptureStop,
+    registerCamera: (String) -> Bool,
+    cameraStoppedNative: (VaultNativeToken) -> VaultRoundHiddenResult
+  ) -> Result<UnifiedAdoption, IOSVaultFailure> {
+    precondition(Thread.isMainThread)
+    let nonzero = Self.nonzero(result.scan)
+    let isProgress = result.status == 4 && [UInt32(1), 2].contains(result.frame_state)
+    let isReady = result.status == 0 && result.frame_state == 3
+    guard nonzero, isProgress || isReady,
+          (0...512).contains(result.unique_fragments),
+          (0...180).contains(result.expected_fragments),
+          result.unique_fragments > 0, result.expected_fragments > 0,
+          let observed = IOSQrLifetime.capture(
+            kind: result.lifetime_kind, remainingMs: result.remaining_ms, now: now()),
+          let lifetime = originalLifetime.tightened(with: observed) else {
+      if result.status == 9 { hasCleanupFault = true; storageOwner.block() }
+      if nonzero, ![UInt32(0), 2, 5].contains(cancelIntake(result.scan)) {
+        hasCleanupFault = true; storageOwner.block()
+      }
+      return .failure(hasCleanupFault ? .storage : (result.status == 5 ? .expired : .native))
+    }
+    guard let channelLifetime = lifetime.channelValue(now: now()) else {
+      if ![UInt32(0), 2, 5].contains(cancelIntake(result.scan)) {
+        hasCleanupFault = true; storageOwner.block()
+      }
+      return .failure(hasCleanupFault ? .storage : .expired)
+    }
+    guard operation == nil, foreground(), !hasCleanupFault, storageOwner.isCurrent,
+          let alias = makeAlias(), IOSSharedSpendBinding.isDigest(alias),
+          alias != stopped.handle else {
+      if ![UInt32(0), 2, 5].contains(cancelIntake(result.scan)) {
+        hasCleanupFault = true; storageOwner.block()
+      }
+      return .failure(hasCleanupFault ? .storage : .busy)
+    }
+    let current = Operation(id: id, storageOwner: storageOwner)
+    let stage = Stage(
+      alias: alias, scan: result.scan, lifetime: lifetime,
+      stagedFinalCandidate: false)
+    current.stage = stage
+    operation = current
+    let state: String
+    if isProgress {
+      guard stopped.claim(selectedHandle: alias), registerCamera(alias) else {
+        _ = rollbackStage(current, stage: stage, failure: .native)
+        return .failure(hasCleanupFault ? .storage : .native)
+      }
+      state = "scanning"
+    } else {
+      stage.phase = .awaitingCameraStop
+      let hidden = cameraStoppedNative(result.scan)
+      guard cameraStopped(
+        handle: alias, result: hidden,
+        completeCamera: { stopped.claim(selectedHandle: alias) }, emitEvent: false) else {
+        return .failure(hasCleanupFault ? .storage : .native)
+      }
+      state = "scanReady"
+    }
+    return .success(UnifiedAdoption(
+      session: [
+        "version": 1, "id": id, "handle": alias, "phase": "scanning",
+        "lifetime": channelLifetime, "stagedFinalCandidate": false,
+      ],
+      requestState: state))
+  }
+
   func ownsHandle(_ alias: String) -> Bool { operation?.stage?.alias == alias }
   func id(for alias: String) -> String? { operation?.stage?.alias == alias ? operation?.id : nil }
   func token(for alias: String) -> VaultNativeToken? { operation?.stage?.alias == alias ? operation?.stage?.scan : nil }
@@ -2121,7 +2196,7 @@ final class IOSSigningRoundCoordinator {
   }
 
   func cameraStopped(handle alias: String, result: VaultRoundHiddenResult,
-                     completeCamera: () -> Bool) -> Bool {
+                     completeCamera: () -> Bool, emitEvent: Bool = true) -> Bool {
     precondition(Thread.isMainThread)
     guard let current = operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .awaitingCameraStop else { return false }
@@ -2145,7 +2220,9 @@ final class IOSSigningRoundCoordinator {
     guard let channelLifetime = lifetime.channelValue(now: now()) else {
       terminateCurrent(.expired); return false
     }
-    event(envelope(current, phase: "scanReady", result: ["handle": alias, "lifetime": channelLifetime]))
+    if emitEvent {
+      event(envelope(current, phase: "scanReady", result: ["handle": alias, "lifetime": channelLifetime]))
+    }
     return true
   }
 
