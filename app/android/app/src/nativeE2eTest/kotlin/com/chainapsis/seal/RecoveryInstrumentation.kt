@@ -3080,6 +3080,61 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun signingRoundFrameSnapshot(activity: E2EMainActivity): JSONObject? {
+        val serialObserver = signingRoundPath && signingRoundProfile in
+            setOf(null, "continuation", "voting-single", "voting-multi")
+        var resumePlayback = false
+        fun nativeFrameIdle(): Boolean {
+            val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate")
+                .apply { isAccessible = true }.get(activity) as Lazy<*>
+            val coordinator = checkNotNull(delegate.value)
+            val rounds = coordinator.javaClass.getDeclaredField("rounds")
+                .apply { isAccessible = true }.get(coordinator)
+            val operation = rounds.javaClass.getDeclaredField("operation")
+                .apply { isAccessible = true }.get(rounds) ?: return false
+            return !operation.javaClass.getDeclaredField("frameRunning")
+                .apply { isAccessible = true }.getBoolean(operation)
+        }
+        if (serialObserver) {
+            val label = Regex(
+                "Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.",
+            )
+            fun frameCount(node: AccessibilityNodeInfo): Int? {
+                if (node.isVisibleToUser && node.className == "android.widget.ImageView") {
+                    for (line in accessibilityLines(node)) {
+                        val match = label.matchEntire(line) ?: continue
+                        val index = match.groupValues[1].toInt()
+                        val count = match.groupValues[2].toInt()
+                        check(count in 1..32 && index in 1..count)
+                        return count
+                    }
+                }
+                repeat(node.childCount) { index ->
+                    node.getChild(index)?.let { child -> frameCount(child)?.let { return it } }
+                }
+                return null
+            }
+            stage = "signing-round observer waits for painted frame"
+            var count: Int? = null
+            await {
+                count = uiAutomation.rootInActiveWindow?.let(::frameCount)
+                count != null
+            }
+            resumePlayback = checkNotNull(count) > 1
+            if (resumePlayback) {
+                clickFlutter("Pause QR")
+                awaitFlutter("Play QR")
+            }
+            stage = "signing-round observer waits for native frame ACK"
+            await(::nativeFrameIdle)
+            sendStatus(2, Bundle().apply {
+                putString("signingRoundObserverBoundary", JSONObject()
+                    .put("referenceSource", "existing native frame RPC after UI pause and ACK")
+                    .put("paintedFirstFrameObserved", true)
+                    .put("playbackPaused", resumePlayback)
+                    .put("nativeFrameIdle", true).toString())
+            })
+            stage = "signing-round serialized native reference snapshot"
+        }
         val completed = java.util.concurrent.CountDownLatch(1)
         val result = java.util.concurrent.atomic.AtomicReference<Result<JSONObject?>?>()
         val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -3093,7 +3148,15 @@ class RecoveryInstrumentation : Instrumentation() {
         check(completed.await(30, java.util.concurrent.TimeUnit.SECONDS)) {
             "Indexed signing-round response snapshot timed out"
         }
-        return checkNotNull(result.get()).getOrThrow()
+        val snapshot = checkNotNull(result.get()).getOrThrow()
+        if (serialObserver) {
+            await(::nativeFrameIdle)
+            if (resumePlayback) {
+                clickFlutter("Play QR")
+                awaitFlutter("Pause QR")
+            }
+        }
+        return snapshot
     }
 
     private fun runSigningRoundPath(report: Bundle) {
