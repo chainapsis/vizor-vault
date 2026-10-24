@@ -1,0 +1,91 @@
+package com.chainapsis.seal
+
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityRecord
+
+/** Native visual content remains private; AX receives purpose and actions only. */
+internal object SensitiveAccessibility {
+    fun protect(view: View, purpose: () -> String) {
+        view.accessibilityDelegate = SecretDelegate(purpose)
+        if (Build.VERSION.SDK_INT >= 34) {
+            // This metadata filter is additional protection, not service trust.
+            view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+        }
+    }
+
+    private class SecretDelegate(private val purpose: () -> String) : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            redactNode(info)
+        }
+
+        override fun addExtraDataToAccessibilityNodeInfo(
+            host: View, info: AccessibilityNodeInfo, key: String, arguments: Bundle?,
+        ) {
+            // Do not ask an editable widget to derive secret text extra data.
+            redactNode(info)
+        }
+
+        override fun onInitializeAccessibilityEvent(host: View, event: AccessibilityEvent) {
+            super.onInitializeAccessibilityEvent(host, event)
+            redactEvent(event)
+        }
+
+        override fun onPopulateAccessibilityEvent(host: View, event: AccessibilityEvent) {
+            super.onPopulateAccessibilityEvent(host, event)
+            redactEvent(event)
+        }
+
+        override fun dispatchPopulateAccessibilityEvent(host: View, event: AccessibilityEvent): Boolean {
+            val populated = super.dispatchPopulateAccessibilityEvent(host, event)
+            redactEvent(event)
+            return populated
+        }
+
+        override fun sendAccessibilityEventUnchecked(host: View, event: AccessibilityEvent) {
+            redactEvent(event)
+            super.sendAccessibilityEventUnchecked(host, event)
+        }
+
+        private fun redactNode(info: AccessibilityNodeInfo) {
+            info.text = null
+            info.contentDescription = purpose()
+            info.hintText = null
+            info.stateDescription = null
+            info.tooltipText = null
+            info.error = null
+            info.paneTitle = null
+            info.extras.clear()
+            info.availableExtraData = emptyList()
+            if (Build.VERSION.SDK_INT >= 34) {
+                info.isAccessibilityDataSensitive = true
+                info.containerTitle = null
+            }
+            if (Build.VERSION.SDK_INT >= 36) info.supplementalDescription = null
+        }
+
+        private fun redactRecord(record: AccessibilityRecord) {
+            record.text.clear()
+            record.beforeText = null
+            record.contentDescription = purpose()
+            record.parcelableData = null
+        }
+
+        private fun redactEvent(event: AccessibilityEvent) {
+            // Preserve only the existing nonsecret position acknowledgement.
+            val announcement = if (event.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT) {
+                event.text.filter { it?.toString()?.matches(POSITION_ACKNOWLEDGEMENT) == true }
+            } else emptyList()
+            redactRecord(event)
+            for (index in 0 until event.recordCount) redactRecord(event.getRecord(index))
+            event.text.addAll(announcement)
+            if (Build.VERSION.SDK_INT >= 34) event.isAccessibilityDataSensitive = true
+        }
+    }
+
+    private val POSITION_ACKNOWLEDGEMENT = Regex("Word (?:[1-9]|1[0-9]|2[0-4]) (?:accepted|replaced)")
+}

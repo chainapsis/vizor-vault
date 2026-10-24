@@ -237,6 +237,7 @@ internal class AndroidPassphraseOverlay(
             setTextIsSelectable(false)
             filterTouchesWhenObscured = true
             contentDescription = purpose
+            SensitiveAccessibility.protect(this) { purpose }
             textSize = 16f
             typeface = regular
             setTextColor(headingInk)
