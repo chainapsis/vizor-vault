@@ -62,6 +62,15 @@ strict dictionary plist hash, or `absent` only after both file and stdout
 extractions exit zero and stdout is empty. The absent record binds both
 extraction logs and the empty stdout hash; no replacement plist is created.
 Extraction failure, malformed data or contradictory observations fail.
+The built artifact's full tree digest (including modes) must remain unchanged.
+Simulator installation is compared separately by exact relative paths, types,
+symlink targets and file-content hashes. All built/installed permission modes
+and every mode difference are retained in manifests; they are not claimed to
+match. Installed app, runner and XCTest bundle signatures are checked again
+read-only. App/runner process executables must retain execution permission;
+the readable loaded XCTest bundle is recorded separately. Privileged or
+world-writable regular files/directories fail. Required installed-artifact
+evidence is digest-bound to each invocation and its completion result.
 
 ```bash
 VAULT_SIGNING_UI_CONFIG=<run-config.json> \

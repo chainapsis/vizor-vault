@@ -190,10 +190,11 @@ def validate_result(result: dict, case: dict, invocation: dict, identity: dict) 
     completion = result.get("completion")
     completion_keys = {"observed", "label", "evidenceSha256"}
     if case["platform"] == "ios":
-        completion_keys.add("nativeFinalHome")
+        completion_keys.update({"nativeFinalHome", "installedArtifactsSha256"})
     if not isinstance(completion, dict) or set(completion) != completion_keys:
         raise GateError("missing terminal UI evidence")
     if case["platform"] == "ios":
+        require_sha(completion.get("installedArtifactsSha256"), "installed artifacts evidence digest")
         final_home = completion.get("nativeFinalHome")
         expected_home = {"source": "NativeBridge.signingRounds.hasOwner", "witness": "post-done-home",
                          "canonicalOwnerPresent": False, "observations": 1}
@@ -276,7 +277,7 @@ def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
                       "xctestrunSha256", "verifierSha256", "signatures"}
         invocation_keys = {"id", "nonce", "command", "exitCode", "startedNs",
                            "finishedNs", "xctestrunSha256", "testLogSha256",
-                           "resultPath", "resultSha256"}
+                           "resultPath", "resultSha256", "installedArtifactsSha256"}
         if set(build) != build_keys or build.get("source") != identity:
             raise GateError(f"iOS adapter build contract changed: {case['id']}")
         require_sha(receipt.get("manifestSha256"), "iOS adapter manifest digest")
@@ -356,6 +357,7 @@ def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
                     else record.get("rawSha256"), "adapter raw test digest")
         if case["platform"] == "ios":
             require_sha(record.get("testLogSha256"), "adapter test log digest")
+            require_sha(record.get("installedArtifactsSha256"), "installed artifacts evidence digest")
 
 
 def run_case(args: argparse.Namespace, case: dict) -> None:
@@ -461,6 +463,9 @@ def validate_receipt(receipt: dict, case: dict, manifest_sha: str, identity: dic
                               if item["id"] == invocation["id"])
         if adapter_record["resultSha256"] != record["resultSha256"]:
             raise GateError(f"adapter result digest mismatch: {case['id']}/{invocation['id']}")
+        if (case["platform"] == "ios" and result["completion"]["installedArtifactsSha256"]
+                != adapter_record["installedArtifactsSha256"]):
+            raise GateError(f"installed artifact evidence binding changed: {case['id']}/{invocation['id']}")
         if any(result["build"][key] != adapter_receipt["build"][key]
                for key in ("appSha256", "testArtifactSha256")):
             raise GateError(f"adapter build digest mismatch: {case['id']}/{invocation['id']}")

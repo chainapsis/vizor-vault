@@ -267,6 +267,58 @@ class SigningUiIosTest(unittest.TestCase):
                         with self.assertRaises(AdapterError):
                             MODULE["inspect_entitlements"](bundle, output, "app")
 
+    def test_installed_comparison_records_mode_only_changes_and_rejects_mutation(self):
+        for mutation in (None, "added", "removed", "type", "bytes", "symlink",
+                         "suid", "sgid", "sticky", "world-write"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                built, installed, output = root / "built", root / "installed", root / "evidence"
+                built.mkdir(); installed.mkdir(); output.mkdir()
+                for bundle in (built, installed):
+                    (bundle / "binary").write_bytes(b"identical binary")
+                    (bundle / "link").symlink_to("binary")
+                (built / "binary").chmod(0o755)
+                (installed / "binary").chmod(0o644)
+                if mutation == "added":
+                    (installed / "extra").write_bytes(b"extra")
+                elif mutation == "removed":
+                    (installed / "binary").unlink()
+                elif mutation == "type":
+                    (installed / "binary").unlink(); (installed / "binary").mkdir()
+                elif mutation == "bytes":
+                    (installed / "binary").write_bytes(b"different binary")
+                elif mutation == "symlink":
+                    (installed / "link").unlink(); (installed / "link").symlink_to("other")
+                elif mutation in {"suid", "sgid", "sticky", "world-write"}:
+                    modes = {"suid": 0o4644, "sgid": 0o2644, "sticky": 0o1644, "world-write": 0o646}
+                    (installed / "binary").chmod(modes[mutation])
+                if mutation is None:
+                    record = MODULE["compare_installed_bundle"](built, installed, output, "app")
+                    self.assertEqual(record["modeDifferenceCount"], 1)
+                    manifest = json.loads((output / "app-file-manifest.json").read_text())
+                    self.assertEqual(manifest["built"]["binary"]["mode"], 0o755)
+                    self.assertEqual(manifest["installed"]["binary"]["mode"], 0o644)
+                    self.assertEqual(manifest["installed"]["link"]["target"], "binary")
+                else:
+                    with self.assertRaises(AdapterError):
+                        MODULE["compare_installed_bundle"](built, installed, output, "app")
+
+    def test_installed_process_needs_execute_permission_while_loaded_bundle_is_readable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            binary = bundle / "Runner"
+            binary.write_bytes(b"test executable")
+            (bundle / "Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleExecutable": "Runner", "CFBundlePackageType": "APPL"}))
+            binary.chmod(0o755)
+            self.assertTrue(MODULE["installed_executable"](bundle, True)["processExecutable"])
+            binary.chmod(0o644)
+            with self.assertRaises(AdapterError):
+                MODULE["installed_executable"](bundle, True)
+            (bundle / "Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleExecutable": "Runner", "CFBundlePackageType": "BNDL"}))
+            self.assertFalse(MODULE["installed_executable"](bundle, False)["processExecutable"])
+
     def test_voting_reviews_come_from_both_actual_packaged_fixtures(self):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory) / "Runner.app"
@@ -417,7 +469,7 @@ class SigningUiIosTest(unittest.TestCase):
         result = MODULE["normalized_result"](
             "ios-ordinary-completion", "ordinary", selector, source,
             "4" * 64, "5" * 64, counts, "Done then locked Home",
-            "6" * 64, "7" * 64, "8" * 64, self.final_home())
+            "6" * 64, "7" * 64, "8" * 64, self.final_home(), "9" * 64)
         self.assertEqual(set(result), {"schema", "caseId", "invocationId", "platform",
             "flow", "testId", "source", "build", "execution", "completion", "originalPczt"})
         self.assertEqual(result["schema"], "vizor.signing-ui-result.v1")

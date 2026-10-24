@@ -617,13 +617,93 @@ def app_evidence(simulator: str, output: Path, minimum_mtime_ns: int) -> tuple[d
     return strict_json(target, 256 * 1024), digest(target)
 
 
-def validate_installed_artifacts(simulator: str, built: dict) -> None:
+def bundle_inventory(root: Path) -> dict:
+    if not root.is_dir() or root.is_symlink():
+        raise AdapterError("installed artifact root is not a real directory")
+    root_mode = stat.S_IMODE(root.lstat().st_mode)
+    if root_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX | stat.S_IWOTH):
+        raise AdapterError("artifact root has unexpected privileged or world-writable mode")
+    rows = {".": {"type": "directory", "mode": root_mode}}
+    for path in sorted(root.rglob("*")):
+        info = path.lstat()
+        mode = stat.S_IMODE(info.st_mode)
+        if stat.S_ISLNK(info.st_mode):
+            value = {"type": "symlink", "target": os.readlink(path), "mode": mode}
+        else:
+            if mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX | stat.S_IWOTH):
+                raise AdapterError("artifact has unexpected privileged or world-writable mode")
+            if stat.S_ISREG(info.st_mode):
+                value = {"type": "file", "sha256": digest(path), "mode": mode}
+            elif stat.S_ISDIR(info.st_mode):
+                value = {"type": "directory", "mode": mode}
+            else:
+                raise AdapterError("artifact contains an unsupported file type")
+        rows[str(path.relative_to(root))] = value
+    if len(rows) == 1:
+        raise AdapterError("artifact inventory is empty")
+    return rows
+
+
+def compare_installed_bundle(built: Path, installed: Path, output: Path, label: str) -> dict:
+    before, after = bundle_inventory(built), bundle_inventory(installed)
+    manifest = {"built": before, "installed": after}
+    manifest_path = output / f"{label}-file-manifest.json"
+    atomic_json(manifest_path, manifest)
+    # Mode bits are preserved as evidence, not confused with content identity.
+    def content(rows):
+        return {name: {key: value for key, value in row.items() if key != "mode"}
+                for name, row in rows.items()}
+    if content(before) != content(after):
+        raise AdapterError(f"installed {label} path, type, link target or bytes differ")
+    differences = [{"path": name, "builtMode": before[name]["mode"],
+                    "installedMode": after[name]["mode"]}
+                   for name in before if before[name]["mode"] != after[name]["mode"]]
+    diff_path = output / f"{label}-mode-differences.json"
+    atomic_json(diff_path, differences)
+    return {"contentSha256": sha256_bytes(canonical(content(after))),
+            "fileManifestSha256": digest(manifest_path),
+            "modeDifferencesSha256": digest(diff_path), "modeDifferenceCount": len(differences)}
+
+
+def installed_executable(bundle: Path, process: bool) -> dict:
+    info = plistlib.loads(regular_bytes(bundle / "Info.plist", 1024 * 1024))
+    name = info.get("CFBundleExecutable")
+    package_type = "APPL" if process else "BNDL"
+    if (not isinstance(name, str) or not name or "/" in name or name in {".", ".."}
+            or info.get("CFBundlePackageType") != package_type):
+        raise AdapterError("installed bundle executable metadata changed")
+    binary = bundle / name
+    mode = stat.S_IMODE(binary.lstat().st_mode)
+    if (binary.is_symlink() or not binary.is_file()
+            or not os.access(binary, os.R_OK)
+            or (process and (not mode & 0o111 or not os.access(binary, os.X_OK)))):
+        raise AdapterError("installed process executable lost execution permission")
+    return {"path": name, "packageType": package_type, "mode": mode,
+            "processExecutable": process, "sha256": digest(binary)}
+
+
+def validate_installed_artifacts(simulator: str, built: dict, output: Path) -> str:
+    output.mkdir(mode=0o700)
     app = Path(checked(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
     runner = Path(checked([
         "xcrun", "simctl", "get_app_container", simulator, RUNNER_PACKAGE, "app"]))
-    if (tree_digest(app) != built["appSha256"]
-            or tree_digest(runner) != built["testArtifactSha256"]):
-        raise AdapterError("installed app or UI runner differs from the selected build")
+    comparisons = {
+        "app": compare_installed_bundle(built["app"], app, output, "app"),
+        "uiRunner": compare_installed_bundle(built["runner"], runner, output, "uiRunner"),
+    }
+    binaries = {
+        "app": installed_executable(app, process=True),
+        "uiRunner": installed_executable(runner, process=True),
+        # XCTest is a loaded Mach-O bundle, not a launched process executable.
+        "uiTest": installed_executable(runner / "PlugIns/RunnerAppUITests.xctest", process=False),
+    }
+    signatures = verify_adhoc_signatures({"app": app, "runner": runner}, output / "codesign")
+    receipt = {"schema": "vizor.signing-ui-installed-artifacts.v1",
+               "builtAppSha256": built["appSha256"], "builtRunnerSha256": built["testArtifactSha256"],
+               "comparisons": comparisons, "executables": binaries, "signatures": signatures}
+    path = output / "installed-artifacts.json"
+    atomic_json(path, receipt)
+    return digest(path)
 
 
 def atomic_json(path: Path, value: dict) -> None:
@@ -636,7 +716,7 @@ def atomic_json(path: Path, value: dict) -> None:
 def normalized_result(case_id: str, invocation_id: str, selector: str, source: dict,
                       app_sha: str, runner_sha: str, counts: dict,
                       completion_label: str, completion_sha: str,
-                      verifier_sha: str, verifier_receipt_sha: str, final_home: dict) -> dict:
+                      verifier_sha: str, verifier_receipt_sha: str, final_home: dict, installed_sha: str) -> dict:
     validate_final_home(final_home)
     return {
         "schema": "vizor.signing-ui-result.v1", "caseId": case_id,
@@ -647,7 +727,8 @@ def normalized_result(case_id: str, invocation_id: str, selector: str, source: d
         "execution": {"phase": "ui-test", "selectedTestId": selector,
                       "result": "Passed", "counts": counts},
         "completion": {"observed": True, "label": completion_label,
-                       "evidenceSha256": completion_sha, "nativeFinalHome": final_home},
+                       "evidenceSha256": completion_sha, "nativeFinalHome": final_home,
+                       "installedArtifactsSha256": installed_sha},
         "originalPczt": {"required": True, "verified": True,
                          "verifier": f"verify_signing_round_app_response@{verifier_sha}",
                          "receiptSha256": verifier_receipt_sha},
@@ -731,7 +812,9 @@ def run_case(args: argparse.Namespace) -> dict:
                 or tree_digest(built["runner"]) != built["testArtifactSha256"]
                 or digest(built["manifest"]) != built["xctestrunSha256"]):
             raise AdapterError("built app, UI runner, or base xctestrun changed during execution")
-        validate_installed_artifacts(simulator, built)
+        installed_sha = validate_installed_artifacts(simulator, built, invocation / "installed")
+        record["installedArtifactsSha256"] = installed_sha
+        atomic_json(output / "adapter-receipt.json", receipt)
         summary = strict_json_from_command(["xcrun", "xcresulttool", "get", "test-results",
                                             "summary", "--path", result_bundle, "--compact"])
         tests = strict_json_from_command(["xcrun", "xcresulttool", "get", "test-results",
@@ -750,6 +833,7 @@ def run_case(args: argparse.Namespace) -> dict:
         completion_receipt = {"selector": selector, "xcresultSha256": tree_digest(result_bundle),
                               "appEvidenceSha256": actual_evidence_sha,
                               "nativeFinalHome": actual_evidence["signingRound"]["finalHome"],
+                              "installedArtifactsSha256": installed_sha,
                               "source": completion_source_evidence(leaf_id)}
         completion_path = invocation / "completion-evidence.json"
         completion_path.write_bytes(canonical(completion_receipt))
@@ -758,7 +842,7 @@ def run_case(args: argparse.Namespace) -> dict:
         result = normalized_result(
             args.case_id, invocation_id, selector, before, built["appSha256"],
             built["testArtifactSha256"], counts, case["completion"], digest(completion_path),
-            verifier_sha, digest(verifier_receipt), actual_evidence["signingRound"]["finalHome"])
+            verifier_sha, digest(verifier_receipt), actual_evidence["signingRound"]["finalHome"], installed_sha)
         result_path = invocation / "result.json"
         atomic_json(result_path, result)
         record.update({"resultPath": str(result_path), "resultSha256": digest(result_path)})

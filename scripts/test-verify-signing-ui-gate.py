@@ -41,7 +41,7 @@ class SigningUiGateTest(unittest.TestCase):
                 },
             },
             "completion": {"observed": True, "label": self.invocation["completion"],
-                           "evidenceSha256": "6" * 64,
+                           "evidenceSha256": "6" * 64, "installedArtifactsSha256": "8" * 64,
                            "nativeFinalHome": {
                                "source": "NativeBridge.signingRounds.hasOwner",
                                "witness": "post-done-home", "canonicalOwnerPresent": False,
@@ -85,6 +85,7 @@ class SigningUiGateTest(unittest.TestCase):
                 "id": item["id"], "nonce": "nonce", "command": ["xcodebuild"],
                 "exitCode": 0, "startedNs": 3, "finishedNs": 4,
                 "xctestrunSha256": "9" * 64, "testLogSha256": "a" * 64,
+                "installedArtifactsSha256": "b" * 64,
                 "resultPath": str((output / item["id"] / "result.json").absolute()),
                 "resultSha256": "b" * 64,
             } for item in case["invocations"]],
