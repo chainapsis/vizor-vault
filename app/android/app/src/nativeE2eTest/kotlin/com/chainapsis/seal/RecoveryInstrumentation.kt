@@ -6447,7 +6447,16 @@ class RecoveryInstrumentation : Instrumentation() {
                 check((activity.recoveryResult!!.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
             }
         }
-        mainNow { activity.beginCreate() }
+        stage = "AX public creation presentation and synthetic confirmation"
+        mainNow {
+            val publicDraft = activity.createRecoveryNative { false }
+            activity.recoveryNativeOverride = object : RecoveryNative by publicDraft {
+                // A restored public draft cannot pass Rust's generated-backup
+                // challenge. This UI-only probe never commits that draft.
+                override fun challenge(token: ByteArray) = byteArrayOf(0, 0, 0, 0, 0, 1, 23)
+            }
+            activity.beginCreate()
+        }
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
         mainNow {
             check(activity.nativeProductionCreates.get() == 0 && activity.nativePublicDraftRestores.get() == 1)
@@ -6463,10 +6472,13 @@ class RecoveryInstrumentation : Instrumentation() {
             check(input.createAccessibilityNodeInfo().text == null)
         }
         closeRecovery()
-        evidence.put("publicCreateAndConfirmationProtected", true)
+        mainNow { activity.recoveryNativeOverride = null }
+        evidence.put("publicCreatePresentationAndConfirmationProtected", true)
+            .put("backupChallengeSynthetic", true)
 
         // Persist only the fixed public fixture to exercise the real stored-word
         // and passphrase overlays. All authorization below is the existing mock.
+        stage = "AX public persisted restore"
         mainNow { activity.beginRestore() }
         repeat(24) { position ->
             mainNow {
@@ -6480,6 +6492,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { check(activity.recoveryResult!!.isSuccess) }
         evidence.put("publicFixtureRecordCreated", true)
 
+        stage = "AX stored phrase presentation"
         var phraseClosed: Result<Unit>? = null
         mainNow { activity.presentPhrase("a7".repeat(32)) { phraseClosed = it } }
         allow(activity)
@@ -6497,6 +6510,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { check(phraseClosed!!.isSuccess) }
         evidence.put("storedPhraseProtectedAndClosed", true)
 
+        stage = "AX passphrase nodes events records and extra data"
         var passphraseClosed: Result<Unit>? = null
         mainNow { activity.presentPassphrase("a8".repeat(32)) { passphraseClosed = it } }
         await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
