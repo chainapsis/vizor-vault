@@ -25,7 +25,6 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/linked_tex_review_body.dart';
 import 'package:vault/ui/product_shell.dart';
-import 'package:vault/ui/request_controller.dart' show RequestPhase;
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
@@ -436,25 +435,6 @@ void _assertExpectedCatalogState(String id) {
     expect(find.text('Unlock wallet'), findsOneWidget, reason: id);
     expect(find.text('Ready to sign'), findsNothing, reason: id);
     return;
-  }
-  if (id == 'unconfirmed-response') {
-    expect(find.text('Ready to sign'), findsOneWidget, reason: id);
-    expect(
-      find.text(SharedRequestController.unconfirmedResponseMessage),
-      findsOneWidget,
-      reason: id,
-    );
-    expect(find.text('Restart Vizor Vault'), findsNothing, reason: id);
-    return;
-  }
-  if (id == 'unconfirmed-voting-response') {
-    expect(find.text('Ready to sign'), findsOneWidget, reason: id);
-    expect(
-      find.text(SharedRequestController.unconfirmedVotingSignatureMessage),
-      findsOneWidget,
-      reason: id,
-    );
-    expect(find.text('Restart Vizor Vault'), findsNothing, reason: id);
   }
 }
 
@@ -1089,58 +1069,6 @@ void main() {
                     : TargetPlatform.android,
           );
         });
-      }
-      for (final voting in const [false, true]) {
-        await capture(
-          voting ? 'unconfirmed-voting-response' : 'unconfirmed-response',
-          viewport,
-          (boundary) async {
-            late final RecordingSharedSpendService shared;
-            shared = RecordingSharedSpendService(
-              canonicalRound: voting,
-              autoClose: false,
-              roundReviewBuilder:
-                  voting ? (id) => shared.votingRoundReview(id) : null,
-            )..installChannel();
-            final signer = VaultController(CustodyObservationNative());
-            final app = AppController(
-              signer,
-              passphraseService: PassphraseFake(),
-              vaultService: MemoryVaultService(
-                state: VaultState.locked,
-                profile: RecoveryProfile.androidStrongBox.wireId,
-              ),
-              sharedSpendService: shared,
-              requestCameraService: RequestCamera(),
-              waitForHiddenFrame: Future<void>.value,
-            );
-            await app.refreshInventory();
-            await app.requests.start();
-            final id = shared.starts.single;
-            shared.emitScanReady(id);
-            await tester.pump();
-            if (!voting) {
-              shared.emitReview(id);
-              await tester.pump();
-            }
-            await tester.runAsync(app.requests.approve);
-            await tester.pump();
-            expect(app.requests.phase, RequestPhase.responded);
-            if (voting) {
-              await tester.runAsync(app.requests.hideResponse);
-            } else {
-              await tester.runAsync(app.requests.close);
-            }
-            await tester.pump();
-            expect(app.requests.hasUnconfirmedResponse, isTrue);
-            addTearDown(() async {
-              app.dispose();
-              signer.dispose();
-              await shared.dispose();
-            });
-            return _frame(viewport, boundary, ProductShell(controller: app));
-          },
-        );
       }
       await capture('recovery-warning', viewport, (boundary) async {
         final rig = await _rig();
@@ -2271,21 +2199,23 @@ void main() {
         'Trouble unlocking',
         'Try the iOS device passcode again or review recovery.',
       ),
-      shown(
+      absent(
         'Errors and recovery',
         2,
         'unconfirmed-response',
-        'caution',
-        'Ready to sign',
-        'A response was hidden before acknowledgement; redisplay it.',
+        'removed post-response Home card',
+        'Not a current standalone screen',
+        'The response remains visible until Done. Done performs completed terminal cleanup and returns Home without an unconfirmed-response card.',
+        'Replaced by Ordinary send/ordinary-response while the exchange is active and Ordinary send/ordinary-done after Done.',
       ),
-      shown(
+      absent(
         'Errors and recovery',
         2,
         'unconfirmed-voting-response',
-        'voting caution',
-        'Ready to sign',
-        'Check the wallet app before requesting another voting signature.',
+        'removed post-response Home card',
+        'Not a current standalone screen',
+        'Voting response acknowledgement stays inside the active signing round. Done returns Home without an unconfirmed-response card.',
+        'Replaced by Voting/voting-response, Voting/voting-next-round-scan for continuation, and Voting/voting-done after the final Done.',
       ),
       shown(
         'Errors and recovery',
