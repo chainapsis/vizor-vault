@@ -1062,7 +1062,24 @@ final class RecoveryTests: XCTestCase {
       XCTAssertFalse(input.delegate?.textFieldShouldReturn?(input) ?? true)
       XCTAssertNil(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .first { $0.accessibilityLabel == "Recovery word 3" }?.accessibilityValue)
-      for _ in 0..<22 { try ui!.typeAndSubmit("abandon") }
+      let inputError = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
+        .compactMap { $0 as? IOSRecoveryInputErrorView }.first)
+      XCTAssertFalse(inputError.isHidden)
+      XCTAssertEqual(inputError.accessibilityLabel, IOSRecoveryInputErrorView.message)
+      XCTAssertFalse(inputError.accessibilityLabel?.contains("zzzz") == true)
+      XCTAssertEqual(inputError.messageLabel.textColor.resolvedColor(with: ui!.controller.traitCollection),
+        IOSRecoveryStyle.error.resolvedColor(with: ui!.controller.traitCollection))
+      XCTAssertEqual(inputError.iconView.tintColor.resolvedColor(with: ui!.controller.traitCollection),
+        IOSRecoveryStyle.error.resolvedColor(with: ui!.controller.traitCollection))
+      ui!.controller.view.layoutIfNeeded()
+      XCTAssertGreaterThanOrEqual(inputError.convert(inputError.bounds, to: ui!.controller.view).minY,
+        input.convert(input.bounds, to: ui!.controller.view).maxY)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { ($0 as? UILabel)?.text }
+        .contains("2 of 24 words entered · Word 3"), "The progress guidance stays distinct from the error")
+      input.text = "aban"; input.sendActions(for: .editingChanged)
+      XCTAssertTrue(inputError.isHidden, "Changing the entry clears the stale validation error")
+      XCTAssertFalse(input.delegate?.textFieldShouldReturn?(input) ?? true)
+      for _ in 0..<21 { try ui!.typeAndSubmit("abandon") }
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { ($0 as? UILabel)?.text }
         .contains("Check your 24 words"))
       try ui!.click("Restore wallet")
@@ -1200,7 +1217,14 @@ final class RecoveryTests: XCTestCase {
         }
         try capture("empty")
         var input = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UITextField }.first)
+        input.text = "zzzz"; input.sendActions(for: .editingChanged)
+        XCTAssertFalse(input.delegate?.textFieldShouldReturn?(input) ?? true)
+        let inputError = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view)
+          .compactMap { $0 as? IOSRecoveryInputErrorView }.first)
+        XCTAssertFalse(inputError.isHidden)
+        try capture("invalid-word")
         input.text = "aban"; input.sendActions(for: .editingChanged)
+        XCTAssertTrue(inputError.isHidden)
         try capture("unique-prefix")
         XCTAssertEqual(input.text, "aban")
         XCTAssertFalse(input.delegate?.textFieldShouldReturn?(input) ?? true)

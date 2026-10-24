@@ -50,6 +50,7 @@ final class IOSRecoveryViewController: UIViewController {
   private let column = UIStackView()
   private var inputTitle: UILabel?
   private var prefixInput: UITextField?
+  private var inputError: IOSRecoveryInputErrorView?
   private var updatingPrefixInput = false
   private var matches: UIStackView?
   private var selectedWords: UIStackView?
@@ -463,6 +464,9 @@ final class IOSRecoveryViewController: UIViewController {
     input.addTarget(self, action: #selector(prefixChanged(_:)), for: .editingChanged)
     prefixInput = input
     if restoring { entryHeader?.addArrangedSubview(input) } else { column.addArrangedSubview(input) }
+    let inputError = IOSRecoveryInputErrorView()
+    self.inputError = inputError
+    if restoring { entryHeader?.addArrangedSubview(inputError) } else { column.addArrangedSubview(inputError) }
     matches = stack()
     matches?.axis = .horizontal; matches?.spacing = 4
     let accessory = UIScrollView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: max(56, IOSRecoveryStyle.font(16, "Medium").lineHeight + 32)))
@@ -483,6 +487,7 @@ final class IOSRecoveryViewController: UIViewController {
         self.mutate {
           let position = session.editingPosition
           try session.keepCurrentWord()
+          self.inputError?.hide()
           self.updatingPrefixInput = true
           self.prefixInput?.text = ""
           self.updatingPrefixInput = false
@@ -533,6 +538,7 @@ final class IOSRecoveryViewController: UIViewController {
   @objc private func prefixChanged(_ sender: UITextField) {
     guard !updatingPrefixInput else { return }
     mutate {
+      inputError?.hide()
       try session?.replacePrefix(sender.text ?? "")
       try refreshInput()
     }
@@ -544,10 +550,10 @@ final class IOSRecoveryViewController: UIViewController {
       let candidates = try session.candidates()
       let exact = session.dictionary.firstIndex(of: word).flatMap { candidates.contains($0) ? $0 : nil }
       guard let index = exact ?? (candidates.count == 1 ? candidates[0] : nil) else {
-        inputTitle?.text = "Type a full recovery word, or choose a suggestion."
-        UIAccessibility.post(notification: .announcement, argument: inputTitle?.text)
+        inputError?.show()
         return
       }
+      inputError?.hide()
       try session.select(index)
       restoreError = nil
       updatingPrefixInput = true
@@ -596,6 +602,7 @@ final class IOSRecoveryViewController: UIViewController {
           let replaced = session.editingPosition
           let acceptedPosition = try session.inputPosition() ?? 0
           try session.select(index)
+          self.inputError?.hide()
           self.restoreError = nil
           self.updatingPrefixInput = true
           self.prefixInput?.text = ""
@@ -774,7 +781,7 @@ final class IOSRecoveryViewController: UIViewController {
     scrollTop = scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
     scrollTop.isActive = true
     scroll.accessibilityElements = nil
-    clear(column); inputTitle = nil; matches = nil; selectedWords = nil; primary = nil; keepCurrent = nil
+    clear(column); inputTitle = nil; inputError = nil; matches = nil; selectedWords = nil; primary = nil; keepCurrent = nil
     timeRemainingLabel = nil
     diceCountLabel = nil; diceMessageLabel = nil; diceFaceControls.removeAll()
     diceUndoControl = nil; diceFinishControl = nil
@@ -827,6 +834,52 @@ final class IOSRecoveryViewController: UIViewController {
     button.addAction(UIAction { [weak self] _ in if self?.closed == false { action() } }, for: .touchUpInside)
     return button
   }
+}
+
+final class IOSRecoveryInputErrorView: UIStackView {
+  static let message = "Type a full recovery word, or choose a suggestion."
+  let iconView = UIImageView()
+  let messageLabel = UILabel()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    axis = .horizontal
+    alignment = .firstBaseline
+    spacing = 6
+    isHidden = true
+    isAccessibilityElement = true
+    accessibilityLabel = Self.message
+    accessibilityTraits = .staticText
+    accessibilityIdentifier = "recovery-word-input-error"
+
+    let errorColor = IOSRecoveryStyle.error
+    iconView.image = UIImage(systemName: "exclamationmark.triangle.fill",
+      withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote))
+    iconView.tintColor = errorColor
+    iconView.contentMode = .scaleAspectFit
+    iconView.isAccessibilityElement = false
+    iconView.accessibilityElementsHidden = true
+    iconView.setContentHuggingPriority(.required, for: .horizontal)
+
+    messageLabel.text = Self.message
+    messageLabel.numberOfLines = 0
+    messageLabel.textColor = errorColor
+    messageLabel.font = IOSRecoveryStyle.font(14, "Medium")
+    messageLabel.adjustsFontForContentSizeCategory = true
+    messageLabel.isAccessibilityElement = false
+
+    addArrangedSubview(iconView)
+    addArrangedSubview(messageLabel)
+  }
+
+  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
+
+  func show() {
+    isHidden = false
+    UIAccessibility.post(notification: .announcement, argument: Self.message)
+  }
+
+  func hide() { isHidden = true }
 }
 
 final class IOSSecretWordHeader: UIStackView {
@@ -934,6 +987,7 @@ enum IOSRecoveryStyle {
   static let secondary = role(0x5E6C6F, 0x98A5A5), buttonFill = role(0x283334, 0xE7ECE8)
   static let buttonInk = role(0xF8F7F3, 0x151B1D)
   static let disabledFill = role(0xE7ECE8, 0x283235)
+  static let error = role(0x963E49, 0xED9FA7)
   static func registerFonts() throws {
     for weight in ["Regular", "Medium", "SemiBold"] {
       if UIFont(name: "Geist-\(weight)", size: 16) != nil { continue }
