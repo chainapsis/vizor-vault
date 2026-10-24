@@ -447,6 +447,12 @@ final class AppFlowUITests: XCTestCase {
     }
   }
   override func setUpWithError() throws {
+    if name.contains("testPassphraseWalletNativeFlowAccessibilityBaseline"),
+       ProcessInfo.processInfo.environment["VAULT_SENSITIVE_AX_AUDIT"] != "1" {
+      throw NSError(domain: "SensitiveAccessibilityAudit", code: 1, userInfo: [
+        NSLocalizedDescriptionKey: "Prepare the capture-disabled audit xctestrun before launching this test",
+      ])
+    }
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
     app.launchArguments = ["--seal-app-e2e"]
@@ -3199,6 +3205,59 @@ final class AppFlowUITests: XCTestCase {
       "physicalCredential": "open", "protectedSeedRead": false], options: [.sortedKeys]),
       uniformTypeIdentifier: "public.json")
     result.name = "retirement-auth-journey.json"; result.lifetime = .keepAlways; add(result)
+  }
+
+  // Public-fixture semantic audit only. Do not call restoreFixture: that helper
+  // deliberately retains a word-grid screenshot, which this lane forbids.
+  func testPassphraseWalletNativeFlowAccessibilityBaseline() throws {
+    wait("Privacy by default")
+    tap("Restore wallet")
+    let input = app.secureTextFields["Recovery word input"]
+    XCTAssertTrue(input.waitForExistence(timeout: 10))
+    input.tap()
+    input.typeText("aban")
+    let prefixIsPlain = (input.value as? String)?.contains("aban") == true
+    XCTAssertFalse(prefixIsPlain, "Secure recovery input must not publish its typed prefix as its value")
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+    for position in 0..<24 { enterRecoveryWord(position == 23 ? "art" : "abandon") }
+    wait("Check your 24 words")
+    let cells = app.descendants(matching: .any).matching(NSPredicate(
+      format: "label MATCHES %@", "^Recovery word [0-9]+$"))
+    XCTAssertTrue(cells.count == 24, "Frozen-source ordinal grid must remain accessible")
+    var exposed = 0
+    for position in 1...24 {
+      let cell = cells.matching(NSPredicate(format: "label == %@", "Recovery word \(position)")).firstMatch
+      if (cell.value as? String) == (position == 24 ? "art" : "abandon") { exposed += 1 }
+    }
+    XCTAssertTrue(exposed == 24, "This is the existing iOS VoiceOver word-reading baseline, not an isolation guarantee")
+    tap("Restore wallet")
+    waitForLockedHome()
+    openSettings()
+    tap("Open a passphrase wallet")
+    let first = app.secureTextFields["Passphrase"]
+    let confirmation = app.secureTextFields["Confirm passphrase"]
+    XCTAssertTrue(first.waitForExistence(timeout: 10) && confirmation.exists)
+    let filled = DarwinSignal(test: self, name: "com.chainapsis.seal.passphrase-e2e.fill-public-fixture-written")
+    DarwinSignal.post("com.chainapsis.seal.passphrase-e2e.fill-public-fixture")
+    wait(for: [filled.expectation], timeout: 10)
+    let literal = " public café passphrase "
+    let fieldsPublishPlain = [first, confirmation].contains { ($0.value as? String)?.contains(literal) == true }
+    XCTAssertFalse(fieldsPublishPlain, "Neither secure passphrase field may publish the public probe as its value")
+    // Never retain a snapshot, debugDescription, label/value dump or screenshot.
+    let receipt: [String: Any] = [
+      "schema": "vault.ios-sensitive-accessibility-baseline.v1", "syntheticOnly": true,
+      "secureRecoveryPrefixPlaintext": prefixIsPlain, "wordValuesPublished": exposed,
+      "securePassphrasePlaintext": fieldsPublishPlain, "rawValuesRetained": false,
+      "screenshotsTaken": false, "productPolicyChanged": false,
+    ]
+    tap("Cancel")
+    wait("Open a passphrase wallet")
+    XCTAssertFalse(first.exists || confirmation.exists)
+    let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: receipt),
+                                   uniformTypeIdentifier: "public.json")
+    attachment.name = "sensitive-accessibility-baseline.json"
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 
   func testPassphraseWalletNativeFlowAccountViewingOnly() throws {

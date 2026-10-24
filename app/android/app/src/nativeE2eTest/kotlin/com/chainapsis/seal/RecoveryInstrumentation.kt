@@ -44,6 +44,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var diceDraftPath = false
     private var diceDirectPath = false
     private var nativeAccessibilityPath = false
+    private var sensitiveAccessibilityBaseline = false
     private var nativeAccessibilityTheme = "dark"
     private var appFaultsPath = false
     private var sourcePartBoundaryPath = false
@@ -99,6 +100,7 @@ class RecoveryInstrumentation : Instrumentation() {
         diceDirectPath = lane == "dice-direct"
         check(!passphraseUiOnly || passphrasePath)
         nativeAccessibilityPath = lane == "native-accessibility"
+        sensitiveAccessibilityBaseline = lane == "sensitive-accessibility-baseline"
         nativeAccessibilityTheme = arguments?.getString("nativeAccessibilityTheme") ?: "dark"
         check(nativeAccessibilityTheme in setOf("dark", "light"))
         check(nativeAccessibilityPath || arguments?.getString("nativeAccessibilityTheme") == null)
@@ -260,6 +262,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 return
             }
             if (retirementAuthPath) { runRetirementAuth(report); return }
+            if (sensitiveAccessibilityBaseline) { runSensitiveAccessibilityBaseline(report); return }
             selectFixtureNetworkThroughSettings(report)
             if (diceDraftPath) {
                 runPublicDiceDraft(report)
@@ -6256,6 +6259,99 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         report.putString("flutterAddressCaptures", activity.addressCaptures.snapshot().toString())
         report.putBoolean("flutterAddressFlow", true)
+    }
+
+    // Characterization only: this records the frozen source's exposure, not a
+    // confidentiality pass. Never call the broad capture helpers in this lane.
+    private fun runSensitiveAccessibilityBaseline(report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val root = targetContext.noBackupFilesDir.toPath().resolve("e2e-recovery")
+        check(!Files.exists(root.resolve("vault/vault.bin"))) {
+            "Accessibility baseline requires a new disposable app sandbox"
+        }
+        val prefixEventCount = java.util.concurrent.atomic.AtomicInteger()
+        val inputEventCount = java.util.concurrent.atomic.AtomicInteger()
+        val exposedServiceCells = java.util.concurrent.atomic.AtomicInteger()
+        val automation = uiAutomation
+        automation.setOnAccessibilityEventListener { event ->
+            if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+                inputEventCount.incrementAndGet()
+                if (event.text.any { it?.toString()?.contains("aban") == true } ||
+                    event.beforeText?.toString()?.contains("aban") == true) {
+                    prefixEventCount.incrementAndGet()
+                }
+            }
+        }
+        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+        currentActivity = activity
+        val evidence = JSONObject().put("schema", "vault.sensitive-accessibility-baseline.v1")
+            .put("syntheticOnly", true).put("sdk", android.os.Build.VERSION.SDK_INT)
+            .put("rawValuesRetained", false).put("screenshotsTaken", false)
+            .put("scope", "actual restore overlay; direct nodes and UiAutomation events/tree")
+        try {
+            waitForIdleSync()
+            mainNow { activity.beginRestore() }
+            await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+            mainNow {
+                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+                val input = descendants(overlay).filterIsInstance<EditText>().single()
+                input.requestFocus()
+                input.setText("aban")
+                val node = input.createAccessibilityNodeInfo()
+                evidence.put("prefixExposedInDirectNode", node.text?.toString()?.contains("aban") == true)
+                val suggestions = descendants(overlay).filterIsInstance<Button>().count {
+                    it.text.toString() == "abandon"
+                }
+                evidence.put("contextualSuggestionExposed", suggestions > 0)
+                check(suggestions > 0) { "The public prefix must produce a contextual suggestion" }
+            }
+            waitForIdleSync()
+            // The accepted words are the existing public BIP39 fixture only.
+            repeat(24) { position ->
+                mainNow {
+                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+                    descendants(overlay).filterIsInstance<EditText>().single()
+                        .setText(if (position == 23) "art" else "abandon")
+                }
+                click(activity, if (position == 23) "art" else "abandon")
+            }
+            mainNow {
+                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+                val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>().toList()
+                val exposed = cells.withIndex().count { (position, cell) ->
+                    cell.createAccessibilityNodeInfo().text?.toString() == if (position == 23) "art" else "abandon"
+                }
+                evidence.put("directWordCellCount", cells.size).put("directExposedWordCount", exposed)
+                check(cells.size == 24 && exposed == 24) { "Frozen-source word-node exposure baseline changed" }
+            }
+            fun countPublishedWords(node: AccessibilityNodeInfo?) {
+                if (node == null) return
+                if (node.text?.toString() in setOf("abandon", "art")) exposedServiceCells.incrementAndGet()
+                for (index in 0 until node.childCount) countPublishedWords(node.getChild(index))
+            }
+            waitForIdleSync()
+            countPublishedWords(automation.rootInActiveWindow)
+            evidence.put("uiautomationExposedWordNodeCount", exposedServiceCells.get())
+            evidence.put("textChangeEventsObserved", inputEventCount.get())
+            evidence.put("prefixBearingEventsObserved", prefixEventCount.get())
+            // Delivery depends on the platform/service classification. A zero
+            // count is an observation, not proof that all services are blocked.
+            click(activity, "Cancel")
+            await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
+            mainNow {
+                check((activity.recoveryResult!!.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
+                check(descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay })
+            }
+            check(!Files.exists(root.resolve("vault/vault.bin")))
+            evidence.put("cancelledAndDrained", true).put("protectedRecordCreated", false)
+            report.putString("sensitiveAccessibilityBaseline", evidence.toString())
+        } finally {
+            automation.setOnAccessibilityEventListener(null)
+            mainNow {
+                descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().forEach { it.close() }
+            }
+        }
+        finish(Activity.RESULT_OK, report)
     }
 
     private fun verifyNativeAccessibilitySurfaces(activity: E2EMainActivity, report: Bundle) {
