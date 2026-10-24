@@ -889,8 +889,8 @@ class RecoveryInstrumentation : Instrumentation() {
             }
 
             mainNow { activity.pauseAppFaultReplacementFrames() }
-            if (flutterNode("Cancel", action = true) != null) {
-                clickFlutter("Cancel")
+            if (scenario != AppFaultScenario.VALID_A_REVIEW_CANCEL) {
+                clickFlutter("Close request")
             }
             awaitSharedSpendHome()
             scrollFlutterToTop()
@@ -1005,6 +1005,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 awaitFlutter(if (input.expected.getString("expectedTerminal") == "resource_limit")
                     "This request exceeds the supported limits. Return to your wallet app to prepare a new request."
                     else "The request could not be verified. Try scanning again.")
+                if (input.expected.getString("expectedTerminal") == "resource_limit") {
+                    clickFlutter("Close request")
+                    awaitSharedSpendHome()
+                }
             }
             awaitAppFaultRetired(activity)
             val runtime = activity.appFaultRuntimeDiagnostic()
@@ -1091,6 +1095,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     awaitSharedSpendHome()
                 } else {
                     awaitFlutter("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
+                    clickFlutter("Close request")
+                    awaitSharedSpendHome()
                 }
                 awaitAppFaultRetired(activity)
                 val runtime = activity.appFaultRuntimeDiagnostic()
@@ -1211,6 +1217,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     "This request exceeds the supported limits. Return to your wallet app to prepare a new request.",
                 )
                 awaitAppFaultRetired(activity)
+                clickFlutter("Close request")
+                awaitSharedSpendHome()
             } else {
                 awaitFlutter("Review migration")
                 val packet = checkNotNull(activity.sharedSpendReviewPacket) {
@@ -1386,7 +1394,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
             if (scenario == SigningFaultScenario.REVIEW_AUTH_DENIED) {
                 deny(activity)
-                val message = "Authentication was cancelled. Start a new scan when you are ready."
+                val message = "This request was not approved. Scan a new request when you are ready."
                 awaitFlutter(message)
                 awaitSigningFaultRetired(activity)
                 activity.signingFaultControl.record("reviewAuthenticationDenied")
@@ -1412,7 +1420,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 SigningFaultScenario.SIGN_AUTH_DENIED -> {
                     await { activity.testAuth.dialog?.isShowing == true }
                     deny(activity)
-                    val message = "Signing stopped. Scan a new request when you are ready."
+                    val message = "Signing was not approved. Scan a new request when you are ready."
                     awaitFlutter(message)
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("signAuthenticationDenied")
@@ -1515,7 +1523,7 @@ class RecoveryInstrumentation : Instrumentation() {
                             replacementAfter.getString("ownerPhase") != replacementBefore.getString("ownerPhase")
                     check(!oldCompletionAffectedReplacement)
                     deny(activity)
-                    awaitFlutter("Authentication was cancelled. Start a new scan when you are ready.")
+                    awaitFlutter("This request was not approved. Scan a new request when you are ready.")
                     awaitSigningFaultRetired(activity)
                     original.signingFaultControl.record("oldCompletionIgnoredByReplacement")
                     cases.put(signingFaultCase(
@@ -1540,6 +1548,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     activity.signingFaultControl.releaseHeldFinish()
                     val message = "Request expired. Scan it again to start a new review."
                     awaitFlutter(message)
+                    awaitFlutter("Scan new request")
                     awaitSigningFaultRetired(activity)
                     activity.signingFaultControl.record("expiredResponseRejected")
                     cases.put(signingFaultCase(
@@ -3123,7 +3132,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter("Scan request")
             awaitFlutter("Try again")
             check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
-            clickFlutter("Cancel")
+            clickFlutter("Close request")
             awaitSigningRoundHome()
 
             cases.put(presentSigningRound(activity, linked0, replay = false))
@@ -3332,7 +3341,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activateFlutterAssistive(currentSharedSigningAction())
             await { activity.testAuth.dialog?.isShowing == true }
             mainNow { activity.testAuth.dialog!!.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick() }
-            awaitFlutter("Signing stopped. Scan a new request when you are ready.")
+            awaitFlutter("Signing was not approved. Scan a new request when you are ready.")
             clickFlutter("Try again")
 
             stage = "shared-spend post-approval background cancellation and late callback"
