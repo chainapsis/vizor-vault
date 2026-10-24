@@ -50,12 +50,6 @@ class PhraseScreen extends StatelessWidget {
                 controller.phraseMessage ??
                 'Try again while this app is active.',
             primary: const SizedBox.shrink(),
-            secondary: const HazeDetailsRow(
-              label: 'Details',
-              child: Text(
-                'View only in a private place. Never share recovery words or record your screen. A passphrase wallet also needs its exact passphrase.',
-              ),
-            ),
             supportDetails: VaultProblemDetails.content(
               controller.storageProblem,
             ),

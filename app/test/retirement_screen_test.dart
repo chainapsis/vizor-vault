@@ -19,11 +19,12 @@ import 'support/passphrase_fakes.dart';
 
 void main() {
   setUpAll(() async {
-    final geist = FontLoader('Geist')
-      ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
-      ..addFont(rootBundle.load('assets/fonts/Geist-Medium.ttf'))
-      ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'))
-      ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
+    final geist =
+        FontLoader('Geist')
+          ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
+          ..addFont(rootBundle.load('assets/fonts/Geist-Medium.ttf'))
+          ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'))
+          ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
     final icons = FontLoader('MaterialIcons')
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     await Future.wait([geist.load(), icons.load()]);
@@ -34,9 +35,8 @@ void main() {
         'retirement native handoff in ${brightness.name}, compact=$compact',
         (tester) async {
           tester.view.devicePixelRatio = 1;
-          tester.view.physicalSize = compact
-              ? const Size(320, 720)
-              : const Size(390, 844);
+          tester.view.physicalSize =
+              compact ? const Size(320, 720) : const Size(390, 844);
           addTearDown(tester.view.resetDevicePixelRatio);
           addTearDown(tester.view.resetPhysicalSize);
           final signer = VaultController(CustodyObservationNative());
@@ -66,12 +66,13 @@ void main() {
                 child: MaterialApp(
                   debugShowCheckedModeBanner: false,
                   theme: buildAppTheme(brightness),
-                  builder: (context, child) => MediaQuery(
-                    data: MediaQuery.of(
-                      context,
-                    ).copyWith(textScaler: TextScaler.linear(compact ? 2 : 1)),
-                    child: child!,
-                  ),
+                  builder:
+                      (context, child) => MediaQuery(
+                        data: MediaQuery.of(context).copyWith(
+                          textScaler: TextScaler.linear(compact ? 2 : 1),
+                        ),
+                        child: child!,
+                      ),
                   home: ProductShell(controller: app),
                 ),
               ),
@@ -131,10 +132,17 @@ void main() {
             await tester.pump();
             expect(service.launches, hasLength(1));
             expect(app.retirementBusy, isTrue);
+            expect(find.text('Removing wallet…'), findsOneWidget);
+            expect(find.text('Remove this wallet?'), findsNothing);
             expect(find.byTooltip('Close'), findsOneWidget);
             expect(find.widgetWithText(TextButton, 'Close'), findsOneWidget);
             receipt.complete(RetirementStatus.cancelled);
             await tester.pumpAndSettle();
+            expect(find.text('Removal cancelled'), findsOneWidget);
+            expect(
+              find.text('Your wallet remains on this phone.'),
+              findsOneWidget,
+            );
             expect(app.custodyFault, isNull);
             expect(app.inventory!.state, VaultState.locked);
             expect(tester.takeException(), isNull);

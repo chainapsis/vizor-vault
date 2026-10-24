@@ -56,9 +56,10 @@ void main() {
     testWidgets(
       '$brightness enabled outlined controls use their outline role',
       (tester) async {
-        final expected = brightness == Brightness.dark
-            ? AppColors.darkControlOutline
-            : AppColors.lightControlOutline;
+        final expected =
+            brightness == Brightness.dark
+                ? AppColors.darkControlOutline
+                : AppColors.lightControlOutline;
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(brightness),
@@ -94,6 +95,33 @@ void main() {
         expect(style.side!.resolve({WidgetState.disabled}), isNull);
       },
     );
+
+    test('$brightness switches keep distinct settled states', () {
+      final theme = buildAppTheme(brightness);
+      final switchTheme = theme.switchTheme;
+      final offTrack = switchTheme.trackColor!.resolve({})!;
+      final offThumb = switchTheme.thumbColor!.resolve({})!;
+      final offOutline = switchTheme.trackOutlineColor!.resolve({})!;
+
+      expect(offTrack, theme.colorScheme.surfaceContainerHighest);
+      expect(
+        offOutline,
+        brightness == Brightness.dark
+            ? AppColors.darkControlOutline
+            : AppColors.lightControlOutline,
+      );
+      expect(offThumb, offOutline);
+      expect(switchTheme.trackColor!.resolve({WidgetState.selected}), isNull);
+      expect(switchTheme.thumbColor!.resolve({WidgetState.selected}), isNull);
+      expect(
+        switchTheme.trackOutlineColor!.resolve({WidgetState.selected}),
+        isNull,
+      );
+      expect(
+        contrast(offOutline, theme.scaffoldBackgroundColor),
+        greaterThanOrEqualTo(3),
+      );
+    });
   }
 
   test('Welcome artwork and display font are locally bundled', () async {
@@ -121,11 +149,13 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(textScaler: const TextScaler.linear(2)),
-          child: child!,
-        ),
+        builder:
+            (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(2)),
+              child: child!,
+            ),
         home: Scaffold(
           body: SafeArea(
             child: HazePage(

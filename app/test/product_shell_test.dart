@@ -8,6 +8,8 @@ import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/main.dart';
 import 'package:vault/ui/action_dock.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -531,7 +533,9 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text('Start a payment in your wallet app, then scan its QR here.'),
+      find.text(
+        'Show a signing request or receiving address from your wallet app.',
+      ),
       findsOneWidget,
     );
     expect(find.text(kSignerNetworkLabel), findsOneWidget);
@@ -590,6 +594,61 @@ void main() {
     );
     expect(find.text('Create wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
+  });
+
+  testWidgets('busy Home explains why its actions are unavailable', (
+    tester,
+  ) async {
+    final native = ProductNative();
+    final signer = _controller(native);
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: RecoveryProfile.androidStrongBox.wireId,
+    );
+    final app = AppController(
+      signer,
+      passphraseService: PassphraseFake(),
+      vaultService: vault,
+    );
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    final observed = await vault.inventory();
+    final pendingInventory = Completer<VaultInventory>();
+    vault.onInventory = () => pendingInventory.future;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: app),
+      ),
+    );
+    final refresh = app.refreshInventory();
+    await tester.pump();
+
+    expect(find.text('Finish the current action'), findsOneWidget);
+    expect(
+      find.text(
+        'Finish the current action on this phone before scanning or changing settings.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Ready to sign'), findsNothing);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Scan request'),
+          )
+          .onPressed,
+      isNull,
+    );
+    expect(tester.takeException(), isNull);
+
+    pendingInventory.complete(observed);
+    await refresh;
+    await tester.pump();
   });
 
   testWidgets('storage inspection keeps its fixed code in support details', (
@@ -1035,6 +1094,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Account'), findsOneWidget);
       expect(find.byKey(const ValueKey('testnet-switch')), findsOneWidget);
+      final accountGroup =
+          find
+              .ancestor(
+                of: find.byKey(const ValueKey('testnet-switch')),
+                matching: find.byType(HazeSurface),
+              )
+              .first;
+      expect(
+        find.descendant(of: accountGroup, matching: find.text('Name')),
+        findsOneWidget,
+      );
+      final aboutGroup =
+          find
+              .ancestor(
+                of: find.text('Version'),
+                matching: find.byType(HazeSurface),
+              )
+              .first;
+      expect(
+        find.descendant(
+          of: aboutGroup,
+          matching: find.byKey(const ValueKey('testnet-switch')),
+        ),
+        findsNothing,
+      );
       expect(find.text('Security'), findsNothing);
       expect(
         tester

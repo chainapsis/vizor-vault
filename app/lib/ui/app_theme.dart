@@ -219,6 +219,29 @@ ThemeData buildAppTheme(Brightness brightness) {
         foregroundColor: heading,
       ),
     ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return null;
+        if (states.contains(WidgetState.disabled)) {
+          return secondary.withValues(alpha: 0.48);
+        }
+        return controlOutline;
+      }),
+      trackColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return null;
+        if (states.contains(WidgetState.disabled)) {
+          return raised.withValues(alpha: 0.48);
+        }
+        return raised;
+      }),
+      trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return null;
+        if (states.contains(WidgetState.disabled)) {
+          return controlOutline.withValues(alpha: 0.48);
+        }
+        return controlOutline;
+      }),
+    ),
     expansionTileTheme: const ExpansionTileThemeData(
       expansionAnimationStyle: AnimationStyle(
         duration: HazeMotion.disclosure,

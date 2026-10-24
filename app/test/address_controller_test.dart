@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/address_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
-import 'package:vault/data/signer_network.dart';
 import 'package:vault/ui/address_controller.dart';
 
 import 'support/address_fakes.dart';
@@ -156,7 +155,7 @@ void main() {
       expect(controller.phase, AddressPhase.scanning);
       expect(
         controller.message,
-        'Scan a plain $kSignerNetwork Orchard-only address QR.',
+        'This address may use a different network or unsupported format. Check the selected network in both apps, then scan a receiving address again.',
       );
       expect(service.verifications, isEmpty);
       accept();

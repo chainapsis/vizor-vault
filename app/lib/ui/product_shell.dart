@@ -745,27 +745,29 @@ class HomeScreen extends StatelessWidget {
       ] else
         HazeSurface(
           padding: const EdgeInsets.all(16),
-          child: _HomeTaskMark(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  controller.connectionIntroductionPending
-                      ? 'Connect your wallet app'
-                      : 'Ready to sign',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  controller.connectionIntroductionPending
-                      ? controller.setupMetadata?.origin ==
-                              VaultSetupOrigin.restored
-                          ? 'Connect Vizor Vault in your wallet app. If this account is already connected, scan a request right away.'
-                          : 'Choose to connect Vizor Vault in your wallet app, then scan this phone’s account QR.'
-                      : 'Start a payment in your wallet app, then scan its QR here.',
-                ),
-              ],
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                controller.busy
+                    ? 'Finish the current action'
+                    : controller.connectionIntroductionPending
+                    ? 'Connect your wallet app'
+                    : 'Ready to sign',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                controller.busy
+                    ? 'Finish the current action on this phone before scanning or changing settings.'
+                    : controller.connectionIntroductionPending
+                    ? controller.setupMetadata?.origin ==
+                            VaultSetupOrigin.restored
+                        ? 'Connect Vizor Vault in your wallet app. If this account is already connected, scan a request right away.'
+                        : 'Choose to connect Vizor Vault in your wallet app, then scan this phone’s account QR.'
+                    : 'Show a signing request or receiving address from your wallet app.',
+              ),
+            ],
           ),
         ),
       const SizedBox(height: 12),
@@ -799,29 +801,6 @@ class HomeScreen extends StatelessWidget {
       ),
     ],
   ];
-}
-
-class _HomeTaskMark extends StatelessWidget {
-  const _HomeTaskMark({required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (MediaQuery.textScalerOf(context).scale(16) >= 24) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [const HazeZcashSeal(), const SizedBox(height: 12), child],
-      );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const HazeZcashSeal(),
-        const SizedBox(width: 12),
-        Expanded(child: child),
-      ],
-    );
-  }
 }
 
 /// Fills only the space Home's content leaves unused, so it never adds scroll
@@ -907,6 +886,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     const title = 'Close QR screens automatically';
     const description = 'Applies to new QR exchanges.';
     final value = controller.qrAutoClose.enabled;
+    final switchTheme = SwitchTheme.of(context);
     final onChanged =
         !controller.busy &&
                 !controller.qrAutoClose.busy &&
@@ -924,6 +904,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         value: value,
         onChanged: onChanged,
+        thumbColor: switchTheme.thumbColor,
+        trackColor: switchTheme.trackColor,
+        trackOutlineColor: switchTheme.trackOutlineColor,
       );
     }
     // At large text the label owns the full row width. Reserving a trailing
@@ -946,7 +929,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const Text(description),
               Align(
                 alignment: Alignment.centerRight,
-                child: Switch.adaptive(value: value, onChanged: onChanged),
+                child: Switch.adaptive(
+                  value: value,
+                  onChanged: onChanged,
+                  thumbColor: switchTheme.thumbColor,
+                  trackColor: switchTheme.trackColor,
+                  trackOutlineColor: switchTheme.trackOutlineColor,
+                ),
               ),
             ],
           ),
@@ -1083,6 +1072,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ? null
                             : _editName,
                   ),
+                SwitchListTile.adaptive(
+                  key: const ValueKey('testnet-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Testnet'),
+                  subtitle: Text(
+                    controller.hasLockedVault
+                        ? 'Use this wallet with test funds.'
+                        : 'Create or restore your wallet first.',
+                  ),
+                  value: kSignerNetwork == 'testnet',
+                  thumbColor: SwitchTheme.of(context).thumbColor,
+                  trackColor: SwitchTheme.of(context).trackColor,
+                  trackOutlineColor: SwitchTheme.of(context).trackOutlineColor,
+                  onChanged:
+                      controller.canSwitchNetwork
+                          ? (value) =>
+                              unawaited(controller.switchNetwork(value))
+                          : null,
+                ),
+                if (controller.networkMessage case final message?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(message),
+                  ),
+                if (controller.networkFailure case final failure?)
+                  HazeSettingsRow(
+                    label: 'Details for support',
+                    onTap:
+                        () => unawaited(
+                          showHazeDetailsSheet<void>(
+                            context,
+                            title: 'Network switch',
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${controller.networkTargetLabel} network',
+                                ),
+                                const SizedBox(height: 12),
+                                Text('Vault error: ${failure.code}'),
+                                if (failure.diagnostic case final diagnostic?)
+                                  Text(
+                                    'Diagnostic: ${diagnostic.phase} / ${diagnostic.reason}',
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                  ),
               ]),
               _group(context, 'Protection', [
                 HazeSettingsRow(
@@ -1098,7 +1137,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (controller.qrAutoClose.message case final message?)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(message),
+                    child: Text(
+                      message ==
+                              'Unlock your phone to turn automatic closing off.'
+                          ? 'Use your screen lock to turn automatic closing off.'
+                          : message,
+                    ),
                   ),
                 if (controller.qrAutoClose.retryRequired)
                   HazeSettingsRow(
@@ -1144,53 +1188,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
               ],
               _group(context, 'About', [
-                SwitchListTile.adaptive(
-                  key: const ValueKey('testnet-switch'),
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Testnet'),
-                  subtitle: Text(
-                    controller.hasLockedVault
-                        ? 'Use this wallet with test funds.'
-                        : 'Create or restore your wallet first.',
-                  ),
-                  value: kSignerNetwork == 'testnet',
-                  onChanged:
-                      controller.canSwitchNetwork
-                          ? (value) =>
-                              unawaited(controller.switchNetwork(value))
-                          : null,
-                ),
-                if (controller.networkMessage case final message?)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(message),
-                  ),
-                if (controller.networkFailure case final failure?)
-                  HazeSettingsRow(
-                    label: 'Details for support',
-                    onTap:
-                        () => unawaited(
-                          showHazeDetailsSheet<void>(
-                            context,
-                            title: 'Network switch',
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  '${controller.networkTargetLabel} network',
-                                ),
-                                const SizedBox(height: 12),
-                                Text('Vault error: ${failure.code}'),
-                                if (failure.diagnostic case final diagnostic?)
-                                  Text(
-                                    'Diagnostic: ${diagnostic.phase} / ${diagnostic.reason}',
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                  ),
                 FutureBuilder<AppVersionMetadata?>(
                   future: _version,
                   builder:

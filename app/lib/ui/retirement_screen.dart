@@ -31,7 +31,18 @@ class _RetirementScreenState extends State<RetirementScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final title = controller.retirementBusy
+        ? 'Removing wallet…'
+        : controller.canCheckRetirement
+        ? 'Check wallet removal'
+        : 'Remove this wallet?';
+    final description = controller.retirementBusy
+        ? 'Keep this app open while this phone removes ${widget.accountName.signingLabel}.'
+        : controller.canCheckRetirement
+        ? 'This phone could not confirm whether the wallet was removed. Check the result before continuing.'
+        : 'This phone will stop signing for ${widget.accountName.signingLabel}; your recovery words can restore it later. You’ll confirm removal on the next screen.';
+    return Scaffold(
     appBar: controller.canLaunchRetirement
         ? null
         : hazeAppBar(
@@ -54,13 +65,11 @@ class _RetirementScreenState extends State<RetirementScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Remove this wallet?',
+                title,
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 16),
-              Text(
-                'This phone will stop signing for ${widget.accountName.signingLabel}; your recovery words can restore it later. You’ll confirm removal on the next screen.',
-              ),
+              Text(description),
               const SizedBox(height: 20),
               const HazeNotice(
                 tone: HazeNoticeTone.caution,
@@ -85,7 +94,20 @@ class _RetirementScreenState extends State<RetirementScreen> {
               ],
               if (controller.retirementMessage case final message?) ...[
                 const SizedBox(height: 16),
-                Semantics(liveRegion: true, child: Text(message)),
+                Semantics(
+                  liveRegion: true,
+                  child: message.startsWith('Removal cancelled.')
+                      ? const HazeNotice(
+                        tone: HazeNoticeTone.info,
+                        title: 'Removal cancelled',
+                        body: 'Your wallet remains on this phone.',
+                      )
+                      : HazeNotice(
+                        tone: HazeNoticeTone.caution,
+                        title: 'Removal needs attention',
+                        body: message,
+                      ),
+                ),
               ],
               if (controller.retirementDiagnostic case final diagnostic?)
                 VaultProblemDetails(
@@ -122,5 +144,6 @@ class _RetirementScreenState extends State<RetirementScreen> {
               onPressed: controller.closeRetirement,
             ),
           ),
-  );
+    );
+  }
 }

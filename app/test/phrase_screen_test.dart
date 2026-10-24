@@ -187,10 +187,11 @@ void main() {
 
       expect(
         find.text(
-          'Phrase viewing did not complete. Try again while this app is active.',
+          'Recovery word viewing did not complete. Try again while this app is active.',
         ),
         findsOneWidget,
       );
+      expect(find.text('Details'), findsNothing);
       expect(find.text('Details for support'), findsOneWidget);
       expect(find.textContaining('provider-private-code'), findsNothing);
       expect(find.textContaining('phrase_unavailable'), findsNothing);

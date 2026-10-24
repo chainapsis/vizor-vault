@@ -46,7 +46,7 @@ class RecoveryGuide extends StatelessWidget {
               'Keep this phone and your backup. Do not overwrite its storage or reinstall the app as a repair.',
             ),
             (
-              'Restore on another signer',
+              'Restore on another offline phone',
               'Prepare another offline phone, then enter your existing recovery words directly in its native recovery screen.',
             ),
             (
@@ -81,7 +81,7 @@ class RecoveryGuide extends StatelessWidget {
                 Text(
                   exposure
                       ? 'Protect a fresh wallet'
-                      : 'Recover on another signer',
+                      : 'Recover on another offline phone',
                   style: Theme.of(context).textTheme.headlineMedium,
                 ),
                 const SizedBox(height: 12),
@@ -102,7 +102,7 @@ class RecoveryGuide extends StatelessWidget {
                 const SizedBox(height: 12),
                 const HazeNotice(
                   tone: HazeNoticeTone.caution,
-                  title: 'Recovery words stay offline',
+                  title: 'Keep recovery words off connected devices',
                 ),
                 const SizedBox(height: 12),
                 HazeDetailsRow(
@@ -128,8 +128,8 @@ class RecoveryGuide extends StatelessWidget {
                 ),
                 HazeSettingsRow(
                   label: exposure
-                      ? 'This is a device or storage fault'
-                      : 'My recovery words may be exposed',
+                      ? 'Review a phone or wallet data problem'
+                      : 'Recovery words may be exposed',
                   onTap: controller.canOpenRecoveryGuide
                       ? () => controller.openRecoveryGuide(
                           topic: exposure
@@ -138,12 +138,22 @@ class RecoveryGuide extends StatelessWidget {
                         )
                       : null,
                 ),
-                if (controller.canOpenRetirement)
-                  HazeSettingsRow(
-                    label: 'Remove wallet from this phone',
-                    destructive: true,
-                    onTap: controller.openRetirement,
+                if (controller.canOpenRetirement) ...[
+                  const SizedBox(height: 24),
+                  Text(
+                    'Danger',
+                    style: Theme.of(context).textTheme.labelMedium,
                   ),
+                  const SizedBox(height: 4),
+                  HazeSurface(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: HazeSettingsRow(
+                      label: 'Remove wallet from this phone',
+                      destructive: true,
+                      onTap: controller.openRetirement,
+                    ),
+                  ),
+                ],
                 if (controller.guideProblem case final problem?)
                   VaultProblemDetails(problem: problem),
               ],

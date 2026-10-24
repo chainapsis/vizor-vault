@@ -1743,7 +1743,7 @@ class AppController extends ChangeNotifier {
       phraseMessage =
           outcome == PhraseOutcome.closed
               ? 'Recovery words hidden.'
-              : 'Phrase viewing cancelled.';
+              : 'Recovery word viewing cancelled.';
     } on NativeFailure catch (failure) {
       if (_disposed || epoch != _phraseEpoch) {
         if (failure is CustodyFault) {
@@ -1773,15 +1773,15 @@ class AppController extends ChangeNotifier {
           _setupCleanupFault
               ? 'Custody cleanup could not be confirmed. Close and reopen the app before continuing.'
               : switch (failure.code) {
-                'vault_cancelled' => 'Phrase viewing cancelled.',
+                'vault_cancelled' => 'Recovery word viewing cancelled.',
                 'vault_denied' =>
                   'Device authentication was denied. Your recovery words were not shown.',
                 'vault_expired' =>
-                  'Phrase viewing expired. Start again in a private space.',
+                  'Recovery word viewing expired. Start again in a private space.',
                 'vault_unavailable' || 'phrase_not_supported' =>
-                  'Phrase viewing is unavailable on this device.',
+                  'Recovery word viewing is unavailable on this device.',
                 _ =>
-                  'Phrase viewing did not complete. Try again while this app is active.',
+                  'Recovery word viewing did not complete. Try again while this app is active.',
               };
     } catch (_) {
       var uncertain = false;
@@ -1794,7 +1794,7 @@ class AppController extends ChangeNotifier {
       _phraseAttemptFailure = const NativeFailure('phrase_unavailable');
       if (uncertain) _setupCleanupFault = true;
       phraseMessage =
-          'Phrase viewing did not complete. Inspect storage before continuing.';
+          'Recovery word viewing did not complete. Inspect storage before continuing.';
     } finally {
       if (!_disposed && epoch == _phraseEpoch) {
         _phraseId = null;

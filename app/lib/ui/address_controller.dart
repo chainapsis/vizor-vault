@@ -10,7 +10,6 @@ import '../data/native_service.dart';
 import '../data/qr_lifetime.dart';
 import '../data/custody_fault.dart';
 import '../data/privacy_events.dart';
-import '../data/signer_network.dart';
 
 enum AddressPhase {
   idle,
@@ -301,7 +300,8 @@ class AddressController extends ChangeNotifier {
       return;
     }
     if (result['status'] == 'addressInvalid') {
-      message = 'Scan a plain $kSignerNetwork Orchard-only address QR.';
+      message =
+          'This address may use a different network or unsupported format. Check the selected network in both apps, then scan a receiving address again.';
       _notify();
       return;
     }

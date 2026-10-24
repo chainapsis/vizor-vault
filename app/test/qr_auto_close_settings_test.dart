@@ -14,9 +14,37 @@ import 'support/design_capture.dart';
 import 'support/retirement_fakes.dart';
 import 'support/passphrase_fakes.dart';
 
+const _surfaceViewports = <CaptureViewport>[
+  (
+    name: '375x812-light',
+    size: Size(375, 812),
+    textScale: 1,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '375x812-dark',
+    size: Size(375, 812),
+    textScale: 1,
+    brightness: Brightness.dark,
+  ),
+  (
+    name: '320x568-200-light',
+    size: Size(320, 568),
+    textScale: 2,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '320x568-200-dark',
+    size: Size(320, 568),
+    textScale: 2,
+    brightness: Brightness.dark,
+  ),
+];
+
 final class _Preference implements QrAutoCloseService {
-  _Preference(this.enabled);
+  _Preference(this.enabled, {this.outcome = QrAutoCloseOutcome.committed});
   bool enabled;
+  final QrAutoCloseOutcome outcome;
   int revision = 0;
   @override
   Future<QrAutoClosePreference> read() async => QrAutoClosePreference(
@@ -30,9 +58,9 @@ final class _Preference implements QrAutoCloseService {
     required bool enabled,
     required int expectedRevision,
   }) async {
-    this.enabled = enabled;
+    if (outcome == QrAutoCloseOutcome.committed) this.enabled = enabled;
     revision++;
-    return QrAutoCloseResult(await read(), QrAutoCloseOutcome.committed);
+    return QrAutoCloseResult(await read(), outcome);
   }
 
   @override
@@ -69,12 +97,17 @@ void main() {
           null,
         ),
   );
-  for (final viewport in captureViewports) {
+  for (final viewport in _surfaceViewports) {
     for (final enabled in [false, true]) {
       testWidgets('QR settings ${enabled ? 'on' : 'off'} ${viewport.name}', (
         tester,
       ) async {
-        configureCaptureViewport(tester, viewport, safeArea: true);
+        configureCaptureViewport(
+          tester,
+          viewport,
+          safeArea: true,
+          devicePixelRatio: 3,
+        );
         final signer = VaultController(CustodyObservationNative());
         final preference = _Preference(enabled);
         final app = AppController(
@@ -93,27 +126,41 @@ void main() {
           signer.dispose();
         });
         await app.refreshInventory();
+        await app.qrAutoClose.load();
         app.selectSection(AppSection.settings);
         final boundary = GlobalKey();
+        final theme = buildAppTheme(viewport.brightness);
         await tester.pumpWidget(
           RepaintBoundary(
             key: boundary,
             child: MaterialApp(
               debugShowCheckedModeBanner: false,
-              theme: buildAppTheme(viewport.brightness),
+              theme: theme,
               home: ProductShell(controller: app),
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 300));
         final control = find.byKey(const ValueKey('qr-auto-close-switch'));
         await tester.scrollUntilVisible(control, 180);
         await tester.ensureVisible(control);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 300));
         if (viewport.textScale == 1) {
           final tile = tester.widget<SwitchListTile>(control);
           expect(tile.value, enabled);
           expect(tile.onChanged, isNotNull);
+          expect(
+            tile.thumbColor!.resolve({}),
+            theme.switchTheme.thumbColor!.resolve({}),
+          );
+          expect(
+            tile.trackColor!.resolve({}),
+            theme.switchTheme.trackColor!.resolve({}),
+          );
+          expect(
+            tile.trackOutlineColor!.resolve({}),
+            theme.switchTheme.trackOutlineColor!.resolve({}),
+          );
         } else {
           final tile = tester.widget<Semantics>(control);
           expect(tile.properties.toggled, enabled);
@@ -131,8 +178,53 @@ void main() {
             'enabled': enabled,
             'authentication': 'synthetic service only',
           },
+          devicePixelRatio: 3,
         );
       });
     }
   }
+
+  testWidgets('denied automatic closing uses screen-lock language', (
+    tester,
+  ) async {
+    final signer = VaultController(CustodyObservationNative());
+    final preference = _Preference(true, outcome: QrAutoCloseOutcome.denied);
+    final app = AppController(
+      signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      ),
+      networkService: RemovalNetworkService(),
+      passphraseService: PassphraseFake(),
+      qrAutoCloseService: preference,
+      accountDisplayNameStore: _Names(),
+    );
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    await app.qrAutoClose.load();
+    app.selectSection(AppSection.settings);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: app),
+      ),
+    );
+    final control = find.byKey(const ValueKey('qr-auto-close-switch'));
+    await tester.scrollUntilVisible(control, 180);
+    await tester.tap(control);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(
+      find.text('Use your screen lock to turn automatic closing off.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Unlock your phone to turn automatic closing off.'),
+      findsNothing,
+    );
+  });
 }

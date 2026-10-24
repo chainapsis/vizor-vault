@@ -218,6 +218,8 @@ void main() {
       final attempt = app.launchRetirement();
       await tester.pump();
       expect(app.retirementBusy, isTrue);
+      expect(find.text('Removing wallet…'), findsOneWidget);
+      expect(find.text('Remove this wallet?'), findsNothing);
       expect(find.byTooltip('Close'), findsOneWidget);
       expect(find.widgetWithText(HazeButton, 'Close'), findsOneWidget);
       expect(find.text('Keep wallet'), findsNothing);
@@ -227,6 +229,7 @@ void main() {
       await attempt;
       await tester.pumpAndSettle();
       expect(app.canCheckRetirement, isTrue);
+      expect(find.text('Check wallet removal'), findsOneWidget);
       expect(find.byTooltip('Close'), findsOneWidget);
       final check = find.widgetWithText(HazeButton, 'Check removal again');
       await tester.scrollUntilVisible(check, 180);

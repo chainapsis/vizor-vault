@@ -155,7 +155,7 @@ void main() {
 
       await app.launchPhraseView();
 
-      expect(app.phraseMessage, 'Phrase viewing cancelled.');
+      expect(app.phraseMessage, 'Recovery word viewing cancelled.');
       expect(phrase.cancellations, isEmpty);
       expect(app.stage, AppStage.storageBlocked);
       final problem = app.storageProblem;

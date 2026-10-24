@@ -10,6 +10,7 @@ import 'package:vault/data/native_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
@@ -23,9 +24,10 @@ import 'support/passphrase_fakes.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
-    final geist = FontLoader('Geist')
-      ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
-      ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
+    final geist =
+        FontLoader('Geist')
+          ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
+          ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
     final icons = FontLoader('MaterialIcons')
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     await Future.wait([geist.load(), icons.load()]);
@@ -44,9 +46,8 @@ void main() {
           tester,
         ) async {
           tester.view.devicePixelRatio = 1;
-          tester.view.physicalSize = compact
-              ? const Size(320, 720)
-              : const Size(390, 844);
+          tester.view.physicalSize =
+              compact ? const Size(320, 720) : const Size(390, 844);
           addTearDown(tester.view.resetDevicePixelRatio);
           addTearDown(tester.view.resetPhysicalSize);
           final native = CustodyObservationNative();
@@ -76,14 +77,15 @@ void main() {
           });
           await app.refreshInventory();
           if (surface != 'security-guide') {
-            phrase.onLaunch = () => Future.error(
-              surface == 'cleanup'
-                  ? const NativeFailure('invalid_phrase_result')
-                  : const CustodyFault.corrupt(),
-            );
+            phrase.onLaunch =
+                () => Future.error(
+                  surface == 'cleanup'
+                      ? const NativeFailure('invalid_phrase_result')
+                      : const CustodyFault.corrupt(),
+                );
             if (surface == 'cleanup') {
-              phrase.onCancel = () =>
-                  Future.error(const NativeFailure('vault_storage'));
+              phrase.onCancel =
+                  () => Future.error(const NativeFailure('vault_storage'));
             }
             app.openPhraseView();
             app.acknowledgePhrase(true);
@@ -95,9 +97,10 @@ void main() {
               app.selectSection(AppSection.settings);
             }
             app.openRecoveryGuide(
-              topic: surface == 'device-guide'
-                  ? RecoveryTopic.deviceFault
-                  : RecoveryTopic.phraseExposure,
+              topic:
+                  surface == 'device-guide'
+                      ? RecoveryTopic.deviceFault
+                      : RecoveryTopic.phraseExposure,
             );
           }
           final boundary = GlobalKey();
@@ -109,12 +112,13 @@ void main() {
                 child: MaterialApp(
                   debugShowCheckedModeBanner: false,
                   theme: buildAppTheme(brightness),
-                  builder: (context, child) => MediaQuery(
-                    data: MediaQuery.of(
-                      context,
-                    ).copyWith(textScaler: TextScaler.linear(compact ? 2 : 1)),
-                    child: child!,
-                  ),
+                  builder:
+                      (context, child) => MediaQuery(
+                        data: MediaQuery.of(context).copyWith(
+                          textScaler: TextScaler.linear(compact ? 2 : 1),
+                        ),
+                        child: child!,
+                      ),
                   home: ProductShell(controller: app),
                 ),
               ),
@@ -158,6 +162,16 @@ void main() {
               raster.dispose();
             });
             if (surface == 'exposure-guide') {
+              if (!compact) {
+                expect(
+                  find.text('Keep recovery words off connected devices'),
+                  findsOneWidget,
+                );
+                expect(
+                  find.text('Review a phone or wallet data problem'),
+                  findsOneWidget,
+                );
+              }
               await tester.scrollUntilVisible(find.text('Details'), 200);
               await tester.pumpAndSettle();
               await tester.ensureVisible(find.text('Details'));
@@ -178,11 +192,31 @@ void main() {
               await tester.tap(find.byTooltip('Close'));
               await tester.pumpAndSettle();
             }
+            if (surface == 'device-guide' && !compact) {
+              expect(
+                find.text('Recover on another offline phone'),
+                findsOneWidget,
+              );
+              expect(
+                find.text('Recovery words may be exposed'),
+                findsOneWidget,
+              );
+            }
+            if (surface == 'security-guide') {
+              final remove = find.text('Remove wallet from this phone');
+              await tester.scrollUntilVisible(remove, 200);
+              await tester.pumpAndSettle();
+              expect(find.text('Danger'), findsOneWidget);
+              expect(
+                find.ancestor(of: remove, matching: find.byType(HazeSurface)),
+                findsOneWidget,
+              );
+            }
             final terminal = find.text(
               surface.endsWith('guide')
                   ? (surface == 'security-guide'
-                        ? 'Back'
-                        : 'Back to wallet check')
+                      ? 'Back'
+                      : 'Back to wallet check')
                   : 'Review recovery steps',
             );
             await tester.scrollUntilVisible(terminal, 250);
