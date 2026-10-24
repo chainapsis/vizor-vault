@@ -938,8 +938,10 @@ final class AppFlowUITests: XCTestCase {
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-two-round", suffix: "round-1-response")
-    // Leave the final response visible. The wallet app has not acknowledged
-    // round 1, so teardown remains the only cleanup action in this lane.
+    // Final-round Done retires the exact owner before returning Home.
+    tap("Done")
+    waitForLockedHome()
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 
   func testCanonicalSigningRoundHiddenContextLifecycle() throws {
