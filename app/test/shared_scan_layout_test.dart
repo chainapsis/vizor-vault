@@ -22,33 +22,66 @@ const _viewports = <CaptureViewport>[
   ),
   (
     name: '320-200-light',
-    size: Size(320, 740),
+    size: Size(320, 568),
     textScale: 2,
     brightness: Brightness.light,
   ),
   (
     name: '320-200-dark',
-    size: Size(320, 740),
+    size: Size(320, 568),
     textScale: 2,
     brightness: Brightness.dark,
   ),
 ];
+
+const _states =
+    <({String name, String message, String? contextLabel, double? progress})>[
+      (
+        name: 'neutral',
+        message: UnifiedScanController.guidance,
+        contextLabel: null,
+        progress: null,
+      ),
+      (
+        name: 'selected',
+        message: 'Receiving request… 75% estimated',
+        contextLabel: null,
+        progress: .75,
+      ),
+      (
+        name: 'unsupported',
+        message: UnifiedScanController.unsupportedMessage,
+        contextLabel: null,
+        progress: null,
+      ),
+      (
+        name: 'continuation',
+        message: 'Point your camera at the request',
+        contextLabel: 'Request 2 of 3',
+        progress: null,
+      ),
+    ];
 
 void main() {
   setUpAll(loadCaptureFonts);
 
   for (final viewport in _viewports) {
     testWidgets(
-      'neutral and selected scans keep one geometry at ${viewport.name}',
+      'all scan states keep one full-range geometry at ${viewport.name}',
       (tester) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
         final semantics = tester.ensureSemantics();
         final boundary = GlobalKey();
 
-        Future<void> pump({
-          required String message,
-          required double? progress,
-        }) async {
+        Future<void> pump(
+          ({
+            String name,
+            String message,
+            String? contextLabel,
+            double? progress,
+          })
+          state,
+        ) async {
           await tester.pumpWidget(
             RepaintBoundary(
               key: boundary,
@@ -60,8 +93,9 @@ void main() {
                     key: ValueKey('honest-synthetic-camera'),
                     color: Colors.black,
                   ),
-                  message: message,
-                  progress: progress,
+                  message: state.message,
+                  contextLabel: state.contextLabel,
+                  progress: state.progress,
                   onCancel: () async {},
                 ),
               ),
@@ -71,27 +105,101 @@ void main() {
           expect(tester.takeException(), isNull);
         }
 
-        await pump(message: UnifiedScanController.guidance, progress: null);
-        final neutralCamera = tester.getRect(
-          find.byKey(const ValueKey('scan-viewport-square')),
-        );
-        final neutralMessage = tester.getRect(
-          find.byKey(const ValueKey('shared-scan-message-slot')),
-        );
-        final neutralProgress = tester.getRect(
-          find.byKey(const ValueKey('shared-scan-progress')),
-        );
-        expect(
-          tester
-              .widget<ColoredBox>(
-                find.byKey(const ValueKey('shared-scan-black-backing')),
-              )
-              .color,
-          Colors.black,
-        );
+        final baseline =
+            <
+              double,
+              ({Rect camera, Rect context, Rect message, Rect progress})
+            >{};
+        double? baselineMaximum;
+        for (final state in _states) {
+          await pump(state);
+          final scroll = tester.state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(SingleChildScrollView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+          final maximum = scroll.position.maxScrollExtent;
+          baselineMaximum ??= maximum;
+          expect(maximum, baselineMaximum);
+          final offsets = <double>[0, if (maximum > 0) maximum];
+          for (final offset in offsets) {
+            scroll.position.jumpTo(offset);
+            await tester.pump();
+            final geometry = (
+              camera: tester.getRect(
+                find.byKey(const ValueKey('scan-viewport-square')),
+              ),
+              context: tester.getRect(
+                find.byKey(const ValueKey('shared-scan-context-slot')),
+              ),
+              message: tester.getRect(
+                find.byKey(const ValueKey('shared-scan-message-slot')),
+              ),
+              progress: tester.getRect(
+                find.byKey(const ValueKey('shared-scan-progress')),
+              ),
+            );
+            final expected = baseline[offset];
+            if (expected == null) {
+              baseline[offset] = geometry;
+            } else {
+              expect(geometry.camera, expected.camera);
+              expect(geometry.context, expected.context);
+              expect(geometry.message, expected.message);
+              expect(geometry.progress, expected.progress);
+            }
+            expect(find.text('Cancel').hitTestable(), findsOneWidget);
+            expect(tester.takeException(), isNull);
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario:
+                  'shared-scan-${state.name}-${offset == 0 ? 'top' : 'bottom'}',
+              viewport: viewport,
+              primaryControls: const ['Cancel'],
+              evidence: {
+                'cameraInput': 'synthetic black widget surface',
+                'nativeCameraClaimed': false,
+                'physicalAndroidSurfaceFlashVerified': false,
+                'scrollOffset': offset,
+                'maximumScrollExtent': maximum,
+                'contextLabel': state.contextLabel,
+              },
+            );
+          }
+
+          expect(
+            tester
+                .widget<ColoredBox>(
+                  find.byKey(const ValueKey('shared-scan-black-backing')),
+                )
+                .color,
+            Colors.black,
+          );
+          expect(
+            tester
+                .widget<LinearProgressIndicator>(
+                  find.byKey(const ValueKey('shared-scan-progress')),
+                )
+                .value,
+            state.progress ?? 0,
+          );
+        }
+
+        if (viewport.textScale == 2) {
+          expect(baselineMaximum, greaterThan(0));
+        }
         final nodes = _semanticsNodes(tester);
         expect(
-          nodes.any((node) => node.label == UnifiedScanController.guidance),
+          nodes.any(
+            (node) =>
+                node.label ==
+                'Request 2 of 3. '
+                    'Point your camera at the request',
+          ),
           isTrue,
         );
         expect(
@@ -100,53 +208,6 @@ void main() {
                 node.label == '0' || node.value == '0' || node.value == '0%',
           ),
           isEmpty,
-        );
-        await captureDesignSurface(
-          tester,
-          boundaryKey: boundary,
-          scenario: 'shared-scan-neutral',
-          viewport: viewport,
-          primaryControls: const ['Cancel'],
-          evidence: const {
-            'cameraInput': 'synthetic black widget surface',
-            'nativeCameraClaimed': false,
-          },
-        );
-
-        await pump(message: 'Receiving request… 75% estimated', progress: .75);
-        expect(
-          tester.getRect(find.byKey(const ValueKey('scan-viewport-square'))),
-          neutralCamera,
-        );
-        expect(
-          tester.getRect(
-            find.byKey(const ValueKey('shared-scan-message-slot')),
-          ),
-          neutralMessage,
-        );
-        expect(
-          tester.getRect(find.byKey(const ValueKey('shared-scan-progress'))),
-          neutralProgress,
-        );
-        expect(
-          tester
-              .widget<LinearProgressIndicator>(
-                find.byKey(const ValueKey('shared-scan-progress')),
-              )
-              .value,
-          .75,
-        );
-        await captureDesignSurface(
-          tester,
-          boundaryKey: boundary,
-          scenario: 'shared-scan-selected',
-          viewport: viewport,
-          primaryControls: const ['Cancel'],
-          evidence: const {
-            'cameraInput': 'synthetic black widget surface',
-            'nativeCameraClaimed': false,
-            'fragmentProgress': .75,
-          },
         );
         semantics.dispose();
       },

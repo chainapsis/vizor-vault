@@ -121,6 +121,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
   ) {
     final receiving = handle != null && id != null;
     final verifying = controller.phase == RequestPhase.verifying;
+    final roundLabel = _visibleRoundLabel(controller);
     final pending = controller.busy || receiving;
     final refusal =
         controller.message == SharedRequestController.unsupportedAddressMessage;
@@ -148,6 +149,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                   ? _camera(id, handle)
                   : const ColoredBox(color: Colors.black),
           message: scanMessage,
+          contextLabel: roundLabel,
           progress: estimate,
           verifying: verifying,
           trailing: _remainingRoundClose(controller),

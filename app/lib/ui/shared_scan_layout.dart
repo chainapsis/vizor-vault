@@ -16,6 +16,7 @@ class SharedScanPresentation extends StatelessWidget {
     required this.camera,
     required this.message,
     required this.onCancel,
+    this.contextLabel,
     this.progress,
     this.verifying = false,
     this.trailing,
@@ -25,6 +26,7 @@ class SharedScanPresentation extends StatelessWidget {
   final Widget camera;
   final String message;
   final Future<void> Function() onCancel;
+  final String? contextLabel;
   final double? progress;
   final bool verifying;
   final Widget? trailing;
@@ -50,6 +52,7 @@ class SharedScanPresentation extends StatelessWidget {
                       maxSide: bounds.maxWidth,
                       camera: camera,
                       message: message,
+                      contextLabel: contextLabel,
                       progress: progress,
                       verifying: verifying,
                     ),
@@ -75,6 +78,7 @@ class SharedScanViewport extends StatelessWidget {
     super.key,
     required this.camera,
     required this.message,
+    this.contextLabel,
     this.progress,
     this.verifying = false,
     this.maxSide = double.infinity,
@@ -82,6 +86,7 @@ class SharedScanViewport extends StatelessWidget {
 
   final Widget camera;
   final String message;
+  final String? contextLabel;
   final double? progress;
   final bool verifying;
   final double maxSide;
@@ -90,15 +95,23 @@ class SharedScanViewport extends StatelessWidget {
   Widget build(BuildContext context) {
     final textStyle = Theme.of(context).textTheme.bodyMedium;
     final lineHeight = _lineHeight(context, textStyle);
+    final semanticsLabel =
+        contextLabel == null ? message : '$contextLabel. $message';
     return Semantics(
       container: true,
       liveRegion: true,
-      label: message,
+      label: semanticsLabel,
       child: ExcludeSemantics(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            ConstrainedBox(
+              key: const ValueKey('shared-scan-context-slot'),
+              constraints: BoxConstraints(minHeight: lineHeight),
+              child: Text(contextLabel ?? '', style: textStyle),
+            ),
+            const SizedBox(height: HazeSpacing.sm),
             Center(
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: maxSide),

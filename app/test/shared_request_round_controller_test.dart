@@ -432,9 +432,15 @@ void main() {
   testWidgets('same-owner replay restores the signed response presentation', (
     tester,
   ) async {
-    final service = RecordingSharedSpendService(
+    late final RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
       canonicalRound: true,
       replayAfterFirstReview: true,
+      roundReviewBuilder: (id) => {
+        ...service.defaultRoundReview(id),
+        'roundCount': 3,
+        'final_round': false,
+      },
     )..installChannel();
     final controller = SharedRequestController(
       service,
@@ -473,13 +479,20 @@ void main() {
 
     expect(find.text('Step 2 of 2'), findsOneWidget);
     expect(find.byType(LazyQrFramePlayer), findsOneWidget);
-    await tester.tap(find.text('Done'));
+    await tester.tap(find.text('Scan next request'));
     await tester.pump();
     expect(controller.phase, RequestPhase.idle);
 
     await controller.start();
     expect(controller.uniqueFragments, 0);
     expect(controller.expectedFragments, 0);
+    await tester.pump();
+    expect(find.text('Request 2 of 3'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('shared-scan-context-slot')),
+      findsOneWidget,
+    );
+    expect(find.text('Point your camera at the request'), findsOneWidget);
     service.emitProgress(id, uniqueFragments: 1, expectedFragments: 10);
     await tester.pump();
     expect(controller.phase, RequestPhase.scanning);
