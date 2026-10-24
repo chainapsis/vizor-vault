@@ -57,7 +57,7 @@ const _sourceRevision = String.fromEnvironment(
   'VAULT_CAPTURE_SOURCE_REVISION',
   defaultValue: 'working-tree',
 );
-const _expectedSourceRevision = '16d894532f0a28f753f7b15c6cffdc7af76d6e56';
+const _expectedSourceRevision = 'b5bb3b93ba94217dd6be3cdfd577de42c2f8c48e';
 const _devicePixelRatio = 3.0;
 const _safeAreaTop = 47.0;
 const _safeAreaBottom = 34.0;
@@ -71,22 +71,28 @@ typedef _Viewport = ({
 
 const _viewports = <_Viewport>[
   (
-    name: '390-light',
-    size: Size(390, 844),
+    name: '375x812-light',
+    size: Size(375, 812),
     textScale: 1,
     brightness: Brightness.light,
   ),
   (
-    name: '390-dark',
-    size: Size(390, 844),
+    name: '375x812-dark',
+    size: Size(375, 812),
     textScale: 1,
     brightness: Brightness.dark,
   ),
   (
-    name: '320-200-light',
+    name: '320x568-200-light',
     size: Size(320, 568),
     textScale: 2,
     brightness: Brightness.light,
+  ),
+  (
+    name: '320x568-200-dark',
+    size: Size(320, 568),
+    textScale: 2,
+    brightness: Brightness.dark,
   ),
 ];
 
@@ -503,6 +509,8 @@ Future<void> _captureUnifiedSurfaces(
       'network': 'mainnet',
       'scanEntryCount': 1,
       'nativeUiClaimed': false,
+      'catalogFlow': 'Home',
+      'catalogScreenId': 'home-ready',
     },
   );
 
@@ -522,6 +530,8 @@ Future<void> _captureUnifiedSurfaces(
       'cameraInput': 'synthetic black host surface',
       'nativeScannerClaimed': false,
       'nativeUiClaimed': false,
+      'catalogFlow': 'Ordinary send',
+      'catalogScreenId': 'ordinary-permission-pending',
     },
   );
 
@@ -551,6 +561,8 @@ Future<void> _captureUnifiedSurfaces(
       'cameraInput': 'synthetic black host surface',
       'nativeScannerClaimed': false,
       'nativeUiClaimed': false,
+      'catalogFlow': 'Ordinary send',
+      'catalogScreenId': 'ordinary-permission-pending',
     },
   );
 
@@ -574,6 +586,8 @@ Future<void> _captureUnifiedSurfaces(
           'fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json',
       'publicSyntheticAddress': true,
       'nativeUiClaimed': false,
+      'catalogFlow': 'Address check',
+      'catalogScreenId': 'address-check-match',
     },
   );
 
@@ -582,6 +596,75 @@ Future<void> _captureUnifiedSurfaces(
   app.dispose();
   signer.dispose();
   await addressService.privacy.close();
+  await unifiedService.dispose();
+}
+
+Future<void> _captureUnifiedRequestSelection(
+  WidgetTester tester,
+  _Viewport viewport,
+) async {
+  final requestService = RecordingSharedSpendService()..installChannel();
+  final unifiedService = RecordingUnifiedScanService(selectionKind: 'request');
+  final signer = VaultController(CustodyObservationNative());
+  final app = AppController(
+    signer,
+    vaultService: MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    ),
+    passphraseService: PassphraseFake(),
+    sharedSpendService: requestService,
+    requestCameraService: RequestCamera(),
+    unifiedScanService: unifiedService,
+    unifiedCameraService: RequestCamera(),
+    waitForHiddenFrame: () async {},
+  );
+  await app.refreshInventory();
+  final boundary = GlobalKey();
+  await tester.pumpWidget(
+    _surface(
+      viewport,
+      boundary,
+      ProductShell(
+        controller: app,
+        cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await app.openUnifiedScan();
+  await tester.pumpAndSettle();
+  expect(app.stage, AppStage.unifiedScan);
+  unifiedService.emitCandidate();
+  await tester.runAsync(_flush);
+  await tester.pumpAndSettle();
+  expect(app.stage, AppStage.requestReview);
+  expect(app.requests.phase, RequestPhase.scanning);
+  expect(find.text('Step 1 of 2'), findsOneWidget);
+  expect(find.text('Point your camera at the request'), findsOneWidget);
+  await _captureFullRange(
+    tester,
+    boundary: boundary,
+    scenario: 'unified-selected-request-step-1',
+    viewport: viewport,
+    primaryControls: const ['Cancel'],
+    evidence: const {
+      'network': 'mainnet',
+      'orderedAfter': 'unified-scan-neutral',
+      'selection': 'request',
+      'adoptionPath': 'unified candidate to selected Step 1 request scan',
+      'secondCameraPermissionRequest': false,
+      'secondNativeStart': false,
+      'nativeUiClaimed': false,
+      'catalogFlow': 'Ordinary send',
+      'catalogScreenId': 'ordinary-scan',
+    },
+  );
+  await tester.pumpWidget(const SizedBox.shrink());
+  await app.requests.close(terminal: true);
+  app.dispose();
+  signer.dispose();
+  await requestService.dispose();
   await unifiedService.dispose();
 }
 
@@ -980,6 +1063,7 @@ void main() {
       _configureViewport(tester, viewport);
       await _captureAccount(tester, viewport);
       await _captureUnifiedSurfaces(tester, viewport);
+      await _captureUnifiedRequestSelection(tester, viewport);
       await _captureAddressNames(tester, viewport);
       await _capturePhraseNames(tester, viewport);
       await _captureRemovalNames(tester, viewport);
