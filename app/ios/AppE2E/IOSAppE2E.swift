@@ -368,7 +368,7 @@ private enum IOSSigningRoundE2E {
     }
     recordNativeResultLocked(
       stage: "redisplay", status: result.status, remainingMs: result.remaining_ms,
-      usable: result.response_json.data != nil && result.response_json.len > 0)
+      usable: result.metadata_json.data != nil && result.metadata_json.len > 0)
     lock.unlock()
     DispatchQueue.main.async { IOSAppE2E.flushEvidence() }
   }
@@ -3306,7 +3306,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
   func redisplayRound(_ response: VaultRoundResponseHandle) -> VaultRoundDisplayResult {
     let result = vault_round_redisplay(response)
-    IOSCanonicalPairedE2E.recordRedisplay(result)
+    IOSCanonicalPairedE2E.recordRedisplay(result, response: response)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordRedisplay(
         protectedReads: IOSAppE2E.keychain.reads, result: result)

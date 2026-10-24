@@ -630,6 +630,12 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(toggle.isEnabled)
     toggle.tap()
     authenticate("Allow")
+    let switched = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      toggle.exists && toggle.isEnabled && toggle.value as? String == "1"
+    }, object: nil)
+    wait(for: [switched], timeout: 15)
+    // Switching stays in Settings; the network badge belongs to Home.
+    tap("Back")
     wait("Zcash testnet")
     waitForLockedHome()
   }
@@ -3872,9 +3878,12 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [keyboardHidden], timeout: 10)
     XCTAssertFalse(app.secureTextFields["Recovery word input"].exists)
     XCTAssertTrue(app.buttons["Restore wallet"].isHittable && app.buttons["Restore wallet"].isEnabled)
-    let reviewCapture = XCTAttachment(screenshot: app.screenshot())
-    reviewCapture.name = "native-restore-current-review-keyboard-hidden.png"
-    reviewCapture.lifetime = .keepAlways; add(reviewCapture)
+    // The N2 signing control retains response pixels only, never word grids.
+    if !name.contains("testCanonicalSigningRoundOrdinaryDone") {
+      let reviewCapture = XCTAttachment(screenshot: app.screenshot())
+      reviewCapture.name = "native-restore-current-review-keyboard-hidden.png"
+      reviewCapture.lifetime = .keepAlways; add(reviewCapture)
+    }
     if exerciseEditReturn {
       tap("Recovery word 2")
       tap("Keep current word")

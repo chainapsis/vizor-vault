@@ -827,7 +827,9 @@ enum IOSCanonicalPairedE2E {
   static func recordReview(_ result: VaultRoundReviewResult) { context?.recordReview(result) }
   static func recordApproval(_ result: VaultRoundLeaseResult) { context?.recordApproval(result) }
   static func recordFinish(_ result: VaultRoundResponseResult) { context?.recordFinish(result) }
-  static func recordRedisplay(_ result: VaultRoundDisplayResult) { context?.recordRedisplay(result) }
+  static func recordRedisplay(_ result: VaultRoundDisplayResult, response: VaultRoundResponseHandle) {
+    context?.recordRedisplay(result, response: response)
+  }
 
   fileprivate static func handleNotification(_ name: CFNotificationName?) {
     guard let context, let raw = name?.rawValue as String?,
@@ -1013,8 +1015,8 @@ enum IOSCanonicalPairedE2E {
       finishes = 1
     }
 
-    func recordRedisplay(_ result: VaultRoundDisplayResult) {
-      let frames = Self.displayFrames(result.response_json)
+    func recordRedisplay(_ result: VaultRoundDisplayResult, response: VaultRoundResponseHandle) {
+      let frames = Self.lazyRoundFrames(result, response: response)
       lock.lock(); defer { lock.unlock() }
       precondition(result.status == 0 && finishes == 1 && !frames.isEmpty)
       responseMatrices = frames
@@ -1320,6 +1322,33 @@ enum IOSCanonicalPairedE2E {
       guard let pointer = buffer.data, buffer.len > 0 else { return nil }
       return Data(bytes: pointer, count: buffer.len)
     }
+    // The production ABI publishes bounded metadata and regenerates frames on
+    // demand. Keep this excluded pixel oracle on the same lazy-frame contract.
+    private static func lazyRoundFrames(_ result: VaultRoundDisplayResult,
+                                        response: VaultRoundResponseHandle) -> [[String: Any]] {
+      guard result.status == 0, let pointer = result.metadata_json.data,
+            let metadata = IOSSigningRoundMetadata(bytes: UnsafeBufferPointer(
+              start: pointer, count: result.metadata_json.len)) else { return [] }
+      defer { metadata.close() }
+      var frames: [[String: Any]] = []
+      for index in 0..<metadata.count {
+        let frame = vault_round_response_frame(response, UInt32(index))
+        defer { vault_mobile_free(frame.modules) }
+        guard frame.status == 0, frame.index == UInt32(index),
+              frame.frame_count == UInt32(metadata.count),
+              (21...117).contains(frame.side), frame.side % 4 == 1,
+              frame.side <= UInt32(metadata.identity.maxSide),
+              frame.modules.len == Int(frame.side * frame.side),
+              let bytes = frame.modules.data else { return [] }
+        let modules = Data(bytes: bytes, count: frame.modules.len)
+        guard modules.allSatisfy({ $0 == 48 || $0 == 49 }),
+              let text = String(data: modules, encoding: .ascii) else { return [] }
+        frames.append(["index": index, "size": Int(frame.side), "modules": text,
+                       "modulesSha256": sha256(modules)])
+      }
+      return frames
+    }
+
     private static func displayFrames(_ buffer: VaultMobileBuffer) -> [[String: Any]] {
       guard let data = data(buffer), data.count <= 192 * 1024,
             let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
