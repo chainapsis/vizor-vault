@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_service.dart';
+import 'package:vault/data/native_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/setup_metadata_service.dart';
@@ -266,7 +267,7 @@ void main() {
       final display = rig.app.accountDisplay!;
       expect(currentId, isNot(oldId));
       expect(find.byType(QrFramePlayer), findsOneWidget);
-      staleUnavailable();
+      staleUnavailable(const NativeFailure('qr_presentation_unconfirmed'));
       oldBegin.complete();
       await _pump(tester);
       expect(rig.app.accountDisplayId, currentId);

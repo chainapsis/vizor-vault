@@ -139,6 +139,7 @@ final class _ScreenRig {
     this.hiddenFrameGate,
     this.cancelFirstAuthentication = false,
     this.failResponseFrame = false,
+    this.responseFrameFailure,
     this.linkedTex = false,
     this.transparentPresentation,
     this.accountName = AccountDisplayName.defaultAccount0,
@@ -161,6 +162,7 @@ final class _ScreenRig {
   final Completer<void>? hiddenFrameGate;
   final bool cancelFirstAuthentication;
   final bool failResponseFrame;
+  final Object? responseFrameFailure;
   final bool linkedTex;
   final String? transparentPresentation;
   final AccountDisplayName accountName;
@@ -223,6 +225,8 @@ final class _ScreenRig {
       'finishSharedSpend' => _finish(operationId),
       'sharedSpendResponseFrame' when failResponseFrame =>
         throw PlatformException(code: 'response_frame_unavailable'),
+      'sharedSpendResponseFrame' when responseFrameFailure != null =>
+        throw responseFrameFailure!,
       'sharedSpendResponseFrame' => {
         'version': 1,
         'id': operationId,
@@ -505,6 +509,7 @@ void main() {
     Completer<void>? hiddenFrameGate,
     bool cancelFirstAuthentication = false,
     bool failResponseFrame = false,
+    Object? responseFrameFailure,
     bool linkedTex = false,
     String? transparentPresentation,
     AccountDisplayName accountName = AccountDisplayName.defaultAccount0,
@@ -516,6 +521,7 @@ void main() {
       hiddenFrameGate: hiddenFrameGate,
       cancelFirstAuthentication: cancelFirstAuthentication,
       failResponseFrame: failResponseFrame,
+      responseFrameFailure: responseFrameFailure,
       linkedTex: linkedTex,
       transparentPresentation: transparentPresentation,
       accountName: accountName,
@@ -844,6 +850,58 @@ void main() {
     expect(find.text('Signed response unavailable'), findsOneWidget);
     expect(find.text('Signed response expired'), findsNothing);
   });
+
+  testWidgets(
+    'response frame failure keeps generic copy and bounds collapsed support details',
+    (tester) async {
+      final value = rig(
+        responseFrameFailure: PlatformException(
+          code: 'vault_busy',
+          message: 'private provider failure',
+          details: const {
+            'version': 1,
+            'phase': 'signing-response-frame-0',
+            'reason': 'native',
+            'nativeStatus': 8,
+          },
+        ),
+      );
+      await _reachReview(tester, value);
+      await value.controller.approve();
+      await _pumpFrames(tester, count: 12);
+
+      expect(value.controller.phase, RequestPhase.idle);
+      expect(find.text('Signed response unavailable'), findsOneWidget);
+      expect(
+        find.text(
+          'Check your wallet app before signing this transaction again.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Details for support'), findsOneWidget);
+      expect(find.text('Response boundary: response frame'), findsNothing);
+      expect(find.text('Failure code: busy'), findsNothing);
+      expect(
+        find.text('Signing phase: signing-response-frame-0'),
+        findsNothing,
+      );
+      expect(find.text('Native status: 8'), findsNothing);
+
+      await tester.tap(find.text('Details for support'));
+      await _pumpFrames(tester);
+
+      expect(find.text('Response boundary: response frame'), findsOneWidget);
+      expect(find.text('Failure code: busy'), findsOneWidget);
+      expect(
+        find.text('Signing phase: signing-response-frame-0'),
+        findsOneWidget,
+      );
+      expect(find.text('Failure reason: native'), findsOneWidget);
+      expect(find.text('Native status: 8'), findsOneWidget);
+      expect(find.textContaining('private provider failure'), findsNothing);
+      expect(find.textContaining(value.id!), findsNothing);
+    },
+  );
 
   testWidgets('verified move stays exact across review, signing and response', (
     tester,

@@ -46,6 +46,9 @@ final class SharedResponseFrameSource implements QrFrameSource {
       _issued?.close();
       _issued = result.frame;
       return result.frame;
+    } on NativeFailure {
+      close();
+      rethrow;
     } catch (_) {
       close();
       throw const NativeFailure('response_frame_unavailable');

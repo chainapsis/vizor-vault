@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../data/native_service.dart';
 import '../data/presentation_preferences_service.dart';
 
 /// Shows private QR content only while its exact native presentation lease is
@@ -19,7 +20,7 @@ class QrPresentationSurface extends StatefulWidget {
   final QrPresentationService service;
   final String id;
   final Widget child;
-  final VoidCallback onUnavailable;
+  final void Function(NativeFailure failure) onUnavailable;
   final Widget? preparing;
 
   @override
@@ -145,8 +146,11 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
     if (lease != null && !identical(lease, desired)) {
       try {
         await lease.service.end(lease.id);
-      } catch (_) {
-        _reportUnavailable(desired?.serial ?? lease.serial);
+      } catch (error) {
+        _reportUnavailable(
+          desired?.serial ?? lease.serial,
+          _boundedFailure(error),
+        );
         return;
       }
       if (identical(_lease, lease)) _lease = null;
@@ -169,10 +173,12 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
 
     try {
       await desired.service.begin(desired.id);
-    } catch (_) {
+    } catch (error) {
       final stillDesired = identical(_desired, desired);
       _failedIntents.add(desired.serial);
-      if (stillDesired) _reportUnavailable(desired.serial);
+      if (stillDesired) {
+        _reportUnavailable(desired.serial, _boundedFailure(error));
+      }
 
       // A rejected or interrupted bridge call can have an unknown delivery
       // outcome. Exact-id cleanup is safe and prevents a possible native lease
@@ -180,8 +186,11 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
       _lease = desired;
       try {
         await desired.service.end(desired.id);
-      } catch (_) {
-        _reportUnavailable(_desired?.serial ?? desired.serial);
+      } catch (error) {
+        _reportUnavailable(
+          _desired?.serial ?? desired.serial,
+          _boundedFailure(error),
+        );
         return;
       }
       if (identical(_lease, desired)) _lease = null;
@@ -201,12 +210,18 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
     }
   }
 
-  void _reportUnavailable(int serial) {
+  NativeFailure _boundedFailure(Object error) => error is NativeFailure
+      ? error
+      : const NativeFailure('qr_presentation_unconfirmed');
+
+  void _reportUnavailable(int serial, NativeFailure failure) {
     _failedIntents.add(serial);
     final hidContent = _visible?.serial == serial;
     if (hidContent) _visible = null;
     if (hidContent && mounted) setState(() {});
-    if (_reportedIntents.add(serial) && mounted) widget.onUnavailable();
+    if (_reportedIntents.add(serial) && mounted) {
+      widget.onUnavailable(failure);
+    }
   }
 
   @override

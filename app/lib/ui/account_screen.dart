@@ -118,7 +118,7 @@ class AccountScreen extends StatelessWidget {
                                     preparing: true,
                                     maxSide: 280,
                                   ),
-                                  onUnavailable: () {
+                                  onUnavailable: (_) {
                                     if (controller.accountDisplayId ==
                                             displayId &&
                                         identical(

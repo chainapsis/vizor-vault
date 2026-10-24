@@ -21,6 +21,43 @@ Duration Function() _sharedRequestClock() {
   return () => watch.elapsed;
 }
 
+const _responseFailureCodes = {
+  'invalid_qr_presentation_id',
+  'invalid_qr_presentation_response',
+  'vault_storage',
+  'vault_busy',
+  'vault_inactive',
+  'vault_unavailable',
+  'vault_custody_missing',
+  'vault_custody_corrupt',
+  'qr_presentation_unconfirmed',
+  'response_closed',
+  'invalid_qr_frame_index',
+  'response_frame_busy',
+  'response_frame_unavailable',
+  'invalid_shared_spend_frame',
+  'shared_spend_unavailable',
+  'inactive',
+  'busy',
+  'cancelled',
+  'expired',
+  'denied',
+  'unavailable',
+  'authentication_cancelled',
+  'already_exists',
+  'missing',
+  'corrupt',
+  'custody_missing',
+  'custody_corrupt',
+  'storage',
+  'native',
+  'camera_permission',
+  'network_mismatch',
+  'resource_limit',
+  'unsupported_address',
+  'consensus_branch_expiry',
+};
+
 final class _SharedRequestOperation {
   _SharedRequestOperation(this.id);
 
@@ -66,6 +103,15 @@ final class _FinishFailed extends _FinishOutcome {
 
 final class _FinishClosing extends _FinishOutcome {
   const _FinishClosing();
+}
+
+enum ResponseFailureBoundary {
+  presentationLease('presentation lease'),
+  responseFrame('response frame');
+
+  const ResponseFailureBoundary(this.supportLabel);
+
+  final String supportLabel;
 }
 
 /// Presents a native-owned shared spend without retaining QR frame payloads.
@@ -147,6 +193,8 @@ final class SharedRequestController extends ChangeNotifier {
   Timer? _retainedResponseTimer;
   CustodyFault? _custodyFault;
   NativeSupportDiagnostic? _supportDiagnostic;
+  ResponseFailureBoundary? _responseFailureBoundary;
+  String? _responseFailureCode;
   SharedSpendEvent? _inactiveEvent;
 
   RequestPhase phase = RequestPhase.idle;
@@ -180,6 +228,9 @@ final class SharedRequestController extends ChangeNotifier {
       : unconfirmedResponseMessage;
   CustodyFault? get custodyFault => _custodyFault;
   NativeSupportDiagnostic? get supportDiagnostic => _supportDiagnostic;
+  ResponseFailureBoundary? get responseFailureBoundary =>
+      _responseFailureBoundary;
+  String? get responseFailureCode => _responseFailureCode;
   bool get covered => !_active;
   bool get busy =>
       !_active ||
@@ -349,6 +400,8 @@ final class SharedRequestController extends ChangeNotifier {
     if (!canStart) return;
     _settledOutcome = null;
     _supportDiagnostic = null;
+    _responseFailureBoundary = null;
+    _responseFailureCode = null;
     final generation = ++_generation;
     _hasUnconfirmedResponse = false;
     _hasUnconfirmedVotingSignature = false;
@@ -891,6 +944,33 @@ final class SharedRequestController extends ChangeNotifier {
     }
   }
 
+  Future<void> responsePresentationUnavailable({
+    required String operationId,
+    required String displayId,
+    required ResponseFailureBoundary boundary,
+    required NativeFailure failure,
+  }) {
+    final current = _operation;
+    final shown = _response;
+    if (_disposed ||
+        current == null ||
+        current.cleanup != null ||
+        phase != RequestPhase.responded ||
+        shown == null ||
+        current.id != operationId ||
+        shown.id != operationId ||
+        shown.displayId != displayId) {
+      return Future<void>.value();
+    }
+    _recordFailure(failure);
+    _responseFailureBoundary = boundary;
+    _responseFailureCode = _boundedResponseFailureCode(failure.code);
+    return close(
+      message:
+          'The response is hidden. Check your wallet app before signing again.',
+    );
+  }
+
   Future<PrivateCloseOutcome> finishResponsePresentation({
     bool completedNormally = false,
   }) async {
@@ -1174,6 +1254,9 @@ final class SharedRequestController extends ChangeNotifier {
       _cleanupFault = true;
     }
   }
+
+  String _boundedResponseFailureCode(String code) =>
+      _responseFailureCodes.contains(code) ? code : 'response_unavailable';
 
   Future<void> _lateFailure(
     _SharedRequestOperation current,

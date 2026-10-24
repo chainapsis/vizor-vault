@@ -1165,6 +1165,60 @@ void main() {
   });
 
   test(
+    'response failure visibility fences identity and bounds support fields',
+    () async {
+      final (service, controller) = fixtureController();
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await flush();
+      service.emitReview(id);
+      await controller.approve();
+      expect(controller.phase, RequestPhase.responded);
+
+      const stale = NativeFailure('native');
+      await controller.responsePresentationUnavailable(
+        operationId: _foreign,
+        displayId: _display,
+        boundary: ResponseFailureBoundary.presentationLease,
+        failure: stale,
+      );
+      await controller.responsePresentationUnavailable(
+        operationId: id,
+        displayId: _foreign,
+        boundary: ResponseFailureBoundary.responseFrame,
+        failure: stale,
+      );
+      expect(controller.phase, RequestPhase.responded);
+      expect(controller.responseFailureBoundary, isNull);
+      expect(controller.responseFailureCode, isNull);
+
+      final diagnostic = NativeSupportDiagnostic.fromNative(const {
+        'version': 1,
+        'phase': 'signing-response-frame-0',
+        'reason': 'native',
+        'nativeStatus': 8,
+      });
+      await controller.responsePresentationUnavailable(
+        operationId: id,
+        displayId: _display,
+        boundary: ResponseFailureBoundary.responseFrame,
+        failure: NativeFailure('private-provider-text', diagnostic: diagnostic),
+      );
+
+      expect(controller.phase, RequestPhase.idle);
+      expect(controller.hasUnconfirmedResponse, isTrue);
+      expect(
+        controller.responseFailureBoundary,
+        ResponseFailureBoundary.responseFrame,
+      );
+      expect(controller.responseFailureCode, 'response_unavailable');
+      expect(controller.supportDiagnostic, same(diagnostic));
+      expect(controller.supportDiagnostic?.nativeStatus, 8);
+    },
+  );
+
+  test(
     'signing revocation keeps its stage when denial arrives later',
     () async {
       final (service, controller) = fixtureController();

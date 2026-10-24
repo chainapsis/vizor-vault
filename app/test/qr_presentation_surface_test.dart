@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/native_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/ui/qr_presentation_surface.dart';
 
@@ -144,19 +145,33 @@ void main() {
     final service = _RecordingQrPresentationService()
       ..onBegin = (_, _) => Future<void>.error(StateError('private payload'));
     var unavailable = 0;
+    final failures = <NativeFailure>[];
 
     await tester.pumpWidget(
-      _app(service: service, onUnavailable: () => unavailable++),
+      _app(
+        service: service,
+        onUnavailable: (failure) {
+          unavailable++;
+          failures.add(failure);
+        },
+      ),
     );
     await tester.pump();
     await tester.pump();
     expect(_privateQr(), findsNothing);
     expect(unavailable, 1);
+    expect(failures.single.code, 'qr_presentation_unconfirmed');
     expect(service.beginIds, ['qr-a']);
     expect(service.endIds, ['qr-a']);
 
     await tester.pumpWidget(
-      _app(service: service, onUnavailable: () => unavailable++),
+      _app(
+        service: service,
+        onUnavailable: (failure) {
+          unavailable++;
+          failures.add(failure);
+        },
+      ),
     );
     await tester.pump();
     expect(unavailable, 1);
@@ -168,7 +183,29 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(unavailable, 2);
+    expect(
+      failures.map((failure) => failure.code),
+      everyElement('qr_presentation_unconfirmed'),
+    );
     expect(service.beginIds, ['qr-a', 'qr-a']);
+  });
+
+  testWidgets('typed begin failure is reported without replacement', (
+    tester,
+  ) async {
+    const expected = NativeFailure('vault_inactive');
+    final service = _RecordingQrPresentationService()
+      ..onBegin = (_, _) => Future<void>.error(expected);
+    NativeFailure? observed;
+
+    await tester.pumpWidget(
+      _app(service: service, onUnavailable: (failure) => observed = failure),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(observed, same(expected));
+    expect(service.beginIds, ['qr-a']);
   });
 
   testWidgets('end failure removes QR and reports once without reacquiring', (
@@ -177,9 +214,16 @@ void main() {
     final service = _RecordingQrPresentationService()
       ..onEnd = (_) => Future<void>.error(StateError('private payload'));
     var unavailable = 0;
+    NativeFailure? observed;
 
     await tester.pumpWidget(
-      _app(service: service, onUnavailable: () => unavailable++),
+      _app(
+        service: service,
+        onUnavailable: (failure) {
+          unavailable++;
+          observed = failure;
+        },
+      ),
     );
     await tester.pump();
     expect(_privateQr(), findsOneWidget);
@@ -189,6 +233,7 @@ void main() {
     expect(_privateQr(), findsNothing);
     await tester.pump();
     expect(unavailable, 1);
+    expect(observed?.code, 'qr_presentation_unconfirmed');
     expect(service.endIds, ['qr-a']);
 
     await tester.pump();
@@ -264,7 +309,7 @@ void main() {
 Widget _app({
   required QrPresentationService service,
   String id = 'qr-a',
-  VoidCallback? onUnavailable,
+  void Function(NativeFailure failure)? onUnavailable,
 }) => MaterialApp(
   home: Scaffold(
     body: _surface(service: service, id: id, onUnavailable: onUnavailable),
@@ -274,11 +319,11 @@ Widget _app({
 Widget _surface({
   required QrPresentationService service,
   String id = 'qr-a',
-  VoidCallback? onUnavailable,
+  void Function(NativeFailure failure)? onUnavailable,
 }) => QrPresentationSurface(
   service: service,
   id: id,
-  onUnavailable: onUnavailable ?? () {},
+  onUnavailable: onUnavailable ?? (_) {},
   child: const ColoredBox(key: ValueKey('private-qr'), color: Colors.black),
 );
 

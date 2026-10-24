@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../data/qr_frame.dart';
 import '../data/qr_frame_source.dart';
+import '../data/native_service.dart';
 import 'design_tokens.dart';
 import 'qr_frame_player.dart';
 import 'task_components.dart';
@@ -24,7 +25,7 @@ class LazyQrFramePlayer extends StatefulWidget {
 
   final QrFrameSource source;
   final String label;
-  final VoidCallback onUnavailable;
+  final void Function(NativeFailure failure) onUnavailable;
   final double maxSide;
   final bool preparing;
 
@@ -152,7 +153,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
         _frameCount > widget.maximumFrameCount ||
         _sourceClosed()) {
       _failed = true;
-      _reportUnavailable();
+      _reportUnavailable(const NativeFailure('invalid_shared_spend_frame'));
     }
   }
 
@@ -169,7 +170,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   void _refreshEligibility({required bool rebuild}) {
     if (_disposed) return;
     if (_sourceClosed()) {
-      _fail(rebuild: rebuild);
+      _fail(rebuild: rebuild, failure: const NativeFailure('response_closed'));
       return;
     }
     final eligible =
@@ -215,23 +216,23 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     }
   }
 
-  void _fail({required bool rebuild}) {
+  void _fail({required bool rebuild, required NativeFailure failure}) {
     if (_failed) return;
     _failed = true;
     _eligible = false;
     _invalidate(closeFrame: true);
     if (rebuild && mounted) setState(() {});
-    _reportUnavailable();
+    _reportUnavailable(failure);
   }
 
-  void _reportUnavailable() {
+  void _reportUnavailable(NativeFailure failure) {
     if (_unavailableReported || _disposed) return;
     _unavailableReported = true;
     final sourceSerial = _sourceSerial;
     final callback = widget.onUnavailable;
     scheduleMicrotask(() {
       if (!_disposed && mounted && _failed && sourceSerial == _sourceSerial) {
-        callback();
+        callback(failure);
       }
     });
   }
@@ -255,11 +256,13 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
 
   Future<void> _load(_LoadRequest request) async {
     QrFrame? loaded;
-    Object? failure;
+    NativeFailure? failure;
     try {
       loaded = await request.source.load(request.index);
     } catch (error) {
-      failure = error;
+      failure = error is NativeFailure
+          ? error
+          : const NativeFailure('response_frame_unavailable');
     }
 
     final current =
@@ -292,7 +295,10 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     }
 
     if (current && (failure != null || closed)) {
-      _fail(rebuild: true);
+      _fail(
+        rebuild: true,
+        failure: failure ?? const NativeFailure('response_frame_unavailable'),
+      );
     }
 
     _loadInFlight = false;
@@ -317,7 +323,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
       _timer = null;
       if (_disposed || !_eligible || _failed) return;
       if (_sourceClosed()) {
-        _fail(rebuild: true);
+        _fail(rebuild: true, failure: const NativeFailure('response_closed'));
         return;
       }
       if (_playing && _frameCount > 1) {
@@ -376,7 +382,9 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
 
   @override
   Widget build(BuildContext context) {
-    if (!_failed && _sourceClosed()) _fail(rebuild: false);
+    if (!_failed && _sourceClosed()) {
+      _fail(rebuild: false, failure: const NativeFailure('response_closed'));
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final side = math.min(widget.maxSide, constraints.maxWidth);

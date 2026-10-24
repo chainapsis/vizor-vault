@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../data/account_display_name.dart';
+import '../data/native_service.dart';
 import '../data/presentation_preferences_service.dart';
 import '../data/shared_spend_service.dart';
 import '../data/spend_review.dart';
@@ -206,23 +207,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                         message: controller.message ?? 'Show the request QR in your wallet app, then scan it here.',
                         centerContent: true,
                         primary: const SizedBox.shrink(),
-                        supportDetails: switch (controller.supportDiagnostic) {
-                          final diagnostic? => Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text('Signing phase: ${diagnostic.phase}'),
-                              Text('Failure reason: ${diagnostic.reason}'),
-                              if (diagnostic.osStatus case final status?)
-                                Text('Keychain OSStatus: $status'),
-                              if (diagnostic.nativeStatus case final status?)
-                                Text('Native status: $status'),
-                              if (diagnostic.keystoreStatus case final status?)
-                                Text('Keystore status: $status'),
-                            ],
-                          ),
-                          null => null,
-                        },
+                        supportDetails: _supportDetails(controller),
                       );
               },
             ),
@@ -263,14 +248,22 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
     );
   }
 
-  void _qrUnavailable(String operationId, String displayId) {
+  void _qrUnavailable(
+    String operationId,
+    String displayId,
+    ResponseFailureBoundary boundary,
+    NativeFailure failure,
+  ) {
     if (widget.controller.operationId != operationId ||
         widget.controller.response?.displayId != displayId) {
       return;
     }
     unawaited(
-      widget.controller.close(
-        message: 'The response is hidden. Check your wallet app before signing again.',
+      widget.controller.responsePresentationUnavailable(
+        operationId: operationId,
+        displayId: displayId,
+        boundary: boundary,
+        failure: failure,
       ),
     );
   }
@@ -475,10 +468,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                             widget.presentationService ??
                                             _platformPresentation,
                                         id: response.displayId,
-                                        onUnavailable: () => _qrUnavailable(
-                                          response.id,
-                                          response.displayId,
-                                        ),
+                                        onUnavailable: (failure) =>
+                                            _qrUnavailable(
+                                              response.id,
+                                              response.displayId,
+                                              ResponseFailureBoundary
+                                                  .presentationLease,
+                                              failure,
+                                            ),
                                         preparing: LazyQrFramePlayer(
                                           source: source,
                                           label: 'Signed response QR',
@@ -492,10 +489,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                           ),
                                           maxSide: 280,
                                           preparing: true,
-                                          onUnavailable: () => _qrUnavailable(
-                                            response.id,
-                                            response.displayId,
-                                          ),
+                                          onUnavailable: (failure) =>
+                                              _qrUnavailable(
+                                                response.id,
+                                                response.displayId,
+                                                ResponseFailureBoundary
+                                                    .responseFrame,
+                                                failure,
+                                              ),
                                         ),
                                         child: LazyQrFramePlayer(
                                           source: source,
@@ -509,10 +510,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                 ? 250
                                                 : 500,
                                           ),
-                                          onUnavailable: () => _qrUnavailable(
-                                            response.id,
-                                            response.displayId,
-                                          ),
+                                          onUnavailable: (failure) =>
+                                              _qrUnavailable(
+                                                response.id,
+                                                response.displayId,
+                                                ResponseFailureBoundary
+                                                    .responseFrame,
+                                                failure,
+                                              ),
                                         ),
                                       ),
                                     ),
@@ -709,6 +714,31 @@ String? _visibleRoundLabel(SharedRequestController controller) {
     return null;
   }
   return 'Request ${index + 1} of $count';
+}
+
+Widget? _supportDetails(SharedRequestController controller) {
+  final boundary = controller.responseFailureBoundary;
+  final code = controller.responseFailureCode;
+  final diagnostic = controller.supportDiagnostic;
+  if (boundary == null && code == null && diagnostic == null) return null;
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (boundary != null) Text('Response boundary: ${boundary.supportLabel}'),
+      if (code != null) Text('Failure code: $code'),
+      if (diagnostic != null) ...[
+        Text('Signing phase: ${diagnostic.phase}'),
+        Text('Failure reason: ${diagnostic.reason}'),
+        if (diagnostic.osStatus case final status?)
+          Text('Keychain OSStatus: $status'),
+        if (diagnostic.nativeStatus case final status?)
+          Text('Native status: $status'),
+        if (diagnostic.keystoreStatus case final status?)
+          Text('Keystore status: $status'),
+      ],
+    ],
+  );
 }
 
 bool _needsNewPreparation(SharedRequestController controller) => {

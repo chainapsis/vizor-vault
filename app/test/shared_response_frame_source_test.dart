@@ -6,6 +6,22 @@ import 'package:vault/data/native_service.dart';
 import 'package:vault/data/shared_response_frame_source.dart';
 import 'package:vault/data/shared_spend_service.dart';
 
+final class _FailingFrameService implements SharedSpendService {
+  _FailingFrameService(this.failure);
+
+  final Object failure;
+
+  @override
+  Future<SharedSpendResponseFrame> responseFrame(
+    String id,
+    SharedSpendResponse response,
+    int index,
+  ) => Future<SharedSpendResponseFrame>.error(failure);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.chainapsis.seal/native');
@@ -24,6 +40,7 @@ void main() {
   });
   final service = PlatformSharedSpendService();
   Completer<Object?>? heldFrame;
+  Object? frameFailure;
   var frameCalls = 0;
 
   Map<String, Object> frame(int index) => {
@@ -44,6 +61,7 @@ void main() {
   setUp(() {
     frameCalls = 0;
     heldFrame = null;
+    frameFailure = null;
     // This scripts the channel boundary only. It does not admit a native
     // signing session, authenticate a key or create a signed transaction.
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -59,6 +77,7 @@ void main() {
       }
       if (call.method == 'sharedSpendResponseFrame') {
         frameCalls++;
+        if (frameFailure != null) throw frameFailure!;
         if (heldFrame != null) return heldFrame!.future;
         return frame((call.arguments as Map)['index'] as int);
       }
@@ -107,5 +126,51 @@ void main() {
     (await pending).close();
     response.close();
     expect(frameCalls, 1);
+  });
+
+  test(
+    'preserves a typed native frame failure and parsed diagnostic',
+    () async {
+      final response = await source();
+      frameFailure = PlatformException(
+        code: 'vault_native',
+        details: const {
+          'version': 1,
+          'phase': 'signing-response-frame-0',
+          'reason': 'native',
+          'nativeStatus': 8,
+        },
+      );
+
+      try {
+        await response.load(0);
+        fail('frame load unexpectedly succeeded');
+      } on NativeFailure catch (failure) {
+        expect(failure.code, 'native');
+        expect(failure.diagnostic?.phase, 'signing-response-frame-0');
+        expect(failure.diagnostic?.nativeStatus, 8);
+      }
+      expect(response.isClosed, isTrue);
+    },
+  );
+
+  test('normalizes an untyped source error without exposing it', () async {
+    final descriptor = await service.finish(id, binding);
+    final response = SharedResponseFrameSource(
+      service: _FailingFrameService(StateError('private payload')),
+      response: descriptor,
+    );
+
+    await expectLater(
+      response.load(0),
+      throwsA(
+        isA<NativeFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'response_frame_unavailable',
+        ),
+      ),
+    );
+    expect(response.isClosed, isTrue);
   });
 }

@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/qr_frame.dart';
 import 'package:vault/data/qr_frame_source.dart';
+import 'package:vault/data/native_service.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
 import 'package:vault/ui/qr_frame_player.dart';
@@ -59,7 +60,7 @@ QrFrame _paintedFrame(WidgetTester tester) =>
 
 Widget _host(
   QrFrameSource source, {
-  required VoidCallback onUnavailable,
+  required void Function(NativeFailure failure) onUnavailable,
   bool tickerEnabled = true,
   double maxWidth = 280,
   double textScale = 1,
@@ -106,9 +107,11 @@ Widget _host(
 Future<void> _showFirst(
   WidgetTester tester,
   _FakeSource source, {
-  VoidCallback? onUnavailable,
+  void Function(NativeFailure failure)? onUnavailable,
 }) async {
-  await tester.pumpWidget(_host(source, onUnavailable: onUnavailable ?? () {}));
+  await tester.pumpWidget(
+    _host(source, onUnavailable: onUnavailable ?? (_) {}),
+  );
   expect(source.calls.map((call) => call.index), [0]);
   source.calls.single.completer.complete(_frame(0));
   await tester.pump();
@@ -127,7 +130,7 @@ void main() {
     (tester) async {
       final source = _FakeSource(2);
       await tester.pumpWidget(
-        _host(source, preparing: true, onUnavailable: () {}),
+        _host(source, preparing: true, onUnavailable: (_) {}),
       );
       final plate = find.byKey(const ValueKey('qr-plate-square'));
       final before = tester.getRect(plate);
@@ -135,7 +138,7 @@ void main() {
       expect(source.calls, isEmpty);
       expect(_plate, findsNothing);
       expect(find.text('Preparing QR…'), findsOneWidget);
-      await tester.pumpWidget(_host(source, onUnavailable: () {}));
+      await tester.pumpWidget(_host(source, onUnavailable: (_) {}));
       expect(source.calls, hasLength(1));
       source.calls.single.completer.complete(_frame(0));
       await tester.pump();
@@ -186,7 +189,7 @@ void main() {
         source,
         maximumFrameCount: 32,
         frameInterval: const Duration(milliseconds: 250),
-        onUnavailable: () {},
+        onUnavailable: (_) {},
       ),
     );
     final first = _frame(0);
@@ -224,11 +227,11 @@ void main() {
         _host(
           source,
           frameInterval: const Duration(milliseconds: 250),
-          onUnavailable: () {},
+          onUnavailable: (_) {},
         ),
       );
       final pending = source.calls.single;
-      await tester.pumpWidget(_host(source, onUnavailable: () {}));
+      await tester.pumpWidget(_host(source, onUnavailable: (_) {}));
       final late = _frame(0);
       pending.completer.complete(late);
       await tester.pump();
@@ -258,7 +261,7 @@ void main() {
           source,
           reduceMotion: true,
           frameInterval: const Duration(milliseconds: 250),
-          onUnavailable: () {},
+          onUnavailable: (_) {},
         ),
       );
       final first = _frame(0);
@@ -361,7 +364,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(oldSource.calls.map((call) => call.index), [0, 1]);
 
-    await tester.pumpWidget(_host(newSource, onUnavailable: () {}));
+    await tester.pumpWidget(_host(newSource, onUnavailable: (_) {}));
     expect(_plate, findsNothing);
     expect(oldCurrent.isDark(0, 0), isFalse);
     expect(newSource.calls, isEmpty);
@@ -416,12 +419,12 @@ void main() {
     expect(_plate, findsOneWidget);
 
     await tester.pumpWidget(
-      _host(source, onUnavailable: () {}, tickerEnabled: false),
+      _host(source, onUnavailable: (_) {}, tickerEnabled: false),
     );
     expect(_plate, findsNothing);
     expect(resumed.isDark(2, 0), isFalse);
     await tester.pumpWidget(
-      _host(source, onUnavailable: () {}, tickerEnabled: true),
+      _host(source, onUnavailable: (_) {}, tickerEnabled: true),
     );
     expect(source.calls.map((call) => call.index), [0, 0, 0]);
     source.calls[2].completer.complete(_frame(3));
@@ -437,7 +440,7 @@ void main() {
     final source = _FakeSource(2);
     final navigatorKey = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
-      _host(source, onUnavailable: () {}, navigatorKey: navigatorKey),
+      _host(source, onUnavailable: (_) {}, navigatorKey: navigatorKey),
     );
     source.calls.single.completer.complete(_frame(0));
     await tester.pump();
@@ -466,10 +469,10 @@ void main() {
   ) async {
     final source = _FakeSource(1);
     var unavailable = 0;
-    await _showFirst(tester, source, onUnavailable: () => unavailable++);
+    await _showFirst(tester, source, onUnavailable: (_) => unavailable++);
     final current = _paintedFrame(tester);
     source.isClosed = true;
-    await tester.pumpWidget(_host(source, onUnavailable: () => unavailable++));
+    await tester.pumpWidget(_host(source, onUnavailable: (_) => unavailable++));
     await tester.pump();
     expect(_plate, findsNothing);
     expect(current.isDark(0, 0), isFalse);
@@ -489,7 +492,7 @@ void main() {
         _host(
           source,
           maximumFrameCount: 32,
-          onUnavailable: () => unavailable++,
+          onUnavailable: (_) => unavailable++,
         ),
       );
       await tester.pump();
@@ -522,10 +525,10 @@ void main() {
     final source = _FakeSource(32);
     var unavailable = 0;
     await tester.pumpWidget(
-      _host(source, maximumFrameCount: 32, onUnavailable: () => unavailable++),
+      _host(source, maximumFrameCount: 32, onUnavailable: (_) => unavailable++),
     );
     final pending = source.calls.single;
-    await tester.pumpWidget(_host(source, onUnavailable: () => unavailable++));
+    await tester.pumpWidget(_host(source, onUnavailable: (_) => unavailable++));
     await tester.pump();
     expect(unavailable, 1);
     final late = _frame(0);
@@ -541,7 +544,7 @@ void main() {
   ) async {
     final source = _FakeSource(13);
     var unavailable = 0;
-    await tester.pumpWidget(_host(source, onUnavailable: () => unavailable++));
+    await tester.pumpWidget(_host(source, onUnavailable: (_) => unavailable++));
     await tester.pump();
     expect(source.calls, isEmpty);
     expect(_plate, findsNothing);
@@ -554,15 +557,43 @@ void main() {
   ) async {
     final source = _FakeSource(2);
     var unavailable = 0;
-    await tester.pumpWidget(_host(source, onUnavailable: () => unavailable++));
-    source.calls.single.completer.completeError(StateError('unavailable'));
+    NativeFailure? reported;
+    const failure = NativeFailure('native');
+    await tester.pumpWidget(
+      _host(
+        source,
+        onUnavailable: (value) {
+          unavailable++;
+          reported = value;
+        },
+      ),
+    );
+    source.calls.single.completer.completeError(failure);
     await tester.pump();
     await tester.pump();
     expect(_plate, findsNothing);
     expect(unavailable, 1);
+    expect(reported, same(failure));
     expect(source.calls.length, 1);
     await tester.pump(const Duration(seconds: 1));
     expect(unavailable, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('untyped load failure is normalized before reporting', (
+    tester,
+  ) async {
+    final source = _FakeSource(1);
+    NativeFailure? reported;
+    await tester.pumpWidget(
+      _host(source, onUnavailable: (failure) => reported = failure),
+    );
+    source.calls.single.completer.completeError(StateError('private payload'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(reported?.code, 'response_frame_unavailable');
+    expect(reported?.diagnostic, isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -575,7 +606,7 @@ void main() {
         await tester.pumpWidget(
           _host(
             source,
-            onUnavailable: () {},
+            onUnavailable: (_) {},
             maxWidth: 280,
             textScale: 2,
             brightness: brightness,
