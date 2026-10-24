@@ -16,6 +16,15 @@ import 'support/unified_scan_fakes.dart';
 
 const _sharedChannel = MethodChannel('com.chainapsis.seal/native');
 
+String _paintedText(InlineSpan span) {
+  if (span is TextSpan) {
+    return (span.text ?? '') +
+        (span.children ?? const <InlineSpan>[]).map(_paintedText).join();
+  }
+  final box = (span as WidgetSpan).child as SizedBox;
+  return (box.child! as Text).data!;
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
@@ -216,10 +225,24 @@ void main() {
         await _pumpSharedRoute(tester);
 
         expect(find.text('Review payment'), findsOneWidget);
-        expect(find.text('Slide to send 0.002 ZEC'), findsWidgets);
+        const approvalIntent = 'Slide to send 0.002 ZEC';
+        final approvalLabel = find.byKey(
+          const ValueKey('slide-to-approve-label'),
+        );
+        final approvalText = tester.widget<Text>(approvalLabel);
+        final visibleApproval =
+            (approvalText.data ?? _paintedText(approvalText.textSpan!))
+                .replaceAll('\u200b', '');
+        expect(visibleApproval, approvalIntent);
+        final approvalTrack = tester.getRect(
+          find.byKey(const ValueKey('slide-to-approve-control')),
+        );
+        final approvalBounds = tester.getRect(approvalLabel);
+        expect(approvalTrack.contains(approvalBounds.topLeft), isTrue);
+        expect(approvalTrack.contains(approvalBounds.bottomRight), isTrue);
         final frozenBinding = service.approvalBindings.length;
         final semantics = tester.ensureSemantics();
-        tester.semantics.tap(find.semantics.byLabel('Slide to send 0.002 ZEC'));
+        tester.semantics.tap(find.semantics.byLabel(approvalIntent));
         semantics.dispose();
         await _pumpSharedRoute(tester);
 
