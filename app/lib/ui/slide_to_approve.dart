@@ -290,15 +290,19 @@ class _SlideToApproveState extends State<SlideToApprove>
     Color color,
     double knobDiameter, {
     Key? key,
-  }) => Padding(
-    padding: EdgeInsets.fromLTRB(knobDiameter + 8, 8, 12, 8),
-    child: Center(
-      child: Text(
-        widget.label,
-        key: key,
-        softWrap: true,
-        textAlign: TextAlign.center,
-        style: HazeType.action.copyWith(color: color),
+  }) => Opacity(
+    // Fade before the handle reaches the lettering; the control owns semantics.
+    opacity: (1 - _position.value / .2).clamp(0.0, 1.0),
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(knobDiameter + 8, 8, 12, 8),
+      child: Center(
+        child: Text(
+          widget.label,
+          key: key,
+          softWrap: true,
+          textAlign: TextAlign.center,
+          style: HazeType.action.copyWith(color: color),
+        ),
       ),
     ),
   );
