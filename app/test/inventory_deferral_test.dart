@@ -194,7 +194,7 @@ void main() {
       await _settle();
 
       expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.app.storageProblem.title, 'Private cleanup is unconfirmed');
+      expect(rig.app.storageProblem.title, 'This step could not be closed safely');
     },
   );
 

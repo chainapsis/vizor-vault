@@ -319,7 +319,7 @@ void main() {
 
     expect(find.byType(StorageScreen), findsOneWidget);
     expect(find.byType(SettingsScreen), findsNothing);
-    expect(find.text('Vault records do not match'), findsOneWidget);
+    expect(find.text('Wallet records do not match'), findsOneWidget);
   });
 
   test('authorizing alone does not survive actual background', () async {

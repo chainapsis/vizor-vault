@@ -41,6 +41,10 @@ class VaultProblemDetails extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (problem.requiresRestart)
+          const Text(
+            'Checking wallet access does not show recovery words or sign a transaction.',
+          ),
         if (entryCode != null) Text('Vault inspection error: $entryCode'),
         if (entryDiagnostic != null)
           Text(

@@ -45,7 +45,7 @@ void main() {
       ('preparation', 'Check device protection'),
       ('protection', 'Create wallet'),
       ('removal', 'Slide to remove'),
-      ('storage', 'Inspect storage again'),
+      ('storage', 'Check again'),
     ]) {
       testWidgets('$scenario keeps its primary reachable at ${viewport.name}', (
         tester,
@@ -128,26 +128,22 @@ void main() {
         );
         final before = tester.getRect(primary);
         expect(before.height, greaterThanOrEqualTo(56));
-        expect(before.center.dy, greaterThan(viewport.size.height * .75));
-        expect(viewport.size.height - before.bottom, greaterThanOrEqualTo(24));
-        // At ordinary text the secondary dismissal follows the primary.
-        final removalInDock = find.descendant(
-          of: find.byType(HazeActionDock),
-          matching: find.text('Keep wallet'),
+        expect(
+          tester.getRect(find.byType(HazeActionDock)).center.dy,
+          greaterThan(viewport.size.height * .75),
+          reason:
+              'The full dock includes the separate dense-layout cancel row.',
         );
-        final lowest =
-            scenario == 'removal' && removalInDock.evaluate().isNotEmpty
-            ? tester.getRect(
-                find
-                    .ancestor(
-                      of: removalInDock.first,
-                      matching: find.bySubtype<ButtonStyleButton>(),
-                    )
-                    .first,
-              )
+        expect(viewport.size.height - before.bottom, greaterThanOrEqualTo(24));
+        final cancel = find.byKey(const ValueKey('review-cancel-request'));
+        final cancelRect = cancel.evaluate().isEmpty
+            ? null
+            : tester.getRect(cancel);
+        final lowest = cancelRect != null && cancelRect.bottom > before.bottom
+            ? cancelRect
             : before;
         if (lowest != before) {
-          expect(lowest.top, greaterThanOrEqualTo(before.bottom - 0.5));
+          expect(lowest.top, greaterThanOrEqualTo(before.bottom));
         }
         expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
         final scrollable = find.byType(Scrollable).first;

@@ -123,7 +123,7 @@ void main() {
       ),
     );
     await app.refreshInventory();
-    expect(app.storageProblem.title, 'Vault locked');
+    expect(app.storageProblem.title, 'Wallet locked');
     expect(app.storageProblem.entryInspectionCode, 'vault_denied');
     expect(
       app.storageProblem.entryInspectionDiagnostic?.phase,
@@ -160,7 +160,7 @@ void main() {
         'inspectionCode': 'IOS-K03',
       });
       await app.refreshInventory();
-      expect(app.storageProblem.title, 'Vault locked');
+      expect(app.storageProblem.title, 'Wallet locked');
       expect(app.storageProblem.entryInspectionCode, 'IOS-K03');
       expect(app.storageProblem.inspectionCode, isNull);
 
@@ -325,7 +325,7 @@ void main() {
       vault.onInspect = () async => throw NativeFailure(failure);
       await app.refreshInventory();
       expect(app.stage, AppStage.storageBlocked);
-      expect(app.storageProblem.title, 'Vault locked');
+      expect(app.storageProblem.title, 'Wallet locked');
       expect(vault.authenticatedInspections, 1);
 
       app.onLifecycle(AppLifecycleState.inactive);

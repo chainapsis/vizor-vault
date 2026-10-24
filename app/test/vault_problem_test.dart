@@ -36,8 +36,19 @@ void main() {
       VaultProblemKind.inconsistent,
       inspectionCode: VaultInspectionCode.iosPolicyMismatch,
     );
-    expect(problem.title, 'Vault records do not match');
+    expect(problem.title, 'Wallet records do not match');
     expect(problem.description, isNot(contains('previous installation')));
+  });
+
+  test('process storage faults require restart without changing admission', () {
+    const restart = VaultProblem.observation(
+      VaultProblemKind.unavailable,
+      inspectionCode: VaultInspectionCode.channelStorage,
+    );
+    const recoverable = VaultProblem.observation(VaultProblemKind.unavailable);
+    expect(restart.requiresRestart, isTrue);
+    expect(restart.canInspect, isTrue);
+    expect(recoverable.requiresRestart, isFalse);
   });
 
   for (final viewport in captureViewports) {
@@ -81,7 +92,8 @@ void main() {
         find.text('Wallet data from a previous installation remains'),
         findsOneWidget,
       );
-      expect(find.text('Remove wallet from this phone'), findsOneWidget);
+      expect(find.text('Remove wallet from this phone'), findsNothing);
+      expect(find.text('Review recovery steps'), findsOneWidget);
       expect(find.text('Create wallet'), findsNothing);
       expect(find.text('IOS-M03'), findsNothing);
       await captureDesignSurface(
@@ -89,10 +101,7 @@ void main() {
         boundaryKey: boundary,
         scenario: 'previous-installation-custody',
         viewport: viewport,
-        primaryControls: [
-          'Inspect storage again',
-          'Remove wallet from this phone',
-        ],
+        primaryControls: ['Check again', 'Review recovery steps'],
       );
     });
   }

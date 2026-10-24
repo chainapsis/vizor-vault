@@ -121,7 +121,7 @@ void main() {
             );
             await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
-            expect(find.text('Inspect storage again'), findsNothing);
+            expect(find.text('Check again'), findsNothing);
             if (surface != 'security-guide') {
               expect(
                 find.text("Your wallet data didn't pass its check"),

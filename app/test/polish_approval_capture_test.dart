@@ -10,6 +10,10 @@ import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/action_dock.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
@@ -17,6 +21,8 @@ import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 
 import 'support/design_capture.dart';
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
 
@@ -39,6 +45,77 @@ void main() {
   );
   for (final dense in [false, true]) {
     for (final brightness in Brightness.values) {
+      testWidgets(
+        'polish restart guidance ${dense ? 'dense' : 'normal'}-${brightness.name}',
+        (tester) async {
+          final size = dense ? const Size(320, 568) : const Size(375, 812);
+          tester.view
+            ..physicalSize = size * 3
+            ..devicePixelRatio = 3
+            ..padding = const FakeViewPadding(top: 141, bottom: 102)
+            ..viewPadding = const FakeViewPadding(top: 141, bottom: 102);
+          tester.platformDispatcher
+            ..textScaleFactorTestValue = dense ? 2 : 1
+            ..platformBrightnessTestValue = brightness;
+          addTearDown(tester.view.reset);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          addTearDown(
+            tester.platformDispatcher.clearPlatformBrightnessTestValue,
+          );
+          final native = CustodyObservationNative();
+          final signer = VaultController(native);
+          final vault = MemoryVaultService()
+            ..onInventory = () async =>
+                throw const NativeFailure('vault_storage');
+          final app = AppController(
+            signer,
+            vaultService: vault,
+            passphraseService: PassphraseFake(),
+          );
+          await app.refreshInventory();
+          final boundary = GlobalKey();
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(brightness),
+                home: ProductShell(controller: app),
+              ),
+            ),
+          );
+          await _frames(tester);
+          expect(find.text('Storage could not be checked'), findsOneWidget);
+          expect(find.text('Check again'), findsNothing);
+          expect(find.text('Remove wallet from this phone'), findsNothing);
+          expect(find.byType(HazeActionDock), findsNothing);
+          final name =
+              'storage-restart-${dense ? 'dense' : 'normal'}-${brightness.name}';
+          await _capture(
+            tester,
+            boundary,
+            name,
+            'guidance',
+            renderPath: 'ProductShell storage inventory failure',
+          );
+          await tester.ensureVisible(find.text('Details for support'));
+          await tester.tap(find.text('Details for support'));
+          await tester.pumpAndSettle();
+          expect(find.text('Storage inspection code: APP-I03'), findsOneWidget);
+          expect(vault.inspections, 1);
+          expect(native.calls, isEmpty);
+          await _capture(
+            tester,
+            boundary,
+            name,
+            'support',
+            renderPath: 'ProductShell storage support disclosure',
+          );
+          await tester.pumpWidget(const SizedBox.shrink());
+          app.dispose();
+          signer.dispose();
+        },
+      );
       for (final (code, title, retry) in [
         ('denied', 'Request not approved', true),
         ('cancelled', 'Request closed', true),
@@ -314,8 +391,9 @@ Future<void> _capture(
   WidgetTester tester,
   GlobalKey key,
   String name,
-  String state,
-) async {
+  String state, {
+  String renderPath = 'SharedRequestScreen canonical round or scan',
+}) async {
   expect(tester.takeException(), isNull);
   final box = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   await tester.runAsync(() async {
@@ -335,7 +413,7 @@ Future<void> _capture(
         'devicePixelRatio': 3,
         'syntheticOnly': true,
         'nativeAuthenticationExecuted': false,
-        'renderPath': 'SharedRequestScreen canonical round or scan',
+        'renderPath': renderPath,
         'logicalSize': [
           tester.view.physicalSize.width / 3,
           tester.view.physicalSize.height / 3,

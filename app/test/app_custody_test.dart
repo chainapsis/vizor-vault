@@ -467,7 +467,7 @@ void main() {
       };
       await app.launchRecovery(RecoveryMode.create);
       expect(app.stage, AppStage.storageBlocked);
-      expect(app.storageProblem.title, 'Vault setup is unverified');
+      expect(app.storageProblem.title, 'Wallet setup could not be confirmed');
       expect(
         app.storageProblem.description,
         isNot(contains('Storage inspection code:')),
@@ -544,7 +544,7 @@ void main() {
       });
       await app.refreshInventory();
       expect(app.stage, AppStage.storageBlocked);
-      expect(app.storageProblem.title, 'Vault locked');
+      expect(app.storageProblem.title, 'Wallet locked');
       expect(vault.authenticatedInspections, 0);
       await app.inspectStorage();
       expect(vault.authenticatedInspections, 1);

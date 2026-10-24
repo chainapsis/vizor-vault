@@ -305,7 +305,7 @@ void main() {
         boundaryKey: boundary,
         scenario: 'ux-followup-storage',
         viewport: viewport,
-        primaryControls: ['Inspect storage again', 'Details for support'],
+        primaryControls: ['Check again', 'Details for support'],
       );
       await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();

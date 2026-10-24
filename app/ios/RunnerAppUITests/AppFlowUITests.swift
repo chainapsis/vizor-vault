@@ -3050,7 +3050,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Back")
     waitForLockedHome()
     XCTAssertFalse(element("Vault storage needs attention").exists)
-    XCTAssertFalse(element("Inspect storage again").exists)
+    XCTAssertFalse(element("Check again").exists)
   }
 
   func testRestoredVaultPhraseCloseReturnsToHome() {
@@ -3549,7 +3549,7 @@ final class AppFlowUITests: XCTestCase {
     authenticate("Return corrupt fixture")
     wait("Your wallet data didn't pass its check")
     XCTAssertFalse(element("Your recovery words").exists)
-    XCTAssertFalse(element("Inspect storage again").exists)
+    XCTAssertFalse(element("Check again").exists)
     XCTAssertFalse(element("Create wallet").exists)
     let faultScreenshot = XCTAttachment(screenshot: app.screenshot())
     faultScreenshot.name = "app-custody-fault-view.png"; faultScreenshot.lifetime = .keepAlways; add(faultScreenshot)
@@ -3559,7 +3559,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate(); wait("Protect a fresh wallet")
     tap("Back to wallet check"); wait("Your wallet data didn't pass its check")
-    XCTAssertFalse(element("Inspect storage again").exists)
+    XCTAssertFalse(element("Check again").exists)
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate(); wait("Your wallet data didn't pass its check")

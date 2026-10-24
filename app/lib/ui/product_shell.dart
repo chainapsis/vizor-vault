@@ -225,12 +225,6 @@ class StorageScreen extends StatelessWidget {
                                 )
                               : null,
                         ),
-                      if (!locked && controller.canOpenRetirement)
-                        HazeSettingsRow(
-                          label: 'Remove wallet from this phone',
-                          destructive: true,
-                          onTap: controller.openRetirement,
-                        ),
                     ],
                   ),
             supportDetails: loading
@@ -239,15 +233,15 @@ class StorageScreen extends StatelessWidget {
           ),
         ),
       ),
-      bottomNavigationBar: loading
+      bottomNavigationBar: loading || problem.requiresRestart
           ? null
           : HazeActionDock(
               key: const ValueKey('storage-primary-action-dock'),
               child: HazeButton(
                 label: problem.canInspect
                     ? locked
-                          ? 'Unlock vault'
-                          : 'Inspect storage again'
+                          ? 'Unlock wallet'
+                          : 'Check again'
                     : 'Review recovery steps',
                 onPressed: problem.canInspect
                     ? controller.busy

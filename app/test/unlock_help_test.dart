@@ -23,7 +23,7 @@ void main() {
       addTearDown(rig.dispose);
       await _pumpShell(tester, rig);
 
-      expect(find.text('Vault locked'), findsOneWidget);
+      expect(find.text('Wallet locked'), findsOneWidget);
       expect(find.text('Trouble unlocking?'), findsOneWidget);
       expect(find.text('Remove wallet from this phone'), findsNothing);
       expect(rig.vault.authenticatedInspections, 0);
@@ -37,7 +37,7 @@ void main() {
       rig.app.openRetirement();
       expect(rig.app.stage, AppStage.recoveryGuide);
       expect(find.text('Trouble unlocking'), findsOneWidget);
-      expect(find.text('Unlock vault'), findsOneWidget);
+      expect(find.text('Unlock wallet'), findsOneWidget);
       expect(rig.vault.authenticatedInspections, 0);
       expect(rig.native.calls, isEmpty);
       expect(find.text('Remove wallet from this phone'), findsNothing);
@@ -72,14 +72,14 @@ void main() {
       addTearDown(rig.dispose);
       await _pumpShell(tester, rig);
 
-      await tester.tap(find.text('Unlock vault'));
+      await tester.tap(find.text('Unlock wallet'));
       await tester.pumpAndSettle();
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(
         rig.app.storageProblem.kind,
         VaultProblemKind.authenticationRequired,
       );
-      expect(find.text('Vault locked'), findsOneWidget);
+      expect(find.text('Wallet locked'), findsOneWidget);
       expect(find.textContaining('Storage inspection code:'), findsNothing);
       expect(find.text('Trouble unlocking?'), findsOneWidget);
       expect(find.text('Review recovery steps'), findsNothing);
@@ -89,7 +89,7 @@ void main() {
       await tester.tap(find.text('Trouble unlocking?'));
       await tester.pumpAndSettle();
       expect(rig.app.recoveryTopic, RecoveryTopic.unlockHelp);
-      await tester.tap(find.text('Unlock vault'));
+      await tester.tap(find.text('Unlock wallet'));
       await tester.pumpAndSettle();
 
       expect(attempts, 2);
@@ -102,7 +102,7 @@ void main() {
       expect(find.text('Remove wallet from this phone'), findsNothing);
       expect(rig.native.calls, isEmpty);
 
-      await tester.tap(find.text('Unlock vault'));
+      await tester.tap(find.text('Unlock wallet'));
       await tester.pumpAndSettle();
 
       expect(attempts, 3);
@@ -126,7 +126,7 @@ void main() {
     addTearDown(rig.dispose);
     await _pumpShell(tester, rig);
 
-    await tester.tap(find.text('Unlock vault'));
+    await tester.tap(find.text('Unlock wallet'));
     await tester.pumpAndSettle();
 
     expect(rig.vault.authenticatedInspections, 1);
@@ -154,14 +154,14 @@ void main() {
     addTearDown(rig.dispose);
     await _pumpShell(tester, rig);
 
-    await tester.tap(find.text('Unlock vault'));
+    await tester.tap(find.text('Unlock wallet'));
     await tester.pumpAndSettle();
     expect(rig.app.stage, AppStage.storageBlocked);
     expect(
       rig.app.storageProblem.kind,
       VaultProblemKind.authenticationRequired,
     );
-    expect(find.text('Vault locked'), findsOneWidget);
+    expect(find.text('Wallet locked'), findsOneWidget);
     expect(find.textContaining('Storage inspection code:'), findsNothing);
     expect(find.text('Review recovery steps'), findsNothing);
     expect(find.text('Remove wallet from this phone'), findsNothing);
@@ -170,7 +170,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(rig.app.recoveryTopic, RecoveryTopic.unlockHelp);
     expect(rig.app.canOpenRetirement, isFalse);
-    await tester.tap(find.text('Unlock vault'));
+    await tester.tap(find.text('Unlock wallet'));
     await tester.pumpAndSettle();
     expect(attempts, 2);
     expect(rig.app.stage, AppStage.shell);
@@ -190,7 +190,7 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(rig.app.stage, AppStage.storageBlocked);
-    expect(find.text('Vault locked'), findsOneWidget);
+    expect(find.text('Wallet locked'), findsOneWidget);
     expect(find.text('Trouble unlocking?'), findsOneWidget);
     expect(rig.vault.authenticatedInspections, 0);
     expect(rig.native.calls, isEmpty);
@@ -232,7 +232,7 @@ void main() {
 
           final action = find
               .ancestor(
-                of: find.text('Unlock vault'),
+                of: find.text('Unlock wallet'),
                 matching: find.bySubtype<ButtonStyleButton>(),
               )
               .first;
@@ -250,10 +250,10 @@ void main() {
             boundaryKey: boundary,
             scenario: 'unlock-help-${platform.name}',
             viewport: viewport,
-            primaryControls: const ['Unlock vault', 'Back'],
+            primaryControls: const ['Unlock wallet', 'Back'],
             evidence: {
               'fixture': 'public synthetic IOS-K03 storage observation',
-              'route': 'Vault locked -> Trouble unlocking',
+              'route': 'Wallet locked -> Trouble unlocking',
               'presentationPlatform': platform.name,
               'platformAuthenticationExecuted': false,
               'capturePosition': 'initial viewport',

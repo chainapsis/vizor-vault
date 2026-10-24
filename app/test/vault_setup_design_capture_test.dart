@@ -187,7 +187,7 @@ void main() {
             if (scene == 'protection-android' || scene == 'protection-ios')
               'Create wallet',
             if (scene == 'protection-unsupported') 'Check protection again',
-            if (scene.startsWith('unlock-')) 'Unlock vault',
+            if (scene.startsWith('unlock-')) 'Unlock wallet',
             if (scene == 'device-guide' || scene == 'exposure-guide') 'Back',
             if (scene.startsWith('phrase-')) 'Slide to view words',
           ],

@@ -18,16 +18,16 @@ class UnlockHelpScreen extends StatelessWidget {
       (
         'Unlocking didn’t finish',
         android
-            ? 'Tap Unlock vault and enter your phone’s PIN, pattern or password.'
-            : 'Tap Unlock vault and enter your phone’s passcode.',
+            ? 'Tap Unlock wallet and enter your phone’s PIN, pattern or password.'
+            : 'Tap Unlock wallet and enter your phone’s passcode.',
       ),
       (
         android
             ? 'Screen lock is temporarily locked'
             : 'The phone’s passcode is temporarily locked',
         android
-            ? 'Unlock this phone with your PIN, pattern or password, then come back and tap Unlock vault.'
-            : 'Unlock this phone from its Lock Screen with your passcode, then come back and tap Unlock vault.',
+            ? 'Unlock this phone with your PIN, pattern or password, then come back and tap Unlock wallet.'
+            : 'Unlock this phone from its Lock Screen with your passcode, then come back and tap Unlock wallet.',
       ),
       (
         android
@@ -84,7 +84,7 @@ class UnlockHelpScreen extends StatelessWidget {
       ),
       bottomNavigationBar: HazeActionDock(
         child: HazeButton(
-          label: 'Unlock vault',
+          label: 'Unlock wallet',
           onPressed: controller.canOpenRecoveryGuide
               ? controller.unlockFromHelp
               : null,

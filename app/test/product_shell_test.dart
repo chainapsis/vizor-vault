@@ -569,7 +569,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Vault records do not match'), findsOneWidget);
+    expect(find.text('Wallet records do not match'), findsOneWidget);
     expect(find.text('Create wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     vault.state = VaultState.missing;
@@ -584,7 +584,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Protected storage is missing'), findsOneWidget);
     expect(
-      find.textContaining('protected vault needed by this app'),
+      find.textContaining('Your wallet data could not be found'),
       findsOneWidget,
     );
     expect(find.text('Create wallet'), findsNothing);
@@ -620,7 +620,7 @@ void main() {
     expect(find.text('Scan request'), findsNothing);
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Inspect storage again'));
+    await tester.tap(find.text('Check again'));
     await tester.pumpAndSettle();
     expect(vault.inspections, 2);
     expect(find.text('Details for support'), findsOneWidget);
@@ -708,8 +708,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         final advice = find.text(
-          'Close this app completely, then reopen it to check storage again. '
-          'This check does not access recovery words or sign a transaction.',
+          'Close this app completely, then reopen it to check your wallet.',
         );
         expect(find.text('Storage could not be checked'), findsOneWidget);
         expect(advice, findsOneWidget);
@@ -722,23 +721,19 @@ void main() {
           boundaryKey: boundary,
           scenario: 'startup-storage-restart',
           viewport: viewport,
-          primaryControls: ['Inspect storage again'],
+          primaryControls: const [],
         );
-        await tester.tap(find.text('Inspect storage again'));
-        await tester.pumpAndSettle();
-        expect(vault.inspections, 2);
+        expect(find.text('Check again'), findsNothing);
+        expect(vault.inspections, 1);
         expect(advice, findsOneWidget);
         expect(find.text('Scan request'), findsNothing);
         expect(native.calls, isEmpty);
         await tester.scrollUntilVisible(find.text('Details for support'), 180);
         await tester.tap(find.text('Details for support'));
         await tester.pumpAndSettle();
-        expect(
-          find.text('Vault inspection error: vault_storage'),
-          findsOneWidget,
-        );
+        expect(find.text('Storage inspection code: APP-I03'), findsOneWidget);
         await tester.ensureVisible(
-          find.text('Vault inspection error: vault_storage'),
+          find.text('Storage inspection code: APP-I03'),
         );
         await tester.pumpAndSettle();
         await captureDesignSurface(
@@ -779,11 +774,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Vault locked'), findsOneWidget);
-      expect(find.text('Vault setup is unverified'), findsNothing);
+      expect(find.text('Wallet locked'), findsOneWidget);
+      expect(find.text('Wallet setup could not be confirmed'), findsNothing);
       expect(find.textContaining('Storage inspection code:'), findsNothing);
       expect(vault.authenticatedInspections, 0);
-      await tester.tap(find.text('Unlock vault'));
+      await tester.tap(find.text('Unlock wallet'));
       await tester.pumpAndSettle();
       expect(vault.authenticatedInspections, 1);
       expect(find.text('Ready to sign'), findsOneWidget);
