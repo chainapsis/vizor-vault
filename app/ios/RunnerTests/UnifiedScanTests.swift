@@ -41,6 +41,7 @@ final class UnifiedScanTests: XCTestCase {
     var adoptedOwner: IOSVaultStorageGate.Owner?
     var addressNative: ((VaultQrLifetimeLeaseResult?) -> Void)?
     var cameraRegistered = true
+    let addressValidator: ([UInt8]) -> Bool
     lazy var coordinator = IOSUnifiedScanCoordinator(
       now: { self.now },
       storageGate: gate,
@@ -55,7 +56,7 @@ final class UnifiedScanTests: XCTestCase {
       },
       adoptRoundNative: { _, _, completion in completion(nil) },
       cancelNeutral: { _ in self.neutralCancels += 1; return self.cancelStatus },
-      validateAddress: { _ in true },
+      validateAddress: { self.addressValidator($0) },
       registerCamera: { _ in self.cameraRegistered },
       clearCamera: { _ in },
       completeCamera: { _ in true },
@@ -76,7 +77,13 @@ final class UnifiedScanTests: XCTestCase {
       },
       event: { self.events.append($0) })
 
-    init(begin: VaultQrLifetimeLeaseResult) { self.begin = begin }
+    init(
+      begin: VaultQrLifetimeLeaseResult,
+      validateAddress: @escaping ([UInt8]) -> Bool = { _ in true }
+    ) {
+      self.begin = begin
+      addressValidator = validateAddress
+    }
 
     private func token(_ seed: UInt8) -> VaultNativeToken {
       var value = VaultNativeToken()
@@ -248,7 +255,7 @@ final class UnifiedScanTests: XCTestCase {
   }
 
   func testUnsupportedResultIsPublishedOnceAndInactiveDoesNotRetireOwner() throws {
-    let rig = Rig(begin: begin())
+    let rig = Rig(begin: begin(), validateAddress: { _ in false })
     let response = try rig.coordinator.start(id: id).get()
     let alias = response["handle"] as! String
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "not supported"), .unsupported)
