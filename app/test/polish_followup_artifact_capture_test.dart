@@ -27,6 +27,7 @@ import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/retirement_screen.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
+import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 
@@ -508,6 +509,7 @@ Future<void> _captureUnifiedSurfaces(
   await app.openUnifiedScan();
   await tester.pumpAndSettle();
   expect(app.stage, AppStage.unifiedScan);
+  expect(find.byType(SharedScanPresentation), findsOneWidget);
   expect(find.text('Scan request'), findsOneWidget);
   expect(find.text(UnifiedScanController.guidance), findsOneWidget);
   await _captureFullRange(
@@ -536,7 +538,7 @@ Future<void> _captureUnifiedSurfaces(
   );
   await tester.pump();
   expect(app.unified.phase, UnifiedScanPhase.scanning);
-  expect(find.text(UnifiedScanController.guidance), findsOneWidget);
+  expect(find.text(UnifiedScanController.unsupportedMessage), findsOneWidget);
   await _captureFullRange(
     tester,
     boundary: boundary,
@@ -545,7 +547,7 @@ Future<void> _captureUnifiedSurfaces(
     primaryControls: const ['Cancel'],
     evidence: const {
       'nativeEvent': 'unsupported_qr',
-      'visiblePolicy': 'return to neutral guidance without persistent error',
+      'visiblePolicy': 'show inline unsupported QR feedback while scanning',
       'cameraInput': 'synthetic black host surface',
       'nativeScannerClaimed': false,
       'nativeUiClaimed': false,

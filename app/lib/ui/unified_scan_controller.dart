@@ -64,6 +64,8 @@ final class UnifiedScanController extends ChangeNotifier {
 
   static const guidance =
       'Show a signing request or receiving address from your wallet app.';
+  static const unsupportedMessage =
+      "This QR isn't a request or address from your wallet app.";
   static const cleanupMessage =
       'Vizor Vault could not finish closing this scan. Close and reopen the app.';
   static const expiredMessage =
@@ -269,8 +271,8 @@ final class UnifiedScanController extends ChangeNotifier {
     switch (event) {
       case UnifiedScanUnsupported():
         if (phase != UnifiedScanPhase.scanning) return;
-        if (message != guidance) {
-          message = guidance;
+        if (message != unsupportedMessage) {
+          message = unsupportedMessage;
           _notify();
         }
       case UnifiedScanCandidate(:final lifetime):

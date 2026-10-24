@@ -19,6 +19,7 @@ import 'request_controller.dart' show RequestPhase;
 import 'review_presentation.dart';
 import 'review_route.dart';
 import 'scroll_affordance.dart';
+import 'shared_scan_layout.dart';
 import 'shared_request_controller.dart';
 import 'slide_to_approve.dart';
 import 'spend_review_body.dart';
@@ -120,7 +121,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
   ) {
     final receiving = handle != null && id != null;
     final verifying = controller.phase == RequestPhase.verifying;
-    final roundLabel = _visibleRoundLabel(controller);
     final pending = controller.busy || receiving;
     final refusal =
         controller.message == SharedRequestController.unsupportedAddressMessage;
@@ -131,9 +131,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
               0.0,
               0.95,
             );
-    final largeScan =
-        MediaQuery.textScalerOf(context).scale(16) >= 24 ||
-        MediaQuery.sizeOf(context).height < 640;
     final scanMessage =
         verifying
             ? 'Checking this request…'
@@ -142,136 +139,76 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
             : estimate == null
             ? 'Point your camera at the request'
             : 'Receiving request… ${(estimate * 100).floor()}% estimated';
-    Widget viewport(double maxSide) => HazeScanViewport(
-      maxSide: maxSide,
-      camera:
-          receiving && !verifying
-              ? _camera(id, handle)
-              : const ColoredBox(color: Colors.black),
-      verifying: verifying,
-      progress: estimate,
-      message: scanMessage,
-    );
+    if (pending) {
+      return _ReviewPhaseSemantics(
+        phase: controller.phase,
+        child: SharedScanPresentation(
+          camera:
+              receiving && !verifying
+                  ? _camera(id, handle)
+                  : const ColoredBox(color: Colors.black),
+          message: scanMessage,
+          progress: estimate,
+          verifying: verifying,
+          trailing: _remainingRoundClose(controller),
+          onCancel: widget.onExit,
+        ),
+      );
+    }
     return _ReviewPhaseSemantics(
       phase: controller.phase,
       child: Scaffold(
         appBar: hazeAppBar(
           context,
-          title: const Text('Step 1 of 2'),
+          title: const Text('Scan request'),
           trailing: _remainingRoundClose(controller),
         ),
         body: SafeArea(
           child: HazePage(
-            child: LayoutBuilder(
-              builder: (context, bounds) {
-                double textHeight(String text) {
-                  final painter = TextPainter(
-                    text: TextSpan(
-                      text: text,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    textDirection: Directionality.of(context),
-                    textScaler: MediaQuery.textScalerOf(context),
-                  )..layout(maxWidth: bounds.maxWidth);
-                  final height = painter.height;
-                  painter.dispose();
-                  return height;
-                }
-
-                final cameraSide = (bounds.maxHeight -
-                        textHeight(scanMessage) -
-                        34 -
-                        (roundLabel == null ? 0 : textHeight(roundLabel) + 12))
-                    .clamp(0.0, bounds.maxWidth);
-                return pending
-                    ? ScrollAffordance(
-                      fadeEnabled: false,
-                      builder:
-                          (scroll) => SingleChildScrollView(
-                            controller: scroll,
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                minHeight: bounds.maxHeight,
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if (roundLabel != null) ...[
-                                    Text(roundLabel),
-                                    const SizedBox(height: 12),
-                                  ],
-                                  if (largeScan) ...[
-                                    viewport(cameraSide),
-                                    const SizedBox(height: 16),
-                                  ],
-                                  if (!largeScan)
-                                    const Text(
-                                      'Scan the request shown in your wallet app.',
-                                    ),
-                                  if (!largeScan) ...[
-                                    const SizedBox(height: 24),
-                                    viewport(cameraSide),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ),
-                    )
-                    : HazeStatusPanel(
-                      icon:
-                          _requestStatusPresentation(
-                            controller,
-                            refusal: refusal,
-                          ).icon,
-                      title:
-                          _requestStatusPresentation(
-                            controller,
-                            refusal: refusal,
-                          ).title,
-                      message:
-                          controller.message ??
-                          'Show the request QR in your wallet app, then scan it here.',
-                      centerContent: true,
-                      primary: const SizedBox.shrink(),
-                      supportDetails: _supportDetails(controller),
-                    );
-              },
+            child: HazeStatusPanel(
+              icon:
+                  _requestStatusPresentation(
+                    controller,
+                    refusal: refusal,
+                  ).icon,
+              title:
+                  _requestStatusPresentation(
+                    controller,
+                    refusal: refusal,
+                  ).title,
+              message:
+                  controller.message ??
+                  'Show the request QR in your wallet app, then scan it here.',
+              centerContent: true,
+              primary: const SizedBox.shrink(),
+              supportDetails: _supportDetails(controller),
             ),
           ),
         ),
         bottomNavigationBar: HazeActionDock(
-          child:
-              pending
-                  ? HazeButton(
-                    label: 'Cancel',
-                    kind: HazeButtonKind.secondary,
-                    onPressed: widget.onExit,
-                  )
-                  : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (controller.canStart &&
-                          !_needsNewPreparation(controller))
-                        HazeButton(
-                          label:
-                              controller.message ==
-                                      SharedRequestController.expiredMessage
-                                  ? 'Scan new request'
-                                  : 'Try again',
-                          onPressed: controller.start,
-                        ),
-                      HazeButton(
-                        label: 'Close request',
-                        kind:
-                            _needsNewPreparation(controller)
-                                ? HazeButtonKind.primary
-                                : HazeButtonKind.secondary,
-                        onPressed: widget.onExit,
-                      ),
-                    ],
-                  ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (controller.canStart && !_needsNewPreparation(controller))
+                HazeButton(
+                  label:
+                      controller.message ==
+                              SharedRequestController.expiredMessage
+                          ? 'Scan new request'
+                          : 'Try again',
+                  onPressed: controller.start,
+                ),
+              HazeButton(
+                label: 'Close request',
+                kind:
+                    _needsNewPreparation(controller)
+                        ? HazeButtonKind.primary
+                        : HazeButtonKind.secondary,
+                onPressed: widget.onExit,
+              ),
+            ],
+          ),
         ),
       ),
     );

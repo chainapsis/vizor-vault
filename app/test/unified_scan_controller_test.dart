@@ -291,9 +291,10 @@ void main() {
   );
 
   test(
-    'unsupported guidance deduplicates and stale identity is ignored',
+    'unsupported feedback deduplicates and stale identity is ignored',
     () async {
       final value = rig();
+      value.service.hiddenReply = Completer<UnifiedScanSelection>();
       var notifications = 0;
       value.controller.addListener(() => notifications++);
       await value.controller.start();
@@ -301,7 +302,10 @@ void main() {
       value.service.eventsController.add(
         _event(value.service.session, 'unsupported'),
       );
-      expect(value.controller.message, UnifiedScanController.guidance);
+      expect(
+        value.controller.message,
+        UnifiedScanController.unsupportedMessage,
+      );
       final once = notifications;
       value.service.eventsController.add(
         _event(value.service.session, 'unsupported'),
@@ -312,6 +316,29 @@ void main() {
       expect(notifications, once);
       expect(once, baseline + 1);
       expect(value.prepared, isEmpty);
+
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+      expect(value.controller.phase, UnifiedScanPhase.candidate);
+      expect(value.controller.message, isNull);
+
+      value.service.hiddenReply!.complete(value.service.selection!);
+      await _flush();
+      expect(value.controller.phase, UnifiedScanPhase.idle);
+      expect(value.controller.message, isNull);
+
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'unsupported'),
+      );
+      expect(
+        value.controller.message,
+        UnifiedScanController.unsupportedMessage,
+      );
+      await value.controller.close();
+      expect(value.controller.message, isNull);
     },
   );
 

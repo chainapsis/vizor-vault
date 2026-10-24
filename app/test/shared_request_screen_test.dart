@@ -20,6 +20,7 @@ import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
+import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 
 import 'support/design_capture.dart';
@@ -1545,11 +1546,11 @@ void main() {
       await value.controller.start();
       await _mountScreen(tester, value);
 
-      expect(find.text('Step 1 of 2'), findsOneWidget);
-      expect(find.text('Scan the request'), findsNothing);
+      expect(find.byType(SharedScanPresentation), findsOneWidget);
+      expect(find.text('Scan request'), findsOneWidget);
       expect(
         find.text('Scan the request shown in your wallet app.'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.text('Cancel'), findsOneWidget);
       expect(
