@@ -217,6 +217,11 @@ void main() {
       testWidgets('capture actual ${entry.key} at ${viewport.name}', (
         tester,
       ) async {
+        final primaryControls = switch ((entry.key, viewport.textScale)) {
+          ('account-consent', 2) => const ['Show QR'],
+          ('removal', 2) => const ['Remove wallet'],
+          _ => entry.value,
+        };
         configureCaptureViewport(tester, viewport, safeArea: true);
         final rig = await _productRig(entry.key);
         var rigDisposed = false;
@@ -237,8 +242,8 @@ void main() {
           ),
         );
         await _renderStableFrame(tester);
-        if (entry.value.isNotEmpty) {
-          await _makeVisible(tester, entry.value.first);
+        if (primaryControls.isNotEmpty) {
+          await _makeVisible(tester, primaryControls.first);
         } else if (entry.key == 'settings' && viewport.textScale == 2) {
           await _makeVisible(tester, 'Privacy');
         }
@@ -250,9 +255,23 @@ void main() {
           );
         }
         if (viewport.textScale == 2) {
-          _expectActionPlacement(tester, entry.value);
+          _expectActionPlacement(tester, primaryControls);
         }
-        final controlPlacements = _controlPlacements(tester, entry.value);
+        final fullSemanticLabel = switch (entry.key) {
+          'account-consent' => 'Slide to show QR',
+          'removal' => 'Slide to remove',
+          _ => null,
+        };
+        if (fullSemanticLabel != null) {
+          final semantics = tester.ensureSemantics();
+          expect(find.semantics.byLabel(fullSemanticLabel), findsOneWidget);
+          semantics.dispose();
+          if (viewport.textScale == 2) {
+            expect(_text(fullSemanticLabel), findsNothing);
+            expect(_text(primaryControls.single), findsWidgets);
+          }
+        }
+        final controlPlacements = _controlPlacements(tester, primaryControls);
         String? focusEvidence;
         if (viewport.textScale == 2 &&
             const {'create', 'restore'}.contains(entry.key)) {
@@ -275,7 +294,7 @@ void main() {
           boundaryKey: boundary,
           scenario: entry.key,
           viewport: viewport,
-          primaryControls: entry.value,
+          primaryControls: primaryControls,
           focusEvidence: focusEvidence,
           evidence: {
             'fixture': entry.key == 'account-reveal'
