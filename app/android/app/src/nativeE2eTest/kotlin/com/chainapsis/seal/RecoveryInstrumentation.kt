@@ -2771,9 +2771,21 @@ class RecoveryInstrumentation : Instrumentation() {
         )
         if (completeResponse && fixture.finalRound) {
             clickFlutter("Done")
-            awaitSigningRoundHome()
+            awaitSigningRoundHome(expectedOwners = 0)
+            check(flutterNode("Scan request", action = true)?.isVisibleToUser == true)
+            fun retainedResponseCard(node: AccessibilityNodeInfo): Boolean {
+                if (accessibilityLines(node).any {
+                    it.startsWith("Response shown") || it == "Show response again"
+                }) return true
+                repeat(node.childCount) { index ->
+                    node.getChild(index)?.let { if (retainedResponseCard(it)) return true }
+                }
+                return false
+            }
+            check(!retainedResponseCard(checkNotNull(uiAutomation.rootInActiveWindow)))
         } else if (completeResponse) {
             awaitFlutter("Scan next request")
+            mainNow { check(activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == 1) }
         }
         val readDelta = E2EVaultKeys.protectedReads.get() - reads
         val authDelta = activity.testAuth.snapshot().length() - auth

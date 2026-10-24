@@ -823,6 +823,7 @@ final class AppFlowUITests: XCTestCase {
     // Final-round Done terminally retires the exact owner before Home.
     tap("Done")
     waitForLockedHome()
+    assertFinalSigningHomeHasNoResponseCard()
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 
@@ -876,6 +877,7 @@ final class AppFlowUITests: XCTestCase {
     captureCanonicalSigningRoundResponse(profile: profile, suffix: "signed-response")
     tap("Done")
     waitForLockedHome()
+    assertFinalSigningHomeHasNoResponseCard()
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 
@@ -941,6 +943,7 @@ final class AppFlowUITests: XCTestCase {
     // Final-round Done retires the exact owner before returning Home.
     tap("Done")
     waitForLockedHome()
+    assertFinalSigningHomeHasNoResponseCard()
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 
@@ -999,6 +1002,13 @@ final class AppFlowUITests: XCTestCase {
     app.activate()
     waitForLockedHome()
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+  }
+
+  private func assertFinalSigningHomeHasNoResponseCard() {
+    XCTAssertTrue(element("Scan request").isHittable && element("Scan request").isEnabled)
+    XCTAssertFalse(app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Response shown")).firstMatch.exists)
+    XCTAssertFalse(element("Show response again").exists)
   }
 
   private func prepareCanonicalSigningRoundWallet() {
