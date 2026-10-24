@@ -138,26 +138,8 @@ class _SlideToApproveState extends State<SlideToApprove>
         : null;
   }
 
-  double _compactExtent(BuildContext context) {
-    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
-    return (HazeSizing.action * scale).clamp(HazeSizing.action, 80).toDouble();
-  }
-
-  double _trackHeight(BuildContext context, double availableWidth) {
-    final compactExtent = _compactExtent(context);
-    final labelWidth = availableWidth.isFinite
-        ? math.max(0.0, availableWidth - _knobDiameter - 20)
-        : double.infinity;
-    final label = TextPainter(
-      text: TextSpan(text: widget.label, style: HazeType.action),
-      textDirection: Directionality.of(context),
-      textAlign: TextAlign.center,
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout(maxWidth: labelWidth);
-    final height = math.max(compactExtent, label.height + 16);
-    label.dispose();
-    return height;
-  }
+  double _trackHeight(BuildContext context, double availableWidth) =>
+      _approvalTrackHeight(context, availableWidth, widget.label);
 
   void _completeIntent() {
     if (!mounted || !widget.enabled || _completed) return;
@@ -494,6 +476,7 @@ class ReviewApprovalDock extends StatelessWidget {
     required this.onCancel,
     this.enabled = true,
     this.summary,
+    this.progressLabel,
     this.onProgressChanged,
     this.label = 'Slide to sign',
     this.cancelLabel = 'Cancel request',
@@ -505,6 +488,7 @@ class ReviewApprovalDock extends StatelessWidget {
   final VoidCallback onCancel;
   final bool enabled;
   final Widget? summary;
+  final String? progressLabel;
   final String label;
   final String cancelLabel;
   final ApprovalTone tone;
@@ -512,6 +496,57 @@ class ReviewApprovalDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cancel = Semantics(
+      button: true,
+      label: cancelLabel,
+      onTap: onCancel,
+      child: ExcludeSemantics(
+        child: Material(
+          key: const ValueKey('review-cancel-request'),
+          color: context.raisedSurface,
+          borderRadius: BorderRadius.circular(HazeRadii.control),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(HazeRadii.control),
+            onTap: onCancel,
+            child: SizedBox.square(
+              dimension: HazeSizing.iconTarget,
+              child: const Icon(Icons.close_rounded),
+            ),
+          ),
+        ),
+      ),
+    );
+    final approval = progressLabel == null
+        ? SlideToApprove(
+            binding: binding,
+            onCompleted: onCompleted,
+            enabled: enabled,
+            label: label,
+            tone: tone,
+            onProgressChanged: onProgressChanged,
+          )
+        : LayoutBuilder(
+            builder: (context, bounds) => SizedBox(
+              height: _approvalTrackHeight(context, bounds.maxWidth, label),
+              child: Semantics(
+                key: const ValueKey('review-approval-progress'),
+                liveRegion: true,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(progressLabel!, style: HazeType.action),
+                    const SizedBox(height: HazeSpacing.xxs),
+                    LinearProgressIndicator(
+                      minHeight: 6,
+                      borderRadius: BorderRadius.circular(3),
+                      color: context.seal,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
     return HazeActionDock(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -521,45 +556,44 @@ class ReviewApprovalDock extends StatelessWidget {
             summary,
             const SizedBox(height: HazeSpacing.sm),
           ],
-          Row(
-            children: [
-              Semantics(
-                button: true,
-                label: cancelLabel,
-                onTap: onCancel,
-                child: ExcludeSemantics(
-                  child: Material(
-                    key: const ValueKey('review-cancel-request'),
-                    color: context.raisedSurface,
-                    borderRadius: BorderRadius.circular(HazeRadii.control),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(HazeRadii.control),
-                      onTap: onCancel,
-                      child: SizedBox.square(
-                        dimension: HazeSizing.iconTarget,
-                        child: const Icon(Icons.close_rounded),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: HazeSpacing.sm),
-              Expanded(
-                child: SlideToApprove(
-                  binding: binding,
-                  onCompleted: onCompleted,
-                  enabled: enabled,
-                  label: label,
-                  tone: tone,
-                  onProgressChanged: onProgressChanged,
-                ),
-              ),
-            ],
-          ),
+          if (usesCompactConsentLayout(context)) ...[
+            approval,
+            const SizedBox(height: HazeSpacing.xs),
+            Align(alignment: AlignmentDirectional.centerStart, child: cancel),
+          ] else
+            Row(
+              children: [
+                cancel,
+                const SizedBox(width: HazeSpacing.sm),
+                Expanded(child: approval),
+              ],
+            ),
         ],
       ),
     );
   }
+}
+
+double _approvalTrackHeight(BuildContext context, double width, String label) {
+  final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+  final compactExtent = (HazeSizing.action * scale)
+      .clamp(HazeSizing.action, 80)
+      .toDouble();
+  const knobDiameter = HazeSizing.action - 8;
+  final painter =
+      TextPainter(
+        text: TextSpan(text: label, style: HazeType.action),
+        textDirection: Directionality.of(context),
+        textAlign: TextAlign.center,
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(
+        maxWidth: width.isFinite
+            ? math.max(0.0, width - knobDiameter - 20)
+            : double.infinity,
+      );
+  final height = math.max(compactExtent, painter.height + 16);
+  painter.dispose();
+  return height;
 }
 
 class _LeadingClipper extends CustomClipper<Rect> {

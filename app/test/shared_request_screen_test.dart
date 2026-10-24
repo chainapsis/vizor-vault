@@ -874,15 +874,12 @@ void main() {
     expect(value.controller.phase, RequestPhase.authorizing);
     expect(value.controller.review, same(frozen));
     await tester.scrollUntilVisible(
-      find.text('Follow the system prompt to sign this migration transaction.'),
+      find.text('Approve migration'),
       240,
       scrollable: find.byType(Scrollable).first,
     );
     await _pumpFrames(tester);
-    expect(
-      find.text('Follow the system prompt to sign this migration transaction.'),
-      findsOneWidget,
-    );
+    expect(find.text('Approve migration'), findsOneWidget);
 
     finish.complete({
       'version': 1,

@@ -272,6 +272,19 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
       final authorizing = controller.phase == RequestPhase.authorizing;
+      final signingInstruction = votingRound != null
+          ? 'Approve voting delegation'
+          : shielding
+          ? 'Approve shielding'
+          : migrationOutput != null
+          ? 'Approve migration'
+          : batchRound
+          ? 'Approve ${roundReview.members.length} transactions'
+          : linkedReview != null ||
+                operationReview?.presentationKind ==
+                    TransparentOperationPresentation.linkedPayment
+          ? 'Approve linked transactions'
+          : 'Approve payment';
       final responseAmount =
           votingRound?.delegatedAmountZat ??
           (singleRoundReview == null
@@ -324,34 +337,26 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
         return _scanPage(controller, id, handle);
       }
 
+      final compactReview = showingReview && usesCompactConsentLayout(context);
+      final pageTitle = showingResponse
+          ? 'Show to your wallet app'
+          : showingReview
+          ? votingRound != null
+                ? 'Delegate voting power'
+                : shielding
+                ? 'Review shielding'
+                : batchRound
+                ? 'Review transactions'
+                : (migrationOutput == null
+                      ? 'Review payment'
+                      : 'Review migration')
+          : 'Scan request';
       return ReviewMotion(
         progress: _approvalProgress,
         child: Scaffold(
-          appBar: hazeAppBar(
-            context,
-            title: Text(
-              showingResponse
-                  ? 'Show to your wallet app'
-                  : showingReview
-                  ? votingRound != null
-                        ? 'Delegate voting power'
-                        : shielding
-                        ? 'Review shielding'
-                        : batchRound
-                        ? 'Review transactions'
-                        : (migrationOutput == null
-                              ? 'Review payment'
-                              : 'Review migration')
-                  : 'Scan request',
-            ),
-            trailing: showingReview || showingResponse
-                ? null
-                : IconButton(
-                    tooltip: 'Close request',
-                    onPressed: widget.onExit,
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-          ),
+          appBar: compactReview
+              ? null
+              : hazeAppBar(context, title: Text(pageTitle)),
           body: _ReviewPhaseSemantics(
             phase: controller.phase,
             child: SafeArea(
@@ -390,6 +395,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                   ? MainAxisAlignment.center
                                   : MainAxisAlignment.start,
                               children: [
+                                if (compactReview) ...[
+                                  Text(
+                                    pageTitle,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .headlineMedium,
+                                  ),
+                                  const SizedBox(height: 12),
+                                ],
                                 if (roundLabel != null) ...[
                                   Text(roundLabel),
                                   const SizedBox(height: 12),
@@ -536,8 +550,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                     cautionLabels: const {'Zcash testnet'},
                                   ),
                                   const SizedBox(height: 12),
-                                  if (!authorizing &&
-                                      controller.hasTimedBudget &&
+                                  if (controller.hasTimedBudget &&
                                       controller.remaining <=
                                           const Duration(minutes: 1)) ...[
                                     _PhaseTime(
@@ -572,29 +585,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                             showSigningAccount: false,
                                           ),
                                   ),
-                                  if (authorizing) ...[
-                                    const SizedBox(height: 16),
-                                    const LinearProgressIndicator(),
-                                    const SizedBox(height: 12),
-                                    Text(
-                                      votingRound != null
-                                          ? 'Follow the system prompt to sign this voting delegation.'
-                                          : migrationOutput == null
-                                          ? operationReview != null
-                                                ? shielding
-                                                      ? 'Follow the system prompt to shield these funds.'
-                                                      : operationReview
-                                                                .presentationKind ==
-                                                            TransparentOperationPresentation
-                                                                .linkedPayment
-                                                      ? 'Follow the system prompt to sign both linked transactions.'
-                                                      : 'Follow the system prompt to sign this payment.'
-                                                : linkedReview == null
-                                                ? 'Follow the system prompt to sign this payment.'
-                                                : 'Follow the system prompt to sign both linked transactions.'
-                                          : 'Follow the system prompt to sign this migration transaction.',
-                                    ),
-                                  ],
                                 ],
                               ],
                             ),
@@ -621,6 +611,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                   binding:
                       '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
                   enabled: controller.canApprove,
+                  progressLabel: authorizing ? signingInstruction : null,
                   label: votingRound != null
                       ? 'Slide to delegate'
                       : shielding
@@ -664,7 +655,7 @@ String? _visibleRoundLabel(SharedRequestController controller) {
   if (index == null || count == null || count <= 1 || index >= count) {
     return null;
   }
-  return 'Round ${index + 1} of $count';
+  return 'Request ${index + 1} of $count';
 }
 
 ({IconData icon, String title}) _requestStatusPresentation(

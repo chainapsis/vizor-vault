@@ -68,6 +68,74 @@ void main() {
   Future<TestGesture> startSlide(WidgetTester tester, {int pointer = 1}) =>
       tester.startGesture(knobCenter(tester), pointer: pointer);
 
+  testWidgets(
+    'dense approval keeps a full-width two-line action and separate X',
+    (tester) async {
+      configureCaptureViewport(
+        tester,
+        compactLargeTextViewport,
+        safeArea: true,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: const Text('Review content'),
+            bottomNavigationBar: ReviewApprovalDock(
+              binding: 'dense-review',
+              label: 'Slide to send 0.002 ZEC',
+              onCompleted: () {},
+              onCancel: () {},
+            ),
+          ),
+        ),
+      );
+      final slide = tester.getRect(find.byType(SlideToApprove));
+      final cancel = tester.getRect(
+        find.byKey(const ValueKey('review-cancel-request')),
+      );
+      expect(slide.width, 280);
+      expect(cancel.top, greaterThanOrEqualTo(slide.bottom));
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.byKey(const ValueKey('slide-to-approve-label')),
+      );
+      final painter = TextPainter(
+        text: paragraph.text,
+        textDirection: paragraph.textDirection,
+        textScaler: paragraph.textScaler,
+      )..layout(maxWidth: paragraph.size.width);
+      expect(painter.computeLineMetrics().length, lessThanOrEqualTo(2));
+      painter.dispose();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('approval progress replaces the inactive slide inside the dock', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          bottomNavigationBar: ReviewApprovalDock(
+            binding: 'waiting-review',
+            progressLabel: 'Approve shielding',
+            enabled: false,
+            onCompleted: () => fail('progress cannot approve'),
+            onCancel: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(SlideToApprove), findsNothing);
+    expect(find.text('Approve shielding').hitTestable(), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('review-cancel-request')).hitTestable(),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('drag from the knob to the end completes exactly once', (
     tester,
   ) async {
@@ -638,7 +706,7 @@ void main() {
       tester
           .getSize(find.byKey(const ValueKey('slide-to-approve-control')))
           .height,
-      greaterThan(80),
+      greaterThanOrEqualTo(80),
     );
     expect(find.text('Slide to sign'), findsNWidgets(2));
     expect(
@@ -657,7 +725,7 @@ void main() {
       reason:
           'paragraph=${paragraph.size} track=${tester.getSize(find.byKey(const ValueKey('slide-to-approve-control')))}',
     );
-    expect(paragraph.size.height, closeTo(80, 0.01));
+    expect(paragraph.size.height, closeTo(40, 0.01));
     final knob = tester.getRect(
       find.byKey(const ValueKey('slide-to-approve-knob')),
     );

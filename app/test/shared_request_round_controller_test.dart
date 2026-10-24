@@ -249,23 +249,23 @@ void main() {
       await tester.pumpWidget(_screen(controller));
       await controller.start();
       await tester.pump();
-      expect(find.textContaining('Round '), findsNothing);
+      expect(find.textContaining('Request '), findsNothing);
 
       final id = controller.operationId!;
       service.emitScanReady(id);
       await _pumpWidgetFrames(tester);
-      expect(find.text('Round 1 of 3'), findsOneWidget);
+      expect(find.text('Request 1 of 3'), findsOneWidget);
 
       await controller.approve();
       await _pumpWidgetFrames(tester);
       expect(controller.phase, RequestPhase.responded);
-      expect(find.text('Round 1 of 3'), findsOneWidget);
+      expect(find.text('Request 1 of 3'), findsOneWidget);
 
       await controller.hideResponse(completedNormally: true);
       await controller.start();
       await tester.pump();
       expect(controller.phase, RequestPhase.scanning);
-      expect(find.text('Round 2 of 3'), findsOneWidget);
+      expect(find.text('Request 2 of 3'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await controller.close(terminal: true);

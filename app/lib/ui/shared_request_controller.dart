@@ -230,6 +230,7 @@ final class SharedRequestController extends ChangeNotifier {
     if (visible is SharedRoundReviewReady &&
         const {
           RequestPhase.reviewing,
+          RequestPhase.authorizing,
           RequestPhase.responded,
         }.contains(phase) &&
         visible.review.roundCount > 1) {
