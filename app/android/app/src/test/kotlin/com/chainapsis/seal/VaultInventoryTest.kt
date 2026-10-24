@@ -178,8 +178,9 @@ class VaultInventoryTest {
     }
 
     @Test fun wrappingKeyAliasesContainOnlyTheCanonicalCustodyAlias() {
-        assertEquals("vizor_offline_vault_mainnet_v2", VaultKeyAliases.bound)
-        assertEquals(listOf("vizor_offline_vault_mainnet_v2"), VaultKeyAliases.known())
+        assertEquals("vizor_offline_mainnet_custody_key", VaultKeyAliases.bound)
+        assertEquals(listOf("vizor_offline_mainnet_custody_key"), VaultKeyAliases.known())
+        assertFalse(VaultKeyAliases.known().contains("vizor_offline_vault_mainnet_v2"))
         assertFalse(VaultKeyAliases.known().contains("vizor_offline_vault_testnet_v2"))
         assertFalse(VaultKeyAliases.known().contains("vizor_offline_vault_v1"))
         assertEquals(VaultNetwork.MAINNET, VaultNetwork.fromWire(1))

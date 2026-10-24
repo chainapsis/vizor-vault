@@ -67,7 +67,7 @@ internal interface VaultKeys {
 
 /// Only the fixed canonical Mainnet alias participates in custody operations.
 internal object VaultKeyAliases {
-    const val bound = "vizor_offline_vault_mainnet_v2"
+    const val bound = "vizor_offline_mainnet_custody_key"
     fun known(): List<String> = listOf(bound)
     fun forForm(form: AndroidVaultStorageForm): String {
         form.requireBoundTo(VaultNetwork.MAINNET)
@@ -660,7 +660,6 @@ internal class AndroidVaultStore(
                     requireProfile(profile, key)
                     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                     cipher.init(Cipher.ENCRYPT_MODE, key.key)
-                    cipher.updateAAD(VaultEnvelope.aad(profile, network))
                     Creation(profile, key, cipher, pending, use)
                 } catch (failure: Exception) {
                     try { cleanupCreated(key, pending) } catch (cleanup: Exception) { use.block(); throw cleanup }
@@ -706,6 +705,9 @@ internal class AndroidVaultStore(
                 if (!claimed) throw VaultFailure(VaultFailureCode.CANCELLED)
                 if (authenticated !== cipher) throw VaultFailure(VaultFailureCode.DENIED)
                 lifetime.requireActive(ticket)
+                // Per-use Keystore data operations require the authentication
+                // token for this exact initialized CryptoObject, including AAD.
+                cipher.updateAAD(VaultEnvelope.aad(profile, network))
                 val payload = nativePayload(finishDraft(), VaultEnvelope.PLAINTEXT_BYTES)
                 try {
                     lifetime.requireActive(ticket)
@@ -850,7 +852,6 @@ internal class AndroidVaultStore(
                     requireProfile(envelope.profile, key)
                     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                     cipher.init(Cipher.DECRYPT_MODE, key.key, GCMParameterSpec(128, envelope.iv))
-                    cipher.updateAAD(VaultEnvelope.aad(form))
                     Read(cipher, envelope, form, purpose, lease?.copyOf(), addressHandle?.copyOf(), address?.copyOf(), phraseHandle?.copyOf(), use, roundTerminal?.copyOf(), roundPublished)
                 } catch (failure: Exception) { envelope.close(); throw failure }
             }
@@ -886,6 +887,9 @@ internal class AndroidVaultStore(
                         }
                     }
                 }
+                // Keep the authenticated operation and original envelope AAD;
+                // never reinitialize or replace the Cipher after authentication.
+                cipher.updateAAD(VaultEnvelope.aad(form))
                 val payload = try { decrypt(cipher, envelope.ciphertext) }
                     catch (_: javax.crypto.AEADBadTagException) { throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT) }
                     catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
