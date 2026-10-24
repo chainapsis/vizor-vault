@@ -143,9 +143,7 @@ class _SlideToApproveState extends State<SlideToApprove>
   }
 
   String _visibleLabel(BuildContext context) =>
-      usesCompactConsentLayout(context)
-      ? widget.compactLabel ?? widget.label
-      : widget.label;
+      _approvalVisibleLabel(context, widget.label, widget.compactLabel);
 
   double _trackHeight(BuildContext context, double availableWidth) =>
       _approvalTrackHeight(context, availableWidth, _visibleLabel(context));
@@ -305,12 +303,33 @@ class _SlideToApproveState extends State<SlideToApprove>
     child: Padding(
       padding: EdgeInsets.fromLTRB(knobDiameter + 8, 8, 12, 8),
       child: Center(
-        child: Text(
-          _visibleLabel(context),
-          key: key,
-          softWrap: true,
-          textAlign: TextAlign.center,
-          style: HazeType.action.copyWith(color: color),
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final label = _visibleLabel(context);
+            final style = HazeType.action.copyWith(color: color);
+            if (!_approvalNumber.hasMatch(label)) {
+              return Text(
+                label,
+                key: key,
+                softWrap: true,
+                textAlign: TextAlign.center,
+                style: style,
+              );
+            }
+            final caption = _approvalCaption(
+              context,
+              bounds.maxWidth,
+              label,
+              color: color,
+            );
+            return Text.rich(
+              caption.span,
+              key: key,
+              textAlign: TextAlign.center,
+              semanticsLabel: label,
+              style: style,
+            );
+          },
         ),
       ),
     ),
@@ -372,7 +391,9 @@ class _SlideToApproveState extends State<SlideToApprove>
                           key: const ValueKey('slide-to-approve-control'),
                           decoration: BoxDecoration(
                             color: context.raisedSurface,
-                            borderRadius: BorderRadius.circular(height / 2),
+                            borderRadius: BorderRadius.circular(
+                              _approvalCornerRadius(height),
+                            ),
                             boxShadow:
                                 _focusNode.hasFocus &&
                                     FocusManager.instance.highlightMode ==
@@ -393,7 +414,9 @@ class _SlideToApproveState extends State<SlideToApprove>
                                 : const [],
                           ),
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(height / 2),
+                            borderRadius: BorderRadius.circular(
+                              _approvalCornerRadius(height),
+                            ),
                             child: LayoutBuilder(
                               builder: (context, constraints) {
                                 final travel = math.max(
@@ -556,9 +579,7 @@ class ReviewApprovalDock extends StatelessWidget {
                 _approvalTrackHeight(
                   context,
                   bounds.maxWidth,
-                  usesCompactConsentLayout(context)
-                      ? compactLabel ?? label
-                      : label,
+                  _approvalVisibleLabel(context, label, compactLabel),
                 ),
                 _approvalLabelHeight(context, bounds.maxWidth, progressLabel!) +
                     HazeSpacing.xxs +
@@ -632,18 +653,117 @@ double _approvalTrackHeight(BuildContext context, double width, String label) {
 }
 
 double _approvalLabelHeight(BuildContext context, double width, String label) {
+  final caption = _approvalCaption(context, width, label);
   final painter = TextPainter(
-    text: TextSpan(
-      text: label,
-      style: DefaultTextStyle.of(context).style.merge(HazeType.action),
-    ),
+    text: caption.span,
     textDirection: Directionality.of(context),
     textAlign: TextAlign.center,
     textScaler: MediaQuery.textScalerOf(context),
-  )..layout(maxWidth: width);
+  )..setPlaceholderDimensions(caption.dimensions);
+  painter.layout(maxWidth: width);
   final height = painter.height;
   painter.dispose();
   return height;
+}
+
+final _approvalNumber = RegExp(r'[+-]?\d[\d,]*(?:\.\d+)?');
+
+// Retain the ordinary pill; taller captions need room at their first/last lines.
+double _approvalCornerRadius(double height) =>
+    math.min(height / 2, HazeSizing.action / 2);
+
+String _approvalVisibleLabel(
+  BuildContext context,
+  String label,
+  String? compactLabel,
+) => usesCompactConsentLayout(context) && !_approvalNumber.hasMatch(label)
+    ? compactLabel ?? label
+    : label;
+
+/// Numbers stay whole, or break immediately before their decimal point.
+/// Inline children scale once through WidgetSpan, never through a fit/clamp.
+({TextSpan span, List<PlaceholderDimensions> dimensions}) _approvalCaption(
+  BuildContext context,
+  double width,
+  String label, {
+  Color? color,
+}) {
+  var style = DefaultTextStyle.of(context).style.merge(HazeType.action);
+  if (MediaQuery.boldTextOf(context)) {
+    style = style.copyWith(fontWeight: FontWeight.bold);
+  }
+  style = style.copyWith(color: color);
+  final scaler = MediaQuery.textScalerOf(context);
+  final factor = scaler.scale(style.fontSize!) / style.fontSize!;
+  final direction = Directionality.of(context);
+  final spans = <InlineSpan>[];
+  final dimensions = <PlaceholderDimensions>[];
+  ({Size size, double baseline}) measure(String text) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: direction,
+      textScaler: TextScaler.noScaling,
+    )..layout();
+    final result = (
+      size: painter.size,
+      baseline: painter.computeDistanceToActualBaseline(
+        TextBaseline.alphabetic,
+      ),
+    );
+    painter.dispose();
+    return result;
+  }
+
+  void addNumber(String value) {
+    final metric = measure(value);
+    dimensions.add(
+      PlaceholderDimensions(
+        size: metric.size * factor,
+        alignment: PlaceholderAlignment.baseline,
+        baseline: TextBaseline.alphabetic,
+        baselineOffset: metric.baseline * factor,
+      ),
+    );
+    spans.add(
+      WidgetSpan(
+        alignment: PlaceholderAlignment.baseline,
+        baseline: TextBaseline.alphabetic,
+        child: SizedBox(
+          width: metric.size.width,
+          height: metric.size.height,
+          child: Text(
+            value,
+            style: style,
+            softWrap: false,
+            maxLines: 1,
+            overflow: TextOverflow.visible,
+            // WidgetSpan supplies the selected text scale to this inline box.
+            textScaler: TextScaler.noScaling,
+          ),
+        ),
+      ),
+    );
+  }
+
+  var start = 0;
+  for (final match in _approvalNumber.allMatches(label)) {
+    spans.add(TextSpan(text: label.substring(start, match.start)));
+    final value = match.group(0)!;
+    final decimal = value.indexOf('.');
+    if (decimal > 0 && measure(value).size.width * factor > width) {
+      addNumber(value.substring(0, decimal));
+      spans.add(const TextSpan(text: '\u200b'));
+      addNumber(value.substring(decimal));
+    } else {
+      addNumber(value);
+    }
+    start = match.end;
+  }
+  spans.add(TextSpan(text: label.substring(start)));
+  return (
+    span: TextSpan(style: style, children: spans),
+    dimensions: dimensions,
+  );
 }
 
 class _LeadingClipper extends CustomClipper<RRect> {
