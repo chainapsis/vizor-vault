@@ -18,7 +18,7 @@ String formatReviewZecAmount(int zatoshi) {
 String compactReviewAddress(String address) {
   final trimmed = address.trim();
   if (trimmed.length <= 18) return trimmed;
-  return '${trimmed.substring(0, 7)} .... ${trimmed.substring(trimmed.length - 7)}';
+  return '${trimmed.substring(0, 7)}…${trimmed.substring(trimmed.length - 7)}';
 }
 
 const _reviewAddressPrefixes = [

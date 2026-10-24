@@ -1,0 +1,435 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/camera_service.dart';
+import 'package:vault/data/presentation_preferences_service.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/review_route.dart';
+import 'package:vault/ui/shared_request_controller.dart';
+import 'package:vault/ui/shared_request_screen.dart';
+import 'package:vault/ui/shared_scan_layout.dart';
+import 'package:vault/ui/slide_to_approve.dart';
+
+import 'support/design_capture.dart';
+import 'support/shared_spend_fixture_service.dart';
+import 'support/spend_review_fixtures.dart';
+
+const _capture = bool.fromEnvironment('POLISH3_FLOW_CAPTURE');
+const _viewports = <CaptureViewport>[
+  (
+    name: '375-light',
+    size: Size(375, 812),
+    textScale: 1,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '375-dark',
+    size: Size(375, 812),
+    textScale: 1,
+    brightness: Brightness.dark,
+  ),
+  (
+    name: '320-200-light',
+    size: Size(320, 568),
+    textScale: 2,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '320-200-dark',
+    size: Size(320, 568),
+    textScale: 2,
+    brightness: Brightness.dark,
+  ),
+];
+
+final class _Camera implements CameraService {
+  @override
+  Future<bool> requestPermission() async => true;
+}
+
+final class _Presentation implements QrPresentationService {
+  @override
+  Future<void> begin(String id, {bool boostBrightness = true}) async {}
+  @override
+  Future<void> end(String id) async {}
+}
+
+// Only converts public display fixtures. This is not a transaction producer or
+// native admission/signing evidence.
+Object? _native(Object? value) {
+  if (value is List && value.every((v) => v is int)) {
+    return value
+        .cast<int>()
+        .map((v) => v.toRadixString(16).padLeft(2, '0'))
+        .join();
+  }
+  if (value is List) return value.map(_native).toList();
+  if (value is Map) {
+    return {
+      for (final e in value.entries)
+        switch (e.key) {
+          'receiver' => 'receiver_hex',
+          'memo' => 'memo_hex',
+          final k => k,
+        }: _native(
+          e.value,
+        ),
+    };
+  }
+  return value;
+}
+
+Map<String, dynamic> _round(
+  RecordingSharedSpendService service,
+  String id,
+  String scenario,
+) {
+  if (scenario == 'voting-round-2-review') {
+    final value = service.votingRoundReview(id);
+    return {
+      ...value,
+      'round_index': 1,
+      'roundCount': 2,
+      'expected_prefix_digest': '56' * 32,
+    };
+  }
+  final value = service.defaultRoundReview(id);
+  if (scenario == 'ordinary-response') return value;
+  final fields = spendReviewFields(
+    scenario == 'multiple-recipient-review'
+        ? 'many-recipients'
+        : 'migration-ironwood-input',
+  );
+  if (scenario == 'multiple-recipient-review') {
+    final outputs = fields['outputs'] as List;
+    outputs.removeRange(4, 8);
+    (outputs.last as Map)['amount_zat'] = 950000;
+    fields['external_payment_zat'] = 40000;
+    fields['external_debit_zat'] = 50000;
+  }
+  final member = Map<String, dynamic>.from(_native(fields) as Map)
+    ..['schema_version'] = 3
+    ..['transparent_inputs'] = <Object>[]
+    ..['scope'] = {'kind': 'single'}
+    ..['review_hash'] = sharedSpendFixtureHandle;
+  final outputs = (member['outputs'] as List).cast<Map>();
+  value['content'] = {
+    'fee_zat': member['fee_zat'],
+    'total_leaving_zat': member['external_debit_zat'],
+    'pools': [
+      for (final p in (member['pool_balances'] as List).cast<Map>())
+        () {
+          final external = outputs
+              .where(
+                (o) => o['pool'] == p['pool'] && o['role'] != 'owned_internal',
+              )
+              .fold<int>(0, (sum, o) => sum + (o['amount_zat'] as int));
+          final owned = (p['output_zat'] as int) - external;
+          return {
+            'pool': p['pool'],
+            'input_zat': p['input_zat'],
+            'owned_output_zat': owned,
+            'external_output_zat': external,
+            'net_zat': ((p['input_zat'] as int) - owned).toString(),
+          };
+        }(),
+    ],
+    'members': [
+      {'global_ordinal': 0, 'review': member},
+    ],
+    'verified_intermediates': <Object>[],
+  };
+  if (scenario == 'migration-private-round-1-review') {
+    value['roundCount'] = 2;
+    value['final_round'] = false;
+  }
+  return value;
+}
+
+Future<void> _captureAll(
+  WidgetTester tester,
+  GlobalKey key,
+  CaptureViewport viewport,
+  String scenario,
+  String flow,
+) async {
+  if (!_capture) return;
+  final scroll = tester
+      .widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('shared-request-scroll')),
+      )
+      .controller!;
+  var segment = 0;
+  while (true) {
+    await captureDesignSurface(
+      tester,
+      boundaryKey: key,
+      scenario: '$scenario-s${++segment}',
+      viewport: viewport,
+      devicePixelRatio: 3,
+      primaryControls: [
+        if (find.byType(SlideToApprove).evaluate().isNotEmpty)
+          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
+        if (find.text('Done').evaluate().isNotEmpty) 'Done',
+        if (find.text('Scan next request').evaluate().isNotEmpty)
+          'Scan next request',
+      ],
+      evidence: {
+        'flow': flow,
+        'screen_id': scenario,
+        'segment': segment,
+        'scrollOffset': scroll.offset,
+        'maxScrollExtent': scroll.position.maxScrollExtent,
+        'renderPath': 'SharedRequestScreen production widgets with public display fixtures',
+        'nativeAdmissionOrAuthenticationExecuted': false,
+        'qrSource': 'existing public response raster; not an operation-generated signature',
+      },
+    );
+    if (scroll.offset >= scroll.position.maxScrollExtent - .5) break;
+    scroll.jumpTo(
+      (scroll.offset + scroll.position.viewportDimension * .8).clamp(
+        0,
+        scroll.position.maxScrollExtent,
+      ),
+    );
+    await tester.pump();
+  }
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+
+  for (final viewport in _viewports) {
+    testWidgets('polish3 visible checking indicator ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(
+        tester,
+        viewport,
+        safeArea: true,
+        devicePixelRatio: 3,
+      );
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: MaterialApp(
+            theme: buildAppTheme(viewport.brightness),
+            home: SharedScanPresentation(
+              camera: const ColoredBox(color: Colors.black),
+              message: 'Checking this request…',
+              verifying: true,
+              onCancel: () async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byIcon(Icons.hourglass_top_rounded), findsOneWidget);
+      expect(
+        tester.getSize(
+          find.byKey(const ValueKey('shared-scan-verifying-indicator')),
+        ),
+        const Size(36, 36),
+      );
+      if (_capture) {
+        await captureDesignSurface(
+          tester,
+          boundaryKey: key,
+          scenario: 'ordinary-verifying-s1',
+          viewport: viewport,
+          devicePixelRatio: 3,
+          primaryControls: const ['Cancel'],
+          evidence: const {
+            'flow': 'Ordinary send',
+            'screen_id': 'ordinary-verifying',
+            'segment': 1,
+            'scrollOffset': 0,
+            'maxScrollExtent': 0,
+            'renderPath':
+                'SharedScanPresentation production widget, reduced motion',
+            'nativeAdmissionOrAuthenticationExecuted': false,
+          },
+        );
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final viewport in _viewports) {
+    for (final (scenario, flow) in const [
+      ('multiple-recipient-review', 'Batch and multiple recipients'),
+      ('migration-private-round-1-review', 'Migration, Immediate and Private'),
+      ('voting-round-2-review', 'Voting'),
+      ('ordinary-response', 'Ordinary send'),
+    ]) {
+      testWidgets('polish3 $scenario ${viewport.name}', (tester) async {
+        configureCaptureViewport(
+          tester,
+          viewport,
+          safeArea: true,
+          devicePixelRatio: 3,
+        );
+        late final RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
+          canonicalRound: true,
+          roundReviewBuilder: (id) => _round(service, id, scenario),
+        )..installChannel();
+        final publicQr = jsonDecode(
+          File('../fixtures/native-vault/response-display.json')
+              .readAsStringSync(),
+        ) as Map;
+        service.presentationFrame = Map<String, dynamic>.from(
+          (publicQr['frames'] as List).single as Map,
+        );
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: _Camera(),
+        );
+        final key = GlobalKey();
+        await controller.start();
+        service.emitScanReady(controller.operationId!);
+        await tester.pump();
+        await tester.pump();
+        expect(controller.phase, RequestPhase.reviewing);
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: key,
+            child: MaterialApp(
+              theme: buildAppTheme(viewport.brightness),
+              home: SharedRequestScreen(
+                controller: controller,
+                onExit: () async {},
+                presentationService: _Presentation(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (scenario == 'multiple-recipient-review') {
+          final route = tester.widget<ReviewRoute>(find.byType(ReviewRoute));
+          expect(route.destinations, hasLength(1));
+          expect(route.destinations.single.label, '4 recipients');
+          expect(find.byType(HazeChunkedValue), findsNWidgets(4));
+          if (viewport.textScale == 1) {
+            final dock = tester.getRect(find.byType(SlideToApprove));
+            expect(
+              tester.getRect(find.text('Network fee')).bottom,
+              lessThan(dock.top),
+            );
+            expect(
+              tester.getRect(find.byType(ReviewResultBox)).bottom,
+              lessThan(dock.top),
+            );
+          }
+        } else if (scenario == 'migration-private-round-1-review') {
+          expect(find.text('Review internal move'), findsOneWidget);
+          expect(find.byIcon(Icons.arrow_outward_rounded), findsNothing);
+          expect(find.text('Back to you'), findsNothing);
+          expect(
+            find.byKey(const ValueKey('review-route-path')),
+            findsOneWidget,
+          );
+        } else if (scenario == 'voting-round-2-review') {
+          expect(find.text('Continue voting delegation'), findsOneWidget);
+          expect(
+            find.textContaining('Continues the same delegation'),
+            findsOneWidget,
+          );
+          expect(find.text('Request 2 of 2'), findsOneWidget);
+          expect(find.text('No funds are sent'), findsOneWidget);
+        }
+        if (scenario == 'ordinary-response') {
+          await controller.approve();
+          await tester.pumpAndSettle();
+          expect(controller.phase, RequestPhase.responded);
+          expect(find.text('Part 1 of 2'), findsOneWidget);
+          expect(find.textContaining(' .... '), findsNothing);
+          expect(find.text('Transaction details'), findsOneWidget);
+        }
+        await _captureAll(tester, key, viewport, scenario, flow);
+        if (scenario == 'migration-private-round-1-review' ||
+            scenario == 'voting-round-2-review') {
+          if (scenario == 'migration-private-round-1-review') {
+            final gate = Completer<void>();
+            service.onFinish = (id, binding) async {
+              await gate.future;
+              service.onFinish = null;
+              return service.finish(id, binding);
+            };
+            final signing = controller.approve();
+            await tester.pump();
+            await tester.pump();
+            expect(controller.phase, RequestPhase.authorizing);
+            expect(find.text('Approve internal move'), findsOneWidget);
+            expect(find.text('Approve payment'), findsNothing);
+            final scroll = tester
+                .widget<SingleChildScrollView>(
+                  find.byKey(const ValueKey('shared-request-scroll')),
+                )
+                .controller!;
+            scroll.jumpTo(0);
+            await tester.pump();
+            await _captureAll(
+              tester,
+              key,
+              viewport,
+              scenario.replaceFirst('-review', '-authorizing'),
+              flow,
+            );
+            gate.complete();
+            await signing;
+          } else {
+            await controller.approve();
+          }
+          await tester.pumpAndSettle();
+          expect(controller.phase, RequestPhase.responded);
+          expect(find.text('Signing request'), findsOneWidget);
+          expect(find.text('Part 1 of 2'), findsOneWidget);
+          final expected = scenario.startsWith('voting')
+              ? 'Request 2 of 2'
+              : 'Request 1 of 2';
+          expect(find.text(expected), findsOneWidget);
+          final scroll = tester
+              .widget<SingleChildScrollView>(
+                find.byKey(const ValueKey('shared-request-scroll')),
+              )
+              .controller!;
+          scroll.jumpTo(0);
+          await tester.pump();
+          await _captureAll(
+            tester,
+            key,
+            viewport,
+            scenario.replaceFirst('-review', '-response'),
+            flow,
+          );
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        var closed = false;
+        final closing = controller
+            .close(terminal: true)
+            .whenComplete(() => closed = true);
+        for (var tick = 0; tick < 30 && !closed; tick++) {
+          await tester.pump(const Duration(milliseconds: 1));
+        }
+        expect(closed, isTrue);
+        await closing;
+        controller.dispose();
+        await service.dispose();
+      });
+    }
+  }
+}

@@ -233,10 +233,23 @@ class SharedScanViewport extends StatelessWidget {
             camera,
             const IgnorePointer(child: CustomPaint(painter: _ScanCorners())),
             if (verifying)
-              const ColoredBox(
+              ColoredBox(
                 color: Color(0xB3000000),
                 child: Center(
-                  child: CircularProgressIndicator(color: Colors.white),
+                  child: SizedBox.square(
+                    key: const ValueKey('shared-scan-verifying-indicator'),
+                    dimension: 36,
+                    child: MediaQuery.disableAnimationsOf(context)
+                        ? const Icon(
+                            Icons.hourglass_top_rounded,
+                            size: 32,
+                            color: Colors.white,
+                          )
+                        : const CircularProgressIndicator(
+                            color: Colors.white,
+                            backgroundColor: Color(0x66FFFFFF),
+                          ),
+                  ),
                 ),
               ),
           ],

@@ -379,11 +379,11 @@ void main() {
     expect(find.text('Payment transaction'), findsNothing);
 
     await tester.scrollUntilVisible(
-      find.text('Details for support'),
+      find.text('Transaction details'),
       240,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Details for support'));
+    await tester.tap(find.text('Transaction details'));
     await tester.pumpAndSettle();
     expect(find.text('Spending from (checked total)'), findsOneWidget);
     expect(find.text('Payment transaction'), findsOneWidget);
@@ -405,11 +405,11 @@ void main() {
     expect(find.text('Transaction fee'), findsNothing);
 
     await tester.scrollUntilVisible(
-      find.text('Details for support'),
+      find.text('Transaction details'),
       240,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Details for support'));
+    await tester.tap(find.text('Transaction details'));
     await tester.pumpAndSettle();
     expect(find.text('Two linked transactions'), findsOneWidget);
     expect(find.text('1. Create temporary output'), findsOneWidget);
@@ -435,8 +435,8 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('Message, .*')), findsOneWidget);
     expect(find.text('For the orchard'), findsOneWidget);
     expect(find.text('Raw memo bytes'), findsNothing);
-    await tester.ensureVisible(find.text('Details for support'));
-    await tester.tap(find.text('Details for support'));
+    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.tap(find.text('Transaction details'));
     await tester.pumpAndSettle();
     expect(find.text('Raw memo bytes'), findsOneWidget);
     expect(find.text('Public recipient'), findsNothing);
@@ -460,8 +460,8 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('Message, .*')), findsOneWidget);
     expect(find.text('Binary memo'), findsOneWidget);
     expect(find.text('Raw memo bytes'), findsNothing);
-    await tester.ensureVisible(find.text('Details for support'));
-    await tester.tap(find.text('Details for support'));
+    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.tap(find.text('Transaction details'));
     await tester.pumpAndSettle();
     expect(find.text('Raw memo bytes'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -478,17 +478,19 @@ void main() {
     expect(find.text('Becomes private'), findsOneWidget);
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.textContaining('Total leaving'), findsOneWidget);
-    expect(find.text('Back to you'), findsOneWidget);
+    expect(find.text('Back to you'), findsNothing);
+    expect(find.byIcon(Icons.arrow_outward_rounded), findsNothing);
     expect(
       find.byWidgetPredicate(
         (widget) => widget is HazeAmountText && widget.amount == 1000,
       ),
       findsWidgets,
     );
-    await tester.ensureVisible(find.text('Details for support'));
-    await tester.tap(find.text('Details for support'));
+    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.tap(find.text('Transaction details'));
     await tester.pumpAndSettle();
     expect(find.text('Spending from (checked total)'), findsOneWidget);
+    expect(find.text('Back to you'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -511,7 +513,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Details for support'), findsOneWidget);
+      expect(find.text('Transaction details'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

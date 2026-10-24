@@ -69,11 +69,11 @@ void main() {
       () {
         expect(
           compactReviewAddress('  1234567890123456789  '),
-          '1234567 .... 3456789',
+          '1234567…3456789',
         );
         expect(
           compactReviewAddress('u1abcdef0123456789uvwxyz'),
-          'u1abcde .... 9uvwxyz',
+          'u1abcde…9uvwxyz',
         );
       },
     );

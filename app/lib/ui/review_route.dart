@@ -171,6 +171,7 @@ class ReviewRoute extends StatelessWidget {
     this.sourcePool,
     this.sourceCaution = false,
     this.voting = false,
+    this.internalMove = false,
     this.compact = false,
   });
   final String source;
@@ -178,6 +179,7 @@ class ReviewRoute extends StatelessWidget {
   final bool sourceCaution;
   final List<ReviewRouteNode> destinations;
   final bool voting;
+  final bool internalMove;
   final bool compact;
   @override
   Widget build(BuildContext context) {
@@ -319,6 +321,8 @@ class ReviewRoute extends StatelessWidget {
                   node,
                   voting
                       ? Icons.how_to_vote_outlined
+                      : internalMove
+                      ? Icons.account_balance_wallet_outlined
                       : Icons.arrow_outward_rounded,
                   'review-route-destination-icon-$index',
                 ),
@@ -356,6 +360,8 @@ class ReviewRoute extends StatelessWidget {
                     destinations.first,
                     voting
                         ? Icons.how_to_vote_outlined
+                        : internalMove
+                        ? Icons.account_balance_wallet_outlined
                         : Icons.arrow_outward_rounded,
                     'review-route-destination-icon-0',
                   ),
@@ -589,7 +595,7 @@ class ReviewStepChips extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
           ),
           child: Text(
-            '${index + 1} of $count',
+            'Transaction ${index + 1} of $count',
             style: Theme.of(context).textTheme.labelMedium,
           ),
         ),

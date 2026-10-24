@@ -24,6 +24,8 @@ class SigningRoundReviewBody extends StatelessWidget {
     if (review.voting case final voting?) {
       return _VotingRoundReviewBody(
         review: voting,
+        requestIndex: review.roundIndex,
+        requestCount: review.roundCount,
         accountName: accountName,
         showSigningAccount: showSigningAccount,
       );
@@ -59,6 +61,11 @@ class SigningRoundReviewBody extends StatelessWidget {
       (m) =>
           m.review.review.poolBalances.where((p) => p.netZat != 0).length > 1,
     );
+    final linkedInThisRequest = review.intermediates.any(
+      (item) =>
+          item.parentOrdinal >= review.firstOrdinal &&
+          item.parentOrdinal < review.endOrdinal,
+    );
     // Dependent members can spend each other's outputs. Do not sum their inputs.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -74,18 +81,30 @@ class SigningRoundReviewBody extends StatelessWidget {
             style: Theme.of(context).textTheme.titleLarge,
           ),
         const SizedBox(height: HazeSpacing.md),
+        if (linkedInThisRequest) ...[
+          const Text(
+            'Linked transactions in this request are signed together.',
+          ),
+          const SizedBox(height: HazeSpacing.sm),
+        ],
         HazeFactRow(
           label: 'Network fee',
-          valueChild: HazeAmountText(review.feeZat),
+          valueChild: HazeAmountText(review.feeZat, style: HazeType.value),
         ),
         HazeFactRow(
           label: 'Total leaving ${accountName.signingLabel}',
-          valueChild: HazeAmountText(review.totalLeavingZat),
+          valueChild: HazeAmountText(
+            review.totalLeavingZat,
+            style: HazeType.value,
+          ),
         ),
         if (review.externalOutgoingZat > 0)
           HazeFactRow(
             label: 'To recipients',
-            valueChild: HazeAmountText(review.externalOutgoingZat),
+            valueChild: HazeAmountText(
+              review.externalOutgoingZat,
+              style: HazeType.value,
+            ),
           ),
         const SizedBox(height: HazeSpacing.md),
         ReviewResultBox(
@@ -183,7 +202,11 @@ class _RoundMemberDetails extends StatelessWidget {
       _SupportAmount(label: 'Transaction fee', amount: review.feeZat),
       HazeFactRow(label: 'Expires at block', value: '${review.expiryHeight}'),
       Text(_requiredInputCount(review)),
-      if (review.internalOutputs.isEmpty) const Text('No change returned'),
+      if (review.internalOutputs.isEmpty)
+        const HazeFactRow(
+          label: 'Back to you',
+          valueChild: HazeAmountText(0, style: HazeType.value),
+        ),
       for (final balance in review.poolBalances)
         if (balance.inputZat != 0 || balance.outputZat != 0) ...[
           _SupportAmount(
@@ -263,7 +286,7 @@ class _RoundDependencies extends StatelessWidget {
           ),
           HazeFactRow(
             label: 'Output ${item.actionIndex + 1}',
-            valueChild: HazeAmountText(item.valueZat),
+            valueChild: HazeAmountText(item.valueZat, style: HazeType.value),
           ),
         ],
       ],
@@ -274,10 +297,13 @@ class _RoundDependencies extends StatelessWidget {
 class _VotingRoundReviewBody extends StatelessWidget {
   const _VotingRoundReviewBody({
     required this.review,
+    required this.requestIndex,
+    required this.requestCount,
     required this.accountName,
     required this.showSigningAccount,
   });
   final NativeVotingRoundContent review;
+  final int requestIndex, requestCount;
   final AccountDisplayName accountName;
   final bool showSigningAccount;
   @override
@@ -288,6 +314,14 @@ class _VotingRoundReviewBody extends StatelessWidget {
         action: 'Delegate',
         amountZat: review.delegatedAmountZat,
       ),
+      if (requestCount > 1) ...[
+        const SizedBox(height: HazeSpacing.sm),
+        Text(
+          requestIndex == 0
+              ? 'This request covers the first portion of voting power.'
+              : 'Continues the same delegation with the next portion of voting power.',
+        ),
+      ],
       const SizedBox(height: HazeSpacing.lg),
       ReviewRoute(
         source: accountName.signingLabel,
@@ -315,13 +349,16 @@ class _VotingRoundReviewBody extends StatelessWidget {
         semanticsLabel: 'Delegation recipient, ${review.hotkeyAddress}',
       ),
       HazeDetailsRow(
-        label: 'Details for support',
+        label: 'Delegation details',
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             HazeFactRow(
               label: 'Amount before rounding',
-              valueChild: HazeAmountText(review.rawAmountZat),
+              valueChild: HazeAmountText(
+                review.rawAmountZat,
+                style: HazeType.value,
+              ),
             ),
             HazeFactRow(
               label: 'Snapshot height',
@@ -332,7 +369,10 @@ class _VotingRoundReviewBody extends StatelessWidget {
               for (final (index, member) in review.members.indexed)
                 HazeFactRow(
                   label: 'Part ${index + 1} of ${review.members.length}',
-                  valueChild: HazeAmountText(member.delegatedAmountZat),
+                  valueChild: HazeAmountText(
+                    member.delegatedAmountZat,
+                    style: HazeType.value,
+                  ),
                 ),
           ],
         ),

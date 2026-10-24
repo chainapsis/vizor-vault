@@ -213,7 +213,7 @@ void main() {
     await tester.pumpWidget(frame(review));
     await tester.pumpAndSettle();
     expect(review.internalOutputs, isEmpty);
-    expect(find.text('No change returned'), findsOneWidget);
+    expect(find.byKey(const ValueKey('verified-value-no-change')), findsOneWidget);
     expect(review.externalDebitZat, review.externalPaymentZat + review.feeZat);
     await _openSupport(tester);
     expect(
@@ -333,7 +333,7 @@ void main() {
 }
 
 Future<void> _openSupport(WidgetTester tester) async {
-  final details = find.text('Details for support');
+  final details = find.text('Transaction details');
   await tester.ensureVisible(details);
   await tester.tap(details);
   await tester.pumpAndSettle();

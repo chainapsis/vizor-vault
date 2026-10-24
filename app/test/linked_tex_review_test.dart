@@ -123,7 +123,7 @@ void main() {
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Funding fee'), findsNothing);
     expect(find.text('Payment fee'), findsNothing);
-    expect(find.text('Details for support'), findsOneWidget);
+    expect(find.text('Transaction details'), findsOneWidget);
     final fullAddress = find.byWidgetPredicate(
       (widget) =>
           widget is HazeChunkedValue &&
@@ -137,8 +137,8 @@ void main() {
     );
     expect(fee, findsOneWidget);
 
-    await tester.ensureVisible(find.text('Details for support'));
-    await tester.tap(find.text('Details for support'));
+    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.tap(find.text('Transaction details'));
     await tester.pumpAndSettle();
     expect(find.text('Two linked transactions'), findsOneWidget);
     expect(find.text('Funding fee'), findsOneWidget);

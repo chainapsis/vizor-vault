@@ -87,9 +87,9 @@ void main() {
           .label,
       contains('spending from 0.01 ZEC'),
     );
-    expect(find.text('Details for support'), findsOneWidget);
-    await tester.ensureVisible(find.text('Details for support'));
-    await tester.tap(find.text('Details for support'));
+    expect(find.text('Transaction details'), findsOneWidget);
+    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.tap(find.text('Transaction details'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('How this is funded'));
     await tester.tap(find.text('How this is funded'));
@@ -147,8 +147,8 @@ void main() {
     expect(find.text('Total leaving Account 0'), findsOneWidget);
     expect(find.text('To recipients'), findsOneWidget);
     expect(find.text('Network fee'), findsOneWidget);
-    expect(find.text('1 of 2'), findsOneWidget);
-    expect(find.text('2 of 2'), findsOneWidget);
+    expect(find.text('Transaction 1 of 2'), findsOneWidget);
+    expect(find.text('Transaction 2 of 2'), findsOneWidget);
     expect(_chunkedValue(recipientAddress), findsNWidgets(2));
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Private payments'), findsOneWidget);
@@ -437,8 +437,8 @@ void main() {
 
       expect(_chunkedValue(review.voting!.hotkeyAddress), findsOneWidget);
 
-      await tester.ensureVisible(find.text('Details for support'));
-      await tester.tap(find.text('Details for support'));
+      await tester.ensureVisible(find.text('Delegation details'));
+      await tester.tap(find.text('Delegation details'));
       await tester.pumpAndSettle();
       expect(find.text('Amount before rounding'), findsOneWidget);
       expect(
@@ -465,8 +465,8 @@ void main() {
     );
 
     await tester.pumpWidget(_frame(review));
-    await tester.ensureVisible(find.text('Details for support'));
-    await tester.tap(find.text('Details for support'));
+    await tester.ensureVisible(find.text('Delegation details'));
+    await tester.tap(find.text('Delegation details'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Part '), findsNothing);

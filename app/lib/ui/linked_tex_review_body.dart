@@ -29,6 +29,10 @@ class LinkedTexReviewBody extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const ReviewStepChips(count: 2),
+        const SizedBox(height: HazeSpacing.xs),
+        const Text(
+          'This payment uses two linked transactions, signed together.',
+        ),
         const SizedBox(height: 12),
         VerifiedValueFlow(
           compact: !showSigningAccount,

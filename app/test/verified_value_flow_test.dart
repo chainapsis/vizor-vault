@@ -87,8 +87,8 @@ void main() {
       );
       expect(find.text('For the field guide'), findsOneWidget);
       expect(find.text('Raw memo bytes'), findsNothing);
-      await tester.ensureVisible(find.text('Details for support'));
-      await tester.tap(find.text('Details for support'));
+      await tester.ensureVisible(find.text('Transaction details'));
+      await tester.tap(find.text('Transaction details'));
       await tester.pumpAndSettle();
       expect(find.text('Raw memo bytes'), findsOneWidget);
       expect(find.bySemanticsLabel('Recipient 1, 0.002 ZEC'), findsOneWidget);
@@ -168,7 +168,7 @@ void main() {
         ],
       ),
     );
-    expect(find.text('No change returned'), findsOneWidget);
+    expect(find.byKey(const ValueKey('verified-value-no-change')), findsOneWidget);
     await pump(
       tester,
       facts(

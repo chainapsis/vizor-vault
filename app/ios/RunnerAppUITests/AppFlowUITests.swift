@@ -792,7 +792,7 @@ final class AppFlowUITests: XCTestCase {
     }
     reveal("Network fee, \(semanticAmount(expected.fee))")
     reveal("Total leaving Account 0\n\(semanticAmount(expected.recipients.reduce(expected.fee) { $0 + $1.amount }))")
-    tap("Details for support")
+    tap("Transaction details")
     reveal("Back to you, \(semanticAmount(expected.change))")
     reveal("Back to Account 0 · verified by this phone")
     reveal("Change pool, Ironwood")
@@ -863,7 +863,7 @@ final class AppFlowUITests: XCTestCase {
     reveal("Round\n" + (try XCTUnwrap(expected["roundName"] as? String)))
     reveal("Delegation recipient, " + (try XCTUnwrap(expected["hotkeyAddress"] as? String)))
     recordDesignScreen("\(profile)-review.png")
-    tap("Details for support")
+    tap("Delegation details")
     reveal("Amount before rounding\n\(semanticAmount(raw))")
     reveal("Snapshot height\n" + String(try XCTUnwrap(expected["snapshotHeight"] as? Int)))
     if members > 1 {
@@ -2277,7 +2277,7 @@ final class AppFlowUITests: XCTestCase {
       reveal("Message, Empty memo")
     }
     verifyNativeCorpusGlobalFact("Network fee, \(corpusZec(review.feeZat))")
-    if retained.isEmpty { reveal("No change returned") }
+    if retained.isEmpty { reveal("Back to you\n0 ZEC") }
     verifyNativeCorpusGlobalFact("Total leaving \(nativeCorpusAccountLabel)\n\(corpusZec(review.externalDebitZat))")
     verifyNativeCorpusGlobalFact("Signing with\n\(nativeCorpusAccountLabel) · Zcash \(expected.network)")
     XCTAssertFalse(element("Expires at block\n\(review.expiryHeight)").exists)
@@ -2321,7 +2321,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func nativeCorpusSupportControl() -> XCUIElement? {
-    let label = "Details for support"
+    let label = "Transaction details"
     reveal(label)
     let query = app.buttons.matching(NSPredicate(format: "label == %@", label))
     XCTAssertEqual(query.count, 1, "Expected one exact support disclosure")

@@ -105,6 +105,10 @@ class VerifiedValueFlow extends StatelessWidget {
         .where((o) => o.ownership == VerifiedOutputOwnership.retained)
         .toList();
     final destinations = recipients.isNotEmpty ? recipients : retained;
+    final destinationPools = destinations.map((o) => o.poolLabel).toSet();
+    final destinationPool = destinationPools.length == 1
+        ? destinationPools.single
+        : null;
     final amount =
         facts.headlineAmountZat ??
         destinations.fold<int>(0, (sum, o) => sum + o.amountZat);
@@ -187,18 +191,19 @@ class VerifiedValueFlow extends StatelessWidget {
               source: facts.source.accountLabel,
               sourcePool: facts.source.poolLabel,
               sourceCaution: publicSource,
+              internalMove: recipients.isEmpty,
               destinations: [
-                for (final (i, output) in destinations.indexed)
+                if (destinations.isNotEmpty)
                   ReviewRouteNode(
                     label: recipients.isEmpty
                         ? facts.source.accountLabel
                         : recipients.length == 1
                         ? 'Recipient'
-                        : 'Recipient ${i + 1}',
-                    pool: output.poolLabel,
-                    poolSemanticsLabel: output.poolLabel == null
+                        : '${recipients.length} recipients',
+                    pool: destinationPool,
+                    poolSemanticsLabel: destinationPool == null
                         ? null
-                        : '${recipients.isEmpty ? 'Change pool' : 'Recipient pool'}, ${output.poolLabel}',
+                        : '${recipients.isEmpty ? 'Change pool' : 'Recipient pool'}, $destinationPool',
                   ),
               ],
             ),
@@ -228,14 +233,18 @@ class VerifiedValueFlow extends StatelessWidget {
                       : 'Back to you ${i + 1} of ${retained.length}',
                   amount: output.amountZat,
                   kind: ReviewSegmentKind.retained,
+                  // An internal-only headline already states the retained
+                  // amount. Keep its exact per-output facts in the details.
+                  showLegend: recipients.isNotEmpty,
                 ),
             ],
           ),
           if (retained.isEmpty)
             const Padding(
               padding: EdgeInsets.only(top: 4),
-              child: Text(
-                'No change returned',
+              child: HazeFactRow(
+                label: 'Back to you',
+                valueChild: HazeAmountText(0, style: HazeType.value),
                 key: ValueKey('verified-value-no-change'),
               ),
             ),
@@ -255,22 +264,26 @@ class VerifiedValueFlow extends StatelessWidget {
               index: i,
               count: recipients.length,
               compact: compact,
+              showAmountAndPool: recipients.length > 1,
             ),
             SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.sm),
           ],
           if (facts.externalDebitZat case final debit?)
             HazeFactRow(
               label: 'Total leaving ${facts.source.accountLabel}',
-              valueChild: HazeAmountText(debit),
+              valueChild: HazeAmountText(debit, style: HazeType.value),
             ),
           HazeDetailsRow(
-            label: 'Details for support',
+            label: 'Transaction details',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 HazeFactRow(
                   label: facts.source.amountLabel,
-                  valueChild: HazeAmountText(facts.source.selectedInputZat),
+                  valueChild: HazeAmountText(
+                    facts.source.selectedInputZat,
+                    style: HazeType.value,
+                  ),
                 ),
                 const SizedBox(height: HazeSpacing.md),
                 for (final (i, output) in facts.outputs.indexed) ...[
@@ -294,7 +307,7 @@ class VerifiedValueFlow extends StatelessWidget {
                       excludeSemantics: true,
                       child: Text(pool),
                     ),
-                  HazeAmountText(output.amountZat),
+                  HazeAmountText(output.amountZat, style: HazeType.value),
                   if (output.ownershipNote case final note?) Text(note),
                   if (output.address case final address?
                       when output.ownership == VerifiedOutputOwnership.retained)
@@ -355,9 +368,16 @@ class VerifiedRecipient extends StatelessWidget {
           ),
         ),
         if (showAmountAndPool)
-          HazeFactRow(
-            label: output.poolLabel ?? 'Amount',
-            valueChild: HazeAmountText(output.amountZat),
+          Semantics(
+            container: true,
+            explicitChildNodes: true,
+            label: output.poolLabel == null
+                ? null
+                : 'Recipient pool, ${output.poolLabel}',
+            child: HazeFactRow(
+              label: output.poolLabel ?? 'Amount',
+              valueChild: HazeAmountText(output.amountZat, style: HazeType.value),
+            ),
           ),
         if (output.ownershipNote case final note?) Text(note),
         if (output.address case final address?)

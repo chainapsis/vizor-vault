@@ -2756,7 +2756,11 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         if (!replay) {
             val voting = fixture.case in setOf("voting-single", "voting-multi")
-            awaitFlutter(if (voting) "Delegate voting power" else "Review payment")
+            awaitFlutter(when {
+                voting && fixture.round > 0 -> "Continue voting delegation"
+                voting -> "Delegate voting power"
+                else -> "Review payment"
+            })
             if (voting) verifyVotingRoundReview(fixture.case)
             if (fixture.case in setOf("base-owned-transparent-two-round", "nfkd-hidden-owned-transparent-two-round")) {
                 awaitFlutter("Request ${fixture.round + 1} of 2")
@@ -2829,7 +2833,7 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter("No funds are sent")
         revealFlutter("Round\n${expected.getString("roundName")}")
         revealFlutter("Delegation recipient, ${expected.getString("hotkeyAddress")}")
-        clickFlutter("Details for support")
+        clickFlutter("Delegation details")
         revealFlutter("Amount before rounding\n${formatZat(expected.getLong("rawAmountZat"))} ZEC")
         revealFlutter("Snapshot height\n${expected.getInt("snapshotHeight")}")
         val members = expected.getJSONArray("memberDelegatedAmountsZat")
@@ -3631,8 +3635,8 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         for (label in reviewLabels) revealFlutter(label)
         if (noNativeFixture) {
-            revealFlutter("Details for support")
-            clickFlutter("Details for support")
+            revealFlutter("Transaction details")
+            clickFlutter("Transaction details")
             revealFlutter("Back to you, 0.0079 ZEC")
             revealFlutter("Change pool, Ironwood")
             revealFlutter("Full address, utest1ha8pvk7kvp75ucl8skheqsvka4wjzdhx9dz2qtmg4qu66lsh77eugyqp5pxqvv6z0ed77qfel0jld456znzktzz2lsqrk2thwya3rkg3")
@@ -4046,7 +4050,7 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter("No funds are sent")
         revealFlutter("Round\n${facts.roundName}")
         revealFlutter("Delegation recipient, ${facts.hotkeyAddress}")
-        clickFlutter("Details for support")
+        clickFlutter("Delegation details")
         revealFlutter("Amount before rounding\n${formatZat(facts.rawAmountZat)} ZEC")
         revealFlutter("Snapshot height\n${facts.snapshotHeight}")
         if (facts.memberDelegatedAmountsZat.size > 1) {
@@ -4928,13 +4932,13 @@ class RecoveryInstrumentation : Instrumentation() {
             revealFlutter("Message, Empty memo")
         }
         revealFlutter("Network fee, ${formatZat(review.getLong("fee_zat"))} ZEC")
-        if (internal.isEmpty()) revealFlutter("No change returned")
+        if (internal.isEmpty()) revealFlutter("Back to you\n0 ZEC")
         revealFlutter("Total leaving Account 0\n${formatZat(review.getLong("external_debit_zat"))} ZEC")
         revealFlutter("Signing with\nAccount 0 · Zcash ${review.getString("network")}")
         val expiryFact = "Expires at block\n${review.getLong("expiry_height")}"
         check(flutterNode(expiryFact)?.isVisibleToUser != true)
-        revealFlutter("Details for support")
-        clickFlutter("Details for support")
+        revealFlutter("Transaction details")
+        clickFlutter("Transaction details")
         internal.forEach { output ->
             revealFlutter("Back to you, ${formatZat(output.getLong("amount_zat"))} ZEC")
             revealFlutter("Change pool, ${poolLabel(output.getString("pool"))}")
@@ -5045,13 +5049,17 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter("From Account 0, spending from (checked total) ${formatZat(selectedInput)} ZEC")
         revealFlutter("Network fee, ${formatZat(expected.getLong("total_fee_zat"))} ZEC")
         if (shielding) {
+            revealFlutter("Shield ${formatZat(expected.getLong("amount_zat"))} ZEC")
+            revealFlutter("Transaction details")
+            clickFlutter("Transaction details")
             revealFlutter("Back to you, ${formatZat(expected.getLong("amount_zat"))} ZEC")
+            clickFlutter("Close")
         } else {
             val recipient = expected.getJSONObject("recipient")
             revealFlutter("To recipient, ${formatZat(expected.getLong("amount_zat"))} ZEC")
             revealFlutter("Full address, ${recipient.getString("address")}")
             if (retained.length() == 0) {
-                revealFlutter("No change returned")
+                revealFlutter("Back to you\n0 ZEC")
             } else {
                 val retainedAmount = (0 until retained.length()).sumOf { index ->
                     retained.getJSONObject(index).getLong("amount_zat")
@@ -7237,8 +7245,8 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         // Only known public UI labels and structural test state enter diagnostics.
         val visible = listOf("Wallet locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "To your wallet app", "Create wallet", "Other options",
-            "Review payment", "Review transactions", "Review shielding", "Review migration",
-            "Delegate voting power", "Show to your wallet app",
+            "Review payment", "Review transactions", "Review shielding", "Review migration", "Review internal move",
+            "Delegate voting power", "Continue voting delegation", "Show to your wallet app",
             "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
             "Phrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your recovery backup and inspect this device before retrying.",

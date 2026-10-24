@@ -46,6 +46,10 @@ class TransparentOperationReviewBody extends StatelessWidget {
         children: [
           if (review.transactions.length > 1) ...[
             const ReviewStepChips(count: 2),
+            const SizedBox(height: HazeSpacing.xs),
+            const Text(
+              'This payment uses two linked transactions, signed together.',
+            ),
             const SizedBox(height: 12),
           ],
           VerifiedValueFlow(

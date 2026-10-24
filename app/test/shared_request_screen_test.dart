@@ -533,6 +533,71 @@ void main() {
     return value;
   }
 
+  testWidgets('internal move uses its verified flow during approval', (tester) async {
+    final finish = Completer<Map<String, dynamic>>();
+    final value = rig(finishReply: finish, nativeReview: _nativeMigrationReview('migration-ironwood-input'));
+    await _reachReview(tester, value);
+    expect(find.text('Review internal move'), findsOneWidget);
+    final frozen = value.controller.review;
+    final signing = value.controller.approve();
+    await value.flush();
+    await _pumpFrames(tester);
+    expect(value.controller.phase, RequestPhase.authorizing);
+    expect(find.text('Approve internal move'), findsOneWidget);
+    expect(find.text('Approve payment'), findsNothing);
+    expect(value.controller.review, same(frozen));
+    finish.complete({
+      'version': 1, 'id': value.id, 'phase': 'response',
+      'displayId': _display, 'frameCount': 1,
+      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+    });
+    await signing;
+    await _pumpFrames(tester);
+    expect(value.controller.phase, RequestPhase.responded);
+    await _closeController(tester, value.controller);
+  });
+
+  for (final viewport in <CaptureViewport>[
+    (name: '375-light', size: Size(375, 812), textScale: 1, brightness: Brightness.light),
+    (name: '375-dark', size: Size(375, 812), textScale: 1, brightness: Brightness.dark),
+    (name: '320-200-light', size: Size(320, 568), textScale: 2, brightness: Brightness.light),
+    (name: '320-200-dark', size: Size(320, 568), textScale: 2, brightness: Brightness.dark),
+  ]) {
+    testWidgets('polish3 linked TEX labels both transactions ${viewport.name}', (tester) async {
+      configureCaptureViewport(tester, viewport, safeArea: true, devicePixelRatio: 3);
+      final value = rig(linkedTex: true);
+      await _reachReview(tester, value);
+      expect(find.text('Transaction 1 of 2'), findsOneWidget);
+      expect(find.text('Transaction 2 of 2'), findsOneWidget);
+      expect(find.text('This payment uses two linked transactions, signed together.'), findsOneWidget);
+      expect(find.text('1 of 2'), findsNothing);
+      if (const bool.fromEnvironment('POLISH3_FLOW_CAPTURE')) {
+        final scroll = tester.widget<SingleChildScrollView>(find.byKey(const ValueKey('shared-request-scroll'))).controller!;
+        var segment = 0;
+        while (true) {
+          await captureDesignSurface(tester,
+            boundaryKey: value.boundaryKey,
+            scenario: 'linked-tex-review-s${++segment}', viewport: viewport,
+            devicePixelRatio: 3,
+            primaryControls: [tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label],
+            evidence: {
+              'flow': 'Linked TEX', 'screen_id': 'linked-tex-review',
+              'segment': segment, 'scrollOffset': scroll.offset,
+              'maxScrollExtent': scroll.position.maxScrollExtent,
+              'renderPath': 'SharedRequestScreen production linked TEX review; public fixture',
+              'nativeAdmissionOrAuthenticationExecuted': false,
+            },
+          );
+          if (scroll.offset >= scroll.position.maxScrollExtent - .5) break;
+          scroll.jumpTo((scroll.offset + scroll.position.viewportDimension * .8).clamp(0, scroll.position.maxScrollExtent));
+          await tester.pump();
+        }
+      }
+      expect(tester.takeException(), isNull);
+      await _closeController(tester, value.controller);
+    });
+  }
+
   for (final (message, title, icon) in [
     (
       SharedRequestController.expiredMessage,
@@ -924,8 +989,8 @@ void main() {
       'Move 142.22500001 ZEC',
     );
     expect(find.text('Spending from'), findsNothing);
-    await tester.ensureVisible(find.text('Details for support'));
-    await tester.tap(find.text('Details for support'));
+    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.tap(find.text('Transaction details'));
     await tester.pumpAndSettle();
     expect(find.text('Spending from'), findsOneWidget);
     await tester.tap(find.byTooltip('Close'));
@@ -973,7 +1038,7 @@ void main() {
     await _pumpFrames(tester);
     expect(find.text('142.22500001 ZEC'), findsOneWidget);
     expect(find.text('0 ZEC'), findsNothing);
-    expect(find.text('Details'), findsOneWidget);
+    expect(find.text('Transaction details'), findsOneWidget);
     expect(find.text('Signed payment details'), findsNothing);
     expect(find.textContaining('actual confirmation'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -1074,7 +1139,7 @@ void main() {
       );
       final semantics = tester.ensureSemantics();
       await _reachReview(tester, value);
-      expect(find.text('Review payment'), findsOneWidget);
+      expect(find.text('Review internal move'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Total leaving Account 0'),
         240,
@@ -1235,7 +1300,7 @@ void main() {
     expect(find.text('Done'), findsOneWidget);
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -800));
     await _pumpFrames(tester);
-    expect(find.text('Details'), findsOneWidget);
+    expect(find.text('Transaction details'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await _closeController(tester, value.controller);
     semantics.dispose();
@@ -1262,7 +1327,7 @@ void main() {
         expect(find.text(recipientLabel), findsOneWidget);
         expect(find.text('Network fee'), findsOneWidget);
         expect(find.text('Not shown on your wallet app'), findsNothing);
-        expect(find.text('Details for support'), findsOneWidget);
+        expect(find.text('Transaction details'), findsOneWidget);
         if (presentation == 'shielding') {
           expect(find.text('Transparent'), findsOneWidget);
           expect(find.text('Becomes private'), findsOneWidget);
@@ -1497,11 +1562,11 @@ void main() {
         },
       );
       await tester.scrollUntilVisible(
-        find.text('Details for support'),
+        find.text('Transaction details'),
         240,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(find.text('Transaction details'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Funding fee'),
@@ -1830,7 +1895,7 @@ void main() {
       for (final target in <(String, Finder)>[
         ('Back to you', find.text('Back to you')),
         ('Total leaving Account 0', find.text('Total leaving Account 0')),
-        ('Details for support', find.text('Details for support')),
+        ('Transaction details', find.text('Transaction details')),
       ]) {
         await _dragReviewGutterUntilVisible(
           tester,

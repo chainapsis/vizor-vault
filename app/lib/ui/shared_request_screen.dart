@@ -284,6 +284,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           roundShielding;
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
+      final internalMove =
+          presentationReview != null &&
+          presentationReview.payments.isEmpty &&
+          presentationReview.internalOutputs.isNotEmpty;
       final authorizing = controller.phase == RequestPhase.authorizing;
       final signingInstruction =
           votingRound != null
@@ -292,6 +296,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
               ? 'Approve shielding'
               : migrationOutput != null
               ? 'Approve migration'
+              : internalMove
+              ? 'Approve internal move'
               : batchRound
               ? 'Approve ${roundReview.members.length} transactions'
               : linkedReview != null ||
@@ -360,11 +366,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
               ? 'Step 2 of 2'
               : showingReview
               ? votingRound != null
-                  ? 'Delegate voting power'
+                  ? (roundReview!.roundIndex > 0
+                      ? 'Continue voting delegation'
+                      : 'Delegate voting power')
                   : shielding
                   ? 'Review shielding'
                   : batchRound
                   ? 'Review transactions'
+                  : internalMove && migrationOutput == null
+                  ? 'Review internal move'
                   : (migrationOutput == null
                       ? 'Review payment'
                       : 'Review migration')
@@ -516,7 +526,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                       ),
                                       if (roundLabel != null) ...[
                                         const SizedBox(height: 12),
-                                        Text(roundLabel),
+                                        HazeFactRow(
+                                          label: 'Signing request',
+                                          value: roundLabel,
+                                        ),
                                       ],
                                       const SizedBox(height: 12),
                                       SizedBox(
@@ -547,6 +560,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                   : 'Voting power',
                                           valueChild: HazeAmountText(
                                             responseAmount,
+                                            style: HazeType.value,
                                           ),
                                         ),
                                         HazeFactRow(
@@ -557,7 +571,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                           value: responseDestination,
                                         ),
                                         HazeDetailsRow(
-                                          label: 'Details',
+                                          label: votingRound == null
+                                              ? 'Transaction details'
+                                              : 'Delegation details',
                                           child: Column(
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.stretch,
