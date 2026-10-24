@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/account_display_name.dart';
 import '../data/signer_network.dart';
 import 'app_controller.dart';
 import 'reveal_consent.dart';
@@ -7,8 +8,13 @@ import 'task_components.dart';
 import 'vault_problem_details.dart';
 
 class PhraseScreen extends StatelessWidget {
-  const PhraseScreen({super.key, required this.controller});
+  const PhraseScreen({
+    super.key,
+    required this.controller,
+    required this.accountName,
+  });
   final AppController controller;
+  final AccountDisplayName accountName;
 
   @override
   Widget build(BuildContext context) => RevealConsent(
@@ -16,7 +22,11 @@ class PhraseScreen extends StatelessWidget {
     heading: 'View in private',
     description: 'Your recovery words give full access to your funds. View them only where no one can see your screen.',
     warning: 'Never share these words or record your screen.',
-    scopeLabels: ['Account 0', kSignerNetworkLabel, 'Recovery backup'],
+    scopeLabels: [
+      accountName.signingLabel,
+      kSignerNetworkLabel,
+      'Recovery backup',
+    ],
     cautionLabels: {if (kSignerNetwork == 'testnet') kSignerNetworkLabel},
     binding: 'phrase-reveal',
     label: 'Slide to view words',

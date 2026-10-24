@@ -173,26 +173,35 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                 return pending
                     ? ScrollAffordance(
                         fadeEnabled: false,
-                        builder: (scroll) => ListView(
+                        builder: (scroll) => SingleChildScrollView(
                           controller: scroll,
-                          children: [
-                            if (roundLabel != null) ...[
-                              Text(roundLabel),
-                              const SizedBox(height: 12),
-                            ],
-                            if (largeScan) ...[
-                              viewport(cameraSide),
-                              const SizedBox(height: 16),
-                            ],
-                            if (!largeScan)
-                              const Text(
-                                'Scan the request shown in your wallet app.',
-                              ),
-                            if (!largeScan) ...[
-                              const SizedBox(height: 24),
-                              viewport(cameraSide),
-                            ],
-                          ],
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minHeight: bounds.maxHeight,
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (roundLabel != null) ...[
+                                  Text(roundLabel),
+                                  const SizedBox(height: 12),
+                                ],
+                                if (largeScan) ...[
+                                  viewport(cameraSide),
+                                  const SizedBox(height: 16),
+                                ],
+                                if (!largeScan)
+                                  const Text(
+                                    'Scan the request shown in your wallet app.',
+                                  ),
+                                if (!largeScan) ...[
+                                  const SizedBox(height: 24),
+                                  viewport(cameraSide),
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
                       )
                     : HazeStatusPanel(

@@ -16,12 +16,17 @@ class QrFramePlayer extends StatefulWidget {
     required this.label,
     this.maxSide = 360,
     this.preparing = false,
+    this.showControls,
   });
   final List<QrFrame> frames;
   final bool Function() isClosed;
   final String label;
   final double maxSide;
   final bool preparing;
+
+  /// Overrides the default multipart-only control policy for a caller whose
+  /// authoritative frame count is owned outside this widget.
+  final bool? showControls;
   @override
   State<QrFramePlayer> createState() => _QrFramePlayerState();
 }
@@ -83,7 +88,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
                 ),
               ),
             ),
-            if (count > 1) ...[
+            if (widget.showControls ?? count > 1) ...[
               const SizedBox(height: HazeSpacing.sm),
               Center(
                 child: SizedBox(

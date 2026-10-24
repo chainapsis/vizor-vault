@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/vault_service.dart';
@@ -59,6 +60,9 @@ void main() {
         );
         await app.refreshInventory();
         app.openPhraseView();
+        final accountName = AccountDisplayName.fromLocalInput(
+          'Passphrase wallet',
+        );
         for (final brightness in Brightness.values) {
           final key = GlobalKey();
           await tester.pumpWidget(
@@ -73,7 +77,8 @@ void main() {
                   key: key,
                   child: ListenableBuilder(
                     listenable: app,
-                    builder: (_, _) => PhraseScreen(controller: app),
+                    builder: (_, _) =>
+                        PhraseScreen(controller: app, accountName: accountName),
                   ),
                 ),
               ),
@@ -82,6 +87,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           expect(find.text('View in private'), findsOneWidget);
+          expect(find.text('Passphrase wallet (Account 0)'), findsOneWidget);
           expect(find.byType(HazeShortStatusLayout), findsOneWidget);
           final inset = width < 360 ? 20.0 : 24.0;
           for (final edge in ['View in private', 'Recovery words']) {
@@ -170,7 +176,10 @@ void main() {
           theme: buildAppTheme(Brightness.light),
           home: ListenableBuilder(
             listenable: app,
-            builder: (_, _) => PhraseScreen(controller: app),
+            builder: (_, _) => PhraseScreen(
+              controller: app,
+              accountName: app.accountDisplayName,
+            ),
           ),
         ),
       );

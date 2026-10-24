@@ -93,7 +93,10 @@ void main() {
               home: ListenableBuilder(
                 listenable: app,
                 builder: (_, _) => scene == 'phrase-consent'
-                    ? PhraseScreen(controller: app)
+                    ? PhraseScreen(
+                        controller: app,
+                        accountName: app.accountDisplayName,
+                      )
                     : AccountScreen(
                         controller: app,
                         presentationService: presentation,

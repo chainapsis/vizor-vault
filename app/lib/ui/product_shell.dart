@@ -141,9 +141,15 @@ class _ProductShellState extends State<ProductShell> {
           setupMode: _setupMode,
         ),
         AppStage.accountReveal => AccountScreen(controller: controller),
-        AppStage.phraseView => PhraseScreen(controller: controller),
+        AppStage.phraseView => PhraseScreen(
+          controller: controller,
+          accountName: controller.accountDisplayName,
+        ),
         AppStage.recoveryGuide => RecoveryGuide(controller: controller),
-        AppStage.retirement => RetirementScreen(controller: controller),
+        AppStage.retirement => RetirementScreen(
+          controller: controller,
+          accountName: controller.accountDisplayName,
+        ),
         AppStage.shell => VaultEntryTransition(
           completionSerial: _entrySerial,
           child: MainShell(controller: controller),
@@ -157,6 +163,7 @@ class _ProductShellState extends State<ProductShell> {
         ),
         AppStage.addressCheck => AddressScreen(
           controller: controller.addresses,
+          accountName: controller.accountDisplayName,
           cameraBuilder: widget.cameraBuilder,
           onExit: controller.closeAddressCheck,
         ),

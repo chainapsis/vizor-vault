@@ -15,6 +15,7 @@ class AccountDisplay {
   AccountDisplay._(this.frames, this.lifetime);
   final List<QrFrame> frames;
   final QrLifetime lifetime;
+  int get frameCount => frames.length;
   bool _closed = false;
   bool get isClosed => _closed;
 

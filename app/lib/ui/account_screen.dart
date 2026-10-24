@@ -117,6 +117,7 @@ class AccountScreen extends StatelessWidget {
                                     label: 'Account QR',
                                     preparing: true,
                                     maxSide: 280,
+                                    showControls: display.frameCount > 1,
                                   ),
                                   onUnavailable: (_) {
                                     if (controller.accountDisplayId ==
@@ -135,6 +136,7 @@ class AccountScreen extends StatelessWidget {
                                     isClosed: () => display.isClosed,
                                     label: 'Account QR',
                                     maxSide: 280,
+                                    showControls: display.frameCount > 1,
                                   ),
                                 ),
                         ),

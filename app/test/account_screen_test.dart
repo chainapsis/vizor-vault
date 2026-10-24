@@ -116,6 +116,56 @@ void main() {
     await account.privacy.close();
     semantics.dispose();
   });
+  testWidgets(
+    'one authoritative account frame omits account playback controls',
+    (tester) async {
+      final source = fixture();
+      source['frames'] = [(source['frames'] as List).first];
+      final display = AccountDisplay.fromNative(
+        source,
+        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+      );
+      final account = RecordingAccountService()..onReveal = () async => display;
+      final signer = VaultController(CustodyObservationNative());
+      final controller = AppController(
+        signer,
+        passphraseService: PassphraseFake(),
+        accountService: account,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        ),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        signer.dispose();
+        await account.privacy.close();
+      });
+      await controller.refreshInventory();
+      controller.openAccountReveal();
+      controller.acknowledgeAccount(true);
+      await controller.revealAccount();
+      expect(display.frameCount, 1);
+
+      await tester.pumpWidget(
+        MaterialApp(home: AccountScreen(controller: controller)),
+      );
+      await tester.pumpAndSettle();
+
+      final player = tester.widget<QrFramePlayer>(
+        find.byType(QrFramePlayer).last,
+      );
+      expect(player.showControls, isFalse);
+      expect(find.byKey(const ValueKey('qr-frame-controls')), findsNothing);
+      expect(find.textContaining('Part '), findsNothing);
+      expect(find.text('Pause'), findsNothing);
+      expect(find.text('Next'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await controller.closeAccountReveal();
+      expect(display.isClosed, isTrue);
+    },
+  );
   for (final width in [308, 342, 272]) {
     testWidgets('actual Flutter QR raster is exported at $width logical pixels', (
       tester,

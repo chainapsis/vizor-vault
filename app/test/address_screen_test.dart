@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/vault_service.dart';
@@ -33,6 +34,7 @@ Finder _chunkedAddress(String address) => find.byWidgetPredicate(
 Future<AddressController> _externalResult(
   WidgetTester tester, {
   required Size size,
+  AccountDisplayName accountName = AccountDisplayName.defaultAccount0,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -61,7 +63,11 @@ Future<AddressController> _externalResult(
   await tester.pumpWidget(
     MaterialApp(
       theme: buildAppTheme(Brightness.light),
-      home: AddressScreen(controller: controller, onExit: controller.close),
+      home: AddressScreen(
+        controller: controller,
+        accountName: accountName,
+        onExit: controller.close,
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -81,6 +87,26 @@ void main() {
         ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf')),
     ];
     await Future.wait(loaders.map((loader) => loader.load()));
+  });
+  testWidgets('receive result uses the shared local account display name', (
+    tester,
+  ) async {
+    final controller = await _externalResult(
+      tester,
+      size: const Size(390, 844),
+      accountName: AccountDisplayName.fromLocalInput('Travel vault'),
+    );
+
+    expect(find.text('Travel vault (Account 0)'), findsOneWidget);
+    expect(
+      find.text(
+        'This address belongs to Travel vault (Account 0). Compare every group with your wallet app.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('This address belongs to Account 0.'), findsNothing);
+    await controller.close();
+    await tester.pumpWidget(const SizedBox.shrink());
   });
   for (final theme in Brightness.values) {
     for (final (name, title) in [
@@ -136,6 +162,7 @@ void main() {
                 key: boundary,
                 child: AddressScreen(
                   controller: controller,
+                  accountName: AccountDisplayName.defaultAccount0,
                   onExit: controller.close,
                 ),
               ),
@@ -254,7 +281,11 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
-          home: AddressScreen(controller: controller, onExit: controller.close),
+          home: AddressScreen(
+            controller: controller,
+            accountName: AccountDisplayName.defaultAccount0,
+            onExit: controller.close,
+          ),
         ),
       );
       await tester.pumpAndSettle();

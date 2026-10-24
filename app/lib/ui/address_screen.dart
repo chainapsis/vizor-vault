@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/account_display_name.dart';
 import '../data/address_service.dart';
 import '../data/signer_network.dart';
 import 'address_controller.dart';
@@ -15,10 +16,12 @@ class AddressScreen extends StatelessWidget {
     super.key,
     required this.controller,
     required this.onExit,
+    required this.accountName,
     this.cameraBuilder,
   });
   final AddressController controller;
   final Future<void> Function() onExit;
+  final AccountDisplayName accountName;
   final CameraBuilder? cameraBuilder;
 
   @override
@@ -57,7 +60,10 @@ class AddressScreen extends StatelessWidget {
                     children: [
                       if (result != null) ...[
                         HazeScopeLine(
-                          labels: ['Account 0', kSignerNetworkLabel],
+                          labels: [
+                            accountName.signingLabel,
+                            kSignerNetworkLabel,
+                          ],
                           cautionLabels: kSignerNetwork == 'testnet'
                               ? {kSignerNetworkLabel}
                               : const {},
@@ -78,7 +84,8 @@ class AddressScreen extends StatelessWidget {
                             AddressOwnership.notOwned => 'Not from this wallet',
                           },
                           body: switch (result.ownership) {
-                            AddressOwnership.external => 'This address belongs to Account 0. Compare every group with your wallet app.',
+                            AddressOwnership.external =>
+                              'This address belongs to ${accountName.signingLabel}. Compare every group with your wallet app.',
                             AddressOwnership.internal => 'Ask your wallet app for a receiving address instead.',
                             AddressOwnership.notOwned => 'Check the account selected in your wallet app before receiving funds.',
                           },

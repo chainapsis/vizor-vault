@@ -30,6 +30,7 @@ void main() {
       lifetime: const TimedQrLifetime(Duration(seconds: 120)),
     );
     expect(display.frames, hasLength(2));
+    expect(display.frameCount, 2);
     expect(display.frames.first.size, 69);
     expect(display.frames.first.isDark(0, 0), isTrue);
     expect(() => display.frames.clear(), throwsUnsupportedError);
