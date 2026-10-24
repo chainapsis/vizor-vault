@@ -61,15 +61,14 @@
     },
     {
       "id": "ios-batch-completion",
-      "platform": "ios", "flow": "batch", "implemented": false,
+      "platform": "ios", "flow": "batch", "implemented": true,
       "buildRequiredArguments": ["xcodebuild", "build-for-testing"],
       "invocations": [{
         "id": "continuation", "testId": "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundTwoRoundContinuation",
         "requiredArguments": ["xcodebuild", "test-without-building", "-only-testing:RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundTwoRoundContinuation"],
         "forbiddenArguments": ["-only-testing:RunnerTests"], "completion": "final-round Done then locked Home"
       }],
-      "requiresOriginalPcztVerification": true,
-      "blocker": "The source-997 iOS two-round continuation UI test intentionally leaves the final response visible. The authorized test-only terminal fix is not present in this source."
+      "requiresOriginalPcztVerification": true
     },
     {
       "id": "ios-voting-completion",

@@ -53,6 +53,35 @@ class SigningUiGateTest(unittest.TestCase):
         with self.assertRaises(GateError):
             GATE["validate_result"](result, self.case, self.invocation, self.identity)
 
+    def ios_adapter_receipt(self, case, output=Path("/tmp/output")):
+        return {
+            "schema": "vizor.signing-ui-adapter-receipt.v1", "caseId": case["id"],
+            "source": copy.deepcopy(self.identity), "manifestSha256": "8" * 64,
+            "runId": "run-id",
+            "build": {
+                "source": copy.deepcopy(self.identity), "command": ["xcodebuild"],
+                "exitCode": 0, "startedNs": 1, "finishedNs": 2,
+                "logSha256": "4" * 64, "appSha256": "5" * 64,
+                "testArtifactSha256": "6" * 64, "xctestrunSha256": "7" * 64,
+                "verifierSha256": "8" * 64,
+            },
+            "invocations": [{
+                "id": item["id"], "nonce": "nonce", "command": ["xcodebuild"],
+                "exitCode": 0, "startedNs": 3, "finishedNs": 4,
+                "xctestrunSha256": "9" * 64, "testLogSha256": "a" * 64,
+                "resultPath": str((output / item["id"] / "result.json").absolute()),
+                "resultSha256": "b" * 64,
+            } for item in case["invocations"]],
+        }
+
+    def adapter_arguments(self, case):
+        if case["platform"] == "ios":
+            return ["--destination", "platform=iOS Simulator,id=simulator",
+                    "--resource-manifest", "/tmp/resources.json",
+                    "--derived-data", "/tmp/derived"]
+        return ["--resource-manifest", "/tmp/resources.json",
+                "--serial", "emulator-5582", "--avd", "owned-avd"]
+
     def test_manifest_has_six_semantic_cases_and_eight_invocations(self):
         self.assertEqual(set(self.cases), GATE["CASE_IDS"])
         self.assertEqual(sum(len(case["invocations"]) for case in self.cases.values()), 8)
@@ -60,11 +89,14 @@ class SigningUiGateTest(unittest.TestCase):
             ids = {item["id"] for item in self.cases[f"{platform}-voting-completion"]["invocations"]}
             self.assertEqual(ids, {"voting-single", "voting-multi"})
 
-    def test_missing_ios_batch_is_explicit(self):
-        missing = self.cases["ios-batch-completion"]
-        self.assertIs(missing["implemented"], False)
-        self.assertIn("final response visible", missing["blocker"])
-        self.assertEqual(missing["invocations"][0]["id"], "continuation")
+    def test_ios_batch_selects_the_terminal_continuation_case(self):
+        batch = self.cases["ios-batch-completion"]
+        self.assertIs(batch["implemented"], True)
+        self.assertEqual(batch["invocations"][0]["id"], "continuation")
+        self.assertEqual(
+            batch["invocations"][0]["testId"],
+            "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundTwoRoundContinuation",
+        )
 
     def test_valid_exact_result_passes(self):
         GATE["validate_result"](self.result, self.case, self.invocation, self.identity)
@@ -91,30 +123,21 @@ class SigningUiGateTest(unittest.TestCase):
         self.assert_result_fails(lambda result: result["completion"].update(observed=False))
         self.assert_result_fails(lambda result: result["originalPczt"].update(verified=False))
 
-    def test_build_command_must_compile_both_artifacts(self):
-        exact = ["xcodebuild", "-scheme", "RunnerAppE2E", "build-for-testing"]
-        GATE["validate_build_command"](exact, self.case)
-        with self.assertRaises(GateError):
-            GATE["validate_build_command"](["xcodebuild", "build"], self.case)
-        with self.assertRaises(GateError):
-            GATE["validate_build_command"](exact + ["-only-testing:RunnerTests"], self.case)
+    def test_command_is_the_fixed_repository_adapter(self):
+        command = GATE["adapter_command"](
+            self.case, Path("/tmp/ios-output"), self.adapter_arguments(self.case))
+        self.assertEqual(command[1], str(ROOT / "scripts/signing-ui-ios.py"))
+        self.assertEqual(command[2:6], ["--case-id", self.case["id"],
+                                       "--output", "/tmp/ios-output"])
 
-    def test_wrong_or_broad_ios_commands_fail(self):
-        exact = ["xcodebuild", "test-without-building", "-only-testing:" + self.invocation["testId"]]
-        GATE["validate_test_command"](exact, self.case, self.invocation)
-        with self.assertRaises(GateError):
-            GATE["validate_test_command"](["xcodebuild", "build-for-testing"], self.case, self.invocation)
-        with self.assertRaises(GateError):
-            GATE["validate_test_command"](exact + ["-only-testing:RunnerTests"], self.case, self.invocation)
-
-    def test_android_commands_require_exact_profiles_and_both_voting_modes(self):
-        case = self.cases["android-voting-completion"]
-        for invocation in case["invocations"]:
-            exact = ["adb", "shell", "am", "instrument", "-w", "-e", "lane", "signing-round",
-                     "-e", "signingRoundProfile", invocation["id"], invocation["testId"]]
-            GATE["validate_test_command"](exact, case, invocation)
+    def test_run_arguments_cannot_override_or_nest_adapter_execution(self):
+        for arguments in (["--case-id", "other"], ["--case-id=other"],
+                          ["--output", "/tmp/other"], ["--output=/tmp/other"],
+                          ["--", "echo", "Passed"]):
             with self.assertRaises(GateError):
-                GATE["validate_test_command"](exact[:-1] + ["other.test/OtherInstrumentation"], case, invocation)
+                GATE["adapter_command"](
+                    self.case, Path("/tmp/output"),
+                    self.adapter_arguments(self.case) + arguments)
 
     def test_nonzero_build_and_test_execution_records_fail(self):
         for label in ("build", "test"):
@@ -124,15 +147,52 @@ class SigningUiGateTest(unittest.TestCase):
 
     def test_receipt_rejects_missing_second_voting_invocation(self):
         case = self.cases["ios-voting-completion"]
+        adapter_receipt = self.ios_adapter_receipt(case)
         receipt = {
             "schema": "vizor.signing-ui-execution-receipt.v1", "caseId": case["id"],
             "source": self.identity, "manifestSha256": "8" * 64,
-            "build": {"command": ["xcodebuild", "build-for-testing"], "exitCode": 0,
-                      "startedNs": 1, "finishedNs": 2},
+            "adapter": {
+                "command": GATE["adapter_command"](
+                    case, Path("/tmp/output"), self.adapter_arguments(case)),
+                "exitCode": 0, "startedNs": 1, "finishedNs": 2,
+                "receiptSha256": hashlib.sha256(GATE["canonical"](adapter_receipt)).hexdigest(),
+                "receipt": adapter_receipt,
+            },
             "invocations": [],
         }
         with self.assertRaises(GateError):
             GATE["validate_receipt"](receipt, case, "8" * 64, self.identity)
+
+    def test_adapter_receipt_rejects_wrong_source_and_missing_invocation(self):
+        case = self.cases["ios-voting-completion"]
+        receipt = self.ios_adapter_receipt(case)
+        GATE["validate_adapter_receipt"](receipt, case, self.identity, Path("/tmp/output"))
+        wrong = copy.deepcopy(receipt)
+        wrong["source"]["head"] = "9" * 40
+        with self.assertRaises(GateError):
+            GATE["validate_adapter_receipt"](
+                wrong, case, self.identity, Path("/tmp/output"))
+        receipt["invocations"].pop()
+        with self.assertRaises(GateError):
+            GATE["validate_adapter_receipt"](
+                receipt, case, self.identity, Path("/tmp/output"))
+
+    def test_run_config_requires_exactly_six_distinct_cases(self):
+        configured = [
+            {"id": case_id, "adapterOutput": f"/tmp/{case_id}",
+             "arguments": self.adapter_arguments(self.cases[case_id])}
+            for case_id in sorted(self.cases)
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(json.dumps({"schema": "vizor.signing-ui-run-config.v1",
+                                        "cases": configured}))
+            self.assertEqual(len(GATE["load_run_config"](path, self.cases)), 6)
+            configured.pop()
+            path.write_text(json.dumps({"schema": "vizor.signing-ui-run-config.v1",
+                                        "cases": configured}))
+            with self.assertRaises(GateError):
+                GATE["load_run_config"](path, self.cases)
 
     def test_manifest_rejects_a_missing_case(self):
         manifest = json.loads((ROOT / "scripts/signing-ui-cases.json").read_text())

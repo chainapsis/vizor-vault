@@ -40,28 +40,30 @@ exchange remain separate acceptance gates.
 `scripts/signing-ui-cases.json` is the closed six-slot manifest for Android and
 iOS ordinary, ordered-batch, and voting completion. Voting requires both its
 single- and multi-member UI invocations, so the six semantic cases contain
-eight exact executions. `run-case` consumes a local run-plan JSON, runs its
-build command first, then runs every exact platform UI command itself. Each UI
-command must freshly create its normalized result only after the existing
-original-PCZT verifier and terminal UI observation succeed. The receipt records
+eight exact executions. The repository-owned Android and iOS adapters each
+compile the app and test artifacts once, then run every exact invocation for
+one semantic case. Each invocation must freshly create its normalized result
+only after the existing original-PCZT verifier and terminal UI observation
+succeed. The receipt records
 the exact clean source, app/test artifacts, build and test exit statuses,
 selected tests, test counts, visible `Done`/locked-Home equivalent, and verifier
 receipts.
 
 ```bash
-python3 scripts/verify-signing-ui-gate.py run-case \
-  --case <case-id> --plan <run-plan.json> \
-  --output <receipt-directory>
-
+VAULT_SIGNING_UI_CONFIG=<run-config.json> \
 VAULT_SIGNING_UI_RECEIPTS=<receipt-directory> \
   bash scripts/verify-g2.sh signing-ui
 ```
 
-The run plan uses schema `vizor.signing-ui-run-plan.v1` and contains `caseId`,
-one `buildCommand`, and the manifest-ordered `invocations`; every invocation has
-`id`, `command`, and the result path that its command will freshly create. The
-evaluator requires exactly six fresh receipts bound to the current source and
-manifest. A nonzero build/test command, build-only result, broad or wrong selector,
+The run configuration uses schema `vizor.signing-ui-run-config.v1` and contains
+exactly six entries with `id`, a distinct fresh `adapterOutput`, and `arguments`.
+Android arguments are `--resource-manifest`, `--serial`, and `--avd`; iOS
+arguments are `--destination`, `--resource-manifest`, and a distinct fresh
+`--derived-data` path. Case IDs and outputs cannot be overridden, and nested
+commands are rejected. `signing-ui` and `all` execute `run-all`; they do not
+accept a directory of previously created receipts as proof. The evaluator then
+requires exactly six receipts from that execution, bound to the current source
+and manifest. A nonzero build/test command, build-only result, broad or wrong selector,
 zero/missing test, skip, expected failure, stale source/build, absent terminal
 observation, or absent original-PCZT verification fails. The historical signed
 Simulator `RunnerTests` 450/450 result is a separate unit suite and supplies no

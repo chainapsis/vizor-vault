@@ -139,51 +139,23 @@ def load_manifest(path: Path) -> tuple[dict, dict[str, dict]]:
     return value, by_id
 
 
-def contains_subsequence(command: list[str], required: list[str]) -> bool:
-    position = 0
-    for item in command:
-        if position < len(required) and item == required[position]:
-            position += 1
-    return position == len(required)
-
-
-def validate_build_command(command: list[str], case: dict) -> None:
-    if not command or not all(isinstance(item, str) and item for item in command):
-        raise GateError("missing build command")
-    normalized = [Path(command[0]).name, *command[1:]]
-    if not contains_subsequence(normalized, case["buildRequiredArguments"]):
-        raise GateError("build command does not compile the required app and UI test artifacts")
-    if any("only-testing" in item or item == "test-without-building" for item in command):
-        raise GateError("build command cannot substitute for UI execution")
-
-
-def validate_test_command(command: list[str], case: dict, invocation: dict) -> None:
-    if not command or not all(isinstance(item, str) and item for item in command):
-        raise GateError("missing exact UI execution command")
-    normalized = [Path(command[0]).name, *command[1:]]
-    if not contains_subsequence(normalized, invocation["requiredArguments"]):
-        raise GateError("command does not select the required UI test and profile")
-    if any(item in command for item in invocation["forbiddenArguments"]):
-        raise GateError("command contains a forbidden broad or wrong-profile selector")
-    if case["platform"] == "ios":
-        selectors = [item for item in command if item.startswith("-only-testing:")]
-        if selectors != ["-only-testing:" + invocation["testId"]]:
-            raise GateError("iOS command must select exactly one required UI test")
-        if "test-without-building" not in command:
-            raise GateError("iOS invocation did not execute the built UI test")
-    else:
-        if command.count(invocation["testId"]) != 1:
-            raise GateError("Android command must select the exact instrumentation component once")
-        selections = []
-        for index, item in enumerate(command):
-            if item == "-e" and index + 2 < len(command):
-                selections.append((command[index + 1], command[index + 2]))
-        lanes = [value for key, value in selections if key == "lane"]
-        profiles = [value for key, value in selections if key == "signingRoundProfile"]
-        expected = {"ordinary": [], "batch": ["continuation"]}.get(
-            case["flow"], [invocation["id"]])
-        if lanes != ["signing-round"] or profiles != expected:
-            raise GateError("Android command must select exactly one required lane and profile")
+def adapter_command(case: dict, adapter_output: Path, arguments: list[str]) -> list[str]:
+    if not isinstance(arguments, list) or any(not isinstance(item, str) or not item for item in arguments):
+        raise GateError("invalid platform adapter arguments")
+    forbidden = ("--case-id", "--output")
+    if any(item == "--" or any(item == option or item.startswith(option + "=")
+                                for option in forbidden) for item in arguments):
+        raise GateError("run configuration cannot override adapter identity or execute a nested command")
+    expected_options = ({"android": ["--resource-manifest", "--serial", "--avd"],
+                         "ios": ["--destination", "--resource-manifest", "--derived-data"]}
+                        [case["platform"]])
+    if len(arguments) != 2 * len(expected_options) or arguments[::2] != expected_options:
+        raise GateError(f"invalid fixed {case['platform']} adapter argument set")
+    adapter = ROOT / "scripts" / f"signing-ui-{case['platform']}.py"
+    if not adapter.is_file() or adapter.is_symlink():
+        raise GateError(f"missing fixed repository adapter: {adapter.name}")
+    return [sys.executable, str(adapter), "--case-id", case["id"],
+            "--output", str(adapter_output), *arguments]
 
 
 def validate_result(result: dict, case: dict, invocation: dict, identity: dict) -> None:
@@ -240,100 +212,220 @@ def run_command(command: list[str]) -> tuple[int, int, int]:
     return completed.returncode, started, time.time_ns()
 
 
-def load_run_plan(path: Path, case: dict) -> tuple[list[str], list[dict]]:
-    plan = bounded_json(path)
-    if set(plan) != {"schema", "caseId", "buildCommand", "invocations"} or plan.get("schema") != "vizor.signing-ui-run-plan.v1" or plan.get("caseId") != case["id"]:
-        raise GateError("invalid signing UI run plan")
-    validate_build_command(plan["buildCommand"], case)
-    expected = case["invocations"]
-    actual = plan["invocations"]
-    if not isinstance(actual, list) or len(actual) != len(expected):
-        raise GateError("run plan omitted a required UI invocation")
-    for planned, required in zip(actual, expected):
-        if not isinstance(planned, dict) or set(planned) != {"id", "command", "result"} or planned.get("id") != required["id"]:
-            raise GateError("run plan invocation order or identity changed")
-        if not isinstance(planned.get("result"), str) or not planned["result"]:
-            raise GateError("run plan has no generated result path")
-        validate_test_command(planned["command"], case, required)
-    return plan["buildCommand"], actual
+def load_run_config(path: Path, cases: dict[str, dict]) -> list[dict]:
+    config = bounded_json(path)
+    if set(config) != {"schema", "cases"} or config.get("schema") != "vizor.signing-ui-run-config.v1":
+        raise GateError("invalid signing UI run configuration")
+    configured = config.get("cases")
+    if not isinstance(configured, list) or len(configured) != len(CASE_IDS):
+        raise GateError("run configuration must contain exactly six cases")
+    seen_ids: set[str] = set()
+    seen_outputs: set[Path] = set()
+    for entry in configured:
+        if not isinstance(entry, dict) or set(entry) != {"id", "adapterOutput", "arguments"}:
+            raise GateError("invalid signing UI run configuration case")
+        case_id = entry.get("id")
+        if case_id not in cases or case_id in seen_ids:
+            raise GateError("missing, duplicate or unknown configured case")
+        output_value = entry.get("adapterOutput")
+        if not isinstance(output_value, str) or not output_value:
+            raise GateError(f"missing adapter output: {case_id}")
+        output = Path(output_value).expanduser().absolute()
+        if output in seen_outputs:
+            raise GateError("adapter outputs must be distinct")
+        adapter_command(cases[case_id], output, entry.get("arguments"))
+        seen_ids.add(case_id)
+        seen_outputs.add(output)
+    if seen_ids != CASE_IDS:
+        raise GateError("run configuration omitted a required case")
+    return configured
+
+
+def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
+                             adapter_output: Path) -> None:
+    ios_keys = {"schema", "caseId", "source", "manifestSha256", "runId",
+                "build", "invocations"}
+    android_keys = {"schema", "caseId", "platform", "source",
+                    "resourceManifestSha256", "resourceOwner", "device", "build",
+                    "installation", "invocations", "status"}
+    required = ios_keys if case["platform"] == "ios" else android_keys
+    if set(receipt) != required or receipt.get("schema") != "vizor.signing-ui-adapter-receipt.v1":
+        raise GateError(f"invalid platform adapter receipt: {case['id']}")
+    if receipt.get("caseId") != case["id"] or receipt.get("source") != identity:
+        raise GateError(f"platform adapter receipt has stale source or wrong case: {case['id']}")
+    build = receipt.get("build")
+    if not isinstance(build, dict):
+        raise GateError(f"platform adapter build is not source-bound: {case['id']}")
+    if case["platform"] == "ios":
+        build_keys = {"source", "command", "exitCode", "startedNs", "finishedNs",
+                      "logSha256", "appSha256", "testArtifactSha256",
+                      "xctestrunSha256", "verifierSha256"}
+        invocation_keys = {"id", "nonce", "command", "exitCode", "startedNs",
+                           "finishedNs", "xctestrunSha256", "testLogSha256",
+                           "resultPath", "resultSha256"}
+        if set(build) != build_keys or build.get("source") != identity:
+            raise GateError(f"iOS adapter build contract changed: {case['id']}")
+        require_sha(receipt.get("manifestSha256"), "iOS adapter manifest digest")
+        if not isinstance(receipt.get("runId"), str) or not receipt["runId"]:
+            raise GateError(f"missing iOS adapter run identity: {case['id']}")
+    else:
+        build_keys = {"command", "exitCode", "startedNs", "finishedNs", "logSha256",
+                      "appSha256", "testArtifactSha256"}
+        invocation_keys = {"id", "command", "exitCode", "startedNs", "finishedNs",
+                           "rawSha256", "resultPath", "resultSha256"}
+        if set(build) != build_keys or receipt.get("platform") != "android" \
+                or receipt.get("status") != "Passed":
+            raise GateError(f"Android adapter build or status contract changed: {case['id']}")
+        require_sha(receipt.get("resourceManifestSha256"), "Android resource manifest digest")
+        if not isinstance(receipt.get("resourceOwner"), str) or not receipt["resourceOwner"]:
+            raise GateError(f"missing Android resource owner: {case['id']}")
+    validate_execution_record(build, f"build {case['id']}")
+    for name in ("logSha256", "appSha256", "testArtifactSha256"):
+        require_sha(build.get(name), f"adapter {name}")
+    if case["platform"] == "ios":
+        for name in ("xctestrunSha256", "verifierSha256"):
+            require_sha(build.get(name), f"adapter {name}")
+    actual = receipt.get("invocations")
+    if not isinstance(actual, list) or [item.get("id") if isinstance(item, dict) else None
+                                        for item in actual] != [item["id"] for item in case["invocations"]]:
+        raise GateError(f"platform adapter omitted or reordered an invocation: {case['id']}")
+    for record, invocation in zip(actual, case["invocations"]):
+        if set(record) != invocation_keys:
+            raise GateError(f"platform adapter invocation contract changed: {case['id']}")
+        validate_execution_record(record, f"adapter invocation {case['id']}/{invocation['id']}")
+        expected_path = adapter_output / invocation["id"] / "result.json"
+        result_path = record.get("resultPath")
+        expected_value = (str(expected_path.absolute()) if case["platform"] == "ios"
+                          else f"{invocation['id']}/result.json")
+        if result_path != expected_value:
+            raise GateError(f"platform adapter result path changed: {case['id']}/{invocation['id']}")
+        require_sha(record.get("resultSha256"), "adapter result digest")
+        require_sha(record.get("xctestrunSha256") if case["platform"] == "ios"
+                    else record.get("rawSha256"), "adapter raw test digest")
+        if case["platform"] == "ios":
+            require_sha(record.get("testLogSha256"), "adapter test log digest")
 
 
 def run_case(args: argparse.Namespace, case: dict) -> None:
     if not case["implemented"]:
         raise GateError(f"{case['id']} is NOT_IMPLEMENTED: {case['blocker']}")
-    build_command, planned = load_run_plan(args.plan, case)
     before = source_identity()
     if before["dirty"]:
         raise GateError("signing UI cases require a clean exact source")
-    build_exit, build_started, build_finished = run_command(build_command)
+    adapter_output = args.adapter_output.expanduser().absolute()
+    if adapter_output.exists():
+        raise GateError("platform adapter output must not already exist")
+    command = adapter_command(case, adapter_output, args.adapter_arguments)
+    exit_code, started, finished = run_command(command)
     if source_identity() != before:
-        raise GateError("source identity changed during UI build")
+        raise GateError("source identity changed during platform UI execution")
+    if exit_code:
+        raise GateError(f"platform UI adapter exited {exit_code}")
+    adapter_receipt_path = adapter_output / "adapter-receipt.json"
+    if not adapter_receipt_path.exists() or adapter_receipt_path.stat().st_mtime_ns < started:
+        raise GateError("platform adapter did not generate a fresh receipt")
+    adapter_receipt = bounded_json(adapter_receipt_path)
+    validate_adapter_receipt(adapter_receipt, case, before, adapter_output)
     receipt = {
         "schema": "vizor.signing-ui-execution-receipt.v1", "caseId": case["id"],
         "source": before, "manifestSha256": digest(args.manifest),
-        "build": {"command": build_command, "exitCode": build_exit,
-                  "startedNs": build_started, "finishedNs": build_finished},
+        "adapter": {"command": command, "exitCode": exit_code,
+                    "startedNs": started, "finishedNs": finished,
+                    "receiptSha256": digest(adapter_receipt_path),
+                    "receipt": adapter_receipt},
         "invocations": [],
     }
-    if build_exit:
-        atomic_json(args.output / f"{case['id']}.json", receipt)
-        raise GateError(f"UI build exited {build_exit}")
     common_build = None
-    for plan, invocation in zip(planned, case["invocations"]):
-        result_path = Path(plan["result"]).absolute()
-        result_path.unlink(missing_ok=True)
-        exit_code, started, finished = run_command(plan["command"])
-        if source_identity() != before:
-            raise GateError("source identity changed during UI execution")
+    for invocation in case["invocations"]:
+        result_path = adapter_output / invocation["id"] / "result.json"
         if not result_path.exists() or result_path.stat().st_mtime_ns < started:
-            raise GateError("UI command did not generate a fresh normalized result")
+            raise GateError("platform adapter did not generate a fresh normalized result")
         result = bounded_json(result_path)
         validate_result(result, case, invocation, before)
+        adapter_record = next(item for item in adapter_receipt["invocations"]
+                              if item["id"] == invocation["id"])
+        if digest(result_path) != adapter_record["resultSha256"]:
+            raise GateError("normalized result differs from the platform adapter receipt")
+        if any(result["build"][key] != adapter_receipt["build"][key]
+               for key in ("appSha256", "testArtifactSha256")):
+            raise GateError("normalized result differs from the platform adapter build")
         if common_build is None:
             common_build = result["build"]
         elif result["build"] != common_build:
             raise GateError("case invocations used different app or test builds")
         receipt["invocations"].append({
-            "id": invocation["id"], "command": plan["command"], "exitCode": exit_code,
-            "startedNs": started, "finishedNs": finished,
+            "id": invocation["id"],
             "resultSha256": hashlib.sha256(canonical(result)).hexdigest(), "result": result,
         })
-        if exit_code:
-            atomic_json(args.output / f"{case['id']}.json", receipt)
-            raise GateError(f"UI command exited {exit_code}")
     atomic_json(args.output / f"{case['id']}.json", receipt)
 
 
 def validate_receipt(receipt: dict, case: dict, manifest_sha: str, identity: dict) -> None:
-    required = {"schema", "caseId", "source", "manifestSha256", "build", "invocations"}
+    required = {"schema", "caseId", "source", "manifestSha256", "adapter", "invocations"}
     if set(receipt) != required or receipt.get("schema") != "vizor.signing-ui-execution-receipt.v1" or receipt.get("caseId") != case["id"]:
         raise GateError(f"invalid execution receipt: {case['id']}")
     if receipt.get("source") != identity or receipt.get("manifestSha256") != manifest_sha:
         raise GateError(f"stale source or manifest receipt: {case['id']}")
-    build = receipt.get("build")
-    if not isinstance(build, dict) or set(build) != {"command", "exitCode", "startedNs", "finishedNs"}:
-        raise GateError(f"missing actual build execution: {case['id']}")
-    validate_build_command(build["command"], case)
-    validate_execution_record(build, f"build {case['id']}")
+    adapter = receipt.get("adapter")
+    adapter_keys = {"command", "exitCode", "startedNs", "finishedNs", "receiptSha256", "receipt"}
+    if not isinstance(adapter, dict) or set(adapter) != adapter_keys:
+        raise GateError(f"missing actual platform adapter execution: {case['id']}")
+    validate_execution_record(adapter, f"platform adapter {case['id']}")
+    command = adapter.get("command")
+    if not isinstance(command, list) or command.count("--output") != 1:
+        raise GateError(f"invalid platform adapter command: {case['id']}")
+    output_index = command.index("--output")
+    if output_index + 1 >= len(command):
+        raise GateError(f"invalid platform adapter output argument: {case['id']}")
+    expected_command = adapter_command(case, Path(command[output_index + 1]),
+                                       command[output_index + 2:])
+    if adapter["command"] != expected_command:
+        raise GateError(f"platform adapter command changed: {case['id']}")
+    adapter_receipt = adapter.get("receipt")
+    if not isinstance(adapter_receipt, dict) or hashlib.sha256(canonical(adapter_receipt)).hexdigest() != adapter.get("receiptSha256"):
+        raise GateError(f"platform adapter receipt digest mismatch: {case['id']}")
+    validate_adapter_receipt(adapter_receipt, case, identity,
+                             Path(command[output_index + 1]))
     actual = receipt.get("invocations")
     expected = case["invocations"]
     if not isinstance(actual, list) or len(actual) != len(expected):
         raise GateError(f"missing required UI invocation: {case['id']}")
     common_build = None
     for record, invocation in zip(actual, expected):
-        keys = {"id", "command", "exitCode", "startedNs", "finishedNs", "resultSha256", "result"}
+        keys = {"id", "resultSha256", "result"}
         if not isinstance(record, dict) or set(record) != keys or record.get("id") != invocation["id"]:
             raise GateError(f"wrong UI invocation identity: {case['id']}")
-        validate_test_command(record["command"], case, invocation)
-        validate_execution_record(record, f"UI invocation {case['id']}/{invocation['id']}")
         result = record.get("result")
         if not isinstance(result, dict) or hashlib.sha256(canonical(result)).hexdigest() != record.get("resultSha256"):
             raise GateError(f"normalized result digest mismatch: {case['id']}/{invocation['id']}")
         validate_result(result, case, invocation, identity)
+        adapter_record = next(item for item in adapter_receipt["invocations"]
+                              if item["id"] == invocation["id"])
+        if adapter_record["resultSha256"] != record["resultSha256"]:
+            raise GateError(f"adapter result digest mismatch: {case['id']}/{invocation['id']}")
+        if any(result["build"][key] != adapter_receipt["build"][key]
+               for key in ("appSha256", "testArtifactSha256")):
+            raise GateError(f"adapter build digest mismatch: {case['id']}/{invocation['id']}")
         if common_build is None:
             common_build = result["build"]
         elif result["build"] != common_build:
             raise GateError(f"case invocations used different builds: {case['id']}")
+
+
+def run_all(args: argparse.Namespace, cases: dict[str, dict]) -> None:
+    if args.output.exists():
+        raise GateError("execution receipt output must not already exist")
+    configured = load_run_config(args.config, cases)
+    for entry in configured:
+        namespace = argparse.Namespace(
+            manifest=args.manifest,
+            adapter_output=Path(entry["adapterOutput"]),
+            adapter_arguments=entry["arguments"],
+            output=args.output,
+        )
+        run_case(namespace, cases[entry["id"]])
+    evaluation = argparse.Namespace(manifest=args.manifest, receipts=args.output)
+    evaluate(evaluation, cases)
 
 
 def validate_execution_record(record: dict, label: str) -> None:
@@ -366,8 +458,12 @@ def main() -> int:
     subparsers.add_parser("check-manifest")
     run_parser = subparsers.add_parser("run-case")
     run_parser.add_argument("--case", required=True)
-    run_parser.add_argument("--plan", type=Path, required=True)
+    run_parser.add_argument("--adapter-output", type=Path, required=True)
     run_parser.add_argument("--output", type=Path, required=True)
+    run_parser.add_argument("adapter_arguments", nargs=argparse.REMAINDER)
+    run_all_parser = subparsers.add_parser("run-all")
+    run_all_parser.add_argument("--config", type=Path, required=True)
+    run_all_parser.add_argument("--output", type=Path, required=True)
     evaluate_parser = subparsers.add_parser("evaluate")
     evaluate_parser.add_argument("--receipts", type=Path, required=True)
     args = parser.parse_args()
@@ -382,6 +478,8 @@ def main() -> int:
             if args.case not in cases:
                 raise GateError("unknown signing UI case")
             run_case(args, cases[args.case])
+        elif args.action == "run-all":
+            run_all(args, cases)
         else:
             evaluate(args, cases)
         return 0
