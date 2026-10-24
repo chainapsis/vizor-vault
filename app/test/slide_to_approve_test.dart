@@ -9,6 +9,7 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 
 import 'support/design_capture.dart';
+import 'support/approval_caption_visibility.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -93,16 +94,15 @@ void main() {
     );
     expect(slide.width, 224);
     expect(cancel.center.dy, closeTo(slide.center.dy, 0.01));
+    final label = find.byKey(const ValueKey('slide-to-approve-label'));
     final paragraph = tester.renderObject<RenderParagraph>(
-      find.byKey(const ValueKey('slide-to-approve-label')),
+      find.descendant(of: label, matching: find.byType(RichText)).first,
     );
-    final painter = TextPainter(
-      text: paragraph.text,
-      textDirection: paragraph.textDirection,
-      textScaler: paragraph.textScaler,
-    )..layout(maxWidth: paragraph.size.width);
-    expect(painter.computeLineMetrics().length, lessThanOrEqualTo(2));
-    painter.dispose();
+    expect(
+      visibleApprovalCaption(tester.widget<Text>(label)),
+      'Slide to send 0.002 ZEC',
+    );
+    expect(paragraph.textScaler.scale(14), 28);
     expect(tester.takeException(), isNull);
   });
 

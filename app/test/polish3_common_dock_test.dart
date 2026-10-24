@@ -13,6 +13,7 @@ import 'package:vault/ui/design_tokens.dart';
 import 'package:vault/data/review.dart' show formatZat;
 
 import 'support/design_capture.dart' show loadCaptureFonts;
+import 'support/approval_caption_visibility.dart';
 
 const output = String.fromEnvironment('VAULT_POLISH3_CAPTURE_DIRECTORY');
 const source = String.fromEnvironment(
@@ -106,7 +107,7 @@ void main() {
         final knob = find.byKey(const ValueKey('slide-to-approve-knob'));
         final text = find.byKey(const ValueKey('slide-to-approve-label'));
         void checkIntent() {
-          expect(tester.widget<Text>(text).data, dense ? 'Send' : full);
+          expect(visibleApprovalCaption(tester.widget<Text>(text)), full);
           expect(tester.getSemantics(find.byType(SlideToApprove)).label, full);
         }
 
@@ -249,9 +250,16 @@ void main() {
               final label = find.byKey(
                 const ValueKey('slide-to-approve-label'),
               );
-              final paragraph = tester.renderObject<RenderParagraph>(label);
+              final paragraph = tester.renderObject<RenderParagraph>(
+                find
+                    .descendant(of: label, matching: find.byType(RichText))
+                    .first,
+              );
               final boxes = paragraph.getBoxesForSelection(
-                TextSelection(baseOffset: 0, extentOffset: entry.value.length),
+                TextSelection(
+                  baseOffset: 0,
+                  extentOffset: paragraph.text.toPlainText().length,
+                ),
               );
               final data = <String, Object?>{
                 'flow': 'Common approval',
@@ -270,9 +278,9 @@ void main() {
                     ? null
                     : formatZat(amounts[entry.key]!),
                 'compactCaptionProvided': useCompactCaptions,
-                'visibleCaption': dense && useCompactCaptions
-                    ? captions[entry.key]
-                    : entry.value,
+                'visibleCaption': visibleApprovalCaption(
+                  tester.widget<Text>(label),
+                ),
                 'dockHeight': dock.height,
                 'dockFraction': dock.height / size.height,
                 'sliderHeight': slider.height,
