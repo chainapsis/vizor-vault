@@ -153,39 +153,47 @@ Future<T?> showHazeDetailsSheet<T>(
   showDragHandle: true,
   backgroundColor: Theme.of(context).scaffoldBackgroundColor,
   constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
-  builder: (context) => ConstrainedBox(
-    constraints: BoxConstraints(
-      maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-    ),
-    child: Padding(
-      padding: EdgeInsets.fromLTRB(
-        HazeSpacing.pageInset(MediaQuery.sizeOf(context).width),
-        0,
-        HazeSpacing.pageInset(MediaQuery.sizeOf(context).width),
-        HazeSpacing.lg + MediaQuery.viewInsetsOf(context).bottom,
+  builder: (context) => Padding(
+    padding: EdgeInsets.only(
+      bottom: math.max(
+        MediaQuery.viewPaddingOf(context).bottom,
+        MediaQuery.viewInsetsOf(context).bottom,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleLarge,
+    ),
+    child: ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          HazeSpacing.pageInset(MediaQuery.sizeOf(context).width),
+          0,
+          HazeSpacing.pageInset(MediaQuery.sizeOf(context).width),
+          HazeSpacing.lg,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Close',
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.close_rounded),
-              ),
-            ],
-          ),
-          const SizedBox(height: HazeSpacing.sm),
-          Flexible(child: SingleChildScrollView(child: child)),
-        ],
+                IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: HazeSpacing.sm),
+            Flexible(child: SingleChildScrollView(child: child)),
+          ],
+        ),
       ),
     ),
   ),
