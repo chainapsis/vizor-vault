@@ -2640,7 +2640,22 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Share viewing access")
         activateFlutterAssistive("Slide to show QR")
         check(activity.testAuth.dialog?.isShowing != true)
-        awaitFlutter("To your wallet app")
+        stage = "signing-round account QR image and hide action"
+        val accountQr = Regex(
+            "Account QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.",
+        )
+        fun visibleAccountQr(node: AccessibilityNodeInfo): Boolean {
+            if (node.isVisibleToUser && node.className == "android.widget.ImageView" &&
+                accessibilityLines(node).any(accountQr::matches)) return true
+            repeat(node.childCount) { index ->
+                node.getChild(index)?.let { if (visibleAccountQr(it)) return true }
+            }
+            return false
+        }
+        await {
+            uiAutomation.rootInActiveWindow?.let(::visibleAccountQr) == true &&
+                flutterNode("Hide account QR", action = true)?.isVisibleToUser == true
+        }
         val expected = targetContext.assets.open(
             "signing-round-v1/$case/account-pairing.cbor",
         ).use { it.readBytes() }
