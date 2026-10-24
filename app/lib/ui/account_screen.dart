@@ -45,6 +45,7 @@ class AccountScreen extends StatelessWidget {
         cautionLabels: {if (kSignerNetwork == 'testnet') kSignerNetworkLabel},
         binding: 'account-reveal',
         label: 'Slide to show QR',
+        compactLabel: 'Show QR',
         cancelLabel: 'Close account QR',
         enabled:
             !controller.busy &&

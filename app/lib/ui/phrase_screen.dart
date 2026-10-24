@@ -30,6 +30,7 @@ class PhraseScreen extends StatelessWidget {
     cautionLabels: {if (kSignerNetwork == 'testnet') kSignerNetworkLabel},
     binding: 'phrase-reveal',
     label: 'Slide to view words',
+    compactLabel: 'View words',
     cancelLabel: 'Close phrase viewing',
     enabled: !controller.busy && controller.canViewRecoveryWords,
     onApproved: () async {

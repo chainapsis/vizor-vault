@@ -131,6 +131,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
             key: const ValueKey('retirement-primary-action-dock'),
             binding: 'wallet-removal-$_attempt',
             label: 'Slide to remove',
+            compactLabel: 'Remove wallet',
             cancelLabel: 'Keep wallet',
             tone: ApprovalTone.destructive,
             onCompleted: _approve,

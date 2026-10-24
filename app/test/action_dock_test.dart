@@ -37,15 +37,15 @@ void main() {
       brightness: Brightness.light,
     ),
   ]) {
-    for (final (scenario, label) in const [
-      ('account', 'Slide to show QR'),
-      ('phrase', 'Slide to view words'),
-      ('address', 'Close'),
-      ('request', 'Cancel'),
-      ('preparation', 'Check device protection'),
-      ('protection', 'Create wallet'),
-      ('removal', 'Slide to remove'),
-      ('storage', 'Check again'),
+    for (final (scenario, label, compactLabel) in const [
+      ('account', 'Slide to show QR', 'Show QR'),
+      ('phrase', 'Slide to view words', 'View words'),
+      ('address', 'Close', null),
+      ('request', 'Cancel', null),
+      ('preparation', 'Check device protection', null),
+      ('protection', 'Create wallet', null),
+      ('removal', 'Slide to remove', 'Remove wallet'),
+      ('storage', 'Check again', null),
     ]) {
       testWidgets('$scenario keeps its primary reachable at ${viewport.name}', (
         tester,
@@ -159,6 +159,18 @@ void main() {
           expect(find.byType(CheckboxListTile), findsNothing);
           expect(tester.widget<SlideToApprove>(primary).enabled, isTrue);
           expect(accounts.reveals, isEmpty);
+        }
+        if (compactLabel != null) {
+          final slide = tester.widget<SlideToApprove>(primary);
+          expect(slide.label, label);
+          expect(slide.compactLabel, compactLabel);
+          expect(find.bySemanticsLabel(label).hitTestable(), findsOneWidget);
+          final usesCompactLabel =
+              viewport.size.height / viewport.textScale < 380;
+          expect(
+            find.text(usesCompactLabel ? compactLabel : label).hitTestable(),
+            findsOneWidget,
+          );
         }
         expect(tester.takeException(), isNull);
         if (scenario == 'request') await app.closeRequestReview();

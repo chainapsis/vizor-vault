@@ -56,6 +56,7 @@ const _surfaceViewports = <CaptureViewport>[
       networkService: RemovalNetworkService(),
       passphraseService: PassphraseFake(),
       retirementService: retirement,
+      accountService: RecordingAccountService(),
     ),
   );
 }
@@ -131,6 +132,75 @@ void main() {
       pendingInventory.complete(observed);
       await refresh;
     });
+
+    for (final (scene, fullLabel, compactLabel, cancelLabel) in const [
+      ('account-consent', 'Slide to show QR', 'Show QR', 'Close account QR'),
+      (
+        'phrase-consent',
+        'Slide to view words',
+        'View words',
+        'Close phrase viewing',
+      ),
+      ('removal-consent', 'Slide to remove', 'Remove wallet', 'Keep wallet'),
+    ]) {
+      testWidgets('$scene approval ${viewport.name}', (tester) async {
+        configureCaptureViewport(
+          tester,
+          viewport,
+          safeArea: true,
+          devicePixelRatio: 3,
+        );
+        final rig = _app(
+          MemoryVaultService(
+            state: VaultState.locked,
+            profile: 'android-strongbox',
+          ),
+        );
+        addTearDown(() {
+          rig.app.dispose();
+          rig.signer.dispose();
+        });
+        await rig.app.refreshInventory();
+        switch (scene) {
+          case 'account-consent':
+            rig.app.openAccountReveal();
+            break;
+          case 'phrase-consent':
+            rig.app.openPhraseView();
+            break;
+          case 'removal-consent':
+            rig.app.openRetirement();
+            break;
+        }
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          _surface(boundary: boundary, viewport: viewport, app: rig.app),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+
+        final expectedVisualLabel = viewport.textScale == 2
+            ? compactLabel
+            : fullLabel;
+        expect(find.text(expectedVisualLabel).hitTestable(), findsOneWidget);
+        expect(find.bySemanticsLabel(fullLabel).hitTestable(), findsOneWidget);
+        expect(
+          find.bySemanticsLabel(cancelLabel).hitTestable(),
+          findsOneWidget,
+        );
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: scene,
+          viewport: viewport,
+          primaryControls: [expectedVisualLabel, cancelLabel],
+          evidence: {
+            'approvalSemanticLabel': fullLabel,
+            'approvalVisualLabel': expectedVisualLabel,
+          },
+          devicePixelRatio: 3,
+        );
+      });
+    }
 
     testWidgets('retirement busy and cancelled ${viewport.name}', (
       tester,
@@ -222,10 +292,9 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 300));
 
-        final scenario =
-            topic == RecoveryTopic.deviceFault
-                ? 'recovery-device'
-                : 'recovery-exposure';
+        final scenario = topic == RecoveryTopic.deviceFault
+            ? 'recovery-device'
+            : 'recovery-exposure';
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
