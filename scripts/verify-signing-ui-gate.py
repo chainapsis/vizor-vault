@@ -188,8 +188,19 @@ def validate_result(result: dict, case: dict, invocation: dict, identity: dict) 
     if counts != exact_counts or any(type(value) is not int for value in counts.values()):
         raise GateError("required UI test is missing, skipped, not run or not the only passing case")
     completion = result.get("completion")
-    if not isinstance(completion, dict) or set(completion) != {"observed", "label", "evidenceSha256"}:
+    completion_keys = {"observed", "label", "evidenceSha256"}
+    if case["platform"] == "ios":
+        completion_keys.add("nativeFinalHome")
+    if not isinstance(completion, dict) or set(completion) != completion_keys:
         raise GateError("missing terminal UI evidence")
+    if case["platform"] == "ios":
+        final_home = completion.get("nativeFinalHome")
+        expected_home = {"source": "NativeBridge.signingRounds.hasOwner", "witness": "post-done-home",
+                         "canonicalOwnerPresent": False, "observations": 1}
+        if (not isinstance(final_home, dict) or final_home != expected_home
+                or final_home.get("canonicalOwnerPresent") is not False
+                or type(final_home.get("observations")) is not int):
+            raise GateError("missing post-Done canonical owner-zero observation")
     if completion.get("observed") is not True or completion.get("label") != invocation["completion"]:
         raise GateError("visible completion was not observed")
     require_sha(completion.get("evidenceSha256"), "completion evidence digest")

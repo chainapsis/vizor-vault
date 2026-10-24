@@ -273,6 +273,7 @@ class SigningUiIosTest(unittest.TestCase):
             captureCanonicalSigningRoundResponse(profile: "signing-round-two-round", suffix: "round-1-response")
             tap("Done")
             waitForLockedHome()
+            assertFinalSigningHomeHasNoResponseCard()
             XCTAssertFalse(app.alerts["Synthetic key access"].exists)
           }
         '''
@@ -289,10 +290,29 @@ class SigningUiIosTest(unittest.TestCase):
                     MODULE["completion_source_evidence"](
                         "testCanonicalSigningRoundTwoRoundContinuation")
 
+    @staticmethod
+    def final_home():
+        return {"source": "NativeBridge.signingRounds.hasOwner", "witness": "post-done-home",
+                "canonicalOwnerPresent": False, "observations": 1}
+
+    def test_final_home_requires_fresh_canonical_zero_not_legacy_or_setup(self):
+        MODULE["validate_final_home"](self.final_home())
+        invalid = [None, {}, {"sharedOwner": False}]
+        for key, values in {"canonicalOwnerPresent": [True, 0, "false", None],
+                            "witness": ["setup", "response-visible"],
+                            "source": ["sharedSpends.hasOwner"],
+                            "observations": [0, 2, True]}.items():
+            for value in values:
+                invalid.append({**self.final_home(), key: value})
+        for value in invalid:
+            with self.subTest(value=value), self.assertRaises(AdapterError):
+                MODULE["validate_final_home"](value)
+
     def test_actual_app_evidence_has_exact_profile_and_native_call_counts(self):
         evidence = {"schema": "seal.ios-signing-round-app-e2e.v1", "network": "testnet",
                     "signingRound": {"profile": "two-round", "scanCount": 2,
-                                     "reviewCalls": 2, "approveCalls": 2, "finishCalls": 2}}
+                                     "reviewCalls": 2, "approveCalls": 2, "finishCalls": 2,
+                                     "finalHome": self.final_home()}}
         MODULE["validate_app_evidence"](evidence, "two-round")
         evidence["signingRound"]["finishCalls"] = 1
         with self.assertRaises(AdapterError):
@@ -355,12 +375,13 @@ class SigningUiIosTest(unittest.TestCase):
         result = MODULE["normalized_result"](
             "ios-ordinary-completion", "ordinary", selector, source,
             "4" * 64, "5" * 64, counts, "Done then locked Home",
-            "6" * 64, "7" * 64, "8" * 64)
+            "6" * 64, "7" * 64, "8" * 64, self.final_home())
         self.assertEqual(set(result), {"schema", "caseId", "invocationId", "platform",
             "flow", "testId", "source", "build", "execution", "completion", "originalPczt"})
         self.assertEqual(result["schema"], "vizor.signing-ui-result.v1")
         self.assertEqual(result["execution"]["counts"], counts)
         self.assertIs(result["completion"]["observed"], True)
+        self.assertEqual(result["completion"]["nativeFinalHome"], self.final_home())
         self.assertIs(result["originalPczt"]["verified"], True)
         self.assertNotIn("completionObserved", result)
         self.assertNotIn("originalPcztVerified", result)

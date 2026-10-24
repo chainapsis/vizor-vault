@@ -47,7 +47,14 @@ only after the existing original-PCZT verifier and terminal UI observation
 succeed. The receipt records
 the exact clean source, app/test artifacts, build and test exit statuses,
 selected tests, test counts, visible `Done`/locked-Home equivalent, and verifier
-receipts.
+receipts. On iOS, terminal completion also requires a fresh read-only native
+`signingRounds.hasOwner == false` observation after final `Done` and visible
+Home, recorded as `completion.nativeFinalHome`. Its witness is
+`post-done-home`, its source is `NativeBridge.signingRounds.hasOwner`, and its
+observation count is exactly one. Missing or retained-owner evidence fails;
+legacy shared-spend or setup snapshots cannot substitute. An accepted-prefix
+owner remains live only while continuing through `Scan next request` inside
+the same flow; leaving with `Done` or `Close request` requires no owner.
 
 ```bash
 VAULT_SIGNING_UI_CONFIG=<run-config.json> \

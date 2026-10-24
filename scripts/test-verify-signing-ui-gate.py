@@ -41,7 +41,11 @@ class SigningUiGateTest(unittest.TestCase):
                 },
             },
             "completion": {"observed": True, "label": self.invocation["completion"],
-                           "evidenceSha256": "6" * 64},
+                           "evidenceSha256": "6" * 64,
+                           "nativeFinalHome": {
+                               "source": "NativeBridge.signingRounds.hasOwner",
+                               "witness": "post-done-home", "canonicalOwnerPresent": False,
+                               "observations": 1}},
             "originalPczt": {"required": True, "verified": True,
                              "verifier": "existing-original-pczt-verifier",
                              "receiptSha256": "7" * 64},
@@ -133,6 +137,16 @@ class SigningUiGateTest(unittest.TestCase):
         self.assert_result_fails(lambda result: result["execution"]["counts"].update(expectedFailures=1, passed=0))
         self.assert_result_fails(lambda result: result["completion"].update(observed=False))
         self.assert_result_fails(lambda result: result["originalPczt"].update(verified=False))
+
+    def test_ios_completion_rejects_missing_retained_or_noncanonical_owner_evidence(self):
+        self.assert_result_fails(lambda result: result["completion"].pop("nativeFinalHome"))
+        for key, values in {"canonicalOwnerPresent": [True, 0, "false", None],
+                            "witness": ["setup"], "source": ["sharedSpends.hasOwner"],
+                            "observations": [0, 2, True]}.items():
+            for value in values:
+                self.assert_result_fails(
+                    lambda result, key=key, value=value:
+                    result["completion"]["nativeFinalHome"].update({key: value}))
 
     def test_command_is_the_fixed_repository_adapter(self):
         command = GATE["adapter_command"](

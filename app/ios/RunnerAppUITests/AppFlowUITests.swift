@@ -1009,6 +1009,10 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.descendants(matching: .any).matching(
       NSPredicate(format: "label BEGINSWITH %@", "Response shown")).firstMatch.exists)
     XCTAssertFalse(element("Show response again").exists)
+    let ownerZero = DarwinSignal(
+      test: self, name: "com.chainapsis.seal.signing-round-e2e.final-home-owner-zero")
+    DarwinSignal.post("com.chainapsis.seal.signing-round-e2e.final-home")
+    wait(for: [ownerZero.expectation], timeout: 10)
   }
 
   private func prepareCanonicalSigningRoundWallet() {

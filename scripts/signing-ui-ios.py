@@ -469,7 +469,7 @@ def completion_source_evidence(leaf_id: str) -> dict:
     body = method_body(source, leaf_id)
     if leaf_id in {"testCanonicalSigningRoundVotingSingle", "testCanonicalSigningRoundVotingMulti"}:
         body += "\n" + method_body(source, "runCanonicalVotingReview")
-    required = ['captureCanonicalSigningRoundResponse(', 'tap("Done")', "waitForLockedHome()",
+    required = ['captureCanonicalSigningRoundResponse(', 'tap("Done")', "waitForLockedHome()", "assertFinalSigningHomeHasNoResponseCard()",
                 'XCTAssertFalse(app.alerts["Synthetic key access"].exists)']
     position = 0
     for marker in required:
@@ -480,6 +480,16 @@ def completion_source_evidence(leaf_id: str) -> dict:
         position += len(marker)
     return {"source": str(SOURCE.relative_to(ROOT)), "method": leaf_id,
             "bodySha256": sha256_bytes(body.encode())}
+
+
+def validate_final_home(value: object) -> dict:
+    expected = {"source": "NativeBridge.signingRounds.hasOwner", "witness": "post-done-home",
+                "canonicalOwnerPresent": False, "observations": 1}
+    if (not isinstance(value, dict) or value != expected
+            or value.get("canonicalOwnerPresent") is not False
+            or type(value.get("observations")) is not int):
+        raise AdapterError("missing post-Done canonical owner-zero observation")
+    return value
 
 
 def validate_app_evidence(value: object, profile: str) -> None:
@@ -494,6 +504,7 @@ def validate_app_evidence(value: object, profile: str) -> None:
             or signing.get("approveCalls") != expected_count
             or signing.get("finishCalls") != expected_count):
         raise AdapterError("application evidence does not match the executed signing profile")
+    validate_final_home(signing.get("finalHome"))
 
 
 def collect_attachments(result: Path, leaf_id: str, output: Path) -> tuple[Path, list[dict]]:
@@ -605,7 +616,8 @@ def atomic_json(path: Path, value: dict) -> None:
 def normalized_result(case_id: str, invocation_id: str, selector: str, source: dict,
                       app_sha: str, runner_sha: str, counts: dict,
                       completion_label: str, completion_sha: str,
-                      verifier_sha: str, verifier_receipt_sha: str) -> dict:
+                      verifier_sha: str, verifier_receipt_sha: str, final_home: dict) -> dict:
+    validate_final_home(final_home)
     return {
         "schema": "vizor.signing-ui-result.v1", "caseId": case_id,
         "invocationId": invocation_id, "platform": "ios", "flow": CASES[case_id]["flow"],
@@ -615,7 +627,7 @@ def normalized_result(case_id: str, invocation_id: str, selector: str, source: d
         "execution": {"phase": "ui-test", "selectedTestId": selector,
                       "result": "Passed", "counts": counts},
         "completion": {"observed": True, "label": completion_label,
-                       "evidenceSha256": completion_sha},
+                       "evidenceSha256": completion_sha, "nativeFinalHome": final_home},
         "originalPczt": {"required": True, "verified": True,
                          "verifier": f"verify_signing_round_app_response@{verifier_sha}",
                          "receiptSha256": verifier_receipt_sha},
@@ -717,6 +729,7 @@ def run_case(args: argparse.Namespace) -> dict:
         validate_app_evidence(actual_evidence, profile)
         completion_receipt = {"selector": selector, "xcresultSha256": tree_digest(result_bundle),
                               "appEvidenceSha256": actual_evidence_sha,
+                              "nativeFinalHome": actual_evidence["signingRound"]["finalHome"],
                               "source": completion_source_evidence(leaf_id)}
         completion_path = invocation / "completion-evidence.json"
         completion_path.write_bytes(canonical(completion_receipt))
@@ -725,7 +738,7 @@ def run_case(args: argparse.Namespace) -> dict:
         result = normalized_result(
             args.case_id, invocation_id, selector, before, built["appSha256"],
             built["testArtifactSha256"], counts, case["completion"], digest(completion_path),
-            verifier_sha, digest(verifier_receipt))
+            verifier_sha, digest(verifier_receipt), actual_evidence["signingRound"]["finalHome"])
         result_path = invocation / "result.json"
         atomic_json(result_path, result)
         record.update({"resultPath": str(result_path), "resultSha256": digest(result_path)})

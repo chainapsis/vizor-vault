@@ -20,6 +20,10 @@ private let iosPassphraseE2ENotificationCallback: CFNotificationCallback = { _, 
   IOSAppE2E.handlePassphraseNotification(name)
 }
 
+private let iosSigningRoundFinalHomeCallback: CFNotificationCallback = { _, _, _, _, _ in
+  IOSSigningRoundE2E.observeFinalHome()
+}
+
 private var iosPresentationE2EEnabled: Bool {
   ProcessInfo.processInfo.arguments.contains("--seal-presentation-preferences-e2e")
 }
@@ -136,6 +140,38 @@ private enum IOSSigningRoundE2E {
   private static var scanBaselines: [[String: Int]] = []
   private static var nativeResults: [[String: Any]] = []
   private static var coordinatorRejects: [String] = []
+  private static var finalHome: [String: Any]?
+  private static var finalHomeSnapshot: (() -> IOSAppE2ERuntimeSnapshot)?
+
+  static func configureFinalHomeSnapshot(_ snapshot: @escaping () -> IOSAppE2ERuntimeSnapshot) {
+    guard let profile, profile != .hiddenContext, lifecycleCase == nil else { return }
+    finalHomeSnapshot = snapshot
+    CFNotificationCenterAddObserver(
+      CFNotificationCenterGetDarwinNotifyCenter(), nil, iosSigningRoundFinalHomeCallback,
+      "com.chainapsis.seal.signing-round-e2e.final-home" as CFString, nil, .deliverImmediately)
+  }
+
+  static func observeFinalHome() {
+    DispatchQueue.main.async {
+      precondition(finalHome == nil)
+      guard let snapshot = finalHomeSnapshot?() else {
+        preconditionFailure("Missing canonical final-Home snapshot")
+      }
+      lock.lock()
+      finalHome = [
+        "source": "NativeBridge.signingRounds.hasOwner", "witness": "post-done-home",
+        "canonicalOwnerPresent": snapshot.canonicalSigningOwner, "observations": 1,
+      ]
+      lock.unlock()
+      IOSAppE2E.flushEvidence()
+      let result = snapshot.canonicalSigningOwner ? "owner-retained" : "owner-zero"
+      CFNotificationCenterPostNotification(
+        CFNotificationCenterGetDarwinNotifyCenter(),
+        CFNotificationName("com.chainapsis.seal.signing-round-e2e.final-home-\(result)" as CFString),
+        nil, nil, true)
+    }
+  }
+
   private static var backgroundDrain: [String: Any]?
   private static var backgroundObserved = false
   private static var backgroundCompletionVerified = false
@@ -421,6 +457,7 @@ private enum IOSSigningRoundE2E {
     return [
       "profile": profile!.rawValue, "scanCount": scans, "reviewCalls": reviews,
       "approveCalls": approvals, "finishCalls": finishes, "redisplayCalls": redisplays,
+      "finalHome": finalHome.map { $0 as Any } ?? NSNull(),
       "scanBaselines": scanBaselines,
       "nativeResults": nativeResults, "coordinatorRejects": coordinatorRejects,
       "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
@@ -2176,6 +2213,7 @@ enum IOSAppE2E {
         return observation
       })
     IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
+    IOSSigningRoundE2E.configureFinalHomeSnapshot { bridge.appE2ERuntimeSnapshot() }
     return bridge
   }
 

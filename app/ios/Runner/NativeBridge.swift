@@ -87,6 +87,7 @@ final class IOSLifecycleGate {
 /// no secret payload or generic signing/authorization operation.
 #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
 struct IOSAppE2ERuntimeSnapshot {
+  let canonicalSigningOwner: Bool
   let sharedOwner: Bool
   let sharedPhase: String?
   let responseLeaseRetained: Bool
@@ -439,6 +440,7 @@ final class NativeBridge {
     precondition(Thread.isMainThread)
     let shared = sharedSpends.e2eDiagnostics()
     return IOSAppE2ERuntimeSnapshot(
+      canonicalSigningOwner: signingRounds.hasOwner,
       sharedOwner: shared.hasOwner,
       sharedPhase: shared.phase,
       responseLeaseRetained: shared.responseLeaseRetained,

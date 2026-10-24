@@ -3278,7 +3278,7 @@ class RecoveryInstrumentation : Instrumentation() {
             awaitFlutter("Try again")
             check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
             clickFlutter("Close request")
-            awaitSigningRoundHome()
+            awaitSigningRoundHome(expectedOwners = 0)
 
             cases.put(presentSigningRound(activity, linked0, replay = false))
             cases.put(presentSigningRound(activity, linked1, replay = false))
