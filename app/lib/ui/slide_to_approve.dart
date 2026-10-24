@@ -616,7 +616,12 @@ double _approvalTrackHeight(BuildContext context, double width, String label) {
       .toDouble();
   const knobDiameter = HazeSizing.action - 8;
   return math.max(
-    compactExtent,
+    math.max(
+      compactExtent,
+      _approvalLabelHeight(context, double.infinity, '\n') +
+          HazeSpacing.xxs +
+          6,
+    ),
     _approvalLabelHeight(
           context,
           width.isFinite ? math.max(0.0, width - knobDiameter - 20) : width,

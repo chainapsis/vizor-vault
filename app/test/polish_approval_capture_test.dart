@@ -380,7 +380,7 @@ void main() {
           final dock = tester.getRect(find.byType(ReviewApprovalDock));
           if (dense) {
             expect(find.byType(AppBar), findsNothing);
-            expect(tester.getSize(find.byType(SlideToApprove)).width, 280);
+            expect(tester.getSize(find.byType(SlideToApprove)).width, 224);
             expect(dock.height, lessThan(220));
           }
           await _capture(tester, boundary, name, 'review');

@@ -35,6 +35,41 @@ void main() {
   setUpAll(loadCaptureFonts);
   for (final dense in [false, true]) {
     testWidgets(
+      'short compact approval preserves its pending footprint $dense',
+      (tester) async {
+        final size = dense ? const Size(320, 568) : const Size(375, 812);
+        tester.view
+          ..devicePixelRatio = 3
+          ..physicalSize = size * 3;
+        tester.platformDispatcher.textScaleFactorTestValue = dense ? 2 : 1;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        Widget subject(String? progress) => MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            bottomNavigationBar: ReviewApprovalDock(
+              binding: 'delegate',
+              label: 'Slide to delegate',
+              compactLabel: 'Delegate',
+              progressLabel: progress,
+              onCompleted: () {},
+              onCancel: () {},
+            ),
+          ),
+        );
+        await tester.pumpWidget(subject(null));
+        final dock = tester.getRect(find.byType(ReviewApprovalDock));
+        await tester.pumpWidget(subject('Approve voting delegation'));
+        await tester.pump();
+        expect(tester.getRect(find.byType(ReviewApprovalDock)), dock);
+        expect(
+          find.text('Approve voting delegation').hitTestable(),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+    testWidgets(
       'compact caption keeps complete intent through pointer and assistive approval $dense',
       (tester) async {
         final semantics = tester.ensureSemantics();
