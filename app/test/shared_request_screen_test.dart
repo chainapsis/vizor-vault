@@ -130,6 +130,7 @@ void _expectApprovalNumeralLines(WidgetTester tester, String exact) {
     matchRoot: true,
   );
   final glyphs = <({String char, Rect rect})>[];
+  final currency = <({String char, Rect rect})>[];
   final visible = StringBuffer();
   final track = tester.getRect(find.byKey(const ValueKey('slide-to-approve-control')));
   for (final element in paragraphs.evaluate()) {
@@ -137,7 +138,8 @@ void _expectApprovalNumeralLines(WidgetTester tester, String exact) {
     final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
     visible.write(text);
     for (var index = 0; index < text.length; index++) {
-      if (!RegExp(r'[0-9.]').hasMatch(text[index])) continue;
+      final numeric = RegExp(r'[0-9.]').hasMatch(text[index]);
+      if (!numeric && !'ZEC'.contains(text[index])) continue;
       final boxes = paragraph.getBoxesForSelection(TextSelection(baseOffset: index, extentOffset: index + 1));
       expect(boxes, hasLength(1), reason: 'Each visible amount character must be laid out');
       final rect = boxes.single.toRect().shift(paragraph.localToGlobal(Offset.zero));
@@ -145,17 +147,22 @@ void _expectApprovalNumeralLines(WidgetTester tester, String exact) {
       expect(rect.right, lessThanOrEqualTo(track.right + 1));
       expect(rect.top, greaterThanOrEqualTo(track.top - 1));
       expect(rect.bottom, lessThanOrEqualTo(track.bottom + 1));
-      glyphs.add((char: text[index], rect: rect));
+      if (numeric) {
+        glyphs.add((char: text[index], rect: rect));
+      } else {
+        currency.add((char: text[index], rect: rect));
+      }
     }
   }
   expect(visible.toString(), contains('Slide to send'));
   expect(visible.toString(), contains('ZEC'));
+  expect(currency.map((g) => g.char).join(), 'ZEC');
   expect(glyphs.map((g) => g.char).join(), exact,
     reason: 'The visible control retains every exact digit and the decimal point');
   final dot = glyphs.indexWhere((g) => g.char == '.');
   final integer = dot == -1 ? glyphs : glyphs.sublist(0, dot);
   final fraction = dot == -1 ? <({String char, Rect rect})>[] : glyphs.sublist(dot + 1);
-  for (final run in [integer, fraction]) {
+  for (final run in [integer, fraction, currency]) {
     if (run.isEmpty) continue;
     for (final glyph in run) {
       expect((glyph.rect.center.dy - run.first.rect.center.dy).abs(), lessThan(1),
