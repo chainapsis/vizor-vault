@@ -775,7 +775,12 @@ class RecoveryInstrumentation : Instrumentation() {
             revealFlutter("Testnet")
             clickFlutter("Testnet")
             allow(activity)
-            await { NativeBridge.signerNetwork() == fixtureNetworkTarget }
+            await {
+                var toggle = flutterNode("Testnet")
+                while (toggle != null && !toggle.isCheckable) toggle = toggle.parent
+                toggle?.isChecked == true && NativeBridge.signerNetwork() == fixtureNetworkTarget
+            }
+            clickFlutter("Back")
             awaitFlutter("Zcash testnet")
             revealFlutter("Scan request")
             recordFixtureNetworkSelection(selectedThroughSettings = true)
