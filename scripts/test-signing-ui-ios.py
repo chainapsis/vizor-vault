@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Focused host tests for the fixed iOS signing UI adapter."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import plistlib
+import runpy
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
+AdapterError = MODULE["AdapterError"]
+
+
+def write_json(path: Path, value) -> None:
+    path.write_text(json.dumps(value))
+
+
+def xctestrun(path: Path) -> None:
+    plist = {
+        "RunnerAppUITests": {
+            "TestHostPath": "__TESTROOT__/RunnerAppUITests-Runner.app",
+            "TestHostBundleIdentifier": "com.chainapsis.seal.e2e.uitests.xctrunner",
+            "UITargetAppPath": "__TESTROOT__/Runner.app",
+            "TestBundlePath": "__TESTHOST__/PlugIns/RunnerAppUITests.xctest",
+            "EnvironmentVariables": {}, "TestingEnvironmentVariables": {},
+            "UITargetAppEnvironmentVariables": {"VAULT_SIGNING_UI_NONCE": "stale"},
+        },
+        "__xctestrun_metadata__": {"FormatVersion": 1},
+    }
+    with path.open("wb") as stream:
+        plistlib.dump(plist, stream)
+
+
+class SigningUiIosTest(unittest.TestCase):
+    simulator = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+    destination = "platform=iOS Simulator,id=" + simulator
+
+    def test_destination_is_explicit_owned_simulator_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            resources = Path(directory) / "resources.json"
+            write_json(resources, {"ios_simulator": {"id": self.simulator}})
+            self.assertEqual(MODULE["parse_destination"](self.destination, resources), self.simulator)
+            for invalid in (
+                "platform=iOS,id=" + self.simulator,
+                "platform=iOS Simulator,name=iPhone 17",
+                "generic/platform=iOS Simulator",
+                "platform=iOS Simulator,id=ffffffff-ffff-ffff-ffff-ffffffffffff",
+            ):
+                with self.assertRaises(AdapterError):
+                    MODULE["parse_destination"](invalid, resources)
+
+    def test_build_and_test_commands_are_fixed_and_argument_vector_only(self):
+        command = MODULE["build_command"](self.destination, Path("/tmp/derived"))
+        self.assertEqual(command[0], "xcodebuild")
+        self.assertEqual(command[-1], "build-for-testing")
+        self.assertIn("VAULT_NATIVE_PRODUCER_CORPUS=signing-round-v1", command)
+        self.assertEqual(command[command.index("-scheme") + 1], "RunnerAppE2E")
+        self.assertNotIn("test-without-building", command)
+        selector = "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundOrdinaryDone"
+        test = MODULE["test_command"](Path("selected.xctestrun"), self.destination,
+                                      selector, Path("result.xcresult"))
+        self.assertEqual(test.count("-only-testing:" + selector), 1)
+        self.assertIn("test-without-building", test)
+        self.assertNotIn("-only-testing:RunnerTests", test)
+
+    def test_manifest_contract_cannot_change_selector_or_leave_case_unimplemented(self):
+        case = {"id": "ios-batch-completion", "platform": "ios", "flow": "batch",
+                "implemented": True, "requiresOriginalPcztVerification": True,
+                "invocations": [{"id": "continuation",
+                    "testId": "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundTwoRoundContinuation",
+                    "completion": "final-round Done then locked Home"}]}
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "manifest.json"
+            write_json(manifest, {"cases": [case]})
+            globals_ = MODULE["validate_manifest_contract"].__globals__
+            with mock.patch.dict(globals_, {"MANIFEST": manifest}):
+                MODULE["validate_manifest_contract"]("ios-batch-completion")
+                case["implemented"] = False
+                write_json(manifest, {"cases": [case]})
+                with self.assertRaises(AdapterError):
+                    MODULE["validate_manifest_contract"]("ios-batch-completion")
+
+    def test_manifest_injection_binds_one_selector_and_fresh_nonces(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original, selected = root / "base.xctestrun", root / "selected.xctestrun"
+            xctestrun(original)
+            selector = "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundVotingMulti"
+            voting_reviews = json.dumps({"voting-single": {}, "voting-multi": {}})
+            digest = MODULE["inject_manifest"](
+                original, selected, selector, "1" * 64, "2" * 64, voting_reviews)
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+            target = plistlib.loads(selected.read_bytes())["RunnerAppUITests"]
+            self.assertEqual(target["OnlyTestIdentifiers"], [
+                "AppFlowUITests/testCanonicalSigningRoundVotingMulti"])
+            self.assertNotIn("SkipTestIdentifiers", target)
+            for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
+                self.assertEqual(target[key]["VAULT_SIGNING_UI_RUN_ID"], "1" * 64)
+                self.assertEqual(target[key]["VAULT_SIGNING_UI_NONCE"], "2" * 64)
+                self.assertEqual(target[key]["VAULT_VOTING_REVIEWS_JSON"], voting_reviews)
+            self.assertNotIn("VAULT_SIGNING_UI_NONCE",
+                             target["UITargetAppEnvironmentVariables"])
+            self.assertEqual({key: target[key] for key in MODULE["CAPTURE_POLICY"]},
+                             MODULE["CAPTURE_POLICY"])
+            with self.assertRaises(AdapterError):
+                MODULE["inject_manifest"](original, root / "bad.xctestrun", selector,
+                                           "3" * 64, "3" * 64)
+
+    def test_build_resolution_hashes_actual_isolated_app_and_ui_runner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            derived = Path(directory)
+            products = derived / "Build/Products"; products.mkdir(parents=True)
+            manifest = products / "RunnerAppE2E_iphonesimulator.xctestrun"
+            xctestrun(manifest)
+            for name, identifier in (("Runner.app", "com.chainapsis.seal.e2e"),
+                                     ("RunnerAppUITests-Runner.app",
+                                      "com.chainapsis.seal.e2e.uitests.xctrunner")):
+                bundle = products / name; bundle.mkdir()
+                with (bundle / "Info.plist").open("wb") as stream:
+                    plistlib.dump({"CFBundleIdentifier": identifier}, stream)
+                (bundle / "executable").write_bytes(name.encode())
+            built = MODULE["resolve_build"](derived)
+            self.assertEqual(built["app"], products / "Runner.app")
+            self.assertEqual(built["runner"], products / "RunnerAppUITests-Runner.app")
+            for key in ("appSha256", "testArtifactSha256", "xctestrunSha256"):
+                self.assertRegex(built[key], r"^[0-9a-f]{64}$")
+
+    def test_voting_reviews_come_from_both_actual_packaged_fixtures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / "Runner.app"
+            root = app / "seal-app-e2e/signing-round-v1"
+            for case in ("voting-single", "voting-multi"):
+                path = root / case / "rounds/000-review.json"
+                path.parent.mkdir(parents=True)
+                write_json(path, {"schema": "seal.recoverable-voting-app-review.v1",
+                    "sourceIndexSha256":
+                    "816947df798180deeeecfba1d959d5cc8fd77ce7756a126b38957c97d52d0560",
+                    "case": case})
+            reviews = json.loads(MODULE["packaged_voting_reviews"](app))
+            self.assertEqual(set(reviews), {"voting-single", "voting-multi"})
+            (root / "voting-multi/rounds/000-review.json").write_text("{}")
+            with self.assertRaises(AdapterError):
+                MODULE["packaged_voting_reviews"](app)
+
+    def test_xcresult_requires_exact_one_pass_on_selected_simulator(self):
+        leaf = "testCanonicalSigningRoundOrdinaryDone"
+        device = {"deviceId": self.simulator, "platform": "iOS Simulator"}
+        summary = {"result": "Passed", "totalTestCount": 1, "passedTests": 1,
+                   "failedTests": 0, "skippedTests": 0, "expectedFailures": 0,
+                   "devicesAndConfigurations": [{**device, "device": device,
+                                                  "passedTests": 1, "failedTests": 0,
+                                                  "skippedTests": 0, "expectedFailures": 0}]}
+        tests = {"devices": [device], "testNodes": [{"nodeType": "Test Case",
+                  "nodeIdentifier": "AppFlowUITests/" + leaf + "()",
+                  "result": "Passed", "children": []}]}
+        self.assertEqual(MODULE["xcresult_counts"](summary, tests, self.simulator, leaf), {
+            "total": 1, "executed": 1, "passed": 1, "failed": 0,
+            "skipped": 0, "notRun": 0, "expectedFailures": 0})
+        for mutation in (
+            lambda s, t: s.update(skippedTests=1, passedTests=0),
+            lambda s, t: t["testNodes"].append(dict(t["testNodes"][0])),
+            lambda s, t: t["devices"][0].update(platform="iOS"),
+        ):
+            changed_summary = json.loads(json.dumps(summary))
+            changed_tests = json.loads(json.dumps(tests))
+            mutation(changed_summary, changed_tests)
+            with self.assertRaises(AdapterError):
+                MODULE["xcresult_counts"](changed_summary, changed_tests, self.simulator, leaf)
+
+    def test_completion_source_requires_response_done_home_and_no_prompt_in_order(self):
+        valid = '''
+          func testCanonicalSigningRoundTwoRoundContinuation() throws {
+            captureCanonicalSigningRoundResponse(profile: "signing-round-two-round", suffix: "round-1-response")
+            tap("Done")
+            waitForLockedHome()
+            XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+          }
+        '''
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "AppFlowUITests.swift"
+            source.write_text(valid)
+            with mock.patch.dict(MODULE["completion_source_evidence"].__globals__,
+                                 {"SOURCE": source, "ROOT": source.parent}):
+                receipt = MODULE["completion_source_evidence"](
+                    "testCanonicalSigningRoundTwoRoundContinuation")
+                self.assertRegex(receipt["bodySha256"], r"^[0-9a-f]{64}$")
+                source.write_text(valid.replace('tap("Done")\n', ""))
+                with self.assertRaises(AdapterError):
+                    MODULE["completion_source_evidence"](
+                        "testCanonicalSigningRoundTwoRoundContinuation")
+
+    def test_actual_app_evidence_has_exact_profile_and_native_call_counts(self):
+        evidence = {"schema": "seal.ios-signing-round-app-e2e.v1", "network": "testnet",
+                    "signingRound": {"profile": "two-round", "scanCount": 2,
+                                     "reviewCalls": 2, "approveCalls": 2, "finishCalls": 2}}
+        MODULE["validate_app_evidence"](evidence, "two-round")
+        evidence["signingRound"]["finishCalls"] = 1
+        with self.assertRaises(AdapterError):
+            MODULE["validate_app_evidence"](evidence, "two-round")
+
+    def test_qr_cycle_comes_from_ordered_successful_attachments_and_calls_real_verifier(self):
+        uuid = "01234567-89AB-CDEF-0123-456789ABCDEF"
+        rows = [{"suggestedHumanReadableName":
+                 f"native-producer-signing-round-ordinary-signed-response-frame-{index:03}_0_{uuid}.png",
+                 "exportedFileName": f"frame-{index}.png", "isAssociatedWithFailure": False,
+                 "deviceId": self.simulator}
+                for index in (1, 2)]
+        selected = MODULE["response_rows"](
+            rows, "signing-round-ordinary", "signed-response", self.simulator)
+        self.assertEqual(selected, rows)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); exported = root / "exported"; output = root / "output"
+            exported.mkdir(); output.mkdir(); verifier = root / "verifier"; verifier.write_text("x")
+            for index in (1, 2):
+                (exported / f"frame-{index}.png").write_bytes(b"\x89PNG\r\n\x1a\nactual")
+            calls = []
+
+            def fake_execute(arguments, *, timeout, stdout_path=None):
+                calls.append([str(item) for item in arguments])
+                if str(arguments[0]) == "swift":
+                    Path(arguments[-1]).write_text(json.dumps({
+                        "synthetic": True, "decoder": "Vision", "width": 100, "height": 100,
+                        "frames": [f"ur:bytes/{len(calls)}"]}))
+                    return subprocess.CompletedProcess(arguments, 0, "", "")
+                return subprocess.CompletedProcess(arguments, 0,
+                    json.dumps({"case": "base-ordinary-ironwood", "roundIndex": 0,
+                                "responseSha256": "a" * 64, "childCount": 1,
+                                "signatureCount": 1}), "")
+
+            with mock.patch.dict(MODULE["verify_response_cycle"].__globals__, {"execute": fake_execute}):
+                receipt = MODULE["verify_response_cycle"](
+                    selected, exported, output, "base-ordinary-ironwood", 0, verifier)
+            self.assertRegex(receipt["sha256"], r"^[0-9a-f]{64}$")
+            self.assertEqual(calls[-1], [str(verifier), "base-ordinary-ironwood", "0",
+                                         str(output / "decoded-frames.json")])
+            self.assertEqual(json.loads((output / "decoded-frames.json").read_text()),
+                             ["ur:bytes/1", "ur:bytes/2"])
+
+    def test_case_catalog_is_fixed_to_four_exact_selectors(self):
+        selectors = [leaf for case in MODULE["CASES"].values()
+                     for _, leaf, _, _ in case["invocations"]]
+        self.assertEqual(selectors, [
+            "testCanonicalSigningRoundOrdinaryDone",
+            "testCanonicalSigningRoundTwoRoundContinuation",
+            "testCanonicalSigningRoundVotingSingle",
+            "testCanonicalSigningRoundVotingMulti",
+        ])
+
+    def test_normalized_result_has_exact_central_schema_without_manual_inputs(self):
+        source = {"head": "1" * 40, "tree": "2" * 40,
+                  "filesSha256": "3" * 64, "dirty": False}
+        selector = "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundOrdinaryDone"
+        counts = {"total": 1, "executed": 1, "passed": 1, "failed": 0,
+                  "skipped": 0, "notRun": 0, "expectedFailures": 0}
+        result = MODULE["normalized_result"](
+            "ios-ordinary-completion", "ordinary", selector, source,
+            "4" * 64, "5" * 64, counts, "Done then locked Home",
+            "6" * 64, "7" * 64, "8" * 64)
+        self.assertEqual(set(result), {"schema", "caseId", "invocationId", "platform",
+            "flow", "testId", "source", "build", "execution", "completion", "originalPczt"})
+        self.assertEqual(result["schema"], "vizor.signing-ui-result.v1")
+        self.assertEqual(result["execution"]["counts"], counts)
+        self.assertIs(result["completion"]["observed"], True)
+        self.assertIs(result["originalPczt"]["verified"], True)
+        self.assertNotIn("completionObserved", result)
+        self.assertNotIn("originalPcztVerified", result)
+
+
+if __name__ == "__main__":
+    unittest.main()

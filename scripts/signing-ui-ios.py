@@ -1,0 +1,689 @@
+#!/usr/bin/env python3
+"""Run one fixed iOS signing UI semantic case and emit evidence-bound results."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import time
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MANIFEST = ROOT / "scripts/signing-ui-cases.json"
+PACKAGE = "com.chainapsis.seal.e2e"
+RUNNER_PACKAGE = PACKAGE + ".uitests.xctrunner"
+SOURCE = ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift"
+DESTINATION_RE = re.compile(
+    r"platform=iOS Simulator,id=([0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12})")
+HEX64_RE = re.compile(r"[0-9a-f]{64}")
+CAPTURE_POLICY = {"PreferredScreenCaptureFormat": "screenshot",
+                  "SystemAttachmentLifetime": "keepNever",
+                  "UserAttachmentLifetime": "keepAlways"}
+
+CASES = {
+    "ios-ordinary-completion": {
+        "flow": "ordinary", "completion": "Done then locked Home",
+        "invocations": (("ordinary", "testCanonicalSigningRoundOrdinaryDone",
+                         "ordinary", (("base-ordinary-ironwood", 0, "signed-response"),)),),
+    },
+    "ios-batch-completion": {
+        "flow": "batch", "completion": "final-round Done then locked Home",
+        "invocations": (("continuation", "testCanonicalSigningRoundTwoRoundContinuation",
+                         "two-round", (("base-owned-transparent-two-round", 0, "round-0-response"),
+                                       ("base-owned-transparent-two-round", 1, "round-1-response"))),),
+    },
+    "ios-voting-completion": {
+        "flow": "voting", "completion": "Done then locked Home",
+        "invocations": (
+            ("voting-single", "testCanonicalSigningRoundVotingSingle", "voting-single",
+             (("voting-single", 0, "signed-response"),)),
+            ("voting-multi", "testCanonicalSigningRoundVotingMulti", "voting-multi",
+             (("voting-multi", 0, "signed-response"),)),
+        ),
+    },
+}
+
+
+class AdapterError(RuntimeError):
+    pass
+
+
+def canonical(value: object) -> bytes:
+    return (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
+
+
+def sha256_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def regular_bytes(path: Path, maximum: int) -> bytes:
+    descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        before = os.fstat(descriptor)
+        if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                or not 0 < before.st_size <= maximum):
+            raise AdapterError(f"invalid bounded regular file: {path}")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            value = stream.read(maximum + 1)
+        after = os.fstat(descriptor)
+    finally:
+        os.close(descriptor)
+    if (len(value) != before.st_size or len(value) > maximum
+            or (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+            != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)):
+        raise AdapterError(f"file changed while reading: {path}")
+    return value
+
+
+def strict_json(path: Path, maximum: int = 1024 * 1024):
+    try:
+        return json.loads(regular_bytes(path, maximum))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise AdapterError(f"invalid JSON: {path}") from error
+
+
+def digest(path: Path) -> str:
+    descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    value = hashlib.sha256()
+    try:
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+            raise AdapterError(f"invalid regular file: {path}")
+        while block := os.read(descriptor, 1024 * 1024):
+            value.update(block)
+        after = os.fstat(descriptor)
+    finally:
+        os.close(descriptor)
+    if ((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+            != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)):
+        raise AdapterError(f"file changed while hashing: {path}")
+    return value.hexdigest()
+
+
+def tree_digest(root: Path) -> str:
+    if not root.is_dir() or root.is_symlink():
+        raise AdapterError(f"missing or unsafe artifact tree: {root}")
+    rows = []
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise AdapterError(f"artifact tree contains a symlink: {path}")
+        if path.is_file():
+            info = path.stat()
+            rows.append([str(path.relative_to(root)), stat.S_IMODE(info.st_mode), digest(path)])
+    if not rows:
+        raise AdapterError(f"empty artifact tree: {root}")
+    return sha256_bytes(canonical(rows))
+
+
+def execute(arguments, *, timeout: int, stdout_path: Path | None = None) -> subprocess.CompletedProcess:
+    argv = [str(item) for item in arguments]
+    if not argv or any(not item for item in argv):
+        raise AdapterError("empty external-tool argument")
+    if stdout_path is None:
+        return subprocess.run(argv, cwd=ROOT, capture_output=True, text=True,
+                              timeout=timeout, check=False)
+    with stdout_path.open("xb") as stream:
+        return subprocess.run(argv, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
+                              timeout=timeout, check=False)
+
+
+def checked(arguments, *, timeout: int = 60) -> str:
+    result = execute(arguments, timeout=timeout)
+    if result.returncode:
+        raise AdapterError(f"{Path(str(arguments[0])).name} exited {result.returncode}")
+    return result.stdout.strip()
+
+
+def git(*arguments: str) -> str:
+    return checked(["git", *arguments]).strip()
+
+
+def source_identity() -> dict:
+    names = git("ls-files", "-z", "-c", "-o", "--exclude-standard").split("\0")
+    rows = []
+    for name in sorted(set(names) - {""}):
+        path = ROOT / name
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or path.is_symlink():
+            raise AdapterError(f"source identity contains a non-regular file: {name}")
+        rows.append(f"{name}\0{stat.S_IMODE(info.st_mode):o}\0{digest(path)}")
+    return {"head": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"),
+            "filesSha256": sha256_bytes("\n".join(rows).encode()),
+            "dirty": bool(git("status", "--porcelain=v1", "--untracked-files=all"))}
+
+
+def parse_destination(destination: str, resources: Path) -> str:
+    match = DESTINATION_RE.fullmatch(destination)
+    if match is None:
+        raise AdapterError("destination must be one explicit iOS Simulator UUID")
+    value = strict_json(resources, 64 * 1024)
+    if not isinstance(value, dict) or value.get("ios_simulator", {}).get("id") != match.group(1):
+        raise AdapterError("destination does not match the explicitly owned Simulator")
+    return match.group(1)
+
+
+def validate_manifest_contract(case_id: str) -> None:
+    value = strict_json(MANIFEST, 256 * 1024)
+    cases = value.get("cases") if isinstance(value, dict) else None
+    selected = [case for case in cases or [] if isinstance(case, dict) and case.get("id") == case_id]
+    if len(selected) != 1:
+        raise AdapterError("signing UI manifest omitted or duplicated the selected iOS case")
+    actual, expected = selected[0], CASES[case_id]
+    invocations = actual.get("invocations")
+    expected_invocations = [(identifier, "RunnerAppUITests/AppFlowUITests/" + leaf)
+                            for identifier, leaf, _, _ in expected["invocations"]]
+    actual_invocations = [(item.get("id"), item.get("testId")) for item in invocations or []
+                          if isinstance(item, dict)]
+    if (actual.get("platform") != "ios" or actual.get("flow") != expected["flow"]
+            or actual.get("implemented") is not True
+            or actual.get("requiresOriginalPcztVerification") is not True
+            or not isinstance(invocations, list)
+            or any(not isinstance(item, dict) for item in invocations)
+            or actual_invocations != expected_invocations
+            or any(item.get("completion") != expected["completion"] for item in invocations or [])):
+        raise AdapterError("selected iOS case differs from the fixed adapter contract")
+
+
+def require_fresh_directory(path: Path, label: str) -> Path:
+    path = path.absolute()
+    if path.exists() or path.is_symlink():
+        raise AdapterError(f"{label} must be a fresh path")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.mkdir(mode=0o700)
+    return path
+
+
+def build_command(destination: str, derived: Path) -> list[str]:
+    return [
+        "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
+        "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", destination,
+        "-derivedDataPath", str(derived), "CODE_SIGNING_ALLOWED=NO",
+        "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E",
+        f"VAULT_APP_BUNDLE_IDENTIFIER={PACKAGE}", "VAULT_E2E_FIXTURE_NETWORK=testnet",
+        "VAULT_NATIVE_PRODUCER_CORPUS=signing-round-v1", "-parallel-testing-enabled", "NO",
+        "build-for-testing",
+    ]
+
+
+def resolve_build(derived: Path) -> dict:
+    products = derived / "Build/Products"
+    manifests = list(products.glob("RunnerAppE2E_*.xctestrun"))
+    if len(manifests) != 1:
+        raise AdapterError("build must produce exactly one RunnerAppE2E xctestrun")
+    manifest_path = manifests[0]
+    manifest = plistlib.loads(regular_bytes(manifest_path, 8 * 1024 * 1024))
+    if set(manifest) - {"__xctestrun_metadata__"} != {"RunnerAppUITests"}:
+        raise AdapterError("unexpected UI test manifest target set")
+    target = manifest["RunnerAppUITests"]
+    if not isinstance(target, dict):
+        raise AdapterError("invalid UI test manifest target")
+    if (target.get("TestHostBundleIdentifier") != RUNNER_PACKAGE
+            or target.get("TestBundlePath") != "__TESTHOST__/PlugIns/RunnerAppUITests.xctest"):
+        raise AdapterError("unexpected UI test host or bundle path")
+
+    def resolved(key: str) -> Path:
+        value = target.get(key)
+        if not isinstance(value, str):
+            raise AdapterError(f"missing {key} in UI test manifest")
+        value = value.replace("__TESTROOT__", str(manifest_path.parent.absolute()))
+        path = Path(value).absolute()
+        if not path.is_relative_to(manifest_path.parent.absolute()):
+            raise AdapterError(f"{key} escaped the built products directory")
+        return path
+
+    app, runner = resolved("UITargetAppPath"), resolved("TestHostPath")
+    app_info = plistlib.loads(regular_bytes(app / "Info.plist", 1024 * 1024))
+    runner_info = plistlib.loads(regular_bytes(runner / "Info.plist", 1024 * 1024))
+    if (app_info.get("CFBundleIdentifier") != PACKAGE
+            or runner_info.get("CFBundleIdentifier") != RUNNER_PACKAGE):
+        raise AdapterError("build produced a non-isolated app or UI runner")
+    return {"manifest": manifest_path, "app": app, "runner": runner,
+            "appSha256": tree_digest(app), "testArtifactSha256": tree_digest(runner),
+            "xctestrunSha256": digest(manifest_path)}
+
+
+def inject_manifest(source: Path, destination: Path, selector: str,
+                    run_id: str, nonce: str, voting_reviews: str | None = None) -> str:
+    if not HEX64_RE.fullmatch(run_id) or not HEX64_RE.fullmatch(nonce) or run_id == nonce:
+        raise AdapterError("invalid fresh execution nonces")
+    manifest = plistlib.loads(regular_bytes(source, 8 * 1024 * 1024))
+    if set(manifest) - {"__xctestrun_metadata__"} != {"RunnerAppUITests"}:
+        raise AdapterError("unexpected UI test manifest target set")
+    target = manifest["RunnerAppUITests"]
+    if (target.get("TestHostBundleIdentifier") != RUNNER_PACKAGE
+            or target.get("TestBundlePath") != "__TESTHOST__/PlugIns/RunnerAppUITests.xctest"):
+        raise AdapterError("unexpected UI test host or bundle path")
+
+    def relocate(value):
+        if isinstance(value, str):
+            return value.replace("__TESTROOT__", str(source.parent.absolute()))
+        if isinstance(value, list):
+            return [relocate(item) for item in value]
+        if isinstance(value, dict):
+            return {key: relocate(item) for key, item in value.items()}
+        return value
+
+    manifest = relocate(manifest)
+    target = manifest["RunnerAppUITests"]
+    bindings = {"VAULT_SIGNING_UI_RUN_ID": run_id, "VAULT_SIGNING_UI_NONCE": nonce}
+    if voting_reviews is not None:
+        if not 0 < len(voting_reviews.encode()) <= 64 * 1024:
+            raise AdapterError("invalid bounded voting review input")
+        bindings["VAULT_VOTING_REVIEWS_JSON"] = voting_reviews
+    scrub = {"VAULT_SIGNING_UI_RUN_ID", "VAULT_SIGNING_UI_NONCE",
+             "VAULT_VOTING_REVIEWS_JSON"}
+    for key in ("EnvironmentVariables", "TestingEnvironmentVariables",
+                "UITargetAppEnvironmentVariables"):
+        values = target.get(key, {})
+        if not isinstance(values, dict):
+            raise AdapterError("invalid UI test environment")
+        values = {name: value for name, value in values.items() if name not in scrub}
+        if key != "UITargetAppEnvironmentVariables":
+            values.update(bindings)
+        target[key] = values
+    target["OnlyTestIdentifiers"] = [selector.removeprefix("RunnerAppUITests/")]
+    target.pop("SkipTestIdentifiers", None)
+    target.pop("UseDestinationArtifacts", None)
+    target.pop("TestBundleDestinationRelativePath", None)
+    target.pop("UITargetAppBundleIdentifier", None)
+    target["UITargetAppCommandLineArguments"] = []
+    target.update(CAPTURE_POLICY)
+    with destination.open("xb") as stream:
+        plistlib.dump(manifest, stream, sort_keys=True)
+    effective = plistlib.loads(regular_bytes(destination, 8 * 1024 * 1024))["RunnerAppUITests"]
+    if (effective.get("OnlyTestIdentifiers") != [selector.removeprefix("RunnerAppUITests/")]
+            or "SkipTestIdentifiers" in effective
+            or any(effective.get(key, {}).get(name) != value for key in (
+                "EnvironmentVariables", "TestingEnvironmentVariables")
+                for name, value in bindings.items())
+            or any(name in effective.get("UITargetAppEnvironmentVariables", {})
+                   for name in scrub)
+            or any(effective.get(key) != value for key, value in CAPTURE_POLICY.items())):
+        raise AdapterError("effective test selection or nonce binding changed")
+    return digest(destination)
+
+
+def packaged_voting_reviews(app: Path) -> str:
+    root = app / "seal-app-e2e/signing-round-v1"
+    reviews = {}
+    for case in ("voting-single", "voting-multi"):
+        path = root / case / "rounds/000-review.json"
+        value = strict_json(path, 32 * 1024)
+        if (not isinstance(value, dict)
+                or value.get("schema") != "seal.recoverable-voting-app-review.v1"
+                or value.get("sourceIndexSha256")
+                != "816947df798180deeeecfba1d959d5cc8fd77ce7756a126b38957c97d52d0560"):
+            raise AdapterError("packaged voting review differs from the approved fixture helper")
+        reviews[case] = value
+    return json.dumps(reviews, sort_keys=True, separators=(",", ":"))
+
+
+def test_command(manifest: Path, destination: str, selector: str, result: Path) -> list[str]:
+    return ["xcodebuild", "test-without-building", "-xctestrun", str(manifest),
+            "-destination", destination, "-parallel-testing-enabled", "NO",
+            "-only-testing:" + selector, "-collect-test-diagnostics", "never",
+            "-resultBundlePath", str(result)]
+
+
+def xcresult_counts(summary: dict, tests: dict, simulator: str, leaf_id: str) -> dict:
+    expected = {"failedTests": 0, "passedTests": 1, "skippedTests": 0,
+                "expectedFailures": 0}
+    configurations = summary.get("devicesAndConfigurations")
+    if (summary.get("result") != "Passed" or summary.get("totalTestCount") != 1
+            or not isinstance(configurations, list) or len(configurations) != 1):
+        raise AdapterError("focused selector did not pass exactly once")
+    for record in (summary, configurations[0]):
+        if any(type(record.get(key)) is not int or record[key] != value
+               for key, value in expected.items()):
+            raise AdapterError("focused selector failed, skipped, or expected-failed")
+    devices = tests.get("devices")
+    if not isinstance(devices, list) or len(devices) != 1:
+        raise AdapterError("xcresult must contain one Simulator device")
+    for device in (configurations[0].get("device", {}), devices[0]):
+        if device.get("deviceId") != simulator or device.get("platform") != "iOS Simulator":
+            raise AdapterError("xcresult belongs to another destination")
+    found = []
+
+    def visit(nodes):
+        if not isinstance(nodes, list):
+            raise AdapterError("invalid xcresult test tree")
+        for node in nodes:
+            if node.get("nodeType") == "Test Case":
+                found.append((node.get("nodeIdentifier", "").removesuffix("()"), node.get("result")))
+            visit(node.get("children", []))
+
+    visit(tests.get("testNodes", []))
+    expected_id = "AppFlowUITests/" + leaf_id
+    if found != [(expected_id, "Passed")]:
+        raise AdapterError("xcresult contains an extra, missing, retried, or wrong test")
+    return {"total": 1, "executed": 1, "passed": 1, "failed": 0,
+            "skipped": 0, "notRun": 0, "expectedFailures": 0}
+
+
+def method_body(source: str, name: str) -> str:
+    marker = f"func {name}("
+    start = source.find(marker)
+    if start < 0:
+        raise AdapterError(f"missing required UI test source: {name}")
+    opening = source.find("{", start)
+    if opening < 0:
+        raise AdapterError(f"missing required UI test body: {name}")
+    depth = 0
+    for index in range(opening, len(source)):
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start:index + 1]
+    raise AdapterError(f"unterminated required UI test source: {name}")
+
+
+def completion_source_evidence(leaf_id: str) -> dict:
+    source = regular_bytes(SOURCE, 2 * 1024 * 1024).decode()
+    body = method_body(source, leaf_id)
+    if leaf_id in {"testCanonicalSigningRoundVotingSingle", "testCanonicalSigningRoundVotingMulti"}:
+        body += "\n" + method_body(source, "runCanonicalVotingReview")
+    required = ['captureCanonicalSigningRoundResponse(', 'tap("Done")', "waitForLockedHome()",
+                'XCTAssertFalse(app.alerts["Synthetic key access"].exists)']
+    position = 0
+    for marker in required:
+        position = body.find(marker, position)
+        if position < 0:
+            raise AdapterError(
+                "UI test does not prove response, Done, locked Home, and no key prompt in order")
+        position += len(marker)
+    return {"source": str(SOURCE.relative_to(ROOT)), "method": leaf_id,
+            "bodySha256": sha256_bytes(body.encode())}
+
+
+def validate_app_evidence(value: object, profile: str) -> None:
+    if (not isinstance(value, dict) or value.get("schema") != "seal.ios-signing-round-app-e2e.v1"
+            or value.get("network") != "testnet"):
+        raise AdapterError("missing actual signing-round application evidence")
+    signing = value.get("signingRound")
+    expected_count = 2 if profile == "two-round" else 1
+    if (not isinstance(signing, dict) or signing.get("profile") != profile
+            or signing.get("scanCount") != expected_count
+            or signing.get("reviewCalls") != expected_count
+            or signing.get("approveCalls") != expected_count
+            or signing.get("finishCalls") != expected_count):
+        raise AdapterError("application evidence does not match the executed signing profile")
+
+
+def collect_attachments(result: Path, leaf_id: str, output: Path) -> tuple[Path, list[dict]]:
+    exported = output / "attachments"
+    completed = execute(["xcrun", "xcresulttool", "export", "attachments", "--path", result,
+                         "--test-id", f"AppFlowUITests/{leaf_id}()", "--output-path", exported],
+                        timeout=180)
+    if completed.returncode:
+        raise AdapterError("xcresult attachment export failed")
+    manifest = strict_json(exported / "manifest.json", 1024 * 1024)
+    if (not isinstance(manifest, list) or len(manifest) != 1
+            or manifest[0].get("testIdentifier") != f"AppFlowUITests/{leaf_id}()"
+            or not isinstance(manifest[0].get("attachments"), list)):
+        raise AdapterError("attachments belong to another test")
+    return exported, manifest[0]["attachments"]
+
+
+def response_rows(rows: list[dict], profile: str, suffix: str, simulator: str) -> list[dict]:
+    prefix = f"native-producer-{profile}-{suffix}-frame-"
+    pattern = re.compile(rf"^{re.escape(prefix)}([0-9]{{3}})_0_[A-Fa-f0-9-]{{36}}\.png$")
+    selected = []
+    for row in rows:
+        match = pattern.fullmatch(row.get("suggestedHumanReadableName", ""))
+        if match:
+            selected.append((int(match.group(1)), row))
+    selected.sort(key=lambda item: item[0])
+    if (not 1 <= len(selected) <= 12
+            or [index for index, _ in selected] != list(range(1, len(selected) + 1))
+            or any(row.get("isAssociatedWithFailure") is not False
+                   or row.get("deviceId") != simulator for _, row in selected)):
+        raise AdapterError(f"missing, failed, or reordered response QR screenshots: {profile}/{suffix}")
+    return [row for _, row in selected]
+
+
+def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
+                          case: str, round_index: int, verifier: Path) -> dict:
+    frames = []
+    screenshots = []
+    for index, row in enumerate(rows, start=1):
+        exported_name = row.get("exportedFileName")
+        if not isinstance(exported_name, str) or Path(exported_name).name != exported_name:
+            raise AdapterError("unsafe response screenshot attachment name")
+        screenshot = exported / exported_name
+        pixels = regular_bytes(screenshot, 16 * 1024 * 1024)
+        if not pixels.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise AdapterError("response attachment is not PNG")
+        decoded = output / f"decoded-{index:03}.json"
+        result = execute(["swift", ROOT / "scripts/decode-qr-screenshot.swift", screenshot, decoded],
+                         timeout=180)
+        if result.returncode:
+            raise AdapterError("actual response QR screenshot did not decode")
+        value = strict_json(decoded, 16 * 1024)
+        if (not isinstance(value, dict) or set(value) != {"synthetic", "decoder", "width", "height", "frames"}
+                or value.get("synthetic") is not True or not isinstance(value.get("frames"), list)
+                or len(value["frames"]) != 1):
+            raise AdapterError("screenshot decoder output changed")
+        frames.extend(value["frames"])
+        screenshots.append({"sha256": sha256_bytes(pixels), "bytes": len(pixels)})
+    frames_path = output / "decoded-frames.json"
+    frames_path.write_bytes(canonical(frames))
+    verified = execute([verifier, case, str(round_index), frames_path], timeout=180)
+    if verified.returncode:
+        raise AdapterError("original-PCZT response verification failed")
+    try:
+        receipt = json.loads(verified.stdout)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise AdapterError("original-PCZT verifier emitted invalid receipt JSON") from error
+    expected_keys = {"case", "roundIndex", "responseSha256", "childCount", "signatureCount"}
+    if (not isinstance(receipt, dict) or set(receipt) != expected_keys
+            or receipt.get("case") != case or receipt.get("roundIndex") != round_index
+            or not isinstance(receipt.get("responseSha256"), str)
+            or not HEX64_RE.fullmatch(receipt["responseSha256"])
+            or type(receipt.get("childCount")) is not int or receipt["childCount"] < 1
+            or type(receipt.get("signatureCount")) is not int or receipt["signatureCount"] < 1):
+        raise AdapterError("original-PCZT verifier receipt changed or is incomplete")
+    receipt_path = output / "original-pczt-verification.json"
+    receipt_path.write_bytes(canonical({"case": case, "round": round_index,
+                                        "screenshots": screenshots, "receipt": receipt}))
+    return {"path": str(receipt_path), "sha256": digest(receipt_path)}
+
+
+def app_evidence(simulator: str, output: Path, minimum_mtime_ns: int) -> tuple[dict, str]:
+    container = Path(checked(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
+    source = container / "Documents/seal-app-e2e-evidence.json"
+    if source.lstat().st_mtime_ns < minimum_mtime_ns:
+        raise AdapterError("application evidence predates the focused UI execution")
+    raw = regular_bytes(source, 256 * 1024)
+    target = output / "app-evidence.json"
+    target.write_bytes(raw)
+    return strict_json(target, 256 * 1024), digest(target)
+
+
+def validate_installed_artifacts(simulator: str, built: dict) -> None:
+    app = Path(checked(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
+    runner = Path(checked([
+        "xcrun", "simctl", "get_app_container", simulator, RUNNER_PACKAGE, "app"]))
+    if (tree_digest(app) != built["appSha256"]
+            or tree_digest(runner) != built["testArtifactSha256"]):
+        raise AdapterError("installed app or UI runner differs from the selected build")
+
+
+def atomic_json(path: Path, value: dict) -> None:
+    pending = path.with_suffix(path.suffix + ".pending")
+    with pending.open("xb") as stream:
+        stream.write(canonical(value))
+    pending.replace(path)
+
+
+def normalized_result(case_id: str, invocation_id: str, selector: str, source: dict,
+                      app_sha: str, runner_sha: str, counts: dict,
+                      completion_label: str, completion_sha: str,
+                      verifier_sha: str, verifier_receipt_sha: str) -> dict:
+    return {
+        "schema": "vizor.signing-ui-result.v1", "caseId": case_id,
+        "invocationId": invocation_id, "platform": "ios", "flow": CASES[case_id]["flow"],
+        "testId": selector, "source": source,
+        "build": {"source": source, "appSha256": app_sha,
+                  "testArtifactSha256": runner_sha},
+        "execution": {"phase": "ui-test", "selectedTestId": selector,
+                      "result": "Passed", "counts": counts},
+        "completion": {"observed": True, "label": completion_label,
+                       "evidenceSha256": completion_sha},
+        "originalPczt": {"required": True, "verified": True,
+                         "verifier": f"verify_signing_round_app_response@{verifier_sha}",
+                         "receiptSha256": verifier_receipt_sha},
+    }
+
+
+def run_case(args: argparse.Namespace) -> dict:
+    case = CASES[args.case_id]
+    validate_manifest_contract(args.case_id)
+    simulator = parse_destination(args.destination, args.resource_manifest)
+    before = source_identity()
+    if before["dirty"]:
+        raise AdapterError("signing UI adapter requires a clean exact source")
+    output = require_fresh_directory(args.output, "output")
+    derived = require_fresh_directory(args.derived_data, "DerivedData")
+    run_id = secrets.token_hex(32)
+    build_argv = build_command(args.destination, derived)
+    build_log = output / "build.log"
+    build_started = time.time_ns()
+    build_result = execute(build_argv, timeout=3600, stdout_path=build_log)
+    build_finished = time.time_ns()
+    if source_identity() != before:
+        raise AdapterError("source changed during iOS UI build")
+    receipt = {"schema": "vizor.signing-ui-adapter-receipt.v1", "caseId": args.case_id,
+               "source": before, "manifestSha256": digest(MANIFEST), "runId": run_id,
+               "build": {"source": before, "command": build_argv,
+                         "exitCode": build_result.returncode,
+                         "startedNs": build_started, "finishedNs": build_finished,
+                         "logSha256": digest(build_log)}, "invocations": []}
+    atomic_json(output / "adapter-receipt.json", receipt)
+    if build_result.returncode:
+        atomic_json(output / "adapter-receipt.json", receipt)
+        raise AdapterError(f"xcodebuild build-for-testing exited {build_result.returncode}")
+    built = resolve_build(derived)
+    voting_reviews = packaged_voting_reviews(built["app"])
+    verifier_build = output / "verifier-build.log"
+    verifier_result = execute(["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
+                               "--bin", "verify_signing_round_app_response"], timeout=1800,
+                              stdout_path=verifier_build)
+    verifier = ROOT / "target/debug/verify_signing_round_app_response"
+    if verifier_result.returncode or not verifier.is_file() or not os.access(verifier, os.X_OK):
+        atomic_json(output / "adapter-receipt.json", receipt)
+        raise AdapterError("existing original-PCZT verifier did not build")
+    verifier_sha = digest(verifier)
+    receipt["build"].update({key: built[key] for key in (
+        "appSha256", "testArtifactSha256", "xctestrunSha256")})
+    receipt["build"]["verifierSha256"] = verifier_sha
+    atomic_json(output / "adapter-receipt.json", receipt)
+
+    for invocation_id, leaf_id, profile, cycles in case["invocations"]:
+        invocation = output / invocation_id
+        invocation.mkdir(mode=0o700)
+        selector = "RunnerAppUITests/AppFlowUITests/" + leaf_id
+        nonce = secrets.token_hex(32)
+        effective = invocation / "selected.xctestrun"
+        effective_sha = inject_manifest(
+            built["manifest"], effective, selector, run_id, nonce,
+            voting_reviews if profile.startswith("voting-") else None)
+        result_bundle = invocation / "result.xcresult"
+        command = test_command(effective, args.destination, selector, result_bundle)
+        test_log = invocation / "test.log"
+        started = time.time_ns()
+        process = execute(command, timeout=3600, stdout_path=test_log)
+        finished = time.time_ns()
+        record = {"id": invocation_id, "nonce": nonce, "command": command,
+                  "exitCode": process.returncode, "startedNs": started, "finishedNs": finished,
+                  "xctestrunSha256": effective_sha, "testLogSha256": digest(test_log)}
+        receipt["invocations"].append(record)
+        atomic_json(output / "adapter-receipt.json", receipt)
+        if source_identity() != before:
+            raise AdapterError("source changed during iOS UI execution")
+        if process.returncode:
+            atomic_json(output / "adapter-receipt.json", receipt)
+            raise AdapterError(f"focused UI selector exited {process.returncode}")
+        if (tree_digest(built["app"]) != built["appSha256"]
+                or tree_digest(built["runner"]) != built["testArtifactSha256"]
+                or digest(built["manifest"]) != built["xctestrunSha256"]):
+            raise AdapterError("built app, UI runner, or base xctestrun changed during execution")
+        validate_installed_artifacts(simulator, built)
+        summary = strict_json_from_command(["xcrun", "xcresulttool", "get", "test-results",
+                                            "summary", "--path", result_bundle, "--compact"])
+        tests = strict_json_from_command(["xcrun", "xcresulttool", "get", "test-results",
+                                          "tests", "--path", result_bundle, "--compact"])
+        counts = xcresult_counts(summary, tests, simulator, leaf_id)
+        exported, rows = collect_attachments(result_bundle, leaf_id, invocation)
+        verification = []
+        for fixture_case, round_index, suffix in cycles:
+            cycle = invocation / f"response-round-{round_index}"
+            cycle.mkdir(mode=0o700)
+            verification.append(verify_response_cycle(
+                response_rows(rows, f"signing-round-{profile}" if profile in {"ordinary", "two-round"} else profile,
+                              suffix, simulator), exported, cycle, fixture_case, round_index, verifier))
+        actual_evidence, actual_evidence_sha = app_evidence(simulator, invocation, started)
+        validate_app_evidence(actual_evidence, profile)
+        completion_receipt = {"selector": selector, "xcresultSha256": tree_digest(result_bundle),
+                              "appEvidenceSha256": actual_evidence_sha,
+                              "source": completion_source_evidence(leaf_id)}
+        completion_path = invocation / "completion-evidence.json"
+        completion_path.write_bytes(canonical(completion_receipt))
+        verifier_receipt = invocation / "original-pczt-receipt.json"
+        verifier_receipt.write_bytes(canonical({"verifierSha256": verifier_sha, "cycles": verification}))
+        result = normalized_result(
+            args.case_id, invocation_id, selector, before, built["appSha256"],
+            built["testArtifactSha256"], counts, case["completion"], digest(completion_path),
+            verifier_sha, digest(verifier_receipt))
+        result_path = invocation / "result.json"
+        atomic_json(result_path, result)
+        record.update({"resultPath": str(result_path), "resultSha256": digest(result_path)})
+        atomic_json(output / "adapter-receipt.json", receipt)
+    atomic_json(output / "adapter-receipt.json", receipt)
+    return receipt
+
+
+def strict_json_from_command(arguments) -> dict:
+    result = execute(arguments, timeout=60)
+    if result.returncode:
+        raise AdapterError(f"{Path(str(arguments[0])).name} exited {result.returncode}")
+    try:
+        value = json.loads(result.stdout)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise AdapterError("external tool emitted invalid JSON") from error
+    if not isinstance(value, dict):
+        raise AdapterError("external tool JSON is not an object")
+    return value
+
+
+def parse_args(argv=None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case-id", choices=tuple(CASES), required=True)
+    parser.add_argument("--destination", required=True)
+    parser.add_argument("--resource-manifest", type=Path, required=True)
+    parser.add_argument("--derived-data", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    return parser.parse_args(argv)
+
+
+def main() -> int:
+    try:
+        run_case(parse_args())
+        return 0
+    except (AdapterError, OSError, plistlib.InvalidFileException,
+            subprocess.SubprocessError) as error:
+        print(f"FAIL: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
