@@ -1,0 +1,621 @@
+#!/usr/bin/env python3
+"""Build and execute one exact Android signing UI semantic case."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import runpy
+import stat
+import subprocess
+import sys
+import time
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+OWNER = "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6"
+PACKAGE = "com.chainapsis.seal.e2e"
+TEST_PACKAGE = PACKAGE + ".test"
+TEST_ID = TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
+PAIRING_SHA256 = "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+HEX = set("0123456789abcdef")
+
+GATE = runpy.run_path(str(ROOT / "scripts/verify-signing-ui-gate.py"))
+source_identity = GATE["source_identity"]
+canonical = GATE["canonical"]
+
+CASES = {
+    "android-ordinary-completion": {
+        "flow": "ordinary",
+        "invocations": ("ordinary",),
+        "completion": "Done then locked Home",
+    },
+    "android-batch-completion": {
+        "flow": "batch",
+        "invocations": ("continuation",),
+        "completion": "final-round Done then locked Home",
+    },
+    "android-voting-completion": {
+        "flow": "voting",
+        "invocations": ("voting-single", "voting-multi"),
+        "completion": "Done then locked Home",
+    },
+}
+PROFILES = {
+    "ordinary": None,
+    "continuation": "continuation",
+    "voting-single": "voting-single",
+    "voting-multi": "voting-multi",
+}
+EXPECTED_ROUNDS = {
+    "ordinary": (
+        ("base-ordinary-ironwood", 0, 9),
+        ("base-owned-transparent-two-round", 0, 10),
+        ("base-owned-transparent-two-round", 1, 3),
+    ),
+    "continuation": (
+        ("base-owned-transparent-two-round", 0, 10),
+        ("base-owned-transparent-two-round", 1, 3),
+    ),
+    "voting-single": (("voting-single", 0, 12),),
+    "voting-multi": (("voting-multi", 0, 23),),
+}
+
+
+class AdapterError(RuntimeError):
+    pass
+
+
+def digest(path: Path) -> str:
+    value = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            value.update(block)
+    return value.hexdigest()
+
+
+def sha_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def require_sha(value: object, label: str) -> str:
+    if not isinstance(value, str) or len(value) != 64 or set(value) - HEX:
+        raise AdapterError(f"invalid {label}")
+    return value
+
+
+def bounded_regular(path: Path, maximum: int, label: str) -> None:
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or not 0 < info.st_size <= maximum or path.is_symlink()):
+        raise AdapterError(f"invalid {label}: {path}")
+
+
+def bounded_json(path: Path, maximum: int = 96 * 1024) -> dict:
+    bounded_regular(path, maximum, "bounded JSON")
+    try:
+        value = json.loads(path.read_bytes())
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise AdapterError(f"invalid JSON: {path}") from error
+    if not isinstance(value, dict):
+        raise AdapterError(f"expected JSON object: {path}")
+    return value
+
+
+def atomic_json(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".pending")
+    temporary.write_bytes(canonical(value))
+    temporary.replace(path)
+
+
+def command(arguments: list[object], *, cwd: Path = ROOT, timeout: int = 60) -> str:
+    result = subprocess.run(
+        [str(item) for item in arguments], cwd=cwd, capture_output=True, text=True,
+        timeout=timeout,
+    )
+    if result.returncode:
+        raise AdapterError(f"{Path(str(arguments[0])).name} failed with exit {result.returncode}")
+    return result.stdout.strip()
+
+
+def find_android_tools() -> tuple[Path, Path]:
+    inspection = runpy.run_path(str(ROOT / "scripts/inspect-android-artifact.py"))
+    try:
+        sdk, _, aapt, _ = inspection["find_build_tools"]()
+    except RuntimeError as error:
+        raise AdapterError(str(error)) from error
+    adb = sdk / "platform-tools/adb"
+    if not adb.is_file() or not aapt.is_file():
+        raise AdapterError("Android SDK adb and aapt2 are required")
+    return adb, aapt
+
+
+def load_resources(path: Path, serial: str, avd: str) -> tuple[dict, str]:
+    # Reject a physical-looking serial before any adb command can be constructed.
+    if re.fullmatch(r"emulator-[0-9]+", serial) is None:
+        raise AdapterError("This lane refuses physical devices")
+    resources = bounded_json(path)
+    if resources.get("owner") != OWNER:
+        raise AdapterError("Platform test resources belong to another task")
+    android = resources.get("android_emulator")
+    if not isinstance(android, dict) or type(android.get("port")) is not int \
+            or not isinstance(android.get("name"), str):
+        raise AdapterError("Platform test resources omit the owned Android emulator")
+    if serial != f"emulator-{android['port']}" or avd != android["name"]:
+        raise AdapterError("CLI target does not match the task-owned Android emulator")
+    return resources, digest(path)
+
+
+def validate_owned_emulator(adb: Path, serial: str, avd: str) -> tuple[list[object], dict]:
+    target: list[object] = [adb, "-s", serial]
+    names = command(target + ["emu", "avd", "name"]).splitlines()
+    if not names or names[0].strip() != avd:
+        raise AdapterError("Emulator AVD does not match the explicitly selected owner")
+    if command(target + ["shell", "getprop", "ro.kernel.qemu"]) != "1":
+        raise AdapterError("Target is not an Android emulator")
+    if command(target + ["shell", "settings", "get", "global", "airplane_mode_on"]) != "1":
+        raise AdapterError("Owned Android emulator must already be in airplane mode")
+    boot_id = command(target + ["shell", "cat", "/proc/sys/kernel/random/boot_id"])
+    if re.fullmatch(r"[0-9a-f-]{36}", boot_id) is None:
+        raise AdapterError("Android emulator boot identity is invalid")
+    return target, {
+        "serial": serial,
+        "avd": avd,
+        "bootId": boot_id,
+        "model": command(target + ["shell", "getprop", "ro.product.model"]),
+        "api": command(target + ["shell", "getprop", "ro.build.version.sdk"]),
+        "airplaneMode": True,
+    }
+
+
+def gradle_wrapper() -> Path:
+    wrapper = ROOT / "app/android/gradlew"
+    properties = ROOT / "app/android/gradle/wrapper/gradle-wrapper.properties"
+    jar = ROOT / "app/android/gradle/wrapper/gradle-wrapper.jar"
+    for path in (wrapper, properties, jar):
+        if not path.is_file() or path.is_symlink():
+            raise AdapterError("Gradle wrapper is incomplete")
+    values = properties.read_text().splitlines()
+    if "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.3.1-all.zip" not in values \
+            or "distributionSha256Sum=17f277867f6914d61b1aa02efab1ba7bb439ad652ca485cd8ca6842fccec6e43" not in values:
+        raise AdapterError("Gradle distribution pin changed")
+    return wrapper
+
+
+def run_build(output: Path) -> tuple[dict, Path, Path]:
+    build_log = output / "build.log"
+    build_command = [
+        str(gradle_wrapper()), "-PvaultNativeE2e=true",
+        ":app:assembleE2e", ":app:assembleE2eAndroidTest",
+    ]
+    started = time.time_ns()
+    with build_log.open("xb") as stream:
+        result = subprocess.run(
+            build_command, cwd=ROOT / "app/android", stdout=stream,
+            stderr=subprocess.STDOUT, timeout=900,
+        )
+    finished = time.time_ns()
+    if result.returncode:
+        raise AdapterError(f"Android signing UI build exited {result.returncode}")
+    app = ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk"
+    test = ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk"
+    bounded_regular(app, 512 * 1024 * 1024, "E2E app APK")
+    bounded_regular(test, 512 * 1024 * 1024, "E2E test APK")
+    return ({
+        "command": build_command,
+        "exitCode": result.returncode,
+        "startedNs": started,
+        "finishedNs": finished,
+        "logSha256": digest(build_log),
+    }, app, test)
+
+
+def verify_apk_package(aapt: Path, apk: Path, expected: str) -> None:
+    badging = command([aapt, "dump", "badging", apk], timeout=120)
+    if re.search(rf"^package: name='{re.escape(expected)}'", badging, re.MULTILINE) is None:
+        raise AdapterError(f"APK is outside isolated package {expected}")
+
+
+def installed_apk(target: list[object], package: str, destination: Path,
+                  expected_sha: str) -> dict:
+    paths = command(target + ["shell", "pm", "path", package]).splitlines()
+    if len(paths) != 1 or re.fullmatch(
+            r"package:/data/app/[A-Za-z0-9_./=+~\-]+/base\.apk", paths[0]) is None:
+        raise AdapterError(f"{package} does not have one bounded installed base APK")
+    remote = paths[0].removeprefix("package:")
+    pull = subprocess.run(
+        [str(item) for item in target + ["pull", remote, destination]],
+        cwd=ROOT, capture_output=True, timeout=180,
+    )
+    if pull.returncode:
+        raise AdapterError(f"failed to capture installed artifact for {package}")
+    bounded_regular(destination, 512 * 1024 * 1024, "installed APK")
+    if digest(destination) != expected_sha:
+        raise AdapterError(f"installed APK differs from selected artifact for {package}")
+    return {"package": package, "remotePath": remote, "sha256": expected_sha}
+
+
+def install_build(target: list[object], aapt: Path, app: Path, test: Path,
+                  output: Path) -> tuple[dict, dict]:
+    selected = ((app, PACKAGE, "installed-app.apk"),
+                (test, TEST_PACKAGE, "installed-test.apk"))
+    records = []
+    for apk, package, name in selected:
+        verify_apk_package(aapt, apk, package)
+        sha = digest(apk)
+        command(target + ["install", "-r", apk], timeout=180)
+        records.append(installed_apk(target, package, output / name, sha))
+    return ({"appSha256": records[0]["sha256"],
+             "testArtifactSha256": records[1]["sha256"]},
+            {"artifacts": records})
+
+
+def instrumentation_command(target: list[object], invocation: str) -> list[object]:
+    value = target + [
+        "shell", "am", "instrument", "-r", "-w",
+        "-e", "lane", "signing-round",
+        "-e", "fixtureNetwork", "testnet",
+    ]
+    profile = PROFILES[invocation]
+    if profile is not None:
+        value += ["-e", "signingRoundProfile", profile]
+    return value + [TEST_ID]
+
+
+def parse_instrumentation(raw: str) -> dict:
+    codes = re.findall(r"^INSTRUMENTATION_CODE:\s*(-?[0-9]+)\s*$", raw, re.MULTILINE)
+    if codes != ["-1"] or "INSTRUMENTATION_FAILED" in raw:
+        raise AdapterError("Android instrumentation did not finish exactly once with code -1")
+    prefix = "INSTRUMENTATION_RESULT: signingRoundEvidence="
+    matches = [line[len(prefix):] for line in raw.splitlines() if line.startswith(prefix)]
+    if len(matches) != 1 or not 0 < len(matches[0].encode()) <= 4 * 1024 * 1024:
+        raise AdapterError("Android instrumentation omitted unique bounded signing-round evidence")
+    try:
+        value = json.loads(matches[0])
+    except json.JSONDecodeError as error:
+        raise AdapterError("Android signing-round evidence is invalid JSON") from error
+    if not isinstance(value, dict):
+        raise AdapterError("Android signing-round evidence is not an object")
+    return value
+
+
+def apk_fixture(test_apk: Path, case: str, round_index: int, suffix: str) -> bytes:
+    name = f"assets/signing-round-v1/{case}/rounds/{round_index:03d}-{suffix}"
+    with zipfile.ZipFile(test_apk) as archive:
+        matches = [item for item in archive.infolist() if item.filename == name]
+        if len(matches) != 1 or not 0 < matches[0].file_size <= 4 * 1024 * 1024:
+            raise AdapterError(f"test APK omitted exact signing-round asset {name}")
+        return archive.read(matches[0])
+
+
+def validate_pixel_evidence(value: object, frames: list[str]) -> list[dict]:
+    fields = {
+        "frameCount", "framePolicy", "pixelDecode", "matchesNativeMatrixFragments",
+        "captureAttempts", "frames",
+    }
+    if not isinstance(value, dict) or set(value) != fields:
+        raise AdapterError("Android displayed-response evidence shape changed")
+    records = value["frames"]
+    if (type(value["frameCount"]) is not int or value["frameCount"] != len(frames)
+            or value["framePolicy"] != "1..32"
+            or value["pixelDecode"] != "ZXing QR detector from displayed response screenshot crop"
+            or value["matchesNativeMatrixFragments"] is not True
+            or not isinstance(value["captureAttempts"], list)
+            or not isinstance(records, list) or len(records) != len(frames)):
+        raise AdapterError("Android displayed-response evidence is incomplete")
+    record_fields = {
+        "expectedOrdinal", "observedOrdinalBefore", "observedOrdinalAfter", "total",
+        "attempt", "decoded", "decodeError", "expectedSha256", "observedSha256",
+        "pngSha256", "sandboxPath", "ordinalStable", "matchesExpected",
+    }
+    for index, (record, frame) in enumerate(zip(records, frames), 1):
+        expected = {"expectedOrdinal": index, "observedOrdinalBefore": index,
+                    "observedOrdinalAfter": index, "total": len(frames)}
+        if (not isinstance(record, dict) or set(record) != record_fields
+                or any(type(record.get(key)) is not int or record[key] != item
+                       for key, item in expected.items())
+                or type(record["attempt"]) is not int or not 1 <= record["attempt"] <= 30
+                or record["decoded"] != frame or record["decodeError"] is not None
+                or record["expectedSha256"] != sha_bytes(frame.encode())
+                or record["observedSha256"] != sha_bytes(frame.encode())
+                or record["ordinalStable"] is not True or record["matchesExpected"] is not True):
+            raise AdapterError("Android displayed-response frame is not exact")
+        require_sha(record["pngSha256"], "response PNG digest")
+        if not isinstance(record["sandboxPath"], str) or not 1 <= len(record["sandboxPath"]) <= 4096:
+            raise AdapterError("Android response PNG path is invalid")
+    return records
+
+
+def validate_round(value: object, expected: tuple[str, int, int], test_apk: Path) -> dict:
+    fields = {
+        "case", "round", "replay", "requestFrameCount", "requestSha256",
+        "acceptedFixtureResponseSha256", "protectedReadDelta", "authenticationEventDelta",
+        "responseMatrices", "decodedResponseFrames", "displayedResponseFrames",
+        "responsePixelEvidence", "responseCryptographicVerification",
+    }
+    case, round_index, request_count = expected
+    if not isinstance(value, dict) or set(value) != fields:
+        raise AdapterError("Android signing-round case evidence shape changed")
+    request = apk_fixture(test_apk, case, round_index, "request.cbor")
+    response = apk_fixture(test_apk, case, round_index, "response.cbor")
+    try:
+        frame_manifest = json.loads(
+            apk_fixture(test_apk, case, round_index, "request-frames.json"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise AdapterError("test APK request-frame fixture is invalid") from error
+    if (not isinstance(frame_manifest, dict)
+            or set(frame_manifest) != {"schema", "message", "fragmentDataBytes", "frames"}
+            or frame_manifest["schema"] != "seal.signing-round-app-e2e-frames.v1"
+            or frame_manifest["message"] != "SigningRoundRequest"
+            or frame_manifest["fragmentDataBytes"] != 200
+            or not isinstance(frame_manifest["frames"], list)
+            or len(frame_manifest["frames"]) != request_count):
+        raise AdapterError("test APK request-frame fixture changed")
+    if (value["case"] != case or type(value["round"]) is not int or value["round"] != round_index
+            or value["replay"] is not False
+            or type(value["requestFrameCount"]) is not int
+            or value["requestFrameCount"] != request_count
+            or value["requestSha256"] != sha_bytes(request)
+            or value["acceptedFixtureResponseSha256"] != sha_bytes(response)
+            or value["protectedReadDelta"] != 1 or type(value["protectedReadDelta"]) is not int
+            or value["authenticationEventDelta"] != 2
+            or type(value["authenticationEventDelta"]) is not int
+            or value["responsePixelEvidence"] != "ZXing native-matrix raster and displayed screenshot crop"
+            or value["responseCryptographicVerification"] != "pending-independent-host-verifier"):
+        raise AdapterError("Android signing-round case changed its exact fixture or authorization facts")
+    decoded = value["decodedResponseFrames"]
+    if (not isinstance(decoded, list) or not 1 <= len(decoded) <= 32
+            or any(not isinstance(frame, str) or not frame.startswith("ur:")
+                   or not 1 <= len(frame) <= 8192 for frame in decoded)):
+        raise AdapterError("Android decoded response frames are invalid")
+    matrices = value["responseMatrices"]
+    matrix_frames = matrices.get("frames") if isinstance(matrices, dict) else None
+    if (not isinstance(matrices, dict) or set(matrices) != {"version", "frames"}
+            or matrices["version"] != 1 or type(matrices["version"]) is not int
+            or not isinstance(matrix_frames, list) or len(matrix_frames) != len(decoded)):
+        raise AdapterError("Android native response matrices are incomplete")
+    for index, frame in enumerate(matrix_frames):
+        if (not isinstance(frame, dict) or set(frame) != {"index", "count", "size", "modules"}
+                or frame["index"] != index or type(frame["index"]) is not int
+                or frame["count"] != len(decoded) or type(frame["count"]) is not int
+                or type(frame["size"]) is not int or not 21 <= frame["size"] <= 177
+                or not isinstance(frame["modules"], str)
+                or len(frame["modules"]) != frame["size"] * frame["size"]
+                or set(frame["modules"]) - {"0", "1"}):
+            raise AdapterError("Android native response matrix shape changed")
+    validate_pixel_evidence(value["displayedResponseFrames"], decoded)
+    return value
+
+
+def validate_evidence(value: dict, invocation: str, test_apk: Path) -> list[dict]:
+    fields = {
+        "schema", "syntheticOnly", "network", "profile", "pairingSha256",
+        "hiddenOpen", "hiddenPairing", "hiddenBackground", "cases",
+        "badStageRejectedBeforeProtectedRead", "doneTerminallyRetiresOwner",
+        "continuationUsesPrivateNativePrefix", "votingReviewValidated",
+    }
+    profile = PROFILES[invocation] or "all"
+    voting = invocation.startswith("voting-")
+    if (set(value) != fields or value.get("schema") != "seal.android-signing-round-app-e2e.v1"
+            or value.get("syntheticOnly") != [
+                "vault custody", "authentication", "decoded camera frames"]
+            or value.get("network") != "testnet" or value.get("profile") != profile
+            or value.get("pairingSha256") != PAIRING_SHA256
+            or any(value.get(key) is not None
+                   for key in ("hiddenOpen", "hiddenPairing", "hiddenBackground"))
+            or value.get("badStageRejectedBeforeProtectedRead") is not (invocation == "ordinary")
+            or value.get("doneTerminallyRetiresOwner") is not True
+            or value.get("continuationUsesPrivateNativePrefix") is not (not voting)
+            or value.get("votingReviewValidated") is not voting):
+        raise AdapterError("Android signing-round aggregate evidence changed")
+    cases = value.get("cases")
+    expected = EXPECTED_ROUNDS[invocation]
+    if not isinstance(cases, list) or len(cases) != len(expected):
+        raise AdapterError("Android signing-round invocation omitted or added a case")
+    return [validate_round(item, expected_item, test_apk)
+            for item, expected_item in zip(cases, expected)]
+
+
+def capture_pngs(target: list[object], rounds: list[dict], output: Path) -> list[dict]:
+    captured = []
+    for round_value in rounds:
+        for record in round_value["displayedResponseFrames"]["frames"]:
+            remote = record["sandboxPath"]
+            allowed = f"/data/user/0/{PACKAGE}/files/"
+            if not remote.startswith(allowed) or "/../" in remote or "\n" in remote:
+                raise AdapterError("Response PNG is outside the isolated app files directory")
+            name = (f"{round_value['case']}-{round_value['round']}-"
+                    f"frame-{record['expectedOrdinal']}.png")
+            local = output / name
+            with local.open("xb") as stream:
+                result = subprocess.run(
+                    [str(item) for item in target + ["exec-out", "run-as", PACKAGE, "cat", remote]],
+                    cwd=ROOT, stdout=stream, stderr=subprocess.PIPE, timeout=60,
+                )
+            if result.returncode:
+                raise AdapterError("Failed to retain displayed response PNG")
+            bounded_regular(local, 8 * 1024 * 1024, "displayed response PNG")
+            if not local.read_bytes().startswith(b"\x89PNG\r\n\x1a\n") \
+                    or digest(local) != record["pngSha256"]:
+                raise AdapterError("Retained response PNG differs from instrumentation evidence")
+            captured.append({"file": name, "sha256": record["pngSha256"]})
+    return captured
+
+
+def verify_original_pczt(rounds: list[dict], output: Path) -> tuple[list[dict], str]:
+    receipts = []
+    for item in rounds:
+        stem = f"{item['case']}-{item['round']}"
+        frames = output / f"{stem}-decoded-frames.json"
+        frames.write_bytes(canonical(item["decodedResponseFrames"]))
+        stdout = output / f"{stem}-original-pczt.json"
+        stderr = output / f"{stem}-original-pczt.stderr"
+        command_line = [
+            "cargo", "run", "--locked", "--offline", "-p", "vault-test-host",
+            "--bin", "verify_signing_round_app_response", "--",
+            item["case"], str(item["round"]), str(frames),
+        ]
+        with stdout.open("xb") as out, stderr.open("xb") as err:
+            result = subprocess.run(command_line, cwd=ROOT, stdout=out, stderr=err, timeout=300)
+        if result.returncode:
+            raise AdapterError("Independent original-PCZT verifier failed")
+        receipt = bounded_json(stdout, 64 * 1024)
+        if (set(receipt) != {"case", "roundIndex", "responseSha256", "childCount", "signatureCount"}
+                or receipt["case"] != item["case"]
+                or receipt["roundIndex"] != item["round"]
+                or type(receipt["roundIndex"]) is not int
+                or type(receipt["childCount"]) is not int or receipt["childCount"] <= 0
+                or receipt["signatureCount"] != receipt["childCount"]
+                or type(receipt["signatureCount"]) is not int):
+            raise AdapterError("Independent original-PCZT verifier receipt changed")
+        require_sha(receipt["responseSha256"], "verified response digest")
+        receipts.append(receipt)
+    return receipts, sha_bytes(canonical(receipts))
+
+
+def run_instrumentation(target: list[object], invocation: str, output: Path,
+                        case_id: str, flow: str, completion: str,
+                        identity: dict, build: dict, test_apk: Path) -> tuple[dict, dict]:
+    clear = command(target + ["shell", "pm", "clear", PACKAGE])
+    if clear != "Success":
+        raise AdapterError("Failed to clear isolated E2E app state")
+    command_line = instrumentation_command(target, invocation)
+    started = time.time_ns()
+    result = subprocess.run(
+        [str(item) for item in command_line], cwd=ROOT, capture_output=True,
+        text=True, timeout=900,
+    )
+    finished = time.time_ns()
+    raw_path = output / "instrumentation.txt"
+    raw_path.write_text("STDOUT\n" + result.stdout + "\nSTDERR\n" + result.stderr)
+    if result.returncode:
+        raise AdapterError(f"Android instrumentation exited {result.returncode}")
+    evidence = parse_instrumentation(result.stdout)
+    rounds = validate_evidence(evidence, invocation, test_apk)
+    pngs = capture_pngs(target, rounds, output)
+    pczt_receipts, pczt_sha = verify_original_pczt(rounds, output)
+    evidence_sha = sha_bytes(canonical({
+        "instrumentation": evidence,
+        "displayedPngs": pngs,
+        "originalPczt": pczt_receipts,
+    }))
+    normalized = {
+        "schema": "vizor.signing-ui-result.v1",
+        "caseId": case_id,
+        "invocationId": invocation,
+        "platform": "android",
+        "flow": flow,
+        "testId": TEST_ID,
+        "source": identity,
+        "build": {"source": identity, **build},
+        "execution": {
+            "phase": "ui-test", "selectedTestId": TEST_ID, "result": "Passed",
+            "counts": {"total": 1, "executed": 1, "passed": 1, "failed": 0,
+                       "skipped": 0, "notRun": 0, "expectedFailures": 0},
+        },
+        "completion": {"observed": True, "label": completion,
+                       "evidenceSha256": evidence_sha},
+        "originalPczt": {
+            "required": True, "verified": True,
+            "verifier": "verify_signing_round_app_response (all emitted cases)",
+            "receiptSha256": pczt_sha,
+        },
+    }
+    atomic_json(output / "result.json", normalized)
+    record = {
+        "id": invocation,
+        "command": [str(item) for item in command_line],
+        "exitCode": result.returncode,
+        "startedNs": started,
+        "finishedNs": finished,
+        "rawSha256": digest(raw_path),
+        "resultPath": f"{invocation}/result.json",
+        "resultSha256": digest(output / "result.json"),
+    }
+    return normalized, record
+
+
+def check_installed_unchanged(target: list[object], records: list[dict], output: Path) -> None:
+    for record in records:
+        installed_apk(
+            target, record["package"],
+            output / f"post-{record['package'].replace('.', '-')}.apk",
+            record["sha256"],
+        )
+
+
+def run_case(args: argparse.Namespace) -> Path:
+    definition = CASES.get(args.case_id)
+    if definition is None:
+        raise AdapterError("unsupported Android signing UI semantic case")
+    output = args.output.absolute()
+    if output.exists() or output.is_symlink():
+        raise AdapterError("output must be a fresh path")
+    resources, resource_sha = load_resources(args.resource_manifest, args.serial, args.avd)
+    identity = source_identity()
+    if identity["dirty"]:
+        raise AdapterError("Android signing UI adapter requires clean exact source")
+    adb, aapt = find_android_tools()
+    target, device = validate_owned_emulator(adb, args.serial, args.avd)
+    output.mkdir(parents=True)
+    build_record, app, test = run_build(output)
+    if source_identity() != identity:
+        raise AdapterError("source identity changed during Android signing UI build")
+    build, installation = install_build(target, aapt, app, test, output)
+    invocation_records = []
+    for invocation in definition["invocations"]:
+        invocation_output = output / invocation
+        invocation_output.mkdir()
+        _, record = run_instrumentation(
+            target, invocation, invocation_output, args.case_id,
+            definition["flow"], definition["completion"], identity, build, test,
+        )
+        invocation_records.append(record)
+        if source_identity() != identity:
+            raise AdapterError("source identity changed during Android signing UI execution")
+    check_installed_unchanged(target, installation["artifacts"], output)
+    if command(target + ["shell", "cat", "/proc/sys/kernel/random/boot_id"]) != device["bootId"]:
+        raise AdapterError("Owned Android emulator restarted during the gate")
+    if digest(args.resource_manifest) != resource_sha or source_identity() != identity:
+        raise AdapterError("resource manifest or source identity changed during the gate")
+    receipt = {
+        "schema": "vizor.signing-ui-adapter-receipt.v1",
+        "caseId": args.case_id,
+        "platform": "android",
+        "source": identity,
+        "resourceManifestSha256": resource_sha,
+        "resourceOwner": resources["owner"],
+        "device": device,
+        "build": {**build_record, **build},
+        "installation": installation,
+        "invocations": invocation_records,
+        "status": "Passed",
+    }
+    path = output / "adapter-receipt.json"
+    atomic_json(path, receipt)
+    return path
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case-id", required=True, choices=tuple(CASES))
+    parser.add_argument("--resource-manifest", type=Path, required=True)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--avd", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        receipt = run_case(args)
+        print(f"PASS: Android signing UI case receipt {receipt}")
+        return 0
+    except (AdapterError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"Android signing UI case failed: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

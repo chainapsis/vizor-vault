@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Focused host tests for the Android signing UI adapter."""
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+
+SCRIPT = Path(__file__).with_name("signing-ui-android.py")
+SPEC = importlib.util.spec_from_file_location("signing_ui_android", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+
+class SigningUiAndroidTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.resources = self.root / "resources.json"
+        self.resources.write_text(json.dumps({
+            "owner": MODULE.OWNER,
+            "android_emulator": {"port": 5582, "name": "owned-avd"},
+        }))
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_case_groups_and_instrumentation_profiles_are_fixed(self):
+        self.assertEqual(
+            MODULE.CASES["android-ordinary-completion"]["invocations"],
+            ("ordinary",),
+        )
+        self.assertEqual(
+            MODULE.CASES["android-batch-completion"]["invocations"],
+            ("continuation",),
+        )
+        self.assertEqual(
+            MODULE.CASES["android-voting-completion"]["invocations"],
+            ("voting-single", "voting-multi"),
+        )
+        target = [Path("adb"), "-s", "emulator-5582"]
+        ordinary = MODULE.instrumentation_command(target, "ordinary")
+        self.assertNotIn("signingRoundProfile", ordinary)
+        for invocation in ("continuation", "voting-single", "voting-multi"):
+            command = MODULE.instrumentation_command(target, invocation)
+            index = command.index("signingRoundProfile")
+            self.assertEqual(command[index + 1], invocation)
+            self.assertEqual(command[-1], MODULE.TEST_ID)
+            self.assertEqual(command.count(MODULE.TEST_ID), 1)
+
+    def test_resource_contract_rejects_physical_before_tools_or_adb(self):
+        with self.assertRaisesRegex(MODULE.AdapterError, "refuses physical"):
+            MODULE.load_resources(self.resources, "physical-device", "owned-avd")
+        with self.assertRaisesRegex(MODULE.AdapterError, "does not match"):
+            MODULE.load_resources(self.resources, "emulator-5580", "owned-avd")
+        value, sha = MODULE.load_resources(
+            self.resources, "emulator-5582", "owned-avd")
+        self.assertEqual(value["owner"], MODULE.OWNER)
+        self.assertEqual(sha, MODULE.digest(self.resources))
+
+    def test_instrumentation_requires_one_success_and_one_evidence_value(self):
+        evidence = {"schema": "seal.android-signing-round-app-e2e.v1"}
+        line = json.dumps(evidence, separators=(",", ":"))
+        raw = f"INSTRUMENTATION_RESULT: signingRoundEvidence={line}\nINSTRUMENTATION_CODE: -1\n"
+        self.assertEqual(MODULE.parse_instrumentation(raw), evidence)
+        for invalid in (
+            raw + "INSTRUMENTATION_CODE: -1\n",
+            raw.replace("-1", "0"),
+            raw.replace("signingRoundEvidence", "other"),
+            raw.replace(line, "{bad"),
+        ):
+            with self.subTest(raw=invalid[:80]), self.assertRaises(MODULE.AdapterError):
+                MODULE.parse_instrumentation(invalid)
+
+    def _apk_and_evidence(self, invocation: str) -> tuple[Path, dict]:
+        apk = self.root / f"{invocation}.apk"
+        rounds = []
+        with zipfile.ZipFile(apk, "w") as archive:
+            for case, round_index, request_count in MODULE.EXPECTED_ROUNDS[invocation]:
+                request = f"request-{case}-{round_index}".encode()
+                response = f"response-{case}-{round_index}".encode()
+                prefix = f"assets/signing-round-v1/{case}/rounds/{round_index:03d}"
+                archive.writestr(prefix + "-request.cbor", request)
+                archive.writestr(prefix + "-response.cbor", response)
+                archive.writestr(prefix + "-request-frames.json", json.dumps({
+                    "schema": "seal.signing-round-app-e2e-frames.v1",
+                    "message": "SigningRoundRequest",
+                    "fragmentDataBytes": 200,
+                    "frames": [f"request-{index}" for index in range(request_count)],
+                }))
+                decoded = [f"ur:bytes/1-1/{case}-{round_index}"]
+                frame = decoded[0]
+                size = 21
+                pixel = {
+                    "expectedOrdinal": 1, "observedOrdinalBefore": 1,
+                    "observedOrdinalAfter": 1, "total": 1, "attempt": 1,
+                    "decoded": frame, "decodeError": None,
+                    "expectedSha256": MODULE.sha_bytes(frame.encode()),
+                    "observedSha256": MODULE.sha_bytes(frame.encode()),
+                    "pngSha256": "a" * 64,
+                    "sandboxPath": f"/data/user/0/{MODULE.PACKAGE}/files/{case}-{round_index}.png",
+                    "ordinalStable": True, "matchesExpected": True,
+                }
+                rounds.append({
+                    "case": case, "round": round_index, "replay": False,
+                    "requestFrameCount": request_count,
+                    "requestSha256": MODULE.sha_bytes(request),
+                    "acceptedFixtureResponseSha256": MODULE.sha_bytes(response),
+                    "protectedReadDelta": 1, "authenticationEventDelta": 2,
+                    "responseMatrices": {"version": 1, "frames": [{
+                        "index": 0, "count": 1, "size": size,
+                        "modules": "0" * (size * size),
+                    }]},
+                    "decodedResponseFrames": decoded,
+                    "displayedResponseFrames": {
+                        "frameCount": 1, "framePolicy": "1..32",
+                        "pixelDecode": "ZXing QR detector from displayed response screenshot crop",
+                        "matchesNativeMatrixFragments": True,
+                        "captureAttempts": [pixel], "frames": [pixel],
+                    },
+                    "responsePixelEvidence": "ZXing native-matrix raster and displayed screenshot crop",
+                    "responseCryptographicVerification": "pending-independent-host-verifier",
+                })
+        voting = invocation.startswith("voting-")
+        evidence = {
+            "schema": "seal.android-signing-round-app-e2e.v1",
+            "syntheticOnly": ["vault custody", "authentication", "decoded camera frames"],
+            "network": "testnet", "profile": MODULE.PROFILES[invocation] or "all",
+            "pairingSha256": MODULE.PAIRING_SHA256,
+            "hiddenOpen": None, "hiddenPairing": None, "hiddenBackground": None,
+            "cases": rounds,
+            "badStageRejectedBeforeProtectedRead": invocation == "ordinary",
+            "doneTerminallyRetiresOwner": True,
+            "continuationUsesPrivateNativePrefix": not voting,
+            "votingReviewValidated": voting,
+        }
+        return apk, evidence
+
+    def test_each_profile_requires_exact_cases_apk_fixtures_and_done_evidence(self):
+        for invocation in MODULE.PROFILES:
+            with self.subTest(invocation=invocation):
+                apk, evidence = self._apk_and_evidence(invocation)
+                validated = MODULE.validate_evidence(evidence, invocation, apk)
+                self.assertEqual(len(validated), len(MODULE.EXPECTED_ROUNDS[invocation]))
+
+                changed = copy.deepcopy(evidence)
+                changed["doneTerminallyRetiresOwner"] = False
+                with self.assertRaises(MODULE.AdapterError):
+                    MODULE.validate_evidence(changed, invocation, apk)
+
+                changed = copy.deepcopy(evidence)
+                changed["cases"][0]["displayedResponseFrames"]["frames"][0]["decoded"] = "ur:changed"
+                with self.assertRaises(MODULE.AdapterError):
+                    MODULE.validate_evidence(changed, invocation, apk)
+
+    def test_wrong_profile_case_count_or_apk_asset_fails_closed(self):
+        apk, evidence = self._apk_and_evidence("continuation")
+        for mutate in (
+            lambda value: value.update(profile="all"),
+            lambda value: value["cases"].pop(),
+            lambda value: value["cases"][0].update(requestSha256="0" * 64),
+        ):
+            changed = copy.deepcopy(evidence)
+            mutate(changed)
+            with self.assertRaises(MODULE.AdapterError):
+                MODULE.validate_evidence(changed, "continuation", apk)
+
+    def test_original_pczt_receipt_is_from_executed_verifier(self):
+        apk, evidence = self._apk_and_evidence("voting-single")
+        rounds = MODULE.validate_evidence(evidence, "voting-single", apk)
+
+        def execute(arguments, **kwargs):
+            receipt = {
+                "case": "voting-single", "roundIndex": 0,
+                "responseSha256": "b" * 64, "childCount": 1,
+                "signatureCount": 1,
+            }
+            kwargs["stdout"].write(json.dumps(receipt).encode())
+            return SimpleNamespace(returncode=0)
+
+        output = self.root / "pczt"
+        output.mkdir()
+        with mock.patch.object(MODULE.subprocess, "run", side_effect=execute) as run:
+            receipts, receipt_sha = MODULE.verify_original_pczt(rounds, output)
+        self.assertEqual(receipts[0]["case"], "voting-single")
+        self.assertEqual(receipt_sha, MODULE.sha_bytes(MODULE.canonical(receipts)))
+        self.assertIn("verify_signing_round_app_response", run.call_args.args[0])
+
+    def test_whole_case_receipt_lists_every_fixed_invocation(self):
+        identity = {"head": "1" * 40, "tree": "2" * 40,
+                    "filesSha256": "3" * 64, "dirty": False}
+        app, test = self.root / "app.apk", self.root / "test.apk"
+        app.write_bytes(b"app")
+        test.write_bytes(b"test")
+        output = self.root / "output"
+        args = SimpleNamespace(
+            case_id="android-voting-completion", resource_manifest=self.resources,
+            serial="emulator-5582", avd="owned-avd", output=output,
+        )
+
+        def invocation(_target, invocation, invocation_output, case_id, flow,
+                       completion, source, build, test_apk):
+            result = invocation_output / "result.json"
+            result.write_text(json.dumps({"invocation": invocation}))
+            return {}, {
+                "id": invocation, "command": ["adb", invocation], "exitCode": 0,
+                "startedNs": 1, "finishedNs": 2, "rawSha256": "4" * 64,
+                "resultPath": f"{invocation}/result.json",
+                "resultSha256": MODULE.digest(result),
+            }
+
+        device = {"serial": args.serial, "avd": args.avd, "bootId": "boot",
+                  "model": "model", "api": "35", "airplaneMode": True}
+        with mock.patch.object(MODULE, "source_identity", return_value=identity), \
+                mock.patch.object(MODULE, "find_android_tools", return_value=(Path("adb"), Path("aapt2"))), \
+                mock.patch.object(MODULE, "validate_owned_emulator", return_value=(["adb"], device)), \
+                mock.patch.object(MODULE, "run_build", return_value=({
+                    "command": ["gradlew"], "exitCode": 0, "startedNs": 1,
+                    "finishedNs": 2, "logSha256": "5" * 64}, app, test)), \
+                mock.patch.object(MODULE, "install_build", return_value=({
+                    "appSha256": "6" * 64, "testArtifactSha256": "7" * 64},
+                    {"artifacts": []})), \
+                mock.patch.object(MODULE, "run_instrumentation", side_effect=invocation), \
+                mock.patch.object(MODULE, "check_installed_unchanged"), \
+                mock.patch.object(MODULE, "command", return_value="boot"):
+            receipt_path = MODULE.run_case(args)
+        receipt = json.loads(receipt_path.read_text())
+        self.assertEqual(receipt["schema"], "vizor.signing-ui-adapter-receipt.v1")
+        self.assertEqual([item["id"] for item in receipt["invocations"]],
+                         ["voting-single", "voting-multi"])
+        self.assertTrue((output / "voting-single/result.json").is_file())
+        self.assertTrue((output / "voting-multi/result.json").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()
