@@ -642,6 +642,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
       'index': index,
     });
     var adopted = false;
+    Uint8List? ownedModules;
     try {
       _throwMethodError(value, id);
       final reply = _reply(value, const {
@@ -664,12 +665,28 @@ final class PlatformSharedSpendService implements SharedSpendService {
         throw const NativeFailure('invalid_shared_spend_frame');
       }
       try {
-        final frame = response.isSigningRound
-            ? QrFrame.fromNativeBytes(reply['size'], reply['modules'])
-            : QrFrame.fromNative({
-                'size': reply['size'],
-                'modules': reply['modules'],
-              });
+        final QrFrame frame;
+        if (response.isSigningRound) {
+          final size = reply['size'];
+          final modules = reply['modules'];
+          if (size is! int ||
+              size < 21 ||
+              size > 117 ||
+              size % 4 != 1 ||
+              modules is! Uint8List ||
+              modules.length != size * size) {
+            throw const NativeFailure('invalid_shared_spend_frame');
+          }
+          // The platform codec view is unowned and may be unmodifiable. Only
+          // this bounded copy becomes the frame's mutable, erasable storage.
+          ownedModules = Uint8List.fromList(modules);
+          frame = QrFrame.fromNativeBytes(size, ownedModules);
+        } else {
+          frame = QrFrame.fromNative({
+            'size': reply['size'],
+            'modules': reply['modules'],
+          });
+        }
         adopted = true;
         return SharedSpendResponseFrame._(
           id: id,
@@ -682,9 +699,8 @@ final class PlatformSharedSpendService implements SharedSpendService {
         throw const NativeFailure('invalid_shared_spend_frame');
       }
     } finally {
-      if (!adopted && value is Map && value['modules'] is Uint8List) {
-        final bytes = value['modules'] as Uint8List;
-        bytes.fillRange(0, bytes.length, 0);
+      if (!adopted && ownedModules != null) {
+        ownedModules.fillRange(0, ownedModules.length, 0);
       }
     }
   }
