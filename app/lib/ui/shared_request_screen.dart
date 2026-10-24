@@ -407,7 +407,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
 
       final compactReview = showingReview && usesCompactConsentLayout(context);
       final pageTitle = showingResponse
-          ? 'Show to your wallet app'
+          ? 'Step 2 of 2'
           : showingReview
           ? votingRound != null
                 ? 'Delegate voting power'
@@ -476,17 +476,17 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                   ),
                                   const SizedBox(height: 12),
                                 ],
-                                if (roundLabel != null) ...[
+                                if (roundLabel != null && showingReview) ...[
                                   Text(roundLabel),
                                   const SizedBox(height: 12),
                                 ],
                                 if (showingResponse) ...[
-                                  const Text('Show the signed response'),
-                                  const SizedBox(height: 12),
                                   Center(
                                     child: ConstrainedBox(
-                                      constraints: const BoxConstraints(
+                                      constraints: BoxConstraints(
                                         maxWidth: 280,
+                                        maxHeight: (bounds.maxHeight - 32)
+                                            .clamp(0.0, double.infinity),
                                       ),
                                       child: QrPresentationSurface(
                                         key: ValueKey(response.displayId),
@@ -549,9 +549,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                     ),
                                   ),
                                   const SizedBox(height: 16),
-                                  const Text(
-                                    'Scan this response with your wallet app.',
+                                  Text(
+                                    controller.responseHasNextRound
+                                        ? 'Scan this response with your wallet app. When it shows the next code, tap Scan next request.'
+                                        : 'Scan this response with your wallet app.',
                                   ),
+                                  if (roundLabel != null) ...[
+                                    const SizedBox(height: 12),
+                                    Text(roundLabel),
+                                  ],
                                   const SizedBox(height: 12),
                                   SizedBox(
                                     height:

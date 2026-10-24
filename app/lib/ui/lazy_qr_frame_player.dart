@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import '../data/qr_frame.dart';
 import '../data/qr_frame_source.dart';
 import '../data/native_service.dart';
-import 'design_tokens.dart';
 import 'qr_frame_player.dart';
 import 'task_components.dart';
 
@@ -397,41 +396,34 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
             dimension: side,
           );
         }
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Semantics(
-              container: true,
-              label: visible
-                  ? '${widget.label} frame ${_index + 1} of $_frameCount. Scan with your wallet app.'
-                  : 'Preparing QR…',
-              image: visible,
-              child: ExcludeSemantics(
-                child: Center(
-                  child: HazeQrPlate(
-                    size: side,
-                    child: visible
-                        ? CustomPaint(painter: QrMatrixPainter(frame))
-                        : null,
-                  ),
+        return QrPresentationLayout(
+          maxSide: side,
+          plate: Semantics(
+            container: true,
+            label: visible
+                ? '${widget.label} frame ${_index + 1} of $_frameCount. Scan with your wallet app.'
+                : 'Preparing QR…',
+            image: visible,
+            child: ExcludeSemantics(
+              child: Center(
+                heightFactor: 1,
+                child: HazeQrPlate(
+                  size: side,
+                  child: visible
+                      ? CustomPaint(painter: QrMatrixPainter(frame))
+                      : null,
                 ),
               ),
             ),
-            if (_frameCount > 1) ...[
-              const SizedBox(height: HazeSpacing.sm),
-              Center(
-                child: SizedBox(
-                  width: side,
-                  child: QrPlaybackControls(
-                    part: 'Part ${_index + 1} of $_frameCount',
-                    playing: _playing,
-                    onTogglePlaying: visible ? _togglePlaying : null,
-                    onNext: visible ? _showNext : null,
-                  ),
-                ),
-              ),
-            ],
-          ],
+          ),
+          controls: _frameCount > 1
+              ? QrPlaybackControls(
+                  part: 'Part ${_index + 1} of $_frameCount',
+                  playing: _playing,
+                  onTogglePlaying: visible ? _togglePlaying : null,
+                  onNext: visible ? _showNext : null,
+                )
+              : null,
         );
       },
     );

@@ -167,7 +167,7 @@ void main() {
 
         expect(service.starts, hasLength(1));
         final firstId = service.starts.single;
-        expect(find.text('Scan request'), findsOneWidget);
+        expect(find.text('Step 1 of 2'), findsOneWidget);
         expect(
           find.byKey(const ValueKey('request-camera'), skipOffstage: false),
           findsOneWidget,
@@ -177,7 +177,7 @@ void main() {
 
         cameraResult!({'ok': true, 'review': 'untrusted preview result'});
         await _pumpSharedRoute(tester);
-        expect(find.text('Scan request'), findsOneWidget);
+        expect(find.text('Step 1 of 2'), findsOneWidget);
         expect(service.approvals, isEmpty);
 
         service.emitProgress(firstId, uniqueFragments: 4, expectedFragments: 4);
@@ -208,7 +208,7 @@ void main() {
 
         expect(service.approvals, [firstId]);
         expect(service.approvalBindings, hasLength(frozenBinding + 1));
-        expect(find.text('Show to your wallet app'), findsOneWidget);
+        expect(find.text('Step 2 of 2'), findsOneWidget);
         expect(find.text('Done'), findsOneWidget);
         expect(find.byType(LazyQrFramePlayer), findsOneWidget);
         expect(
@@ -240,7 +240,7 @@ void main() {
         await tester.tap(find.text('Scan request').hitTestable());
         await _pumpSharedRoute(tester);
         expect(service.starts, hasLength(2));
-        expect(find.text('Scan request'), findsOneWidget);
+        expect(find.text('Step 1 of 2'), findsOneWidget);
         expect(find.text('Start scan'), findsNothing);
         expect(
           find.text('Response shown. Finish in your wallet app.'),
