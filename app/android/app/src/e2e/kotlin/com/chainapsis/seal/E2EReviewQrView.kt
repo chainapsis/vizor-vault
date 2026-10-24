@@ -85,8 +85,8 @@ internal class E2EUnifiedCaptures {
 
     fun begin(activity: E2EMainActivity, fragment: String) {
         check(records.size < 8)
-        // A previous rejected neutral candidate may have no selected view.
-        if (first != null) completeRejected(activity)
+        // Rejected owners are finalized by instrumentation before another owner starts.
+        check(first == null && nativeOperation == null)
         first = fragment
         nativeOperation = checkNotNull(activity.unifiedOperationForObservation())
         val authorized = activity.checkSelfPermission(android.Manifest.permission.CAMERA) ==
@@ -106,8 +106,14 @@ internal class E2EUnifiedCaptures {
         operation.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(operation)
     }
 
-    fun selectedTail(handle: String, frames: List<String>): List<String> {
-        val prefix = first ?: return frames // Existing retained-prefix continuation has no neutral intake.
+    fun selectedTail(activity: E2EMainActivity, handle: String, frames: List<String>): List<String> {
+        val prefix = first
+        if (prefix == null) {
+            val retained = activity.signingRoundRuntimeDiagnostic()
+            check(retained.getBoolean("ownerPresent") && retained.getBoolean("responsePresent") &&
+                retained.getBoolean("stagePresent"))
+            return frames
+        }
         check(frames.first() == prefix)
         check(field("selectedHandle") == handle && field("phase").toString() == "HANDOFF")
         check(field("cameraRetired") == true && field("frame") == null)
@@ -267,7 +273,7 @@ internal class E2EReviewQrView(
             } }
         }
     private val frames = if (admission.purpose == CameraPurpose.SHARED_SPEND)
-        activity.unifiedCaptures.selectedTail(admission.handle, sourceFrames) else sourceFrames
+        activity.unifiedCaptures.selectedTail(activity, admission.handle, sourceFrames) else sourceFrames
     private var unifiedStop: Result<CameraStopEvidence>? = null
     private var started = false
     private var syntheticCameraRunning = false

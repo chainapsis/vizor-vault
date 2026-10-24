@@ -3200,6 +3200,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 else -> "Not from this wallet"
             }
             awaitFlutter(title)
+            val expectedAddress = mainNowResult {
+                activity.addressCaptures.snapshot().getJSONObject(results.length()).getString("address")
+            }
+            revealFlutter(expectedAddress)
             mainNow { activity.unifiedCaptures.completeAddress() }
             clickFlutter("Hide and return home")
             awaitSigningRoundHome(expectedOwners = 0)
@@ -3337,12 +3341,11 @@ class RecoveryInstrumentation : Instrumentation() {
             val readsBeforeBadStage = E2EVaultKeys.protectedReads.get()
             activity.twoAppRequestFrames = linked1.frames
             scrollFlutterToTop()
-            val neutralBeforeRejection = mainNowResult { activity.unifiedCaptures.snapshot().length() }
             clickFlutter("Scan request")
-            await { activity.unifiedCaptures.snapshot().length() == neutralBeforeRejection + 1 }
-            awaitSigningRoundHome(expectedOwners = 0)
+            awaitFlutter("Try again")
             check(E2EVaultKeys.protectedReads.get() == readsBeforeBadStage)
-            mainNow { activity.unifiedCaptures.completeRejected(activity) }
+            clickFlutter("Close request")
+            awaitSigningRoundHome(expectedOwners = 0)
 
             cases.put(presentSigningRound(activity, linked0, replay = false))
             cases.put(presentSigningRound(activity, linked1, replay = false))
@@ -7359,6 +7362,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == expectedOwners)
             check(!activity.unifiedRuntimeDiagnostic().getBoolean("ownerPresent"))
             check(!activity.unifiedRuntimeDiagnostic().getBoolean("passivePresent"))
+            check(!activity.unifiedRuntimeDiagnostic().getBoolean("addressOwnerPresent"))
         }
     }
 

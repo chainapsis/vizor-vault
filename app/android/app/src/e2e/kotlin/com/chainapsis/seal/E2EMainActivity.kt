@@ -1029,8 +1029,11 @@ class E2EMainActivity : MainActivity() {
         val operation = unifiedOperationForObservation()
         val selection = operation?.javaClass?.getDeclaredField("selection")
             ?.apply { isAccessible = true }?.get(operation)
+        val addressLazy = MainActivity::class.java.getDeclaredField("addressScans\$delegate")
+            .apply { isAccessible = true }.get(this) as Lazy<*>
+        val address = checkNotNull(addressLazy.value) as AndroidVaultAddressScan
         return org.json.JSONObject().put("ownerPresent", operation != null)
-            .put("passivePresent", selection != null)
+            .put("passivePresent", selection != null).put("addressOwnerPresent", address.hasOwner)
     }
 
     @Volatile internal var twoAppRequestFrames: List<String>? = null

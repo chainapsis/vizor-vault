@@ -147,23 +147,20 @@ class SigningUiAndroidTest(unittest.TestCase):
             "doneTerminallyRetiresOwner": True,
             "continuationUsesPrivateNativePrefix": not voting,
             "votingReviewValidated": voting,
-            "finalNative": {"ownerPresent": False, "passivePresent": False, "selectedOwnerCount": 0},
+            "finalNative": {"ownerPresent": False, "passivePresent": False, "addressOwnerPresent": False, "selectedOwnerCount": 0},
             "unifiedHandoffs": self.handoffs(invocation),
         }
         return apk, evidence
 
     @staticmethod
     def handoffs(invocation):
-        counts = {"ordinary": [9, None, 10], "continuation": [10],
+        counts = {"ordinary": [9, 3, 10], "continuation": [10],
                   "voting-single": [12], "voting-multi": [23]}[invocation]
         result = []
         for count in counts:
             row = {"cameraAuthorized": True, "neutralFragments": 1, "closedCount": 1, "stopEvidence": "CLOSED"}
-            if count is None:
-                row["retiredWithoutSelection"] = True
-            else:
-                row.update(hiddenAdoptionObserved=True, selection="request", selectedTailFirstOrdinal=2,
-                           selectedTailCount=count - 1, firstFragmentReinjected=False)
+            row.update(hiddenAdoptionObserved=True, selection="request", selectedTailFirstOrdinal=2,
+                       selectedTailCount=count - 1, firstFragmentReinjected=False)
             result.append(row)
         return result
 

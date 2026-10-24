@@ -53,6 +53,7 @@ private enum IOSUnifiedScanE2E {
       !value.unifiedOwner && !value.unifiedPassive && !value.cameraOwner && !value.vaultBusy
     let additionalReads = IOSAppE2E.keychain.reads - baselineReads!
     exits.append(["canonicalOwnerPresent": value.canonicalSigningOwner, "addressOwnerPresent": value.addressOwner,
+      "sharedOwnerPresent": value.sharedOwner,
       "unifiedOwnerPresent": value.unifiedOwner, "unifiedPassivePresent": value.unifiedPassive,
       "cameraOwnerPresent": value.cameraOwner, "vaultBusy": value.vaultBusy,
       "additionalProtectedReads": additionalReads])
@@ -126,7 +127,11 @@ private enum IOSUnifiedScanE2E {
   }
 
   static func selectedTail(_ frames: [String]) -> [String] {
-    guard let first = prefix else { return frames } // Current retained-prefix continuation.
+    guard let first = prefix else {
+      precondition(IOSSigningRoundE2E.isRetainedContinuationFixture)
+      precondition(NativeBridge.shared.appE2ERuntimeSnapshot().canonicalSigningOwner)
+      return frames
+    }
     precondition(frames.first == first && records.last?["selectedAckObserved"] as? Bool == true)
     let tail = Array(frames.dropFirst())
     records[records.count - 1]["selectedTailFirstOrdinal"] = 2
@@ -301,6 +306,9 @@ private enum IOSSigningRoundE2E {
   }()
   static var enabled: Bool { profile != nil }
   static var usesHiddenContext: Bool { profile == .hiddenContext }
+  static var isRetainedContinuationFixture: Bool {
+    Thread.isMainThread && scans == 2 && (profile == .twoRound || profile == .hiddenContext)
+  }
   // Setup starts on Mainnet; the real Settings switch derives Testnet with
   // one protected read. Opening a hidden wallet adds one more protected read.
   private static var setupProtectedReads: Int { usesHiddenContext ? 2 : 1 }
@@ -4224,7 +4232,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private func stop() {
     closed = true
     coordinator.invalidate()
-    if !unifiedStopConfirmed { bridge.releaseCamera(admission) }
+    if !unifiedStopConfirmed {
+      if admission.purpose == .unified { cameraFixture.stop { _ in } }
+      bridge.releaseCamera(admission)
+    }
   }
   deinit {
     channel.setMethodCallHandler(nil)

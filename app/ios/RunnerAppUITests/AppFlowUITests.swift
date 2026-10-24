@@ -3225,6 +3225,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(toggle.waitForExistence(timeout: 10) && toggle.isEnabled)
     tap("Back")
     waitForLockedHome()
+    observeUnifiedExit()
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
   }
 
