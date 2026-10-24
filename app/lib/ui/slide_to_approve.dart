@@ -23,6 +23,7 @@ class SlideToApprove extends StatefulWidget {
     this.enabled = true,
     this.onProgressChanged,
     this.label = 'Slide to sign',
+    this.compactLabel,
     this.tone = ApprovalTone.signing,
   });
 
@@ -30,6 +31,9 @@ class SlideToApprove extends StatefulWidget {
   final VoidCallback onCompleted;
   final bool enabled;
   final String label;
+
+  /// Optional compact visual caption; [label] always remains the semantic intent.
+  final String? compactLabel;
   final ApprovalTone tone;
   final ValueChanged<double>? onProgressChanged;
 
@@ -138,8 +142,13 @@ class _SlideToApproveState extends State<SlideToApprove>
         : null;
   }
 
+  String _visibleLabel(BuildContext context) =>
+      usesCompactConsentLayout(context)
+      ? widget.compactLabel ?? widget.label
+      : widget.label;
+
   double _trackHeight(BuildContext context, double availableWidth) =>
-      _approvalTrackHeight(context, availableWidth, widget.label);
+      _approvalTrackHeight(context, availableWidth, _visibleLabel(context));
 
   void _completeIntent() {
     if (!mounted || !widget.enabled || _completed) return;
@@ -297,7 +306,7 @@ class _SlideToApproveState extends State<SlideToApprove>
       padding: EdgeInsets.fromLTRB(knobDiameter + 8, 8, 12, 8),
       child: Center(
         child: Text(
-          widget.label,
+          _visibleLabel(context),
           key: key,
           softWrap: true,
           textAlign: TextAlign.center,
@@ -492,6 +501,7 @@ class ReviewApprovalDock extends StatelessWidget {
     this.progressLabel,
     this.onProgressChanged,
     this.label = 'Slide to sign',
+    this.compactLabel,
     this.cancelLabel = 'Cancel request',
     this.tone = ApprovalTone.signing,
   });
@@ -503,6 +513,7 @@ class ReviewApprovalDock extends StatelessWidget {
   final Widget? summary;
   final String? progressLabel;
   final String label;
+  final String? compactLabel;
   final String cancelLabel;
   final ApprovalTone tone;
   final ValueChanged<double>? onProgressChanged;
@@ -535,12 +546,24 @@ class ReviewApprovalDock extends StatelessWidget {
             onCompleted: onCompleted,
             enabled: enabled,
             label: label,
+            compactLabel: compactLabel,
             tone: tone,
             onProgressChanged: onProgressChanged,
           )
         : LayoutBuilder(
             builder: (context, bounds) => SizedBox(
-              height: _approvalTrackHeight(context, bounds.maxWidth, label),
+              height: math.max(
+                _approvalTrackHeight(
+                  context,
+                  bounds.maxWidth,
+                  usesCompactConsentLayout(context)
+                      ? compactLabel ?? label
+                      : label,
+                ),
+                _approvalLabelHeight(context, bounds.maxWidth, progressLabel!) +
+                    HazeSpacing.xxs +
+                    6,
+              ),
               child: Semantics(
                 key: const ValueKey('review-approval-progress'),
                 liveRegion: true,
@@ -569,18 +592,17 @@ class ReviewApprovalDock extends StatelessWidget {
             summary,
             const SizedBox(height: HazeSpacing.sm),
           ],
-          if (usesCompactConsentLayout(context)) ...[
-            approval,
-            const SizedBox(height: HazeSpacing.xs),
-            Align(alignment: AlignmentDirectional.centerStart, child: cancel),
-          ] else
-            Row(
-              children: [
-                cancel,
-                const SizedBox(width: HazeSpacing.sm),
-                Expanded(child: approval),
-              ],
-            ),
+          Row(
+            children: [
+              cancel,
+              SizedBox(
+                width: usesCompactConsentLayout(context)
+                    ? HazeSpacing.xs
+                    : HazeSpacing.sm,
+              ),
+              Expanded(child: approval),
+            ],
+          ),
         ],
       ),
     );
@@ -593,18 +615,28 @@ double _approvalTrackHeight(BuildContext context, double width, String label) {
       .clamp(HazeSizing.action, 80)
       .toDouble();
   const knobDiameter = HazeSizing.action - 8;
-  final painter =
-      TextPainter(
-        text: TextSpan(text: label, style: HazeType.action),
-        textDirection: Directionality.of(context),
-        textAlign: TextAlign.center,
-        textScaler: MediaQuery.textScalerOf(context),
-      )..layout(
-        maxWidth: width.isFinite
-            ? math.max(0.0, width - knobDiameter - 20)
-            : double.infinity,
-      );
-  final height = math.max(compactExtent, painter.height + 16);
+  return math.max(
+    compactExtent,
+    _approvalLabelHeight(
+          context,
+          width.isFinite ? math.max(0.0, width - knobDiameter - 20) : width,
+          label,
+        ) +
+        16,
+  );
+}
+
+double _approvalLabelHeight(BuildContext context, double width, String label) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: label,
+      style: DefaultTextStyle.of(context).style.merge(HazeType.action),
+    ),
+    textDirection: Directionality.of(context),
+    textAlign: TextAlign.center,
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout(maxWidth: width);
+  final height = painter.height;
   painter.dispose();
   return height;
 }

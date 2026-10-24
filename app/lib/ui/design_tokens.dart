@@ -65,9 +65,11 @@ abstract final class HazeType {
   );
   static const action = TextStyle(
     fontFamily: uiFamily,
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: FontWeight.w500,
-    height: 1.25,
+    fontFeatures: [FontFeature.tabularFigures()],
+    letterSpacing: 0,
+    height: 1.3,
   );
 }
 

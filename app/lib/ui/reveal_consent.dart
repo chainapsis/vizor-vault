@@ -16,6 +16,7 @@ class RevealConsent extends StatefulWidget {
     this.cautionLabels = const {},
     required this.binding,
     required this.label,
+    this.compactLabel,
     required this.cancelLabel,
     required this.enabled,
     required this.onApproved,
@@ -30,6 +31,7 @@ class RevealConsent extends StatefulWidget {
   final List<String> scopeLabels;
   final Set<String> cautionLabels;
   final String label, cancelLabel;
+  final String? compactLabel;
   final bool enabled;
   final Future<void> Function() onApproved;
   final VoidCallback onCancel;
@@ -96,6 +98,7 @@ class _RevealConsentState extends State<RevealConsent> {
     bottomNavigationBar: ReviewApprovalDock(
       binding: '${widget.binding}-$_attempt',
       label: widget.label,
+      compactLabel: widget.compactLabel,
       cancelLabel: widget.cancelLabel,
       tone: ApprovalTone.neutral,
       enabled: widget.enabled,

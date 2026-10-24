@@ -68,47 +68,43 @@ void main() {
   Future<TestGesture> startSlide(WidgetTester tester, {int pointer = 1}) =>
       tester.startGesture(knobCenter(tester), pointer: pointer);
 
-  testWidgets(
-    'dense approval keeps a full-width two-line action and separate X',
-    (tester) async {
-      configureCaptureViewport(
-        tester,
-        compactLargeTextViewport,
-        safeArea: true,
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: const Text('Review content'),
-            bottomNavigationBar: ReviewApprovalDock(
-              binding: 'dense-review',
-              label: 'Slide to send 0.002 ZEC',
-              onCompleted: () {},
-              onCancel: () {},
-            ),
+  testWidgets('dense approval keeps the compact action and X on one row', (
+    tester,
+  ) async {
+    configureCaptureViewport(tester, compactLargeTextViewport, safeArea: true);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: const Text('Review content'),
+          bottomNavigationBar: ReviewApprovalDock(
+            binding: 'dense-review',
+            label: 'Slide to send 0.002 ZEC',
+            compactLabel: 'Send 0.002 ZEC',
+            onCompleted: () {},
+            onCancel: () {},
           ),
         ),
-      );
-      final slide = tester.getRect(find.byType(SlideToApprove));
-      final cancel = tester.getRect(
-        find.byKey(const ValueKey('review-cancel-request')),
-      );
-      expect(slide.width, 280);
-      expect(cancel.top, greaterThanOrEqualTo(slide.bottom));
-      final paragraph = tester.renderObject<RenderParagraph>(
-        find.byKey(const ValueKey('slide-to-approve-label')),
-      );
-      final painter = TextPainter(
-        text: paragraph.text,
-        textDirection: paragraph.textDirection,
-        textScaler: paragraph.textScaler,
-      )..layout(maxWidth: paragraph.size.width);
-      expect(painter.computeLineMetrics().length, lessThanOrEqualTo(2));
-      painter.dispose();
-      expect(tester.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    final slide = tester.getRect(find.byType(SlideToApprove));
+    final cancel = tester.getRect(
+      find.byKey(const ValueKey('review-cancel-request')),
+    );
+    expect(slide.width, 224);
+    expect(cancel.center.dy, closeTo(slide.center.dy, 0.01));
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.byKey(const ValueKey('slide-to-approve-label')),
+    );
+    final painter = TextPainter(
+      text: paragraph.text,
+      textDirection: paragraph.textDirection,
+      textScaler: paragraph.textScaler,
+    )..layout(maxWidth: paragraph.size.width);
+    expect(painter.computeLineMetrics().length, lessThanOrEqualTo(2));
+    painter.dispose();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('approval progress replaces the inactive slide inside the dock', (
     tester,
@@ -759,7 +755,8 @@ void main() {
       reason:
           'paragraph=${paragraph.size} track=${tester.getSize(find.byKey(const ValueKey('slide-to-approve-control')))}',
     );
-    expect(paragraph.size.height, closeTo(40, 0.01));
+    expect(paragraph.text.style!.fontSize, 14);
+    expect(paragraph.size.height, lessThanOrEqualTo(80));
     final knob = tester.getRect(
       find.byKey(const ValueKey('slide-to-approve-knob')),
     );

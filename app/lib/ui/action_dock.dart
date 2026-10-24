@@ -41,11 +41,15 @@ class HazeActionDock extends StatelessWidget {
                   bounds.maxWidth < HazeSizing.compactWidth
                       ? HazeSpacing.compactInset
                       : HazeSpacing.lg,
-                  HazeSpacing.sm,
+                  usesCompactConsentLayout(context)
+                      ? HazeSpacing.xs
+                      : HazeSpacing.sm,
                   bounds.maxWidth < HazeSizing.compactWidth
                       ? HazeSpacing.compactInset
                       : HazeSpacing.lg,
-                  HazeSpacing.md,
+                  usesCompactConsentLayout(context)
+                      ? HazeSpacing.sm
+                      : HazeSpacing.md,
                 ),
                 child: SizedBox(width: double.infinity, child: child),
               ),
