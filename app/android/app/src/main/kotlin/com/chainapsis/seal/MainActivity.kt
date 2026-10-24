@@ -558,7 +558,8 @@ open class MainActivity : FlutterActivity() {
         fun invalid() = result.error("invalid_argument", "Invalid signing request.", null)
         fun failed(error: Throwable) {
             val code = (error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-            result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "The signing request did not complete.", null)
+            result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "The signing request did not complete.",
+                (error as? VaultFailure)?.diagnostic?.wire())
         }
         fun reply(value: Map<String, Any?>) {
             val next = value["ownerId"] as? String
@@ -1426,7 +1427,8 @@ open class MainActivity : FlutterActivity() {
                                             }
                                             else {
                                                 val code = (completion.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-                                                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Recovery did not complete.", null)
+                                                result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "Recovery did not complete.",
+                                                    (completion.exceptionOrNull() as? VaultFailure)?.diagnostic?.wire())
                                             }
                                         }
                                     }
@@ -2139,7 +2141,7 @@ open class MainActivity : FlutterActivity() {
                     finishScope(scope, verifiedCustodyCleanup(outcome, nativeVault.hasCleanupFault))
                     if (outcome.isFailure) {
                         result.error(vaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
-                            "Vault inspection did not complete.", null)
+                            "Vault inspection did not complete.", failure?.diagnostic?.wire())
                     } else {
                         probeExecutor.execute {
                             val refreshed = inspectNativeInventory()

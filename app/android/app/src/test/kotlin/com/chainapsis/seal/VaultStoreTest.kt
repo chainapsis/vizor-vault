@@ -109,6 +109,7 @@ internal class SyntheticVaultKeys : VaultKeys {
     var exactForm: AndroidVaultStorageForm? = null
     var ambiguous = false
     var beforeGenerate: (() -> Unit)? = null
+    var beforeLoad: (() -> Unit)? = null
 
     override fun contains() = current != null
     override fun containsExactly(form: AndroidVaultStorageForm) =
@@ -119,7 +120,11 @@ internal class SyntheticVaultKeys : VaultKeys {
         return VaultWrappingKey(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey(), observed)
             .also { current = it }
     }
-    override fun load(): VaultWrappingKey { loads++; return current ?: throw VaultFailure(VaultFailureCode.MISSING) }
+    override fun load(): VaultWrappingKey {
+        loads++
+        beforeLoad?.invoke()
+        return current ?: throw VaultFailure(VaultFailureCode.MISSING)
+    }
     override fun load(form: AndroidVaultStorageForm): VaultWrappingKey {
         if (!containsExactly(form)) throw VaultFailure(VaultFailureCode.CORRUPT)
         return load()

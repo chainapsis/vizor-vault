@@ -67,7 +67,7 @@ internal interface VaultKeys {
 
 /// Only the fixed canonical Mainnet alias participates in custody operations.
 internal object VaultKeyAliases {
-    const val bound = "vizor_offline_vault_mainnet_v2"
+    const val bound = "vizor_offline_mainnet_custody_key"
     fun known(): List<String> = listOf(bound)
     fun forForm(form: AndroidVaultStorageForm): String {
         form.requireBoundTo(VaultNetwork.MAINNET)
@@ -656,14 +656,18 @@ internal class AndroidVaultStore(
                 val pending = pendingCreations.prepare(profile, network)
                 var key: VaultWrappingKey? = null
                 try {
-                    key = keys.generate(profile)
+                    key = cryptoGuarded(VaultCryptoPhase.ENCRYPT_INIT) { keys.generate(profile) }
                     requireProfile(profile, key)
-                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                    cipher.init(Cipher.ENCRYPT_MODE, key.key)
-                    cipher.updateAAD(VaultEnvelope.aad(profile, network))
+                    val cipher = cryptoGuarded(VaultCryptoPhase.ENCRYPT_INIT) {
+                        Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key.key) }
+                    }
                     Creation(profile, key, cipher, pending, use)
                 } catch (failure: Exception) {
-                    try { cleanupCreated(key, pending) } catch (cleanup: Exception) { use.block(); throw cleanup }
+                    try { cleanupCreated(key, pending) } catch (cleanup: Exception) {
+                        use.block()
+                        throw VaultFailure(failureCode(cleanup),
+                            (failure as? VaultFailure)?.diagnostic ?: (cleanup as? VaultFailure)?.diagnostic)
+                    }
                     throw failure
                 }
             }
@@ -701,16 +705,23 @@ internal class AndroidVaultStore(
             viewingToken: ByteArray?, finishDraft: () -> ByteArray,
         ): ByteArray = guarded {
             var claimed = false
+            var diagnostic: VaultCryptoDiagnostic? = null
             try {
                 claimed = consumed.compareAndSet(false, true)
                 if (!claimed) throw VaultFailure(VaultFailureCode.CANCELLED)
                 if (authenticated !== cipher) throw VaultFailure(VaultFailureCode.DENIED)
                 lifetime.requireActive(ticket)
+                // Per-use Keystore data operations require the authentication
+                // token for this exact initialized CryptoObject, including AAD.
+                cryptoGuarded(VaultCryptoPhase.ENCRYPT_AAD) {
+                    cipher.updateAAD(VaultEnvelope.aad(profile, network))
+                }
+                lifetime.requireActive(ticket)
                 val payload = nativePayload(finishDraft(), VaultEnvelope.PLAINTEXT_BYTES)
                 try {
                     lifetime.requireActive(ticket)
                     if (native.validate(payload) != 0 || native.networkStatus(payload) != 0) throw VaultFailure(VaultFailureCode.CORRUPT)
-                    val encrypted = cipher.doFinal(payload)
+                    val encrypted = cryptoGuarded(VaultCryptoPhase.ENCRYPT_FINAL) { cipher.doFinal(payload) }
                     try {
                         viewingToken?.let { install -> directPayload(payload) {
                             when (native.viewingInstallPrepare(install, it)) {
@@ -742,12 +753,18 @@ internal class AndroidVaultStore(
                     } finally { encrypted.fill(0) }
                     viewingToken?.copyOf() ?: ByteArray(0)
                 } finally { payload.fill(0) }
+            } catch (failure: Exception) {
+                diagnostic = (failure as? VaultFailure)?.diagnostic
+                throw failure
             } finally {
                 viewingToken?.fill(0)
                 answers.fill(0)
                 if (claimed) try {
                     synchronized(CREATION_LOCK) { cleanupCreated(key, pending) }
-                } catch (failure: Exception) { use.block(); throw failure }
+                } catch (failure: Exception) {
+                    use.block()
+                    throw VaultFailure(failureCode(failure), diagnostic ?: (failure as? VaultFailure)?.diagnostic)
+                }
                 finally { use.close() }
             }
         }
@@ -846,11 +863,13 @@ internal class AndroidVaultStore(
                 } finally { encoded.fill(0) }
                 try {
                     if (!envelope.matches(form)) throw VaultFailure(VaultFailureCode.CORRUPT)
-                    val key = keys.load(form)
+                    val key = cryptoGuarded(VaultCryptoPhase.DECRYPT_INIT, ::protectedCustodyFailureCode) { keys.load(form) }
                     requireProfile(envelope.profile, key)
-                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                    cipher.init(Cipher.DECRYPT_MODE, key.key, GCMParameterSpec(128, envelope.iv))
-                    cipher.updateAAD(VaultEnvelope.aad(form))
+                    val cipher = cryptoGuarded(VaultCryptoPhase.DECRYPT_INIT, ::protectedCustodyFailureCode) {
+                        Cipher.getInstance("AES/GCM/NoPadding").apply {
+                            init(Cipher.DECRYPT_MODE, key.key, GCMParameterSpec(128, envelope.iv))
+                        }
+                    }
                     Read(cipher, envelope, form, purpose, lease?.copyOf(), addressHandle?.copyOf(), address?.copyOf(), phraseHandle?.copyOf(), use, roundTerminal?.copyOf(), roundPublished)
                 } catch (failure: Exception) { envelope.close(); throw failure }
             }
@@ -886,11 +905,17 @@ internal class AndroidVaultStore(
                         }
                     }
                 }
-                val payload = try { decrypt(cipher, envelope.ciphertext) }
-                    catch (_: javax.crypto.AEADBadTagException) { throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT) }
-                    catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
-                        throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                // Keep the authenticated operation and original envelope AAD;
+                // never reinitialize or replace the Cipher after authentication.
+                cryptoGuarded(VaultCryptoPhase.DECRYPT_AAD) { cipher.updateAAD(VaultEnvelope.aad(form)) }
+                lifetime.requireActive(ticket)
+                val payload = cryptoGuarded(VaultCryptoPhase.DECRYPT_FINAL, { failure ->
+                    when (failure) {
+                        is javax.crypto.AEADBadTagException,
+                        is android.security.keystore.KeyPermanentlyInvalidatedException -> VaultFailureCode.CUSTODY_CORRUPT
+                        else -> failureCode(failure)
                     }
+                }) { decrypt(cipher, envelope.ciphertext) }
                 try {
                     lifetime.requireActive(ticket)
                     if (payload.size != VaultEnvelope.PLAINTEXT_BYTES) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
@@ -1134,12 +1159,21 @@ internal class AndroidVaultStore(
             else -> VaultFailureCode.STORAGE
         }
 
+        private fun <T> cryptoGuarded(
+            phase: VaultCryptoPhase,
+            classify: (Exception) -> VaultFailureCode = ::failureCode,
+            body: () -> T,
+        ): T = try { body() } catch (failure: Exception) {
+            throw VaultFailure(classify(failure),
+                (failure as? VaultFailure)?.diagnostic ?: VaultCryptoDiagnostic.capture(phase, failure))
+        }
+
         private fun <T> guarded(body: () -> T): T = try { body() }
-            catch (failure: Exception) { throw VaultFailure(failureCode(failure)) }
+            catch (failure: Exception) { throw VaultFailure(failureCode(failure), (failure as? VaultFailure)?.diagnostic) }
 
         // Only the fixed protected storage boundary can classify custody faults.
         // Operation output and untrusted request errors never enter this helper.
         private fun <T> custodyGuarded(body: () -> T): T = try { body() }
-            catch (failure: Exception) { throw VaultFailure(protectedCustodyFailureCode(failure)) }
+            catch (failure: Exception) { throw VaultFailure(protectedCustodyFailureCode(failure), (failure as? VaultFailure)?.diagnostic) }
     }
 }
