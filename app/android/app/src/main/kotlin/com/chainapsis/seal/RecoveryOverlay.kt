@@ -35,6 +35,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.HorizontalScrollView
@@ -43,6 +44,8 @@ import android.widget.TextView
 
 internal const val SECRET_INPUT_PRIVATE_IME_OPTIONS =
     "com.android.inputmethod.latin.noMicrophoneKey,com.google.android.inputmethod.latin.noMicrophoneKey"
+
+private const val RECOVERY_WORD_INPUT_ERROR = "Type a full recovery word, or choose a suggestion."
 
 /// A native modal mounted in the existing Activity. It creates no separate
 /// Activity or saved state, clipboard, and Flutter never receive the recovery
@@ -61,6 +64,7 @@ internal class AndroidRecoveryOverlay(
     private val heading = color(if (dark) "#F2F1EA" else "#1F2B2D")
     private val body = color(if (dark) "#C5CDCD" else "#425457")
     private val secondary = color(if (dark) "#98A5A5" else "#5E6C6F")
+    private val errorInk = color(if (dark) "#ED9FA7" else "#963E49")
     private val buttonFill = color(if (dark) "#E7ECE8" else "#283334")
     private val buttonInk = color(if (dark) "#151B1D" else "#F8F7F3")
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
@@ -73,6 +77,7 @@ internal class AndroidRecoveryOverlay(
     private var closed = false
     private val submission = AndroidRecoverySubmission(session, profile, coordinator)
     private var inputTitle: TextView? = null
+    private var inputError: View? = null
     private var prefixView: View? = null
     private var prefixInput: EditText? = null
     private var updatingPrefixInput = false
@@ -424,6 +429,7 @@ internal class AndroidRecoveryOverlay(
             inputColumn.addView(it, rowParams(8))
             it.requestFocus()
         }
+        inputError = recoveryInputError().also { inputColumn.addView(it, rowParams(8)) }
         matches = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(8), dp(4), dp(8), dp(4))
@@ -504,7 +510,6 @@ internal class AndroidRecoveryOverlay(
         setPadding(dp(16), dp(12), dp(16), dp(12))
         isSaveEnabled = false
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
-        val errorInk = color(if (dark) "#ED9FA7" else "#963E49")
         background = GradientDrawable().apply {
             setColor(color(if (dark) "#33272B" else "#F6E8E9"))
             cornerRadius = dp(14).toFloat()
@@ -512,6 +517,23 @@ internal class AndroidRecoveryOverlay(
         }
         addView(text("Check your recovery words", 16f, medium, errorInk, 0))
         addView(text(message, 15f, regular, body, 8))
+    }
+
+    private fun recoveryInputError() = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.TOP
+        visibility = View.GONE
+        isSaveEnabled = false
+        addView(ImageView(activity).apply {
+            setImageResource(android.R.drawable.ic_dialog_alert)
+            imageTintList = ColorStateList.valueOf(errorInk)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+            topMargin = dp(2)
+            marginEnd = dp(8)
+        })
+        addView(text(RECOVERY_WORD_INPUT_ERROR, 14f, regular, errorInk, 0),
+            LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
     }
 
     private fun updateEntryLayout() {
@@ -539,8 +561,8 @@ internal class AndroidRecoveryOverlay(
             val exact = session.dictionary.indexOf(word).takeIf { it in candidates }
             val index = exact ?: candidates.singleOrNull()
             if (index == null) {
-                inputTitle?.text = "Type a full recovery word, or choose a suggestion."
-                inputTitle?.announceForAccessibility(inputTitle?.text)
+                inputError?.visibility = View.VISIBLE
+                inputError?.announceForAccessibility(RECOVERY_WORD_INPUT_ERROR)
                 return@mutate
             }
             session.select(index)
@@ -566,6 +588,7 @@ internal class AndroidRecoveryOverlay(
 
     private fun refreshInput() {
         if (closed) return
+        inputError?.visibility = View.GONE
         val restoring = session.phase == AndroidRecoverySession.Phase.ENTERING
         if ((restoring && session.selectedCount == 24 && session.editingPosition == null) ||
             (!restoring && session.answerCount == 3)) {
@@ -683,6 +706,7 @@ internal class AndroidRecoveryOverlay(
         scroll.requestLayout()
         column.removeAllViews()
         inputTitle = null
+        inputError = null
         prefixView = null
         matches = null
         selectedWords = null

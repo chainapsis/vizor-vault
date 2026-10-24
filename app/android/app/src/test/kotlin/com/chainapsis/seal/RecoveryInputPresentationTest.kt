@@ -1,0 +1,140 @@
+package com.chainapsis.seal
+
+import android.app.Activity
+import android.content.res.Configuration
+import android.graphics.Color
+import android.os.Looper
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import java.io.File
+import java.lang.reflect.Proxy
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import javax.crypto.Cipher
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** Real native input views with public synthetic dictionary data; no JNI, auth or device. */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [30, 35])
+class RecoveryInputPresentationTest {
+    private val errorCopy = "Type a full recovery word, or choose a suggestion."
+
+    @Test fun invalidRestoreInputReturnsToOrdinaryGuidanceAfterEditing() = checkPresentation(false, false)
+    @Test fun invalidRestoreInputUsesDarkErrorInk() = checkPresentation(false, true)
+    @Test fun invalidConfirmationInputReturnsToOrdinaryGuidanceAfterEditing() = checkPresentation(true, false)
+    @Test fun invalidConfirmationInputUsesDarkErrorInk() = checkPresentation(true, true)
+
+    private fun checkPresentation(confirming: Boolean, dark: Boolean) {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val fontAssets = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        }, activity.resources.displayMetrics)
+        val native = SyntheticRecoveryNative()
+        val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime,
+            if (confirming) AndroidRecoverySession.Mode.CREATE else AndroidRecoverySession.Mode.RESTORE)
+        if (confirming) session.beginConfirmation()
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            object : VaultAuthenticator {
+                override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
+                    failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
+            }, RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+            { error("No custody owner") }, {})
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
+        overlay.present(root)
+        try {
+            val input = descendants(overlay).filterIsInstance<EditText>().single()
+            val initialTitle = descendants(overlay).filterIsInstance<TextView>().single {
+                if (confirming) it.text.startsWith("Enter word ") else it.text.startsWith("0 of 24")
+            }
+            val ordinal = initialTitle.text.toString()
+            input.setText("zzzzzzzz")
+            input.onEditorAction(EditorInfo.IME_ACTION_NEXT)
+            settle(root)
+            assertEquals(ordinal, initialTitle.text.toString())
+            val message = descendants(overlay).filterIsInstance<TextView>().single { it.text == errorCopy }
+            assertEquals(View.VISIBLE, message.parent.let { it as View }.visibility)
+            assertEquals(Color.parseColor(if (dark) "#ED9FA7" else "#963E49"), message.currentTextColor)
+            val row = message.parent as ViewGroup
+            assertSame(input.parent, row.parent)
+            assertEquals((input.parent as ViewGroup).indexOfChild(input) + 1,
+                (input.parent as ViewGroup).indexOfChild(row))
+            assertTrue(row.top >= input.bottom)
+            val icon = descendants(row).filterIsInstance<ImageView>().single()
+            assertNotNull(icon.drawable)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, icon.importantForAccessibility)
+            assertEquals(message.currentTextColor, icon.imageTintList!!.defaultColor)
+            assertPrivateInput(input)
+            assertEquals(errorCopy, message.createAccessibilityNodeInfo().text.toString())
+
+            input.setText("aa")
+            settle(root)
+            assertEquals(View.GONE, row.visibility)
+            assertEquals(ordinal, initialTitle.text.toString())
+            assertPrivateInput(input)
+            input.setText(native.dictionaryWords.first())
+            input.onEditorAction(EditorInfo.IME_ACTION_NEXT)
+            settle(root)
+            assertEquals(View.GONE, row.visibility)
+            assertEquals(1, if (confirming) session.answerCount else session.selectedCount)
+            assertEquals(0, native.restores)
+            assertEquals(if (confirming) AndroidRecoverySession.Phase.CONFIRMING else AndroidRecoverySession.Phase.ENTERING,
+                session.phase)
+        } finally {
+            overlay.close()
+            activityController.pause().stop().destroy()
+            check(fontAssets.delete())
+        }
+    }
+
+    private fun assertPrivateInput(input: EditText) {
+        val node = input.createAccessibilityNodeInfo()
+        assertNull(node.text)
+        assertNull(node.hintText)
+        assertNull(node.error)
+        assertEquals("Recovery word input", node.contentDescription)
+        assertFalse(input.isSaveEnabled)
+        assertFalse(input.onTextContextMenuItem(android.R.id.copy))
+    }
+
+    private fun settle(root: View) {
+        repeat(3) {
+            shadowOf(Looper.getMainLooper()).idle()
+            root.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
+            root.layout(0, 0, 375, 812)
+        }
+    }
+
+    private fun descendants(view: View): List<View> = listOf(view) +
+        if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+
+    private fun repositoryFontAssets(): File = File.createTempFile("vault-recovery-test-fonts-", ".apk").apply {
+        ZipOutputStream(outputStream()).use { zip ->
+            for (name in listOf("Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf")) {
+                zip.putNextEntry(ZipEntry("assets/flutter_assets/assets/fonts/$name"))
+                File("../../assets/fonts/$name").inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+    }
+}
