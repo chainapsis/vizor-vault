@@ -57,10 +57,12 @@ VAULT_SIGNING_UI_RECEIPTS=<receipt-directory> \
 
 The run configuration uses schema `vizor.signing-ui-run-config.v1` and contains
 exactly six entries with `id`, a distinct fresh `adapterOutput`, and `arguments`.
-Android arguments are `--resource-manifest`, `--serial`, and `--avd`; iOS
-arguments are `--destination`, `--resource-manifest`, and a distinct fresh
-`--derived-data` path. Case IDs and outputs cannot be overridden, and nested
-commands are rejected. `signing-ui` and `all` execute `run-all`; they do not
+Android arguments are `--resource-manifest`, `--resource-owner`, `--serial`,
+and `--avd`; iOS arguments are `--destination`, `--resource-manifest`,
+`--resource-owner`, and a distinct fresh `--derived-data` path. The explicit
+owner binds the run to the manifest's existing owner without relabeling the
+resource. Case IDs and outputs cannot be overridden, and nested commands are
+rejected. `signing-ui` and `all` execute `run-all`; they do not
 accept a directory of previously created receipts as proof. The evaluator then
 requires exactly six receipts from that execution, bound to the current source
 and manifest. A nonzero build/test command, build-only result, broad or wrong selector,
@@ -76,14 +78,14 @@ is the AVD name. Additional resource entries are allowed.
 
 ```json
 {
-  "owner": "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6",
+  "owner": "01a13d5e-313d-7173-9125-976b5dfef950",
   "ios_simulator": {
-    "id": "<SIMULATOR-UUID>",
-    "name": "<EXACT-SIMCTL-DEVICE-NAME>"
+    "id": "94F6E8C9-7773-4B3C-A13D-C8B827CEC540",
+    "name": "vizor_advanced_01a13d5e"
   },
   "android_emulator": {
-    "port": 5582,
-    "name": "<EXACT-AVD-NAME>"
+    "port": 5600,
+    "name": "vizor_advanced_01a13d5e"
   }
 }
 ```
@@ -95,12 +97,12 @@ the placeholders with fresh paths and the exact owned resource values:
 {
   "schema": "vizor.signing-ui-run-config.v1",
   "cases": [
-    {"id": "android-ordinary-completion", "adapterOutput": "<fresh>/android-ordinary", "arguments": ["--resource-manifest", "<resources.json>", "--serial", "emulator-5582", "--avd", "<AVD-NAME>"]},
-    {"id": "android-batch-completion", "adapterOutput": "<fresh>/android-batch", "arguments": ["--resource-manifest", "<resources.json>", "--serial", "emulator-5582", "--avd", "<AVD-NAME>"]},
-    {"id": "android-voting-completion", "adapterOutput": "<fresh>/android-voting", "arguments": ["--resource-manifest", "<resources.json>", "--serial", "emulator-5582", "--avd", "<AVD-NAME>"]},
-    {"id": "ios-ordinary-completion", "adapterOutput": "<fresh>/ios-ordinary", "arguments": ["--destination", "platform=iOS Simulator,id=<SIMULATOR-UUID>", "--resource-manifest", "<resources.json>", "--derived-data", "<fresh>/derived-ios-ordinary"]},
-    {"id": "ios-batch-completion", "adapterOutput": "<fresh>/ios-batch", "arguments": ["--destination", "platform=iOS Simulator,id=<SIMULATOR-UUID>", "--resource-manifest", "<resources.json>", "--derived-data", "<fresh>/derived-ios-batch"]},
-    {"id": "ios-voting-completion", "adapterOutput": "<fresh>/ios-voting", "arguments": ["--destination", "platform=iOS Simulator,id=<SIMULATOR-UUID>", "--resource-manifest", "<resources.json>", "--derived-data", "<fresh>/derived-ios-voting"]}
+    {"id": "android-ordinary-completion", "adapterOutput": "<fresh>/android-ordinary", "arguments": ["--resource-manifest", "<resources.json>", "--resource-owner", "01a13d5e-313d-7173-9125-976b5dfef950", "--serial", "emulator-5600", "--avd", "vizor_advanced_01a13d5e"]},
+    {"id": "android-batch-completion", "adapterOutput": "<fresh>/android-batch", "arguments": ["--resource-manifest", "<resources.json>", "--resource-owner", "01a13d5e-313d-7173-9125-976b5dfef950", "--serial", "emulator-5600", "--avd", "vizor_advanced_01a13d5e"]},
+    {"id": "android-voting-completion", "adapterOutput": "<fresh>/android-voting", "arguments": ["--resource-manifest", "<resources.json>", "--resource-owner", "01a13d5e-313d-7173-9125-976b5dfef950", "--serial", "emulator-5600", "--avd", "vizor_advanced_01a13d5e"]},
+    {"id": "ios-ordinary-completion", "adapterOutput": "<fresh>/ios-ordinary", "arguments": ["--destination", "platform=iOS Simulator,id=94F6E8C9-7773-4B3C-A13D-C8B827CEC540", "--resource-manifest", "<resources.json>", "--resource-owner", "01a13d5e-313d-7173-9125-976b5dfef950", "--derived-data", "<fresh>/derived-ios-ordinary"]},
+    {"id": "ios-batch-completion", "adapterOutput": "<fresh>/ios-batch", "arguments": ["--destination", "platform=iOS Simulator,id=94F6E8C9-7773-4B3C-A13D-C8B827CEC540", "--resource-manifest", "<resources.json>", "--resource-owner", "01a13d5e-313d-7173-9125-976b5dfef950", "--derived-data", "<fresh>/derived-ios-batch"]},
+    {"id": "ios-voting-completion", "adapterOutput": "<fresh>/ios-voting", "arguments": ["--destination", "platform=iOS Simulator,id=94F6E8C9-7773-4B3C-A13D-C8B827CEC540", "--resource-manifest", "<resources.json>", "--resource-owner", "01a13d5e-313d-7173-9125-976b5dfef950", "--derived-data", "<fresh>/derived-ios-voting"]}
   ]
 }
 ```

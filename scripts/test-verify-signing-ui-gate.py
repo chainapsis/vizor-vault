@@ -57,13 +57,22 @@ class SigningUiGateTest(unittest.TestCase):
         return {
             "schema": "vizor.signing-ui-adapter-receipt.v1", "caseId": case["id"],
             "source": copy.deepcopy(self.identity), "manifestSha256": "8" * 64,
-            "resourceManifestSha256": "9" * 64, "runId": "run-id",
+            "resourceManifestSha256": "9" * 64,
+            "resourceOwner": "expected-owner", "runId": "run-id",
             "build": {
                 "source": copy.deepcopy(self.identity), "command": ["xcodebuild"],
                 "exitCode": 0, "startedNs": 1, "finishedNs": 2,
                 "logSha256": "4" * 64, "appSha256": "5" * 64,
                 "testArtifactSha256": "6" * 64, "xctestrunSha256": "7" * 64,
                 "verifierSha256": "8" * 64,
+                "signatures": {
+                    "app": {"bundleSha256": "5" * 64, "verifySha256": "1" * 64,
+                            "displaySha256": "2" * 64, "entitlementsSha256": "3" * 64},
+                    "uiRunner": {"bundleSha256": "6" * 64, "verifySha256": "1" * 64,
+                                 "displaySha256": "2" * 64, "entitlementsSha256": "3" * 64},
+                    "uiTest": {"bundleSha256": "4" * 64, "verifySha256": "1" * 64,
+                               "displaySha256": "2" * 64, "entitlementsSha256": "3" * 64},
+                },
             },
             "invocations": [{
                 "id": item["id"], "nonce": "nonce", "command": ["xcodebuild"],
@@ -78,8 +87,10 @@ class SigningUiGateTest(unittest.TestCase):
         if case["platform"] == "ios":
             return ["--destination", "platform=iOS Simulator,id=simulator",
                     "--resource-manifest", "/tmp/resources.json",
+                    "--resource-owner", "expected-owner",
                     "--derived-data", "/tmp/derived"]
         return ["--resource-manifest", "/tmp/resources.json",
+                "--resource-owner", "expected-owner",
                 "--serial", "emulator-5582", "--avd", "owned-avd"]
 
     def test_manifest_has_six_semantic_cases_and_eight_invocations(self):

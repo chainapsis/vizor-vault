@@ -41,9 +41,10 @@ class SigningUiIosTest(unittest.TestCase):
     simulator = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
     destination = "platform=iOS Simulator,id=" + simulator
     simulator_name = "Vizor signing gate"
+    owner = "01a13d5e-313d-7173-9125-976b5dfef950"
 
-    def resources(self, owner=MODULE["OWNER"], simulator=None, name=None):
-        return {"owner": owner, "ios_simulator": {
+    def resources(self, owner=None, simulator=None, name=None):
+        return {"owner": owner or self.owner, "ios_simulator": {
             "id": simulator or self.simulator,
             "name": name or self.simulator_name,
         }}
@@ -62,7 +63,7 @@ class SigningUiIosTest(unittest.TestCase):
             with mock.patch.dict(MODULE["parse_destination"].__globals__, {
                     "checked": mock.Mock(return_value=self.simctl_inventory())}):
                 actual, resource_sha = MODULE["parse_destination"](
-                    self.destination, resources)
+                    self.destination, resources, self.owner)
             self.assertEqual(actual, self.simulator)
             self.assertEqual(resource_sha, MODULE["digest"](resources))
             for invalid in (
@@ -72,7 +73,7 @@ class SigningUiIosTest(unittest.TestCase):
                 "platform=iOS Simulator,id=ffffffff-ffff-ffff-ffff-ffffffffffff",
             ):
                 with self.assertRaises(AdapterError):
-                    MODULE["parse_destination"](invalid, resources)
+                    MODULE["parse_destination"](invalid, resources, self.owner)
 
     def test_destination_rejects_owner_uuid_and_actual_name_mismatches(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -90,7 +91,8 @@ class SigningUiIosTest(unittest.TestCase):
                         MODULE["parse_destination"].__globals__, {
                             "checked": mock.Mock(return_value=inventory)}), \
                         self.assertRaises(AdapterError):
-                    MODULE["parse_destination"](self.destination, resources)
+                    MODULE["parse_destination"](
+                        self.destination, resources, self.owner)
 
     def test_resource_manifest_tamper_after_start_fails(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -106,6 +108,10 @@ class SigningUiIosTest(unittest.TestCase):
         command = MODULE["build_command"](self.destination, Path("/tmp/derived"))
         self.assertEqual(command[0], "xcodebuild")
         self.assertEqual(command[-1], "build-for-testing")
+        self.assertIn("CODE_SIGNING_ALLOWED=YES", command)
+        self.assertIn("CODE_SIGN_IDENTITY=-", command)
+        self.assertNotIn("CODE_SIGNING_ALLOWED=NO", command)
+        self.assertNotIn("-allowProvisioningUpdates", command)
         self.assertIn("VAULT_NATIVE_PRODUCER_CORPUS=signing-round-v1", command)
         self.assertEqual(command[command.index("-scheme") + 1], "RunnerAppE2E")
         self.assertNotIn("test-without-building", command)
@@ -177,6 +183,47 @@ class SigningUiIosTest(unittest.TestCase):
             self.assertEqual(built["runner"], products / "RunnerAppUITests-Runner.app")
             for key in ("appSha256", "testArtifactSha256", "xctestrunSha256"):
                 self.assertRegex(built[key], r"^[0-9a-f]{64}$")
+
+    def test_build_signatures_are_valid_adhoc_not_linker_only_and_inspect_entitlements(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app = root / "Runner.app"; app.mkdir()
+            runner = root / "RunnerAppUITests-Runner.app"; runner.mkdir()
+            test = runner / "PlugIns/RunnerAppUITests.xctest"; test.mkdir(parents=True)
+            (app / "binary").write_bytes(b"app")
+            (runner / "binary").write_bytes(b"runner")
+            (test / "binary").write_bytes(b"test")
+            built = {"app": app, "runner": runner}
+
+            def fake_execute(arguments, *, timeout, stdout_path=None):
+                self.assertIsNotNone(stdout_path)
+                if "--entitlements" in arguments:
+                    with Path(arguments[arguments.index("--entitlements") + 1]).open("wb") as stream:
+                        plistlib.dump({}, stream)
+                    stdout_path.write_text("entitlements inspected\n")
+                elif "--verbose=4" in arguments:
+                    stdout_path.write_text("Executable=test\nSignature=adhoc\nflags=0x2(adhoc)\n")
+                else:
+                    stdout_path.write_text("valid on disk\n")
+                return subprocess.CompletedProcess(arguments, 0, "", "")
+
+            evidence = root / "evidence"
+            with mock.patch.dict(MODULE["verify_adhoc_signatures"].__globals__, {
+                    "execute": fake_execute}):
+                records = MODULE["verify_adhoc_signatures"](built, evidence)
+            self.assertEqual(set(records), {"app", "uiRunner", "uiTest"})
+            for record in records.values():
+                self.assertEqual(set(record), {"bundleSha256", "verifySha256",
+                                               "displaySha256", "entitlementsSha256"})
+
+            def linker_execute(arguments, *, timeout, stdout_path=None):
+                stdout_path.write_text(
+                    "Signature=adhoc\nflags=0x20002(adhoc,linker-signed)\n")
+                return subprocess.CompletedProcess(arguments, 0, "", "")
+
+            with mock.patch.dict(MODULE["verify_adhoc_signatures"].__globals__, {
+                    "execute": linker_execute}), self.assertRaises(AdapterError):
+                MODULE["verify_adhoc_signatures"](built, root / "linker-evidence")
 
     def test_voting_reviews_come_from_both_actual_packaged_fixtures(self):
         with tempfile.TemporaryDirectory() as directory:

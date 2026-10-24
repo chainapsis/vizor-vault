@@ -16,7 +16,6 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-OWNER = "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6"
 PACKAGE = "com.chainapsis.seal.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
 TEST_ID = TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
@@ -134,12 +133,13 @@ def find_android_tools() -> tuple[Path, Path]:
     return adb, aapt
 
 
-def load_resources(path: Path, serial: str, avd: str) -> tuple[dict, str]:
+def load_resources(path: Path, expected_owner: str, serial: str,
+                   avd: str) -> tuple[dict, str]:
     # Reject a physical-looking serial before any adb command can be constructed.
     if re.fullmatch(r"emulator-[0-9]+", serial) is None:
         raise AdapterError("This lane refuses physical devices")
     resources = bounded_json(path)
-    if resources.get("owner") != OWNER:
+    if not expected_owner or resources.get("owner") != expected_owner:
         raise AdapterError("Platform test resources belong to another task")
     android = resources.get("android_emulator")
     if not isinstance(android, dict) or type(android.get("port")) is not int \
@@ -555,7 +555,8 @@ def run_case(args: argparse.Namespace) -> Path:
     output = args.output.absolute()
     if output.exists() or output.is_symlink():
         raise AdapterError("output must be a fresh path")
-    resources, resource_sha = load_resources(args.resource_manifest, args.serial, args.avd)
+    resources, resource_sha = load_resources(
+        args.resource_manifest, args.resource_owner, args.serial, args.avd)
     identity = source_identity()
     if identity["dirty"]:
         raise AdapterError("Android signing UI adapter requires clean exact source")
@@ -604,6 +605,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case-id", required=True, choices=tuple(CASES))
     parser.add_argument("--resource-manifest", type=Path, required=True)
+    parser.add_argument("--resource-owner", required=True)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--avd", required=True)
     parser.add_argument("--output", type=Path, required=True)

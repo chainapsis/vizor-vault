@@ -18,7 +18,6 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "scripts/signing-ui-cases.json"
-OWNER = "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6"
 PACKAGE = "com.chainapsis.seal.e2e"
 RUNNER_PACKAGE = PACKAGE + ".uitests.xctrunner"
 SOURCE = ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift"
@@ -161,7 +160,8 @@ def source_identity() -> dict:
             "dirty": bool(git("status", "--porcelain=v1", "--untracked-files=all"))}
 
 
-def parse_destination(destination: str, resources: Path) -> tuple[str, str]:
+def parse_destination(destination: str, resources: Path,
+                      expected_owner: str) -> tuple[str, str]:
     match = DESTINATION_RE.fullmatch(destination)
     if match is None:
         raise AdapterError("destination must be one explicit iOS Simulator UUID")
@@ -171,7 +171,8 @@ def parse_destination(destination: str, resources: Path) -> tuple[str, str]:
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise AdapterError(f"invalid JSON: {resources}") from error
     simulator = value.get("ios_simulator") if isinstance(value, dict) else None
-    if (not isinstance(value, dict) or value.get("owner") != OWNER
+    if (not expected_owner or not isinstance(value, dict)
+            or value.get("owner") != expected_owner
             or not isinstance(simulator, dict)
             or simulator.get("id") != match.group(1)
             or not isinstance(simulator.get("name"), str) or not simulator["name"]):
@@ -234,7 +235,7 @@ def build_command(destination: str, derived: Path) -> list[str]:
     return [
         "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
         "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", destination,
-        "-derivedDataPath", str(derived), "CODE_SIGNING_ALLOWED=NO",
+        "-derivedDataPath", str(derived), "CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-",
         "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E",
         f"VAULT_APP_BUNDLE_IDENTIFIER={PACKAGE}", "VAULT_E2E_FIXTURE_NETWORK=testnet",
         "VAULT_NATIVE_PRODUCER_CORPUS=signing-round-v1", "-parallel-testing-enabled", "NO",
@@ -277,6 +278,53 @@ def resolve_build(derived: Path) -> dict:
     return {"manifest": manifest_path, "app": app, "runner": runner,
             "appSha256": tree_digest(app), "testArtifactSha256": tree_digest(runner),
             "xctestrunSha256": digest(manifest_path)}
+
+
+def verify_adhoc_signatures(built: dict, output: Path) -> dict:
+    output.mkdir(mode=0o700)
+    bundles = {
+        "app": built["app"],
+        "uiRunner": built["runner"],
+        "uiTest": built["runner"] / "PlugIns/RunnerAppUITests.xctest",
+    }
+    records = {}
+    for label, bundle in bundles.items():
+        if not bundle.is_dir() or bundle.is_symlink():
+            raise AdapterError(f"missing signed {label} bundle")
+        verify_log = output / f"{label}-verify.log"
+        verified = execute(
+            ["/usr/bin/codesign", "--verify", "--strict", bundle],
+            timeout=60, stdout_path=verify_log)
+        if verified.returncode:
+            raise AdapterError(f"{label} bundle does not have a valid signature")
+        display_log = output / f"{label}-display.log"
+        displayed = execute(
+            ["/usr/bin/codesign", "--display", "--verbose=4", bundle],
+            timeout=60, stdout_path=display_log)
+        details = regular_bytes(display_log, 256 * 1024).decode(errors="replace")
+        if (displayed.returncode or "Signature=adhoc" not in details
+                or "linker-signed" in details.lower()):
+            raise AdapterError(f"{label} bundle is not a proper ad-hoc signature")
+        entitlements_path = output / f"{label}-entitlements.plist"
+        entitlements_log = output / f"{label}-entitlements.log"
+        inspected = execute(
+            ["/usr/bin/codesign", "--display", "--xml", "--entitlements",
+             entitlements_path, bundle], timeout=60, stdout_path=entitlements_log)
+        if inspected.returncode:
+            raise AdapterError(f"{label} bundle entitlements could not be inspected")
+        try:
+            entitlements = plistlib.loads(regular_bytes(entitlements_path, 1024 * 1024))
+        except plistlib.InvalidFileException as error:
+            raise AdapterError(f"{label} bundle entitlements are invalid") from error
+        if not isinstance(entitlements, dict):
+            raise AdapterError(f"{label} bundle entitlements are not a dictionary")
+        records[label] = {
+            "bundleSha256": tree_digest(bundle),
+            "verifySha256": digest(verify_log),
+            "displaySha256": digest(display_log),
+            "entitlementsSha256": digest(entitlements_path),
+        }
+    return records
 
 
 def inject_manifest(source: Path, destination: Path, selector: str,
@@ -577,7 +625,8 @@ def normalized_result(case_id: str, invocation_id: str, selector: str, source: d
 def run_case(args: argparse.Namespace) -> dict:
     case = CASES[args.case_id]
     validate_manifest_contract(args.case_id)
-    simulator, resource_sha = parse_destination(args.destination, args.resource_manifest)
+    simulator, resource_sha = parse_destination(
+        args.destination, args.resource_manifest, args.resource_owner)
     before = source_identity()
     if before["dirty"]:
         raise AdapterError("signing UI adapter requires a clean exact source")
@@ -593,7 +642,8 @@ def run_case(args: argparse.Namespace) -> dict:
         raise AdapterError("source changed during iOS UI build")
     receipt = {"schema": "vizor.signing-ui-adapter-receipt.v1", "caseId": args.case_id,
                "source": before, "manifestSha256": digest(MANIFEST),
-               "resourceManifestSha256": resource_sha, "runId": run_id,
+               "resourceManifestSha256": resource_sha,
+               "resourceOwner": args.resource_owner, "runId": run_id,
                "build": {"source": before, "command": build_argv,
                          "exitCode": build_result.returncode,
                          "startedNs": build_started, "finishedNs": build_finished,
@@ -603,6 +653,7 @@ def run_case(args: argparse.Namespace) -> dict:
         atomic_json(output / "adapter-receipt.json", receipt)
         raise AdapterError(f"xcodebuild build-for-testing exited {build_result.returncode}")
     built = resolve_build(derived)
+    signatures = verify_adhoc_signatures(built, output / "codesign")
     voting_reviews = packaged_voting_reviews(built["app"])
     verifier_build = output / "verifier-build.log"
     verifier_result = execute(["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
@@ -615,6 +666,7 @@ def run_case(args: argparse.Namespace) -> dict:
     verifier_sha = digest(verifier)
     receipt["build"].update({key: built[key] for key in (
         "appSha256", "testArtifactSha256", "xctestrunSha256")})
+    receipt["build"]["signatures"] = signatures
     receipt["build"]["verifierSha256"] = verifier_sha
     atomic_json(output / "adapter-receipt.json", receipt)
 
@@ -701,6 +753,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--case-id", choices=tuple(CASES), required=True)
     parser.add_argument("--destination", required=True)
     parser.add_argument("--resource-manifest", type=Path, required=True)
+    parser.add_argument("--resource-owner", required=True)
     parser.add_argument("--derived-data", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     return parser.parse_args(argv)

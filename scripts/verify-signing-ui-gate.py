@@ -146,8 +146,10 @@ def adapter_command(case: dict, adapter_output: Path, arguments: list[str]) -> l
     if any(item == "--" or any(item == option or item.startswith(option + "=")
                                 for option in forbidden) for item in arguments):
         raise GateError("run configuration cannot override adapter identity or execute a nested command")
-    expected_options = ({"android": ["--resource-manifest", "--serial", "--avd"],
-                         "ios": ["--destination", "--resource-manifest", "--derived-data"]}
+    expected_options = ({"android": ["--resource-manifest", "--resource-owner",
+                                     "--serial", "--avd"],
+                         "ios": ["--destination", "--resource-manifest",
+                                 "--resource-owner", "--derived-data"]}
                         [case["platform"]])
     if len(arguments) != 2 * len(expected_options) or arguments[::2] != expected_options:
         raise GateError(f"invalid fixed {case['platform']} adapter argument set")
@@ -244,7 +246,8 @@ def load_run_config(path: Path, cases: dict[str, dict]) -> list[dict]:
 def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
                              adapter_output: Path) -> None:
     ios_keys = {"schema", "caseId", "source", "manifestSha256",
-                "resourceManifestSha256", "runId", "build", "invocations"}
+                "resourceManifestSha256", "resourceOwner", "runId", "build",
+                "invocations"}
     android_keys = {"schema", "caseId", "platform", "source",
                     "resourceManifestSha256", "resourceOwner", "device", "build",
                     "installation", "invocations", "status"}
@@ -259,7 +262,7 @@ def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
     if case["platform"] == "ios":
         build_keys = {"source", "command", "exitCode", "startedNs", "finishedNs",
                       "logSha256", "appSha256", "testArtifactSha256",
-                      "xctestrunSha256", "verifierSha256"}
+                      "xctestrunSha256", "verifierSha256", "signatures"}
         invocation_keys = {"id", "nonce", "command", "exitCode", "startedNs",
                            "finishedNs", "xctestrunSha256", "testLogSha256",
                            "resultPath", "resultSha256"}
@@ -268,6 +271,8 @@ def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
         require_sha(receipt.get("manifestSha256"), "iOS adapter manifest digest")
         require_sha(receipt.get("resourceManifestSha256"),
                     "iOS resource manifest digest")
+        if not isinstance(receipt.get("resourceOwner"), str) or not receipt["resourceOwner"]:
+            raise GateError(f"missing iOS resource owner: {case['id']}")
         if not isinstance(receipt.get("runId"), str) or not receipt["runId"]:
             raise GateError(f"missing iOS adapter run identity: {case['id']}")
     else:
@@ -287,6 +292,19 @@ def validate_adapter_receipt(receipt: dict, case: dict, identity: dict,
     if case["platform"] == "ios":
         for name in ("xctestrunSha256", "verifierSha256"):
             require_sha(build.get(name), f"adapter {name}")
+        signatures = build.get("signatures")
+        signature_keys = {"bundleSha256", "verifySha256", "displaySha256",
+                          "entitlementsSha256"}
+        if not isinstance(signatures, dict) or set(signatures) != {"app", "uiRunner", "uiTest"}:
+            raise GateError(f"iOS adapter signature evidence changed: {case['id']}")
+        for label, record in signatures.items():
+            if not isinstance(record, dict) or set(record) != signature_keys:
+                raise GateError(f"invalid iOS {label} signature evidence")
+            for name in signature_keys:
+                require_sha(record.get(name), f"iOS {label} {name}")
+        if (signatures["app"]["bundleSha256"] != build["appSha256"]
+                or signatures["uiRunner"]["bundleSha256"] != build["testArtifactSha256"]):
+            raise GateError(f"iOS signature evidence is bound to different bundles: {case['id']}")
     actual = receipt.get("invocations")
     if not isinstance(actual, list) or [item.get("id") if isinstance(item, dict) else None
                                         for item in actual] != [item["id"] for item in case["invocations"]]:
@@ -328,6 +346,9 @@ def run_case(args: argparse.Namespace, case: dict) -> None:
         raise GateError("platform adapter did not generate a fresh receipt")
     adapter_receipt = bounded_json(adapter_receipt_path)
     validate_adapter_receipt(adapter_receipt, case, before, adapter_output)
+    owner_index = command.index("--resource-owner")
+    if adapter_receipt["resourceOwner"] != command[owner_index + 1]:
+        raise GateError("platform adapter receipt has a different resource owner")
     receipt = {
         "schema": "vizor.signing-ui-execution-receipt.v1", "caseId": case["id"],
         "source": before, "manifestSha256": digest(args.manifest),
@@ -388,6 +409,9 @@ def validate_receipt(receipt: dict, case: dict, manifest_sha: str, identity: dic
         raise GateError(f"platform adapter receipt digest mismatch: {case['id']}")
     validate_adapter_receipt(adapter_receipt, case, identity,
                              Path(command[output_index + 1]))
+    owner_index = command.index("--resource-owner")
+    if adapter_receipt["resourceOwner"] != command[owner_index + 1]:
+        raise GateError(f"platform adapter owner binding changed: {case['id']}")
     actual = receipt.get("invocations")
     expected = case["invocations"]
     if not isinstance(actual, list) or len(actual) != len(expected):

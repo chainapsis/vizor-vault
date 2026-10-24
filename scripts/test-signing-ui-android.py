@@ -22,11 +22,12 @@ SPEC.loader.exec_module(MODULE)
 
 class SigningUiAndroidTest(unittest.TestCase):
     def setUp(self):
+        self.owner = "01a13d5e-313d-7173-9125-976b5dfef950"
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         self.resources = self.root / "resources.json"
         self.resources.write_text(json.dumps({
-            "owner": MODULE.OWNER,
+            "owner": self.owner,
             "android_emulator": {"port": 5582, "name": "owned-avd"},
         }))
 
@@ -58,12 +59,17 @@ class SigningUiAndroidTest(unittest.TestCase):
 
     def test_resource_contract_rejects_physical_before_tools_or_adb(self):
         with self.assertRaisesRegex(MODULE.AdapterError, "refuses physical"):
-            MODULE.load_resources(self.resources, "physical-device", "owned-avd")
+            MODULE.load_resources(
+                self.resources, self.owner, "physical-device", "owned-avd")
         with self.assertRaisesRegex(MODULE.AdapterError, "does not match"):
-            MODULE.load_resources(self.resources, "emulator-5580", "owned-avd")
+            MODULE.load_resources(
+                self.resources, self.owner, "emulator-5580", "owned-avd")
+        with self.assertRaisesRegex(MODULE.AdapterError, "another task"):
+            MODULE.load_resources(
+                self.resources, "another-owner", "emulator-5582", "owned-avd")
         value, sha = MODULE.load_resources(
-            self.resources, "emulator-5582", "owned-avd")
-        self.assertEqual(value["owner"], MODULE.OWNER)
+            self.resources, self.owner, "emulator-5582", "owned-avd")
+        self.assertEqual(value["owner"], self.owner)
         self.assertEqual(sha, MODULE.digest(self.resources))
 
     def test_instrumentation_requires_one_success_and_one_evidence_value(self):
@@ -203,6 +209,7 @@ class SigningUiAndroidTest(unittest.TestCase):
         output = self.root / "output"
         args = SimpleNamespace(
             case_id="android-voting-completion", resource_manifest=self.resources,
+            resource_owner=self.owner,
             serial="emulator-5582", avd="owned-avd", output=output,
         )
 
