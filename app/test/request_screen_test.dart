@@ -8,6 +8,7 @@ import 'package:vault/ui/lazy_qr_frame_player.dart';
 import 'package:vault/ui/qr_camera.dart';
 import 'package:vault/ui/vault_controller.dart';
 
+import 'support/approval_caption_visibility.dart';
 import 'support/custody_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
@@ -15,15 +16,6 @@ import 'support/passphrase_fakes.dart';
 import 'support/unified_scan_fakes.dart';
 
 const _sharedChannel = MethodChannel('com.chainapsis.seal/native');
-
-String _paintedText(InlineSpan span) {
-  if (span is TextSpan) {
-    return (span.text ?? '') +
-        (span.children ?? const <InlineSpan>[]).map(_paintedText).join();
-  }
-  final box = (span as WidgetSpan).child as SizedBox;
-  return (box.child! as Text).data!;
-}
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -230,9 +222,7 @@ void main() {
           const ValueKey('slide-to-approve-label'),
         );
         final approvalText = tester.widget<Text>(approvalLabel);
-        final visibleApproval =
-            (approvalText.data ?? _paintedText(approvalText.textSpan!))
-                .replaceAll('\u200b', '');
+        final visibleApproval = visibleApprovalCaption(approvalText);
         expect(visibleApproval, approvalIntent);
         final approvalTrack = tester.getRect(
           find.byKey(const ValueKey('slide-to-approve-control')),
