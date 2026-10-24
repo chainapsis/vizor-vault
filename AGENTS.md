@@ -71,3 +71,8 @@ Follow [agent build and verification workflows](docs/AGENT_WORKFLOWS.md) for
 runtime network selection, pinned tools, reference commands, platform
 acceptance limits and commit checks. Read the relevant workflow before changing
 its boundary; a documented command is not evidence of a successful run.
+
+The mandatory signing UI boundary is a separate six-case gate: Android and iOS
+ordinary, ordered-batch, and voting completion. A build, the signed Simulator
+`RunnerTests` suite, a catalog entry, a wrapper test, or a missing/skipped test
+does not satisfy it. Follow the exact receipt contract in the linked workflow.

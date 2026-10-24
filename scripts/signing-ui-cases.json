@@ -1,0 +1,93 @@
+{
+  "schema": "vizor.signing-ui-cases.v1",
+  "catalogReference": {
+    "count": 450,
+    "kind": "RunnerTests",
+    "note": "The signed Simulator 450/450 suite is not RunnerAppUITests and cannot satisfy any case in this manifest."
+  },
+  "cases": [
+    {
+      "id": "android-ordinary-completion",
+      "platform": "android",
+      "flow": "ordinary",
+      "implemented": true,
+      "buildRequiredArguments": ["gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
+      "invocations": [{
+        "id": "ordinary", "testId": "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation",
+        "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation"],
+        "forbiddenArguments": ["signingRoundProfile"], "completion": "Done then locked Home"
+      }],
+      "requiresOriginalPcztVerification": true
+    },
+    {
+      "id": "android-batch-completion",
+      "platform": "android", "flow": "batch", "implemented": true,
+      "buildRequiredArguments": ["gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
+      "invocations": [{
+        "id": "continuation", "testId": "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation",
+        "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "continuation", "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation"],
+        "forbiddenArguments": [], "completion": "final-round Done then locked Home"
+      }],
+      "requiresOriginalPcztVerification": true
+    },
+    {
+      "id": "android-voting-completion",
+      "platform": "android", "flow": "voting", "implemented": true,
+      "buildRequiredArguments": ["gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
+      "invocations": [
+        {
+          "id": "voting-single", "testId": "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation",
+          "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "voting-single", "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation"],
+          "forbiddenArguments": [], "completion": "Done then locked Home"
+        },
+        {
+          "id": "voting-multi", "testId": "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation",
+          "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "voting-multi", "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation"],
+          "forbiddenArguments": [], "completion": "Done then locked Home"
+        }
+      ],
+      "requiresOriginalPcztVerification": true
+    },
+    {
+      "id": "ios-ordinary-completion",
+      "platform": "ios", "flow": "ordinary", "implemented": true,
+      "buildRequiredArguments": ["xcodebuild", "build-for-testing"],
+      "invocations": [{
+        "id": "ordinary", "testId": "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundOrdinaryDone",
+        "requiredArguments": ["xcodebuild", "test-without-building", "-only-testing:RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundOrdinaryDone"],
+        "forbiddenArguments": ["-only-testing:RunnerTests"], "completion": "Done then locked Home"
+      }],
+      "requiresOriginalPcztVerification": true
+    },
+    {
+      "id": "ios-batch-completion",
+      "platform": "ios", "flow": "batch", "implemented": false,
+      "buildRequiredArguments": ["xcodebuild", "build-for-testing"],
+      "invocations": [{
+        "id": "continuation", "testId": "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundTwoRoundContinuation",
+        "requiredArguments": ["xcodebuild", "test-without-building", "-only-testing:RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundTwoRoundContinuation"],
+        "forbiddenArguments": ["-only-testing:RunnerTests"], "completion": "final-round Done then locked Home"
+      }],
+      "requiresOriginalPcztVerification": true,
+      "blocker": "The source-997 iOS two-round continuation UI test intentionally leaves the final response visible. The authorized test-only terminal fix is not present in this source."
+    },
+    {
+      "id": "ios-voting-completion",
+      "platform": "ios", "flow": "voting", "implemented": true,
+      "buildRequiredArguments": ["xcodebuild", "build-for-testing"],
+      "invocations": [
+        {
+          "id": "voting-single", "testId": "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundVotingSingle",
+          "requiredArguments": ["xcodebuild", "test-without-building", "-only-testing:RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundVotingSingle"],
+          "forbiddenArguments": ["-only-testing:RunnerTests"], "completion": "Done then locked Home"
+        },
+        {
+          "id": "voting-multi", "testId": "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundVotingMulti",
+          "requiredArguments": ["xcodebuild", "test-without-building", "-only-testing:RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundVotingMulti"],
+          "forbiddenArguments": ["-only-testing:RunnerTests"], "completion": "Done then locked Home"
+        }
+      ],
+      "requiresOriginalPcztVerification": true
+    }
+  ]
+}

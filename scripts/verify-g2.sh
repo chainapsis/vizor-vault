@@ -4,7 +4,7 @@ set -euo pipefail
 task_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$task_root"
 lane="${1:-host}"
-case "$lane" in host|android|ios|ios-tests|all) ;; *) echo "Usage: verify-g2.sh host|android|ios|ios-tests|all" >&2; exit 1 ;; esac
+case "$lane" in host|android|ios|ios-tests|signing-ui|all) ;; *) echo "Usage: verify-g2.sh host|android|ios|ios-tests|signing-ui|all" >&2; exit 1 ;; esac
 if [[ "$lane" == ios-tests || "$lane" == all ]]; then
   : "${VAULT_IOS_TEST_DESTINATION:?Set an explicit platform=iOS Simulator,id=<simulator UDID> destination.}"
   [[ "$VAULT_IOS_TEST_DESTINATION" == "platform=iOS Simulator,id="* ]] || {
@@ -12,8 +12,12 @@ if [[ "$lane" == ios-tests || "$lane" == all ]]; then
     exit 1
   }
 fi
+if [[ "$lane" == signing-ui || "$lane" == all ]]; then
+  : "${VAULT_SIGNING_UI_RECEIPTS:?Set the directory containing the six fresh signing UI execution receipts.}"
+fi
 
 if [[ "$lane" == host || "$lane" == all ]]; then
+  python3 scripts/test-verify-signing-ui-gate.py
   python3 scripts/test-native-build-rustc.py
   python3 scripts/test-verify-android-creation-mode.py
   python3 scripts/test-verify-ios-creation-mode.py
@@ -70,4 +74,8 @@ if [[ "$lane" == ios-tests || "$lane" == all ]]; then
     -resultBundlePath "$task_test_result" test
   python3 scripts/verify-ios-native-vault.py "$task_test_result"
   swift scripts/verify-ios-pairing-qr.swift "$task_test_result"
+fi
+if [[ "$lane" == signing-ui || "$lane" == all ]]; then
+  python3 scripts/verify-signing-ui-gate.py evaluate \
+    --receipts "$VAULT_SIGNING_UI_RECEIPTS"
 fi

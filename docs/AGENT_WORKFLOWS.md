@@ -25,7 +25,7 @@ exchange remain separate acceptance gates.
 ## Verification boundaries
 
 - G1 Rust validation commands are `cargo test --locked -p vault-protocol`, `cargo test --locked -p vault-core`, and `cargo test --locked -p vault-test-host`. Run formatting and Clippy for changed crates. Command availability does not establish a passing result.
-- Run `python3 scripts/check-signer-boundary.py` for the independently selected signer graph, `python3 scripts/inspect-dependency-pins.py` for dependency pins, and `python3 scripts/check-clean-source.py` for a source-only rebuild in a separate target directory. Audit the source boundary in addition to the graph. `bash scripts/verify-g2.sh host|android|ios` runs the separate G2.1 lanes; `all` runs them sequentially. `vault-mobile` must never enable `test-authorization`. `bash scripts/verify-qr.sh host|android|ios|ios-tests` adds the camera review/QR raster checks; the host raster decoder requires macOS Vision.
+- Run `python3 scripts/check-signer-boundary.py` for the independently selected signer graph, `python3 scripts/inspect-dependency-pins.py` for dependency pins, and `python3 scripts/check-clean-source.py` for a source-only rebuild in a separate target directory. Audit the source boundary in addition to the graph. `bash scripts/verify-g2.sh host|android|ios|ios-tests|signing-ui` runs the separate G2.1 lanes; `all` runs them sequentially and includes the signing UI gate. `vault-mobile` must never enable `test-authorization`. `bash scripts/verify-qr.sh host|android|ios|ios-tests` adds the camera review/QR raster checks; the host raster decoder requires macOS Vision.
 - Use `fvm flutter`, never bare `flutter`. Flutter 3.47.2 and Rust 1.97.1 are pinned. Do not copy Vizor-specific form-factor defines into this project unless it actually implements that build contract.
 - Private companion tooling checks are `python3 scripts/test-private-companion-source.py`, `python3 scripts/test-vizor-integration-verifier.py` and `python3 scripts/test-companion-validation-snapshot.py`; synthetic orchestration tests are separate from the actual direct-source Cargo lane.
 - Rust changes require focused tests plus formatting/static checks for the affected crate. Use authoritative upstream APIs and pin the exact Zcash/PCZT dependency revisions.
@@ -34,6 +34,39 @@ exchange remain separate acceptance gates.
 - Device interaction has one owner. Use release builds for physical acceptance and `devicectl` for agreed iOS installation; it does not apply to Android. Installation requires an agreed test device and delivery scope. Do not enable debugging, reset a device, or interrupt a running user app without authorization.
 - Report validation by layer: core, transport, Android build/device/distribution, iOS build/device/distribution, and Vizor integration. A pass in one layer or platform must not become an overall readiness claim.
 - Before committing, inspect `git status --short` and staged diff. PR titles must not include `[codex]`, `[desktop]`, or `[mobile]`. Set an assignee to the user's account only when an issue/PR workflow is requested and the identity is known.
+
+### Signing UI execution gate
+
+`scripts/signing-ui-cases.json` is the closed six-slot manifest for Android and
+iOS ordinary, ordered-batch, and voting completion. Voting requires both its
+single- and multi-member UI invocations, so the six semantic cases contain
+eight exact executions. `run-case` consumes a local run-plan JSON, runs its
+build command first, then runs every exact platform UI command itself. Each UI
+command must freshly create its normalized result only after the existing
+original-PCZT verifier and terminal UI observation succeed. The receipt records
+the exact clean source, app/test artifacts, build and test exit statuses,
+selected tests, test counts, visible `Done`/locked-Home equivalent, and verifier
+receipts.
+
+```bash
+python3 scripts/verify-signing-ui-gate.py run-case \
+  --case <case-id> --plan <run-plan.json> \
+  --output <receipt-directory>
+
+VAULT_SIGNING_UI_RECEIPTS=<receipt-directory> \
+  bash scripts/verify-g2.sh signing-ui
+```
+
+The run plan uses schema `vizor.signing-ui-run-plan.v1` and contains `caseId`,
+one `buildCommand`, and the manifest-ordered `invocations`; every invocation has
+`id`, `command`, and the result path that its command will freshly create. The
+evaluator requires exactly six fresh receipts bound to the current source and
+manifest. A nonzero build/test command, build-only result, broad or wrong selector,
+zero/missing test, skip, expected failure, stale source/build, absent terminal
+observation, or absent original-PCZT verification fails. The historical signed
+Simulator `RunnerTests` 450/450 result is a separate unit suite and supplies no
+receipt here. An unimplemented manifest slot also fails before receipt review;
+do not replace it with a nearby test or a catalog-only claim.
 
 ### Companion production compilation evidence
 
@@ -70,6 +103,7 @@ python3 scripts/check-clean-source.py
 bash scripts/verify-g2.sh host
 bash scripts/verify-g2.sh android
 bash scripts/verify-g2.sh ios
+bash scripts/verify-g2.sh signing-ui
 bash scripts/verify-qr.sh host
 ```
 
