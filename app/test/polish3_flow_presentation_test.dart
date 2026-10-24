@@ -322,14 +322,14 @@ void main() {
         final (fullIntent, compactCaption) = switch (scenario) {
           'multiple-recipient-review' => (
             'Slide to send 0.0004 ZEC',
-            'Send',
+            'Slide to send 0.0004 ZEC',
           ),
           'migration-private-round-1-review' => (
             'Slide to keep in wallet',
             'Keep in wallet',
           ),
           'voting-round-2-review' => ('Slide to delegate', 'Delegate'),
-          _ => ('Slide to send 0.002 ZEC', 'Send'),
+          _ => ('Slide to send 0.002 ZEC', 'Slide to send 0.002 ZEC'),
         };
         final slide = tester.widget<SlideToApprove>(
           find.byType(SlideToApprove),
@@ -337,14 +337,32 @@ void main() {
         expect(slide.label, fullIntent);
         expect(slide.compactLabel, compactCaption);
         expect(find.bySemanticsLabel(fullIntent), findsOneWidget);
-        expect(
-          tester
-              .widget<Text>(
-                find.byKey(const ValueKey('slide-to-approve-label')),
-              )
-              .data,
-          viewport.textScale == 2 ? compactCaption : fullIntent,
-        );
+        final renderedCaption = find
+            .descendant(
+              of: find.byKey(const ValueKey('slide-to-approve-label')),
+              matching: find.byType(RichText),
+              matchRoot: true,
+            )
+            .evaluate()
+            .map(
+              (element) => (element.widget as RichText).text.toPlainText(
+                includeSemanticsLabels: false,
+              ),
+            )
+            .join();
+        if (fullIntent.startsWith('Slide to send ')) {
+          expect(renderedCaption, contains('Slide to send'));
+          expect(renderedCaption, contains('ZEC'));
+          expect(
+            renderedCaption.replaceAll(RegExp(r'[^0-9.]'), ''),
+            fullIntent.replaceAll(RegExp(r'[^0-9.]'), ''),
+          );
+        } else {
+          expect(
+            renderedCaption,
+            viewport.textScale == 2 ? compactCaption : fullIntent,
+          );
+        }
         if (scenario == 'multiple-recipient-review') {
           final route = tester.widget<ReviewRoute>(find.byType(ReviewRoute));
           expect(route.destinations, hasLength(1));

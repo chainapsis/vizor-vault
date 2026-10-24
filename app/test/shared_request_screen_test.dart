@@ -122,6 +122,54 @@ Map<String, dynamic> _nativeMigrationReview([
   };
 }
 
+void _expectApprovalNumeralLines(WidgetTester tester, String exact) {
+  final label = find.byKey(const ValueKey('slide-to-approve-label'));
+  final paragraphs = find.descendant(
+    of: label,
+    matching: find.byType(RichText),
+    matchRoot: true,
+  );
+  final glyphs = <({String char, Rect rect})>[];
+  final visible = StringBuffer();
+  final track = tester.getRect(find.byKey(const ValueKey('slide-to-approve-control')));
+  for (final element in paragraphs.evaluate()) {
+    final paragraph = element.renderObject! as RenderParagraph;
+    final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
+    visible.write(text);
+    for (var index = 0; index < text.length; index++) {
+      if (!RegExp(r'[0-9.]').hasMatch(text[index])) continue;
+      final boxes = paragraph.getBoxesForSelection(TextSelection(baseOffset: index, extentOffset: index + 1));
+      expect(boxes, hasLength(1), reason: 'Each visible amount character must be laid out');
+      final rect = boxes.single.toRect().shift(paragraph.localToGlobal(Offset.zero));
+      expect(rect.left, greaterThanOrEqualTo(track.left - 1));
+      expect(rect.right, lessThanOrEqualTo(track.right + 1));
+      expect(rect.top, greaterThanOrEqualTo(track.top - 1));
+      expect(rect.bottom, lessThanOrEqualTo(track.bottom + 1));
+      glyphs.add((char: text[index], rect: rect));
+    }
+  }
+  expect(visible.toString(), contains('Slide to send'));
+  expect(visible.toString(), contains('ZEC'));
+  expect(glyphs.map((g) => g.char).join(), exact,
+    reason: 'The visible control retains every exact digit and the decimal point');
+  final dot = glyphs.indexWhere((g) => g.char == '.');
+  final integer = dot == -1 ? glyphs : glyphs.sublist(0, dot);
+  final fraction = dot == -1 ? <({String char, Rect rect})>[] : glyphs.sublist(dot + 1);
+  for (final run in [integer, fraction]) {
+    if (run.isEmpty) continue;
+    for (final glyph in run) {
+      expect((glyph.rect.center.dy - run.first.rect.center.dy).abs(), lessThan(1),
+        reason: 'Only the decimal boundary may reflow; never split the integer or fractional digits');
+    }
+  }
+  if (dot != -1) {
+    final y = glyphs[dot].rect.center.dy;
+    expect((y - integer.last.rect.center.dy).abs() < 1 ||
+        (y - fraction.first.rect.center.dy).abs() < 1, isTrue,
+      reason: 'The decimal point must stay with one complete numeric run');
+  }
+}
+
 Map<String, dynamic> _event(
   String id,
   String phase,
@@ -573,9 +621,9 @@ void main() {
       expect(find.text('1 of 2'), findsNothing);
       final slide = tester.widget<SlideToApprove>(find.byType(SlideToApprove));
       expect(slide.label, 'Slide to send 0.00075 ZEC');
-      expect(slide.compactLabel, 'Send');
+      expect(slide.compactLabel, 'Slide to send 0.00075 ZEC');
       expect(find.bySemanticsLabel('Slide to send 0.00075 ZEC'), findsOneWidget);
-      expect(tester.widget<Text>(find.byKey(const ValueKey('slide-to-approve-label'))).data, viewport.textScale == 2 ? 'Send' : 'Slide to send 0.00075 ZEC');
+      _expectApprovalNumeralLines(tester, '0.00075');
       if (const bool.fromEnvironment('POLISH3_FLOW_CAPTURE')) {
         final scroll = tester.widget<SingleChildScrollView>(find.byKey(const ValueKey('shared-request-scroll'))).controller!;
         var segment = 0;
@@ -634,11 +682,14 @@ void main() {
         await _reachReview(tester, value);
         final slide = tester.widget<SlideToApprove>(find.byType(SlideToApprove));
         expect(slide.label, 'Slide to send $exact ZEC');
-        expect(slide.compactLabel, 'Send');
+        expect(slide.compactLabel, 'Slide to send $exact ZEC');
+        final frozen = value.controller.review!;
+        expect(slide.binding,
+          '${value.id}:${frozen.binding.toChannelValue().values.join(':')}:${value.controller.approvalAttempt}');
+        expect(value.finishCalls, 0, reason: 'Rendering never requests protected signing access');
+        expect(value.controller.phase, RequestPhase.reviewing);
         expect(find.bySemanticsLabel('Slide to send $exact ZEC'), findsOneWidget);
-        final visible = tester.widget<Text>(find.byKey(const ValueKey('slide-to-approve-label'))).data!;
-        expect(visible, viewport.textScale == 2 ? 'Send' : 'Slide to send $exact ZEC');
-        if (viewport.textScale == 2) expect(RegExp(r'[0-9]').hasMatch(visible), isFalse);
+        _expectApprovalNumeralLines(tester, exact);
         expect(tester.widget<ReviewActionAmount>(find.byType(ReviewActionAmount)).amountZat, amount);
         expect(tester.getSemantics(find.byKey(const ValueKey('review-action-amount'))).label, 'Send $exact ZEC');
         final number = tester.widget<RichText>(find.descendant(
