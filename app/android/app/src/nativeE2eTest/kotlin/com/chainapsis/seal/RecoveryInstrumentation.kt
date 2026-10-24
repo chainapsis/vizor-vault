@@ -370,6 +370,9 @@ class RecoveryInstrumentation : Instrumentation() {
             var accessibilitySibling: View? = null
             waitForIdleSync()
             check(targetContext.packageName == "com.chainapsis.seal.e2e")
+            check(targetContext.packageManager.getApplicationIcon(targetContext.packageName)
+                is android.graphics.drawable.AdaptiveIconDrawable)
+            report.putBoolean("nativeRoninAdaptiveIconSelected", true)
             stage = "atomic vault publication"
             verifyAtomicPublication(activity)
             stage = "read-only vault inventory"
@@ -1687,8 +1690,8 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         try {
             stage = "direct native dice base preview"
-            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down the recomputation base" } }
-            click(activity, "I've written all 24 base words")
+            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your starting words" } }
+            click(activity, "I've written all 24 starting words")
 
             stage = "direct native dice entry"
             await { descendants(activity.window.decorView).any { it is TextView && it.text == "Enter physical dice rolls" } }
@@ -1800,7 +1803,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.beginCreateDice()
         }
         stage = "public dice recomputation base"
-        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down the recomputation base" } }
+        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your starting words" } }
         val overlay = mainNowResult {
             descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
         }
@@ -1810,7 +1813,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(overlay.importantForContentCapture == View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS)
         }
         capture(activity, report, "diceBasePng")
-        click(activity, "I've written all 24 base words")
+        click(activity, "I've written all 24 starting words")
         stage = "six fixed physical dice controls"
         await { descendants(activity.window.decorView).any { it is TextView && it.text == "Enter physical dice rolls" } }
         mainNow {
@@ -1912,8 +1915,8 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.recoveryNativeOverride = discontinuous
             activity.beginCreateDice()
         }
-        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down the recomputation base" } }
-        click(activity, "I've written all 24 base words")
+        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your starting words" } }
+        click(activity, "I've written all 24 starting words")
         click(activity, "1")
         await { activity.recoveryResult != null && descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
         mainNow {
@@ -2749,7 +2752,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .filterIsInstance<AndroidPassphraseOverlay>()
                 .single()
             val inputs = descendants(overlay).filterIsInstance<android.widget.EditText>().toList()
-            check(inputs.map { it.hint.toString() } == listOf("Passphrase", "Confirm passphrase"))
+            check(inputs.map { it.contentDescription.toString() } == listOf("Passphrase", "Confirm passphrase"))
             checkPassphraseInputPrivacy(inputs)
             inputs[0].setText("Café")
             inputs[1].setText("Cafe\u0301")
@@ -5356,6 +5359,11 @@ class RecoveryInstrumentation : Instrumentation() {
         deny(activity)
         await { activity.testAuth.dialog == null && descendants(checkNotNull(overlay())).filterIsInstance<Button>().any { it.text == "Remove wallet" && it.isEnabled } }
         check(mainNowResult { overlay() === sameOverlay }); check(completed == null)
+        mainNow {
+            check(descendants(checkNotNull(overlay())).filterIsInstance<TextView>().any {
+                it.text == "Removal not completed. Nothing was removed. Try again or keep this wallet." && it.isShown
+            })
+        }
         paths.forEachIndexed { index, path -> check(Files.readAllBytes(path).contentEquals(original[index])) }
         click(activity, "Remove wallet"); allow(activity)
         await { completed != null && overlay() == null && !AndroidVaultStorageGate.process.removalPending }
@@ -5442,6 +5450,9 @@ class RecoveryInstrumentation : Instrumentation() {
             launch("73".repeat(32)); consent(); click(activity, "Remove wallet"); allow(activity)
             check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
             mainNow {
+                val busyClose = descendants(checkNotNull(overlay())).filterIsInstance<Button>().single { it.text == "Close" }
+                check(!busyClose.isEnabled && !busyClose.hasOnClickListeners())
+                check(descendants(checkNotNull(overlay())).filterIsInstance<Button>().none { it.text == "Keep wallet" })
                 check(activity.testAuth.dialog == null)
                 check(AndroidVaultStorageGate.process.removalPending)
                 check(runCatching { AndroidVaultStorageGate.process.reserveOwner() }.exceptionOrNull() is VaultFailure)
@@ -5646,7 +5657,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow {
             val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
             val inputs = descendants(overlay).filterIsInstance<android.widget.EditText>().toList()
-            check(inputs.map { it.hint.toString() } == listOf("Passphrase", "Confirm passphrase"))
+            check(inputs.map { it.contentDescription.toString() } == listOf("Passphrase", "Confirm passphrase"))
             checkPassphraseInputPrivacy(inputs)
             inputs[0].setText(publicPassphrase)
             inputs[1].setText(mismatch)
@@ -6888,7 +6899,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     .single()
                 val target = descendants(overlay).single {
                     when (it) {
-                        is android.widget.EditText -> it.hint.toString() == label
+                        is android.widget.EditText -> it.contentDescription.toString() == label
                         is android.widget.Button -> it.text.toString() == label
                         else -> false
                     }
@@ -7578,7 +7589,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val overlay = descendants(activity.window.decorView)
                 .filterIsInstance<AndroidPassphraseOverlay>().single()
             val inputs = descendants(overlay).filterIsInstance<EditText>().toList()
-            check(inputs.map { it.hint.toString() } == listOf("Passphrase", "Confirm passphrase"))
+            check(inputs.map { it.contentDescription.toString() } == listOf("Passphrase", "Confirm passphrase"))
             checkPassphraseInputPrivacy(inputs)
             val publicProbe = "public masking probe 42"
             try {
@@ -7592,6 +7603,12 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(input.filterTouchesWhenObscured)
                     check(!input.isTextSelectable)
                     input.setText(publicProbe)
+                    val fieldLabel = descendants(overlay).filterIsInstance<TextView>().single {
+                        it !is EditText && it.labelFor == input.id
+                    }
+                    check(fieldLabel.isShown && fieldLabel.text == input.contentDescription) {
+                        "A filled passphrase field must retain its visible label"
+                    }
                     val transformation = input.transformationMethod
                     check(transformation is android.text.method.PasswordTransformationMethod) {
                         "Passphrase fields must retain the platform password transformation"
@@ -7603,7 +7620,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     }
                     val node = input.createAccessibilityNodeInfo()
                     try {
-                        check(node.isPassword && node.text == null && node.contentDescription == input.hint)
+                        check(node.isPassword && node.text == null && node.contentDescription == input.contentDescription)
                     } finally {
                         node.recycle()
                     }

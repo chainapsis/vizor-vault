@@ -35,6 +35,9 @@ internal class AndroidRetirementOverlay(
     private val primary = Button(activity)
     private val cancelButton = Button(activity)
     private val status = TextView(activity)
+    private val title = text("Remove wallet from this phone", 28f, semibold, ink).apply {
+        isAccessibilityHeading = true
+    }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var disabled = false
     private var authenticating = false
@@ -55,9 +58,7 @@ internal class AndroidRetirementOverlay(
         val scroll = ScrollView(activity).apply { isFillViewport = true; isSaveEnabled = false
             addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        column.addView(text("Remove wallet from this phone", 28f, semibold, ink).apply {
-            isAccessibilityHeading = true
-        })
+        column.addView(title)
         column.addView(text("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.", 16f, regular, body), row(20))
         column.addView(text("If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again.", 16f, regular, body), row(16))
         column.addView(text("Only this phone’s copy is removed. Any other copies are unchanged.", 14f, regular, body), row(16))
@@ -79,19 +80,23 @@ internal class AndroidRetirementOverlay(
         }
         column.addView(primary, row(20))
         cancelButton.apply {
-            text = "Keep wallet"; isAllCaps = false; typeface = medium
+            isAllCaps = false; typeface = medium
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTextColor(Color.parseColor(if (dark) "#151B1D" else "#F8F7F3"))
             minHeight = dp(56); filterTouchesWhenObscured = true
             backgroundTintList = null
-            background = nativeRecoveryControl(Color.parseColor(if (dark) "#E7ECE8" else "#283334"),
-                Color.parseColor(if (dark) "#151B1D" else "#F8F7F3"), dp(14).toFloat(), dp(2))
             setOnClickListener { if (!disabled && !authenticating) cancel?.invoke() }
         }
+        updateDismissPresentation(false)
         column.addView(cancelButton, row(12))
         status.apply {
             typeface = regular; setTextColor(body); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (dark) "#1D2527" else "#F0F1ED"))
+                cornerRadius = dp(14).toFloat()
+            }
+            visibility = View.GONE
         }
         column.addView(status, row(16))
     }
@@ -112,8 +117,11 @@ internal class AndroidRetirementOverlay(
         authenticating = pending
         acknowledgment.isEnabled = !pending
         cancelButton.isEnabled = !pending
+        updateDismissPresentation(pending)
         enablePrimary(!pending && acknowledgment.isChecked)
-        status.text = if (pending) "Unlock your phone to remove this wallet." else ""
+        status.visibility = View.VISIBLE
+        status.text = if (pending) "Unlock your phone to remove this wallet."
+            else "Removal not completed. Nothing was removed. Try again or keep this wallet."
     }
 
     fun disable() {
@@ -121,7 +129,10 @@ internal class AndroidRetirementOverlay(
         acknowledgment.isEnabled = false; primary.isEnabled = false; cancelButton.isEnabled = false
         enablePrimary(false)
         primary.setOnClickListener(null); cancelButton.setOnClickListener(null)
-        status.text = "Finishing on this phone…"
+        updateDismissPresentation(true)
+        title.setText(R.string.native_wallet_finishing_title)
+        status.visibility = View.VISIBLE
+        status.setText(R.string.native_wallet_finishing_message)
     }
 
     fun detach(): Result<Unit> = runCatching {
@@ -137,6 +148,14 @@ internal class AndroidRetirementOverlay(
     override fun onDetachedFromWindow() {
         if (!detached) cancel?.invoke()
         super.onDetachedFromWindow()
+    }
+
+    private fun updateDismissPresentation(busy: Boolean) {
+        cancelButton.text = if (busy) "Close" else "Keep wallet"
+        val fill = if (busy) ground else Color.parseColor(if (dark) "#E7ECE8" else "#283334")
+        val ink = if (busy) body else Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
+        cancelButton.setTextColor(ink)
+        cancelButton.background = nativeRecoveryControl(fill, ink, dp(14).toFloat(), dp(2))
     }
 
     private fun text(value: String, size: Float, font: Typeface, color: Int) = TextView(activity).apply {
