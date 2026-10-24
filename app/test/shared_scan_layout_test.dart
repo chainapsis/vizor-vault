@@ -21,6 +21,30 @@ const _viewports = <CaptureViewport>[
     brightness: Brightness.dark,
   ),
   (
+    name: '320-short-light',
+    size: Size(320, 568),
+    textScale: 1,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '320-short-dark',
+    size: Size(320, 568),
+    textScale: 1,
+    brightness: Brightness.dark,
+  ),
+  (
+    name: '375-short-light',
+    size: Size(375, 667),
+    textScale: 1,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '375-short-dark',
+    size: Size(375, 667),
+    textScale: 1,
+    brightness: Brightness.dark,
+  ),
+  (
     name: '320-200-light',
     size: Size(320, 568),
     textScale: 2,
@@ -35,30 +59,49 @@ const _viewports = <CaptureViewport>[
 ];
 
 const _states =
-    <({String name, String message, String? contextLabel, double? progress})>[
+    <
+      ({
+        String name,
+        String message,
+        String? contextLabel,
+        double? progress,
+        bool verifying,
+      })
+    >[
       (
         name: 'neutral',
         message: UnifiedScanController.guidance,
         contextLabel: null,
         progress: null,
+        verifying: false,
       ),
       (
         name: 'selected',
         message: 'Receiving request… 75% estimated',
         contextLabel: null,
         progress: .75,
+        verifying: false,
       ),
       (
         name: 'unsupported',
         message: UnifiedScanController.unsupportedMessage,
         contextLabel: null,
         progress: null,
+        verifying: false,
       ),
       (
         name: 'continuation',
         message: 'Point your camera at the request',
         contextLabel: 'Request 2 of 3',
         progress: null,
+        verifying: false,
+      ),
+      (
+        name: 'verifying',
+        message: 'Checking this request…',
+        contextLabel: 'Request 2 of 3',
+        progress: null,
+        verifying: true,
       ),
     ];
 
@@ -79,6 +122,7 @@ void main() {
             String message,
             String? contextLabel,
             double? progress,
+            bool verifying,
           })
           state,
         ) async {
@@ -96,6 +140,7 @@ void main() {
                   message: state.message,
                   contextLabel: state.contextLabel,
                   progress: state.progress,
+                  verifying: state.verifying,
                   onCancel: () async {},
                 ),
               ),
@@ -105,12 +150,8 @@ void main() {
           expect(tester.takeException(), isNull);
         }
 
-        final baseline =
-            <
-              double,
-              ({Rect camera, Rect context, Rect message, Rect progress})
-            >{};
-        double? baselineMaximum;
+        ({Rect title, Rect camera, Rect context, Rect message, Rect progress})?
+        baseline;
         for (final state in _states) {
           await pump(state);
           final scroll = tester.state<ScrollableState>(
@@ -122,54 +163,107 @@ void main() {
                 .first,
           );
           final maximum = scroll.position.maxScrollExtent;
-          baselineMaximum ??= maximum;
-          expect(maximum, baselineMaximum);
-          final offsets = <double>[0, if (maximum > 0) maximum];
-          for (final offset in offsets) {
-            scroll.position.jumpTo(offset);
-            await tester.pump();
-            final geometry = (
-              camera: tester.getRect(
-                find.byKey(const ValueKey('scan-viewport-square')),
-              ),
-              context: tester.getRect(
-                find.byKey(const ValueKey('shared-scan-context-slot')),
-              ),
-              message: tester.getRect(
-                find.byKey(const ValueKey('shared-scan-message-slot')),
-              ),
-              progress: tester.getRect(
-                find.byKey(const ValueKey('shared-scan-progress')),
-              ),
-            );
-            final expected = baseline[offset];
-            if (expected == null) {
-              baseline[offset] = geometry;
-            } else {
-              expect(geometry.camera, expected.camera);
-              expect(geometry.context, expected.context);
-              expect(geometry.message, expected.message);
-              expect(geometry.progress, expected.progress);
-            }
-            expect(find.text('Cancel').hitTestable(), findsOneWidget);
-            expect(tester.takeException(), isNull);
-            await captureDesignSurface(
-              tester,
-              boundaryKey: boundary,
-              scenario:
-                  'shared-scan-${state.name}-${offset == 0 ? 'top' : 'bottom'}',
-              viewport: viewport,
-              primaryControls: const ['Cancel'],
-              evidence: {
-                'cameraInput': 'synthetic black widget surface',
-                'nativeCameraClaimed': false,
-                'physicalAndroidSurfaceFlashVerified': false,
-                'scrollOffset': offset,
-                'maximumScrollExtent': maximum,
-                'contextLabel': state.contextLabel,
-              },
+          expect(maximum, 0);
+          final geometry = (
+            title: tester.getRect(find.text('Scan request')),
+            camera: tester.getRect(
+              find.byKey(const ValueKey('scan-viewport-square')),
+            ),
+            context: tester.getRect(
+              find.byKey(const ValueKey('shared-scan-context-slot')),
+            ),
+            message: tester.getRect(
+              find.byKey(const ValueKey('shared-scan-message-slot')),
+            ),
+            progress: tester.getRect(
+              find.byKey(const ValueKey('shared-scan-progress')),
+            ),
+          );
+          final expected = baseline;
+          if (expected == null) {
+            baseline = geometry;
+          } else {
+            expect(geometry.title, expected.title);
+            expect(geometry.camera, expected.camera);
+            expect(geometry.context, expected.context);
+            expect(geometry.message, expected.message);
+            expect(geometry.progress, expected.progress);
+          }
+
+          final dock = tester.getRect(
+            find.byKey(const ValueKey('shared-scan-action-dock')),
+          );
+          final actualMessage = tester.getRect(find.text(state.message));
+          expect(geometry.camera.width, geometry.camera.height);
+          expect(
+            geometry.camera.top,
+            greaterThanOrEqualTo(geometry.title.bottom),
+          );
+          expect(geometry.camera.bottom, lessThanOrEqualTo(dock.top));
+          expect(
+            actualMessage.top,
+            greaterThanOrEqualTo(geometry.camera.bottom),
+          );
+          expect(actualMessage.bottom, lessThanOrEqualTo(dock.top));
+          expect(geometry.progress.bottom, lessThanOrEqualTo(dock.top));
+          expect(
+            find.byKey(const ValueKey('scan-viewport-square')).hitTestable(),
+            findsOneWidget,
+          );
+          expect(find.text(state.message).hitTestable(), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('shared-scan-progress')).hitTestable(),
+            findsOneWidget,
+          );
+          expect(find.text('Cancel').hitTestable(), findsOneWidget);
+          if (state.contextLabel != null) {
+            expect(
+              find.text(state.contextLabel!).hitTestable(),
+              findsOneWidget,
             );
           }
+          if (state.name == 'continuation') {
+            final nodes = _semanticsNodes(tester);
+            expect(
+              nodes.any(
+                (node) =>
+                    node.label ==
+                    'Request 2 of 3. '
+                        'Point your camera at the request',
+              ),
+              isTrue,
+            );
+          }
+          expect(tester.takeException(), isNull);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'shared-scan-${state.name}',
+            viewport: viewport,
+            primaryControls: const ['Cancel'],
+            evidence: {
+              'cameraInput': 'synthetic black widget surface',
+              'nativeCameraClaimed': false,
+              'physicalAndroidSurfaceFlashVerified': false,
+              'scrollOffset': scroll.position.pixels,
+              'maximumScrollExtent': maximum,
+              'contextLabel': state.contextLabel,
+              'cameraRect': [
+                geometry.camera.left,
+                geometry.camera.top,
+                geometry.camera.width,
+                geometry.camera.height,
+              ],
+              'messageRect': [
+                actualMessage.left,
+                actualMessage.top,
+                actualMessage.width,
+                actualMessage.height,
+              ],
+              'progressBottom': geometry.progress.bottom,
+              'dockTop': dock.top,
+            },
+          );
 
           expect(
             tester
@@ -185,23 +279,24 @@ void main() {
                   find.byKey(const ValueKey('shared-scan-progress')),
                 )
                 .value,
-            state.progress ?? 0,
+            state.verifying ? 1 : state.progress ?? 0,
           );
         }
 
         if (viewport.textScale == 2) {
-          expect(baselineMaximum, greaterThan(0));
+          expect(baseline!.camera.width, greaterThanOrEqualTo(100));
+          expect(
+            tester.getRect(find.text('Checking this request…')).bottom,
+            lessThanOrEqualTo(
+              tester
+                  .getRect(
+                    find.byKey(const ValueKey('shared-scan-action-dock')),
+                  )
+                  .top,
+            ),
+          );
         }
         final nodes = _semanticsNodes(tester);
-        expect(
-          nodes.any(
-            (node) =>
-                node.label ==
-                'Request 2 of 3. '
-                    'Point your camera at the request',
-          ),
-          isTrue,
-        );
         expect(
           nodes.where(
             (node) =>
