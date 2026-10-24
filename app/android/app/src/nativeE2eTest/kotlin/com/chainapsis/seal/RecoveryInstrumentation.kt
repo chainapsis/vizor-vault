@@ -5582,7 +5582,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter("View recovery words")
         activateFlutterAssistive("Slide to view words"); allow(activity)
         awaitFlutter("Your wallet data didn't pass its check")
-        check(flutterNode("Inspect storage again") == null)
+        check(flutterNode("Check again") == null)
         openFinal(); remove()
 
         stage = "Flutter fresh restoration after exact removed receipt and empty proof"
@@ -6451,7 +6451,7 @@ class RecoveryInstrumentation : Instrumentation() {
         // Direct component prompts are outside Flutter's private-operation
         // state and can leave a public unavailable observation. Resolve it
         // through the real public retry before starting this app-owned intent.
-        if (flutterNode("Inspect storage again") != null) clickFlutter("Inspect storage again")
+        if (flutterNode("Check again") != null) clickFlutter("Check again")
         revealFlutter("View recovery words")
         val path = activity.testRoot.resolve("vault/vault.bin")
         val corrupted = Files.readAllBytes(path)
@@ -6464,7 +6464,7 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitFlutter("Your wallet data didn't pass its check")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
-        check(flutterNode("Inspect storage again") == null)
+        check(flutterNode("Check again") == null)
         check(flutterNode("Create wallet") == null)
         clickFlutter("Review recovery steps")
         awaitFlutter("Recover on another signer")
@@ -6478,7 +6478,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Protect a fresh wallet")
         clickFlutter("Back to wallet check")
         awaitFlutter("Your wallet data didn't pass its check")
-        check(flutterNode("Inspect storage again") == null)
+        check(flutterNode("Check again") == null)
         check(Files.readAllBytes(path).contentEquals(corrupted))
         check(Files.exists(path.parent.resolve("vault.expected")) && activity.testKeys.contains())
         corrupted.fill(0)
@@ -6708,7 +6708,7 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         // Only known public UI labels and structural test state enter diagnostics.
-        val visible = listOf("Vault locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "To your wallet app", "Create wallet", "Other options",
+        val visible = listOf("Wallet locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "To your wallet app", "Create wallet", "Other options",
             "Review payment", "Review transactions", "Review shielding", "Review migration",
             "Delegate voting power", "Show to your wallet app",
             "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
