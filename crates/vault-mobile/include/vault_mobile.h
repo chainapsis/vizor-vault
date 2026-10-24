@@ -276,6 +276,18 @@ VaultRoundDeliveryResult vault_round_mark_delivery_lost(VaultRoundResponseHandle
 uint32_t vault_round_conceal_request(VaultNativeToken request_retire);
 uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);
 
+/* One neutral camera owner transferred exactly once into address verification
+ * or round-zero request intake. Adoption preserves the original native QR
+ * lifetime, returns a fresh selected token, and invalidates the neutral token.
+ * Invalid coarse input leaves neutral ownership live. Round adoption replays
+ * the supplied first fragment once and returns post-replay frame_state 1, 2 or
+ * 3; it does not acknowledge camera stop or hidden presentation. */
+VaultQrLifetimeLeaseResult vault_unified_scan_begin(void);
+VaultQrLifetimeLeaseResult vault_unified_scan_adopt_address(
+    VaultNativeToken neutral, const uint8_t *address, size_t len);
+VaultRoundScanResult vault_unified_scan_adopt_round(
+    VaultNativeToken neutral, const uint8_t *fragment, size_t len);
+
 /* Schema-2 single-transaction path. Scanning is keyless. A complete kind-2
  * message is structurally preflighted before the platform stops and hides the
  * camera, acknowledges that transition, and verifies the review using only

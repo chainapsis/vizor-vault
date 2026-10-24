@@ -1,6 +1,9 @@
 //! Closed C adapter for the native signing-round owner.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::Mutex,
+};
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -13,15 +16,17 @@ use vault_protocol::{
     MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
     MAX_SIGNING_ROUND_MEMBERS, MAX_UR_FRAGMENT_BYTES,
 };
+use zeroize::Zeroizing;
 
 use crate::{
-    MAX_OUTPUT_BYTES, VaultMobileBuffer,
+    MAX_OUTPUT_BYTES, OWNER, SessionOwner, VaultMobileBuffer,
     native_api::{VaultNativeRollbackResult, VaultNativeStatus, VaultNativeToken},
     round_api::{
         self, RoundDeliveryState, RoundHiddenHandle, RoundHiddenOutcome, RoundLease,
-        RoundRequestRetireToken, RoundResponseHandle, RoundReviewHandle, RoundScanFrameStatus,
-        RoundScanHandle, RoundScanPhase, RoundTerminalCancelToken,
+        RoundRequestRetireToken, RoundResponseHandle, RoundReviewHandle, RoundScanFrameResult,
+        RoundScanFrameStatus, RoundScanHandle, RoundScanPhase, RoundTerminalCancelToken,
     },
+    viewing_api,
 };
 
 const FRAME_INCOMPLETE: u32 = 1;
@@ -58,7 +63,7 @@ fn closed_round_review_bytes(facts: usize) -> Option<usize> {
     Some(closed_round_member_review_bytes()?.max(closed_round_aggregate_review_bytes(facts)?))
 }
 
-fn closed_round_limits() -> Result<NativeSigningRoundLimits, VaultNativeStatus> {
+pub(super) fn closed_round_limits() -> Result<NativeSigningRoundLimits, VaultNativeStatus> {
     let facts = closed_round_facts().ok_or(VaultNativeStatus::Internal)?;
     NativeSigningRoundLimits::new(
         CLOSED_ROUND_MEMBERS,
@@ -184,7 +189,7 @@ fn empty_token() -> VaultNativeToken {
 }
 
 impl VaultRoundScanResult {
-    fn error(status: VaultNativeStatus) -> Self {
+    pub(crate) fn error(status: VaultNativeStatus) -> Self {
         Self {
             status,
             scan: empty_token(),
@@ -346,6 +351,112 @@ pub extern "C" fn vault_custody_round_scan_begin() -> VaultRoundScanResult {
     )
 }
 
+fn scan_frame_result(scan: RoundScanHandle, value: RoundScanFrameResult) -> VaultRoundScanResult {
+    let (status, unique_fragments, expected_fragments, frame_state) = match value.status {
+        RoundScanFrameStatus::Incomplete {
+            unique_fragments,
+            expected_fragments,
+        } => (
+            VaultNativeStatus::Pending,
+            unique_fragments,
+            expected_fragments,
+            FRAME_INCOMPLETE,
+        ),
+        RoundScanFrameStatus::Duplicate {
+            unique_fragments,
+            expected_fragments,
+        } => (
+            VaultNativeStatus::Pending,
+            unique_fragments,
+            expected_fragments,
+            FRAME_DUPLICATE,
+        ),
+        RoundScanFrameStatus::RequestReady {
+            unique_fragments,
+            expected_fragments,
+        } => (
+            VaultNativeStatus::Ok,
+            unique_fragments,
+            expected_fragments,
+            FRAME_READY,
+        ),
+    };
+    VaultRoundScanResult {
+        status,
+        scan: token(scan.bytes()),
+        unique_fragments,
+        expected_fragments,
+        lifetime_kind: value.lifetime_kind,
+        remaining_ms: value.remaining_ms,
+        frame_state,
+    }
+}
+
+/// Transfers a neutral scan into round-zero intake and replays the frozen
+/// first frame exactly once. Coarse invalid UR input preserves the neutral
+/// owner; failures after transfer synchronously retire the fresh round owner.
+/// # Safety
+/// `fragment` must identify a readable, immutable `len`-byte region for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_unified_scan_adopt_round(
+    neutral: VaultNativeToken,
+    fragment: *const u8,
+    len: usize,
+) -> VaultRoundScanResult {
+    let _network_entry = crate::network_api::entry();
+    catch_result(
+        || {
+            if fragment.is_null() || len == 0 || len > MAX_UR_FRAGMENT_BYTES {
+                return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
+            }
+            // SAFETY: The caller contract and bounds above keep this region valid.
+            let bytes =
+                Zeroizing::new(unsafe { std::slice::from_raw_parts(fragment, len).to_vec() });
+            let Ok(fragment) = std::str::from_utf8(bytes.as_slice()) else {
+                return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
+            };
+            if !fragment.is_ascii()
+                || !fragment.starts_with("ur:bytes/")
+                || fragment.bytes().any(|byte| byte.is_ascii_uppercase())
+            {
+                return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
+            }
+            let limits = match closed_round_limits() {
+                Ok(limits) => limits,
+                Err(status) => return VaultRoundScanResult::error(status),
+            };
+            let adopted = {
+                let mut viewing = match viewing_api::owner().lock() {
+                    Ok(value) => value,
+                    Err(_) => return VaultRoundScanResult::error(VaultNativeStatus::Internal),
+                };
+                let mut session = match OWNER
+                    .get_or_init(|| Mutex::new(SessionOwner::default()))
+                    .lock()
+                {
+                    Ok(value) => value,
+                    Err(_) => return VaultRoundScanResult::error(VaultNativeStatus::Internal),
+                };
+                round_api::adopt_unified_supported_locked(
+                    &mut viewing,
+                    &mut session,
+                    neutral,
+                    limits,
+                )
+            };
+            let begun = match adopted {
+                Ok(value) => value,
+                Err(status) => return VaultRoundScanResult::error(status),
+            };
+            match round_api::replay_unified_first_fragment(begun.scan, fragment) {
+                Ok(value) => scan_frame_result(begun.scan, value),
+                Err(status) => VaultRoundScanResult::error(status),
+            }
+        },
+        || VaultRoundScanResult::error(VaultNativeStatus::Internal),
+    )
+}
+
 /// # Safety
 /// `fragment` must identify a valid, readable region that remains unchanged for
 /// `len` bytes during this call, with no concurrent mutation.
@@ -370,47 +481,7 @@ pub unsafe extern "C" fn vault_round_scan_frame(
             };
             let scan_handle = RoundScanHandle::from_bytes(scan.bytes);
             match round_api::scan_frame(scan_handle, fragment) {
-                Ok(value) => {
-                    let (status, unique_fragments, expected_fragments, frame_state) =
-                        match value.status {
-                            RoundScanFrameStatus::Incomplete {
-                                unique_fragments,
-                                expected_fragments,
-                            } => (
-                                VaultNativeStatus::Pending,
-                                unique_fragments,
-                                expected_fragments,
-                                FRAME_INCOMPLETE,
-                            ),
-                            RoundScanFrameStatus::Duplicate {
-                                unique_fragments,
-                                expected_fragments,
-                            } => (
-                                VaultNativeStatus::Pending,
-                                unique_fragments,
-                                expected_fragments,
-                                FRAME_DUPLICATE,
-                            ),
-                            RoundScanFrameStatus::RequestReady {
-                                unique_fragments,
-                                expected_fragments,
-                            } => (
-                                VaultNativeStatus::Ok,
-                                unique_fragments,
-                                expected_fragments,
-                                FRAME_READY,
-                            ),
-                        };
-                    VaultRoundScanResult {
-                        status,
-                        scan: token(scan_handle.bytes()),
-                        unique_fragments,
-                        expected_fragments,
-                        lifetime_kind: value.lifetime_kind,
-                        remaining_ms: value.remaining_ms,
-                        frame_state,
-                    }
-                }
+                Ok(value) => scan_frame_result(scan_handle, value),
                 Err(status) => VaultRoundScanResult::error(status),
             }
         },
@@ -805,7 +876,7 @@ pub extern "C" fn vault_round_mark_delivery_lost(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::qr_lifetime;
+    use crate::{SessionState, qr_lifetime};
     use std::mem::{align_of, offset_of, size_of};
 
     #[test]
@@ -1039,6 +1110,9 @@ mod tests {
             "VaultRoundDeliveryResult vault_round_mark_delivery_lost(VaultRoundResponseHandle response);",
             "uint32_t vault_round_conceal_request(VaultNativeToken request_retire);",
             "uint32_t vault_round_terminal_cancel(VaultNativeToken terminal_cancel);",
+            "VaultQrLifetimeLeaseResult vault_unified_scan_begin(void);",
+            "VaultQrLifetimeLeaseResult vault_unified_scan_adopt_address( VaultNativeToken neutral, const uint8_t *address, size_t len);",
+            "VaultRoundScanResult vault_unified_scan_adopt_round( VaultNativeToken neutral, const uint8_t *fragment, size_t len);",
         ] {
             assert!(
                 compact.contains(declaration),
@@ -1049,6 +1123,180 @@ mod tests {
 
     fn token_from_scan(scan: round_api::RoundScanHandle) -> VaultNativeToken {
         token(scan.bytes())
+    }
+
+    fn adopt_first(neutral: VaultNativeToken, fragment: &str) -> VaultRoundScanResult {
+        // SAFETY: The owned string remains readable for this call.
+        unsafe { vault_unified_scan_adopt_round(neutral, fragment.as_ptr(), fragment.len()) }
+    }
+
+    #[test]
+    fn unified_round_adoption_replays_first_fragment_once_without_camera_ack() {
+        let _guard = crate::global_c_abi_test_guard();
+        let fragments = round_api::intake_tests::abi_unified_fragments(80);
+        assert!(fragments.len() > 1);
+        let neutral = crate::vault_unified_scan_begin();
+        assert_eq!(neutral.status, VaultNativeStatus::Ok);
+        let first = adopt_first(neutral.lease, &fragments[0]);
+        assert_eq!(first.status, VaultNativeStatus::Pending);
+        assert_eq!(first.frame_state, FRAME_INCOMPLETE);
+        assert_ne!(first.scan.bytes, neutral.lease.bytes);
+        assert_eq!(
+            crate::vault_native_cancel_handle(neutral.lease),
+            VaultNativeStatus::InvalidHandle
+        );
+        let status = vault_round_scan_status(first.scan);
+        assert_eq!(status.status, VaultNativeStatus::Ok);
+        assert_eq!(status.phase, 1);
+        let duplicate = unsafe {
+            vault_round_scan_frame(first.scan, fragments[0].as_ptr(), fragments[0].len())
+        };
+        assert_eq!(duplicate.status, VaultNativeStatus::Pending);
+        assert_eq!(duplicate.frame_state, FRAME_DUPLICATE);
+        assert_eq!(duplicate.unique_fragments, first.unique_fragments);
+        for fragment in &fragments[1..] {
+            // SAFETY: Each owned string remains readable for this call.
+            let _ =
+                unsafe { vault_round_scan_frame(first.scan, fragment.as_ptr(), fragment.len()) };
+        }
+        let ready = vault_round_scan_status(first.scan);
+        assert_eq!(ready.status, VaultNativeStatus::Ok);
+        assert_eq!(ready.phase, 3);
+        assert_eq!(vault_round_cancel_intake(first.scan), VaultNativeStatus::Ok);
+    }
+
+    #[test]
+    fn unified_one_frame_adoption_returns_ready_without_fabricating_stop_receipts() {
+        let _guard = crate::global_c_abi_test_guard();
+        let fragment = round_api::intake_tests::abi_unified_single_fragment();
+        let neutral = crate::vault_unified_scan_begin();
+        let adopted = adopt_first(neutral.lease, &fragment);
+        assert_eq!(adopted.status, VaultNativeStatus::Ok);
+        assert_eq!(adopted.frame_state, FRAME_READY);
+        assert_eq!(
+            (adopted.unique_fragments, adopted.expected_fragments),
+            (1, 1)
+        );
+        let status = vault_round_scan_status(adopted.scan);
+        assert_eq!(status.status, VaultNativeStatus::Ok);
+        assert_eq!(status.phase, 3);
+        assert_eq!(
+            vault_round_cancel_intake(adopted.scan),
+            VaultNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn unified_round_replay_failures_retire_hidden_fresh_token_before_return() {
+        use vault_protocol::{Message, UrFragmentEncoder};
+
+        let _guard = crate::global_c_abi_test_guard();
+        let valid = round_api::intake_tests::abi_unified_fragments(80);
+
+        let malformed_neutral = crate::vault_unified_scan_begin();
+        let malformed = "ur:bytes/example";
+        let malformed_result = adopt_first(malformed_neutral.lease, malformed);
+        assert_eq!(malformed_result.status, VaultNativeStatus::BindingMismatch);
+        assert_eq!(malformed_result.scan.bytes, [0; 32]);
+        let retry = crate::vault_unified_scan_begin();
+        assert_eq!(retry.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            crate::vault_native_cancel_handle(retry.lease),
+            VaultNativeStatus::Ok
+        );
+
+        let account = Message::decode(include_bytes!(
+            "../../../fixtures/native-vault/account-export.cbor"
+        ))
+        .unwrap();
+        let mut encoder = UrFragmentEncoder::new(&account, 400).unwrap();
+        assert_eq!(encoder.fragment_count(), 1);
+        let account_fragment = encoder.next_fragment().unwrap();
+        let account_neutral = crate::vault_unified_scan_begin();
+        let account_result = adopt_first(account_neutral.lease, &account_fragment);
+        assert_eq!(account_result.status, VaultNativeStatus::BindingMismatch);
+        assert_eq!(account_result.scan.bytes, [0; 32]);
+        let retry = crate::vault_unified_scan_begin();
+        assert_eq!(retry.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            crate::vault_native_cancel_handle(retry.lease),
+            VaultNativeStatus::Ok
+        );
+
+        let body = valid[0].split('/').next_back().unwrap();
+        let resource_fragment = format!(
+            "ur:bytes/1-{}/{body}",
+            vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1
+        );
+        let resource_neutral = crate::vault_unified_scan_begin();
+        let resource_result = adopt_first(resource_neutral.lease, &resource_fragment);
+        assert_eq!(resource_result.status, VaultNativeStatus::ResourceLimit);
+        assert_eq!(resource_result.scan.bytes, [0; 32]);
+        let retry = crate::vault_unified_scan_begin();
+        assert_eq!(retry.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            crate::vault_native_cancel_handle(retry.lease),
+            VaultNativeStatus::Ok
+        );
+        let viewing = viewing_api::owner().lock().unwrap();
+        assert!(viewing.closing_round.is_none());
+        assert_eq!(viewing.round_worker_claims, 0);
+        assert!(!viewing.round_worker_fault);
+    }
+
+    #[test]
+    fn unified_round_pretransfer_rejections_preserve_neutral_and_timed_expiry_retires_it() {
+        let _guard = crate::global_c_abi_test_guard();
+        let valid = round_api::intake_tests::abi_unified_fragments(80);
+        let neutral = crate::vault_unified_scan_begin();
+        for rejected in ["not-a-ur", "UR:BYTES/TEST"] {
+            let result = adopt_first(neutral.lease, rejected);
+            assert_eq!(result.status, VaultNativeStatus::InvalidInput);
+            assert_eq!(result.scan.bytes, [0; 32]);
+        }
+        // SAFETY: Pointer validation rejects these shapes before reading bytes.
+        let null = unsafe { vault_unified_scan_adopt_round(neutral.lease, std::ptr::null(), 1) };
+        assert_eq!(null.status, VaultNativeStatus::InvalidInput);
+        let oversized = unsafe {
+            vault_unified_scan_adopt_round(
+                neutral.lease,
+                valid[0].as_ptr(),
+                MAX_UR_FRAGMENT_BYTES + 1,
+            )
+        };
+        assert_eq!(oversized.status, VaultNativeStatus::InvalidInput);
+        assert_eq!(
+            crate::vault_native_cancel_handle(neutral.lease),
+            VaultNativeStatus::Ok
+        );
+
+        assert_eq!(
+            crate::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+            VaultNativeStatus::Ok
+        );
+        let expired = crate::vault_unified_scan_begin();
+        {
+            let mut owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::UnifiedScan(value) = &mut owner.state else {
+                panic!("neutral owner must be active")
+            };
+            value
+                .lifetime
+                .set_deadline_for_test(std::time::Instant::now());
+        }
+        let result = adopt_first(expired.lease, &valid[0]);
+        assert_eq!(result.status, VaultNativeStatus::Expired);
+        assert_eq!(result.scan.bytes, [0; 32]);
+        assert!(matches!(
+            OWNER.get().unwrap().lock().unwrap().state,
+            SessionState::Idle
+        ));
+        let retry = crate::vault_unified_scan_begin();
+        assert_eq!(retry.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            crate::vault_native_cancel_handle(retry.lease),
+            VaultNativeStatus::Ok
+        );
     }
 
     fn c_begin_to_review(nonfinal: bool) -> (VaultRoundHiddenAcknowledgeResult, Vec<u8>) {

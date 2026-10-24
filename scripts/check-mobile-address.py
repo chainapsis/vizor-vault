@@ -47,6 +47,8 @@ def main():
         "vault_mobile_call": ([pointer, ctypes.c_size_t], Buffer),
         "vault_mobile_free": ([Buffer], None),
         "vault_address_scan_begin": ([], QrLifetimeLeaseResult),
+        "vault_unified_scan_begin": ([], QrLifetimeLeaseResult),
+        "vault_unified_scan_adopt_address": ([Token, pointer, ctypes.c_size_t], QrLifetimeLeaseResult),
         "vault_address_validate_candidate": ([pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_custody_verify_address": ([Token, pointer, ctypes.c_size_t], AddressResult),
         "vault_viewing_install_begin": ([], ViewingInstallResult),
@@ -212,6 +214,23 @@ def main():
             ctypes.memset(ctypes.addressof(result), 0, ctypes.sizeof(result))
             results.append({"name":case["name"],"ownership":case["ownership"]})
         address = vectors["cases"][0]["address"].encode()
+        unified = library.vault_unified_scan_begin()
+        assert unified.status == 0 and any(unified.lease.bytes)
+        uri = b"zcash:" + address
+        source = bytes_array(uri)
+        rejected = library.vault_unified_scan_adopt_address(unified.lease, source, len(source))
+        ctypes.memset(source, 0, len(source))
+        assert rejected.status == 1 and not any(rejected.lease.bytes)
+        source = bytes_array(address)
+        adopted = library.vault_unified_scan_adopt_address(unified.lease, source, len(source))
+        ctypes.memset(source, 0, len(source))
+        assert adopted.status == 0 and any(adopted.lease.bytes)
+        assert bytes(adopted.lease.bytes) != bytes(unified.lease.bytes)
+        assert library.vault_native_cancel_handle(unified.lease) == 2
+        result = verify(adopted.lease, address)
+        assert result.status == 0 and result.ownership == 1
+        assert library.vault_native_cancel_handle(adopted.lease) == 0
+        ctypes.memset(ctypes.addressof(result), 0, ctypes.sizeof(result))
         malformed = [b"", b"a" * 128, b"a" * 129, b"\xff", address.upper(), b" " + address, address + b"\n", b"zcash:" + address]
         unsupported = json.loads((ROOT / "fixtures/receive-addresses.json").read_text())
         malformed += [case["address"].encode() for case in unsupported["invalid"] if case["expected_error"] != "address_not_owned"]
@@ -266,6 +285,7 @@ def main():
                   "process viewing unavailable and staged-not-ready rejection",
                   "prepare plaintext cleared before commit","cancelled install stale commit",
                   "viewing invalidation and payload-free address verification",
+                  "neutral invalid-input preservation and fresh exact address transfer",
                   "stale cancellation/verification preserve replacement"],
         "notEstablished":["platform protected retrieval","actual app camera/result flow","OS custody/authentication","private Vizor or physical camera exchange"]},indent=2)+"\n")
     print("Native address C ABI passed for default/rotated/internal/not-owned cases; app and physical acceptance remain separate.")

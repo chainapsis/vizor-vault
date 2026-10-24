@@ -14,6 +14,7 @@ pub(super) struct AddressSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) lifetime: qr_lifetime::QrLifetime,
     stage: AddressStage,
+    unified_selection: Option<unified_scan_api::UnifiedSelection>,
 }
 
 impl Drop for AddressSession {
@@ -101,6 +102,7 @@ impl SessionOwner {
             handle,
             lifetime,
             stage: AddressStage::Scanning,
+            unified_selection: None,
         });
         Ok(VaultNativeToken { bytes: handle })
     }
@@ -154,9 +156,22 @@ impl SessionOwner {
             }
         }
     }
+
+    fn address_unified_selection(
+        &self,
+        handle: VaultNativeToken,
+    ) -> Result<Option<unified_scan_api::UnifiedSelection>, VaultNativeStatus> {
+        let SessionState::Address(current) = &self.state else {
+            return Err(VaultNativeStatus::InvalidHandle);
+        };
+        if current.handle != handle.bytes || current.stage != AddressStage::Verifying {
+            return Err(VaultNativeStatus::InvalidHandle);
+        }
+        Ok(current.unified_selection.clone())
+    }
 }
 
-fn candidate(input: &[u8]) -> Result<&str, VaultNativeStatus> {
+pub(super) fn candidate(input: &[u8]) -> Result<&str, VaultNativeStatus> {
     if input.is_empty() || input.len() > MAX_RECEIVE_ADDRESS_BYTES {
         return Err(VaultNativeStatus::InvalidInput);
     }
@@ -164,6 +179,24 @@ fn candidate(input: &[u8]) -> Result<&str, VaultNativeStatus> {
     vault_core::validate_orchard_only_address_format(selected_network(), address)
         .map_err(|_| VaultNativeStatus::InvalidInput)?;
     Ok(address)
+}
+
+pub(super) fn adopt_unified_locked(
+    viewing: &mut viewing_api::ViewingOwner,
+    session: &mut SessionOwner,
+    neutral: VaultNativeToken,
+    handle: [u8; HANDLE_BYTES],
+) -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeStatus> {
+    unified_scan_api::validate_transfer_locked(viewing, session, neutral, Instant::now())?;
+    let unified = unified_scan_api::take_transfer_locked(session, neutral);
+    let lifetime = unified.lifetime;
+    session.state = SessionState::Address(AddressSession {
+        handle,
+        lifetime,
+        stage: AddressStage::Scanning,
+        unified_selection: Some(unified.selection),
+    });
+    Ok((VaultNativeToken { bytes: handle }, lifetime))
 }
 
 fn compute(
@@ -247,17 +280,31 @@ pub unsafe extern "C" fn vault_custody_verify_address(
         }
         // SAFETY: The native caller owns both immutable borrowed input regions.
         let address = candidate(unsafe { std::slice::from_raw_parts(address, address_len) })?;
-        native_api::with_owner(|owner| owner.address_claim(handle, Instant::now()))??;
+        let unified_selection = native_api::with_owner(|owner| {
+            owner.address_claim(handle, Instant::now())?;
+            owner.address_unified_selection(handle)
+        })??;
         admitted = true;
-        let viewing = viewing_api::snapshot()?;
-        let result = compute(viewing.identity.legacy_account(), address);
-        viewing_api::with_address_publication_fence(viewing.generation, |owner, current| {
-            if !current {
-                let _ = owner.cancel_handle(handle.bytes, Instant::now());
-                return Err(VaultNativeStatus::ViewingStale);
-            }
-            owner.address_commit(handle, result, Instant::now())
-        })?
+        if let Some(selection) = unified_selection {
+            let result = compute(selection.identity.legacy_account(), address);
+            unified_scan_api::with_address_publication_fence(&selection, |owner, current| {
+                if !current {
+                    let _ = owner.cancel_handle(handle.bytes, Instant::now());
+                    return Err(VaultNativeStatus::ViewingStale);
+                }
+                owner.address_commit(handle, result, Instant::now())
+            })?
+        } else {
+            let viewing = viewing_api::snapshot()?;
+            let result = compute(viewing.identity.legacy_account(), address);
+            viewing_api::with_address_publication_fence(viewing.generation, |owner, current| {
+                if !current {
+                    let _ = owner.cancel_handle(handle.bytes, Instant::now());
+                    return Err(VaultNativeStatus::ViewingStale);
+                }
+                owner.address_commit(handle, result, Instant::now())
+            })?
+        }
     }))
     .unwrap_or(Err(VaultNativeStatus::Internal));
     match result {

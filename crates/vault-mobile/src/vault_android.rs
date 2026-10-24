@@ -679,6 +679,85 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanBegin<'loc
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanBegin<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        qr_lifetime_lease_packet(&env, vault_unified_scan_begin(), |neutral| {
+            vault_native_cancel_handle(neutral)
+        })
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanAdoptAddress<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    neutral: JByteArray<'local>,
+    address: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let neutral = match native_token(&env, &neutral) {
+            Ok(value) => value,
+            Err(status) => {
+                return qr_lifetime_lease_packet(
+                    &env,
+                    VaultQrLifetimeLeaseResult::failure(status),
+                    |_| VaultNativeStatus::InvalidHandle,
+                );
+            }
+        };
+        let result = match address_bytes(&env, &address) {
+            // SAFETY: The bounded zeroizing copy remains immutable through return.
+            Ok(address) => unsafe {
+                vault_unified_scan_adopt_address(neutral, address.as_ptr(), address.len())
+            },
+            Err(status) => VaultQrLifetimeLeaseResult::failure(status),
+        };
+        qr_lifetime_lease_packet(&env, result, |selected| {
+            vault_native_cancel_handle(selected)
+        })
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanAdoptRound<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    neutral: JByteArray<'local>,
+    fragment: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let neutral = match native_token(&env, &neutral) {
+            Ok(value) => value,
+            Err(status) => {
+                return round_scan_packet(&env, VaultRoundScanResult::error(status));
+            }
+        };
+        let Ok(length) = env.get_array_length(&fragment) else {
+            return ptr::null_mut();
+        };
+        if length <= 0 || length as usize > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+            // SAFETY: Invalid bounds are rejected before the null region is read.
+            return round_scan_packet(&env, unsafe {
+                vault_unified_scan_adopt_round(neutral, ptr::null(), length.max(0) as usize)
+            });
+        }
+        let Ok(fragment) = env.convert_byte_array(&fragment).map(Zeroizing::new) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: The bounded zeroizing copy remains immutable through return.
+        round_scan_packet(&env, unsafe {
+            vault_unified_scan_adopt_round(neutral, fragment.as_ptr(), fragment.len())
+        })
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanFrame<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,

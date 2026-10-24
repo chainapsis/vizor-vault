@@ -12,6 +12,7 @@ mod round_abi;
 pub mod round_api;
 mod spend_api;
 mod transparent_operation_api;
+mod unified_scan_api;
 #[cfg(target_os = "android")]
 mod vault_android;
 mod vault_api;
@@ -51,7 +52,7 @@ pub use round_abi::{
     vault_round_approve, vault_round_camera_stopped, vault_round_cancel_intake,
     vault_round_conceal_request, vault_round_mark_delivery_lost, vault_round_redisplay,
     vault_round_response_frame, vault_round_rollback, vault_round_scan_frame,
-    vault_round_scan_status, vault_round_terminal_cancel,
+    vault_round_scan_status, vault_round_terminal_cancel, vault_unified_scan_adopt_round,
 };
 pub use spend_api::{
     VaultSpendBinding, VaultSpendPhaseResult, VaultSpendReviewResult, VaultSpendScanResult,
@@ -60,6 +61,7 @@ pub use spend_api::{
     vault_spend_rollback, vault_spend_scan_begin, vault_spend_scan_frame, vault_spend_status,
 };
 pub use transparent_operation_api::vault_custody_transparent_operation_review;
+pub use unified_scan_api::{vault_unified_scan_adopt_address, vault_unified_scan_begin};
 pub use vault_api::{
     VaultDiceMutationResult, VaultScanResult, vault_custody_abort,
     vault_custody_begin_independent_batch_review_scan, vault_custody_begin_linked_tex_review_scan,
@@ -342,6 +344,7 @@ enum SessionState {
     Idle,
     Phrase(phrase_api::PhraseSession),
     Address(address_api::AddressSession),
+    UnifiedScan(unified_scan_api::UnifiedScanSession),
     Scanning(ScanningSession),
     Reviewing(PendingSession),
     Authorizing(native_api::AuthorizingSession),
@@ -1006,6 +1009,7 @@ impl SessionOwner {
                 now.saturating_duration_since(phrase.opened_at) >= SESSION_TIMEOUT
             }
             SessionState::Address(address) => address.lifetime.is_expired_at(now),
+            SessionState::UnifiedScan(unified) => unified.lifetime.is_expired_at(now),
             SessionState::Scanning(scanning) => scanning.lifetime.is_expired_at(now),
             SessionState::Reviewing(pending) => pending.lifetime.is_expired_at(now),
             SessionState::Authorizing(pending) => pending.action_deadline <= now,
@@ -1029,6 +1033,7 @@ impl SessionOwner {
             SessionState::Idle => None,
             SessionState::Phrase(phrase) => Some(phrase.handle),
             SessionState::Address(address) => Some(address.handle),
+            SessionState::UnifiedScan(unified) => Some(*unified.token),
             SessionState::Scanning(scanning) => Some(scanning.handle),
             SessionState::Reviewing(pending) => Some(pending.handle),
             SessionState::Authorizing(pending) => Some(pending.handle),
@@ -2778,6 +2783,9 @@ mod tests {
             "vault_round_mark_delivery_lost(",
             "vault_round_conceal_request(",
             "vault_round_terminal_cancel(",
+            "vault_unified_scan_begin(",
+            "vault_unified_scan_adopt_address(",
+            "vault_unified_scan_adopt_round(",
         ] {
             assert!(header.contains(symbol));
         }

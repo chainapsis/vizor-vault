@@ -2627,6 +2627,78 @@ fn scan_begin_admission(
     })
 }
 
+pub(super) fn adopt_unified_supported_locked(
+    viewing: &mut viewing_api::ViewingOwner,
+    session: &mut SessionOwner,
+    neutral: VaultNativeToken,
+    limits: NativeSigningRoundLimits,
+) -> Result<RoundScanBegin, VaultNativeStatus> {
+    let now = Instant::now();
+    unified_scan_api::validate_transfer_locked(viewing, session, neutral, now)?;
+    if viewing.round_worker_fault {
+        return Err(VaultNativeStatus::Internal);
+    }
+    let scan = unified_scan_api::fresh_handle_distinct_from(&[neutral.bytes])?;
+    let request_retire = unified_scan_api::fresh_handle_distinct_from(&[neutral.bytes, scan])?;
+    let terminal_cancel =
+        unified_scan_api::fresh_handle_distinct_from(&[neutral.bytes, scan, request_retire])?;
+    let unified = unified_scan_api::take_transfer_locked(session, neutral);
+    let reassembler = if unified.lifetime.deadline().is_some() {
+        SigningRoundRequestReassembler::new()
+    } else {
+        SigningRoundRequestReassembler::new_untimed()
+    };
+    let lifetime = unified.lifetime;
+    let selection = unified.selection;
+    let collecting = RoundIntakePhase::Collecting(RoundIntakeCollecting {
+        context: RoundIntakeContext {
+            scan,
+            request_retire,
+            terminal_cancel,
+            opened_at: unified.opened_at,
+            deadline: unified.intake_context_deadline,
+            lifetime,
+            generation: selection.generation,
+            origin: selection.origin,
+            identity: selection.identity,
+            lineage: ActiveLineage::RoundZero,
+            policy: crate::branch_admission::RoundAdmission::Supported(selection.network),
+            limits,
+            progress: RoundScanProgress::default(),
+        },
+        reassembler,
+    });
+    session.state = SessionState::Round(Box::new(RoundSession::Intake(Box::new(
+        RoundIntakeSession { phase: collecting },
+    ))));
+    Ok(RoundScanBegin {
+        scan: RoundScanHandle(scan),
+        lifetime_kind: lifetime.kind(),
+        remaining_ms: lifetime.remaining_ms(),
+        staged_final_candidate: false,
+    })
+}
+
+/// Replays a transferred first fragment exactly once. Any replay failure must
+/// synchronously retire the fresh selected owner because its token is not
+/// returned to the caller.
+pub(super) fn replay_unified_first_fragment(
+    scan: RoundScanHandle,
+    fragment: &str,
+) -> Result<RoundScanFrameResult, VaultNativeStatus> {
+    let replay = catch_unwind(AssertUnwindSafe(|| scan_frame(scan, fragment)))
+        .unwrap_or(Err(VaultNativeStatus::Internal));
+    match replay {
+        Ok(result) => Ok(result),
+        Err(replay_status) => match cancel_intake(scan) {
+            Ok(()) | Err(VaultNativeStatus::Expired | VaultNativeStatus::InvalidHandle) => {
+                Err(replay_status)
+            }
+            Err(_) => Err(VaultNativeStatus::Internal),
+        },
+    }
+}
+
 pub fn scan_frame(
     scan: RoundScanHandle,
     fragment: &str,
@@ -5770,6 +5842,206 @@ mod tests {
 
     fn limits() -> NativeSigningRoundLimits {
         NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+    }
+
+    fn age_neutral_round_metadata_past_timeout() {
+        let now = Instant::now();
+        let mut owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::UnifiedScan(value) = &mut owner.state else {
+            panic!("neutral owner must be active")
+        };
+        value.opened_at = now
+            .checked_sub(SESSION_TIMEOUT + Duration::from_millis(1))
+            .unwrap();
+        value.intake_context_deadline = now.checked_sub(Duration::from_millis(1)).unwrap();
+    }
+
+    fn with_round_zero_intake_context<T>(
+        scan: VaultNativeToken,
+        apply: impl FnOnce(&mut RoundIntakeContext) -> T,
+    ) -> T {
+        let mut owner = OWNER.get().unwrap().lock().unwrap();
+        let SessionState::Round(round) = &mut owner.state else {
+            panic!("round owner must be active")
+        };
+        let RoundSession::Intake(intake) = round.as_mut() else {
+            panic!("round-zero intake must be active")
+        };
+        let context = match &mut intake.phase {
+            RoundIntakePhase::Collecting(value) => &mut value.context,
+            RoundIntakePhase::AwaitingCameraStop(value)
+            | RoundIntakePhase::AwaitingHiddenAcknowledgement(value) => &mut value.context,
+            RoundIntakePhase::Receiving(_) => panic!("synchronous test cannot observe receiving"),
+        };
+        assert_eq!(context.scan, scan.bytes);
+        apply(context)
+    }
+
+    fn adopt_unified_first(neutral: VaultNativeToken, fragment: &str) -> VaultRoundScanResult {
+        // SAFETY: The owned fragment remains readable for this call.
+        unsafe { crate::vault_unified_scan_adopt_round(neutral, fragment.as_ptr(), fragment.len()) }
+    }
+
+    fn assert_fresh_neutral_admission() {
+        let fresh = crate::vault_unified_scan_begin();
+        assert_eq!(fresh.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            crate::vault_native_cancel_handle(fresh.lease),
+            VaultNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn untimed_ordinary_and_unified_collecting_ignore_round_metadata_deadline() {
+        let _guard = crate::lock_process_owner_for_test();
+        let fragments = intake_tests::abi_unified_fragments(80);
+        assert!(fragments.len() > 1);
+        assert_eq!(
+            crate::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
+            VaultNativeStatus::Ok
+        );
+
+        let ordinary = crate::vault_custody_round_scan_begin();
+        assert_eq!(ordinary.status, VaultNativeStatus::Ok);
+        with_round_zero_intake_context(ordinary.scan, |context| {
+            context.opened_at = Instant::now().checked_sub(SESSION_TIMEOUT).unwrap();
+            context.deadline = Instant::now();
+            assert_eq!(context.lifetime.kind(), qr_lifetime::QR_LIFETIME_UNTIMED);
+        });
+        let mut ordinary_result = None;
+        for fragment in &fragments {
+            // SAFETY: Each owned fragment remains readable for this call.
+            ordinary_result = Some(unsafe {
+                crate::vault_round_scan_frame(ordinary.scan, fragment.as_ptr(), fragment.len())
+            });
+        }
+        assert_eq!(ordinary_result.unwrap().status, VaultNativeStatus::Ok);
+        assert_eq!(
+            crate::vault_round_cancel_intake(ordinary.scan),
+            VaultNativeStatus::Ok
+        );
+
+        let neutral = crate::vault_unified_scan_begin();
+        assert_eq!(neutral.status, VaultNativeStatus::Ok);
+        assert_eq!(neutral.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+        age_neutral_round_metadata_past_timeout();
+        let adopted = adopt_unified_first(neutral.lease, &fragments[0]);
+        assert_eq!(adopted.status, VaultNativeStatus::Pending);
+        assert_eq!(adopted.lifetime_kind, qr_lifetime::QR_LIFETIME_UNTIMED);
+        for fragment in &fragments[1..] {
+            // SAFETY: Each owned fragment remains readable for this call.
+            let _ = unsafe {
+                crate::vault_round_scan_frame(adopted.scan, fragment.as_ptr(), fragment.len())
+            };
+        }
+        assert_eq!(
+            crate::vault_round_scan_status(adopted.scan).phase,
+            3,
+            "unified Untimed intake must match the ordinary baseline"
+        );
+        assert_eq!(
+            crate::vault_round_cancel_intake(adopted.scan),
+            VaultNativeStatus::Ok
+        );
+        assert_fresh_neutral_admission();
+    }
+
+    #[test]
+    fn untimed_unified_camera_and_hidden_barriers_do_not_add_a_deadline() {
+        let _guard = crate::lock_process_owner_for_test();
+        let fragments = intake_tests::abi_unified_fragments(80);
+        assert_eq!(
+            crate::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_UNTIMED).status,
+            VaultNativeStatus::Ok
+        );
+        let neutral = crate::vault_unified_scan_begin();
+        age_neutral_round_metadata_past_timeout();
+        let adopted = adopt_unified_first(neutral.lease, &fragments[0]);
+        assert_eq!(adopted.status, VaultNativeStatus::Pending);
+        for fragment in &fragments[1..] {
+            // SAFETY: Each owned fragment remains readable for this call.
+            let _ = unsafe {
+                crate::vault_round_scan_frame(adopted.scan, fragment.as_ptr(), fragment.len())
+            };
+        }
+        assert_eq!(crate::vault_round_scan_status(adopted.scan).phase, 3);
+        let hidden = crate::vault_round_camera_stopped(adopted.scan);
+        assert_eq!(hidden.status, VaultNativeStatus::Ok);
+        let reviewed = crate::vault_round_acknowledge_hidden(hidden.hidden);
+        assert_eq!(reviewed.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+            VaultNativeStatus::Ok
+        );
+        assert_fresh_neutral_admission();
+    }
+
+    #[test]
+    fn timed_unified_collecting_uses_the_original_lifetime_without_renewal() {
+        let _guard = crate::lock_process_owner_for_test();
+        let fragments = intake_tests::abi_unified_fragments(80);
+        assert!(fragments.len() > 1);
+        assert_eq!(
+            crate::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+            VaultNativeStatus::Ok
+        );
+        let neutral = crate::vault_unified_scan_begin();
+        let captured = {
+            let owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::UnifiedScan(value) = &owner.state else {
+                panic!("neutral owner must be active")
+            };
+            value.lifetime
+        };
+        let adopted = adopt_unified_first(neutral.lease, &fragments[0]);
+        assert_eq!(adopted.status, VaultNativeStatus::Pending);
+        assert!(adopted.remaining_ms <= neutral.remaining_ms);
+        with_round_zero_intake_context(adopted.scan, |context| {
+            assert_eq!(context.lifetime, captured);
+            context.lifetime.set_deadline_for_test(Instant::now());
+        });
+        // SAFETY: The owned fragment remains readable for this call.
+        let expired = unsafe {
+            crate::vault_round_scan_frame(adopted.scan, fragments[1].as_ptr(), fragments[1].len())
+        };
+        assert_eq!(expired.status, VaultNativeStatus::Expired);
+        assert_fresh_neutral_admission();
+    }
+
+    #[test]
+    fn timed_unified_camera_and_hidden_barriers_expire_the_selected_owner() {
+        for expire_hidden in [false, true] {
+            let _guard = crate::lock_process_owner_for_test();
+            let fragment = intake_tests::abi_unified_single_fragment();
+            assert_eq!(
+                crate::vault_qr_lifetime_policy_set(qr_lifetime::QR_LIFETIME_TIMED).status,
+                VaultNativeStatus::Ok
+            );
+            let neutral = crate::vault_unified_scan_begin();
+            let adopted = adopt_unified_first(neutral.lease, &fragment);
+            assert_eq!(adopted.status, VaultNativeStatus::Ok);
+            assert!(adopted.remaining_ms <= neutral.remaining_ms);
+            if expire_hidden {
+                let hidden = crate::vault_round_camera_stopped(adopted.scan);
+                assert_eq!(hidden.status, VaultNativeStatus::Ok);
+                with_round_zero_intake_context(adopted.scan, |context| {
+                    context.lifetime.set_deadline_for_test(Instant::now());
+                });
+                assert_eq!(
+                    crate::vault_round_acknowledge_hidden(hidden.hidden).status,
+                    VaultNativeStatus::Expired
+                );
+            } else {
+                with_round_zero_intake_context(adopted.scan, |context| {
+                    context.lifetime.set_deadline_for_test(Instant::now());
+                });
+                assert_eq!(
+                    crate::vault_round_camera_stopped(adopted.scan).status,
+                    VaultNativeStatus::Expired
+                );
+            }
+            assert_fresh_neutral_admission();
+        }
     }
 
     #[test]

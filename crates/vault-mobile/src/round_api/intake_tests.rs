@@ -106,6 +106,42 @@ pub(crate) fn abi_begin_and_fragments() -> (RoundScanBegin, Vec<String>) {
     (begun, fragments(&request))
 }
 
+pub(crate) fn abi_unified_fragments(fragment_data_bytes: usize) -> Vec<String> {
+    let _selection = install_base_selection();
+    let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+    fragments_with_size(&request, fragment_data_bytes)
+}
+
+pub(crate) fn abi_unified_single_fragment() -> String {
+    let selection = install_base_selection();
+    let child = SigningRequest::new(
+        RequestId::new([0xa1; 32]),
+        crate::selected_network(),
+        selection.account_commitment,
+        vec![0],
+    )
+    .unwrap();
+    let manifest = LogicalSigningManifest::new(
+        LogicalOperationId::new([0xa2; 32]),
+        crate::selected_network(),
+        selection.account_commitment,
+        vec![LogicalManifestChild::new(
+            0,
+            child.request_id,
+            child.request_digest,
+        )],
+        vec![LogicalManifestRound::new(0, 0, 1)],
+        vec![],
+    )
+    .unwrap();
+    let request =
+        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])
+            .unwrap();
+    let fragments = fragments_with_size(&request, vault_protocol::MAX_FRAGMENT_DATA_BYTES);
+    assert_eq!(fragments.len(), 1);
+    fragments.into_iter().next().unwrap()
+}
+
 pub(crate) fn abi_begin_fragments_and_record() -> (RoundScanBegin, Vec<String>, Vec<u8>) {
     let (selection, request, begun) = begin_base();
     (begun, fragments(&request), selection.payload.to_vec())

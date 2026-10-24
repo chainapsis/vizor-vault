@@ -98,6 +98,15 @@ class QrLifetimeLeaseResult(ctypes.Structure):
                 ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
 
 
+class RoundScanResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("scan", Token),
+                ("unique_fragments", ctypes.c_uint32),
+                ("expected_fragments", ctypes.c_uint32),
+                ("lifetime_kind", ctypes.c_uint32),
+                ("remaining_ms", ctypes.c_uint32),
+                ("frame_state", ctypes.c_uint32)]
+
+
 class PhraseBeginResult(ctypes.Structure):
     _fields_ = [("status", ctypes.c_uint32), ("handle", Token)]
 
@@ -205,6 +214,18 @@ def main():
     library.vault_custody_export_begin.restype = QrLifetimeLeaseResult
     assert ctypes.sizeof(QrLifetimeLeaseResult) == 44
     assert QrLifetimeLeaseResult.lifetime_kind.offset == 36
+    assert ctypes.sizeof(RoundScanResult) == 56
+    assert RoundScanResult.frame_state.offset == 52
+    library.vault_unified_scan_begin.argtypes = []
+    library.vault_unified_scan_begin.restype = QrLifetimeLeaseResult
+    library.vault_unified_scan_adopt_address.argtypes = [
+        Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_unified_scan_adopt_address.restype = QrLifetimeLeaseResult
+    library.vault_unified_scan_adopt_round.argtypes = [
+        Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_unified_scan_adopt_round.restype = RoundScanResult
     library.vault_custody_export_finish.argtypes = [Token]
     library.vault_custody_export_finish.restype = FinishResult
     library.vault_custody_export_cancel.argtypes = [Token]
@@ -365,6 +386,15 @@ def main():
     assert selected_network.status == 0 and selected_network.network == 2
     assert selected_network.epoch == initial_network.epoch + 1
     ctypes.memset(generation, 0, ctypes.sizeof(generation))
+
+    neutral = library.vault_unified_scan_begin()
+    assert neutral.status == 0 and any(neutral.lease.bytes)
+    rejected_round = library.vault_unified_scan_adopt_round(neutral.lease, None, 1)
+    assert rejected_round.status == 1 and not any(rejected_round.scan.bytes)
+    assert rejected_round.unique_fragments == rejected_round.expected_fragments == 0
+    assert rejected_round.lifetime_kind == rejected_round.remaining_ms == 0
+    assert rejected_round.frame_state == 0
+    assert library.vault_native_cancel_handle(neutral.lease) == 0
 
     ordinary = ROOT / "fixtures/ordinary-send"
     for name in ("account-export.cbor", "request.cbor"):
