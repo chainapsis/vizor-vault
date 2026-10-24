@@ -21,6 +21,12 @@ through the cleanup and hidden-frame barriers before another route or private
 operation proceeds. Home has no completion notice or response redisplay action.
 Untimed does not mean no owner while the request flow remains open.
 
+Redisplaying an intermediate response after its presentation expires is deferred.
+No separate 30-second or other display timer is introduced. Automatic closing
+remains OFF by default, and the original request authority deadline is unchanged.
+Confirmation before abandoning remaining rounds is a separate behavior; it does
+not retain or revive an expired owner.
+
 A response can be scanned again or replaced by a distinct round zero only
 while the request screen still owns the flow. Before classification, native
 keeps both its original lifetime and the
