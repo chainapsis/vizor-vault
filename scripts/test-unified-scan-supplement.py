@@ -2,6 +2,8 @@
 """Host regressions for the bounded F1 runtime supplement evidence."""
 import copy
 import hashlib
+import json
+import re
 from pathlib import Path
 import runpy
 import unittest
@@ -24,16 +26,117 @@ class UnifiedSupplementTests(unittest.TestCase):
                 "additionalProtectedReads": 0, "finalNative": zero.copy(), "handoffs": rows}
 
     def ios(self):
-        rows = [{"cameraAuthorized": True, "neutralFragments": 1, "closedCount": 1,
-                 "stopConfirmed": True, "stopEvidence": "CLOSED", "hiddenAdoptionObserved": True,
-                 "selectedAckObserved": True, "selection": "address", "firstFragmentReinjected": False}
-                for _ in range(3)]
-        rows.append({"cameraAuthorized": True, "neutralFragments": 1, "unsupportedObserved": True})
-        zero = {key: False for key in ["canonicalOwnerPresent", "addressOwnerPresent", "sharedOwnerPresent",
-                                     "unifiedOwnerPresent", "unifiedPassivePresent", "cameraOwnerPresent", "vaultBusy"]}
-        zero["additionalProtectedReads"] = 0
-        return {"schema": "seal.ios-app-e2e.v1", "cameraAuthorization": 3,
-                "unifiedHandoffs": rows, "unifiedExits": [zero.copy() for _ in range(5)]}
+        # Exact public native projection captured by the accepted c865 build.
+        # Full evidence SHA256: 3eea384331a10ec94c04aa2df033d6a4c41d5e8cc883e0f9caef14d43916cc4d
+        return json.loads(r'''
+{
+  "schema": "seal.ios-app-review.v1",
+  "cameraAuthorization": 3,
+  "unifiedHandoffs": [
+    {
+      "cameraAuthorized": true,
+      "closedCount": 1,
+      "firstFragmentReinjected": false,
+      "hiddenAdoptionObserved": true,
+      "neutralFragments": 1,
+      "selectedAckObserved": true,
+      "selection": "address",
+      "stopConfirmed": true,
+      "stopEvidence": "CLOSED"
+    },
+    {
+      "cameraAuthorized": true,
+      "closedCount": 1,
+      "firstFragmentReinjected": false,
+      "hiddenAdoptionObserved": true,
+      "neutralFragments": 1,
+      "selectedAckObserved": true,
+      "selection": "address",
+      "stopConfirmed": true,
+      "stopEvidence": "CLOSED"
+    },
+    {
+      "cameraAuthorized": true,
+      "closedCount": 1,
+      "firstFragmentReinjected": false,
+      "hiddenAdoptionObserved": true,
+      "neutralFragments": 1,
+      "selectedAckObserved": true,
+      "selection": "address",
+      "stopConfirmed": true,
+      "stopEvidence": "CLOSED"
+    },
+    {
+      "cameraAuthorized": true,
+      "neutralFragments": 1,
+      "unsupportedObserved": true
+    }
+  ],
+  "unifiedExits": [
+    {
+      "additionalProtectedReads": 0,
+      "addressOwnerPresent": false,
+      "cameraOwnerPresent": false,
+      "canonicalOwnerPresent": false,
+      "sharedOwnerPresent": false,
+      "unifiedOwnerPresent": false,
+      "unifiedPassivePresent": false,
+      "vaultBusy": false
+    },
+    {
+      "additionalProtectedReads": 0,
+      "addressOwnerPresent": false,
+      "cameraOwnerPresent": false,
+      "canonicalOwnerPresent": false,
+      "sharedOwnerPresent": false,
+      "unifiedOwnerPresent": false,
+      "unifiedPassivePresent": false,
+      "vaultBusy": false
+    },
+    {
+      "additionalProtectedReads": 0,
+      "addressOwnerPresent": false,
+      "cameraOwnerPresent": false,
+      "canonicalOwnerPresent": false,
+      "sharedOwnerPresent": false,
+      "unifiedOwnerPresent": false,
+      "unifiedPassivePresent": false,
+      "vaultBusy": false
+    },
+    {
+      "additionalProtectedReads": 0,
+      "addressOwnerPresent": false,
+      "cameraOwnerPresent": false,
+      "canonicalOwnerPresent": false,
+      "sharedOwnerPresent": false,
+      "unifiedOwnerPresent": false,
+      "unifiedPassivePresent": false,
+      "vaultBusy": false
+    },
+    {
+      "additionalProtectedReads": 0,
+      "addressOwnerPresent": false,
+      "cameraOwnerPresent": false,
+      "canonicalOwnerPresent": false,
+      "sharedOwnerPresent": false,
+      "unifiedOwnerPresent": false,
+      "unifiedPassivePresent": false,
+      "vaultBusy": false
+    }
+  ]
+}
+''')
+
+    def test_captured_ios_schema_matches_the_actual_native_writer_branch(self):
+        writer = (Path(__file__).resolve().parents[1] / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        match = re.search(r'sharedRouteCase == nil \? "([^"]+)" : "seal\.ios-shared-route-app-e2e\.v2"', writer)
+        self.assertIsNotNone(match)
+        captured = self.ios()
+        self.assertEqual(captured["schema"], match.group(1))
+        M["validate_ios"](captured)
+        for other in ["seal.ios-app-e2e.v1", "seal.ios-signing-round-app-e2e.v1", None]:
+            wrong = copy.deepcopy(captured); wrong["schema"] = other
+            with self.assertRaises(RuntimeError): M["validate_ios"](wrong)
 
     def test_manifest_contents_are_hashed_before_actual_receipt_validation(self):
         # Reuse the central gate's synthetic valid receipt components; execute

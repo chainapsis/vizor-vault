@@ -104,7 +104,7 @@ def validate_android(value: dict) -> None:
 
 
 def validate_ios(value: dict) -> None:
-    require(value.get("schema") == "seal.ios-app-e2e.v1" and value.get("cameraAuthorization") == 3,
+    require(value.get("schema") == "seal.ios-app-review.v1" and value.get("cameraAuthorization") == 3,
             "missing real authorized iOS application evidence")
     rows = value.get("unifiedHandoffs")
     require(isinstance(rows, list) and len(rows) == 4, "missing iOS unified observations")
