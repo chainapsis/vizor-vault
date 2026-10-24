@@ -8,9 +8,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/account_service.dart';
+import 'package:vault/data/address_service.dart';
 import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
+import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/account_screen.dart';
 import 'package:vault/ui/address_controller.dart';
@@ -26,7 +28,6 @@ import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/vault_controller.dart';
 
-import 'account_service_test.dart' show fixture;
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
@@ -37,13 +38,22 @@ import 'support/shared_spend_fixture_service.dart';
 const _captureEnabled = bool.fromEnvironment('POLISH_FOLLOWUP_CAPTURE');
 const _captureDirectory = String.fromEnvironment(
   'VAULT_CAPTURE_DIRECTORY',
-  defaultValue: '../artifacts/polish-followup-captures-20261024',
+  defaultValue:
+      '../artifacts/polish-qr-layout-followup-mainnet-20261024/captures-final',
+);
+const _accountDisplayFixturePath = String.fromEnvironment(
+  'VAULT_MAINNET_ACCOUNT_DISPLAY',
+  defaultValue: '../artifacts/polish-qr-layout-followup-mainnet-20261024/fixtures/mainnet-account/account-display.json',
+);
+const _responseMatrixFixturePath = String.fromEnvironment(
+  'VAULT_MAINNET_RESPONSE_MATRICES',
+  defaultValue: '../artifacts/polish-qr-layout-followup-mainnet-20261024/fixtures/mainnet-response/response-qr/expected-matrices.json',
 );
 const _sourceRevision = String.fromEnvironment(
   'VAULT_CAPTURE_SOURCE_REVISION',
   defaultValue: 'working-tree',
 );
-const _expectedSourceRevision = '9e527c35e258fc75b44a2d241fdb61c50abf7d43';
+const _expectedSourceRevision = '526184b1adead76e730bcafa533cb46c67363822';
 const _devicePixelRatio = 3.0;
 const _safeAreaTop = 47.0;
 const _safeAreaBottom = 34.0;
@@ -275,9 +285,13 @@ Future<AppController> _lockedApp(
 
 Future<void> _captureAccount(WidgetTester tester, _Viewport viewport) async {
   final signer = VaultController(CustodyObservationNative());
+  final accountFixture = jsonDecode(
+    File(_accountDisplayFixturePath).readAsStringSync(),
+  ) as Map<String, dynamic>;
+  expect(accountFixture['network'], 'mainnet');
   final service = RecordingAccountService()
     ..onReveal = () async => AccountDisplay.fromNative(
-      fixture(),
+      accountFixture,
       lifetime: const TimedQrLifetime(Duration(minutes: 2)),
     );
   final app = await _lockedApp(signer, accountService: service);
@@ -317,8 +331,11 @@ Future<void> _captureAccount(WidgetTester tester, _Viewport viewport) async {
     primaryControls: const ['Hide account QR'],
     evidence: const {
       'frameCount': 1,
-      'fixture': 'public synthetic account display',
-      'containsProductionQr': false,
+      'network': 'mainnet',
+      'fixture': 'mainnet-ordinary public native-producer account pairing rendered with the production 400-byte account profile',
+      'pairingSha256':
+          '49fb76b63456defcf8bd86655d134bd3dcfd34f1012cd371d2a7a19a6bf6acae',
+      'physicalAcceptance': false,
     },
   );
   await tester.pumpWidget(const SizedBox.shrink());
@@ -333,8 +350,30 @@ Future<void> _captureAddressNames(
   WidgetTester tester,
   _Viewport viewport,
 ) async {
+  final mainnetAddresses = jsonDecode(
+    File('../fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json')
+        .readAsStringSync(),
+  ) as Map<String, dynamic>;
+  expect(mainnetAddresses['network'], 'mainnet');
+  final rotated = (mainnetAddresses['cases'] as List)
+      .cast<Map<String, dynamic>>()
+      .singleWhere((entry) => entry['name'] == 'rotated_external');
   final service = RecordingAddressService()
-    ..onVerify = (id, handle) async => addressResult(id, handle);
+    ..onVerify = (id, handle) async => AddressVerification.fromReply(
+      {
+        'version': 1,
+        'id': id,
+        'verification': {
+          'handle': handle,
+          'network': 'mainnet',
+          'accountIndex': 0,
+          'ownership': rotated['ownership'],
+          'address': rotated['address'],
+        },
+      },
+      id: id,
+      handle: handle,
+    );
   final controller = AddressController(
     service,
     camera: RequestCamera(),
@@ -373,7 +412,13 @@ Future<void> _captureAddressNames(
       scenario: 'address-name-$kind',
       viewport: viewport,
       primaryControls: const ['Hide and return home'],
-      evidence: {'accountNameKind': kind, 'publicSyntheticAddress': true},
+      evidence: {
+        'accountNameKind': kind,
+        'network': 'mainnet',
+        'fixture':
+            'fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json',
+        'publicSyntheticAddress': true,
+      },
     );
   }
   await tester.pumpWidget(const SizedBox.shrink());
@@ -415,6 +460,7 @@ Future<void> _capturePhraseNames(
       primaryControls: const ['Slide to view words'],
       evidence: {
         'accountNameKind': kind,
+        'network': 'mainnet',
         'secretWordsRendered': false,
         'plaintextPassphraseRendered': false,
       },
@@ -455,7 +501,11 @@ Future<void> _captureRemovalNames(
       scenario: 'removal-consent-name-$kind',
       viewport: viewport,
       primaryControls: const ['Slide to remove', 'Keep wallet'],
-      evidence: {'accountNameKind': kind, 'nativeRemovalInvoked': false},
+      evidence: {
+        'accountNameKind': kind,
+        'network': 'mainnet',
+        'nativeRemovalInvoked': false,
+      },
     );
   }
   await tester.pumpWidget(const SizedBox.shrink());
@@ -468,19 +518,33 @@ Future<void> _captureResponseExit(
   WidgetTester tester,
   _Viewport viewport,
 ) async {
+  final mainnetRound = jsonDecode(
+    File('test/fixtures/signing_round_schema2_review.json').readAsStringSync(),
+  ) as Map<String, dynamic>;
+  final responseMatrices = jsonDecode(
+    File(_responseMatrixFixturePath).readAsStringSync(),
+  ) as Map<String, dynamic>;
+  final responseFrame = Map<String, dynamic>.from(
+    (responseMatrices['frames'] as List).single as Map,
+  );
   late RecordingSharedSpendService service;
   service = RecordingSharedSpendService(
     canonicalRound: true,
     autoClose: false,
-    roundReviewBuilder: (id) => {
-      ...service.defaultRoundReview(id),
-      'roundCount': 2,
-      'final_round': false,
+    roundReviewBuilder: (id) {
+      final review =
+          jsonDecode(jsonEncode(mainnetRound)) as Map<String, dynamic>;
+      review
+        ..['operation_id'] = id
+        ..['roundCount'] = 2
+        ..['final_round'] = false
+        ..['review_binding'] = sharedSpendFixtureHandle;
+      return review;
     },
   )..installChannel();
   service.transformReply = (method, reply) {
     if (method != 'finishSharedSpend') return reply;
-    return {...Map<String, dynamic>.from(reply! as Map), 'frameCount': 1};
+    return {...Map<String, dynamic>.from(reply! as Map), 'frameCount': 2};
   };
   service.onTerminate = (_) async {};
   final signer = VaultController(CustodyObservationNative());
@@ -517,9 +581,11 @@ Future<void> _captureResponseExit(
         'id': arguments['id'],
         'displayId': arguments['displayId'],
         'index': arguments['index'],
-        'count': 1,
-        'size': 21,
-        'modules': Uint8List.fromList(('0' * (21 * 21)).codeUnits),
+        'count': 2,
+        'size': responseFrame['size'],
+        'modules': Uint8List.fromList(
+          (responseFrame['modules'] as String).codeUnits,
+        ),
       },
       'terminateSigningOperation' => {
         'version': 1,
@@ -535,6 +601,27 @@ Future<void> _captureResponseExit(
     _surface(viewport, boundary, ProductShell(controller: app)),
   );
   await tester.pumpAndSettle();
+  expect(find.text('Step 2 of 2'), findsOneWidget);
+  expect(find.text('Part 1 of 2'), findsOneWidget);
+  expect(find.text('Request 1 of 2'), findsOneWidget);
+  expect(
+    find.text(
+      'Scan this response with your wallet app. When it shows the next code, tap Scan next request.',
+    ),
+    findsOneWidget,
+  );
+  final plate = tester.getRect(find.byKey(const ValueKey('qr-plate-square')));
+  final controls = tester.getRect(
+    find.byKey(const ValueKey('qr-frame-controls')),
+  );
+  expect(plate.width, closeTo(plate.height, 0.01));
+  expect(controls.top, greaterThanOrEqualTo(plate.bottom));
+  expect(controls.width, greaterThanOrEqualTo(plate.width));
+  for (final key in const ['qr-frame-play-pause', 'qr-frame-next']) {
+    final target = tester.getRect(find.byKey(ValueKey(key)));
+    expect(target.width, greaterThanOrEqualTo(48));
+    expect(target.height, greaterThanOrEqualTo(48));
+  }
   expect(find.text('Scan next request'), findsOneWidget);
   expect(find.byTooltip('Close'), findsOneWidget);
   await tester.tap(find.byTooltip('Close'));
@@ -548,7 +635,11 @@ Future<void> _captureResponseExit(
     viewport: viewport,
     primaryControls: const ['Keep signing', 'Cancel remaining requests'],
     evidence: const {
-      'responseFrame': 'public non-scannable synthetic matrix',
+      'network': 'mainnet',
+      'responseFrame': 'canonical public mainnet-ordinary response matrix repeated for two-part control geometry',
+      'responseSha256':
+          'cc50ebf89ff8e66184ee92d76f2289059162449e2ae84f5dff213802e1f6b521',
+      'multipartControlGeometry': true,
       'nativeUiClaimed': false,
     },
   );
@@ -574,7 +665,11 @@ Future<void> _captureResponseExit(
     primaryControls: const ['Close', 'Scan next request'],
     evidence: const {
       'operationRetained': true,
-      'responseFrame': 'public non-scannable synthetic matrix',
+      'network': 'mainnet',
+      'responseFrame': 'canonical public mainnet-ordinary response matrix repeated for two-part control geometry',
+      'responseSha256':
+          'cc50ebf89ff8e66184ee92d76f2289059162449e2ae84f5dff213802e1f6b521',
+      'multipartControlGeometry': true,
       'nativeUiClaimed': false,
     },
   );
@@ -648,8 +743,17 @@ Future<void> _captureTallScan(WidgetTester tester, _Viewport viewport) async {
 void _writeManifest() {
   final directory = Directory(_captureDirectory)..createSync(recursive: true);
   final manifest = {
-    'schema': 'vault.polish-followup-captures.v1',
+    'schema': 'vault.polish-qr-layout-followup.v2',
     'sourceRevision': _sourceRevision,
+    'network': 'mainnet',
+    'fixtures': {
+      'accountDisplay': _accountDisplayFixturePath,
+      'accountPairingSha256':
+          '49fb76b63456defcf8bd86655d134bd3dcfd34f1012cd371d2a7a19a6bf6acae',
+      'responseMatrices': _responseMatrixFixturePath,
+      'responseSha256':
+          'cc50ebf89ff8e66184ee92d76f2289059162449e2ae84f5dff213802e1f6b521',
+    },
     'syntheticHostOnly': true,
     'nativeUiStatus': 'OPEN',
     'devicePixelRatio': _devicePixelRatio,
@@ -678,6 +782,20 @@ void main() {
   setUpAll(() async {
     if (!_captureEnabled) return;
     expect(_sourceRevision, _expectedSourceRevision);
+    const channel = MethodChannel('com.chainapsis.seal/native');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'networkState' || call.arguments != null) {
+        throw MissingPluginException();
+      }
+      return {'version': 1, 'network': 1, 'epoch': 3};
+    });
+    await verifyNativeSignerNetwork();
+    messenger.setMockMethodCallHandler(channel, null);
+    expect(kSignerNetwork, 'mainnet');
+    expect(File(_accountDisplayFixturePath).existsSync(), isTrue);
+    expect(File(_responseMatrixFixturePath).existsSync(), isTrue);
     _captures.clear();
     await loadCaptureFonts();
     Directory(_captureDirectory).createSync(recursive: true);
