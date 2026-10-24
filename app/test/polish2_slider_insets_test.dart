@@ -107,25 +107,52 @@ void main() {
           );
           final knob = find.byKey(const ValueKey('slide-to-approve-knob'));
           final track = tester.getRect(control);
+          final semantics = tester.ensureSemantics();
+          final label = find.byKey(const ValueKey('slide-to-approve-label'));
+          double labelOpacity() => tester
+              .widget<Opacity>(
+                find.ancestor(of: label, matching: find.byType(Opacity)).first,
+              )
+              .opacity;
+          void expectSemanticLabel() => expect(
+            tester.getSemantics(find.byType(SlideToApprove)).label,
+            'Slide to sign',
+          );
+          expect(labelOpacity(), 1);
+          expectSemanticLabel();
+          final prefix =
+              'pill-${tone.name}-${dense ? 'dense' : 'normal'}-${brightness.name}';
+          await _capture(tester, boundary, '$prefix-idle', {
+            'state': 'idle; full visual and semantic label',
+            'labelOpacity': labelOpacity(),
+          });
           final gesture = await tester.startGesture(tester.getCenter(knob));
+          await gesture.moveBy(Offset(tester.getSize(knob).width / 2, 0));
+          await tester.pump();
+          expect(labelOpacity(), greaterThan(0));
+          expect(labelOpacity(), lessThan(1));
+          expectSemanticLabel();
+          await _capture(tester, boundary, '$prefix-early', {
+            'state':
+                'early drag; visual label fading, semantic label unchanged',
+            'labelOpacity': labelOpacity(),
+          });
           await gesture.moveTo(Offset(track.center.dx, track.center.dy));
           await tester.pump();
+          expect(labelOpacity(), 0);
+          expectSemanticLabel();
           final movingKnob = tester.getRect(knob);
           final progress = find.byKey(
             const ValueKey('slide-to-approve-progress'),
           );
           final fillRect = tester.getRect(progress);
-          await _capture(
-            tester,
-            boundary,
-            'pill-${tone.name}-${dense ? 'dense' : 'normal'}-${brightness.name}',
-            {
-              'state': 'mid-drag; approval has not completed',
-              'trackHeight': track.height,
-              'knobRight': movingKnob.right,
-              'fillRight': fillRect.right,
-            },
-          );
+          await _capture(tester, boundary, '$prefix-mid', {
+            'state': 'mid-drag; approval has not completed',
+            'trackHeight': track.height,
+            'knobRight': movingKnob.right,
+            'fillRight': fillRect.right,
+            'labelOpacity': labelOpacity(),
+          });
           expect(
             fillRect.right,
             closeTo(
@@ -152,8 +179,15 @@ void main() {
           expect(completed, 0);
           await gesture.cancel();
           await tester.pumpAndSettle();
+          expect(labelOpacity(), 1);
+          expectSemanticLabel();
+          await _capture(tester, boundary, '$prefix-cancelled', {
+            'state': 'cancelled; label restored without approval',
+            'labelOpacity': labelOpacity(),
+          });
           expect(completed, 0);
           expect(tester.takeException(), isNull);
+          semantics.dispose();
         });
       }
 
