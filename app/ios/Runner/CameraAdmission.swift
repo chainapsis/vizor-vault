@@ -100,7 +100,8 @@ final class IOSCameraAdmissionRegistry {
     purpose: IOSCameraPurpose
   ) -> IOSCameraAdmission? {
     lock.lock()
-    guard IOSQrFrameValidator.isValidHandle(handle), handle != admission.handle,
+    guard admission.purpose == .unified, purpose == .requestReview,
+          IOSQrFrameValidator.isValidHandle(handle), handle != admission.handle,
           admission.generation == generation, scanHandle == admission.handle,
           let current = entry, current.admission == admission
     else { lock.unlock(); return nil }

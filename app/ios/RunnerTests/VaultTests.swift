@@ -7896,6 +7896,10 @@ final class VaultTests: XCTestCase {
     var observed: IOSCameraAdmission?
     XCTAssertTrue(registry.attach(original, close: { closed += 1 }, transferred: { observed = $0 }))
 
+    XCTAssertNil(registry.transfer(original, to: selected, purpose: .receiveAddress))
+    XCTAssertTrue(registry.isActive(original))
+    XCTAssertNil(observed)
+
     let transferred = registry.transfer(
       original, to: selected, purpose: .requestReview
     )!
@@ -7919,6 +7923,19 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(closed, 1)
     XCTAssertFalse(registry.isActive(transferred))
     XCTAssertFalse(registry.hasOwner)
+  }
+
+  func testCameraRegistryTransferRejectsNonUnifiedSource() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    let selected = String(repeating: "b", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .requestReview))
+    let original = registry.reserve(viewId: 8, handle: source)!
+    XCTAssertTrue(registry.attach(original) {})
+    XCTAssertNil(registry.transfer(original, to: selected, purpose: .requestReview))
+    XCTAssertTrue(registry.isActive(original))
+    XCTAssertEqual(registry.ownedHandle, source)
+    XCTAssertTrue(registry.release(original))
   }
 
   func testReviewOwnerRequiresRevocationThenExactHiddenAcknowledgement() {

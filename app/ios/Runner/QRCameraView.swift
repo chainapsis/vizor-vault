@@ -679,6 +679,8 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   private func acceptTransferredAdmission(_ admission: IOSCameraAdmission) {
     dispatchPrecondition(condition: .onQueue(.main))
     guard let current = cameraAdmission,
+          current.purpose == .unified,
+          admission.purpose == .requestReview,
           current.token == admission.token,
           current.viewId == admission.viewId,
           current.generation == admission.generation,

@@ -59,12 +59,11 @@ final class CaptureAuthorityTests: XCTestCase {
     XCTAssertFalse(record.activate(transfer, selected: selected))
   }
 
-  func testReceiveAddressCanAdoptTheSamePhysicalCapture() throws {
+  func testReceiveAddressCannotBecomeALiveSelectedCameraConsumer() throws {
     let (record, _, _) = quiescentRecord()
     let address = selected(.receiveAddress)
-    let transfer = try XCTUnwrap(record.select(address))
-    XCTAssertTrue(record.activate(transfer, selected: address))
-    XCTAssertEqual(record.currentConsumer, address)
+    XCTAssertNil(record.select(address))
+    XCTAssertEqual(record.currentConsumer, source())
   }
 
   func testCloseIsOneShotAndRequiresAllPhysicalAndAppDrainFacts() {
@@ -114,8 +113,10 @@ final class CaptureAuthorityTests: XCTestCase {
     let transfer = try XCTUnwrap(record.select(selected))
     XCTAssertTrue(registry.install(record))
     XCTAssertTrue(registry.bindSelected(selected, transfer: transfer))
-    XCTAssertNotNil(registry.sourceCancellation(source))
-    XCTAssertNil(registry.sourceCancellation(source))
+    let first = try XCTUnwrap(registry.sourceCancellation(source))
+    let duplicate = try XCTUnwrap(registry.sourceCancellation(source))
+    XCTAssertTrue(first === record)
+    XCTAssertTrue(duplicate === record)
     XCTAssertFalse(registry.acknowledgeSelection(selected, activate: true))
     XCTAssertFalse(registry.retire(record))
 

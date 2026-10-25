@@ -126,7 +126,7 @@ final class IOSCaptureCleanupRecord {
             sourceFenced, sourceSentinel, tickets.isEmpty,
             selected.id == source.id, selected.handle != source.handle,
             IOSUnifiedScanCommand.identity(selected.handle) != nil,
-            (selected.purpose == .requestReview || selected.purpose == .receiveAddress),
+            selected.purpose == .requestReview,
             source.epoch < UInt64.max,
             selected.epoch == source.epoch + 1 else { return nil }
       let value = IOSUnifiedCaptureTransfer(capture: identity, source: source, selected: selected)
@@ -237,8 +237,16 @@ final class IOSCaptureCleanupRegistry {
   }
   func sourceCancellation(_ expected: IOSCaptureConsumer) -> IOSCaptureCleanupRecord? {
     lock.lock(); defer { lock.unlock() }
-    guard let record, record.source == expected, alias == .active else { return nil }
-    alias = .cancelConsumed; return record
+    guard let record, record.source == expected else { return nil }
+    switch alias {
+    case .active:
+      alias = .cancelConsumed
+      return record
+    case .cancelConsumed:
+      return record
+    case .reconciled:
+      return nil
+    }
   }
   func selectedRecord(_ expected: IOSCaptureConsumer) -> IOSCaptureCleanupRecord? {
     lock.lock(); defer { lock.unlock() }
