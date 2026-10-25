@@ -151,7 +151,7 @@ void main() {
           await tester.runAsync(() => Future<void>.delayed(Duration.zero));
           await tester.pumpAndSettle();
           expect(app.addresses.verification, isNotNull);
-          expect(find.text('Shielded address'), findsOneWidget);
+          expect(find.text('Unified address'), findsOneWidget);
           expect(find.textContaining('Orchard'), findsNothing);
         }
         expect(tester.takeException(), isNull);

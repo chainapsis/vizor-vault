@@ -108,7 +108,7 @@ internal object NativeBridge {
     // Fixed status + 48 secret bytes, native-only; the caller must clear it.
     external fun revealVaultPhrase(handle: ByteArray, authenticated: ByteArray): ByteArray
     external fun beginAddressScan(): ByteArray
-    external fun validateAddressCandidate(address: ByteArray): Int
+    external fun classifyAddressCandidate(address: ByteArray): ByteArray
     external fun verifyVaultAddress(handle: ByteArray, address: ByteArray): ByteArray
     external fun cancelNativeHandle(handle: ByteArray): Int
     external fun vaultValidate(authenticated: ByteArray): Int

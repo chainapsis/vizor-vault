@@ -25,17 +25,32 @@ AddressVerification addressResult(
   String name = 'rotated_external',
 }) {
   final item = addressFields(name);
+  final ownership = item['ownership'];
+  final verdict = ownership == 'internal'
+      ? 'ownedChange'
+      : ownership == 'not_owned'
+      ? 'foreign'
+      : 'ownedReceive';
   return AddressVerification.fromReply(
     {
-      'version': 1,
+      'version': 2,
       'id': id,
       'verification': {
         'handle': handle,
-        'network': kSignerNetwork,
         'accountIndex': 0,
-        'ownership': item['ownership'] == 'not_owned'
-            ? 'notOwned'
-            : item['ownership'],
+        'verdict': verdict,
+        'addressKind': 'UA',
+        'activeNetwork': kSignerNetwork,
+        'detectedNetwork': kSignerNetwork,
+        'receiverMask': 1,
+        'orchardState': ownership == 'internal'
+            ? 'ownedChange'
+            : ownership == 'not_owned'
+            ? 'foreign'
+            : 'ownedReceive',
+        'transparentState': 'absent',
+        'unsupportedMask': 0,
+        'searchLimit': 0,
         'address': item['address'],
       },
     },

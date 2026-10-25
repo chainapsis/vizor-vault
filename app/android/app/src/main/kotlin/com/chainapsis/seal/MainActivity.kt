@@ -278,7 +278,7 @@ open class MainActivity : FlutterActivity() {
     private val addressScans by lazy { AndroidVaultAddressScan(
         nativeVault, SystemVaultScheduler(), { isForeground }, { cameraAdmissions.hasOwner },
         { rustAdmission.transition { NativeBridge.beginAddressScan() } },
-        { address -> NativeBridge.validateAddressCandidate(address) },
+        { address -> NativeBridge.classifyAddressCandidate(address) },
         { handle -> rustAdmission.transition { cameraAdmissions.beginScan(handle, CameraPurpose.RECEIVE_ADDRESS) } },
         { handle -> rustAdmission.transition { cameraAdmissions.clearHandle(handle)?.invoke() } },
         { handle -> rustAdmission.transition { NativeBridge.cancelNativeHandle(handle) } },
@@ -287,7 +287,7 @@ open class MainActivity : FlutterActivity() {
             coverReviewDisplay()
             accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "addressScan", "id" to id))
         },
-        NativeBridge::signerNetworkName,
+        NativeBridge::signerNetwork,
     ) }
     private val sharedSpends: AndroidSharedSpendCoordinator by lazy { AndroidSharedSpendCoordinator(
         SystemVaultScheduler(), DirectSharedSpendNative, nativeVault, { isForeground },
@@ -302,7 +302,8 @@ open class MainActivity : FlutterActivity() {
         SystemVaultScheduler(),
         object : UnifiedScanNative {
             override fun begin() = rustAdmission.transition { NativeBridge.unifiedScanBegin() }
-            override fun validateAddress(address: ByteArray) = rustAdmission.transition { NativeBridge.validateAddressCandidate(address) }
+            override fun classifyAddress(address: ByteArray) = rustAdmission.transition { NativeBridge.classifyAddressCandidate(address) }
+            override fun selectedNetwork() = rustAdmission.transition { NativeBridge.signerNetwork() }
             override fun adoptAddress(neutral: ByteArray, address: ByteArray) = rustAdmission.transition { NativeBridge.unifiedScanAdoptAddress(neutral, address) }
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray) = rustAdmission.transition { NativeBridge.unifiedScanAdoptRound(neutral, fragment) }
             override fun cancel(neutral: ByteArray) = rustAdmission.transition { NativeBridge.cancelNativeHandle(neutral) }
@@ -317,8 +318,8 @@ open class MainActivity : FlutterActivity() {
                 }
             }
             override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray,
-                stop: UnifiedStoppedTransfer): Result<Map<String, Any?>> = rustAdmission.transition {
-                addressScans.adoptCandidate(id, lease, address, stop).map { adopted ->
+                stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = rustAdmission.transition {
+                addressScans.adoptCandidate(id, lease, address, stop, network).map { adopted ->
                     mapOf("version" to 1, "id" to id, "handle" to adopted.handle,
                         "lifetime" to (adopted.lifetime.channelValue(SystemClock.elapsedRealtime()) ?: throw VaultFailure(VaultFailureCode.EXPIRED)))
                 }
@@ -1188,7 +1189,7 @@ open class MainActivity : FlutterActivity() {
                         if (id == null) result.error("invalid_argument", "Invalid address verification.", null)
                         else if (unifiedScans.passiveSelection(id)) result.error("vault_busy", "Finish opening this address check first.", null)
                         else addressScans.verify(id) { completion -> completion.fold(
-                            { verification -> result.success(mapOf("version" to 1, "id" to id, "verification" to verification)) },
+                            { verification -> result.success(mapOf("version" to 2, "id" to id, "verification" to verification)) },
                             { failure -> result.error("vault_${((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT)}", "Address verification did not complete.", null) },
                         ) }
                     }

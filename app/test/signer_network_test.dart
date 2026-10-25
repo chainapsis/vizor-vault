@@ -189,13 +189,20 @@ void main() {
     () {
       final prefix = kSignerNetwork == 'mainnet' ? 'u1' : 'utest1';
       final envelope = <String, dynamic>{
-        'version': 1,
+        'version': 2,
         'id': 'a' * 64,
         'verification': {
           'handle': 'b' * 64,
-          'network': kSignerNetwork,
           'accountIndex': 0,
-          'ownership': 'external',
+          'verdict': 'ownedReceive',
+          'addressKind': 'UA',
+          'activeNetwork': kSignerNetwork,
+          'detectedNetwork': kSignerNetwork,
+          'receiverMask': 1,
+          'orchardState': 'ownedReceive',
+          'transparentState': 'absent',
+          'unsupportedMask': 0,
+          'searchLimit': 0,
           // Only presentation sanity: native canonical decoding owns checksum
           // validation and address derivation.
           'address': prefix + 'q' * 104,
@@ -208,7 +215,7 @@ void main() {
       );
       expect(address.address, startsWith(prefix));
       address.close();
-      (envelope['verification'] as Map)['network'] = foreignNetwork;
+      (envelope['verification'] as Map)['activeNetwork'] = foreignNetwork;
       expect(
         () => AddressVerification.fromReply(
           envelope,

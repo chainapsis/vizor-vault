@@ -20,8 +20,8 @@ mod vault_api;
 mod vault_files;
 mod viewing_api;
 pub use address_api::{
-    VaultAddressVerificationResult, vault_address_scan_begin, vault_address_validate_candidate,
-    vault_custody_verify_address,
+    VaultAddressClassificationResult, VaultAddressVerificationResult,
+    vault_address_classify_candidate, vault_address_scan_begin, vault_custody_verify_address,
 };
 pub use export_api::{
     vault_custody_export_begin, vault_custody_export_cancel, vault_custody_export_finish,

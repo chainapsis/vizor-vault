@@ -53,8 +53,9 @@ class MainActivityUnifiedClosureTest {
             { owner }, {})
         var addressCancels = 0
         val addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { cameras.hasOwner },
-            { error("Do not restart address scan") }, { 0 }, { error("Adopted address cannot reopen a camera") }, {},
-            { addressCancels++; 0 }, { field(activity, "addressPrivacyId", it) }, { "testnet" })
+            { error("Do not restart address scan") }, { addressClassification(category = 4) },
+            { error("Adopted address cannot reopen a camera") }, {},
+            { addressCancels++; 0 }, { field(activity, "addressPrivacyId", it) }, { 2 })
         val rounds = AndroidSigningRoundAdapter(scheduler, native, protected, { true },
             { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {}, native::decode)
         val shared = AndroidSharedSpendCoordinator(scheduler, DirectSharedSpendNative, protected, { true },
@@ -78,7 +79,9 @@ class MainActivityUnifiedClosureTest {
         var physicalStop: ((Result<CameraStopEvidence>) -> Unit)? = null
         val coordinator = AndroidUnifiedScanCoordinator(scheduler, object : UnifiedScanNative {
             override fun begin() = ByteBuffer.allocate(44).putInt(0).put(ByteArray(32) { 9 }).putInt(2).putInt(0).array()
-            override fun validateAddress(address: ByteArray) = if (this@Fixture.address) 0 else 1
+            override fun classifyAddress(address: ByteArray) = if (this@Fixture.address)
+                addressClassification() else addressClassification(category = 4)
+            override fun selectedNetwork() = 2
             override fun adoptAddress(neutral: ByteArray, address: ByteArray): ByteArray = ByteBuffer.allocate(44)
                 .putInt(0).put(ByteArray(32) { 2 }).putInt(2).putInt(0).array()
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray) = ByteBuffer.allocate(56)
@@ -86,8 +89,9 @@ class MainActivityUnifiedClosureTest {
                 .putInt(2).putInt(0).putInt(if (ready) 3 else 1).array()
             override fun cancel(neutral: ByteArray): Int { neutralCancels++; return 0 }
         }, object : UnifiedScanTarget {
-            override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray, stop: UnifiedStoppedTransfer)
-                = addresses.adoptCandidate(id, lease, address, stop).map { adopted ->
+            override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray,
+                stop: UnifiedStoppedTransfer, network: Int)
+                = addresses.adoptCandidate(id, lease, address, stop, network).map { adopted ->
                     mapOf("version" to 1, "id" to id, "handle" to adopted.handle,
                         "lifetime" to adopted.lifetime.channelValue(scheduler.now()))
                 }

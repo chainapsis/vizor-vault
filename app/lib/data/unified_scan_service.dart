@@ -122,10 +122,10 @@ sealed class UnifiedScanEvent {
       return identity == null
           ? null
           : UnifiedScanInvalid._(
-            identity.id,
-            identity.handle,
-            identity.generation,
-          );
+              identity.id,
+              identity.handle,
+              identity.generation,
+            );
     }
   }
 
@@ -135,9 +135,38 @@ sealed class UnifiedScanEvent {
     String handle,
     int generation,
   ) {
-    final result = _exactMap(value, const {'code'});
-    if (result['code'] != 'unsupported_qr') throw const FormatException();
-    return UnifiedScanUnsupported._(id, handle, generation);
+    final result = _exactMap(value, const {'code', 'detectedNetwork'});
+    final code = switch (result['code']) {
+      'unsupported_qr' => UnifiedScanGuidanceCode.unsupportedQr,
+      'address_malformed' => UnifiedScanGuidanceCode.addressMalformed,
+      'address_too_long' => UnifiedScanGuidanceCode.addressTooLong,
+      'address_too_long_wrong_network' =>
+        UnifiedScanGuidanceCode.addressTooLongWrongNetwork,
+      'address_too_long_unavailable_network' =>
+        UnifiedScanGuidanceCode.addressTooLongUnavailableNetwork,
+      _ => throw const FormatException(),
+    };
+    final detected = switch (result['detectedNetwork']) {
+      null => null,
+      'mainnet' => UnifiedScanDetectedNetwork.mainnet,
+      'testnet' => UnifiedScanDetectedNetwork.testnet,
+      'regtest' => UnifiedScanDetectedNetwork.regtest,
+      _ => throw const FormatException(),
+    };
+    final valid = switch (code) {
+      UnifiedScanGuidanceCode.unsupportedQr ||
+      UnifiedScanGuidanceCode.addressMalformed => detected == null,
+      UnifiedScanGuidanceCode.addressTooLong =>
+        detected == UnifiedScanDetectedNetwork.mainnet ||
+            detected == UnifiedScanDetectedNetwork.testnet,
+      UnifiedScanGuidanceCode.addressTooLongWrongNetwork =>
+        detected == UnifiedScanDetectedNetwork.mainnet ||
+            detected == UnifiedScanDetectedNetwork.testnet,
+      UnifiedScanGuidanceCode.addressTooLongUnavailableNetwork =>
+        detected == UnifiedScanDetectedNetwork.regtest,
+    };
+    if (!valid) throw const FormatException();
+    return UnifiedScanUnsupported._(id, handle, generation, code, detected);
   }
 
   static UnifiedScanCandidate _candidate(
@@ -170,8 +199,26 @@ sealed class UnifiedScanEvent {
   }
 }
 
+enum UnifiedScanGuidanceCode {
+  unsupportedQr,
+  addressMalformed,
+  addressTooLong,
+  addressTooLongWrongNetwork,
+  addressTooLongUnavailableNetwork,
+}
+
+enum UnifiedScanDetectedNetwork { mainnet, testnet, regtest }
+
 final class UnifiedScanUnsupported extends UnifiedScanEvent {
-  const UnifiedScanUnsupported._(super.id, super.handle, super.generation);
+  const UnifiedScanUnsupported._(
+    super.id,
+    super.handle,
+    super.generation,
+    this.code,
+    this.detectedNetwork,
+  );
+  final UnifiedScanGuidanceCode code;
+  final UnifiedScanDetectedNetwork? detectedNetwork;
 }
 
 final class UnifiedScanCandidate extends UnifiedScanEvent {
@@ -215,23 +262,23 @@ sealed class UnifiedScanSelection {
       value,
       value is Map && value['selection'] == 'request'
           ? const {
-            'version',
-            'id',
-            'handle',
-            'generation',
-            'selection',
-            'session',
-            'requestState',
-            'progress',
-          }
+              'version',
+              'id',
+              'handle',
+              'generation',
+              'selection',
+              'session',
+              'requestState',
+              'progress',
+            }
           : const {
-            'version',
-            'id',
-            'handle',
-            'generation',
-            'selection',
-            'session',
-          },
+              'version',
+              'id',
+              'handle',
+              'generation',
+              'selection',
+              'session',
+            },
     );
     _requireIdentity(map, session);
     final UnifiedScanSelection selection;
@@ -247,7 +294,9 @@ sealed class UnifiedScanSelection {
           _ => throw const NativeFailure('invalid_unified_scan_selection'),
         };
         selection = UnifiedRequestSelection._(
-          selected, state, UnifiedScanProgress.fromNative(map['progress']),
+          selected,
+          state,
+          UnifiedScanProgress.fromNative(map['progress']),
         );
       case 'address':
         selection = UnifiedAddressSelection._(
@@ -278,11 +327,18 @@ final class UnifiedScanProgress {
   final int expectedFragments;
 
   factory UnifiedScanProgress.fromNative(Object? value) {
-    final map = _exactMap(value, const {'uniqueFragments', 'expectedFragments'});
+    final map = _exactMap(value, const {
+      'uniqueFragments',
+      'expectedFragments',
+    });
     final unique = map['uniqueFragments'];
     final expected = map['expectedFragments'];
-    if (unique is! int || expected is! int ||
-        unique < 1 || unique > 512 || expected < 1 || expected > 180) {
+    if (unique is! int ||
+        expected is! int ||
+        unique < 1 ||
+        unique > 512 ||
+        expected < 1 ||
+        expected > 180) {
       throw const NativeFailure('invalid_unified_scan_progress');
     }
     return UnifiedScanProgress._(unique, expected);
@@ -328,11 +384,10 @@ final class PlatformUnifiedScanService implements UnifiedScanService {
   final MethodChannel _channel;
 
   @override
-  Stream<UnifiedScanEvent> get events =>
-      _privacy.unifiedScanEvents
-          .map(UnifiedScanEvent.fromPlatform)
-          .where((event) => event != null)
-          .cast<UnifiedScanEvent>();
+  Stream<UnifiedScanEvent> get events => _privacy.unifiedScanEvents
+      .map(UnifiedScanEvent.fromPlatform)
+      .where((event) => event != null)
+      .cast<UnifiedScanEvent>();
 
   @override
   Stream<String> get privacyRevocations =>
@@ -382,14 +437,20 @@ final class PlatformUnifiedScanService implements UnifiedScanService {
     };
     final kind = selection is UnifiedRequestSelection ? 'request' : 'address';
     final arguments = <String, dynamic>{
-      'version': 1, 'id': id, 'handle': selection.selectedHandle, 'selection': kind,
+      'version': 1,
+      'id': id,
+      'handle': selection.selectedHandle,
+      'selection': kind,
     };
     final map = _exactMap(
       await _invoke('acknowledgeScanPresentation', arguments),
       const {'version', 'id', 'handle', 'selection', 'status'},
     );
-    if (map['version'] is! int || map['version'] != 1 || map['id'] != id ||
-        map['handle'] != selection.selectedHandle || map['selection'] != kind ||
+    if (map['version'] is! int ||
+        map['version'] != 1 ||
+        map['id'] != id ||
+        map['handle'] != selection.selectedHandle ||
+        map['selection'] != kind ||
         map['status'] != 'hidden') {
       throw const NativeFailure('invalid_scan_presentation_receipt');
     }
