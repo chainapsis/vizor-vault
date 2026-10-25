@@ -145,7 +145,7 @@ void main() {
             : find.text(
                 scenario == 'voting'
                     ? 'Delegation details'
-                    : 'Total leaving Account 0',
+                    : 'Total leaving Account\u00a00',
               );
         await tester.scrollUntilVisible(
           target,

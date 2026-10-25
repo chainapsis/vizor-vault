@@ -74,7 +74,7 @@ void main() {
     await tester.pumpWidget(_frame(review));
 
     expect(find.byType(VerifiedValueFlow), findsOneWidget);
-    expect(find.text('Total leaving Account 0'), findsOneWidget);
+    expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
     expect(find.text('External outgoing'), findsNothing);
     expect(find.text('Network fees'), findsNothing);
     expect(find.textContaining('Transaction 1'), findsNothing);
@@ -144,7 +144,7 @@ void main() {
 
     await tester.pumpWidget(_frame(review));
 
-    expect(find.text('Total leaving Account 0'), findsOneWidget);
+    expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
     expect(find.text('To recipients'), findsOneWidget);
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Transaction 1 of 2'), findsOneWidget);
@@ -208,7 +208,7 @@ void main() {
     );
     await tester.pumpWidget(_frame(review));
     expect(find.text('Network fee'), findsOneWidget);
-    expect(find.text('Total leaving Account 0'), findsOneWidget);
+    expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
     expect(find.byType(VerifiedRecipient), findsNWidgets(40));
     expect(find.byType(VerifiedValueFlow), findsNothing);
     final first = find.byKey(const ValueKey('round-recipient-0-0'));
@@ -271,7 +271,7 @@ void main() {
       expect(find.byType(VerifiedValueFlow), findsNothing);
       expect(find.text('Spending from'), findsNothing);
       expect(find.bySemanticsLabel('Send 0.004 ZEC'), findsOneWidget);
-      expect(find.text('Total leaving Account 0'), findsOneWidget);
+      expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
       expect(find.byType(VerifiedRecipient), findsNWidgets(2));
       await tester.ensureVisible(find.text('Transaction details'));
       await tester.tap(find.text('Transaction details'));
@@ -423,14 +423,18 @@ void main() {
       await tester.pumpAndSettle();
       for (final member in review.members) {
         expect(
-          _chunkedValue(member.review.review.payments.single.memo!.hex),
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is ReviewMemoBytes &&
+                widget.rawHex == member.review.review.payments.single.memo!.hex,
+          ),
           findsWidgets,
         );
       }
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
       expect(find.text('Network fee'), findsOneWidget);
-      expect(find.text('Total leaving Account 0'), findsOneWidget);
+      expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

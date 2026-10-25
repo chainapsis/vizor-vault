@@ -45,10 +45,13 @@ void main() {
     );
 
     expect(spans, hasLength(3));
-    expect(spans.map((span) => span.toPlainText()).join(), '1.23450000 ZEC');
+    expect(
+      spans.map((span) => span.toPlainText()).join(),
+      '1.23450000\u00a0ZEC',
+    );
     expect(spans[0].toPlainText(), '1.2345');
     expect(spans[1].toPlainText(), '0000');
     expect((spans[1] as TextSpan).style?.color, isNotNull);
-    expect(find.text('1.23450000 ZEC'), findsOneWidget);
+    expect(find.text('1.23450000\u00a0ZEC'), findsOneWidget);
   });
 }

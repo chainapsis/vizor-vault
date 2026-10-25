@@ -1337,13 +1337,13 @@ void main() {
     expect(value.controller.review, same(frozen));
     expect(find.text('Step 2 of 2'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('142.22500001 ZEC'),
+      find.text('142.22500001\u00a0ZEC'),
       160,
       scrollable: find.byType(Scrollable).first,
     );
     await _pumpFrames(tester);
-    expect(find.text('142.22500001 ZEC'), findsOneWidget);
-    expect(find.text('0 ZEC'), findsNothing);
+    expect(find.text('142.22500001\u00a0ZEC'), findsOneWidget);
+    expect(find.text('0\u00a0ZEC'), findsNothing);
     expect(find.text('Transaction details'), findsOneWidget);
     expect(find.text('Signed payment details'), findsNothing);
     expect(find.textContaining('actual confirmation'), findsNothing);
@@ -1447,11 +1447,11 @@ void main() {
       await _reachReview(tester, value);
       expect(find.text('Review internal move'), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.text('Total leaving Account 0'),
+        find.text('Total leaving Account\u00a00'),
         240,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Total leaving Account 0'), findsOneWidget);
+      expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
       tester.semantics.tap(
         find.semantics.byLabel(
           tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
@@ -1461,11 +1461,11 @@ void main() {
       await _pumpFrames(tester, count: 6);
       expect(value.controller.phase, RequestPhase.responded);
       await tester.scrollUntilVisible(
-        find.text('0.00990000 ZEC'),
+        find.text('0.00990000\u00a0ZEC'),
         160,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('0.00990000 ZEC'), findsOneWidget);
+      expect(find.text('0.00990000\u00a0ZEC'), findsOneWidget);
       expect(find.text('This account'), findsOneWidget);
       expect(find.bySemanticsLabel('0 ZEC'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -1513,12 +1513,12 @@ void main() {
         );
         if (stage == 'response') {
           await tester.scrollUntilVisible(
-            find.text('142.22500001 ZEC'),
+            find.text('142.22500001\u00a0ZEC'),
             160,
             scrollable: find.byType(Scrollable).first,
           );
           await _pumpFrames(tester);
-          expect(find.text('0 ZEC'), findsNothing);
+          expect(find.text('0\u00a0ZEC'), findsNothing);
           await captureDesignSurface(
             tester,
             boundaryKey: value.boundaryKey,
@@ -1565,11 +1565,14 @@ void main() {
       'Send 0.00075 ZEC',
     );
     await tester.scrollUntilVisible(
-      find.text('Total leaving Main vault (Account 0)'),
+      find.text('Total leaving Main vault (Account\u00a00)'),
       240,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Total leaving Main vault (Account 0)'), findsOneWidget);
+    expect(
+      find.text('Total leaving Main vault (Account\u00a00)'),
+      findsOneWidget,
+    );
     expect(
       tester.widget<HazeScopeLine>(find.byType(HazeScopeLine).first).labels,
       ['Zcash testnet'],
@@ -1602,7 +1605,7 @@ void main() {
     expect(value.controller.phase, RequestPhase.responded);
     expect(value.controller.review, same(frozen));
     expect(find.text('Step 2 of 2'), findsOneWidget);
-    expect(find.text('0.00075000 ZEC'), findsOneWidget);
+    expect(find.text('0.00075000\u00a0ZEC'), findsOneWidget);
     expect(find.text('Done'), findsOneWidget);
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -800));
     await _pumpFrames(tester);
@@ -1659,11 +1662,11 @@ void main() {
         expect(value.controller.phase, RequestPhase.responded);
         expect(find.text('Step 2 of 2'), findsOneWidget);
         expect(
-          find.text('0.00075000 ZEC'),
+          find.text('0.00075000\u00a0ZEC'),
           presentation == 'shielding' ? findsNothing : findsOneWidget,
         );
         expect(
-          find.text('0.00099000 ZEC'),
+          find.text('0.00099000\u00a0ZEC'),
           presentation == 'shielding' ? findsOneWidget : findsNothing,
         );
         expect(
@@ -1738,7 +1741,7 @@ void main() {
           );
         }
         await tester.scrollUntilVisible(
-          find.text('Total leaving Account 0'),
+          find.text('Total leaving Account\u00a00'),
           320,
           scrollable: find.byType(Scrollable).first,
         );
@@ -1844,13 +1847,13 @@ void main() {
 
       final slide = find.byType(SlideToApprove);
       await tester.scrollUntilVisible(
-        find.text('Total leaving Account 0'),
+        find.text('Total leaving Account\u00a00'),
         320,
         scrollable: find.byType(Scrollable).first,
       );
       await _pumpFrames(tester);
       expect(slide.hitTestable(), findsOneWidget);
-      expect(find.text('Total leaving Account 0'), findsOneWidget);
+      expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await captureDesignSurface(
         tester,
@@ -2294,7 +2297,7 @@ void main() {
 
       for (final target in <(String, Finder)>[
         ('Back to you', find.text('Back to you')),
-        ('Total leaving Account 0', find.text('Total leaving Account 0')),
+        ('Total leaving Account 0', find.text('Total leaving Account\u00a00')),
         ('Transaction details', find.text('Transaction details')),
       ]) {
         await _dragReviewGutterUntilVisible(
@@ -2446,7 +2449,7 @@ void main() {
           expect(chunked.semanticsLabel, 'Full address, $address');
           expect(find.text('Signing with'), findsNothing);
           expect(find.text('Network fee'), findsOneWidget);
-          expect(find.text('Total leaving Account 0'), findsOneWidget);
+          expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
           expect(find.text('Spending from'), findsNothing);
           expect(find.text('Spending from (checked total)'), findsNothing);
           final scope = tester.widget<HazeScopeLine>(

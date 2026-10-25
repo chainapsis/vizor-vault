@@ -821,6 +821,10 @@ void main() {
   );
 
   test('wrong-network and malformed current events fail closed', () async {
+    expect(
+      SharedRequestController.wrongNetworkMessage,
+      'The signing network could not be verified.',
+    );
     final wrongNetwork = rig(expectedNetwork: SpendNetwork.mainnet);
     await wrongNetwork.controller.start();
     await wrongNetwork.scanReady();

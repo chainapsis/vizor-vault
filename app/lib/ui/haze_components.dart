@@ -257,12 +257,11 @@ class HazeFactRow extends StatelessWidget {
       final stacked = stacks(context, bounds.maxWidth);
       final labelWidget =
           labelChild ??
-          Text(label, style: labelStyle, softWrap: !label.contains('Account '));
+          Text(_keepAccountOrdinalTogether(label), style: labelStyle);
       final valueWidget =
           valueChild ??
           Text(
-            value!,
-            softWrap: !value!.contains('Account '),
+            _keepAccountOrdinalTogether(value!),
             textAlign: stacked ? TextAlign.start : TextAlign.end,
             style: valueStyle ?? Theme.of(context).textTheme.labelLarge,
           );
@@ -293,6 +292,11 @@ class HazeFactRow extends StatelessWidget {
     },
   );
 }
+
+String _keepAccountOrdinalTogether(String value) => value.replaceAllMapped(
+  RegExp(r'\bAccount ([0-9]+)\b'),
+  (match) => 'Account\u00a0${match[1]}',
+);
 
 enum HazeNoticeTone { info, caution, verified }
 
@@ -466,7 +470,7 @@ List<InlineSpan> hazeAmountSpans(
         text: parts.trailing,
         style: TextStyle(color: context.secondaryText),
       ),
-    if (unit) TextSpan(text: ' ZEC', style: unitStyle),
+    if (unit) TextSpan(text: '\u00a0ZEC', style: unitStyle),
   ];
 }
 
