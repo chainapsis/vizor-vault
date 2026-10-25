@@ -315,9 +315,10 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func renderDiceBase(_ session: IOSRecoverySession) throws -> UIView {
     let heading = addTaskHeading("Words before mixing")
-    addText("These 24 words are input for independently recomputing the dice mix. They are not your wallet backup. Keep the base and the ordered physical rolls on paper until you have independently checked the final wallet words. Do not photograph or share this screen.")
+    addText("These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup. Do not photograph or share this screen.")
+    addText("Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words.", size: 14)
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSRecoveryWordView(session, $0) }))
-    addButton("I've written all 24 base words", filled: true) {
+    addButton("I've written all 24 starting words", filled: true) {
       self.mutate {
         try session.finishDiceBasePreview()
         try self.render()
@@ -330,7 +331,7 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func renderDiceEntry(_ session: IOSRecoverySession) -> UIView {
     let heading = addTaskHeading("Enter physical dice rolls")
-    addText("Roll a physical six-sided die and tap the matching face for every roll. Record the same ordered digits on paper for recomputation.")
+    addText("Roll a physical six-sided die and tap the matching face for every roll. Record the rolls in order on paper so you can check the final recovery words.")
     diceCountLabel = addText("", size: 18, weight: "SemiBold")
     diceCountLabel?.accessibilityTraits.insert(.updatesFrequently)
     let message = addText("", size: 15, weight: "Medium")
@@ -1183,7 +1184,7 @@ final class IOSSecretWordGrid: UIStackView {
 private final class IOSRecoveryWordView: IOSSecretWordCell {
   init(_ session: IOSRecoverySession, _ position: Int, activation: (() -> Void)? = nil) {
     super.init(position: position,
-      label: session.phase == .diceBase ? "Word before mixing \(position + 1)" : "Recovery word \(position + 1)",
+      label: session.phase == .diceBase ? "Starting word \(position + 1)" : "Recovery word \(position + 1)",
       readWord: { guard let index = try? session.wordIndex(at: position) else { return nil }; return session.dictionary[index] },
       activation: activation)
   }

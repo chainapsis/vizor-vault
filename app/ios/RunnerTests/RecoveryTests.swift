@@ -332,7 +332,8 @@ final class RecoveryTests: XCTestCase {
             try NativePolishCapture.record("create-save", profile: profile, controller: ui.controller, test: self)
           case .createDice:
             XCTAssertTrue(texts.contains("Words before mixing"))
-            XCTAssertTrue(texts.contains { $0.contains("not your wallet backup") && $0.contains("ordered physical rolls") })
+            XCTAssertTrue(texts.contains { $0.contains("not your wallet backup") })
+            XCTAssertTrue(texts.contains { $0.contains("dice rolls in order on paper") && $0.contains("independently checked") })
             try NativePolishCapture.record("dice-base-words", profile: profile, controller: ui.controller, test: self)
           case .restore:
             try NativePolishCapture.record("restore-entry", profile: profile, controller: ui.controller, test: self)
@@ -348,6 +349,42 @@ final class RecoveryTests: XCTestCase {
         }
         wait(for: [done], timeout: 8)
       }
+    }
+  }
+
+  func testPolishRoundFourDiceStartingWordsCopy() throws {
+    for profile in NativePolishCapture.profiles {
+      let shown = expectation(description: "public starting words shown")
+      let done = expectation(description: "public starting words closed")
+      var ui: NativeRecoveryTestUI!
+      try onMain {
+        let native = RecoveryFaultNative(); native.publicDisplay = true
+        let controller = IOSRecoveryViewController(testMode: .createDice, native: native,
+          committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+        controller.overrideUserInterfaceStyle = profile.style
+        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      }
+      wait(for: [shown], timeout: 8)
+      try onMain {
+        NativePolishCapture.apply(profile, to: ui.controller)
+        let nodes = NativeRecoveryTestUI.descendants(ui.controller.view)
+        let texts = nodes.compactMap { ($0 as? UILabel)?.text }
+        XCTAssertTrue(texts.contains("These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup. Do not photograph or share this screen."))
+        XCTAssertTrue(texts.contains("Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words."))
+        XCTAssertEqual(texts.filter { $0.contains("Do not photograph or share this screen.") }.count, 1)
+        XCTAssertEqual(texts.filter { $0 == iosPhraseExpiryMessage }.count, 1)
+        XCTAssertEqual(nodes.filter { $0.accessibilityLabel?.hasPrefix("Starting word ") == true }.count, 24)
+        XCTAssertTrue(nodes.contains { ($0 as? UIButton)?.configuration?.title == "I've written all 24 starting words" })
+        let labels = texts + nodes.compactMap { ($0 as? UIButton)?.configuration?.title }
+        XCTAssertFalse(labels.contains { $0.lowercased().contains("recomput") || $0.lowercased().contains("base words") })
+        let timer = try XCTUnwrap(nodes.compactMap { $0 as? UILabel }.first { $0.text?.hasPrefix("Time remaining ") == true })
+        let column = try XCTUnwrap(timer.superview as? UIStackView)
+        let grid = try XCTUnwrap(column.arrangedSubviews.firstIndex { $0 is IOSSecretWordGrid })
+        XCTAssertEqual(grid, try XCTUnwrap(column.arrangedSubviews.firstIndex(of: timer)) + 1)
+        try NativePolishCapture.record("dice-base-words", profile: profile, controller: ui.controller, test: self)
+        ui.hide()
+      }
+      wait(for: [done], timeout: 8)
     }
   }
 
@@ -461,7 +498,7 @@ final class RecoveryTests: XCTestCase {
             try record("create-confirm")
           } else {
             try record("dice-base-words")
-            try ui.click("I've written all 24 base words")
+            try ui.click("I've written all 24 starting words")
             try record("dice-entry")
           }
           ui.hide()
@@ -1250,8 +1287,8 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       let descendants = NativeRecoveryTestUI.descendants(ui!.controller.view)
       XCTAssertFalse(descendants.contains { $0 is UITextInput })
-      XCTAssertEqual(descendants.filter { $0.accessibilityLabel?.hasPrefix("Word before mixing ") == true }.count, 24)
-      try ui!.click("I've written all 24 base words")
+      XCTAssertEqual(descendants.filter { $0.accessibilityLabel?.hasPrefix("Starting word ") == true }.count, 24)
+      try ui!.click("I've written all 24 starting words")
     }
     wait(for: [entryFocused], timeout: 2)
     try onMain {
@@ -1295,7 +1332,7 @@ final class RecoveryTests: XCTestCase {
     defer { onMain { ui?.window.isHidden = true } }
     wait(for: [shown], timeout: 8)
     try onMain {
-      try ui!.click("I've written all 24 base words")
+      try ui!.click("I've written all 24 starting words")
       for _ in 0..<IOSRecoverySession.maximumDiceRolls { try ui!.click("1") }
       try ui!.click("Mix and show wallet backup")
       let descendants = NativeRecoveryTestUI.descendants(ui!.controller.view)
@@ -1509,7 +1546,7 @@ final class RecoveryTests: XCTestCase {
             capture("create-backup-challenge")
           } else {
             capture("dice-base-grid")
-            try ui!.click("I've written all 24 base words")
+            try ui!.click("I've written all 24 starting words")
             capture("dice-entry")
           }
           ui!.hide()

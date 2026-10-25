@@ -3796,10 +3796,10 @@ final class AppFlowUITests: XCTestCase {
 
     var basePages: [Int] = []
     wait("Words before mixing")
-    let baseWords = readNativeWordGrid(labelPrefix: "Recomputation base word")
+    let baseWords = readNativeWordGrid(labelPrefix: "Starting word")
     basePages.append(baseWords.count)
     XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
-    tap("I've written all 24 base words")
+    tap("I've written all 24 starting words")
 
     wait("Enter physical dice rolls")
     for index in 0..<50 { tap("Dice face \(index % 6 + 1)") }
