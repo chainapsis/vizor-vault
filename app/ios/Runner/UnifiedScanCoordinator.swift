@@ -112,7 +112,7 @@ final class IOSUnifiedScanCoordinator {
   ) -> Void
   typealias AdoptAddress = (
     String, VaultQrLifetimeLeaseResult, IOSQrLifetime,
-    IOSVaultStorageGate.Owner, IOSUnifiedFrozenFrame, IOSUnifiedCaptureStop
+    IOSVaultStorageGate.Owner, IOSUnifiedFrozenFrame, IOSUnifiedCaptureStop, IOSVaultNetwork
   ) -> Result<[String: Any], IOSVaultFailure>
   typealias AdoptRound = (
     String, VaultRoundScanResult, IOSQrLifetime,
@@ -131,22 +131,23 @@ final class IOSUnifiedScanCoordinator {
     let generation: Int64
     let lifetime: IOSQrLifetime
     let storageOwner: IOSVaultStorageGate.Owner
+    let network: IOSVaultNetwork
     var phase: Phase = .scanning
     var selection: IOSUnifiedScanCommand.Selection?
     var frame: IOSUnifiedFrozenFrame?
     var stop: IOSUnifiedCaptureStop?
     var selectedHandle: String?
     var timer: DispatchWorkItem?
-    var unsupportedPublished = false
+    var lastGuidance: (code: String, network: String?)?
     var pendingFailure: IOSVaultFailure?
     var cleanup: Result<Void, IOSVaultFailure>?
     var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
 
     init(id: String, handle: VaultNativeToken, alias: String, generation: Int64,
-         lifetime: IOSQrLifetime, storageOwner: IOSVaultStorageGate.Owner) {
+         lifetime: IOSQrLifetime, storageOwner: IOSVaultStorageGate.Owner, network: IOSVaultNetwork) {
       self.id = id; self.handle = handle; self.alias = alias
       self.generation = generation; self.lifetime = lifetime
-      self.storageOwner = storageOwner
+      self.storageOwner = storageOwner; self.network = network
     }
   }
 
@@ -156,7 +157,8 @@ final class IOSUnifiedScanCoordinator {
   private let adoptAddressNative: AddressNative
   private let adoptRoundNative: RoundNative
   private let cancelNeutral: (VaultNativeToken) -> UInt32
-  private let validateAddress: ([UInt8]) -> Bool
+  private let classifyAddress: ([UInt8]) -> IOSAddressClassification?
+  private let selectedNetwork: () -> IOSVaultNetwork
   private let registerCamera: (String) -> Bool
   private let clearCamera: (String) -> Void
   private let completeCamera: (IOSCameraAdmission) -> Bool
@@ -178,7 +180,8 @@ final class IOSUnifiedScanCoordinator {
     adoptAddressNative: @escaping AddressNative,
     adoptRoundNative: @escaping RoundNative,
     cancelNeutral: @escaping (VaultNativeToken) -> UInt32,
-    validateAddress: @escaping ([UInt8]) -> Bool,
+    classifyAddress: @escaping ([UInt8]) -> IOSAddressClassification?,
+    selectedNetwork: @escaping () -> IOSVaultNetwork,
     registerCamera: @escaping (String) -> Bool,
     clearCamera: @escaping (String) -> Void,
     completeCamera: @escaping (IOSCameraAdmission) -> Bool,
@@ -192,7 +195,8 @@ final class IOSUnifiedScanCoordinator {
   ) {
     self.now = now; self.storageGate = storageGate; self.beginNative = beginNative
     self.adoptAddressNative = adoptAddressNative; self.adoptRoundNative = adoptRoundNative
-    self.cancelNeutral = cancelNeutral; self.validateAddress = validateAddress
+    self.cancelNeutral = cancelNeutral; self.classifyAddress = classifyAddress
+    self.selectedNetwork = selectedNetwork
     self.registerCamera = registerCamera; self.clearCamera = clearCamera
     self.completeCamera = completeCamera; self.adoptAddress = adoptAddress
     self.adoptRound = adoptRound; self.cancelSelected = cancelSelected; self.event = event
@@ -267,7 +271,7 @@ final class IOSUnifiedScanCoordinator {
     nextGeneration = nextGeneration == Int64.max ? 1 : nextGeneration + 1
     let current = Operation(
       id: id, handle: begin.lease, alias: alias, generation: nextGeneration,
-      lifetime: lifetime, storageOwner: root)
+      lifetime: lifetime, storageOwner: root, network: selectedNetwork())
     operation = current
     scheduleExpiry(current)
     guard registerCamera(alias) else {
@@ -296,15 +300,48 @@ final class IOSUnifiedScanCoordinator {
     let bytes = Array(fragment.utf8)
     let isRound = !bytes.isEmpty && bytes.count <= IOSQrFrameValidator.maximumFragmentBytes &&
       bytes.allSatisfy { $0 < 128 } && fragment.hasPrefix("ur:bytes/") && fragment == fragment.lowercased()
-    let isAddress = !isRound && (1...128).contains(bytes.count) &&
-      bytes.allSatisfy { $0 < 128 } && validateAddress(bytes)
+    var isAddress = false
+    var classifiedInput = false
+    if !isRound, (1...4096).contains(bytes.count),
+       bytes.allSatisfy({ $0 <= 0x7f }) {
+      classifiedInput = true
+      guard let classified = classifyAddress(bytes) else {
+        retireNeutral(current, failure: .storage); return .inactive
+      }
+      guard classified.accepts(candidateLength: bytes.count) else {
+        retireNeutral(current, failure: .storage); return .inactive
+      }
+      if classified.status != 0 {
+        if classified.status != 1 {
+          retireNeutral(current, failure: classified.status == 13 ? .unavailable : .native)
+          return .inactive
+        }
+      } else {
+        switch classified.category {
+        case 1: isAddress = true
+        case 2:
+          guard publishGuidance(
+            sizeGuidance(detected: classified.detectedNetwork, selected: current.network),
+            on: current) else { return .inactive }
+        case 3:
+          guard publishGuidance(("address_malformed", nil), on: current) else { return .inactive }
+        case 4:
+          guard publishGuidance(("unsupported_qr", nil), on: current) else { return .inactive }
+        default:
+          retireNeutral(current, failure: .storage); return .inactive
+        }
+      }
+    }
     guard isRound || isAddress else {
-      if !current.unsupportedPublished {
-        current.unsupportedPublished = true
-        event(envelope(current, phase: "unsupported", result: ["code": "unsupported_qr"]))
+      if !classifiedInput && bytes.count <= 4096 && bytes.contains(where: { !(0x21...0x7e).contains($0) }) {
+        guard publishGuidance(("unsupported_qr", nil), on: current) else { return .inactive }
       }
       return .unsupported
     }
+    guard !isAddress || bytes.count <= 512 else {
+      retireNeutral(current, failure: .storage); return .inactive
+    }
+    current.lastGuidance = nil
     current.selection = isRound ? .request : .address
     current.frame = IOSUnifiedFrozenFrame(bytes)
     current.phase = .frozen
@@ -378,7 +415,7 @@ final class IOSUnifiedScanCoordinator {
           fail(self.operation === current ? .storage : .cancelled); return
         }
         switch self.adoptAddress(
-          current.id, result, current.lifetime, current.storageOwner, frame, stop) {
+          current.id, result, current.lifetime, current.storageOwner, frame, stop, current.network) {
         case .failure(let failure): fail(failure)
         case .success(let session):
           guard let selected = IOSUnifiedScanCommand.identity(session["handle"]) else {
@@ -567,6 +604,33 @@ final class IOSUnifiedScanCoordinator {
     }
     current.timer = timer
     DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - now()), execute: timer)
+  }
+
+  private func sizeGuidance(
+    detected: UInt32, selected: IOSVaultNetwork
+  ) -> (String, String?) {
+    if detected == 3 { return ("address_too_long_unavailable_network", "regtest") }
+    let name = detected == 1 ? "mainnet" : "testnet"
+    return detected == selected.rawValue
+      ? ("address_too_long", name)
+      : ("address_too_long_wrong_network", name)
+  }
+
+  @discardableResult
+  private func publishGuidance(
+    _ value: (String, String?), on current: Operation
+  ) -> Bool {
+    guard operation === current, current.phase == .scanning,
+          current.storageOwner.isCurrent, selectedNetwork() == current.network else {
+      retireNeutral(current, failure: .storage)
+      return false
+    }
+    if current.lastGuidance?.code == value.0 && current.lastGuidance?.network == value.1 { return true }
+    current.lastGuidance = (value.0, value.1)
+    event(envelope(current, phase: "unsupported", result: [
+      "code": value.0, "detectedNetwork": value.1 ?? NSNull(),
+    ]))
+    return true
   }
 
   private func envelope(

@@ -594,14 +594,14 @@ internal class AndroidVaultCoordinator(
         }, deadline = deadline)
     }
 
-    fun verifyAddress(handle: ByteArray, address: ByteArray, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {
+    fun verifyAddress(handle: ByteArray, address: ByteArray, expectedNetwork: Int, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
         val now = scheduler.now()
         val failure = when {
             cleanupFault -> VaultFailureCode.STORAGE
             isBusy -> VaultFailureCode.BUSY
             deadline <= now || deadline - now > 120_000 -> VaultFailureCode.EXPIRED
-            handle.size != 32 || handle.all { it == 0.toByte() } || address.size !in 1..128 -> VaultFailureCode.NATIVE
+            handle.size != 32 || handle.all { it == 0.toByte() } || address.size !in 1..512 || expectedNetwork !in 1..2 -> VaultFailureCode.NATIVE
             else -> null
         }
         if (failure != null) { completion(Result.failure(VaultFailure(failure))); return }
@@ -609,7 +609,7 @@ internal class AndroidVaultCoordinator(
         val ownedAddress = address.copyOf()
         startKeyless(deadline, 120_000, {
             val packet = nativeAccess.verifyAddress(ownedHandle, ownedAddress)
-            VaultAddressVerification.validate(packet, ownedAddress)
+            VaultAddressVerification.validate(packet, ownedAddress, expectedNetwork)
             packet
         }, { ownedHandle.fill(0); ownedAddress.fill(0) }, completion)
     }
@@ -1235,23 +1235,27 @@ internal class AndroidVaultCoordinator(
             scheduler.main {
                 if (generation != keylessGeneration) {
                     result.getOrNull()?.fill(0)
-                    completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+                    keylessWork = false
+                    try { completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))) }
+                    finally { notifyCleanupWaiters() }
                     return@main
                 }
                 keylessWork = false
-                completion(if (result.isSuccess) Result.success(result.getOrThrow())
-                    else Result.failure(keylessFailure(result.exceptionOrNull()!!)))
+                try {
+                    completion(if (result.isSuccess) Result.success(result.getOrThrow())
+                        else Result.failure(keylessFailure(result.exceptionOrNull()!!)))
+                } finally { notifyCleanupWaiters() }
             }
         } } catch (_: Exception) {
             cleanup()
             keylessWork = false
-            completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            try { completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))) }
+            finally { notifyCleanupWaiters() }
         }
     }
 
     private fun cancelKeyless() {
         keylessGeneration++
-        keylessWork = false
         pendingReviewScan?.let { handle ->
             if (runCatching { nativeAccess.cancelHandle(handle) }.getOrNull() !in setOf(0, 2, 5)) {
                 cleanupFault = true
@@ -1271,7 +1275,7 @@ internal class AndroidVaultCoordinator(
         reserved: Reservation? = null,
         deadline: Long = scheduler.now() + 120_000,
     ): Boolean {
-        if (cleanupFault || cleanupsPending != 0) {
+        if (cleanupFault || cleanupsPending != 0 || keylessWork) {
             reserved?.let { lifetime.cancel(it.ticket) }
             if (reserved != null && !releaseNative(intent)) cleanupFault = true
             reserved?.let(::closeReservation)
@@ -1916,7 +1920,7 @@ internal class AndroidVaultCoordinator(
     }
 
     private fun notifyCleanupWaiters() {
-        if (cleanupsPending != 0 || cleanupWaiters.isEmpty()) return
+        if (cleanupsPending != 0 || keylessWork || cleanupWaiters.isEmpty()) return
         val callbacks = cleanupWaiters.toList()
         cleanupWaiters.clear()
         val result = cleanupResult()

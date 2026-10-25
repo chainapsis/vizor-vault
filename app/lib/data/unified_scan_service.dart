@@ -135,9 +135,38 @@ sealed class UnifiedScanEvent {
     String handle,
     int generation,
   ) {
-    final result = _exactMap(value, const {'code'});
-    if (result['code'] != 'unsupported_qr') throw const FormatException();
-    return UnifiedScanUnsupported._(id, handle, generation);
+    final result = _exactMap(value, const {'code', 'detectedNetwork'});
+    final code = switch (result['code']) {
+      'unsupported_qr' => UnifiedScanGuidanceCode.unsupportedQr,
+      'address_malformed' => UnifiedScanGuidanceCode.addressMalformed,
+      'address_too_long' => UnifiedScanGuidanceCode.addressTooLong,
+      'address_too_long_wrong_network' =>
+        UnifiedScanGuidanceCode.addressTooLongWrongNetwork,
+      'address_too_long_unavailable_network' =>
+        UnifiedScanGuidanceCode.addressTooLongUnavailableNetwork,
+      _ => throw const FormatException(),
+    };
+    final detected = switch (result['detectedNetwork']) {
+      null => null,
+      'mainnet' => UnifiedScanDetectedNetwork.mainnet,
+      'testnet' => UnifiedScanDetectedNetwork.testnet,
+      'regtest' => UnifiedScanDetectedNetwork.regtest,
+      _ => throw const FormatException(),
+    };
+    final valid = switch (code) {
+      UnifiedScanGuidanceCode.unsupportedQr ||
+      UnifiedScanGuidanceCode.addressMalformed => detected == null,
+      UnifiedScanGuidanceCode.addressTooLong =>
+        detected == UnifiedScanDetectedNetwork.mainnet ||
+            detected == UnifiedScanDetectedNetwork.testnet,
+      UnifiedScanGuidanceCode.addressTooLongWrongNetwork =>
+        detected == UnifiedScanDetectedNetwork.mainnet ||
+            detected == UnifiedScanDetectedNetwork.testnet,
+      UnifiedScanGuidanceCode.addressTooLongUnavailableNetwork =>
+        detected == UnifiedScanDetectedNetwork.regtest,
+    };
+    if (!valid) throw const FormatException();
+    return UnifiedScanUnsupported._(id, handle, generation, code, detected);
   }
 
   static UnifiedScanCandidate _candidate(
@@ -170,8 +199,26 @@ sealed class UnifiedScanEvent {
   }
 }
 
+enum UnifiedScanGuidanceCode {
+  unsupportedQr,
+  addressMalformed,
+  addressTooLong,
+  addressTooLongWrongNetwork,
+  addressTooLongUnavailableNetwork,
+}
+
+enum UnifiedScanDetectedNetwork { mainnet, testnet, regtest }
+
 final class UnifiedScanUnsupported extends UnifiedScanEvent {
-  const UnifiedScanUnsupported._(super.id, super.handle, super.generation);
+  const UnifiedScanUnsupported._(
+    super.id,
+    super.handle,
+    super.generation,
+    this.code,
+    this.detectedNetwork,
+  );
+  final UnifiedScanGuidanceCode code;
+  final UnifiedScanDetectedNetwork? detectedNetwork;
 }
 
 final class UnifiedScanCandidate extends UnifiedScanEvent {
@@ -526,7 +573,6 @@ final class PlatformUnifiedScanService implements UnifiedScanService {
       .map(UnifiedScanEvent.fromPlatform)
       .where((event) => event != null)
       .cast<UnifiedScanEvent>();
-
   @override
   Stream<SelectedScanStateHint> get selectedStateHints => _privacy
       .selectedScanStateChanges

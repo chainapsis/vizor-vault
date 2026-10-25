@@ -1,10 +1,13 @@
 //! Native-only, one-use verification of a scanned receiving address.
 
 use super::*;
-use vault_core::{AddressScope, Error as CoreError, MAX_RECEIVE_ADDRESS_BYTES};
+use vault_core::address_check::{
+    AddressCheckError, AddressRecognition, AddressVerification, MAX_ADDRESS_RECOGNITION_BYTES,
+    MAX_SCANNED_ADDRESS_BYTES, recognize_address, verify_address,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AddressStage {
+pub(super) enum AddressStage {
     Scanning,
     Verifying,
     Verified,
@@ -13,7 +16,7 @@ enum AddressStage {
 pub(super) struct AddressSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) lifetime: qr_lifetime::QrLifetime,
-    stage: AddressStage,
+    pub(super) stage: AddressStage,
     unified_selection: Option<unified_scan_api::UnifiedSelection>,
 }
 
@@ -23,21 +26,95 @@ impl Drop for AddressSession {
     }
 }
 
-/// All failure fields are zero. Ownership is 1 external, 2 internal, 3 not owned.
-/// Canonical address bytes are private wallet data, never a spending capability.
+/// Pure bounded recognition result. Every field after `status` is zero on an
+/// operational failure; parser outcomes use status zero and a closed category.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VaultAddressClassificationResult {
+    pub status: VaultNativeStatus,
+    pub category: u32,
+    pub detected_network: u32,
+    pub address_kind: u32,
+    pub receiver_mask: u32,
+}
+
+impl VaultAddressClassificationResult {
+    pub(super) const fn failure(status: VaultNativeStatus) -> Self {
+        Self {
+            status,
+            category: 0,
+            detected_network: 0,
+            address_kind: 0,
+            receiver_mask: 0,
+        }
+    }
+
+    fn completed(recognition: AddressRecognition) -> Self {
+        Self {
+            status: VaultNativeStatus::Ok,
+            category: recognition.category as u32,
+            detected_network: recognition.detected_network.map_or(0, |value| value as u32),
+            address_kind: recognition.kind.map_or(0, |value| value as u32),
+            receiver_mask: recognition.receiver_mask,
+        }
+    }
+}
+
+/// Fixed current address-verification result. All fields after `status` are
+/// zero on failure. `original_address` is the exact admitted ASCII input.
 #[repr(C)]
 pub struct VaultAddressVerificationResult {
     pub status: VaultNativeStatus,
-    pub ownership: u32,
+    pub verdict: u32,
+    pub address_kind: u32,
+    pub active_network: u32,
+    pub detected_network: u32,
+    pub receiver_mask: u32,
+    pub orchard_state: u32,
+    pub transparent_state: u32,
+    pub unsupported_mask: u32,
+    pub search_limit: u32,
     pub address_len: u32,
-    pub canonical_address: [u8; MAX_RECEIVE_ADDRESS_BYTES],
+    pub original_address: [u8; MAX_SCANNED_ADDRESS_BYTES],
 }
+
+const _: () = {
+    assert!(std::mem::size_of::<VaultAddressClassificationResult>() == 20);
+    assert!(std::mem::align_of::<VaultAddressClassificationResult>() == 4);
+    assert!(std::mem::offset_of!(VaultAddressClassificationResult, status) == 0);
+    assert!(std::mem::offset_of!(VaultAddressClassificationResult, category) == 4);
+    assert!(std::mem::offset_of!(VaultAddressClassificationResult, detected_network) == 8);
+    assert!(std::mem::offset_of!(VaultAddressClassificationResult, address_kind) == 12);
+    assert!(std::mem::offset_of!(VaultAddressClassificationResult, receiver_mask) == 16);
+    assert!(std::mem::size_of::<VaultAddressVerificationResult>() == 556);
+    assert!(std::mem::align_of::<VaultAddressVerificationResult>() == 4);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, status) == 0);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, verdict) == 4);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, address_kind) == 8);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, active_network) == 12);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, detected_network) == 16);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, receiver_mask) == 20);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, orchard_state) == 24);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, transparent_state) == 28);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, unsupported_mask) == 32);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, search_limit) == 36);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, address_len) == 40);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, original_address) == 44);
+};
 
 impl Drop for VaultAddressVerificationResult {
     fn drop(&mut self) {
-        self.canonical_address.zeroize();
+        self.original_address.zeroize();
         self.address_len = 0;
-        self.ownership = 0;
+        self.search_limit = 0;
+        self.unsupported_mask = 0;
+        self.transparent_state = 0;
+        self.orchard_state = 0;
+        self.receiver_mask = 0;
+        self.detected_network = 0;
+        self.active_network = 0;
+        self.address_kind = 0;
+        self.verdict = 0;
     }
 }
 
@@ -45,16 +122,35 @@ impl VaultAddressVerificationResult {
     pub(super) fn failure(status: VaultNativeStatus) -> Self {
         Self {
             status,
-            ownership: 0,
+            verdict: 0,
+            address_kind: 0,
+            active_network: 0,
+            detected_network: 0,
+            receiver_mask: 0,
+            orchard_state: 0,
+            transparent_state: 0,
+            unsupported_mask: 0,
+            search_limit: 0,
             address_len: 0,
-            canonical_address: [0; MAX_RECEIVE_ADDRESS_BYTES],
+            original_address: [0; MAX_SCANNED_ADDRESS_BYTES],
         }
     }
-    fn completed(ownership: u32, address: &str) -> Self {
+
+    fn completed(verification: AddressVerification) -> Self {
         let mut result = Self::failure(VaultNativeStatus::Ok);
-        result.ownership = ownership;
+        let evidence = verification.evidence();
+        result.verdict = verification.verdict() as u32;
+        result.address_kind = evidence.kind as u32;
+        result.active_network = evidence.active_network as u32;
+        result.detected_network = evidence.detected_network as u32;
+        result.receiver_mask = evidence.receiver_mask;
+        result.orchard_state = evidence.orchard_state as u32;
+        result.transparent_state = evidence.transparent_state as u32;
+        result.unsupported_mask = evidence.unsupported_mask;
+        result.search_limit = evidence.search_limit;
+        let address = verification.original_address();
         result.address_len = address.len() as u32;
-        result.canonical_address[..address.len()].copy_from_slice(address.as_bytes());
+        result.original_address[..address.len()].copy_from_slice(address.as_bytes());
         result
     }
 }
@@ -66,10 +162,25 @@ pub(super) fn deliver_address_result<T>(
     deliver: impl FnOnce(VaultNativeStatus, &[u8]) -> Result<T, VaultNativeStatus>,
     cancel: impl FnOnce(VaultNativeToken) -> VaultNativeStatus,
 ) -> Result<T, VaultNativeStatus> {
-    let mut packet = Zeroizing::new([0u8; 136]);
-    packet[..4].copy_from_slice(&result.ownership.to_be_bytes());
-    packet[4..8].copy_from_slice(&result.address_len.to_be_bytes());
-    packet[8..].copy_from_slice(&result.canonical_address);
+    let mut packet = Zeroizing::new([0u8; 552]);
+    for (index, value) in [
+        result.verdict,
+        result.address_kind,
+        result.active_network,
+        result.detected_network,
+        result.receiver_mask,
+        result.orchard_state,
+        result.transparent_state,
+        result.unsupported_mask,
+        result.search_limit,
+        result.address_len,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        packet[index * 4..index * 4 + 4].copy_from_slice(&value.to_be_bytes());
+    }
+    packet[40..].copy_from_slice(&result.original_address);
     let delivered = catch_unwind(AssertUnwindSafe(|| {
         deliver(result.status, packet.as_slice())
     }))
@@ -157,6 +268,27 @@ impl SessionOwner {
         }
     }
 
+    fn address_publish(
+        &mut self,
+        handle: VaultNativeToken,
+        computed: Result<VaultAddressVerificationResult, VaultNativeStatus>,
+        viewing_current: bool,
+        now: Instant,
+    ) -> Result<VaultAddressVerificationResult, VaultNativeStatus> {
+        if !viewing_current || matches!(computed, Err(VaultNativeStatus::ViewingStale)) {
+            if matches!(
+                &self.state,
+                SessionState::Address(current)
+                    if current.handle == handle.bytes
+                        && current.stage == AddressStage::Verifying
+            ) {
+                self.state = SessionState::Idle;
+            }
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        self.address_commit(handle, computed, now)
+    }
+
     fn address_unified_selection(
         &self,
         handle: VaultNativeToken,
@@ -172,12 +304,14 @@ impl SessionOwner {
 }
 
 pub(super) fn candidate(input: &[u8]) -> Result<&str, VaultNativeStatus> {
-    if input.is_empty() || input.len() > MAX_RECEIVE_ADDRESS_BYTES {
+    if input.is_empty() || input.len() > MAX_SCANNED_ADDRESS_BYTES {
         return Err(VaultNativeStatus::InvalidInput);
     }
     let address = std::str::from_utf8(input).map_err(|_| VaultNativeStatus::InvalidInput)?;
-    vault_core::validate_orchard_only_address_format(selected_network(), address)
-        .map_err(|_| VaultNativeStatus::InvalidInput)?;
+    let recognition = recognize_address(address).map_err(map_check_error)?;
+    if recognition.category as u32 != 1 {
+        return Err(VaultNativeStatus::InvalidInput);
+    }
     Ok(address)
 }
 
@@ -199,29 +333,26 @@ pub(super) fn adopt_unified_locked(
     Ok((VaultNativeToken { bytes: handle }, lifetime))
 }
 
+fn map_check_error(error: AddressCheckError) -> VaultNativeStatus {
+    match error {
+        AddressCheckError::InvalidInput | AddressCheckError::NotAdmitted => {
+            VaultNativeStatus::InvalidInput
+        }
+        AddressCheckError::ResourceLimit => VaultNativeStatus::ResourceLimit,
+        AddressCheckError::Unavailable => VaultNativeStatus::Unavailable,
+        AddressCheckError::Cancelled => VaultNativeStatus::ViewingStale,
+        AddressCheckError::InvalidEvidence => VaultNativeStatus::Internal,
+    }
+}
+
 fn compute(
     account: &AccountContext,
     address: &str,
+    current: impl FnMut(vault_core::address_check::CheckProgress) -> bool,
 ) -> Result<VaultAddressVerificationResult, VaultNativeStatus> {
-    match account.verify_orchard_only_address(address) {
-        Ok(mut owned) => {
-            let ownership = match owned.scope {
-                AddressScope::External => 1,
-                AddressScope::Internal => 2,
-            };
-            let result = VaultAddressVerificationResult::completed(ownership, &owned.address);
-            owned.address.zeroize();
-            owned.diversifier_index.zeroize();
-            Ok(result)
-        }
-        Err(CoreError::AddressNotOwned) => {
-            Ok(VaultAddressVerificationResult::completed(3, address))
-        }
-        Err(CoreError::InvalidAddress | CoreError::UnsupportedReceiverSet) => {
-            Err(VaultNativeStatus::InvalidInput)
-        }
-        Err(_) => Err(VaultNativeStatus::Internal),
-    }
+    verify_address(account, address, current)
+        .map(VaultAddressVerificationResult::completed)
+        .map_err(map_check_error)
 }
 
 /// Reserves the shared owner before camera capture, without retrieving a key.
@@ -240,25 +371,32 @@ pub extern "C" fn vault_address_scan_begin() -> VaultQrLifetimeLeaseResult {
     }
 }
 
-/// Stateless canonical/profile validation; performs no protected retrieval.
+/// Stateless, network-independent classification; performs no protected retrieval.
 /// # Safety
 /// `input` must be readable and unchanged for `len` bytes during this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_address_validate_candidate(
+pub unsafe extern "C" fn vault_address_classify_candidate(
     input: *const u8,
     len: usize,
-) -> VaultNativeStatus {
-    let _network_entry = crate::network_api::entry();
+) -> VaultAddressClassificationResult {
     catch_unwind(AssertUnwindSafe(|| {
-        if input.is_null() || len == 0 || len > MAX_RECEIVE_ADDRESS_BYTES {
-            return VaultNativeStatus::InvalidInput;
+        if input.is_null() || len == 0 {
+            return VaultAddressClassificationResult::failure(VaultNativeStatus::InvalidInput);
+        }
+        if len > MAX_ADDRESS_RECOGNITION_BYTES {
+            return VaultAddressClassificationResult::failure(VaultNativeStatus::ResourceLimit);
         }
         // SAFETY: Native camera caller supplies the bounded immutable candidate.
-        candidate(unsafe { std::slice::from_raw_parts(input, len) })
-            .map(|_| VaultNativeStatus::Ok)
-            .unwrap_or_else(|status| status)
+        let input = unsafe { std::slice::from_raw_parts(input, len) };
+        let Ok(address) = std::str::from_utf8(input) else {
+            return VaultAddressClassificationResult::failure(VaultNativeStatus::InvalidInput);
+        };
+        match recognize_address(address) {
+            Ok(value) => VaultAddressClassificationResult::completed(value),
+            Err(error) => VaultAddressClassificationResult::failure(map_check_error(error)),
+        }
     }))
-    .unwrap_or(VaultNativeStatus::Internal)
+    .unwrap_or_else(|_| VaultAddressClassificationResult::failure(VaultNativeStatus::Internal))
 }
 
 /// Uses the process viewing identity for the frozen camera candidate.
@@ -275,7 +413,7 @@ pub unsafe extern "C" fn vault_custody_verify_address(
     let _network_entry = crate::network_api::entry();
     let mut admitted = false;
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if address.is_null() || address_len == 0 || address_len > MAX_RECEIVE_ADDRESS_BYTES {
+        if address.is_null() || address_len == 0 || address_len > MAX_SCANNED_ADDRESS_BYTES {
             return Err(VaultNativeStatus::InvalidInput);
         }
         // SAFETY: The native caller owns both immutable borrowed input regions.
@@ -286,23 +424,19 @@ pub unsafe extern "C" fn vault_custody_verify_address(
         })??;
         admitted = true;
         if let Some(selection) = unified_selection {
-            let result = compute(selection.identity.legacy_account(), address);
+            let result = compute(selection.identity.paired_account(), address, |_| {
+                unified_scan_api::address_compute_is_current(&selection, handle)
+            });
             unified_scan_api::with_address_publication_fence(&selection, |owner, current| {
-                if !current {
-                    let _ = owner.cancel_handle(handle.bytes, Instant::now());
-                    return Err(VaultNativeStatus::ViewingStale);
-                }
-                owner.address_commit(handle, result, Instant::now())
+                owner.address_publish(handle, result, current, Instant::now())
             })?
         } else {
             let viewing = viewing_api::snapshot()?;
-            let result = compute(viewing.identity.legacy_account(), address);
+            let result = compute(viewing.identity.paired_account(), address, |_| {
+                viewing_api::address_compute_is_current(&viewing, handle)
+            });
             viewing_api::with_address_publication_fence(viewing.generation, |owner, current| {
-                if !current {
-                    let _ = owner.cancel_handle(handle.bytes, Instant::now());
-                    return Err(VaultNativeStatus::ViewingStale);
-                }
-                owner.address_commit(handle, result, Instant::now())
+                owner.address_publish(handle, result, current, Instant::now())
             })?
         }
     }))
@@ -330,7 +464,7 @@ mod tests {
         let identity = vault_api::selected_material(payload)?
             .into_process_viewing_identity()
             .map_err(|_| VaultNativeStatus::Internal)?;
-        compute(identity.legacy_account(), address)
+        compute(identity.paired_account(), address, |_| true)
     }
 
     fn payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
@@ -359,16 +493,14 @@ mod tests {
             .to_owned()
     }
 
+    fn synthetic_completed() -> VaultAddressVerificationResult {
+        compute_payload(payload().as_slice(), &address()).unwrap()
+    }
+
     #[test]
     fn actual_protected_vault_distinguishes_rotation_internal_and_other_account() {
         let payload = payload();
         if selected_network() == NetworkId::Mainnet {
-            for case in vectors()["cases"].as_array().unwrap() {
-                assert_eq!(
-                    candidate(case["address"].as_str().unwrap().as_bytes()),
-                    Err(VaultNativeStatus::InvalidInput),
-                );
-            }
             let own = vault_core::derive_orchard_only_address(
                 NetworkId::Mainnet,
                 &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
@@ -377,7 +509,7 @@ mod tests {
             .unwrap();
             candidate(own.as_bytes()).unwrap();
             assert_eq!(
-                compute_payload(payload.as_slice(), &own).unwrap().ownership,
+                compute_payload(payload.as_slice(), &own).unwrap().verdict,
                 1
             );
             let other =
@@ -385,10 +517,8 @@ mod tests {
                     .unwrap();
             candidate(other.as_bytes()).unwrap();
             assert_eq!(
-                compute_payload(payload.as_slice(), &other)
-                    .unwrap()
-                    .ownership,
-                3
+                compute_payload(payload.as_slice(), &other).unwrap().verdict,
+                4
             );
             return;
         }
@@ -409,20 +539,20 @@ mod tests {
                 .unwrap();
             assert_eq!(result.status, VaultNativeStatus::Ok);
             assert_eq!(
-                result.ownership,
+                result.verdict,
                 match case["ownership"].as_str().unwrap() {
                     "external" => 1,
                     "internal" => 2,
-                    "not_owned" => 3,
+                    "not_owned" => 4,
                     _ => unreachable!(),
                 }
             );
             assert_eq!(
-                &result.canonical_address[..result.address_len as usize],
+                &result.original_address[..result.address_len as usize],
                 address.as_bytes()
             );
             assert!(
-                result.canonical_address[result.address_len as usize..]
+                result.original_address[result.address_len as usize..]
                     .iter()
                     .all(|byte| *byte == 0)
             );
@@ -448,7 +578,7 @@ mod tests {
     }
 
     #[test]
-    fn foreign_network_record_is_rejected_before_ownership_derivation() {
+    fn foreign_network_address_is_a_domain_verdict_without_ownership_derivation() {
         // Published BIP39 entropy-zero seed with an empty passphrase.
         let seed: [u8; 64] = [
             0x40, 0x8b, 0x28, 0x5c, 0x12, 0x38, 0x36, 0x00, 0x4f, 0x4b, 0x88, 0x42, 0xc8, 0x93,
@@ -462,17 +592,18 @@ mod tests {
         candidate(address.as_bytes()).unwrap();
         let own = network_payload(NetworkId::Mainnet);
         let result = compute_payload(own.as_slice(), &address).unwrap();
-        assert_eq!(result.ownership, 1);
+        assert_eq!(result.verdict, 1);
 
-        let (foreign, expected) = match selected_network() {
-            NetworkId::Mainnet => (NetworkId::Testnet, VaultNativeStatus::InvalidInput),
-            NetworkId::Testnet => (NetworkId::Mainnet, VaultNativeStatus::InvalidInput),
+        let foreign_network = match selected_network() {
+            NetworkId::Mainnet => NetworkId::Testnet,
+            NetworkId::Testnet => NetworkId::Mainnet,
         };
-        let foreign = network_payload(foreign);
-        assert_eq!(
-            compute_payload(foreign.as_slice(), &address).err(),
-            Some(expected)
-        );
+        let foreign_address =
+            vault_core::derive_orchard_only_address(foreign_network, &seed, [0; 11]).unwrap();
+        let result = compute_payload(own.as_slice(), &foreign_address).unwrap();
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        assert_eq!(result.verdict, 9);
+        assert_eq!(result.search_limit, 0);
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let token = owner
@@ -482,45 +613,30 @@ mod tests {
             )
             .unwrap();
         owner.address_claim(token, now).unwrap();
-        assert_eq!(
-            owner
-                .address_commit(token, compute_payload(foreign.as_slice(), &address), now)
-                .err(),
-            Some(expected)
-        );
-        assert!(matches!(owner.state, SessionState::Idle));
+        let result = owner
+            .address_commit(
+                token,
+                compute_payload(own.as_slice(), &foreign_address),
+                now,
+            )
+            .unwrap();
+        assert_eq!(result.verdict, 9);
+        assert!(matches!(owner.state, SessionState::Address(_)));
     }
 
     #[test]
     fn candidate_preflight_rejects_uri_case_whitespace_nonutf8_and_bounds() {
         let address = address();
-        let mut inputs = vec![
+        let inputs = vec![
             Vec::new(),
-            vec![b'a'; MAX_RECEIVE_ADDRESS_BYTES],
-            vec![b'a'; MAX_RECEIVE_ADDRESS_BYTES + 1],
+            vec![b'a'; MAX_SCANNED_ADDRESS_BYTES],
+            vec![b'a'; MAX_SCANNED_ADDRESS_BYTES + 1],
             vec![255],
             format!("zcash:{address}").into_bytes(),
             format!(" {address}").into_bytes(),
             format!("{address}\n").into_bytes(),
             address.to_uppercase().into_bytes(),
         ];
-        let original: serde_json::Value =
-            serde_json::from_slice(include_bytes!("../../../fixtures/receive-addresses.json"))
-                .unwrap();
-        for case in original["invalid"].as_array().unwrap() {
-            // The frozen "invalid_address" case is a valid mainnet address, i.e.
-            // another network's address only for a testnet build.
-            let other_network = case["expected_error"] == "invalid_address";
-            if case["expected_error"] != "address_not_owned"
-                && !(other_network && selected_network() == NetworkId::Mainnet)
-            {
-                inputs.push(case["address"].as_str().unwrap().as_bytes().to_vec());
-            }
-        }
-        if selected_network() == NetworkId::Mainnet {
-            // The equivalent other-network input: the vault's own testnet address.
-            inputs.push(address.as_bytes().to_vec());
-        }
         for input in inputs {
             assert_eq!(candidate(&input), Err(VaultNativeStatus::InvalidInput));
         }
@@ -573,11 +689,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(
                     owner
-                        .address_commit(
-                            token,
-                            Ok(VaultAddressVerificationResult::completed(1, &address())),
-                            now + SESSION_TIMEOUT
-                        )
+                        .address_commit(token, Ok(synthetic_completed()), now + SESSION_TIMEOUT)
                         .err(),
                     Some(VaultNativeStatus::Expired)
                 );
@@ -616,6 +728,34 @@ mod tests {
     }
 
     #[test]
+    fn cooperative_cancellation_reports_stale_without_clearing_a_replacement() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let stale = owner
+            .address_begin(
+                now,
+                qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
+            )
+            .unwrap();
+        owner.address_claim(stale, now).unwrap();
+        owner.cancel_handle(stale.bytes, now).unwrap();
+        let replacement = owner
+            .address_begin(
+                now,
+                qr_lifetime::QrLifetime::capture(SESSION_TIMEOUT).unwrap(),
+            )
+            .unwrap();
+
+        assert_eq!(
+            owner
+                .address_publish(stale, Err(VaultNativeStatus::ViewingStale), true, now,)
+                .err(),
+            Some(VaultNativeStatus::ViewingStale)
+        );
+        assert_eq!(owner.active_handle(), Some(replacement.bytes));
+    }
+
+    #[test]
     fn corrupted_protected_payload_is_terminal_and_failure_shape_is_zero() {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
@@ -636,14 +776,14 @@ mod tests {
         );
         assert!(matches!(owner.state, SessionState::Idle));
         let result = VaultAddressVerificationResult::failure(VaultNativeStatus::InvalidInput);
-        assert_eq!(result.ownership, 0);
+        assert_eq!(result.verdict, 0);
         assert_eq!(result.address_len, 0);
-        assert!(result.canonical_address.iter().all(|byte| *byte == 0));
-        assert_eq!(std::mem::size_of::<VaultAddressVerificationResult>(), 140);
+        assert!(result.original_address.iter().all(|byte| *byte == 0));
+        assert_eq!(std::mem::size_of::<VaultAddressVerificationResult>(), 556);
         assert_eq!(std::mem::align_of::<VaultAddressVerificationResult>(), 4);
         assert_eq!(
-            std::mem::offset_of!(VaultAddressVerificationResult, canonical_address),
-            12
+            std::mem::offset_of!(VaultAddressVerificationResult, original_address),
+            44
         );
     }
 
@@ -685,7 +825,7 @@ mod tests {
         for completed in [false, true] {
             let handle = VaultNativeToken { bytes: [7; 32] };
             let result = if completed {
-                VaultAddressVerificationResult::completed(1, &address())
+                synthetic_completed()
             } else {
                 VaultAddressVerificationResult::failure(VaultNativeStatus::InvalidHandle)
             };
@@ -694,7 +834,7 @@ mod tests {
                 result,
                 handle,
                 |_, bytes| {
-                    assert_eq!(bytes.len(), 136);
+                    assert_eq!(bytes.len(), 552);
                     Err(VaultNativeStatus::Internal)
                 },
                 |exact| {
@@ -718,7 +858,7 @@ mod tests {
             VaultNativeStatus::Pending,
         ] {
             let delivered: Result<(), _> = deliver_address_result(
-                VaultAddressVerificationResult::completed(1, &address()),
+                synthetic_completed(),
                 VaultNativeToken { bytes: [7; 32] },
                 |_, _| Err(VaultNativeStatus::Unavailable),
                 |_| cleaned,
@@ -740,7 +880,7 @@ mod tests {
             );
         }
         let delivered: Result<(), _> = deliver_address_result(
-            VaultAddressVerificationResult::completed(1, &address()),
+            synthetic_completed(),
             VaultNativeToken { bytes: [7; 32] },
             |_, _| Err(VaultNativeStatus::Unavailable),
             |_| panic!("synthetic cleanup failure"),
@@ -766,7 +906,7 @@ mod tests {
             )
             .unwrap();
         let delivered: Result<(), _> = deliver_address_result(
-            VaultAddressVerificationResult::completed(1, &address()),
+            synthetic_completed(),
             stale,
             |_, _| Err(VaultNativeStatus::Unavailable),
             |exact| {
@@ -782,5 +922,64 @@ mod tests {
         );
         assert_eq!(delivered, Err(VaultNativeStatus::Unavailable));
         assert_eq!(owner.active_handle(), Some(replacement.bytes));
+    }
+}
+
+#[cfg(test)]
+mod atomic_contract_tests {
+    use super::*;
+
+    #[test]
+    fn address_classifier_and_verifier_have_the_atomic_fixed_layouts() {
+        assert_eq!(std::mem::size_of::<VaultAddressClassificationResult>(), 20);
+        assert_eq!(std::mem::align_of::<VaultAddressClassificationResult>(), 4);
+        assert_eq!(std::mem::size_of::<VaultAddressVerificationResult>(), 556);
+        assert_eq!(std::mem::align_of::<VaultAddressVerificationResult>(), 4);
+        assert_eq!(
+            std::mem::offset_of!(VaultAddressVerificationResult, original_address),
+            44
+        );
+    }
+
+    #[test]
+    fn operational_failure_zeroes_every_non_status_byte() {
+        let result = VaultAddressVerificationResult::failure(VaultNativeStatus::ViewingStale);
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                (&result as *const VaultAddressVerificationResult).cast::<u8>(),
+                std::mem::size_of::<VaultAddressVerificationResult>(),
+            )
+        };
+        assert_eq!(
+            &bytes[..4],
+            &(VaultNativeStatus::ViewingStale as u32).to_ne_bytes()
+        );
+        assert!(bytes[4..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn classifier_preserves_valid_wrong_network_metadata_and_size_guidance() {
+        let mainnet = vault_core::derive_orchard_only_address(
+            NetworkId::Mainnet,
+            &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
+            [0; 11],
+        )
+        .unwrap();
+        let classified =
+            unsafe { vault_address_classify_candidate(mainnet.as_ptr(), mainnet.len()) };
+        assert_eq!(classified.status, VaultNativeStatus::Ok);
+        assert_eq!(classified.category, 1);
+        assert_eq!(classified.detected_network, 1);
+        assert_eq!(classified.address_kind, 1);
+        assert_eq!(classified.receiver_mask, 1);
+
+        let oversized = vec![b'a'; vault_core::address_check::MAX_ADDRESS_RECOGNITION_BYTES + 1];
+        let rejected =
+            unsafe { vault_address_classify_candidate(oversized.as_ptr(), oversized.len()) };
+        assert_eq!(rejected.status, VaultNativeStatus::ResourceLimit);
+        assert_eq!(rejected.category, 0);
+        assert_eq!(rejected.detected_network, 0);
+        assert_eq!(rejected.address_kind, 0);
+        assert_eq!(rejected.receiver_mask, 0);
     }
 }

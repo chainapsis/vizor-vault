@@ -2,7 +2,9 @@
 
 use super::*;
 use std::sync::Arc;
-use vault_core::{MAX_RECEIVE_ADDRESS_BYTES, NetworkId, native_vault::VaultProcessViewingIdentity};
+use vault_core::{
+    NetworkId, address_check::MAX_SCANNED_ADDRESS_BYTES, native_vault::VaultProcessViewingIdentity,
+};
 
 #[derive(Clone)]
 pub(super) struct UnifiedSelection {
@@ -105,6 +107,32 @@ pub(super) fn with_address_publication_fence<T>(
     Ok(publish(&mut session, current))
 }
 
+/// Cooperative address-work check under the existing viewing-before-session
+/// lock order. No lock is retained across a derivation leaf.
+pub(super) fn address_compute_is_current(
+    selection: &UnifiedSelection,
+    handle: VaultNativeToken,
+) -> bool {
+    let Ok(viewing) = viewing_api::owner().lock() else {
+        return false;
+    };
+    if !selection.is_current(&viewing) {
+        return false;
+    }
+    let Ok(session) = OWNER
+        .get_or_init(|| Mutex::new(SessionOwner::default()))
+        .lock()
+    else {
+        return false;
+    };
+    matches!(
+        &session.state,
+        SessionState::Address(current)
+            if current.handle == handle.bytes
+                && current.stage == address_api::AddressStage::Verifying
+    )
+}
+
 fn begin() -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeStatus> {
     let now = Instant::now();
     let lifetime = qr_lifetime::QrLifetime::capture_at(now, SESSION_TIMEOUT)?;
@@ -191,7 +219,7 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_address(
 ) -> VaultQrLifetimeLeaseResult {
     let _network_entry = network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if address.is_null() || len == 0 || len > MAX_RECEIVE_ADDRESS_BYTES {
+        if address.is_null() || len == 0 || len > MAX_SCANNED_ADDRESS_BYTES {
             return Err(VaultNativeStatus::InvalidInput);
         }
         // SAFETY: The bounded caller-owned bytes satisfy this function's contract.
@@ -277,7 +305,7 @@ mod tests {
             crate::vault_custody_verify_address(adopted.lease, address.as_ptr(), address.len())
         };
         assert_eq!(verified.status, VaultNativeStatus::Ok);
-        assert_eq!(verified.ownership, 1);
+        assert_eq!(verified.verdict, 1);
         assert_eq!(
             crate::vault_native_cancel_handle(adopted.lease),
             VaultNativeStatus::Ok

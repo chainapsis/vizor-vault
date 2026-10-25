@@ -68,6 +68,8 @@ UnifiedScanEvent _event(
   String? handle,
   int? generation,
   String errorCode = 'native',
+  String guidanceCode = 'unsupported_qr',
+  String? detectedNetwork,
 }) => UnifiedScanEvent.fromNative({
   'version': 1,
   'id': id ?? session.id,
@@ -75,7 +77,7 @@ UnifiedScanEvent _event(
   'generation': generation ?? session.generation,
   'phase': phase,
   'result': phase == 'unsupported'
-      ? {'code': 'unsupported_qr'}
+      ? {'code': guidanceCode, 'detectedNetwork': detectedNetwork}
       : phase == 'error'
       ? {'code': errorCode}
       : {'lifetime': _lifetime(timed, remaining)},
@@ -376,6 +378,42 @@ void main() {
       );
       await value.controller.close();
       expect(value.controller.message, isNull);
+    },
+  );
+
+  test(
+    'inactive scanning keeps only the newest guidance before resume',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      value.controller.onLifecycle(AppLifecycleState.inactive);
+      value.service.eventsController.add(
+        _event(value.service.session, 'unsupported'),
+      );
+      value.service.eventsController.add(
+        _event(
+          value.service.session,
+          'unsupported',
+          guidanceCode: 'address_malformed',
+        ),
+      );
+      value.service.eventsController.add(
+        _event(
+          value.service.session,
+          'unsupported',
+          guidanceCode: 'address_too_long_wrong_network',
+          detectedNetwork: 'mainnet',
+        ),
+      );
+
+      expect(value.controller.message, isNull);
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+      expect(
+        value.controller.message,
+        'This address is for Mainnet and is too long to check. '
+        'Switch to Mainnet in Settings and ask your wallet app for a shorter address before scanning again.',
+      );
+      await value.controller.close();
     },
   );
 

@@ -494,7 +494,7 @@ internal interface VaultNativeAccess {
     fun beginReviewScan(): ByteArray
     fun beginMultipleRecipientReviewScan(): ByteArray
     fun beginIndependentBatchReviewScan(): ByteArray
-    fun validateAddressCandidate(address: ByteArray): Int
+    fun classifyAddressCandidate(address: ByteArray): ByteArray
     fun verifyAddress(handle: ByteArray, address: ByteArray): ByteArray
     fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray
     fun spendReview(handle: ByteArray): ByteArray
@@ -529,7 +529,7 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun beginReviewScan() = NativeBridge.vaultBeginReviewScan()
     override fun beginMultipleRecipientReviewScan() = NativeBridge.vaultBeginMultipleRecipientReviewScan()
     override fun beginIndependentBatchReviewScan() = NativeBridge.vaultBeginIndependentBatchReviewScan()
-    override fun validateAddressCandidate(address: ByteArray) = NativeBridge.validateAddressCandidate(address)
+    override fun classifyAddressCandidate(address: ByteArray) = NativeBridge.classifyAddressCandidate(address)
     override fun verifyAddress(handle: ByteArray, address: ByteArray) = NativeBridge.verifyVaultAddress(handle, address)
     override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
     override fun spendReview(handle: ByteArray) = NativeBridge.vaultSpendReview(handle)

@@ -1,49 +1,140 @@
 package com.chainapsis.seal
 
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+internal data class VaultAddressClassification(
+    val status: Int, val category: Int, val detectedNetwork: Int,
+    val addressKind: Int, val receiverMask: Int,
+) {
+    companion object {
+        fun parse(packet: ByteArray, candidateLength: Int): VaultAddressClassification {
+            if (packet.size != 20) failClosed()
+            val fields = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
+            val result = VaultAddressClassification(fields.int, fields.int, fields.int, fields.int, fields.int)
+            if (result.status != 0) {
+                if (result.status !in setOf(1, 7, 9, 13) || packet.drop(4).any { it != 0.toByte() }) failClosed()
+                return result
+            }
+            if (result.category !in 1..4) failClosed()
+            if (candidateLength !in 1..4096 ||
+                result.category == 1 && candidateLength > 512 ||
+                result.category == 2 && candidateLength <= 512) failClosed()
+            if (result.category in 3..4) {
+                if (result.detectedNetwork != 0 || result.addressKind != 0 || result.receiverMask != 0) failClosed()
+            } else if (result.detectedNetwork !in 1..3 || !legalKindMask(result.addressKind, result.receiverMask) ||
+                result.category == 2 && result.addressKind != 1) failClosed()
+            return result
+        }
+    }
+}
 
 // No raw camera candidate, protected record or authentication object enters Dart.
 internal class VaultAddressVerification private constructor(
-    val ownership: Int, private val address: ByteArray,
+    private val verdict: Int, private val addressKind: Int,
+    private val activeNetwork: Int, private val detectedNetwork: Int,
+    private val receiverMask: Int, private val orchardState: Int,
+    private val transparentState: Int, private val unsupportedMask: Int,
+    private val searchLimit: Int, private val address: ByteArray,
 ) : AutoCloseable {
-    fun presentation(handle: String, network: String): Map<String, Any> = mapOf(
-        "handle" to handle, "network" to network, "accountIndex" to 0,
-        "ownership" to when (ownership) { 1 -> "external"; 2 -> "internal"; else -> "notOwned" },
+    fun presentation(handle: String): Map<String, Any> = mapOf(
+        "handle" to handle, "accountIndex" to 0,
+        "verdict" to VERDICTS.getValue(verdict),
+        "addressKind" to KINDS.getValue(addressKind),
+        "activeNetwork" to NETWORKS.getValue(activeNetwork),
+        "detectedNetwork" to NETWORKS.getValue(detectedNetwork),
+        "receiverMask" to receiverMask,
+        "orchardState" to STATES.getValue(orchardState),
+        "transparentState" to STATES.getValue(transparentState),
+        "unsupportedMask" to unsupportedMask, "searchLimit" to searchLimit,
         "address" to address.toString(Charsets.US_ASCII),
     )
     override fun close() { address.fill(0) }
 
     companion object {
-        fun validate(packet: ByteArray, expected: ByteArray) {
-            if (packet.size != 140) throw VaultFailure(VaultFailureCode.STORAGE)
-            val fields = ByteBuffer.wrap(packet)
+        private const val PACKET_BYTES = 556
+        private const val HEADER_BYTES = 44
+        private const val SEARCH_LIMIT = 256
+        private val VERDICTS = mapOf(1 to "ownedReceive", 2 to "ownedChange", 3 to "ownedMixed",
+            4 to "foreign", 5 to "inconclusive", 6 to "partial", 7 to "mixedMismatch",
+            8 to "unsupported", 9 to "wrongNetwork", 10 to "unavailableNetwork")
+        private val KINDS = mapOf(1 to "UA", 2 to "P2PKH", 3 to "P2SH", 4 to "TEX", 5 to "Sapling", 6 to "Sprout")
+        private val NETWORKS = mapOf(1 to "mainnet", 2 to "testnet", 3 to "regtest")
+        private val STATES = mapOf(0 to "absent", 1 to "ownedReceive", 2 to "ownedChange",
+            3 to "foreign", 4 to "notFoundInWindow", 5 to "notChecked")
+
+        fun validate(packet: ByteArray, expected: ByteArray, expectedNetwork: Int) {
+            parse(packet, expected, expectedNetwork).close()
+        }
+
+        fun parse(packet: ByteArray, expected: ByteArray, expectedNetwork: Int): VaultAddressVerification {
+            if (packet.size != PACKET_BYTES) failClosed()
+            val fields = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
             val status = fields.int
-            val ownership = fields.int
-            val count = fields.int
+            val values = IntArray(10) { fields.int }
             if (status != 0) {
-                if (status !in setOf(1, 2, 4, 5, 9, 14, 15) ||
-                    (4 until packet.size).any { packet[it] != 0.toByte() }) {
-                    throw VaultFailure(VaultFailureCode.STORAGE)
-                }
+                if (status !in setOf(1, 2, 4, 5, 7, 9, 14, 15) || packet.drop(4).any { it != 0.toByte() }) failClosed()
                 throw VaultFailure(when (status) {
-                    5 -> VaultFailureCode.EXPIRED
                     4 -> VaultFailureCode.BUSY
-                    14, 15 -> VaultFailureCode.UNAVAILABLE
+                    5 -> VaultFailureCode.EXPIRED
+                    7, 14, 15 -> VaultFailureCode.UNAVAILABLE
                     else -> VaultFailureCode.NATIVE
                 })
             }
-            if (ownership !in 1..3 || count !in 1..128 || count != expected.size ||
-                (0 until count).any { packet[12 + it] != expected[it] } ||
-                (12 + count until 140).any { packet[it] != 0.toByte() }) {
-                throw VaultFailure(VaultFailureCode.STORAGE)
-            }
+            val verdict = values[0]; val kind = values[1]; val active = values[2]
+            val detected = values[3]; val receivers = values[4]; val orchard = values[5]
+            val transparent = values[6]; val unsupported = values[7]
+            val limit = values[8]; val count = values[9]
+            if (verdict !in VERDICTS || kind !in KINDS || active !in 1..2 || detected !in NETWORKS ||
+                active != expectedNetwork || receivers !in 1..0x1f || unsupported != (receivers and 0x1c) ||
+                orchard !in STATES || transparent !in STATES || !legalKindMask(kind, receivers) ||
+                count !in 1..512 || count != expected.size || expected.any { it.toInt() !in 0x21..0x7e } ||
+                (0 until count).any { packet[HEADER_BYTES + it] != expected[it] } ||
+                (HEADER_BYTES + count until PACKET_BYTES).any { packet[it] != 0.toByte() }) failClosed()
+            validateStates(verdict, active, detected, receivers, orchard, transparent, unsupported, limit)
+            return VaultAddressVerification(verdict, kind, active, detected, receivers, orchard,
+                transparent, unsupported, limit, packet.copyOfRange(HEADER_BYTES, HEADER_BYTES + count))
         }
-        fun parse(packet: ByteArray, expected: ByteArray): VaultAddressVerification {
-            validate(packet, expected)
-            return VaultAddressVerification(ByteBuffer.wrap(packet).getInt(4), packet.copyOfRange(12, 12 + expected.size))
+
+        private fun validateStates(verdict: Int, active: Int, detected: Int, receivers: Int,
+            orchard: Int, transparent: Int, unsupported: Int, limit: Int) {
+            val hasO = receivers and 1 != 0
+            val hasT = receivers and 2 != 0
+            if (hasO == (orchard == 0) || orchard == 4 || hasT == (transparent == 0) || transparent == 3) failClosed()
+            if (detected == 3 || detected != active) {
+                if (verdict != (if (detected == 3) 10 else 9) ||
+                    orchard != (if (hasO) 5 else 0) ||
+                    transparent != (if (hasT) 5 else 0) || limit != 0) failClosed()
+                return
+            }
+            if (hasO && orchard !in 1..3 || hasT && transparent !in setOf(1, 2, 4) ||
+                hasT && limit != SEARCH_LIMIT || !hasT && limit != 0) failClosed()
+            val states = listOfNotNull(orchard.takeIf { hasO }, transparent.takeIf { hasT })
+            val expected = when {
+                unsupported == 0 && states.all { it in 1..2 } -> when {
+                    states.all { it == 1 } -> 1
+                    states.all { it == 2 } -> 2
+                    else -> 3
+                }
+                hasO && orchard == 3 -> if (receivers == 1) 4 else 7
+                unsupported != 0 && states.any { it in 1..2 } -> 6
+                !hasO && !hasT -> 8
+                else -> 5
+            }
+            if (verdict != expected) failClosed()
         }
     }
 }
+
+private fun legalKindMask(kind: Int, mask: Int): Boolean = when (kind) {
+    1 -> mask in 1..0x1f && mask and 0x15 != 0 && mask and 0x0a != 0x0a
+    2, 4 -> mask == 2
+    3 -> mask == 8
+    5 -> mask == 4
+    6 -> mask == 16
+    else -> false
+}
+private fun failClosed(): Nothing = throw VaultFailure(VaultFailureCode.STORAGE)
 
 internal class AndroidVaultAddressScan(
     private val coordinator: AndroidVaultCoordinator,
@@ -51,16 +142,16 @@ internal class AndroidVaultAddressScan(
     private val foreground: () -> Boolean,
     private val cameraOccupied: () -> Boolean,
     private val beginNative: () -> ByteArray,
-    private val validateCandidate: (ByteArray) -> Int,
+    private val classifyCandidate: (ByteArray) -> ByteArray,
     private val registerCamera: (String) -> Boolean,
     private val clearCamera: (String) -> Unit,
     private val cancelNative: (ByteArray) -> Int,
     private val revoke: (String) -> Unit,
-    private val networkName: () -> String,
+    private val selectedNetwork: () -> Int,
 ) {
     data class Adoption(val handle: String, val lifetime: AndroidQrLifetime)
     private enum class Phase { PREPARING, SCANNING, COMPLETING, STOPPING_CAMERA, CANDIDATE, AUTHORIZING, PRESENTING, RETIRING }
-    private class Operation(val id: String, val lifetime: AndroidQrLifetime) {
+    private class Operation(val id: String, val lifetime: AndroidQrLifetime, val network: Int) {
         @Volatile var phase = Phase.PREPARING
         var handle: ByteArray? = null
         var hex: String? = null
@@ -89,10 +180,10 @@ internal class AndroidVaultAddressScan(
         var current: Operation? = null
         try {
             val begun = consumeQrLifetimeLeasePacket(beginNative(), scheduler.now())
-            val admitted = Operation(id, begun.lifetime)
-            current = admitted
-            operation = admitted
-            admitted.handle = begun.lease
+            val network = selectedNetwork()
+            if (network !in 1..2) throw VaultFailure(VaultFailureCode.NATIVE)
+            val admitted = Operation(id, begun.lifetime, network)
+            current = admitted; operation = admitted; admitted.handle = begun.lease
             admitted.hex = admitted.handle!!.joinToString("") { "%02x".format(it) }
             scheduleExpiry(admitted)
             activeFailure(admitted)?.let { throw VaultFailure(it) }
@@ -102,11 +193,8 @@ internal class AndroidVaultAddressScan(
             }
             activeFailure(admitted)?.let { throw VaultFailure(it) }
             admitted.phase = Phase.SCANNING
-            if (runCatching { completion(Result.success(Adoption(admitted.hex!!, admitted.lifetime))) }.isFailure) {
-                retire(admitted, VaultFailureCode.NATIVE)
-            }
+            if (runCatching { completion(Result.success(Adoption(admitted.hex!!, admitted.lifetime))) }.isFailure) retire(admitted, VaultFailureCode.NATIVE)
         } catch (failure: Exception) {
-            // An ambiguous begin without an exact identity cannot be reset safely.
             if (current?.handle == null && failure !is VaultBeginRejection) cleanupFault = true
             val code = if (failure is VaultBeginRejection) failure.code else (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
             current?.let { retire(it, code) }
@@ -122,117 +210,91 @@ internal class AndroidVaultAddressScan(
     fun cameraLifetime(handle: String) = operation?.takeIf { it.hex == handle }?.lifetime
 
     fun adoptCandidate(id: String, lease: AndroidQrLifetimeLease, candidate: ByteArray,
-        stopped: UnifiedStoppedTransfer): Result<Adoption> = runCatching {
+        stopped: UnifiedStoppedTransfer, network: Int): Result<Adoption> = runCatching {
         scheduler.requireMain()
-        if (hasCleanupFault || hasOwner) {
+        if (hasCleanupFault || hasOwner || network !in 1..2 || selectedNetwork() != network) {
             if (runCatching { cancelNative(lease.lease) }.getOrNull() !in setOf(0, 2, 5)) cleanupFault = true
             throw VaultFailure(VaultFailureCode.STORAGE)
         }
-        val current = Operation(id, lease.lifetime)
-        current.handle = lease.lease.copyOf()
-        current.hex = current.handle!!.joinToString("") { "%02x".format(it) }
-        current.candidate = candidate.copyOf()
-        operation = current
+        val current = Operation(id, lease.lifetime, network)
+        current.handle = lease.lease.copyOf(); current.hex = current.handle!!.joinToString("") { "%02x".format(it) }
+        current.candidate = candidate.copyOf(); operation = current
         try {
-            stopped.claim(current.hex!!)
-            activeFailure(current)?.let { throw VaultFailure(it) }
-            // The selected address owner never started another camera. This
-            // permit belongs to the actually stopped neutral capture only.
-            current.phase = Phase.CANDIDATE
-            scheduleExpiry(current)
+            stopped.claim(current.hex!!); activeFailure(current)?.let { throw VaultFailure(it) }
+            current.phase = Phase.CANDIDATE; scheduleExpiry(current)
             Adoption(current.hex!!, current.lifetime)
         } catch (failure: Exception) {
-            retire(current, (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE)
-            throw failure
+            retire(current, (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE); throw failure
         }
     }
 
     fun cancelAndDrain(id: String, completion: (Result<Unit>) -> Unit) {
-        scheduler.requireMain()
-        val current = operation
+        scheduler.requireMain(); val current = operation
         if (current == null) { completion(if (hasCleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else Result.success(Unit)); return }
         if (current.id != id) { completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))); return }
         if (current.phase != Phase.RETIRING) retire(current, VaultFailureCode.CANCELLED)
         val cleanup = current.cleanup
         if (cleanup != null) completion(cleanup.map { Unit }) else current.cleanupWaiters.add(completion)
     }
-    fun allowsCamera(handle: String): Boolean {
-        val current = operation ?: return false
-        return current.phase == Phase.SCANNING && current.hex == handle && activeFailure(current) == null
-    }
+    fun allowsCamera(handle: String) = operation?.let { it.phase == Phase.SCANNING && it.hex == handle && activeFailure(it) == null } == true
 
     fun acceptCandidate(handle: String, text: String, completeCamera: () -> Boolean): Boolean {
-        scheduler.requireMain()
-        val current = operation ?: return false
+        scheduler.requireMain(); val current = operation ?: return false
         if (current.hex != handle || current.phase != Phase.SCANNING) return false
         activeFailure(current)?.let { retire(current, it); return false }
-        if (text.length !in 1..128 || text.any { it.code > 127 }) return false
+        if (text.length !in 1..512 || text.any { it.code !in 0x21..0x7e }) return false
         val bytes = text.toByteArray(Charsets.US_ASCII)
-        val status = runCatching { validateCandidate(bytes) }.getOrNull()
-        if (status != 0) {
+        val classified = runCatching { VaultAddressClassification.parse(classifyCandidate(bytes), bytes.size) }.getOrElse {
+            bytes.fill(0); retire(current, VaultFailureCode.STORAGE); return false
+        }
+        if (classified.status != 0 || classified.category != 1) {
             bytes.fill(0)
-            if (status != 1) retire(current, VaultFailureCode.NATIVE)
+            if (classified.status !in setOf(0, 1)) retire(current, VaultFailureCode.NATIVE)
             return false
         }
-        current.candidate = bytes
-        current.phase = Phase.COMPLETING
+        current.candidate = bytes; current.phase = Phase.COMPLETING
         if (!runCatching(completeCamera).getOrDefault(false)) { retire(current, VaultFailureCode.NATIVE); return false }
         if (operation !== current || current.phase != Phase.COMPLETING) return false
         activeFailure(current)?.let { retire(current, it); return false }
-        current.phase = Phase.STOPPING_CAMERA
-        return true
+        current.phase = Phase.STOPPING_CAMERA; return true
     }
 
     fun cameraStopped(handle: String): Boolean {
-        scheduler.requireMain()
-        val current = operation ?: return false
+        scheduler.requireMain(); val current = operation ?: return false
         if (current.hex != handle || current.phase != Phase.STOPPING_CAMERA) return false
         activeFailure(current)?.let { retire(current, it); return false }
-        current.phase = Phase.CANDIDATE
-        return true
+        current.phase = Phase.CANDIDATE; return true
     }
 
     fun verify(id: String, completion: (Result<Map<String, Any>>) -> Unit) {
-        scheduler.requireMain()
-        val current = operation
+        scheduler.requireMain(); val current = operation
         if (current == null || current.id != id) { completion(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))); return }
         if (current.phase != Phase.CANDIDATE) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
-        current.completion = completion
-        activeFailure(current)?.let { retire(current, it); return }
+        current.completion = completion; activeFailure(current)?.let { retire(current, it); return }
         current.phase = Phase.AUTHORIZING
         try {
-            val actionDeadline = current.lifetime.protectedActionDeadline(scheduler.now())
-            if (actionDeadline == null) { retire(current, VaultFailureCode.EXPIRED); return }
-            coordinator.verifyAddress(current.handle!!, current.candidate!!, actionDeadline) { verified ->
+            val deadline = current.lifetime.protectedActionDeadline(scheduler.now())
+            if (deadline == null) { retire(current, VaultFailureCode.EXPIRED); return }
+            coordinator.verifyAddress(current.handle!!, current.candidate!!, current.network, deadline) { verified ->
                 if (operation !== current || current.phase != Phase.AUTHORIZING) return@verifyAddress
                 verified.exceptionOrNull()?.let { retire(current, (it as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@verifyAddress }
                 activeFailure(current)?.let { retire(current, it); return@verifyAddress }
-                current.result = runCatching { VaultAddressVerification.parse(verified.getOrThrow()!!, current.candidate!!) }
-                    .getOrElse { retire(current, VaultFailureCode.STORAGE); return@verifyAddress }
+                current.result = runCatching { VaultAddressVerification.parse(verified.getOrThrow()!!, current.candidate!!, current.network) }
+                    .getOrElse { failure -> retire(current, (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE); return@verifyAddress }
                 activeFailure(current)?.let { retire(current, it); return@verifyAddress }
-                current.candidate?.fill(0); current.candidate = null
-                current.phase = Phase.PRESENTING
+                current.candidate?.fill(0); current.candidate = null; current.phase = Phase.PRESENTING
                 val callback = current.completion; current.completion = null
-                if (runCatching { callback?.invoke(Result.success(current.result!!.presentation(current.hex!!, networkName()))) }.isFailure) {
-                    retire(current, VaultFailureCode.NATIVE)
-                }
+                if (runCatching { callback?.invoke(Result.success(current.result!!.presentation(current.hex!!))) }.isFailure) retire(current, VaultFailureCode.NATIVE)
             }
         } catch (_: Exception) { retire(current, VaultFailureCode.NATIVE) }
     }
 
-    fun cancel(id: String): Boolean {
-        scheduler.requireMain()
-        val current = operation?.takeIf { it.id == id } ?: return false
-        retire(current, VaultFailureCode.CANCELLED); return true
-    }
+    fun cancel(id: String): Boolean { scheduler.requireMain(); val current = operation?.takeIf { it.id == id } ?: return false; retire(current, VaultFailureCode.CANCELLED); return true }
     fun cancelHandle(handle: String) { scheduler.requireMain(); operation?.takeIf { it.hex == handle }?.let { retire(it, VaultFailureCode.CANCELLED) } }
     fun interrupt() { scheduler.requireMain(); operation?.let { retire(it, VaultFailureCode.CANCELLED) } }
     fun acknowledgeHidden(id: String, completion: (Result<Boolean>) -> Unit) {
-        scheduler.requireMain()
-        val current = operation
-        if (current == null || current.id != id) {
-            completion(if (hasCleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else Result.success(false)); return
-        }
+        scheduler.requireMain(); val current = operation
+        if (current == null || current.id != id) { completion(if (hasCleanupFault) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else Result.success(false)); return }
         if (current.phase != Phase.RETIRING) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
         current.acknowledgements.add(completion); finishAcknowledged(current)
     }
@@ -244,16 +306,12 @@ internal class AndroidVaultAddressScan(
     }
     private fun scheduleExpiry(current: Operation) {
         val remaining = current.lifetime.remainingMilliseconds(scheduler.now()) ?: return
-        current.timer = scheduler.timeout(remaining.toLong()) {
-            if (operation === current) retire(current, VaultFailureCode.EXPIRED)
-        }
+        current.timer = scheduler.timeout(remaining.toLong()) { if (operation === current) retire(current, VaultFailureCode.EXPIRED) }
     }
     private fun retire(current: Operation, reason: VaultFailureCode) {
         if (operation !== current || current.phase == Phase.RETIRING) return
-        current.phase = Phase.RETIRING
-        if (reason == VaultFailureCode.STORAGE) cleanupFault = true
-        current.timer?.close()
-        current.result?.close(); current.result = null
+        current.phase = Phase.RETIRING; if (reason == VaultFailureCode.STORAGE) cleanupFault = true
+        current.timer?.close(); current.result?.close(); current.result = null
         if (runCatching { revoke(current.id) }.isFailure) cleanupFault = true
         current.hex?.let { if (runCatching { clearCamera(it) }.isFailure) cleanupFault = true }
         current.handle?.let { if (runCatching { cancelNative(it) }.getOrNull() !in setOf(0, 2, 5)) cleanupFault = true }
@@ -265,9 +323,7 @@ internal class AndroidVaultAddressScan(
             val failure = VaultFailure(if (hasCleanupFault) VaultFailureCode.STORAGE else reason)
             runCatching { callback?.invoke(Result.failure(failure)) }
             current.cleanup = if (hasCleanupFault) Result.failure(failure) else Result.success(true)
-            current.cleanupWaiters.toList().also { current.cleanupWaiters.clear() }.forEach { waiter ->
-                runCatching { waiter(checkNotNull(current.cleanup).map { Unit }) }
-            }
+            current.cleanupWaiters.toList().also { current.cleanupWaiters.clear() }.forEach { waiter -> runCatching { waiter(checkNotNull(current.cleanup).map { Unit }) } }
             finishAcknowledged(current)
         }
     }

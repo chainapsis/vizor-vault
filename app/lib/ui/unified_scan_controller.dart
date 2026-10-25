@@ -36,8 +36,9 @@ abstract interface class PreparedUnifiedSelection {
   Future<PrivateCloseOutcome> cleanup();
 }
 
-typedef UnifiedSelectionPreparer =
-    PreparedUnifiedSelection Function(UnifiedScanSelection selection);
+typedef UnifiedSelectionPreparer = PreparedUnifiedSelection Function(
+  UnifiedScanSelection selection,
+);
 
 final class _UnifiedOperation {
   _UnifiedOperation(this.id);
@@ -281,8 +282,8 @@ final class UnifiedScanController extends ChangeNotifier {
           NativeFailure(supportCode),
           message: switch (error) {
             'camera_resource_limit' => cameraResourceLimitMessage,
-            'camera_start_failed' || 'camera_result_invalid' =>
-              cameraUnavailableMessage,
+            'camera_start_failed' ||
+            'camera_result_invalid' => cameraUnavailableMessage,
             _ => invalidCameraResultMessage,
           },
         ),
@@ -333,7 +334,8 @@ final class UnifiedScanController extends ChangeNotifier {
       }
       _inactiveEvent = event;
       _inactiveCandidateObserved = true;
-    } else if (event is UnifiedScanUnsupported && _inactiveEvent == null) {
+    } else if (event is UnifiedScanUnsupported &&
+        (_inactiveEvent == null || _inactiveEvent is UnifiedScanUnsupported)) {
       _inactiveEvent = event;
       _inactiveCandidateObserved = false;
     }
@@ -345,10 +347,11 @@ final class UnifiedScanController extends ChangeNotifier {
     bool candidateLifetimeObserved = false,
   }) {
     switch (event) {
-      case UnifiedScanUnsupported():
+      case UnifiedScanUnsupported(:final code, :final detectedNetwork):
         if (phase != UnifiedScanPhase.scanning) return;
-        if (message != unsupportedMessage) {
-          message = unsupportedMessage;
+        final guidance = _guidanceMessage(code, detectedNetwork);
+        if (message != guidance) {
+          message = guidance;
           _notify();
         }
       case UnifiedScanCandidate(:final lifetime):
@@ -362,9 +365,7 @@ final class UnifiedScanController extends ChangeNotifier {
           }
         }
         if (_expired(current)) {
-          unawaited(
-            _closeForFailure(current, const NativeFailure('expired')),
-          );
+          unawaited(_closeForFailure(current, const NativeFailure('expired')));
           return;
         }
         phase = UnifiedScanPhase.candidate;
@@ -383,6 +384,28 @@ final class UnifiedScanController extends ChangeNotifier {
         );
     }
   }
+
+  static String _guidanceMessage(
+    UnifiedScanGuidanceCode code,
+    UnifiedScanDetectedNetwork? detected,
+  ) => switch (code) {
+    UnifiedScanGuidanceCode.unsupportedQr => unsupportedMessage,
+    UnifiedScanGuidanceCode.addressMalformed => "Couldn't read this address. Show the full address QR in your wallet app and scan it again.",
+    UnifiedScanGuidanceCode.addressTooLong => 'This address is too long to check. Ask your wallet app for a shorter address, then scan it again.',
+    UnifiedScanGuidanceCode.addressTooLongWrongNetwork =>
+      'This address is for ${_networkLabel(detected)} and is too long to check. '
+          'Switch to ${_networkLabel(detected)} in Settings and ask your wallet app for a shorter address before scanning again.',
+    UnifiedScanGuidanceCode.addressTooLongUnavailableNetwork =>
+      "This address uses a network Vault doesn't support and is too long to check. "
+          'Show a shorter Mainnet or Testnet address in your wallet app.',
+  };
+
+  static String _networkLabel(UnifiedScanDetectedNetwork? network) =>
+      switch (network) {
+        UnifiedScanDetectedNetwork.mainnet => 'Mainnet',
+        UnifiedScanDetectedNetwork.testnet => 'Testnet',
+        _ => 'this network',
+      };
 
   void _acceptEventError(Object failure, StackTrace stackTrace) {
     // A stream error has no identity and therefore has no authority to close
@@ -443,8 +466,9 @@ final class UnifiedScanController extends ChangeNotifier {
     }
   }
 
-  Future<void> acknowledgeSelectedPresentation(UnifiedScanSelection selection) =>
-      _service.acknowledgePresentation(selection);
+  Future<void> acknowledgeSelectedPresentation(
+    UnifiedScanSelection selection,
+  ) => _service.acknowledgePresentation(selection);
 
   Future<void> close() => _close();
 
@@ -459,10 +483,9 @@ final class UnifiedScanController extends ChangeNotifier {
     _inactiveCandidateObserved = false;
     this.message = message;
     if (current == null) {
-      _settledOutcome =
-          _cleanupFault
-              ? PrivateCloseOutcome.failed
-              : PrivateCloseOutcome.released;
+      _settledOutcome = _cleanupFault
+          ? PrivateCloseOutcome.failed
+          : PrivateCloseOutcome.released;
       phase = _cleanupFault ? UnifiedScanPhase.blocked : UnifiedScanPhase.idle;
       _notify();
       return Future<void>.value();
@@ -506,10 +529,9 @@ final class UnifiedScanController extends ChangeNotifier {
     if (identical(_operation, current)) _operation = null;
     phase = _cleanupFault ? UnifiedScanPhase.blocked : UnifiedScanPhase.idle;
     if (_cleanupFault) message = cleanupMessage;
-    _settledOutcome =
-        _cleanupFault
-            ? PrivateCloseOutcome.failed
-            : PrivateCloseOutcome.released;
+    _settledOutcome = _cleanupFault
+        ? PrivateCloseOutcome.failed
+        : PrivateCloseOutcome.released;
     _notify();
     done.complete();
   }
@@ -529,8 +551,9 @@ final class UnifiedScanController extends ChangeNotifier {
     if (lifetime case TimedQrLifetime(:final remaining)) {
       final candidate = _now() + remaining;
       final deadline = operation.deadline;
-      operation.deadline =
-          deadline == null || candidate < deadline ? candidate : deadline;
+      operation.deadline = deadline == null || candidate < deadline
+          ? candidate
+          : deadline;
       _armDeadline(operation);
     }
   }
@@ -550,9 +573,7 @@ final class UnifiedScanController extends ChangeNotifier {
     }
     _timeout = Timer(remaining, () {
       if (identical(_operation, operation)) {
-        unawaited(
-          _closeForFailure(operation, const NativeFailure('expired')),
-        );
+        unawaited(_closeForFailure(operation, const NativeFailure('expired')));
       }
     });
   }
@@ -611,14 +632,11 @@ final class UnifiedScanController extends ChangeNotifier {
     'camera_permission' =>
       'Camera permission is required. Allow it in settings and retry.',
     'network_mismatch' => networkMismatchMessage,
-    'resource_limit' || 'busy' =>
-      'The scanner is unavailable because another scan is active. Close the other scan, then try again.',
-    'inactive' || 'cancelled' =>
-      'The scan stopped before it could finish. Start a new scan when you are ready.',
+    'resource_limit' || 'busy' => 'The scanner is unavailable because another scan is active. Close the other scan, then try again.',
+    'inactive' || 'cancelled' => 'The scan stopped before it could finish. Start a new scan when you are ready.',
     'denied' =>
       'The scan was not approved. Start a new scan when you are ready.',
-    'storage' =>
-      'The scan could not access secure storage. Close and reopen the app, then try again.',
+    'storage' => 'The scan could not access secure storage. Close and reopen the app, then try again.',
     _ => failureMessage,
   };
 

@@ -108,7 +108,6 @@ void main() {
       expect(parsed.progress.expectedFragments, 17);
     },
   );
-
   test('selected mailbox accepts only exact phase-specific snapshots', () {
     final neutral = UnifiedScanSession.fromReply(_start(), _id);
     final selection = UnifiedScanSelection.fromReply(
@@ -362,7 +361,7 @@ void main() {
       'handle': _neutral,
       'generation': 7,
       'phase': 'unsupported',
-      'result': {'code': 'unsupported_qr'},
+      'result': {'code': 'unsupported_qr', 'detectedNetwork': null},
     });
     expect(unsupported, isA<UnifiedScanUnsupported>());
 
@@ -388,6 +387,45 @@ void main() {
       'result': {'code': 'expired'},
     });
     expect((error as UnifiedScanError).failure.code, 'expired');
+  });
+
+  test('guidance codes accept only their exact network shape', () {
+    for (final (code, network) in [
+      ('unsupported_qr', null),
+      ('address_malformed', null),
+      ('address_too_long', 'testnet'),
+      ('address_too_long_wrong_network', 'mainnet'),
+      ('address_too_long_unavailable_network', 'regtest'),
+    ]) {
+      final event = UnifiedScanEvent.fromNative({
+        'version': 1,
+        'id': _id,
+        'handle': _neutral,
+        'generation': 7,
+        'phase': 'unsupported',
+        'result': {'code': code, 'detectedNetwork': network},
+      });
+      expect(event, isA<UnifiedScanUnsupported>());
+    }
+    for (final (code, network) in [
+      ('unsupported_qr', 'mainnet'),
+      ('address_malformed', 'regtest'),
+      ('address_too_long', null),
+      ('address_too_long_wrong_network', 'regtest'),
+      ('address_too_long_unavailable_network', 'testnet'),
+    ]) {
+      expect(
+        () => UnifiedScanEvent.fromNative({
+          'version': 1,
+          'id': _id,
+          'handle': _neutral,
+          'generation': 7,
+          'phase': 'unsupported',
+          'result': {'code': code, 'detectedNetwork': network},
+        }),
+        throwsA(isA<NativeFailure>()),
+      );
+    }
   });
 
   test('event parser rejects raw data, extra fields, and unknown failures', () {

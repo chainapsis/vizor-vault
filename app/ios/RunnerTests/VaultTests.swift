@@ -4195,12 +4195,15 @@ final class VaultTests: XCTestCase {
       let done = expectation(description: "viewing-context address derivation and exact cleanup")
       onMain { owner.verify(id: "address") { result in
         let value = try! result.get()
-        XCTAssertEqual(Set(value.keys), ["handle", "network", "accountIndex", "ownership", "address"])
+        XCTAssertEqual(Set(value.keys), ["handle", "accountIndex", "verdict", "addressKind",
+          "activeNetwork", "detectedNetwork", "receiverMask", "orchardState",
+          "transparentState", "unsupportedMask", "searchLimit", "address"])
         XCTAssertEqual(value["handle"] as? String, handle)
-        XCTAssertEqual(value["network"] as? String, IOSVaultNetwork.selected.label)
+        XCTAssertEqual(value["activeNetwork"] as? String, IOSVaultNetwork.selected.label)
         XCTAssertEqual(value["address"] as? String, address)
         let expected = entry["ownership"] as! String
-        XCTAssertEqual(value["ownership"] as? String, expected == "not_owned" ? "notOwned" : expected)
+        XCTAssertEqual(value["verdict"] as? String,
+          expected == "not_owned" ? "foreign" : (expected == "internal" ? "ownedChange" : "ownedReceive"))
         done.fulfill()
       } }
       wait(for: [done], timeout: 8)
@@ -4354,7 +4357,8 @@ final class VaultTests: XCTestCase {
     onMain { XCTAssertTrue(bridge.confirmAddressCameraStopped(camera)) }
     let value = bridgeCall(messenger, "verifyVaultAddress", arguments) as! [String: Any]
     XCTAssertEqual(Set(value.keys), ["version", "id", "verification"])
-    XCTAssertEqual((value["verification"] as? [String: Any])?["ownership"] as? String, "external")
+    XCTAssertEqual(value["version"] as? Int, 2)
+    XCTAssertEqual((value["verification"] as? [String: Any])?["verdict"] as? String, "ownedReceive")
     let reset = FlutterStandardTypedData(bytes: try! JSONSerialization.data(withJSONObject: ["op": "reset"]))
     XCTAssertEqual((bridgeCall(messenger, "nativeCall", reset) as? FlutterError)?.code, "session_pending")
     XCTAssertEqual((bridgeCall(messenger, "cancelVaultAddressScan", arguments) as? [String: Any])?["status"] as? String, "revoked")
@@ -6589,7 +6593,8 @@ final class VaultTests: XCTestCase {
     address.withUnsafeBufferPointer { candidate in
       var result = VaultAddressVerificationResult()
       result.status = 1
-      XCTAssertEqual(IOSAddressVerificationResult.accept(&result, expected: candidate).failure, .native)
+      XCTAssertEqual(IOSAddressVerificationResult.accept(
+        &result, expected: candidate, expectedNetwork: IOSVaultNetwork.selected.rawValue).failure, .native)
     }
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
@@ -6597,10 +6602,11 @@ final class VaultTests: XCTestCase {
   func testViewingUnavailableAddressStatusesStayOperationLocal() {
     let address = Array((receiveCases()[1]["address"] as! String).utf8)
     address.withUnsafeBufferPointer { candidate in
-      for status in [UInt32(14), 15] {
+      for status in [UInt32(14), UInt32(15)] {
         var result = VaultAddressVerificationResult()
         result.status = status
-        XCTAssertEqual(IOSAddressVerificationResult.accept(&result, expected: candidate).failure, .unavailable)
+        XCTAssertEqual(IOSAddressVerificationResult.accept(
+          &result, expected: candidate, expectedNetwork: IOSVaultNetwork.selected.rawValue).failure, .unavailable)
       }
     }
   }
