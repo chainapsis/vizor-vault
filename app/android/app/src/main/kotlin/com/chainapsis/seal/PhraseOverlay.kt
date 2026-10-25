@@ -20,7 +20,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 internal const val PHRASE_EXPIRY_MESSAGE =
-    "Do not photograph or share this screen. It closes automatically."
+    "This screen closes automatically."
+internal const val WORDS_SHARING_WARNING = "Do not photograph or share this screen."
 
 /// Viewing has its own native owner and original lifetime. It never opens a
 /// recovery draft, an input connection, a clipboard or a Flutter secret DTO.
@@ -129,7 +130,7 @@ internal class AndroidPhraseOverlay(
             if (!closing) finish(Result.success(Unit))
         }
         column.addView(NativeSecretWordHeader(activity, phraseHeading!!, close))
-        column.addView(text("Anyone with these words can spend your funds. Keep them private and in order.", 16f, regular, body, 12))
+        column.addView(text("Anyone with these words can spend your funds. Keep them private and in order. $WORDS_SHARING_WARNING", 16f, regular, body, 12))
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
         column.addView(button("Done viewing", true) { finish(Result.success(Unit)) }, rowParams(16))
         column.addView(text(PHRASE_EXPIRY_MESSAGE, 14f, regular, secondary, 16))

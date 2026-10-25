@@ -196,7 +196,11 @@ internal class AndroidRecoveryOverlay(
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         }
         val container = column
-        container.addView(label, minOf(1, container.childCount), rowParams(12))
+        val gridSlot = (0 until container.childCount).firstOrNull { index ->
+            val child = container.getChildAt(index)
+            child is NativeSecretWordGrid || child === selectedWords
+        } ?: minOf(1, container.childCount)
+        container.addView(label, gridSlot, rowParams(12))
         timeRemainingView = label
         updateTimeRemaining()
     }
@@ -221,10 +225,14 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun renderDiceBase() {
-        revealHeading = addTaskHeading("Write down your starting words")
+        revealHeading = addTaskHeading("Words before mixing")
         column.addView(text(
-            "These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup.",
+            "These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup. $WORDS_SHARING_WARNING",
             16f, regular, body, 12,
+        ))
+        column.addView(text(
+            "Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words.",
+            14f, regular, secondary, 16,
         ))
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
         column.addView(button("I've written all 24 starting words", true) {
@@ -235,10 +243,7 @@ internal class AndroidRecoveryOverlay(
                 requestAccessibilityFocus(revealHeading, session.phase)
             }
         }, rowParams(16))
-        column.addView(text(
-            "Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words.",
-            14f, regular, secondary, 16,
-        ))
+        column.addView(text(PHRASE_EXPIRY_MESSAGE, 14f, regular, secondary, 16))
     }
 
     private fun renderDiceEntry() {
@@ -336,7 +341,7 @@ internal class AndroidRecoveryOverlay(
 
     private fun renderReveal() {
         revealHeading = addTaskHeading("Write down your recovery words")
-        column.addView(text("Keep all 24 words in order on paper. Anyone with them can spend your funds.", 16f, regular, body, 12))
+        column.addView(text("Keep all 24 words in order on paper. Anyone with them can spend your funds. $WORDS_SHARING_WARNING", 16f, regular, body, 12))
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
         column.addView(button("I've written all 24 words", true) {
             mutate {
@@ -345,7 +350,7 @@ internal class AndroidRecoveryOverlay(
                 scroll.scrollTo(0, 0)
             }
         }, rowParams(16))
-        column.addView(text("Do not photograph or share this screen.", 14f, regular, secondary, 16))
+        column.addView(text(PHRASE_EXPIRY_MESSAGE, 14f, regular, secondary, 16))
     }
 
     private fun renderInput() {
@@ -358,7 +363,7 @@ internal class AndroidRecoveryOverlay(
             addTaskHeading("Backup confirmed")
             column.addView(text("Protect your vault on this device to finish setup. Keep your written backup somewhere safe.",
                 16f, regular, body, 12))
-            column.addView(button("Protect vault", true) { mutate { protectVault() } }, rowParams(20))
+            column.addView(button("Save wallet", true) { mutate { protectVault() } }, rowParams(20))
             addShowWordsAgain()
             return
         }
@@ -462,7 +467,7 @@ internal class AndroidRecoveryOverlay(
             }
         }
         if (!restoring) {
-            primary = button("Protect vault", true) { mutate { protectVault() } }
+            primary = button("Confirm backup", true) { mutate { protectVault() } }
                 .also { column.addView(it, rowParams(20)) }
         }
         if (!restoring) addShowWordsAgain()

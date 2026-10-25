@@ -1130,6 +1130,10 @@ open class MainActivity : FlutterActivity() {
                     }
                     return@setMethodCallHandler
                 }
+                if (call.method == "openApplicationSettings") {
+                    openApplicationSettings(this, call.arguments, result)
+                    return@setMethodCallHandler
+                }
                 if (handleScanPresentationCall(call, result)) return@setMethodCallHandler
                 if (frozenPreview.hasOwner && call.method in setOf("finishSharedSpend", "approveVaultReview", "approveVaultIndependentTransactionBatchReview")) {
                     result.error("vault_busy", "Finish the current step first.", null)
