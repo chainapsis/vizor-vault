@@ -4225,16 +4225,22 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     }
   }, emit: { [weak self] response, delivered in
     guard let self else { delivered(); return }
-    if self.unifiedCaptureOrigin {
-      if IOSQrCameraResponse.isUnifiedUnsupported(response) { IOSUnifiedScanE2E.unsupported() }
-      delivered(); return
+    if self.unifiedCaptureOrigin,
+       IOSQrCameraResponse.isUnifiedUnsupported(response) { IOSUnifiedScanE2E.unsupported() }
+    IOSQrCameraResponse.routePlatformPublication(
+      response, unifiedCaptureOrigin: self.unifiedCaptureOrigin, delivered: delivered
+    ) { delivered in
+      if !self.unifiedCaptureOrigin {
+        IOSAppE2E.recordIntakeBudgetCameraEmission(response, captureIndex: self.capture)
+        IOSAppE2E.recordByteBoundaryCameraEmission(response, captureIndex: self.capture)
+        if self.addressCapture == nil && !IOSAppE2E.recordsIntakeFrameCompletions {
+          IOSAppE2E.record(response, index: self.capture)
+        }
+      }
+      self.channel.invokeMethod(
+        "result", arguments: FlutterStandardTypedData(bytes: response),
+        result: { _ in delivered() })
     }
-    IOSAppE2E.recordIntakeBudgetCameraEmission(response, captureIndex: self.capture)
-    IOSAppE2E.recordByteBoundaryCameraEmission(response, captureIndex: self.capture)
-    if self.addressCapture == nil && !IOSAppE2E.recordsIntakeFrameCompletions {
-      IOSAppE2E.record(response, index: self.capture)
-    }
-    self.channel.invokeMethod("result", arguments: FlutterStandardTypedData(bytes: response), result: { _ in delivered() })
   }, onResourceLimit: { [weak self] in
     guard let self else { return }
     _ = self.bridge.rejectSharedSpendCameraResource(self.admission)

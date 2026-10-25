@@ -27,6 +27,11 @@ enum IOSQrCameraResponse {
     case invalid
   }
 
+  enum PlatformPublication: Equatable {
+    case publish
+    case suppress
+  }
+
   static let maximumBytes = 128 * 1024
 
   static func isAddressAccepted(_ data: Data) -> Bool {
@@ -71,6 +76,35 @@ enum IOSQrCameraResponse {
           let ok = value["ok"] as? NSNumber,
           CFGetTypeID(ok) == CFBooleanGetTypeID(), !ok.boolValue else { return false }
     return value["error"] as? String == code
+  }
+
+  static func platformPublication(
+    _ data: Data,
+    unifiedCaptureOrigin: Bool
+  ) -> PlatformPublication {
+    if isUnifiedCandidate(data) || isUnifiedUnsupported(data) || isUnifiedPaused(data) {
+      return .suppress
+    }
+    guard unifiedCaptureOrigin, classify(data) != .invalid,
+          let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let ok = value["ok"] as? NSNumber,
+          CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue else {
+      return .publish
+    }
+    return .suppress
+  }
+
+  static func routePlatformPublication(
+    _ data: Data,
+    unifiedCaptureOrigin: Bool,
+    delivered: @escaping () -> Void,
+    publish: (_ delivered: @escaping () -> Void) -> Void
+  ) {
+    guard platformPublication(data, unifiedCaptureOrigin: unifiedCaptureOrigin) == .publish else {
+      delivered()
+      return
+    }
+    publish(delivered)
   }
 
   private static func exactStatus(_ data: Data, status: String) -> Bool {
@@ -643,17 +677,17 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
         delivered()
         return
       }
-      if IOSQrCameraResponse.isUnifiedCandidate(response) ||
-          IOSQrCameraResponse.isUnifiedUnsupported(response) ||
-          IOSQrCameraResponse.isUnifiedPaused(response) {
-        delivered()
-        return
+      IOSQrCameraResponse.routePlatformPublication(
+        response,
+        unifiedCaptureOrigin: self.unifiedCaptureOrigin,
+        delivered: delivered
+      ) { delivered in
+        self.channel?.invokeMethod(
+          "result",
+          arguments: FlutterStandardTypedData(bytes: response),
+          result: { _ in delivered() }
+        )
       }
-      self.channel?.invokeMethod(
-        "result",
-        arguments: FlutterStandardTypedData(bytes: response),
-        result: { _ in delivered() }
-      )
     },
     onResourceLimit: { [weak self] in
       guard let self, let admission = self.cameraAdmission else { return }

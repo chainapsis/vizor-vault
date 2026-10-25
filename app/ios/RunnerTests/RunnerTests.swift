@@ -15,6 +15,86 @@ class RunnerTests: XCTestCase {
     XCTAssertFalse(IOSQrFrameValidator.isValidFragment(String(repeating: "a", count: 4097)))
   }
 
+  func testUnifiedOriginPublishesOnlyPlatformErrors() throws {
+    let handle = String(repeating: "a", count: 64)
+    let progress = try JSONSerialization.data(withJSONObject: [
+      "ok": true, "handle": handle, "status": "incomplete",
+      "uniqueFragments": 1, "expectedFragments": 2,
+    ])
+    let ready = try JSONSerialization.data(withJSONObject: [
+      "ok": true, "handle": handle, "status": "sharedSpendAccepted",
+    ])
+
+    XCTAssertEqual(
+      IOSQrCameraResponse.platformPublication(progress, unifiedCaptureOrigin: true),
+      .suppress)
+    XCTAssertEqual(
+      IOSQrCameraResponse.platformPublication(ready, unifiedCaptureOrigin: true),
+      .suppress)
+    XCTAssertEqual(
+      IOSQrCameraResponse.platformPublication(
+        IOSQrCameraResponse.error("camera_resource_limit"), unifiedCaptureOrigin: true),
+      .publish)
+    XCTAssertEqual(
+      IOSQrCameraResponse.platformPublication(
+        IOSQrCameraResponse.error("camera_inactive"), unifiedCaptureOrigin: true),
+      .publish)
+  }
+
+  func testDirectOriginPublishesResponsesAndMalformedDataIsNeverSuppressed() throws {
+    let handle = String(repeating: "b", count: 64)
+    let progress = try JSONSerialization.data(withJSONObject: [
+      "ok": true, "handle": handle, "status": "duplicate",
+      "uniqueFragments": 1, "expectedFragments": 2,
+    ])
+    let ready = try JSONSerialization.data(withJSONObject: [
+      "ok": true, "handle": handle, "status": "sharedSpendAccepted",
+    ])
+    let error = IOSQrCameraResponse.error("camera_native")
+
+    for response in [progress, ready, error] {
+      XCTAssertEqual(
+        IOSQrCameraResponse.platformPublication(response, unifiedCaptureOrigin: false),
+        .publish)
+    }
+    for malformed in [Data(), Data(#"{"ok":true}"#.utf8), Data(#"{"ok":1}"#.utf8)] {
+      XCTAssertEqual(
+        IOSQrCameraResponse.platformPublication(malformed, unifiedCaptureOrigin: true),
+        .publish)
+    }
+  }
+
+  func testPlatformPublicationRoutesAndAcknowledgesEveryResponseExactlyOnce() throws {
+    let progress = try JSONSerialization.data(withJSONObject: [
+      "ok": true,
+      "handle": String(repeating: "c", count: 64),
+      "status": "incomplete",
+      "uniqueFragments": 1,
+      "expectedFragments": 2,
+    ])
+    let responses: [(Data, Bool, Int)] = [
+      (progress, true, 0),
+      (IOSQrCameraResponse.error("camera_resource_limit"), true, 1),
+      (IOSQrCameraResponse.error("camera_inactive"), true, 1),
+      (progress, false, 1),
+      (Data(#"{"ok":true}"#.utf8), true, 1),
+    ]
+
+    for (response, unifiedCaptureOrigin, expectedPlatformResults) in responses {
+      var platformResults = 0
+      var deliveries = 0
+      IOSQrCameraResponse.routePlatformPublication(
+        response, unifiedCaptureOrigin: unifiedCaptureOrigin,
+        delivered: { deliveries += 1 }
+      ) { delivered in
+        platformResults += 1
+        delivered()
+      }
+      XCTAssertEqual(platformResults, expectedPlatformResults)
+      XCTAssertEqual(deliveries, 1)
+    }
+  }
+
   func testQrCoordinatorDropsConcurrentFrameAndContinuesAfterProgress() {
     var submitted: [String] = []
     var completions: [(Data) -> Void] = []
