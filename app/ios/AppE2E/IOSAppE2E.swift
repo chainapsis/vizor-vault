@@ -2217,7 +2217,8 @@ enum IOSAppE2E {
       intakeFault != nil, sourcePartBoundary != nil, intakeBudget != nil, byteBoundary != nil,
     ].filter { $0 }.count <= 1)
     try! FileManager.default.createDirectory(at: evidence.deletingLastPathComponent(), withIntermediateDirectories: true)
-    var staleEvidence = [evidence, signedResponse]
+    var staleEvidence = [evidence, signedResponse,
+      evidence.deletingLastPathComponent().appendingPathComponent("seal-preview-fixture-evidence.json")]
     if passphraseE2E { staleEvidence.append(passphraseEvidenceFile) }
     if IOSDiceCreationE2E.enabled { staleEvidence.append(IOSDiceCreationE2E.evidence) }
     if intakeFault != nil { staleEvidence.append(intakeFaultEvidence) }
@@ -3229,6 +3230,16 @@ enum IOSAppE2E {
     writeAtomicJSON(result, to: twoApp.directory.appendingPathComponent("result.json"))
   }
 
+  private static var previewFixtureEvents: [[String: Any]] = []
+  static func recordPreviewFixture(_ phase: String, purpose: String) {
+    guard previewFixtureEvents.count < 128 else { return }
+    previewFixtureEvents.append(["phase": phase, "purpose": purpose])
+    writeAtomicJSON([
+      "schema": "seal.ios-preview-fixture.v1", "syntheticOnly": true,
+      "events": previewFixtureEvents,
+    ], to: evidence.deletingLastPathComponent().appendingPathComponent("seal-preview-fixture-evidence.json"))
+  }
+
   private static func writeAtomicJSON(_ value: [String: Any], to url: URL) {
     let data = try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
     precondition(data.count <= 512 * 1024)
@@ -3990,8 +4001,74 @@ final class IOSAppE2EQrFactory: NSObject, FlutterPlatformViewFactory {
   }
 }
 
+/// Excluded public raster input waits for actual UIKit attachment, never a sensor frame.
+final class IOSAppE2EPreviewSurface: UILabel {
+  private var ready: (() -> Void)?
+  private var failed: (() -> Void)?
+  private var allowed: (() -> Bool)?
+  private var deadline: DispatchWorkItem?
+  private var observers: [NSObjectProtocol] = []
+  private var generation: UInt64 = 0
+  private var scheduled = false
+
+  func awaitReady(allowed: @escaping () -> Bool, ready: @escaping () -> Void,
+                  failed: @escaping () -> Void) {
+    cancelReady()
+    self.allowed = allowed; self.ready = ready; self.failed = failed
+    let ticket = generation
+    let expiry = DispatchWorkItem { [weak self] in
+      guard let self, self.generation == ticket else { return }
+      let failure = self.failed
+      self.cancelReady(); failure?()
+    }
+    deadline = expiry
+    DispatchQueue.main.asyncAfter(deadline: .now() + IOSScanPreviewPresentation.startupBudget, execute: expiry)
+    for name in [UIApplication.didBecomeActiveNotification, NativeBridge.custodyResumed] {
+      observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+        [weak self] _ in self?.checkReady()
+      })
+    }
+    setNeedsLayout(); checkReady()
+  }
+
+  override func didMoveToWindow() { super.didMoveToWindow(); checkReady() }
+  override func layoutSubviews() { super.layoutSubviews(); checkReady() }
+
+  private var attached: Bool {
+    guard let window, window.windowScene?.activationState == .foregroundActive,
+          UIApplication.shared.applicationState == .active,
+          let root = window.rootViewController?.view, isDescendant(of: root),
+          !isHidden, alpha == 1,
+          IOSScanPreviewPresentation.boundedSize(bounds.size, scale: 1) != nil else { return false }
+    let rect = convert(bounds, to: window)
+    return !rect.isEmpty && rect.width.isFinite && rect.height.isFinite && window.bounds.contains(rect)
+  }
+
+  private func checkReady() {
+    guard ready != nil, !scheduled, attached, allowed?() == true else { return }
+    scheduled = true
+    let ticket = generation
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.generation == ticket else { return }
+      self.scheduled = false
+      guard self.attached, self.allowed?() == true else { return }
+      let callback = self.ready
+      self.cancelReady(); self.layer.displayIfNeeded(); callback?()
+    }
+  }
+
+  func cancelReady() {
+    generation &+= 1; scheduled = false
+    deadline?.cancel(); deadline = nil
+    observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
+    ready = nil; failed = nil; allowed = nil
+  }
+
+  deinit { cancelReady() }
+}
+
 final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
-  private let surface: UILabel
+  private let surface: IOSAppE2EPreviewSurface
   private let channel: FlutterMethodChannel
   private let bridge: NativeBridge
   private let admission: IOSCameraAdmission
@@ -4060,12 +4137,18 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       }
     )
   }, stopUnified: { [weak self] stopped in
-    guard let self,
-          let size = IOSScanPreviewPresentation.boundedSize(self.surface.bounds.size, scale: 1),
-          let source = self.bridge.beginScanPreviewFreeze(self.admission, preview: self.surface, cancelWork: { [weak self] in
-            self?.stop()
-          })
-    else { return }
+    guard let self else { return }
+    guard let size = IOSScanPreviewPresentation.boundedSize(self.surface.bounds.size, scale: 1) else {
+      IOSAppE2E.recordPreviewFixture("freeze-size-rejected", purpose: String(describing: self.admission.purpose))
+      self.previewUnavailable(); return
+    }
+    guard let source = self.bridge.beginScanPreviewFreeze(self.admission, preview: self.surface, cancelWork: { [weak self] in
+      self?.stop()
+    }) else {
+      IOSAppE2E.recordPreviewFixture("freeze-begin-rejected", purpose: String(describing: self.admission.purpose))
+      self.previewUnavailable(); return
+    }
+    IOSAppE2E.recordPreviewFixture("freeze-began", purpose: String(describing: self.admission.purpose))
     let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
     let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
       context.cgContext.scaleBy(x: size.width / self.surface.bounds.width,
@@ -4076,6 +4159,8 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       self.bridge.installScanPreviewFreeze($0, source: source, preview: self.surface)
     } ?? false
     self.bridge.finishScanPreviewWork(source)
+    IOSAppE2E.recordPreviewFixture(installed ? "freeze-installed" : "freeze-install-rejected",
+                                  purpose: String(describing: self.admission.purpose))
     guard installed else { self.bridge.failScanPreviewFreeze(source); return }
     self.cameraFixture.stop { wasRunning in
       precondition(wasRunning)
@@ -4179,7 +4264,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       frames = IOSUnifiedScanE2E.selectedTail(frames)
     }
     channel = FlutterMethodChannel(name: "com.chainapsis.seal/qr-camera/\(viewId)", binaryMessenger: messenger)
-    surface = UILabel(frame: frame)
+    surface = IOSAppE2EPreviewSurface(frame: frame)
     surface.text = "Injected public UR frames. Camera sensor is not exercised."
     surface.numberOfLines = 0
     super.init()
@@ -4192,47 +4277,16 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         result(nil)
         if !self.started && !self.closed {
           self.started = true
-          self.cameraFixture.start()
-          if self.admission.purpose == .requestReview {
-            DispatchQueue.main.async { [weak self] in
-              guard let self, !self.closed, self.surface.window != nil else { return }
-              self.surface.layer.displayIfNeeded()
-              self.bridge.scanPreviewFixtureRasterRendered(self.admission)
-            }
-          }
-          if IOSCanonicalPairedE2E.isEnabled {
-            IOSCanonicalPairedE2E.loadRequest { [weak self] outcome in
-              guard let self, !self.closed else { return }
-              switch outcome {
-              case .success(let frames): self.frames = frames; self.submit(0)
-              case .failure: self.surface.text = "Canonical paired request rejected. No frame was submitted."
-              }
-            }
-          } else if IOSCurrentSharedPairingE2E.isEnabled {
-            IOSCurrentSharedPairingE2E.loadRequest { [weak self] outcome in
-              guard let self, !self.closed else { return }
-              switch outcome {
-              case .success(let frames): self.frames = frames; self.submit(0)
-              case .failure: self.surface.text = "Dynamic current request rejected. No frame was submitted."
-              }
-            }
-          } else if let retiredAdmission = self.retiredAdmission,
-                    let retiredFrame = self.retiredFrame {
-            self.bridge.submitScanFrame(admission: retiredAdmission, fragment: retiredFrame) { [weak self] response in
-              guard let self, !self.closed else { return }
-              IOSAppE2E.recordIntakeFaultStale(
-                response, retired: retiredAdmission, replacement: self.admission)
-              self.submit(0)
-            }
-          } else if ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e") {
-            IOSAppE2E.loadTwoAppRequest { [weak self] outcome in
-              guard let self, !self.closed else { return }
-              switch outcome {
-              case .success(let frames): self.frames = frames; self.submit(0)
-              case .failure: self.surface.text = "Dynamic request rejected. No frame was submitted."
-              }
-            }
-          } else { self.submit(0) }
+          IOSAppE2E.recordPreviewFixture("readiness-wait", purpose: String(describing: self.admission.purpose))
+          self.surface.awaitReady(allowed: { [weak self] in
+            guard let self, !self.closed else { return false }
+            return self.bridge.canStartCamera(self.admission)
+          }, ready: { [weak self] in self?.startAttachedPublicFrames() },
+             failed: { [weak self] in
+               guard let self else { return }
+               IOSAppE2E.recordPreviewFixture("readiness-expired", purpose: String(describing: self.admission.purpose))
+               self.previewUnavailable()
+             })
         }
       case "stop": self.stop(); result(nil)
       default: result(FlutterMethodNotImplemented)
@@ -4240,6 +4294,55 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     }
   }
   func view() -> UIView { surface }
+  private func startAttachedPublicFrames() {
+    guard !closed else { return }
+    IOSAppE2E.recordPreviewFixture("readiness-confirmed", purpose: String(describing: admission.purpose))
+    self.cameraFixture.start()
+    if self.admission.purpose == .requestReview {
+      self.bridge.scanPreviewFixtureRasterRendered(self.admission)
+    }
+    if IOSCanonicalPairedE2E.isEnabled {
+      IOSCanonicalPairedE2E.loadRequest { [weak self] outcome in
+        guard let self, !self.closed else { return }
+        switch outcome {
+        case .success(let frames): self.frames = frames; self.submit(0)
+        case .failure: self.surface.text = "Canonical paired request rejected. No frame was submitted."
+        }
+      }
+    } else if IOSCurrentSharedPairingE2E.isEnabled {
+      IOSCurrentSharedPairingE2E.loadRequest { [weak self] outcome in
+        guard let self, !self.closed else { return }
+        switch outcome {
+        case .success(let frames): self.frames = frames; self.submit(0)
+        case .failure: self.surface.text = "Dynamic current request rejected. No frame was submitted."
+        }
+      }
+    } else if let retiredAdmission = self.retiredAdmission,
+              let retiredFrame = self.retiredFrame {
+      self.bridge.submitScanFrame(admission: retiredAdmission, fragment: retiredFrame) { [weak self] response in
+        guard let self, !self.closed else { return }
+        IOSAppE2E.recordIntakeFaultStale(
+          response, retired: retiredAdmission, replacement: self.admission)
+        self.submit(0)
+      }
+    } else if ProcessInfo.processInfo.arguments.contains("--seal-two-app-e2e") {
+      IOSAppE2E.loadTwoAppRequest { [weak self] outcome in
+        guard let self, !self.closed else { return }
+        switch outcome {
+        case .success(let frames): self.frames = frames; self.submit(0)
+        case .failure: self.surface.text = "Dynamic request rejected. No frame was submitted."
+        }
+      }
+    } else { self.submit(0) }
+  }
+
+  private func previewUnavailable() {
+    guard !closed else { return }
+    channel.invokeMethod("result", arguments: FlutterStandardTypedData(
+      bytes: IOSQrCameraResponse.error("camera_unavailable")))
+    stop()
+  }
+
   private func submit(_ index: Int) {
     guard !closed else { return }
     coordinator.receive(frames[index]) { [weak self] in
@@ -4254,6 +4357,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     }
   }
   private func stop() {
+    surface.cancelReady()
     closed = true
     coordinator.invalidate()
     if !unifiedStopConfirmed {
