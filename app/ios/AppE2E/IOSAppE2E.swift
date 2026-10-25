@@ -181,12 +181,13 @@ private enum IOSUnifiedScanE2E {
     records[records.count - 1]["wasRunning"] = wasRunning
   }
 
-  static func captureRootReleased(_ identity: IOSStableCaptureIdentity) {
+  static func captureRootReleased(_ record: IOSCaptureCleanupRecord) {
     precondition(Thread.isMainThread)
+    precondition(record.renderedHiddenAcknowledged)
     precondition(records[records.count - 1]["captureFactsClosed"] as? Bool == true)
     precondition(records[records.count - 1]["rootReleased"] == nil)
     records[records.count - 1]["rootReleased"] = true
-    records[records.count - 1]["releasedCaptureToken"] = identity.token
+    records[records.count - 1]["releasedCaptureToken"] = record.identity.token
   }
 }
 
@@ -4631,12 +4632,12 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private func releaseCaptureRoot(_ identity: IOSStableCaptureIdentity) -> Bool {
     precondition(Thread.isMainThread)
     guard let record = captureRecord, record.identity == identity,
-          record.captureClosedAppDrained,
+          record.captureClosedAppDrained, record.renderedHiddenAcknowledged,
           identity.root == ObjectIdentifier(self),
           identity.session == ObjectIdentifier(cameraFixture),
           identity.preview == ObjectIdentifier(surface),
           surface.isHidden else { return false }
-    IOSUnifiedScanE2E.captureRootReleased(identity)
+    IOSUnifiedScanE2E.captureRootReleased(record)
     captureRecord = nil
     return true
   }
