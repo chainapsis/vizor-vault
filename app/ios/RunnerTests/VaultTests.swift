@@ -7963,6 +7963,23 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(registry.release(original))
   }
 
+  func testCameraRegistryTransferCommitFailureClosesSelectedAdmission() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    let selected = String(repeating: "b", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .unified))
+    let original = registry.reserve(viewId: 8, handle: source)!
+    var closed = 0
+    XCTAssertTrue(registry.attach(
+      original,
+      close: { closed += 1 },
+      prepareTransfer: { _ in { false } }))
+    XCTAssertNil(registry.transfer(original, to: selected, purpose: .requestReview))
+    XCTAssertEqual(closed, 1)
+    XCTAssertFalse(registry.hasOwner)
+    XCTAssertFalse(registry.isActive(original))
+  }
+
   func testCameraRegistryUnifiedCloseEndpointRunsOutsideLockAndKeepsExactSlot() {
     let registry = IOSCameraAdmissionRegistry()
     let source = String(repeating: "a", count: 64)

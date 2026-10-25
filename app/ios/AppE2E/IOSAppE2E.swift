@@ -4278,9 +4278,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           guard self.bridge.scanPreviewCameraTransferred(source, to: selected),
                 self.coordinator.resumeTransferred() else {
             self.stop()
-            return
+            return false
           }
           self.sourceFenced = false
+          return true
         }
       },
       terminalClose: { [weak self] completion in

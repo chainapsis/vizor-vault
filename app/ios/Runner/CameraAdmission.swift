@@ -81,7 +81,7 @@ final class IOSCameraAdmissionRegistry {
   private struct Entry {
     let admission: IOSCameraAdmission
     let close: (() -> Void)?
-    let prepareTransfer: ((IOSCameraAdmission) -> (() -> Void)?)?
+    let prepareTransfer: ((IOSCameraAdmission) -> (() -> Bool)?)?
     let terminalClose: IOSCameraTerminalClose?
   }
   private let lock = NSLock()
@@ -122,7 +122,7 @@ final class IOSCameraAdmissionRegistry {
   func attach(
     _ admission: IOSCameraAdmission,
     close: @escaping () -> Void,
-    prepareTransfer: ((IOSCameraAdmission) -> (() -> Void)?)? = nil,
+    prepareTransfer: ((IOSCameraAdmission) -> (() -> Bool)?)? = nil,
     transferPreflight: ((IOSCameraAdmission) -> Bool)? = nil,
     transferred: ((IOSCameraAdmission) -> Void)? = nil,
     terminalClose: ((@escaping (Bool) -> Void) -> Void)? = nil
@@ -131,7 +131,7 @@ final class IOSCameraAdmissionRegistry {
     guard entry?.admission == admission, admission.generation == generation, entry?.close == nil else { return false }
     let prepare = prepareTransfer ?? { candidate in
       guard transferPreflight?(candidate) != false else { return nil }
-      return { transferred?(candidate) }
+      return { transferred?(candidate); return true }
     }
     entry = Entry(
       admission: admission, close: close, prepareTransfer: prepare,
@@ -185,7 +185,20 @@ final class IOSCameraAdmissionRegistry {
       terminalClose: latest.terminalClose
     )
     lock.unlock()
-    commit()
+    guard commit() else {
+      lock.lock()
+      let close: (() -> Void)?
+      if entry?.admission == transferred {
+        scanHandle = nil
+        close = entry?.close
+        entry = nil
+      } else {
+        close = nil
+      }
+      lock.unlock()
+      close?()
+      return nil
+    }
     return transferred
   }
 

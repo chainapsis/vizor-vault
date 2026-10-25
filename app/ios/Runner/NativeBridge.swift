@@ -1002,7 +1002,7 @@ final class NativeBridge {
   func attachCamera(
     _ admission: IOSCameraAdmission,
     close: @escaping () -> Void,
-    prepareTransfer: ((IOSCameraAdmission) -> (() -> Void)?)? = nil,
+    prepareTransfer: ((IOSCameraAdmission) -> (() -> Bool)?)? = nil,
     transferPreflight: ((IOSCameraAdmission) -> Bool)? = nil,
     transferred: ((IOSCameraAdmission) -> Void)? = nil,
     terminalClose: ((@escaping (Bool) -> Void) -> Void)? = nil

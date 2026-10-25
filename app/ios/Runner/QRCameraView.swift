@@ -702,7 +702,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
 
   func view() -> UIView { previewView }
 
-  private func acceptTransferredAdmission(_ admission: IOSCameraAdmission) {
+  private func acceptTransferredAdmission(_ admission: IOSCameraAdmission) -> Bool {
     dispatchPrecondition(condition: .onQueue(.main))
     guard let current = cameraAdmission,
           current.purpose == .unified,
@@ -713,15 +713,16 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
           current.handle != admission.handle,
           sourceFenced,
           bridge.canStartCamera(admission),
-          !captureLifecycle.isClosed() else { return }
+          !captureLifecycle.isClosed() else { return false }
     cameraAdmission = admission
     sourceFenced = false
     guard bridge.scanPreviewCameraTransferred(current, to: admission),
           coordinator.resumeTransferred() else {
       invalidateAndStop()
-      return
+      return false
     }
     metadataOutput.setMetadataObjectsDelegate(self, queue: metadataQueue)
+    return true
   }
 
   private func canAcceptTransferredAdmission(_ admission: IOSCameraAdmission) -> Bool {
