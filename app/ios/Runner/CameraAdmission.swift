@@ -39,7 +39,8 @@ final class IOSUnifiedCaptureStop {
 final class IOSCameraAdmissionRegistry {
   private struct Entry {
     let admission: IOSCameraAdmission
-    var close: (() -> Void)?
+    let close: (() -> Void)?
+    let transferred: ((IOSCameraAdmission) -> Void)?
   }
   private let lock = NSLock()
   private var generation: UInt64 = 0
@@ -71,14 +72,18 @@ final class IOSCameraAdmissionRegistry {
     guard scanHandle == handle, entry == nil else { return nil }
     let admission = IOSCameraAdmission(token: nextToken, viewId: viewId, handle: handle, generation: generation, purpose: purpose)
     nextToken &+= 1
-    entry = Entry(admission: admission)
+    entry = Entry(admission: admission, close: nil, transferred: nil)
     return admission
   }
 
-  func attach(_ admission: IOSCameraAdmission, close: @escaping () -> Void) -> Bool {
+  func attach(
+    _ admission: IOSCameraAdmission,
+    close: @escaping () -> Void,
+    transferred: ((IOSCameraAdmission) -> Void)? = nil
+  ) -> Bool {
     lock.lock(); defer { lock.unlock() }
     guard entry?.admission == admission, admission.generation == generation, entry?.close == nil else { return false }
-    entry?.close = close
+    entry = Entry(admission: admission, close: close, transferred: transferred)
     return true
   }
 
@@ -94,11 +99,11 @@ final class IOSCameraAdmissionRegistry {
     to handle: String,
     purpose: IOSCameraPurpose
   ) -> IOSCameraAdmission? {
-    lock.lock(); defer { lock.unlock() }
+    lock.lock()
     guard IOSQrFrameValidator.isValidHandle(handle), handle != admission.handle,
           admission.generation == generation, scanHandle == admission.handle,
           let current = entry, current.admission == admission
-    else { return nil }
+    else { lock.unlock(); return nil }
     let transferred = IOSCameraAdmission(
       token: admission.token,
       viewId: admission.viewId,
@@ -108,7 +113,14 @@ final class IOSCameraAdmissionRegistry {
     )
     scanHandle = handle
     self.purpose = purpose
-    entry = Entry(admission: transferred, close: current.close)
+    entry = Entry(
+      admission: transferred,
+      close: current.close,
+      transferred: current.transferred
+    )
+    let notify = current.transferred
+    lock.unlock()
+    notify?(transferred)
     return transferred
   }
 

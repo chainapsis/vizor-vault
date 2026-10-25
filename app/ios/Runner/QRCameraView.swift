@@ -623,7 +623,11 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       self.bridge.scanPreviewPresented(admission)
     }
     if let cameraAdmission,
-       !bridge.attachCamera(cameraAdmission, close: { [weak self] in self?.invalidateAndStop() }) {
+       !bridge.attachCamera(
+         cameraAdmission,
+         close: { [weak self] in self?.invalidateAndStop() },
+         transferred: { [weak self] in self?.acceptTransferredAdmission($0) }
+       ) {
       bridge.releaseCamera(cameraAdmission)
       cameraUse?.close(); cameraUse = nil
       self.cameraAdmission = nil
@@ -671,6 +675,17 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   }
 
   func view() -> UIView { previewView }
+
+  private func acceptTransferredAdmission(_ admission: IOSCameraAdmission) {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard let current = cameraAdmission,
+          current.token == admission.token,
+          current.viewId == admission.viewId,
+          current.generation == admission.generation,
+          current.handle != admission.handle,
+          !captureLifecycle.isClosed() else { return }
+    cameraAdmission = admission
+  }
 
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
                      from connection: AVCaptureConnection) {

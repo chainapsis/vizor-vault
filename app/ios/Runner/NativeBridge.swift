@@ -991,10 +991,14 @@ final class NativeBridge {
     return try? root.acquireUse()
   }
 
-  func attachCamera(_ admission: IOSCameraAdmission, close: @escaping () -> Void) -> Bool {
+  func attachCamera(
+    _ admission: IOSCameraAdmission,
+    close: @escaping () -> Void,
+    transferred: ((IOSCameraAdmission) -> Void)? = nil
+  ) -> Bool {
     precondition(Thread.isMainThread)
     guard cameraCanStart(admission.handle) else { return false }
-    return cameraAdmissions.attach(admission, close: close)
+    return cameraAdmissions.attach(admission, close: close, transferred: transferred)
   }
 
   func canStartCamera(_ admission: IOSCameraAdmission) -> Bool {

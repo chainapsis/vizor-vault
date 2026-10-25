@@ -7893,7 +7893,8 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(registry.beginScan(source, purpose: .unified))
     let original = registry.reserve(viewId: 7, handle: source)!
     var closed = 0
-    XCTAssertTrue(registry.attach(original) { closed += 1 })
+    var observed: IOSCameraAdmission?
+    XCTAssertTrue(registry.attach(original, close: { closed += 1 }, transferred: { observed = $0 }))
 
     let transferred = registry.transfer(
       original, to: selected, purpose: .requestReview
@@ -7906,6 +7907,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(registry.ownedHandle, selected)
     XCTAssertTrue(registry.hasOwner)
     XCTAssertTrue(registry.isActive(transferred))
+    XCTAssertEqual(observed, transferred)
     XCTAssertFalse(registry.isActive(original))
     XCTAssertFalse(registry.release(original))
     XCTAssertFalse(registry.complete(original))
