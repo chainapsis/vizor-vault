@@ -156,6 +156,8 @@ final class _Service implements UnifiedScanService {
   final cancelledHidden = <String>[];
   final selectionAcks = <String>[];
   final consumedRevisions = <int>[];
+  final selectedConsumeResults = <SelectedScanConsumeStatus>[];
+  void Function(int, SelectedScanConsumeStatus)? onSelectedConsume;
   int selectedReads = 0;
   bool selectedConsumed = false;
   int selectedReadsInFlight = 0;
@@ -251,9 +253,15 @@ final class _Service implements UnifiedScanService {
     int revision,
   ) async {
     consumedRevisions.add(revision);
-    selectedConsumed = true;
     log.add('selected-consume');
-    return SelectedScanConsumeStatus.consumed;
+    final status = selectedConsumeResults.isEmpty
+        ? SelectedScanConsumeStatus.consumed
+        : selectedConsumeResults.removeAt(0);
+    if (status == SelectedScanConsumeStatus.consumed) {
+      selectedConsumed = true;
+    }
+    onSelectedConsume?.call(revision, status);
+    return status;
   }
 
   @override
@@ -431,6 +439,57 @@ void main() {
     ]);
     expect(value.controller.hasOwner, isFalse);
   });
+
+  test(
+    'changed ready consume rereads expiry without applying stale ready',
+    () async {
+      final value = rig(requestState: 'scanReady');
+      value.service.selectedConsumeResults.addAll([
+        SelectedScanConsumeStatus.changed,
+        SelectedScanConsumeStatus.consumed,
+      ]);
+      value.service.onSelectedConsume = (revision, status) {
+        if (revision == 1 && status == SelectedScanConsumeStatus.changed) {
+          value.service
+            ..selectedPhase = 'error'
+            ..selectedCode = 'expired'
+            ..selectedRevision = 2
+            ..selectedConsumed = false;
+        }
+      };
+
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush(8);
+
+      expect(value.service.selectedReads, 2);
+      expect(value.service.consumedRevisions, [1, 2]);
+      expect(value.service.selectionAcks, isEmpty);
+      expect(value.prepared, hasLength(1));
+      expect(value.prepared.single.commits, 0);
+      expect(value.prepared.single.terminalCode, 'expired');
+      expect(value.prepared.single.cleanups, 1);
+      expect(value.service.passiveOwner, isFalse);
+      expect(value.controller.hasOwner, isFalse);
+      expect(value.controller.terminalFailure?.supportCode, 'expired');
+      expect(value.log, [
+        'adopt',
+        'prepare',
+        'selected-read',
+        'selected-consume',
+        'selected-read',
+        'apply-error',
+        'selected-consume',
+        'selected-cleanup',
+      ]);
+
+      await _flush(8);
+      expect(value.service.selectedReads, 2);
+      expect(value.prepared.single.cleanups, 1);
+    },
+  );
 
   test('selected hints coalesce behind one mailbox read', () async {
     final value = rig();
