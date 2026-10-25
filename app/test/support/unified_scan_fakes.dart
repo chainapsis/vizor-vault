@@ -21,6 +21,7 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   final selections = <String>[];
   final cancellations = <String>[];
   final cancelledHidden = <String>[];
+  Object? cancelFailure;
   Completer<void>? selectionReceipt;
   late UnifiedScanSession session;
 
@@ -107,6 +108,7 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   @override
   Future<void> cancel(UnifiedScanSession session) async {
     cancellations.add(session.id);
+    if (cancelFailure case final failure?) throw failure;
   }
 
   @override

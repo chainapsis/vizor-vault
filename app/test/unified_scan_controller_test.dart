@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/camera_service.dart';
+import 'package:vault/data/native_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/ui/private_operation.dart';
@@ -65,6 +66,7 @@ UnifiedScanEvent _event(
   String? id,
   String? handle,
   int? generation,
+  String errorCode = 'native',
 }) => UnifiedScanEvent.fromNative({
   'version': 1,
   'id': id ?? session.id,
@@ -74,6 +76,8 @@ UnifiedScanEvent _event(
   'result':
       phase == 'unsupported'
           ? {'code': 'unsupported_qr'}
+          : phase == 'error'
+          ? {'code': errorCode}
           : {'lifetime': _lifetime(timed, remaining)},
 });
 
@@ -129,6 +133,7 @@ final class _Service implements UnifiedScanService {
   bool selectionAckProcessed = false;
   Completer<void>? selectionReceipt;
   Completer<UnifiedScanSelection>? hiddenReply;
+  Object? hiddenFailure;
   late UnifiedScanSession session;
   UnifiedScanSelection? selection;
 
@@ -152,6 +157,7 @@ final class _Service implements UnifiedScanService {
     QrLifetime maximumLifetime,
   ) async {
     log.add('neutral-hidden-ack');
+    if (hiddenFailure case final failure?) throw failure;
     return hiddenReply?.future ?? selection!;
   }
 
@@ -343,6 +349,110 @@ void main() {
       );
       await value.controller.close();
       expect(value.controller.message, isNull);
+    },
+  );
+
+  test(
+    'terminal error retains fixed message and support code after cleanup',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(
+          value.service.session,
+          'error',
+          errorCode: 'network_mismatch',
+        ),
+      );
+      await _flush();
+
+      expect(value.controller.phase, UnifiedScanPhase.idle);
+      expect(value.controller.settledOutcome, PrivateCloseOutcome.released);
+      expect(
+        value.controller.terminalFailure?.message,
+        UnifiedScanController.networkMismatchMessage,
+      );
+      expect(value.controller.terminalFailure?.supportCode, 'network_mismatch');
+
+      await value.controller.start();
+      expect(value.controller.terminalFailure, isNull);
+    },
+  );
+
+  test('unknown failure text is normalized instead of exposed', () async {
+    final value = rig();
+    value.service.hiddenFailure = const NativeFailure(
+      'raw-native-secret-or-vendor-code',
+    );
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+
+    expect(value.controller.settledOutcome, PrivateCloseOutcome.released);
+    expect(
+      value.controller.terminalFailure?.message,
+      UnifiedScanController.failureMessage,
+    );
+    expect(
+      value.controller.terminalFailure?.supportCode,
+      'unified_scan_unavailable',
+    );
+  });
+
+  test('camera failures retain only fixed local support codes', () async {
+    final unavailable = rig();
+    await unavailable.controller.start();
+    unavailable.controller.acceptCameraResult(
+      unavailable.service.session.id,
+      unavailable.service.session.handle,
+      {'ok': false, 'error': 'camera_start_failed'},
+    );
+    await _flush();
+    expect(
+      unavailable.controller.terminalFailure?.supportCode,
+      'camera_unavailable',
+    );
+
+    final malformed = rig();
+    await malformed.controller.start();
+    malformed.controller.acceptCameraResult(
+      malformed.service.session.id,
+      malformed.service.session.handle,
+      {'ok': false, 'error': 'vendor_camera_payload'},
+    );
+    await _flush();
+    expect(
+      malformed.controller.terminalFailure?.supportCode,
+      'invalid_camera_result',
+    );
+  });
+
+  test(
+    'explicit and lifecycle closes stay notice-free and ignore late error',
+    () async {
+      final explicit = rig();
+      await explicit.controller.start();
+      final oldSession = explicit.service.session;
+      await explicit.controller.close();
+      explicit.service.eventsController.add(
+        _event(oldSession, 'error', errorCode: 'native'),
+      );
+      await _flush();
+      expect(explicit.controller.terminalFailure, isNull);
+
+      final privacy = rig();
+      await privacy.controller.start();
+      privacy.service.privacyController.add(privacy.service.session.id);
+      await _flush();
+      expect(privacy.controller.terminalFailure, isNull);
+
+      final lifecycle = rig();
+      await lifecycle.controller.start();
+      lifecycle.controller.onLifecycle(AppLifecycleState.paused);
+      await _flush();
+      expect(lifecycle.controller.terminalFailure, isNull);
     },
   );
 

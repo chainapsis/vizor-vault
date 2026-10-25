@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/request_controller.dart';
@@ -62,6 +63,20 @@ final class _Rig {
   Future<void> ready() async {
     await app.refreshInventory();
     expect(app.stage, AppStage.shell);
+  }
+
+  void emitUnifiedError(String code) {
+    final session = unified.session;
+    unified.eventsController.add(
+      UnifiedScanEvent.fromNative({
+        'version': 1,
+        'id': session.id,
+        'handle': session.handle,
+        'generation': session.generation,
+        'phase': 'error',
+        'result': {'code': code},
+      }),
+    );
   }
 
   Future<void> dispose() async {
@@ -153,6 +168,85 @@ void main() {
     expect(rig.unified.starts, isEmpty);
     expect(rig.unifiedCamera.permissions, 0);
   });
+
+  test('terminal failure reaches Home with exact bounded notice', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    await rig.app.openUnifiedScan();
+
+    rig.emitUnifiedError('native');
+    await _flush();
+
+    expect(rig.app.stage, AppStage.shell);
+    expect(
+      rig.app.unifiedScanFailureNotice?.message,
+      UnifiedScanController.failureMessage,
+    );
+    expect(rig.app.unifiedScanFailureNotice?.supportCode, 'native');
+    expect(rig.app.recoveryMessage, isNull);
+  });
+
+  test(
+    'explicit Back stays notice-free and retry clears an old failure',
+    () async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      await rig.ready();
+      await rig.app.openUnifiedScan();
+      await rig.app.goBack();
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.unifiedScanFailureNotice, isNull);
+
+      await rig.app.openUnifiedScan();
+      rig.emitUnifiedError('expired');
+      await _flush();
+      expect(rig.app.unifiedScanFailureNotice?.supportCode, 'expired');
+
+      await rig.app.openUnifiedScan();
+      expect(rig.app.stage, AppStage.unifiedScan);
+      expect(rig.app.unifiedScanFailureNotice, isNull);
+      expect(rig.app.unified.terminalFailure, isNull);
+    },
+  );
+
+  test('wallet reset clears old scan notice', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    await rig.app.openUnifiedScan();
+    rig.emitUnifiedError('native');
+    await _flush();
+    expect(rig.app.unifiedScanFailureNotice, isNotNull);
+
+    rig.vault.state = VaultState.empty;
+    rig.vault.profile = null;
+    await rig.app.refreshInventory();
+    expect(rig.app.unifiedScanFailureNotice, isNull);
+    expect(rig.app.unified.terminalFailure, isNull);
+  });
+
+  test(
+    'cleanup failure keeps storage fault stronger than scan notice',
+    () async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      await rig.ready();
+      rig.unified.cancelFailure = StateError('cleanup failed');
+      await rig.app.openUnifiedScan();
+
+      rig.emitUnifiedError('native');
+      await _flush();
+
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.app.unifiedScanFailureNotice, isNull);
+      expect(rig.app.unified.terminalFailure, isNull);
+      expect(
+        rig.app.recoveryMessage,
+        UnifiedScanController.cleanupMessage,
+      );
+    },
+  );
 
   test(
     'request cleanup retires prepared selection when ACK is not reached',

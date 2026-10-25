@@ -225,6 +225,49 @@ void main() {
   });
 
   test(
+    'platform failures preserve only admitted codes and normalize unknowns',
+    () async {
+      const channel = MethodChannel('com.chainapsis.seal/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var platformCode = 'network_mismatch';
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) => throw PlatformException(
+          code: platformCode,
+          message: 'must not cross the boundary',
+          details: {'qr': 'must not cross the boundary'},
+        ),
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final service = PlatformUnifiedScanService();
+
+      await expectLater(
+        service.start(_id),
+        throwsA(
+          isA<NativeFailure>().having(
+            (failure) => failure.code,
+            'code',
+            'network_mismatch',
+          ),
+        ),
+      );
+
+      platformCode = 'vendor-secret-code';
+      await expectLater(
+        service.start(_id),
+        throwsA(
+          isA<NativeFailure>().having(
+            (failure) => failure.code,
+            'code',
+            'unified_scan_unavailable',
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
     'parses fresh request and address selections without exposing input',
     () {
       final neutral = UnifiedScanSession.fromReply(_start(), _id);

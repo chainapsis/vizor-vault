@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
+import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/main.dart';
 import 'package:vault/ui/action_dock.dart';
@@ -12,6 +13,7 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_problem.dart';
@@ -20,6 +22,7 @@ import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/unified_scan_fakes.dart';
 
 Map<String, dynamic> _review() {
   return requestReviewFixture(List.filled(64, 'a').join());
@@ -687,6 +690,66 @@ void main() {
     expect(vault.inspections, 2);
     expect(find.text('Details for support'), findsOneWidget);
     expect(native.calls, isEmpty);
+  });
+
+  testWidgets('Home shows bounded scan failure and fixed support code', (
+    tester,
+  ) async {
+    final signer = _controller(ProductNative());
+    final unified = RecordingUnifiedScanService();
+    final camera = RequestCamera();
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: RecoveryProfile.androidStrongBox.wireId,
+    );
+    final app = AppController(
+      signer,
+      passphraseService: PassphraseFake(),
+      vaultService: vault,
+      unifiedScanService: unified,
+      unifiedCameraService: camera,
+      waitForHiddenFrame: () async {},
+    );
+    addTearDown(() async {
+      app.dispose();
+      signer.dispose();
+      await unified.dispose();
+    });
+    await app.refreshInventory();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: app),
+      ),
+    );
+
+    await app.openUnifiedScan();
+    final session = unified.session;
+    unified.eventsController.add(
+      UnifiedScanEvent.fromNative({
+        'version': 1,
+        'id': session.id,
+        'handle': session.handle,
+        'generation': session.generation,
+        'phase': 'error',
+        'result': {'code': 'native'},
+      }),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(
+      find.text(UnifiedScanController.failureMessage),
+      findsOneWidget,
+    );
+    expect(find.text('Details for support'), findsOneWidget);
+    expect(find.text('Code: native'), findsNothing);
+
+    await tester.tap(find.text('Details for support'));
+    await tester.pumpAndSettle();
+    expect(find.text('Code: native'), findsOneWidget);
+    expect(find.textContaining(session.id), findsNothing);
+    expect(find.textContaining(session.handle), findsNothing);
   });
 
   group('automatic TEE protection presentation', () {

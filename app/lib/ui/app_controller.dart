@@ -504,6 +504,7 @@ class AppController extends ChangeNotifier {
       _walletContext = WalletContextKind.unavailable;
       _setupCleanupFault = false;
       inventory = null;
+      _clearUnifiedScanFailure();
       recoveryMessage = null;
       phraseMessage = null;
       passphraseMessage = null;
@@ -588,6 +589,9 @@ class AppController extends ChangeNotifier {
   bool _networkVerified = false;
   RecoveryProfile? selectedProfile;
   String? recoveryMessage;
+  UnifiedScanFailureNotice? _unifiedScanFailureNotice;
+  UnifiedScanFailureNotice? get unifiedScanFailureNotice =>
+      _unifiedScanFailureNotice;
   bool inventoryBusy = false;
   _InventoryRequest? _pendingInventory;
   _InventoryFlight? _inventoryFlight;
@@ -1207,6 +1211,7 @@ class AppController extends ChangeNotifier {
       return _InventoryReadOutcome.stale;
     }
     inventory = observed;
+    if (observed?.state == VaultState.empty) _clearUnifiedScanFailure();
     final protectedFailure = caughtFailure is CustodyFault;
     if (caughtFailure case final CustodyFault fault) {
       _ownCustodyFault ??= fault;
@@ -2048,6 +2053,7 @@ class AppController extends ChangeNotifier {
     }
     final lease = _beginOperation(PrivateOperationKind.unifiedScan);
     if (lease == null) return;
+    _clearUnifiedScanFailure();
     _newPrivateRoute();
     _dispatch(AppEvent.openUnifiedScan);
     notifyListeners();
@@ -2645,6 +2651,7 @@ class AppController extends ChangeNotifier {
       accountMessage = null;
       phraseMessage = null;
       recoveryMessage = null;
+      _clearUnifiedScanFailure();
       _retirementAttempt = null;
       retirementMessage =
           'Wallet removed from this phone. Any other copies are unchanged.';
@@ -2960,15 +2967,24 @@ class AppController extends ChangeNotifier {
       final route = _state.stamp;
       _settleOperation(lease, outcome);
       if (outcome == PrivateCloseOutcome.failed) {
+        _unifiedScanFailureNotice = null;
+        unified.clearTerminalFailure();
         _setupCleanupFault = true;
         recoveryMessage = UnifiedScanController.cleanupMessage;
         _dispatch(AppEvent.storageFault, from: route);
-      } else if (stage == AppStage.unifiedScan) {
+      } else if (outcome == PrivateCloseOutcome.released &&
+          stage == AppStage.unifiedScan) {
+        _unifiedScanFailureNotice = unified.terminalFailure;
         _dispatch(AppEvent.closeUnifiedScan, from: route);
       }
     }
     _blockAfterCleanup();
     notifyListeners();
+  }
+
+  void _clearUnifiedScanFailure() {
+    _unifiedScanFailureNotice = null;
+    unified.clearTerminalFailure();
   }
 
   void _forwardAccountNameChange() {

@@ -20,6 +20,16 @@ enum UnifiedScanPhase {
   blocked,
 }
 
+final class UnifiedScanFailureNotice {
+  const UnifiedScanFailureNotice({
+    required this.message,
+    required this.supportCode,
+  });
+
+  final String message;
+  final String supportCode;
+}
+
 abstract interface class PreparedUnifiedSelection {
   String get selectedHandle;
   void commit(QrLifetime maximumLifetime);
@@ -70,6 +80,36 @@ final class UnifiedScanController extends ChangeNotifier {
       'Vizor Vault could not finish closing this scan. Close and reopen the app.';
   static const expiredMessage =
       'This scan expired. Start a new scan when you are ready.';
+  static const networkMismatchMessage =
+      'This request uses a different network. Select the matching network in Vault Settings, then scan it again.';
+  static const failureMessage =
+      'The scan could not be completed. Start a new scan and try again.';
+
+  static const _genericSupportCode = 'unified_scan_unavailable';
+  static const _admittedSupportCodes = {
+    'inactive',
+    'busy',
+    'cancelled',
+    'expired',
+    'denied',
+    'unavailable',
+    'camera_permission',
+    'network_mismatch',
+    'resource_limit',
+    'storage',
+    'native',
+  };
+  static const _localSupportCodes = {
+    _genericSupportCode,
+    'camera_unavailable',
+    'invalid_camera_result',
+    'invalid_unified_scan_event',
+    'invalid_unified_scan_lifetime',
+    'invalid_unified_scan_progress',
+    'invalid_unified_scan_reply',
+    'invalid_unified_scan_selection',
+    'invalid_unified_scan_session',
+  };
 
   final UnifiedScanService _service;
   final UnifiedSelectionPreparer prepareSelection;
@@ -87,6 +127,7 @@ final class UnifiedScanController extends ChangeNotifier {
   bool _disposed = false;
   bool _cleanupFault = false;
   PrivateCloseOutcome? _settledOutcome;
+  UnifiedScanFailureNotice? _terminalFailure;
   UnifiedScanEvent? _inactiveEvent;
   bool _inactiveCandidateObserved = false;
 
@@ -97,6 +138,7 @@ final class UnifiedScanController extends ChangeNotifier {
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
   PrivateCloseOutcome? get settledOutcome => _settledOutcome;
+  UnifiedScanFailureNotice? get terminalFailure => _terminalFailure;
   String? get operationId => _operation?.id;
   String? get scanHandle =>
       phase == UnifiedScanPhase.scanning ? _operation?.session?.handle : null;
@@ -134,6 +176,7 @@ final class UnifiedScanController extends ChangeNotifier {
   Future<void> start() async {
     if (!canStart) return;
     _settledOutcome = null;
+    _terminalFailure = null;
     _inactiveEvent = null;
     _inactiveCandidateObserved = false;
     final generation = ++_generation;
@@ -177,14 +220,14 @@ final class UnifiedScanController extends ChangeNotifier {
       current.session = session;
       _observeLifetime(current, session.lifetime);
       if (_expired(current)) {
-        await close(message: expiredMessage);
+        await _closeForFailure(current, const NativeFailure('expired'));
         return;
       }
       phase = UnifiedScanPhase.scanning;
       _notify();
     } catch (failure) {
       if (_current(current, generation)) {
-        await close(message: _failureMessage(failure));
+        await _closeForFailure(current, failure);
       }
     }
   }
@@ -210,7 +253,15 @@ final class UnifiedScanController extends ChangeNotifier {
           'camera_result_invalid',
         }.contains(result['error'])) {
       unawaited(
-        close(
+        _closeForFailure(
+          current!,
+          const NativeFailure('camera_unavailable'),
+          supportCode:
+              result['error'] == 'camera_resource_limit'
+                  ? 'resource_limit'
+                  : result['error'] == 'camera_result_invalid'
+                  ? 'invalid_camera_result'
+                  : 'camera_unavailable',
           message:
               result['error'] == 'camera_resource_limit'
                   ? 'The camera is unavailable because another scan is active.'
@@ -219,7 +270,13 @@ final class UnifiedScanController extends ChangeNotifier {
       );
       return;
     }
-    unawaited(close(message: 'The camera result could not be read safely.'));
+    unawaited(
+      _closeForFailure(
+        current!,
+        const NativeFailure('invalid_camera_result'),
+        message: 'The camera result could not be read safely.',
+      ),
+    );
   }
 
   void _acceptEvent(UnifiedScanEvent event) {
@@ -252,7 +309,7 @@ final class UnifiedScanController extends ChangeNotifier {
         // absolute deadline now so inactive residence cannot renew it.
         _observeLifetime(current, event.lifetime);
       } catch (failure) {
-        unawaited(close(message: _failureMessage(failure)));
+        unawaited(_closeForFailure(current, failure));
         return;
       }
       _inactiveEvent = event;
@@ -281,12 +338,14 @@ final class UnifiedScanController extends ChangeNotifier {
           try {
             _observeLifetime(current, lifetime);
           } catch (failure) {
-            unawaited(close(message: _failureMessage(failure)));
+            unawaited(_closeForFailure(current, failure));
             return;
           }
         }
         if (_expired(current)) {
-          unawaited(close(message: expiredMessage));
+          unawaited(
+            _closeForFailure(current, const NativeFailure('expired')),
+          );
           return;
         }
         phase = UnifiedScanPhase.candidate;
@@ -294,10 +353,14 @@ final class UnifiedScanController extends ChangeNotifier {
         _notify();
         unawaited(_adopt(current, _generation));
       case UnifiedScanError(:final failure):
-        unawaited(close(message: _failureMessage(failure)));
+        unawaited(_closeForFailure(current, failure));
       case UnifiedScanInvalid():
         unawaited(
-          close(message: 'The scan could not be completed safely. Try again.'),
+          _closeForFailure(
+            current,
+            const NativeFailure('invalid_unified_scan_event'),
+            message: 'The scan could not be completed safely. Try again.',
+          ),
         );
     }
   }
@@ -313,7 +376,7 @@ final class UnifiedScanController extends ChangeNotifier {
       await _hiddenFrame();
       if (!_current(current, generation) || !_active || _expired(current)) {
         if (_current(current, generation) && _expired(current)) {
-          await close(message: expiredMessage);
+          await _closeForFailure(current, const NativeFailure('expired'));
         }
         return;
       }
@@ -323,7 +386,7 @@ final class UnifiedScanController extends ChangeNotifier {
       );
       if (!_current(current, generation) || !_active || _expired(current)) {
         if (_current(current, generation) && _expired(current)) {
-          await close(message: expiredMessage);
+          await _closeForFailure(current, const NativeFailure('expired'));
         }
         return;
       }
@@ -336,14 +399,14 @@ final class UnifiedScanController extends ChangeNotifier {
       _notify();
       if (!_current(current, generation) || !_active || _expired(current)) {
         if (_current(current, generation) && _expired(current)) {
-          await close(message: expiredMessage);
+          await _closeForFailure(current, const NativeFailure('expired'));
         }
         return;
       }
       await _service.acknowledgeSelection(current.session!, selection);
       if (!_current(current, generation) || !_active || _expired(current)) {
         if (_current(current, generation) && _expired(current)) {
-          await close(message: expiredMessage);
+          await _closeForFailure(current, const NativeFailure('expired'));
         }
         return;
       }
@@ -356,7 +419,7 @@ final class UnifiedScanController extends ChangeNotifier {
       _notify();
     } catch (failure) {
       if (_current(current, generation)) {
-        await close(message: _failureMessage(failure));
+        await _closeForFailure(current, failure);
       }
     }
   }
@@ -364,7 +427,9 @@ final class UnifiedScanController extends ChangeNotifier {
   Future<void> acknowledgeSelectedPresentation(UnifiedScanSelection selection) =>
       _service.acknowledgePresentation(selection);
 
-  Future<void> close({String? message}) {
+  Future<void> close() => _close();
+
+  Future<void> _close({String? message}) {
     final current = _operation;
     if (current?.cleanup case final pending?) return pending;
     if (current != null || phase == UnifiedScanPhase.permission) ++_generation;
@@ -457,12 +522,18 @@ final class UnifiedScanController extends ChangeNotifier {
     _timeout?.cancel();
     final remaining = deadline - _now();
     if (remaining <= Duration.zero) {
-      scheduleMicrotask(() => unawaited(close(message: expiredMessage)));
+      scheduleMicrotask(
+        () => unawaited(
+          _closeForFailure(operation, const NativeFailure('expired')),
+        ),
+      );
       return;
     }
     _timeout = Timer(remaining, () {
       if (identical(_operation, operation)) {
-        unawaited(close(message: expiredMessage));
+        unawaited(
+          _closeForFailure(operation, const NativeFailure('expired')),
+        );
       }
     });
   }
@@ -487,19 +558,59 @@ final class UnifiedScanController extends ChangeNotifier {
     return TimedQrLifetime(remaining);
   }
 
-  String _failureMessage(Object failure) => switch (failure) {
-    NativeFailure(code: 'expired') => expiredMessage,
-    NativeFailure(code: 'camera_permission') =>
+  Future<void> _closeForFailure(
+    _UnifiedOperation operation,
+    Object failure, {
+    String? supportCode,
+    String? message,
+  }) {
+    if (_disposed ||
+        !identical(_operation, operation) ||
+        operation.cleanup != null) {
+      return Future<void>.value();
+    }
+    final code = _normalizeSupportCode(supportCode ?? failure);
+    final notice = UnifiedScanFailureNotice(
+      message: message ?? _failureMessage(code),
+      supportCode: code,
+    );
+    _terminalFailure = notice;
+    return _close(message: notice.message);
+  }
+
+  String _normalizeSupportCode(Object failure) {
+    final code = failure is NativeFailure ? failure.code : failure;
+    return code is String &&
+            (_admittedSupportCodes.contains(code) ||
+                _localSupportCodes.contains(code))
+        ? code
+        : _genericSupportCode;
+  }
+
+  String _failureMessage(String code) => switch (code) {
+    'expired' => expiredMessage,
+    'camera_permission' =>
       'Camera permission is required. Allow it in settings and retry.',
-    _ => 'The scan could not be completed. Return home and try again.',
+    'network_mismatch' => networkMismatchMessage,
+    'resource_limit' || 'busy' =>
+      'The scanner is unavailable because another scan is active. Close the other scan, then try again.',
+    'inactive' || 'cancelled' =>
+      'The scan stopped before it could finish. Start a new scan when you are ready.',
+    'denied' =>
+      'The scan was not approved. Start a new scan when you are ready.',
+    'storage' =>
+      'The scan could not access secure storage. Close and reopen the app, then try again.',
+    _ => failureMessage,
   };
+
+  void clearTerminalFailure() => _terminalFailure = null;
 
   void onLifecycle(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed;
     if (_active) {
       _wake();
       if (_operation case final current? when _expired(current)) {
-        unawaited(close(message: expiredMessage));
+        unawaited(_closeForFailure(current, const NativeFailure('expired')));
         return;
       }
       final deferred = _inactiveEvent;

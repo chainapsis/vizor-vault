@@ -719,8 +719,17 @@ class HomeScreen extends StatelessWidget {
       },
     ),
     const SizedBox(height: 16),
-    if (controller.recoveryMessage case final message?) ...[
+    if ((controller.unifiedScanFailureNotice?.message ??
+            controller.recoveryMessage)
+        case final message?) ...[
       Semantics(liveRegion: true, child: Text(message)),
+      const SizedBox(height: 16),
+    ],
+    if (controller.unifiedScanFailureNotice case final notice?) ...[
+      HazeDetailsRow(
+        label: 'Details for support',
+        child: Text('Code: ${notice.supportCode}'),
+      ),
       const SizedBox(height: 16),
     ],
     if (controller.requests.hasUnconfirmedResponse) ...[
