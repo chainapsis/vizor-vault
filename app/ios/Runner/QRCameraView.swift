@@ -488,19 +488,52 @@ final class IOSQrCameraViewFactory: NSObject, FlutterPlatformViewFactory {
 /// A capture callback may release the platform view on a worker. The holder
 /// itself may also die there, but its Flutter channel is consumed only on main.
 private final class IOSQrCameraChannelRetirement {
-  private(set) var channel: FlutterMethodChannel?
+  private let lock = NSLock()
+  private var ownedChannel: FlutterMethodChannel?
+  private var retiring = false
+  private var retired = false
+  private var waiters: [() -> Void] = []
 
-  init(_ channel: FlutterMethodChannel) { self.channel = channel }
+  var channel: FlutterMethodChannel? {
+    dispatchPrecondition(condition: .onQueue(.main))
+    lock.lock(); defer { lock.unlock() }
+    return ownedChannel
+  }
 
-  func retire() {
+  init(_ channel: FlutterMethodChannel) { ownedChannel = channel }
+
+  func retire(completion: @escaping () -> Void = {}) {
+    let begin: Bool
+    lock.lock()
+    if retired {
+      lock.unlock()
+      if Thread.isMainThread { completion() }
+      else { DispatchQueue.main.async(execute: completion) }
+      return
+    }
+    waiters.append(completion)
+    begin = !retiring
+    retiring = true
+    lock.unlock()
+    guard begin else { return }
     if Thread.isMainThread { finish() }
     else { DispatchQueue.main.async { self.finish() } }
   }
 
   private func finish() {
     precondition(Thread.isMainThread)
+    lock.lock()
+    guard !retired else { lock.unlock(); return }
+    let channel = ownedChannel
+    ownedChannel = nil
+    lock.unlock()
     channel?.setMethodCallHandler(nil)
-    channel = nil
+    lock.lock()
+    retired = true
+    let callbacks = waiters
+    waiters.removeAll()
+    lock.unlock()
+    callbacks.forEach { $0() }
   }
 }
 
