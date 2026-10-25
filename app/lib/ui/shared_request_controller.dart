@@ -79,6 +79,7 @@ final class _SharedRequestOperation {
   Future<void> Function()? confirmPresentation;
   Future<void>? presentationConfirmation;
   bool presentationPending = false;
+  bool selectedPresentation = false;
   bool canonicalRound = false;
   bool terminalCleanup = false;
   SharedRoundBinding? roundBinding;
@@ -525,6 +526,7 @@ final class SharedRequestController extends ChangeNotifier {
     final current = _SharedRequestOperation(session.id)
       ..session = session
       ..presentationPending = true
+      ..selectedPresentation = true
       ..confirmPresentation = confirmPresentation;
     _service.prepareAdoptedSession(session);
     _observeLifetime(current, session.lifetime);
@@ -709,32 +711,66 @@ final class SharedRequestController extends ChangeNotifier {
 
   Future<void> acknowledgeRenderedReview(SharedReviewReady frozen) async {
     final current = _operation;
-    if (current == null || !current.presentationPending ||
-        current.presentationConfirmation != null || _disposed || !_active ||
-        current.cleanup != null || phase != RequestPhase.reviewing ||
-        !identical(_review, frozen)) { return; }
+    if (current == null ||
+        !current.presentationPending ||
+        current.presentationConfirmation != null ||
+        _disposed ||
+        !_active ||
+        current.cleanup != null ||
+        phase != RequestPhase.reviewing ||
+        !identical(_review, frozen)) {
+      return;
+    }
     final generation = _generation;
-    final done = Completer<void>();
-    current.presentationConfirmation = done.future;
     try {
       await _hiddenFrame();
-      if (_disposed || !_active || !identical(_operation, current) ||
-          generation != _generation || current.cleanup != null ||
-          !identical(_review, frozen)) { return; }
-      await current.confirmPresentation!().timeout(const Duration(seconds: 10));
-      if (_disposed || !_active || !identical(_operation, current) ||
-          generation != _generation || current.cleanup != null ||
-          !identical(_review, frozen)) { return; }
-      current.presentationPending = false;
-      current.confirmPresentation = null;
+      if (_disposed ||
+          !_active ||
+          !identical(_operation, current) ||
+          generation != _generation ||
+          current.cleanup != null ||
+          !identical(_review, frozen)) {
+        return;
+      }
+      await _confirmSelectedPresentation(current);
+      if (_disposed ||
+          !_active ||
+          !identical(_operation, current) ||
+          generation != _generation ||
+          current.cleanup != null ||
+          !identical(_review, frozen)) {
+        return;
+      }
       _notify();
     } catch (failure) {
-      if (!_disposed && identical(_operation, current) && current.cleanup == null) {
+      if (!_disposed &&
+          identical(_operation, current) &&
+          current.cleanup == null) {
         await close(message: _failureMessage(failure), terminal: true);
       }
-    } finally {
-      done.complete();
     }
+  }
+
+  Future<void> _confirmSelectedPresentation(_SharedRequestOperation current) {
+    if (!current.selectedPresentation || !current.presentationPending) {
+      return Future<void>.value();
+    }
+    final pending = current.presentationConfirmation;
+    if (pending != null) return pending;
+    final confirm = current.confirmPresentation;
+    if (confirm == null) {
+      return Future<void>.error(
+        const NativeFailure('invalid_scan_presentation_receipt'),
+      );
+    }
+    final confirmation = Future<void>.sync(confirm)
+        .timeout(const Duration(seconds: 10))
+        .then((_) {
+          current.presentationPending = false;
+          current.confirmPresentation = null;
+        });
+    current.presentationConfirmation = confirmation;
+    return confirmation;
   }
 
   Duration? _adoptionDeadline(
@@ -1588,7 +1624,13 @@ final class SharedRequestController extends ChangeNotifier {
     if (current.finishRpc != null) await Future<void>.delayed(Duration.zero);
     if (current.finishResult != null) _markUnconfirmedResponse(current);
 
-    if (!current.canonicalRound && !current.terminalCleanup) {
+    if (current.selectedPresentation) {
+      try {
+        await _confirmSelectedPresentation(current);
+      } catch (_) {
+        failed = true;
+      }
+    } else if (!current.canonicalRound && !current.terminalCleanup) {
       try {
         await _service.acknowledgeHidden(
           current.id,

@@ -34,6 +34,7 @@ class _AddressOperation {
   Future<void> Function()? confirmPresentation;
   Future<void>? presentationConfirmation;
   bool presentationPending = false;
+  bool selectedPresentation = false;
   AddressVerification? pending;
   Future<void>? cleanup;
   int? cleanupGeneration;
@@ -153,6 +154,7 @@ class AddressController extends ChangeNotifier {
         _AddressOperation(session.id, _now())
           ..session = session
           ..presentationPending = true
+          ..selectedPresentation = true
           ..confirmPresentation = confirmPresentation
           ..lifetime = session.lifetime;
     if (session.lifetime case TimedQrLifetime(:final remaining)) {
@@ -209,26 +211,54 @@ class AddressController extends ChangeNotifier {
 
   Future<void> acknowledgeRenderedResult(AddressVerification result) async {
     final current = _operation;
-    if (current == null || !current.presentationPending ||
-        current.presentationConfirmation != null || !_current(current) || !_active ||
-        phase != AddressPhase.presenting || !identical(verification, result)) { return; }
-    final done = Completer<void>();
-    current.presentationConfirmation = done.future;
+    if (current == null ||
+        !current.presentationPending ||
+        current.presentationConfirmation != null ||
+        !_current(current) ||
+        !_active ||
+        phase != AddressPhase.presenting ||
+        !identical(verification, result)) {
+      return;
+    }
     try {
       await _hiddenFrame();
-      if (!_current(current) || !_active || !identical(verification, result)) { return; }
-      await current.confirmPresentation!().timeout(const Duration(seconds: 10));
-      if (!_current(current) || !_active || !identical(verification, result)) { return; }
-      current.presentationPending = false;
-      current.confirmPresentation = null;
+      if (!_current(current) || !_active || !identical(verification, result)) {
+        return;
+      }
+      await _confirmSelectedPresentation(current);
+      if (!_current(current) || !_active || !identical(verification, result)) {
+        return;
+      }
       _notify();
     } catch (_) {
       if (_current(current)) {
-        await close(message: 'Address check closed. Start a new scan when you are ready.');
+        await close(
+          message: 'Address check closed. Start a new scan when you are ready.',
+        );
       }
-    } finally {
-      done.complete();
     }
+  }
+
+  Future<void> _confirmSelectedPresentation(_AddressOperation current) {
+    if (!current.selectedPresentation || !current.presentationPending) {
+      return Future<void>.value();
+    }
+    final pending = current.presentationConfirmation;
+    if (pending != null) return pending;
+    final confirm = current.confirmPresentation;
+    if (confirm == null) {
+      return Future<void>.error(
+        const NativeFailure('invalid_scan_presentation_receipt'),
+      );
+    }
+    final confirmation = Future<void>.sync(confirm)
+        .timeout(const Duration(seconds: 10))
+        .then((_) {
+          current.presentationPending = false;
+          current.confirmPresentation = null;
+        });
+    current.presentationConfirmation = confirmation;
+    return confirmation;
   }
 
   Future<void> start() async {
@@ -464,7 +494,11 @@ class AddressController extends ChangeNotifier {
     try {
       await _service.cancel(current.id);
       await _hiddenFrame();
-      await _service.acknowledgeHidden(current.id);
+      if (current.selectedPresentation) {
+        await _confirmSelectedPresentation(current);
+      } else {
+        await _service.acknowledgeHidden(current.id);
+      }
     } catch (_) {
       _cleanupFault = true;
     }

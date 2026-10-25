@@ -6,6 +6,7 @@ import 'package:vault/data/address_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/ui/address_controller.dart';
+import 'package:vault/ui/private_operation.dart';
 
 import 'support/address_fakes.dart';
 import 'support/request_fakes.dart' show RequestCamera;
@@ -102,9 +103,10 @@ void main() {
     await settle();
     expect(calls, 1);
     expect(controller.presentationPending, isTrue);
-    await controller.close();
+    final cleanup = controller.close();
     native.complete();
     await showing;
+    await cleanup;
     expect(controller.hasOwner, isFalse);
     expect(controller.verification, isNull);
     expect(value.isClosed, isTrue);
@@ -132,6 +134,153 @@ void main() {
     await controller.acknowledgeRenderedResult(controller.verification!);
     expect(calls, 1);
   });
+
+  test(
+    'selected address cancellation confirms after the hidden frame and joins duplicate close',
+    () async {
+      final trace = <String>[];
+      hidden = Completer<void>();
+      service.onCancel = (_) async => trace.add('native-absent');
+      controller.prepareUnifiedSelection(
+        AddressScanSession.fromReply({
+          'version': 1,
+          'id': '3' * 64,
+          'handle': '4' * 64,
+          'lifetime': {'kind': 'untimed'},
+        }, '3' * 64),
+        confirmPresentation: () async => trace.add('presentation-ack'),
+      );
+
+      final first = controller.closePresentation();
+      final second = controller.closePresentation();
+      await settle();
+      expect(trace, ['native-absent']);
+      expect(service.acknowledgements, isEmpty);
+
+      hidden!.complete();
+      expect(await first, PrivateCloseOutcome.released);
+      expect(await second, PrivateCloseOutcome.released);
+      expect(trace, ['native-absent', 'presentation-ack']);
+      expect(service.cancellations, ['3' * 64]);
+      expect(service.acknowledgements, isEmpty);
+
+      var successorConfirmations = 0;
+      controller.prepareUnifiedSelection(
+        AddressScanSession.fromReply({
+          'version': 1,
+          'id': '5' * 64,
+          'handle': '6' * 64,
+          'lifetime': {'kind': 'untimed'},
+        }, '5' * 64),
+        confirmPresentation: () async => successorConfirmations++,
+      );
+      expect(await controller.closePresentation(), PrivateCloseOutcome.released);
+      expect(successorConfirmations, 1);
+    },
+  );
+
+  test(
+    'selected address cleanup does not repeat a completed presentation ACK',
+    () async {
+      var confirmations = 0;
+      final adoption = controller.prepareUnifiedSelection(
+        AddressScanSession.fromReply({
+          'version': 1,
+          'id': '7' * 64,
+          'handle': '8' * 64,
+          'lifetime': {'kind': 'untimed'},
+        }, '7' * 64),
+        confirmPresentation: () async => confirmations++,
+      );
+      controller.commitUnifiedSelection(
+        controller.prepareUnifiedSelectionCommit(
+          adoption,
+          const UntimedQrLifetime(),
+        ),
+      );
+      await settle();
+      await controller.acknowledgeRenderedResult(controller.verification!);
+      expect(confirmations, 1);
+
+      expect(await controller.closePresentation(), PrivateCloseOutcome.released);
+      expect(confirmations, 1);
+      expect(service.acknowledgements, isEmpty);
+    },
+  );
+
+  test(
+    'selected address cleanup joins an in-flight presentation ACK',
+    () async {
+      final confirmation = Completer<void>();
+      var confirmations = 0;
+      final adoption = controller.prepareUnifiedSelection(
+        AddressScanSession.fromReply({
+          'version': 1,
+          'id': '9' * 64,
+          'handle': 'a' * 64,
+          'lifetime': {'kind': 'untimed'},
+        }, '9' * 64),
+        confirmPresentation: () {
+          confirmations++;
+          return confirmation.future;
+        },
+      );
+      controller.commitUnifiedSelection(
+        controller.prepareUnifiedSelectionCommit(
+          adoption,
+          const UntimedQrLifetime(),
+        ),
+      );
+      await settle();
+      final rendered = controller.acknowledgeRenderedResult(
+        controller.verification!,
+      );
+      await settle();
+
+      final cleanup = controller.closePresentation();
+      await settle();
+      expect(confirmations, 1);
+      expect(controller.phase, AddressPhase.closing);
+      confirmation.complete();
+      await rendered;
+      expect(await cleanup, PrivateCloseOutcome.released);
+      expect(confirmations, 1);
+    },
+  );
+
+  test(
+    'selected address presentation ACK failure stays blocked',
+    () async {
+      controller.prepareUnifiedSelection(
+        AddressScanSession.fromReply({
+          'version': 1,
+          'id': 'b' * 64,
+          'handle': 'c' * 64,
+          'lifetime': {'kind': 'untimed'},
+        }, 'b' * 64),
+        confirmPresentation: () async {
+          throw const NativeFailure('invalid_scan_presentation_receipt');
+        },
+      );
+
+      expect(await controller.closePresentation(), PrivateCloseOutcome.failed);
+      expect(controller.hasCleanupFault, isTrue);
+      expect(controller.phase, AddressPhase.blocked);
+      expect(controller.message, AddressController.cleanupMessage);
+      expect(
+        () => controller.prepareUnifiedSelection(
+          AddressScanSession.fromReply({
+            'version': 1,
+            'id': 'd' * 64,
+            'handle': 'e' * 64,
+            'lifetime': {'kind': 'untimed'},
+          }, 'd' * 64),
+          confirmPresentation: () async {},
+        ),
+        throwsA(isA<NativeFailure>()),
+      );
+    },
+  );
 
   test(
     'unified address commit preserves the prepared absolute deadline',
