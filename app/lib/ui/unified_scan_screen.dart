@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import 'qr_camera.dart';
+import 'request_controller.dart';
 import 'shared_scan_layout.dart';
+import 'shared_request_controller.dart';
 import 'unified_scan_controller.dart';
 
 final class UnifiedScanScreen extends StatelessWidget {
@@ -10,16 +12,24 @@ final class UnifiedScanScreen extends StatelessWidget {
     required this.controller,
     required this.onExit,
     this.cameraBuilder,
+    this.selectedController,
+    this.trailing,
   });
 
   final UnifiedScanController controller;
   final Future<void> Function() onExit;
   final CameraBuilder? cameraBuilder;
+  final SharedRequestController? selectedController;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+    listenable: Listenable.merge([controller, ?selectedController]),
     builder: (context, _) {
+      final selected = selectedController;
+      if (selected != null) {
+        return _selectedPresentation(selected);
+      }
       if (controller.covered) {
         return const Scaffold(body: Center(child: Text('Scan hidden')));
       }
@@ -48,9 +58,57 @@ final class UnifiedScanScreen extends StatelessWidget {
                 : const ColoredBox(color: Colors.black),
         verifying: transferring,
         message: message,
+        trailing: trailing,
         onCancel: onExit,
         cancelEnabled: controller.phase != UnifiedScanPhase.closing,
       );
     },
   );
+
+  Widget _selectedPresentation(SharedRequestController selected) {
+    if (selected.covered) {
+      return const Scaffold(body: Center(child: Text('Request hidden')));
+    }
+    final id = selected.operationId;
+    final handle = selected.stableScanHandle;
+    final receiving = id != null && handle != null;
+    final verifying = selected.phase == RequestPhase.verifying;
+    final estimate = selected.expectedFragments == 0
+        ? null
+        : (selected.uniqueFragments / selected.expectedFragments).clamp(
+            0.0,
+            0.95,
+          );
+    final message = verifying
+        ? 'Checking this request…'
+        : estimate == null
+        ? 'Point your camera at the request'
+        : 'Receiving request… ${(estimate * 100).floor()}% estimated';
+    final roundIndex = selected.visibleRoundIndex;
+    final roundCount = selected.visibleRoundCount;
+    final contextLabel =
+        roundIndex != null &&
+            roundCount != null &&
+            roundCount > 1 &&
+            roundIndex < roundCount
+        ? 'Request ${roundIndex + 1} of $roundCount'
+        : null;
+    return SharedScanPresentation(
+      camera: receiving
+          ? QrCameraSurface(
+              handle: handle,
+              builder: cameraBuilder,
+              onResult: (result) =>
+                  selected.acceptSelectedCameraResult(id, handle, result),
+            )
+          : const ColoredBox(color: Colors.black),
+      message: message,
+      contextLabel: contextLabel,
+      progress: estimate,
+      verifying: verifying,
+      trailing: trailing,
+      onCancel: onExit,
+      cancelEnabled: selected.phase != RequestPhase.closing,
+    );
+  }
 }

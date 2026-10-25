@@ -264,6 +264,22 @@ class _ProductShellState extends State<ProductShell> {
           cameraBuilder: widget.cameraBuilder,
           onExit: controller.closeUnifiedScan,
         ),
+        AppStage.requestReview
+            when controller.requests.showsUnifiedScanPresentation =>
+          UnifiedScanScreen(
+            controller: controller.unified,
+            selectedController: controller.requests,
+            cameraBuilder: widget.cameraBuilder,
+            onExit: () => _requestRequestExit(controller.closeRequestReview),
+            trailing: controller.requests.remainingRoundExitFence == null
+                ? null
+                : IconButton(
+                    tooltip: 'Close',
+                    onPressed: () =>
+                        _requestRequestExit(controller.closeRequestReview),
+                    icon: const Icon(Icons.close),
+                  ),
+          ),
         AppStage.requestReview => SharedRequestScreen(
           controller: controller.requests,
           accountName: controller.accountDisplayName,

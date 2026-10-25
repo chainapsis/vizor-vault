@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 
@@ -20,6 +22,49 @@ Future<void> _flush([int count = 6]) async {
   for (var i = 0; i < count; i++) {
     await Future<void>.delayed(Duration.zero);
   }
+}
+
+final class _StableCameraProbe extends StatefulWidget {
+  const _StableCameraProbe({required this.handle});
+
+  final String handle;
+
+  static int initializations = 0;
+  static int disposals = 0;
+  static final handles = <String>[];
+
+  static void reset() {
+    initializations = 0;
+    disposals = 0;
+    handles.clear();
+  }
+
+  @override
+  State<_StableCameraProbe> createState() => _StableCameraProbeState();
+}
+
+final class _StableCameraProbeState extends State<_StableCameraProbe> {
+  @override
+  void initState() {
+    super.initState();
+    _StableCameraProbe.initializations++;
+    _StableCameraProbe.handles.add(widget.handle);
+  }
+
+  @override
+  void didUpdateWidget(covariant _StableCameraProbe oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _StableCameraProbe.handles.add(widget.handle);
+  }
+
+  @override
+  void dispose() {
+    _StableCameraProbe.disposals++;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const ColoredBox(color: Colors.black);
 }
 
 final class _Rig {
@@ -130,6 +175,47 @@ void main() {
       expect(rig.requestCamera.permissions, 0);
       expect(rig.request.starts, isEmpty);
       expect(rig.unified.cancellations, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'partial request transfer keeps one camera widget identity',
+    (tester) async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      await rig.ready();
+      _StableCameraProbe.reset();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProductShell(
+            controller: rig.app,
+            cameraBuilder: (handle, _) =>
+                _StableCameraProbe(handle: handle),
+          ),
+        ),
+      );
+      final opening = rig.app.openUnifiedScan();
+      await tester.pump();
+      expect(_StableCameraProbe.initializations, 1);
+      expect(_StableCameraProbe.disposals, 0);
+      expect(_StableCameraProbe.handles.last, rig.unified.session.handle);
+
+      rig.unified.emitCandidate();
+      await tester.pump();
+      await opening;
+      await tester.pump();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.phase, RequestPhase.scanning);
+      expect(_StableCameraProbe.initializations, 1);
+      expect(_StableCameraProbe.disposals, 0);
+      expect(
+        _StableCameraProbe.handles.last,
+        rig.unified.selected.selectedHandle,
+      );
+
+      await rig.app.closeRequestReview();
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
