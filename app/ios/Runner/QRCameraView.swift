@@ -619,8 +619,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       ) { [weak self] response in
         defer {
           if let nativeTicket, let nativeRecord {
-            if let self { self.releaseCaptureTicket(nativeTicket, record: nativeRecord) }
-            else { nativeRecord.release(nativeTicket) }
+            DispatchQueue.main.async { [weak self] in
+              if let self { self.releaseCaptureTicket(nativeTicket, record: nativeRecord) }
+              else { nativeRecord.release(nativeTicket) }
+            }
           }
         }
         guard let self else { completion(response); return }
@@ -888,7 +890,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
         consumer: consumer, output: output,
         metadataObjects: values, connection: connection)
     }
-    metadataOutput.setMetadataObjectsDelegate(metadataProxy, queue: metadataQueue)
+    let proxy = metadataProxy
+    sessionQueue.sync {
+      metadataOutput.setMetadataObjectsDelegate(proxy, queue: metadataQueue)
+    }
     return true
   }
 
@@ -1046,21 +1051,22 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       deliveryTicket = nil
     }
     DispatchQueue.main.async { [weak self] in
-      defer {
+      let releaseDelivery = {
+        admission.release()
         if let deliveryTicket, let deliveryRecord {
           if let self { self.releaseCaptureTicket(deliveryTicket, record: deliveryRecord) }
           else { deliveryRecord.release(deliveryTicket) }
         }
       }
       guard let self else {
-        admission.release()
+        releaseDelivery()
         return
       }
       guard self.captureLifecycle.canReceive() else {
-        admission.release()
+        releaseDelivery()
         return
       }
-      self.coordinator.receive(fragment, release: admission.release)
+      self.coordinator.receive(fragment, release: releaseDelivery)
     }
   }
 

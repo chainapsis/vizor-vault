@@ -7963,17 +7963,23 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(registry.release(original))
   }
 
-  func testCameraRegistryTransferCommitFailureKeepsSelectedAdmissionBusyUntilInvalidation() {
+  func testCameraRegistryTransferCommitFailureRequiresExactCaptureRootRelease() {
     let registry = IOSCameraAdmissionRegistry()
     let source = String(repeating: "a", count: 64)
     let selected = String(repeating: "b", count: 64)
     XCTAssertTrue(registry.beginScan(source, purpose: .unified))
     let original = registry.reserve(viewId: 8, handle: source)!
+    let root = NSObject(), session = NSObject(), preview = NSObject()
+    let identity = IOSStableCaptureIdentity(
+      root: ObjectIdentifier(root), session: ObjectIdentifier(session),
+      preview: ObjectIdentifier(preview), token: original.token,
+      viewId: original.viewId, generation: original.generation)
     var closed = 0
     XCTAssertTrue(registry.attach(
       original,
       close: { closed += 1 },
-      prepareTransfer: { _ in { false } }))
+      prepareTransfer: { _ in { false } },
+      releaseCaptureRoot: { $0 == identity }))
     XCTAssertNil(registry.transfer(original, to: selected, purpose: .requestReview))
     XCTAssertEqual(closed, 0)
     XCTAssertTrue(registry.hasOwner)
@@ -7990,8 +7996,10 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(registry.complete(faulted))
     XCTAssertNil(registry.clearHandle(selected))
 
-    registry.invalidate()?()
-    XCTAssertEqual(closed, 1)
+    XCTAssertNil(registry.invalidate())
+    XCTAssertEqual(closed, 0)
+    XCTAssertTrue(registry.hasOwner)
+    XCTAssertTrue(registry.releaseCapture(identity))
     XCTAssertFalse(registry.hasOwner)
   }
 
