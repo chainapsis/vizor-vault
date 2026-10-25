@@ -740,8 +740,14 @@ String? _requestStatusMessage(SharedRequestController controller) {
       message == 'The request could not be verified. Try scanning again.' ||
       message.startsWith('This request was not approved.') ||
       message.startsWith('Signing was not approved.') ||
-      message.startsWith('Camera permission')) {
+      message.startsWith('Camera permission') ||
+      message ==
+          'This request was stopped. Start a new scan when you are ready.' ||
+      message == 'Request closed. Start a new scan when you are ready.') {
     return null;
+  }
+  if (message == SharedRequestController.resourceLimitMessage) {
+    return 'Return to your wallet app to prepare a new request.';
   }
   if (message ==
       'Signed response unavailable. Check your wallet app before signing again.') {
@@ -864,8 +870,11 @@ bool _needsNewPreparation(SharedRequestController controller) => {
   if (message.startsWith('Signing stopped.')) {
     return (icon: Icons.stop_circle_outlined, title: 'Signing stopped');
   }
-  if (message.startsWith('This request was stopped.') ||
-      message.startsWith('Request closed.')) {
+  if (message ==
+      'This request was stopped. Start a new scan when you are ready.') {
+    return (icon: Icons.close_rounded, title: 'Request cancelled');
+  }
+  if (message == 'Request closed. Start a new scan when you are ready.') {
     return (icon: Icons.close_rounded, title: 'Request closed');
   }
   return (icon: Icons.info_outline_rounded, title: 'Request unavailable');

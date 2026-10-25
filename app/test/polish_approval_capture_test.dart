@@ -118,7 +118,7 @@ void main() {
       );
       for (final (code, title, retry) in [
         ('denied', 'Request not approved', true),
-        ('cancelled', 'Request closed', true),
+        ('cancelled', 'Request cancelled', true),
         ('network_mismatch', 'Wrong network', false),
         ('resource_limit', 'Request exceeds supported limits', false),
         ('unsupported_address', "This payment can't be signed here", false),
@@ -172,7 +172,12 @@ void main() {
               retry ? findsOneWidget : findsNothing,
             );
             expect(find.text('Close request').hitTestable(), findsOneWidget);
-            expect(find.textContaining('cancelled'), findsNothing);
+            expect(
+              find.text(
+                'This request was stopped. Start a new scan when you are ready.',
+              ),
+              findsNothing,
+            );
             await _capture(
               tester,
               boundary,

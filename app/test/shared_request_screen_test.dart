@@ -887,61 +887,96 @@ void main() {
     }
   }
 
-  for (final (message, title, icon) in [
+  for (final (message, title, icon, body) in [
     (
       SharedRequestController.expiredMessage,
       'Review expired',
       Icons.timer_off_outlined,
+      null,
     ),
     (
       SharedRequestController.wrongNetworkMessage,
       'Wrong network',
       Icons.swap_horiz_rounded,
+      null,
     ),
     (
       'Camera permission is required. Allow it in settings and retry.',
       'Camera access needed',
       Icons.no_photography_outlined,
+      null,
     ),
     (
       'The request could not be verified. Try scanning again.',
       "Couldn't verify this request",
       Icons.gpp_maybe_outlined,
+      null,
     ),
     (
       'Signed response unavailable. Check your wallet app before signing again.',
       'Signed response unavailable',
       Icons.qr_code_2_outlined,
+      'Check your wallet app before signing again.',
     ),
     (
       SharedRequestController.cleanupMessage,
       'Restart Vizor Vault',
       Icons.restart_alt_rounded,
+      SharedRequestController.cleanupMessage,
     ),
     (
       SharedRequestController.walletAccessMessage,
       'Wallet access unavailable',
       Icons.wallet_outlined,
+      SharedRequestController.walletAccessMessage,
     ),
     (
       SharedRequestController.resourceLimitMessage,
       'Request exceeds supported limits',
       Icons.warning_amber_rounded,
+      'Return to your wallet app to prepare a new request.',
     ),
     (
       'Request closed. Start a new scan when you are ready.',
       'Request closed',
       Icons.close_rounded,
+      null,
+    ),
+    (
+      'This request was stopped. Start a new scan when you are ready.',
+      'Request cancelled',
+      Icons.close_rounded,
+      null,
+    ),
+    (
+      'This request was not approved. Scan a new request when you are ready.',
+      'Request not approved',
+      Icons.lock_outline,
+      null,
+    ),
+    (
+      'Signing was not approved. Scan a new request when you are ready.',
+      'Signing not approved',
+      Icons.lock_outline,
+      null,
+    ),
+    (
+      'Signing stopped. Scan a new request when you are ready.',
+      'Signing stopped',
+      Icons.stop_circle_outlined,
+      'Signing stopped. Scan a new request when you are ready.',
     ),
     (
       SharedRequestController.unsupportedAddressMessage,
       "This payment can't be signed here",
       Icons.block_outlined,
+      SharedRequestController.unsupportedAddressMessage,
     ),
     (
       SharedRequestController.consensusBranchExpiryMessage,
       'Expiry height is too early',
       Icons.event_busy_outlined,
+      SharedRequestController.consensusBranchExpiryMessage,
     ),
   ]) {
     testWidgets('failure status presents $title for its visible cause', (
@@ -954,24 +989,11 @@ void main() {
 
       expect(find.text(title), findsOneWidget);
       expect(find.byIcon(icon), findsOneWidget);
-      final repeatsTitleOrAction = {
-        SharedRequestController.expiredMessage,
-        SharedRequestController.wrongNetworkMessage,
-        'Camera permission is required. Allow it in settings and retry.',
-        'The request could not be verified. Try scanning again.',
-        'Signed response unavailable. Check your wallet app before signing again.',
-      }.contains(message);
       expect(
         find.text(message),
-        repeatsTitleOrAction ? findsNothing : findsOneWidget,
+        body == message ? findsOneWidget : findsNothing,
       );
-      if (message ==
-          'Signed response unavailable. Check your wallet app before signing again.') {
-        expect(
-          find.text('Check your wallet app before signing again.'),
-          findsOneWidget,
-        );
-      }
+      if (body case final body?) expect(find.text(body), findsOneWidget);
       expect(find.text('Could not open this request'), findsNothing);
     });
   }

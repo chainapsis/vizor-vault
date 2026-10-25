@@ -858,6 +858,31 @@ void main() {
           expect(find.text('Wrong network'), findsOneWidget);
           expect(find.textContaining('This request is for'), findsNothing);
         }
+        if (refusal.id == 'ordinary-closed') {
+          expect(find.text('Request closed'), findsOneWidget);
+          expect(
+            find.text('Request closed. Start a new scan when you are ready.'),
+            findsNothing,
+          );
+        } else if (refusal.id == 'ordinary-cancelled') {
+          expect(find.text('Request cancelled'), findsOneWidget);
+          expect(
+            find.text(
+              'This request was stopped. Start a new scan when you are ready.',
+            ),
+            findsNothing,
+          );
+        } else if (refusal.id == 'ordinary-over-limit') {
+          expect(find.text('Request exceeds supported limits'), findsOneWidget);
+          expect(
+            find.text('Return to your wallet app to prepare a new request.'),
+            findsOneWidget,
+          );
+          expect(
+            find.text(SharedRequestController.resourceLimitMessage),
+            findsNothing,
+          );
+        }
         await _captureFullRange(
           tester,
           boundary: rig.boundary,
