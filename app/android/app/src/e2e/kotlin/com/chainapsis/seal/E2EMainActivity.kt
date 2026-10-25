@@ -1028,10 +1028,8 @@ class E2EMainActivity : MainActivity() {
 
     internal fun previewHandoffRuntimeDiagnostic(): org.json.JSONObject {
         check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
-        val delegate = MainActivity::class.java.getDeclaredField("frozenPreview\$delegate")
-            .apply { isAccessible = true }.get(this) as Lazy<*>
-        val helper = delegate.value as AndroidFrozenPreviewHandoff
-        return previewHandoffEvidence.snapshot().put("nativeImageLeaseAbsent", !helper.hasOwner)
+        return unifiedCaptures.runtimeSnapshot()
+            .put("publicRaster", previewHandoffEvidence.snapshot())
     }
 
     internal fun unifiedRuntimeDiagnostic(): org.json.JSONObject {
@@ -1043,7 +1041,13 @@ class E2EMainActivity : MainActivity() {
         val address = checkNotNull(addressLazy.value) as AndroidVaultAddressScan
         return org.json.JSONObject().put("ownerPresent", operation != null)
             .put("passivePresent", selection != null).put("addressOwnerPresent", address.hasOwner)
+            .put("capture", unifiedCaptures.runtimeSnapshot())
     }
+
+    internal fun unifiedRequestPresentationConfirmed(): Boolean =
+        unifiedCaptures.requestPresentationConfirmed()
+
+    internal fun allUnifiedCapturesReleased(): Boolean = unifiedCaptures.allReleased()
 
     @Volatile internal var twoAppRequestFrames: List<String>? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null

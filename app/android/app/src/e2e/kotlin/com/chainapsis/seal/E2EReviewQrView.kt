@@ -79,70 +79,174 @@ internal class E2ESharedSpendStops {
 
 internal class E2EUnifiedCaptures {
     private val records = mutableListOf<JSONObject>()
-    private var first: String? = null
+    private var activeRecord: ScanCaptureRecord? = null
+    private var activeEvidence: JSONObject? = null
+    private var firstFragment: String? = null
     private var nativeOperation: Any? = null
 
-    fun begin(activity: E2EMainActivity, fragment: String) {
+    fun viewCreated(admission: CameraAdmission) {
+        if (admission.purpose == CameraPurpose.SHARED_SPEND) {
+            val prior = records.lastOrNull()?.takeIf {
+                it.optString("selection") == "request" && it.optBoolean("presentationReleased")
+            }
+            prior?.put("directRoundOriginDistinct", true)
+                ?.put("directRoundPhysicalTokenDistinct", prior.optLong("physicalToken") != admission.token)
+                ?.put("directRoundViewId", admission.viewId)
+            return
+        }
+        if (admission.purpose != CameraPurpose.UNIFIED) return
+        check(admission.purpose == CameraPurpose.UNIFIED)
+        check(activeRecord == null && activeEvidence == null && firstFragment == null)
+    }
+
+    fun replacementAttempt(handle: String): Nothing {
+        records.lastOrNull()?.put("replacementViewAttempted", true)?.put("replacementHandle", handle)
+        error("Selected scan attempted to replace its physical camera view")
+    }
+
+    fun captureCreated(activity: E2EMainActivity, record: ScanCaptureRecord) {
         check(records.size < 8)
-        // Rejected owners are finalized by instrumentation before another owner starts.
-        check(first == null && nativeOperation == null)
-        first = fragment
+        check(activeRecord == null && activeEvidence == null && firstFragment == null && nativeOperation == null)
+        check(record.source.admission.purpose == CameraPurpose.UNIFIED)
+        activeRecord = record
         nativeOperation = checkNotNull(activity.unifiedOperationForObservation())
         val authorized = activity.checkSelfPermission(android.Manifest.permission.CAMERA) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         check(authorized)
-        records.add(JSONObject().put("cameraAuthorized", authorized).put("neutralFragments", 1))
+        activeEvidence = JSONObject()
+            .put("cameraAuthorized", authorized)
+            .put("origin", "unified")
+            .put("neutralFragments", 0)
+            .put("physicalToken", record.source.admission.token)
+            .put("physicalGeneration", record.source.admission.generation)
+            .put("physicalViewId", record.source.admission.viewId)
+            .put("sourceHandle", record.source.handle)
+            .put("viewCount", 1)
+            .put("bindCount", 1)
+            .put("startCount", 0)
+            .put("replacementViewAttempted", false)
+            .also(records::add)
     }
 
-    fun stopped(wasRunning: Boolean) {
-        check(wasRunning)
-        val record = records.last()
-        check(!record.has("closedCount"))
-        record.put("closedCount", 1).put("stopEvidence", "CLOSED")
+    fun started(record: ScanCaptureRecord) {
+        check(record === activeRecord)
+        val item = checkNotNull(activeEvidence)
+        check(item.getInt("startCount") == 0)
+        item.put("startCount", 1)
+    }
+
+    fun begin(record: ScanCaptureRecord, fragment: String) {
+        check(record === activeRecord && firstFragment == null)
+        firstFragment = fragment
+        val item = checkNotNull(activeEvidence)
+        check(item.getInt("neutralFragments") == 0)
+        item.put("neutralFragments", 1)
+    }
+
+    fun rebound(record: ScanCaptureRecord, previous: Long, next: Long, consumer: CameraAdmission,
+        frames: List<String>) {
+        check(record === activeRecord && consumer.purpose == CameraPurpose.SHARED_SPEND)
+        check(record.source.admission.token == consumer.token && record.source.admission.viewId == consumer.viewId)
+        check(next == previous + 1 && record.consumerEpoch == next)
+        check(frames.isNotEmpty() && frames.first() == firstFragment)
+        val evidence = checkNotNull(activeEvidence)
+        check(!evidence.has("consumerEpoch"))
+        evidence.put("selection", "request")
+            .put("consumerEpoch", next)
+            .put("samePhysicalAdmission", true)
+            .put("immutableOrigin", record.source.handle == evidence.getString("sourceHandle") &&
+                consumer.handle != record.source.handle)
+            .put("selectedHandle", consumer.handle)
+            .put("selectedTailFirstOrdinal", 2)
+            .put("selectedTailCount", frames.size - 1)
+            .put("selectedPlatformResultCount", 0)
+            .put("firstFragmentReinjected", false)
+    }
+
+    fun stopped(record: ScanCaptureRecord, wasRunning: Boolean, evidence: CameraStopEvidence) {
+        check(record === activeRecord)
+        val item = checkNotNull(activeEvidence)
+        check(!item.has("closedCount"))
+        item.put("closedCount", 1)
+            .put("wasRunning", wasRunning)
+            .put("stopEvidence", evidence.name)
+            .put("captureCloseRequested", true)
+            .put("closureOrder", JSONArray(listOf(
+                "concealed", "endpointRetired", "unbound", "cameraClosed",
+            )))
     }
 
     private fun field(name: String): Any? = checkNotNull(nativeOperation).let { operation ->
         operation.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(operation)
     }
 
-    fun selectedTail(activity: E2EMainActivity, handle: String, frames: List<String>): List<String> {
-        val prefix = first
-        if (prefix == null) {
-            val retained = activity.signingRoundRuntimeDiagnostic()
-            check(retained.getBoolean("ownerPresent") && retained.getBoolean("responsePresent") &&
-                retained.getBoolean("stagePresent"))
-            return frames
+    fun appWorkDrained(record: ScanCaptureRecord) {
+        check(record === activeRecord)
+        val item = checkNotNull(activeEvidence)
+        item.getJSONArray("closureOrder").put("channelRetired").put("captureUseClosed")
+        item.put("appWorkDrained", true)
+    }
+
+    fun releasePresentation(record: ScanCaptureRecord) {
+        check(record === activeRecord && record.closedAndDrained && !record.presentationReleased)
+        val item = checkNotNull(activeEvidence)
+        val binding = record.selectedBinding
+        if (binding != null) {
+            val snapshot = checkNotNull(record.selectedMailbox).read(binding, android.os.SystemClock.elapsedRealtime())
+            check(snapshot["status"] == "snapshot" && snapshot["consumed"] == true)
+            item.put("selectedMailboxRead", true)
+                .put("selectedMailboxRevision", snapshot["revision"])
+                .put("selectedMailboxPhase", snapshot["phase"])
+                .put("selectedMailboxConsumed", true)
         }
-        check(frames.first() == prefix)
-        check(field("selectedHandle") == handle && field("phase").toString() == "HANDOFF")
-        check(field("cameraRetired") == true && field("frame") == null)
-        val record = records.last()
-        check(record.getInt("closedCount") == 1)
-        record.put("hiddenAdoptionObserved", true).put("selection", field("selection"))
-            .put("selectedTailFirstOrdinal", 2).put("selectedTailCount", frames.size - 1)
-            .put("firstFragmentReinjected", false)
-        first = null; nativeOperation = null
-        return frames.drop(1)
+        item.put("hiddenAdoptionObserved", field("phase").toString() == "HANDOFF")
+            .put("selection", field("selection"))
+            .put("presentationAckExact", true)
+            .put("presentationReleased", true)
+            .put("hostReleasedAfterAck", true)
+        item.getJSONArray("closureOrder").put("hiddenAck").put("hostReleased")
+        activeRecord = null
+        activeEvidence = null
+        firstFragment = null
+        nativeOperation = null
     }
 
     fun completeAddress() {
-        check(first != null && field("selection") == "address")
-        check(field("phase").toString() == "HANDOFF" && field("frame") == null && field("cameraRetired") == true)
-        records.last().put("hiddenAdoptionObserved", true).put("selection", "address")
+        check(activeRecord != null && field("selection") == "address")
+        check(field("phase").toString() == "HANDOFF" && field("frame") == null)
+        checkNotNull(activeEvidence).put("selection", "address")
             .put("firstFragmentReinjected", false)
-        first = null; nativeOperation = null
+            .put("samePhysicalAdmission", true)
     }
 
     fun completeRejected(activity: E2EMainActivity) {
         check(!activity.unifiedRuntimeDiagnostic().getBoolean("ownerPresent"))
-        records.last().put("retiredWithoutSelection", true)
-        first = null; nativeOperation = null
+        val latest = records.last()
+        check(latest.getBoolean("presentationReleased"))
+        latest.put("retiredWithoutSelection", true)
     }
 
     fun unsupported() {
-        check(field("unsupported") == true)
+        check(field("phase").toString() == "SCANNING" && field("frame") == null &&
+            field("lastGuidance") != null)
         records.last().put("unsupportedObserved", true)
     }
+    fun requestPresentationConfirmed(): Boolean = records.lastOrNull()?.let {
+        it.optString("selection") == "request" && it.optBoolean("selectedMailboxRead") &&
+            it.optBoolean("selectedMailboxConsumed") && it.optBoolean("presentationAckExact") &&
+            it.optBoolean("presentationReleased") && !it.optBoolean("replacementViewAttempted")
+    } == true
+
+    fun allReleased(): Boolean = activeRecord == null && records.all { it.optBoolean("presentationReleased") }
+
+    fun runtimeSnapshot(): JSONObject = JSONObject()
+        .put("schema", "vizor.sm25.synthetic-single-capture.v1")
+        .put("activeCapture", activeRecord != null)
+        .put("captureCount", records.size)
+        .put("allReleased", allReleased())
+        .put("nativeImageLeaseAbsent", activeRecord == null)
+        .put("records", snapshot())
+
     fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
 }
 
@@ -176,11 +280,12 @@ internal class E2EReviewQrViewFactory(
         val map = args as? Map<*, *>
         val handle = map?.get("handle") as? String
         check(map?.size == 1 && handle != null)
-        val admission = activity.reserveCamera(viewId, handle) ?: error("Camera admission rejected")
+        val admission = activity.reserveCamera(viewId, handle)
+            ?: activity.unifiedCaptures.replacementAttempt(handle)
+        activity.unifiedCaptures.viewCreated(admission)
         val view = E2EReviewQrView(activity, messenger, viewId, admission, captures)
         check(activity.attachCamera(admission, view::closeForLifecycle,
-            if (admission.purpose == CameraPurpose.UNIFIED) view::stopForUnifiedTransfer else null,
-            if (admission.purpose == CameraPurpose.UNIFIED) view::freezeForUnifiedTransfer else null))
+            if (admission.purpose == CameraPurpose.UNIFIED) view::stopForUnifiedTransfer else null))
         return view
     }
 }
@@ -191,11 +296,16 @@ internal class E2EReviewQrView(
     viewId: Int,
     private val admission: CameraAdmission,
     private val captures: E2EReviewCaptures,
-) : PlatformView {
+) : PlatformView, ScanCaptureResources {
     private val surface = E2ERasterPreview(activity, admission, activity.previewHandoffEvidence)
     private val channel = MethodChannel(messenger, "com.chainapsis.seal/qr-camera/$viewId")
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    private val captureRecord = checkNotNull(activity.createCaptureRecord(admission, this)).also {
+        if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.captureCreated(activity, it)
+    }
+    private var captureUse: AndroidVaultStorageGate.Use? = null
+    private var startupDebt: ScanCaptureRecord.Debt? = null
     private val capture = if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null && admission.purpose in setOf(CameraPurpose.REQUEST_REVIEW, CameraPurpose.SHARED_SPEND))
         captures.begin(admission.handle) else -1
     private val addressInput = if (admission.purpose == CameraPurpose.RECEIVE_ADDRESS ||
@@ -270,19 +380,19 @@ internal class E2EReviewQrView(
                 check(frame.length in 1..2048 && CameraFramePolicy.fragmentError(frame) == null)
             } }
         }
-    private val frames = if (admission.purpose == CameraPurpose.SHARED_SPEND)
-        activity.unifiedCaptures.selectedTail(activity, admission.handle, sourceFrames) else sourceFrames
-    private var unifiedStop: Result<CameraStopEvidence>? = null
     private var started = false
+    private var cameraEverRan = false
     private var syntheticCameraRunning = false
+    private var selectedTailPending = false
     @Volatile private var closed = false
     private val stopCounted = AtomicBoolean()
+    private val cleanupStarted = AtomicBoolean()
 
     init {
         activity.intakeBudgetCapture?.begin(admission.handle)
         activity.byteBoundaryCapture?.begin(admission.handle)
         if (activity.appFaultScenario != null) {
-            activity.registerAppFaultCamera(admission, frames.first())
+            activity.registerAppFaultCamera(admission, sourceFrames.first())
         }
         channel.setMethodCallHandler { call, result ->
             check(call.arguments == null)
@@ -291,19 +401,27 @@ internal class E2EReviewQrView(
                     result.success(null)
                     if (!started && !closed) {
                         started = true
+                        startupDebt = captureRecord.admit(ScanCaptureDebt.STARTUP, captureRecord.consumerEpoch)
+                        captureUse = activity.acquireCaptureUse(captureRecord)
+                        if (startupDebt == null || captureUse == null) {
+                            startupDebt?.close(); startupDebt = null
+                            captureRecord.failCleanup()
+                            return@setMethodCallHandler
+                        }
                         if (activity.hasBoundaryDiagnostics) {
                             activity.appFaultCounters.cameraStarts.incrementAndGet()
                         }
+                        cameraEverRan = true
                         syntheticCameraRunning = true
+                        if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.started(captureRecord)
                         surface.whenSyntheticPresented {
-                            if (!closed && activity.isCameraActive(admission)) {
-                                check(activity.observeSelectedPreview(admission, surface.view))
-                                if (!activity.shouldPauseAppFaultFrames()) submit(0)
-                            }
+                            startupDebt?.close(); startupDebt = null
+                            if (!closed && activity.isCameraActive(admission) &&
+                                !activity.shouldPauseAppFaultFrames()) submit(0)
                         }
                     }
                 }
-                "stop" -> { stop(); result.success(null) }
+                "stop" -> { captureRecord.close {}; result.success(null) }
                 else -> result.notImplemented()
             }
         }
@@ -312,187 +430,263 @@ internal class E2EReviewQrView(
     override fun getView(): View = surface.view
 
     private fun submit(index: Int) {
-        if (closed) return
-        if (admission.purpose == CameraPurpose.UNIFIED) {
-            check(index == 0)
-            main.post {
-                if (closed || !activity.isCameraActive(admission)) return@post
-                activity.unifiedCaptures.begin(activity, frames.first())
-                // Raw decoded bytes enter only the production native unified gate.
-                if (!activity.acceptUnifiedCamera(admission, frames.first().toByteArray(Charsets.US_ASCII))) {
-                    activity.unifiedCaptures.unsupported()
-                }
-            }
-            return
-        }
-        if (addressInput != null) {
-            main.post {
-                if (closed || !activity.isCameraActive(admission)) return@post
-                check(activity.acceptAddressCamera(admission, addressInput.second))
-                closed = true
-                worker.shutdown()
-                // This excluded adapter has no sensor. It acknowledges its
-                // own stopped state through the production native owner gate.
-                check(activity.confirmAddressCameraStopped(admission))
-                activity.addressCaptures.stopped(addressInput.first)
-                val response = JSONObject().put("ok", true).put("handle", admission.handle)
-                    .put("status", "addressAccepted").toString().encodeToByteArray()
-                channel.invokeMethod("result", response, object : MethodChannel.Result {
-                    override fun success(result: Any?) { response.fill(0) }
-                    override fun error(code: String, message: String?, details: Any?) { response.fill(0); stop() }
-                    override fun notImplemented() { response.fill(0); stop() }
-                })
-            }
-            return
-        }
-        worker.execute {
-            if (closed || !activity.isCameraActive(admission)) return@execute
+        if (closed || index !in sourceFrames.indices) return
+        val epoch = captureRecord.consumerEpoch
+        val workerDebt = captureRecord.admit(ScanCaptureDebt.WORKER, epoch) ?: return
+        try {
+            worker.execute {
+                try {
+                    val consumer = activity.currentCameraConsumer(admission)
+                    if (!workerDebt.canRun || consumer == null || !activity.isCameraActive(consumer)) return@execute
+                    check(consumer.token == admission.token && consumer.viewId == admission.viewId &&
+                        consumer.generation == admission.generation)
+                    if (admission.purpose == CameraPurpose.UNIFIED && index == 0) {
+                        val mainDebt = workerDebt.child(ScanCaptureDebt.MAIN) ?: return@execute
+                        val posted = main.post {
+                            try {
+                                if (!mainDebt.canRun || closed || !activity.isCameraActive(admission)) return@post
+                                activity.unifiedCaptures.begin(captureRecord, sourceFrames.first())
+                                val nativeDebt = mainDebt.child(ScanCaptureDebt.NATIVE) ?: return@post
+                                try {
+                                    // The first decoded fragment enters the native neutral gate once.
+                                    if (!activity.acceptUnifiedCamera(
+                                            admission, sourceFrames.first().toByteArray(Charsets.US_ASCII))) {
+                                        activity.unifiedCaptures.unsupported()
+                                    }
+                                } finally { nativeDebt.close() }
+                            } finally { mainDebt.close() }
+                        }
+                        if (!posted) { mainDebt.failCapture(); mainDebt.close() }
+                        return@execute
+                    }
+                    if (consumer.purpose == CameraPurpose.RECEIVE_ADDRESS) {
+                        val mainDebt = workerDebt.child(ScanCaptureDebt.MAIN) ?: return@execute
+                        val posted = main.post {
+                            try {
+                                if (!mainDebt.canRun || closed || !activity.isCameraActive(consumer)) return@post
+                                check(activity.acceptAddressCamera(consumer, checkNotNull(addressInput).second))
+                                captureRecord.close { outcome ->
+                                    if (outcome.isSuccess && activity.confirmAddressCameraStopped(consumer)) {
+                                        val response = JSONObject().put("ok", true).put("handle", consumer.handle)
+                                            .put("status", "addressAccepted").toString().encodeToByteArray()
+                                        emitResult(response)
+                                    }
+                                }
+                            } finally { mainDebt.close() }
+                        }
+                        if (!posted) { mainDebt.failCapture(); mainDebt.close() }
+                        return@execute
+                    }
             // This excluded length probe reaches the JNI bound directly. Normal
             // camera input is rejected by CameraFramePolicy before native dispatch.
             val payload = if (activity.intakeBudgetInput?.nativeLengthProbe == true) {
-                check(admission.purpose == CameraPurpose.SHARED_SPEND)
-                frames[index].encodeToByteArray()
+                check(consumer.purpose == CameraPurpose.SHARED_SPEND)
+                sourceFrames[index].encodeToByteArray()
             } else checkNotNull(
-                CameraFramePolicy.nativePayload(admission.purpose, admission.handle, frames[index]),
+                CameraFramePolicy.nativePayload(consumer.purpose, consumer.handle, sourceFrames[index]),
             )
             if (activity.hasBoundaryDiagnostics) {
                 activity.appFaultCounters.deliveredFrames.incrementAndGet()
             }
-            val response = try { activity.dispatchCameraFrame(admission, payload) }
-                finally { payload.fill(0) }
-            response?.let { recordFrameResult(index + 1, it) }
-            activity.intakeBudgetCapture?.response(checkNotNull(response))
-            activity.byteBoundaryCapture?.response(checkNotNull(response))
-            val boundaryErrorCaptured = response?.let { bytes ->
-                if (activity.sourcePartBoundaryScenario == null) false
-                else JSONObject(bytes.toString(Charsets.UTF_8)).let { parsed ->
-                    if (parsed.getBoolean("ok")) false
-                    else true.also { recordResponse(bytes, true) }
-                }
-            } ?: false
-            main.post {
-                if (closed || response == null) {
-                    response?.fill(0)
-                    return@post
-                }
-                val parsed = JSONObject(response.toString(Charsets.UTF_8))
-                check(parsed.getString("handle") == admission.handle)
-                if (!parsed.getBoolean("ok")) {
-                    if (!boundaryErrorCaptured) recordResponse(response, true)
-                    response.fill(0)
-                    markStopped()
-                    closed = true
-                    syntheticCameraRunning = false
-                    worker.shutdown()
-                    val rejected = parsed.toString().encodeToByteArray()
-                    channel.invokeMethod("result", rejected, object : MethodChannel.Result {
-                        override fun success(result: Any?) { rejected.fill(0) }
-                        override fun error(code: String, message: String?, details: Any?) {
-                            rejected.fill(0)
-                        }
-                        override fun notImplemented() { rejected.fill(0) }
-                    })
-                    return@post
-                }
-                val sharedFinal = admission.purpose == CameraPurpose.SHARED_SPEND &&
-                    parsed.getString("status") == "preflightComplete"
-                val admitted = if (sharedFinal) {
-                    activity.vaultBusyAtSharedPreflight = activity.nativeVault.isBusy
-                    activity.acceptSharedSpendPreflight(admission)
-                } else {
-                    activity.isCameraActive(admission)
-                }
-                if (!admitted) {
-                    response.fill(0)
-                    return@post
-                }
-                val final = parsed.has("review") || sharedFinal
-                if (sharedFinal) {
-                    check(index == frames.lastIndex)
-                    val wasRunning = syntheticCameraRunning
-                    syntheticCameraRunning = false
-                    main.post {
-                        if (closed || !activity.acceptSharedSpendPreflight(admission)) {
-                            response.fill(0)
-                            return@post
-                        }
-                        val confirmed = activity.confirmSharedSpendCameraStopped(admission)
-                        activity.vaultBusyAfterSharedCameraStop = activity.nativeVault.isBusy
-                        markStopped()
-                        activity.sharedSpendStops.stopped(admission.handle, wasRunning, confirmed)
-                        check(confirmed)
-                        closed = true
-                        worker.shutdown()
-                        val accepted = JSONObject(response.toString(Charsets.UTF_8))
-                            .put("status", "sharedSpendAccepted").toString().encodeToByteArray()
-                        response.fill(0)
-                        recordResponse(accepted, false)
-                        channel.invokeMethod("result", accepted, object : MethodChannel.Result {
-                            override fun success(result: Any?) { accepted.fill(0) }
-                            override fun error(code: String, message: String?, details: Any?) { accepted.fill(0); stop() }
-                            override fun notImplemented() { accepted.fill(0); stop() }
-                        })
+                    val nativeDebt = workerDebt.child(ScanCaptureDebt.NATIVE) ?: run {
+                        payload.fill(0); return@execute
                     }
-                    return@post
-                } else if (final) {
-                    check(index == frames.lastIndex && activity.completeCamera(admission, response))
-                    closed = true
-                    worker.shutdown()
-                } else check(index < frames.lastIndex && parsed.getString("status") in setOf("incomplete", "duplicate"))
-                recordResponse(response, final)
-                channel.invokeMethod("result", response, object : MethodChannel.Result {
-                    override fun success(result: Any?) {
-                        response.fill(0)
-                        if (!final && !closed) submit(index + 1)
+                    val response = try { activity.dispatchCameraFrame(consumer, payload) }
+                        finally { payload.fill(0); nativeDebt.close() }
+                    response?.let { recordFrameResult(index + 1, it) }
+                    activity.intakeBudgetCapture?.response(checkNotNull(response))
+                    activity.byteBoundaryCapture?.response(checkNotNull(response))
+                    val mainDebt = workerDebt.child(ScanCaptureDebt.MAIN) ?: run {
+                        response?.fill(0); return@execute
                     }
-                    override fun error(code: String, message: String?, details: Any?) {
-                        response.fill(0)
-                        stop()
+                    val posted = main.post {
+                        try { receiveResponse(index, consumer, response) }
+                        finally { mainDebt.close() }
                     }
-                    override fun notImplemented() { response.fill(0); stop() }
-                })
+                    if (!posted) { mainDebt.failCapture(); response?.fill(0); mainDebt.close() }
+                } finally { workerDebt.close() }
             }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            workerDebt.close()
         }
     }
 
+    private fun receiveResponse(index: Int, consumer: CameraAdmission, response: ByteArray?) {
+        if (closed || response == null) { response?.fill(0); return }
+        val parsed = JSONObject(response.toString(Charsets.UTF_8))
+        check(parsed.getString("handle") == consumer.handle)
+        if (!parsed.getBoolean("ok")) {
+            recordResponse(response, true)
+            val rejected = parsed.toString().encodeToByteArray()
+            response.fill(0)
+            val reason = VaultFailureCode.entries.firstOrNull {
+                it.name.equals(parsed.getString("error"), ignoreCase = true)
+            } ?: VaultFailureCode.NATIVE
+            captureRecord.noteFailure(reason)
+            activity.cancelCaptureConsumer(captureRecord, consumer, reason)
+            captureRecord.close { if (admission.purpose != CameraPurpose.UNIFIED) emitResult(rejected) else rejected.fill(0) }
+            return
+        }
+        val sharedFinal = consumer.purpose == CameraPurpose.SHARED_SPEND &&
+            parsed.getString("status") == "preflightComplete"
+        if (sharedFinal) {
+            check(index == sourceFrames.lastIndex)
+            activity.vaultBusyAtSharedPreflight = activity.nativeVault.isBusy
+            check(activity.acceptSharedSpendPreflight(consumer))
+            val wasRunning = syntheticCameraRunning
+            captureRecord.close { outcome ->
+                check(outcome.isSuccess)
+                val confirmed = activity.confirmSharedSpendCameraStopped(consumer)
+                activity.vaultBusyAfterSharedCameraStop = activity.nativeVault.isBusy
+                activity.sharedSpendStops.stopped(consumer.handle, wasRunning, confirmed)
+                check(confirmed)
+                if (admission.purpose != CameraPurpose.UNIFIED) {
+                    val accepted = JSONObject(parsed.toString()).put("status", "sharedSpendAccepted")
+                        .toString().encodeToByteArray()
+                    recordResponse(accepted, false)
+                    emitResult(accepted)
+                }
+            }
+            response.fill(0)
+            return
+        }
+        val final = parsed.has("review")
+        if (final) {
+            check(index == sourceFrames.lastIndex && activity.completeCamera(consumer, response))
+            recordResponse(response, true)
+            val delivered = response.copyOf()
+            response.fill(0)
+            captureRecord.close { outcome ->
+                if (outcome.isSuccess) emitResult(delivered) else delivered.fill(0)
+            }
+            return
+        }
+        check(index < sourceFrames.lastIndex && parsed.getString("status") in setOf("incomplete", "duplicate"))
+        recordResponse(response, false)
+        response.fill(0)
+        if (admission.purpose == CameraPurpose.UNIFIED) submit(index + 1)
+        else emitProgressThenContinue(parsed.toString().encodeToByteArray(), index + 1)
+    }
+
+    private fun emitProgressThenContinue(response: ByteArray, next: Int) {
+        channel.invokeMethod("result", response, object : MethodChannel.Result {
+            override fun success(result: Any?) { response.fill(0); if (!closed) submit(next) }
+            override fun error(code: String, message: String?, details: Any?) { response.fill(0); captureRecord.close {} }
+            override fun notImplemented() { response.fill(0); captureRecord.close {} }
+        })
+    }
+
+    private fun emitResult(response: ByteArray) {
+        channel.invokeMethod("result", response, object : MethodChannel.Result {
+            override fun success(result: Any?) { response.fill(0) }
+            override fun error(code: String, message: String?, details: Any?) { response.fill(0); captureRecord.close {} }
+            override fun notImplemented() { response.fill(0); captureRecord.close {} }
+        })
+    }
+
     private fun recordResponse(bytes: ByteArray, final: Boolean) {
-        if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null) captures.response(capture, bytes, final)
+        if (capture >= 0) captures.response(capture, bytes, final)
     }
 
     private fun recordFrameResult(ordinal: Int, bytes: ByteArray) {
-        if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null) {
+        if (capture >= 0) {
             captures.frameResult(capture, ordinal, bytes)
         }
     }
 
-    fun freezeForUnifiedTransfer(): Boolean = !closed && activity.freezeUnifiedPreview(admission, surface.view)
+    override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (record !== captureRecord || closed || admission.purpose != CameraPurpose.UNIFIED) return false
+        val consumer = activity.currentCameraConsumer(admission) ?: return false
+        if (consumer.purpose != CameraPurpose.SHARED_SPEND || record.consumerEpoch != next) return false
+        activity.unifiedCaptures.rebound(record, previous, next, consumer, sourceFrames)
+        if (sourceFrames.size > 1) {
+            selectedTailPending = true
+            main.post(selectedTailPump)
+        }
+        return true
+    }
+
+    private val selectedTailPump = object : Runnable {
+        override fun run() {
+            if (closed || !selectedTailPending) return
+            val consumer = activity.currentCameraConsumer(admission)
+            if (consumer?.purpose == CameraPurpose.SHARED_SPEND && captureRecord.ingressOpen &&
+                activity.isCameraActive(consumer)) {
+                selectedTailPending = false
+                submit(1)
+            } else main.postDelayed(this, 5)
+        }
+    }
 
     fun stopForUnifiedTransfer(completion: (Result<CameraStopEvidence>) -> Unit) {
         check(Looper.myLooper() == Looper.getMainLooper())
-        unifiedStop?.let { completion(it); return }
-        val wasRunning = syntheticCameraRunning
-        closeForLifecycle()
-        val evidence = if (wasRunning) CameraStopEvidence.CLOSED else CameraStopEvidence.NEVER_STARTED
-        if (wasRunning) {
-            activity.unifiedCaptures.stopped(true)
-            addressInput?.let { activity.addressCaptures.stopped(it.first) }
-        }
-        val stopped = Result.success(evidence)
-        unifiedStop = stopped
-        main.post { completion(stopped) }
+        captureRecord.close { outcome -> completion(outcome.map {
+            if (cameraEverRan) CameraStopEvidence.CLOSED else CameraStopEvidence.NEVER_STARTED
+        }) }
     }
 
     fun closeForLifecycle() {
-        surface.closeSynthetic()
-        markStopped()
-        closed = true
-        syntheticCameraRunning = false
-        worker.shutdown()
+        if (!captureRecord.closedAndDrained) captureRecord.revokePending()
+        captureRecord.close {}
     }
 
-    private fun stop() {
-        activity.releaseCamera(admission)
-        closeForLifecycle()
+    override fun stop(record: ScanCaptureRecord) {
+        if (record !== captureRecord) { record.failCleanup(); return }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            if (!main.post { stopOnMain(record) }) record.failCleanup()
+            return
+        }
+        stopOnMain(record)
+    }
+
+    private fun stopOnMain(record: ScanCaptureRecord) {
+        if (record !== captureRecord || !cleanupStarted.compareAndSet(false, true)) return
+        val wasRunning = syntheticCameraRunning
+        closed = true
+        selectedTailPending = false
+        main.removeCallbacks(selectedTailPump)
+        startupDebt?.close(); startupDebt = null
+        syntheticCameraRunning = false
+        markStopped()
+        surface.view.visibility = View.INVISIBLE
+        surface.closeSynthetic()
+        record.observeConcealed(record.source)
+        record.observeEndpointRetired(record.source)
+        worker.shutdown()
+        record.observeUnbound(record.source)
+        record.observeCameraClosed(record.source)
+        addressInput?.let { activity.addressCaptures.stopped(it.first) }
+        if (admission.purpose == CameraPurpose.UNIFIED) {
+            activity.unifiedCaptures.stopped(record, wasRunning,
+                if (cameraEverRan) CameraStopEvidence.CLOSED else CameraStopEvidence.NEVER_STARTED)
+        }
+    }
+
+    override fun appWorkDrained(record: ScanCaptureRecord) {
+        if (!main.post { finishAppWork(record) }) record.failCleanup()
+    }
+
+    private fun finishAppWork(record: ScanCaptureRecord) {
+        if (record !== captureRecord || !closed) { record.failCleanup(); return }
+        try {
+            channel.setMethodCallHandler(null)
+            record.observeChannelRetired(record.source)
+            captureUse?.close(); captureUse = null
+            record.observeCaptureUseClosed(record.source)
+            if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.appWorkDrained(record)
+        } catch (_: Throwable) { record.failCleanup() }
+    }
+
+    override fun cleanupFailed(record: ScanCaptureRecord) {
+        activity.captureCleanupFailed(record)
+    }
+
+    override fun releasePresentation(record: ScanCaptureRecord) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        check(record === captureRecord && record.closedAndDrained)
+        surface.view.removeAllViews()
+        if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.releasePresentation(record)
     }
 
     private fun markStopped() {
@@ -503,7 +697,6 @@ internal class E2EReviewQrView(
     }
 
     override fun dispose() {
-        channel.setMethodCallHandler(null)
-        stop()
+        captureRecord.close {}
     }
 }

@@ -2787,6 +2787,40 @@ class RecoveryInstrumentation : Instrumentation() {
                 ) && fixture.round == 0 -> "Review internal move"
                 else -> "Review payment"
             })
+            if (fixture.round == 0) {
+                await { mainNowResult { activity.unifiedRequestPresentationConfirmed() } }
+                mainNow {
+                    val handoffs = activity.unifiedCaptures.snapshot()
+                    val handoff = handoffs.getJSONObject(handoffs.length() - 1)
+                    check(handoff.getString("origin") == "unified")
+                    check(handoff.getInt("neutralFragments") == 1)
+                    check(handoff.getInt("viewCount") == 1)
+                    check(handoff.getInt("bindCount") == 1 && handoff.getInt("startCount") == 1 &&
+                        handoff.getInt("closedCount") == 1)
+                    check(handoff.getBoolean("samePhysicalAdmission"))
+                    check(handoff.getBoolean("immutableOrigin"))
+                    check(!handoff.getBoolean("replacementViewAttempted"))
+                    check(!handoff.getBoolean("firstFragmentReinjected"))
+                    check(handoff.getInt("selectedTailCount") == fixture.frames.size - 1)
+                    check(handoff.getInt("selectedTailCount") > 0)
+                    check(handoff.getInt("selectedPlatformResultCount") == 0)
+                    check(handoff.getBoolean("selectedMailboxRead"))
+                    check(handoff.getBoolean("selectedMailboxConsumed"))
+                    check(handoff.getBoolean("presentationAckExact"))
+                    check(handoff.getBoolean("hostReleasedAfterAck"))
+                    check(handoff.getString("stopEvidence") == "CLOSED")
+                    check(handoff.getBoolean("wasRunning"))
+                    check(handoff.getJSONArray("closureOrder").toString() ==
+                        "[\"concealed\",\"endpointRetired\",\"unbound\",\"cameraClosed\",\"channelRetired\",\"captureUseClosed\",\"hiddenAck\",\"hostReleased\"]")
+                }
+            } else {
+                mainNow {
+                    val handoffs = activity.unifiedCaptures.snapshot()
+                    val origin = handoffs.getJSONObject(handoffs.length() - 1)
+                    check(origin.getBoolean("directRoundOriginDistinct"))
+                    check(origin.getBoolean("directRoundPhysicalTokenDistinct"))
+                }
+            }
             if (voting) verifyVotingRoundReview(fixture.case)
             if (fixture.case in setOf("base-owned-transparent-two-round", "nfkd-hidden-owned-transparent-two-round")) {
                 awaitFlutter("Request ${fixture.round + 1} of 2")
@@ -3240,6 +3274,25 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { activity.unifiedCaptures.completeAddress() }
             clickFlutter("Hide and return home")
             awaitSigningRoundHome(expectedOwners = 0)
+            await { mainNowResult { activity.allUnifiedCapturesReleased() } }
+            mainNow {
+                val capture = activity.unifiedCaptures.snapshot().getJSONObject(results.length())
+                check(capture.getString("origin") == "unified")
+                check(capture.getInt("neutralFragments") == 1)
+                check(capture.getString("selection") == "address")
+                check(capture.getInt("viewCount") == 1)
+                check(capture.getInt("bindCount") == 1 && capture.getInt("startCount") == 1 &&
+                    capture.getInt("closedCount") == 1)
+                check(capture.getBoolean("samePhysicalAdmission"))
+                check(!capture.getBoolean("replacementViewAttempted"))
+                check(!capture.getBoolean("firstFragmentReinjected"))
+                check(capture.getString("stopEvidence") == "CLOSED")
+                check(capture.getBoolean("wasRunning"))
+                check(capture.getBoolean("presentationAckExact"))
+                check(capture.getBoolean("hostReleasedAfterAck"))
+                check(capture.getJSONArray("closureOrder").toString() ==
+                    "[\"concealed\",\"endpointRetired\",\"unbound\",\"cameraClosed\",\"channelRetired\",\"captureUseClosed\",\"hiddenAck\",\"hostReleased\"]")
+            }
             results.put(JSONObject().put("case", name).put("visibleTitle", title)
                 .put("native", mainNowResult { activity.unifiedRuntimeDiagnostic() }))
             check(E2EVaultKeys.protectedReads.get() == reads)
@@ -3257,6 +3310,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("This QR isn't a request or address from your wallet app.")
         clickFlutter("Cancel")
         awaitSigningRoundHome(expectedOwners = 0)
+        await { mainNowResult { activity.allUnifiedCapturesReleased() } }
         mainNow { activity.unifiedCaptures.completeRejected(activity) }
         clickFlutter("Settings")
         awaitFlutter("Settings")
@@ -7405,8 +7459,10 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!activity.unifiedRuntimeDiagnostic().getBoolean("ownerPresent"))
             check(!activity.unifiedRuntimeDiagnostic().getBoolean("passivePresent"))
             check(!activity.unifiedRuntimeDiagnostic().getBoolean("addressOwnerPresent"))
-            // The original CLOSED/hidden receipt cannot stand in for native image absence.
-            check(activity.previewHandoffRuntimeDiagnostic().getBoolean("nativeImageLeaseAbsent"))
+            val capture = activity.previewHandoffRuntimeDiagnostic()
+            check(capture.getBoolean("nativeImageLeaseAbsent"))
+            check(!capture.getBoolean("activeCapture"))
+            check(capture.getBoolean("allReleased"))
         }
     }
 
