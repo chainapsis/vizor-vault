@@ -455,6 +455,7 @@ def _validate_synthetic_close(record: dict, *, hidden: bool) -> None:
 
 def validate_synthetic_request_handoff(
     record: object, frame_count: int, *, direct_round: bool = False,
+    future_child_rejected: bool = False,
 ) -> None:
     fields = SYNTHETIC_COMMON_FIELDS | SYNTHETIC_CLOSE_FIELDS | {
         "selection", "consumerEpoch", "samePhysicalAdmission", "immutableOrigin",
@@ -467,7 +468,10 @@ def validate_synthetic_request_handoff(
         fields |= {"directRoundOriginDistinct", "directRoundPhysicalTokenDistinct", "directRoundViewId"}
     value = _validate_synthetic_common(record, fields)
     _validate_synthetic_close(value, hidden=True)
+    mailbox_phase = "error" if future_child_rejected else "scanReady"
     if (not _exact_int(frame_count, minimum=2)
+            or (future_child_rejected and frame_count != 3)
+            or (future_child_rejected and direct_round)
             or value["selection"] != "request"
             or not _exact_int(value["consumerEpoch"], minimum=1)
             or value["consumerEpoch"] != 2
@@ -492,7 +496,7 @@ def validate_synthetic_request_handoff(
             or value["selectedMailboxRead"] is not True
             or not _exact_int(value["selectedMailboxRevision"], minimum=1)
             or value["selectedMailboxRevision"] != frame_count
-            or value["selectedMailboxPhase"] != "scanReady"
+            or value["selectedMailboxPhase"] != mailbox_phase
             or value["selectedMailboxConsumed"] is not True):
         raise AdapterError("Android request handoff changed identity, epoch, mailbox or fragment order")
     if direct_round and (value["directRoundOriginDistinct"] is not True
@@ -559,7 +563,12 @@ def validate_unified_handoffs(value: object, invocation: str) -> list[dict]:
         raise AdapterError("missing exact neutral handoffs")
     direct_index = {"ordinary": 2, "continuation": 0}.get(invocation)
     for index, (record, count) in enumerate(zip(value, counts)):
-        validate_synthetic_request_handoff(record, count, direct_round=index == direct_index)
+        validate_synthetic_request_handoff(
+            record,
+            count,
+            direct_round=index == direct_index,
+            future_child_rejected=invocation == "ordinary" and index == 1,
+        )
     return value
 
 

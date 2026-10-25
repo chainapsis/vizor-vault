@@ -199,7 +199,9 @@ class SigningUiAndroidTest(unittest.TestCase):
                 "appWorkDrained": True,
                 "selectedMailboxRead": True,
                 "selectedMailboxRevision": count,
-                "selectedMailboxPhase": "scanReady",
+                "selectedMailboxPhase": (
+                    "error" if invocation == "ordinary" and index == 1 else "scanReady"
+                ),
                 "selectedMailboxConsumed": True,
                 "hiddenAdoptionObserved": True,
                 "presentationAckExact": True,
@@ -250,6 +252,70 @@ class SigningUiAndroidTest(unittest.TestCase):
             mutate(rows[0])
             with self.assertRaises(MODULE.AdapterError):
                 MODULE.validate_unified_handoffs(rows, "continuation")
+
+    def test_ordinary_future_child_requires_exact_registered_error_outcome(self):
+        rows = self.handoffs("ordinary")
+        MODULE.validate_unified_handoffs(rows, "ordinary")
+
+        for mutate in (
+            lambda values: values[1].update(selectedMailboxPhase="scanReady"),
+            lambda values: values[1].update(selectedMailboxPhase="partial"),
+            lambda values: values[1].update(selectedMailboxRevision=4),
+            lambda values: values[1].update(selectedMailboxRead=False),
+            lambda values: values[1].update(selectedMailboxConsumed=False),
+            lambda values: values[1].update(selectedPlatformResultCount=1),
+            lambda values: values[1].update(hiddenAdoptionObserved=False),
+            lambda values: values[1].update(appWorkDrained=False),
+            lambda values: values[1].update(hostReleasedAfterAck=False),
+        ):
+            changed = copy.deepcopy(rows)
+            mutate(changed)
+            with self.assertRaises(MODULE.AdapterError):
+                MODULE.validate_unified_handoffs(changed, "ordinary")
+
+        wrong_count = copy.deepcopy(rows[1])
+        wrong_count["selectedTailCount"] = 3
+        wrong_count["selectedMailboxRevision"] = 4
+        with self.assertRaises(MODULE.AdapterError):
+            MODULE.validate_synthetic_request_handoff(
+                wrong_count, 4, future_child_rejected=True
+            )
+
+    def test_error_outcome_is_rejected_on_every_other_slot_and_profile(self):
+        for invocation in MODULE.PROFILES:
+            rows = self.handoffs(invocation)
+            for index, row in enumerate(rows):
+                if invocation == "ordinary" and index == 1:
+                    continue
+                changed = copy.deepcopy(rows)
+                changed[index]["selectedMailboxPhase"] = "error"
+                with self.subTest(invocation=invocation, index=index):
+                    with self.assertRaises(MODULE.AdapterError):
+                        MODULE.validate_unified_handoffs(changed, invocation)
+
+        moved = self.handoffs("ordinary")
+        moved[0]["selectedMailboxPhase"] = "error"
+        moved[1]["selectedMailboxPhase"] = "scanReady"
+        with self.assertRaises(MODULE.AdapterError):
+            MODULE.validate_unified_handoffs(moved, "ordinary")
+
+    def test_future_child_outcome_requires_ordinary_source_scenario_evidence(self):
+        apk, evidence = self._apk_and_evidence("ordinary")
+        MODULE.validate_evidence(evidence, "ordinary", apk, MODULE.digest(apk))
+        changed = copy.deepcopy(evidence)
+        changed["badStageRejectedBeforeProtectedRead"] = False
+        with self.assertRaises(MODULE.AdapterError):
+            MODULE.validate_evidence(changed, "ordinary", apk, MODULE.digest(apk))
+
+        apk, evidence = self._apk_and_evidence("continuation")
+        changed = copy.deepcopy(evidence)
+        changed["badStageRejectedBeforeProtectedRead"] = True
+        changed["syntheticLogicalHandoffs"][0]["selectedMailboxPhase"] = "error"
+        changed["finalNative"]["capture"]["records"] = copy.deepcopy(
+            changed["syntheticLogicalHandoffs"]
+        )
+        with self.assertRaises(MODULE.AdapterError):
+            MODULE.validate_evidence(changed, "continuation", apk, MODULE.digest(apk))
 
     def test_each_profile_requires_exact_cases_apk_fixtures_and_done_evidence(self):
         for invocation in MODULE.PROFILES:
