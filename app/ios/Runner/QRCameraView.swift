@@ -917,12 +917,18 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     let use = cameraUse; cameraUse = nil
     let preview = previewView; let videoQueue = videoQueue
     let owner = bridge; let admission = cameraAdmission
+    let diagnosticUnifiedStop = !releaseAdmission && admission?.purpose == .unified
+    if diagnosticUnifiedStop { IOSScanPreviewDiagnostic.stop(.requested) }
     IOSCameraShutdown.stop(on: sessionQueue, use: nil,
       isRunning: { session.isRunning }, stopRunning: session.stopRunning) {
         videoQueue.async {
           DispatchQueue.main.async {
             preview.drained()
-            guard !session.isRunning else { use?.block(); use?.close(); return }
+            guard !session.isRunning else {
+              if diagnosticUnifiedStop { IOSScanPreviewDiagnostic.stop(.stillRunning) }
+              use?.block(); use?.close(); return
+            }
+            if diagnosticUnifiedStop { IOSScanPreviewDiagnostic.stop(.drained) }
             use?.close()
             if let admission { owner.scanPreviewCameraDrained(admission) }
             completion?()

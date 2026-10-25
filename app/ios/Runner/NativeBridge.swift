@@ -1017,8 +1017,11 @@ final class NativeBridge {
     guard admission.purpose == .unified, cameraAdmissions.isActive(admission),
           lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
           let id = unifiedScans.currentId,
-          let root = unifiedScans.storageOwner(for: admission.handle) else { return nil }
-    return scanPreviewPresentation.begin(id: id, admission: admission, view: preview, root: root,
+          let root = unifiedScans.storageOwner(for: admission.handle) else {
+      IOSScanPreviewDiagnostic.freeze(.outerRejected)
+      return nil
+    }
+    let source = scanPreviewPresentation.begin(id: id, admission: admission, view: preview, root: root,
       cancelWork: cancelWork, expired: { [weak self] source, selected in
         guard let self else { return }
         if let selected, self.signingRounds.id(for: selected) == source.id {
@@ -1031,13 +1034,20 @@ final class NativeBridge {
           self.unifiedScans.previewFailed(source.admission.handle)
         }
       })
+    IOSScanPreviewDiagnostic.freeze(source == nil ? .presentationRejected : .reserved)
+    return source
   }
 
   func installScanPreviewFreeze(_ image: CGImage, source: IOSScanPreviewPresentation.Source,
                                 preview: UIView) -> Bool {
     guard cameraAdmissions.isActive(source.admission), accountDisplayIsSafe,
-          unifiedScans.currentId == source.id else { return false }
-    return scanPreviewPresentation.install(image, source: source, preview: preview)
+          unifiedScans.currentId == source.id else {
+      IOSScanPreviewDiagnostic.install(.outerRejected)
+      return false
+    }
+    let installed = scanPreviewPresentation.install(image, source: source, preview: preview)
+    IOSScanPreviewDiagnostic.install(installed ? .installed : .presentationRejected)
+    return installed
   }
 
   func finishScanPreviewWork(_ source: IOSScanPreviewPresentation.Source) {
@@ -1046,6 +1056,7 @@ final class NativeBridge {
 
   func failScanPreviewFreeze(_ source: IOSScanPreviewPresentation.Source) {
     guard scanPreviewPresentation.owns(source) else { return }
+    IOSScanPreviewDiagnostic.terminal(.previewFailed)
     scanPreviewPresentation.clear(id: source.id) {
       if self.unifiedScans.currentId == source.id {
         self.unifiedScans.previewFailed(source.admission.handle)
@@ -1073,7 +1084,9 @@ final class NativeBridge {
 
   func confirmUnifiedCameraStopped(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
-    return unifiedScans.cameraStopped(admission)
+    let confirmed = unifiedScans.cameraStopped(admission)
+    IOSScanPreviewDiagnostic.confirm(confirmed ? .accepted : .rejected)
+    return confirmed
   }
 
   @discardableResult
