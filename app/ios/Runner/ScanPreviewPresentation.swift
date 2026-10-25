@@ -1,49 +1,5 @@
 import CoreFoundation
-import OSLog
 import UIKit
-
-// TEMPORARY: remove after the bounded attended real-preview diagnostic run.
-enum IOSScanPreviewDiagnostic {
-  enum FreezeStatus: Int {
-    case reserved = 0
-    case outerRejected = 1
-    case presentationRejected = 2
-    case firstSample = 10
-    case invalidSample = 11
-    case rendererUnavailable = 12
-    case drawableUnavailable = 13
-    case copyFailed = 14
-    case presented = 20
-    case invalidPresentationTime = 21
-  }
-
-  enum InstallStatus: Int { case installed = 0, outerRejected = 1, presentationRejected = 2 }
-  enum StopStatus: Int { case requested = 0, drained = 1, stillRunning = 2 }
-  enum ConfirmStatus: Int { case accepted = 0, rejected = 1 }
-  enum TerminalStatus: Int { case expired = 1, lifecycleCleared = 2, previewFailed = 3 }
-
-  private static let logger = Logger(subsystem: "cash.vizor", category: "scan-preview")
-
-  static func freeze(_ status: FreezeStatus) {
-    logger.notice("scan-preview phase=freeze status=\(status.rawValue, privacy: .public)")
-  }
-
-  static func install(_ status: InstallStatus) {
-    logger.notice("scan-preview phase=install status=\(status.rawValue, privacy: .public)")
-  }
-
-  static func stop(_ status: StopStatus) {
-    logger.notice("scan-preview phase=stop status=\(status.rawValue, privacy: .public)")
-  }
-
-  static func confirm(_ status: ConfirmStatus) {
-    logger.notice("scan-preview phase=confirm status=\(status.rawValue, privacy: .public)")
-  }
-
-  static func terminal(_ status: TerminalStatus) {
-    logger.notice("scan-preview phase=terminal status=\(status.rawValue, privacy: .public)")
-  }
-}
 
 struct IOSScanPresentationCommand {
   let id: String
@@ -203,7 +159,6 @@ final class IOSScanPreviewPresentation {
     pending?.cancelWork = cancelWork
     let item = DispatchWorkItem { [weak self, weak current = pending] in
       guard let self, let current, self.pending === current else { return }
-      IOSScanPreviewDiagnostic.terminal(.expired)
       let selected = current.selectedHandle
       self.clear(id: source.id) { expired(source, selected) }
     }
@@ -318,7 +273,6 @@ final class IOSScanPreviewPresentation {
     precondition(Thread.isMainThread)
     completed = nil
     guard let current = pending else { completion(); return }
-    IOSScanPreviewDiagnostic.terminal(.lifecycleCleared)
     clear(id: current.source.id, completion: completion)
   }
 

@@ -23,9 +23,6 @@ final class IOSQrPreviewView: UIView {
   private var freezeClaimed = false
   private var freezeOrdinal: UInt64?
   private var freezeImage: CGImage?
-  private var diagnosticFirstSampleEmitted = false
-  private var diagnosticLastFailure: IOSScanPreviewDiagnostic.FreezeStatus?
-  private var diagnosticWitnessEmitted = false
   var onPresented: (() -> Void)?
 
   override init(frame: CGRect) {
@@ -51,33 +48,18 @@ final class IOSQrPreviewView: UIView {
   func requestFreeze(_ completion: @escaping (CGImage?) -> Void) {
     precondition(Thread.isMainThread)
     lock.lock()
-    guard !closed, freeze == nil else {
-      lock.unlock()
-      IOSScanPreviewDiagnostic.freeze(.rendererUnavailable)
-      completion(nil)
-      return
-    }
+    guard !closed, freeze == nil else { lock.unlock(); completion(nil); return }
     freeze = completion; freezeClaimed = false; freezeOrdinal = nil
-    diagnosticFirstSampleEmitted = false
-    diagnosticLastFailure = nil
-    diagnosticWitnessEmitted = false
     lock.unlock()
   }
 
   /// Called only by the serial video delegate; the sample is not retained.
   func render(_ sample: CMSampleBuffer) {
     guard let buffer = CMSampleBufferGetImageBuffer(sample),
-          CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else {
-      recordFreezeFailure(.invalidSample)
-      return
-    }
-    recordFirstPendingSample()
+          CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else { return }
     let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
     guard width > 0, height > 0, width <= Self.maximumVideoPixels / height,
-          inFlight.wait(timeout: .now()) == .success else {
-      recordFreezeFailure(.invalidSample)
-      return
-    }
+          inFlight.wait(timeout: .now()) == .success else { return }
     defer { inFlight.signal() }
     lock.lock()
     let ticket = generation, outputSize = size
@@ -92,10 +74,7 @@ final class IOSQrPreviewView: UIView {
     guard valid, outputSize.width > 0, outputSize.height > 0,
           let command = commandQueue?.makeCommandBuffer(), let context,
           let drawable = metalLayer.nextDrawable(),
-          drawable.texture.width * drawable.texture.height <= IOSScanPreviewPresentation.maximumPixels else {
-      recordFreezeFailure(.rendererUnavailable)
-      return
-    }
+          drawable.texture.width * drawable.texture.height <= IOSScanPreviewPresentation.maximumPixels else { return }
 
     if copy {
       lock.lock()
@@ -116,7 +95,6 @@ final class IOSQrPreviewView: UIView {
       // after this delegate callback returns (CIContext's documented contract).
       let copied = context.createCGImage(image, from: rect, format: .BGRA8,
                                         colorSpace: CGColorSpaceCreateDeviceRGB(), deferred: false)
-      if copied == nil { recordFreezeFailure(.copyFailed) }
       lock.lock()
       if !closed && generation == ticket { freezeImage = copied }
       lock.unlock()
@@ -127,10 +105,7 @@ final class IOSQrPreviewView: UIView {
     drawable.addPresentedHandler { [weak self] presented in
       let time = presented.presentedTime
       guard time.isFinite, time > 0 else {
-        if copy {
-          self?.recordFreezeFailure(.invalidPresentationTime)
-          self?.skippedCopy(generation: ticket, ordinal: ordinal)
-        }
+        if copy { self?.skippedCopy(generation: ticket, ordinal: ordinal) }
         return
       }
       DispatchQueue.main.async { [weak self] in
@@ -160,29 +135,10 @@ final class IOSQrPreviewView: UIView {
     let exactCopy = copied && freezeOrdinal == ordinal
     let callback = exactCopy ? freeze : nil
     let image = exactCopy ? freezeImage : nil
-    let emitWitness = exactCopy && !diagnosticWitnessEmitted
-    if emitWitness { diagnosticWitnessEmitted = true }
     if exactCopy { freeze = nil; freezeImage = nil; freezeOrdinal = nil }
     lock.unlock()
-    if emitWitness { IOSScanPreviewDiagnostic.freeze(.presented) }
     onPresented?()
     callback?(image)
-  }
-
-  private func recordFirstPendingSample() {
-    lock.lock()
-    let emit = freeze != nil && !diagnosticFirstSampleEmitted
-    if emit { diagnosticFirstSampleEmitted = true }
-    lock.unlock()
-    if emit { IOSScanPreviewDiagnostic.freeze(.firstSample) }
-  }
-
-  private func recordFreezeFailure(_ status: IOSScanPreviewDiagnostic.FreezeStatus) {
-    lock.lock()
-    let emit = freeze != nil && diagnosticLastFailure != status
-    if emit { diagnosticLastFailure = status }
-    lock.unlock()
-    if emit { IOSScanPreviewDiagnostic.freeze(status) }
   }
 
   /// Must run before the serial video queue drain and its final callback.
