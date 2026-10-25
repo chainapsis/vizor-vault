@@ -81,8 +81,59 @@ class RecoveryInputPresentationTest {
     }
 
     @Test fun phraseExpiryCopyPromisesOnlyAutomaticClosure() {
-        assertEquals("Do not photograph or share this screen. It closes automatically.",
+        assertEquals("This screen closes automatically.",
             PHRASE_EXPIRY_MESSAGE)
+    }
+
+    @Test fun creationTimerImmediatelyPrecedesWordsWithoutResettingTheDeadline() =
+        checkWordScreen(AndroidRecoverySession.Mode.CREATE)
+
+    @Test fun diceBaseUsesPlainHeadingAndTimerImmediatelyBeforeWords() =
+        checkWordScreen(AndroidRecoverySession.Mode.CREATE_DICE)
+
+    private fun checkWordScreen(mode: AndroidRecoverySession.Mode) {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val session = AndroidRecoverySession(SyntheticRecoveryNative(), SystemClock::elapsedRealtime, mode)
+        val deadline = session.deadline
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            object : VaultAuthenticator {
+                override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
+                    failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
+            }, RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+            { error("No custody owner") }, {})
+        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
+        try {
+            assertTimerPrecedesGrid(overlay)
+            assertEquals(deadline, session.deadline)
+            val labels = descendants(overlay).filterIsInstance<TextView>().map { it.text.toString() }
+            assertEquals(1, labels.count { it == PHRASE_EXPIRY_MESSAGE })
+            if (mode == AndroidRecoverySession.Mode.CREATE_DICE) {
+                assertTrue("Words before mixing" in labels)
+                assertTrue(labels.any { it.contains("They are not your wallet backup.") })
+                assertTrue(labels.any { it.contains("independently checked the final recovery words") })
+            } else {
+                assertEquals(1, labels.count { it.contains("Anyone with them can spend your funds.") })
+                assertFalse(labels.any { it.startsWith("Do not photograph") })
+            }
+        } finally {
+            overlay.close()
+            controller.pause().stop().destroy()
+            check(fonts.delete())
+        }
+    }
+
+    private fun assertTimerPrecedesGrid(root: View) {
+        val timer = descendants(root).filterIsInstance<TextView>().single { it.text.startsWith("Time remaining ") }
+        val grid = descendants(root).filterIsInstance<NativeSecretWordGrid>().single()
+        val parent = timer.parent as ViewGroup
+        val anchor = if (grid.parent === parent) grid else grid.parent as View
+        assertSame(parent, anchor.parent)
+        assertEquals(parent.indexOfChild(timer) + 1, parent.indexOfChild(anchor))
     }
 
     private fun checkPresentation(confirming: Boolean, dark: Boolean) {
@@ -120,11 +171,12 @@ class RecoveryInputPresentationTest {
                 (input.parent as ViewGroup).indexOfChild(input))
             val timeRemaining = descendants(overlay).filterIsInstance<TextView>()
                 .single { it.text.startsWith("Time remaining ") }
+            if (!confirming) assertTimerPrecedesGrid(overlay)
             assertEquals((12f * activity.resources.displayMetrics.density).roundToInt(),
                 (timeRemaining.layoutParams as LinearLayout.LayoutParams).topMargin)
             if (confirming) {
                 val protect = descendants(overlay).filterIsInstance<Button>()
-                    .single { it.text.toString() == "Protect vault" }
+                    .single { it.text.toString() == "Confirm backup" }
                 assertFalse(protect.isEnabled)
                 assertEquals(1f, protect.alpha)
                 assertEquals(Color.parseColor(if (dark) "#98A5A5" else "#5E6C6F"),

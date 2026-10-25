@@ -20,7 +20,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 internal const val PHRASE_EXPIRY_MESSAGE =
-    "Do not photograph or share this screen. It closes automatically."
+    "This screen closes automatically."
 
 /// Viewing has its own native owner and original lifetime. It never opens a
 /// recovery draft, an input connection, a clipboard or a Flutter secret DTO.

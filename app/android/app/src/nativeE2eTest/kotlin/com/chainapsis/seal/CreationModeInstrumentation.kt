@@ -218,7 +218,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun commit(owned: E2EMainActivity) {
         stage = "$phase protect vault"
-        click(owned, "Protect vault")
+        click(owned, "Confirm backup")
         allow(owned)
         awaitLockedHome(owned, "Connect your wallet app")
         mainNow {

@@ -1718,7 +1718,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         try {
             stage = "direct native dice base preview"
-            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your starting words" } }
+            await { descendants(activity.window.decorView).any { it is TextView && it.text == "Words before mixing" } }
             click(activity, "I've written all 24 starting words")
 
             stage = "direct native dice entry"
@@ -1737,7 +1737,7 @@ class RecoveryInstrumentation : Instrumentation() {
             await { descendants(activity.window.decorView).any { it is TextView && it.text == "Backup confirmed" } }
 
             stage = "direct native dice protection"
-            click(activity, "Protect vault")
+            click(activity, "Confirm backup")
             allow(activity)
             await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
             mainNow {
@@ -1831,7 +1831,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.beginCreateDice()
         }
         stage = "public dice recomputation base"
-        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your starting words" } }
+        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Words before mixing" } }
         val overlay = mainNowResult {
             descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
         }
@@ -1943,7 +1943,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.recoveryNativeOverride = discontinuous
             activity.beginCreateDice()
         }
-        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Write down your starting words" } }
+        await { descendants(activity.window.decorView).any { it is TextView && it.text == "Words before mixing" } }
         click(activity, "I've written all 24 starting words")
         click(activity, "1")
         await { activity.recoveryResult != null && descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
