@@ -2784,7 +2784,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 fixture.case in setOf(
                     "base-owned-transparent-two-round",
                     "nfkd-hidden-owned-transparent-two-round",
-                ) && fixture.round == 0 -> "Review internal move"
+                ) && fixture.round == 0 -> "Review transfer"
                 else -> "Review payment"
             })
             if (voting) verifyVotingRoundReview(fixture.case)
@@ -2798,7 +2798,9 @@ class RecoveryInstrumentation : Instrumentation() {
             activateFlutterAssistive(currentSharedSigningAction())
             allow(activity)
         }
-        awaitFlutter("Step 2 of 2")
+        awaitFlutter(if (fixture.case in setOf(
+            "base-owned-transparent-two-round", "nfkd-hidden-owned-transparent-two-round",
+        )) "Show response" else "Step 2 of 2")
         val frameEvidence = signingRoundFrameSnapshot(activity)
             ?: error("Missing signing-round response matrices")
         val decodedFrames = decodeSigningRoundMatrices(frameEvidence)
@@ -7272,6 +7274,7 @@ class RecoveryInstrumentation : Instrumentation() {
         // Only known public UI labels and structural test state enter diagnostics.
         val visible = listOf("Wallet locked", "Vault storage needs attention", "Device protection", "Check what Vizor can see", "To your wallet app", "Create wallet", "Other options",
             "Review payment", "Review transactions", "Review shielding", "Review migration", "Review internal move",
+            "Review transfer", "Show response",
             "Delegate voting power", "Continue voting delegation", "Show to your wallet app",
             "View in private", "View recovery words", "Recovery words hidden.", "Phrase viewing cancelled.",
             "Phrase viewing did not complete. Try again while this app is active.",

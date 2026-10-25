@@ -495,14 +495,16 @@ def main():
     staged = library.vault_viewing_install_begin()
     assert staged.status == 0 and bytes(staged.install.bytes) != bytes(32)
     assert library.vault_viewing_status() == 4
+    # A staged or prepared viewing install is a pending selection mutation;
+    # unlike the initial absent view above, request admission must stay pending.
     unavailable = library.vault_custody_begin_review_scan()
-    assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
+    assert unavailable.status == 4 and bytes(unavailable.handle.bytes) == bytes(32)
     assert library.vault_custody_viewing_install_prepare(staged.install, None, 80) == 1
     assert prepare_viewing(staged.install, payload[:79]) == 1
     assert prepare_viewing(staged.install, payload) == 0
     assert library.vault_viewing_status() == 4
     unavailable = library.vault_custody_begin_review_scan()
-    assert unavailable.status == 14 and bytes(unavailable.handle.bytes) == bytes(32)
+    assert unavailable.status == 4 and bytes(unavailable.handle.bytes) == bytes(32)
     assert library.vault_viewing_install_commit(staged.install) == 0
     assert library.vault_viewing_status() == 0
     assert library.vault_viewing_install_commit(staged.install) == 15

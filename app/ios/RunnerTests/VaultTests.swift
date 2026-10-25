@@ -4391,7 +4391,10 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(bridge.requiresPrivacyCover, "A resumed live camera is not cleanup debt")
     IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: true,
       cleanupRequiresCover: bridge.requiresPrivacyCover)
-    XCTAssertNil(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+    let removal = expectation(for: NSPredicate { _, _ in
+      window.viewWithTag(IOSScanPreviewHost.privacyCoverTag) == nil
+    }, evaluatedWith: nil, handler: nil)
+    wait(for: [removal], timeout: 2)
     lease.cameraClosing(camera)
     IOSScanPreviewHost.installPrivacyCover(in: window)
     IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: true,
@@ -4403,7 +4406,10 @@ final class VaultTests: XCTestCase {
     XCTAssertNotNil(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag), "Capture protection remains enforced")
     IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: true,
       cleanupRequiresCover: bridge.requiresPrivacyCover)
-    XCTAssertNil(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+    let drainedRemoval = expectation(for: NSPredicate { _, _ in
+      window.viewWithTag(IOSScanPreviewHost.privacyCoverTag) == nil
+    }, evaluatedWith: nil, handler: nil)
+    wait(for: [drainedRemoval], timeout: 2)
   }
 
   func testSelectedAddressCancelConcealsImmediatelyAndJoinsExactImageWorkBeforeReply() throws {

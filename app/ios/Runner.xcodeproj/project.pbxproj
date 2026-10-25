@@ -75,6 +75,7 @@
 		A52500000000000100000002 /* ScanPreviewRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52500000000000200000002 /* ScanPreviewRenderer.swift */; };
 		F25000000000000100000001 /* SelectedScanState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25000000000000200000001 /* SelectedScanState.swift */; };
 		F25000000000000100000002 /* SelectedScanStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25000000000000200000002 /* SelectedScanStateTests.swift */; };
+		F26000000000000100000001 /* PrivacyCoverAppearanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -184,6 +185,7 @@
 		A52500000000000200000002 /* ScanPreviewRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanPreviewRenderer.swift; sourceTree = "<group>"; };
 		F25000000000000200000001 /* SelectedScanState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectedScanState.swift; sourceTree = "<group>"; };
 		F25000000000000200000002 /* SelectedScanStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectedScanStateTests.swift; sourceTree = "<group>"; };
+		F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyCoverAppearanceTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -217,6 +219,7 @@
 				7D5345414C00000200000044 /* SharedSpendTests.swift */,
 				F10000000000000200000001 /* UnifiedScanTests.swift */,
 				F25000000000000200000002 /* SelectedScanStateTests.swift */,
+				F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */,
 				7D5345414C00000200000093 /* round-review-schema2.json */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
 				7D5345414C00000200000029 /* NativeWorkTests.swift */,
@@ -591,6 +594,7 @@
 				7D5345414C00000100000044 /* SharedSpendTests.swift in Sources */,
 				F10000000000000100000001 /* UnifiedScanTests.swift in Sources */,
 				F25000000000000100000002 /* SelectedScanStateTests.swift in Sources */,
+				F26000000000000100000001 /* PrivacyCoverAppearanceTests.swift in Sources */,
 				7D5345414C00000100000027 /* VaultStorageGateTests.swift in Sources */,
 				7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */,
 				7D5345414C0000010000002C /* RetirementTests.swift in Sources */,
