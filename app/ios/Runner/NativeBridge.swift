@@ -1783,9 +1783,11 @@ final class NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid signing cancellation.")); return
       }
       let currentScan = signingRounds.id(for: request.handle) == request.id
+      let ownsPresentation = scanPreviewPresentation.ownsRequestAssociation(
+        id: request.id, selectedHandle: request.handle)
       switch signingRounds.cancelScan(id: request.id, handle: request.handle) {
       case .success(let value):
-        if currentScan {
+        if currentScan || ownsPresentation {
           scanPreviewPresentation.clearAndDrain(id: request.id, handle: request.handle) { result(value) }
         } else { result(value) }
       case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))

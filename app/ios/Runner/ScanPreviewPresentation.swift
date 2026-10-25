@@ -237,6 +237,18 @@ final class IOSScanPreviewPresentation {
       (current === completed || (!current.revoked && now() < current.deadline))
   }
 
+  /// Exact native identity remains cleanup authority after the signing stage retires.
+  func ownsRequestAssociation(id: String, selectedHandle: String) -> Bool {
+    precondition(Thread.isMainThread)
+    for current in [pending, completed].compactMap({ $0 }) {
+      if current.source.id == id, current.selectedHandle == selectedHandle,
+         current.selection == "request" { return true }
+    }
+    guard let work = cameraWork else { return false }
+    return work.id == id && work.admission.handle == selectedHandle &&
+      work.admission.purpose == .requestReview
+  }
+
   func finishedWork(_ source: Source) {
     precondition(Thread.isMainThread)
     guard let current = pending, current.source == source, current.work > 0 else { return }

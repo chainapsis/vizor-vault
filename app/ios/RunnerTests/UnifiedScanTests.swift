@@ -520,6 +520,9 @@ final class ScanPreviewPresentationTests: XCTestCase {
     XCTAssertFalse(lease.install(publicRaster, source: source, preview: preview))
     lease.finishedWork(source)
     XCTAssertTrue(lease.associate(id: id, sourceHandle: handle, selectedHandle: selected, selection: "request"))
+    XCTAssertTrue(lease.ownsRequestAssociation(id: id, selectedHandle: selected))
+    XCTAssertFalse(lease.ownsRequestAssociation(id: id, selectedHandle: handle))
+    XCTAssertFalse(lease.ownsRequestAssociation(id: selected, selectedHandle: selected))
     XCTAssertTrue(window.subviews.last === cover)
     let nativeHost = try XCTUnwrap(window.subviews.compactMap { $0 as? IOSScanPreviewHost }.first)
     let still = try XCTUnwrap(nativeHost.subviews.last as? UIImageView)
@@ -544,7 +547,10 @@ final class ScanPreviewPresentationTests: XCTestCase {
     lease.clear(id: id, handle: selected, retainAssociation: true) {}
     XCTAssertNil(still.superview); XCTAssertNil(still.image)
     XCTAssertTrue(lease.matches(id: id, handle: selected, selection: "request"))
+    root.close()
+    XCTAssertTrue(lease.ownsRequestAssociation(id: id, selectedHandle: selected), "Cleanup identity survives root retirement")
     lease.clear(id: id, handle: selected) {}
+    XCTAssertFalse(lease.ownsRequestAssociation(id: id, selectedHandle: selected))
     XCTAssertFalse(lease.matches(id: id, handle: selected, selection: "request"))
   }
 
