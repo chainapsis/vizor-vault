@@ -125,6 +125,7 @@ final class CaptureAuthorityTests: XCTestCase {
       XCTAssertTrue(record.mark(fact, capture: capture))
     }
     XCTAssertTrue(record.acknowledgeHidden(consumer: selected))
+    XCTAssertTrue(try XCTUnwrap(registry.sourceCancellation(source)) === record)
     XCTAssertTrue(registry.retire(record))
     XCTAssertFalse(registry.hasOwner)
   }
