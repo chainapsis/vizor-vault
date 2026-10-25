@@ -399,7 +399,7 @@ final class UnifiedScanController extends ChangeNotifier {
         }
         return;
       }
-      final selection = await _service.acknowledgeHidden(
+      final selection = await _service.adopt(
         current.session!,
         _remainingLifetime(current),
       );

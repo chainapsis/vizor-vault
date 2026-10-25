@@ -16,6 +16,8 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   final eventsController = StreamController<UnifiedScanEvent>.broadcast(
     sync: true,
   );
+  final selectedHintsController =
+      StreamController<SelectedScanStateHint>.broadcast(sync: true);
   final privacyController = StreamController<String>.broadcast(sync: true);
   final starts = <String>[];
   final selections = <String>[];
@@ -25,10 +27,9 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   Completer<void>? selectionReceipt;
   late UnifiedScanSession session;
 
-  Map<String, Object> _lifetime(int milliseconds) =>
-      timed
-          ? {'kind': 'timed', 'remainingMs': milliseconds}
-          : {'kind': 'untimed'};
+  Map<String, Object> _lifetime(int milliseconds) => timed
+      ? {'kind': 'timed', 'remainingMs': milliseconds}
+      : {'kind': 'untimed'};
 
   UnifiedScanSelection get selected => UnifiedScanSelection.fromReply(
     {
@@ -49,7 +50,8 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
           'lifetime': _lifetime(110000),
       },
       if (selectionKind == 'request') 'requestState': requestState,
-      if (selectionKind == 'request') 'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+      if (selectionKind == 'request')
+        'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
     },
     session,
     session.lifetime,
@@ -57,6 +59,9 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
 
   @override
   Stream<UnifiedScanEvent> get events => eventsController.stream;
+  @override
+  Stream<SelectedScanStateHint> get selectedStateHints =>
+      selectedHintsController.stream;
 
   @override
   Stream<String> get privacyRevocations => privacyController.stream;
@@ -88,7 +93,7 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   }
 
   @override
-  Future<UnifiedScanSelection> acknowledgeHidden(
+  Future<UnifiedScanSelection> adopt(
     UnifiedScanSession session,
     QrLifetime maximumLifetime,
   ) async => selected;
@@ -106,6 +111,27 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   Future<void> acknowledgePresentation(UnifiedScanSelection selection) async {}
 
   @override
+  Future<SelectedScanState> readSelectedState(
+    UnifiedRequestSelection selection,
+  ) async => SelectedScanState.fromReply({
+    'version': 1,
+    'id': selection.session.id,
+    'handle': selection.selectedHandle,
+    'status': 'snapshot',
+    'revision': 1,
+    'phase': requestState,
+    'consumed': false,
+    'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+    'lifetime': _lifetime(100000),
+  }, selection);
+
+  @override
+  Future<SelectedScanConsumeStatus> consumeSelectedState(
+    UnifiedRequestSelection selection,
+    int revision,
+  ) async => SelectedScanConsumeStatus.consumed;
+
+  @override
   Future<void> cancel(UnifiedScanSession session) async {
     cancellations.add(session.id);
     if (cancelFailure case final failure?) throw failure;
@@ -121,6 +147,7 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
       receipt.complete();
     }
     await eventsController.close();
+    await selectedHintsController.close();
     await privacyController.close();
   }
 }

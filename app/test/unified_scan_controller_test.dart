@@ -52,7 +52,8 @@ UnifiedScanSelection _selection(
         'lifetime': _lifetime(timed, remaining),
     },
     if (kind == 'request') 'requestState': requestState,
-      if (kind == 'request') 'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+    if (kind == 'request')
+      'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
   },
   session,
   session.lifetime,
@@ -73,12 +74,11 @@ UnifiedScanEvent _event(
   'handle': handle ?? session.handle,
   'generation': generation ?? session.generation,
   'phase': phase,
-  'result':
-      phase == 'unsupported'
-          ? {'code': 'unsupported_qr'}
-          : phase == 'error'
-          ? {'code': errorCode}
-          : {'lifetime': _lifetime(timed, remaining)},
+  'result': phase == 'unsupported'
+      ? {'code': 'unsupported_qr'}
+      : phase == 'error'
+      ? {'code': errorCode}
+      : {'lifetime': _lifetime(timed, remaining)},
 });
 
 final class _Camera implements CameraService {
@@ -124,6 +124,8 @@ final class _Service implements UnifiedScanService {
     sync: true,
   );
   final privacyController = StreamController<String>.broadcast(sync: true);
+  final selectedHintsController =
+      StreamController<SelectedScanStateHint>.broadcast(sync: true);
   final log = <String>[];
   final starts = <String>[];
   final cancels = <String>[];
@@ -140,6 +142,9 @@ final class _Service implements UnifiedScanService {
   @override
   Stream<UnifiedScanEvent> get events => eventsController.stream;
   @override
+  Stream<SelectedScanStateHint> get selectedStateHints =>
+      selectedHintsController.stream;
+  @override
   Stream<String> get privacyRevocations => privacyController.stream;
   @override
   Future<UnifiedScanSession> start(String id) async {
@@ -152,7 +157,7 @@ final class _Service implements UnifiedScanService {
   }
 
   @override
-  Future<UnifiedScanSelection> acknowledgeHidden(
+  Future<UnifiedScanSelection> adopt(
     UnifiedScanSession session,
     QrLifetime maximumLifetime,
   ) async {
@@ -176,6 +181,27 @@ final class _Service implements UnifiedScanService {
   Future<void> acknowledgePresentation(UnifiedScanSelection selection) async {}
 
   @override
+  Future<SelectedScanState> readSelectedState(
+    UnifiedRequestSelection selection,
+  ) async => SelectedScanState.fromReply({
+    'version': 1,
+    'id': selection.session.id,
+    'handle': selection.selectedHandle,
+    'status': 'snapshot',
+    'revision': 1,
+    'phase': 'scanning',
+    'consumed': false,
+    'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+    'lifetime': _lifetime(timed, 250000),
+  }, selection);
+
+  @override
+  Future<SelectedScanConsumeStatus> consumeSelectedState(
+    UnifiedRequestSelection selection,
+    int revision,
+  ) async => SelectedScanConsumeStatus.consumed;
+
+  @override
   Future<void> cancel(UnifiedScanSession session) async {
     cancels.add(session.id);
     log.add('unified-cancel');
@@ -195,6 +221,7 @@ final class _Service implements UnifiedScanService {
 
   Future<void> dispose() async {
     await eventsController.close();
+    await selectedHintsController.close();
     await privacyController.close();
   }
 }
@@ -358,11 +385,7 @@ void main() {
       final value = rig();
       await value.controller.start();
       value.service.eventsController.add(
-        _event(
-          value.service.session,
-          'error',
-          errorCode: 'network_mismatch',
-        ),
+        _event(value.service.session, 'error', errorCode: 'network_mismatch'),
       );
       await _flush();
 
@@ -402,11 +425,7 @@ void main() {
   });
 
   test('camera failures retain the producer finite code set', () async {
-    for (final testCase in <({
-      String source,
-      String support,
-      String message,
-    })>[
+    for (final testCase in <({String source, String support, String message})>[
       (
         source: 'camera_inactive',
         support: 'camera_inactive',
@@ -475,42 +494,44 @@ void main() {
     }
   });
 
-  test('unknown camera values and payloads retain only protocol failure', (
-    ) async {
-    for (final result in <Map<String, dynamic>>[
-      {'ok': false, 'error': 'vendor_camera_payload'},
-      {
-        'ok': false,
-        'error': 'camera_unavailable',
-        'payload': 'secret camera details',
-      },
-    ]) {
-      final value = rig();
-      await value.controller.start();
-      value.controller.acceptCameraResult(
-        value.service.session.id,
-        value.service.session.handle,
-        result,
-      );
-      await _flush();
-      expect(
-        value.controller.terminalFailure?.supportCode,
-        'invalid_camera_result',
-      );
-      expect(
-        value.controller.terminalFailure?.message,
-        UnifiedScanController.invalidCameraResultMessage,
-      );
-      expect(
-        value.controller.terminalFailure?.message,
-        isNot(contains('secret camera details')),
-      );
-      expect(
-        value.controller.terminalFailure?.supportCode,
-        isNot(contains('vendor_camera_payload')),
-      );
-    }
-  });
+  test(
+    'unknown camera values and payloads retain only protocol failure',
+    () async {
+      for (final result in <Map<String, dynamic>>[
+        {'ok': false, 'error': 'vendor_camera_payload'},
+        {
+          'ok': false,
+          'error': 'camera_unavailable',
+          'payload': 'secret camera details',
+        },
+      ]) {
+        final value = rig();
+        await value.controller.start();
+        value.controller.acceptCameraResult(
+          value.service.session.id,
+          value.service.session.handle,
+          result,
+        );
+        await _flush();
+        expect(
+          value.controller.terminalFailure?.supportCode,
+          'invalid_camera_result',
+        );
+        expect(
+          value.controller.terminalFailure?.message,
+          UnifiedScanController.invalidCameraResultMessage,
+        );
+        expect(
+          value.controller.terminalFailure?.message,
+          isNot(contains('secret camera details')),
+        );
+        expect(
+          value.controller.terminalFailure?.supportCode,
+          isNot(contains('vendor_camera_payload')),
+        );
+      }
+    },
+  );
 
   test(
     'explicit and lifecycle closes stay notice-free and ignore late error',

@@ -129,6 +129,8 @@ class PlatformPrivacyEvents implements CredentialHandoffEvents {
         _sharedSpendEvents.add(call.arguments);
       } else if (call.method == 'unifiedScanEvent') {
         _unifiedScanEvents.add(call.arguments);
+      } else if (call.method == 'selectedScanStateChanged') {
+        _selectedScanStateChanges.add(call.arguments);
       } else if (call.method == 'credentialHandoff') {
         final event = CredentialHandoffEvent.parse(call.arguments);
         if (event != null) _credentialHandoffs.add(event);
@@ -142,6 +144,9 @@ class PlatformPrivacyEvents implements CredentialHandoffEvents {
   final _events = StreamController<PrivacyRevocation>.broadcast(sync: true);
   final _sharedSpendEvents = StreamController<Object?>.broadcast(sync: true);
   final _unifiedScanEvents = StreamController<Object?>.broadcast(sync: true);
+  final _selectedScanStateChanges = StreamController<Object?>.broadcast(
+    sync: true,
+  );
   final _credentialHandoffs =
       StreamController<CredentialHandoffEvent>.broadcast(sync: true);
 
@@ -152,6 +157,9 @@ class PlatformPrivacyEvents implements CredentialHandoffEvents {
   Stream<Object?> get sharedSpendEvents => _sharedSpendEvents.stream;
 
   Stream<Object?> get unifiedScanEvents => _unifiedScanEvents.stream;
+
+  Stream<Object?> get selectedScanStateChanges =>
+      _selectedScanStateChanges.stream;
 
   @override
   Stream<CredentialHandoffEvent> get credentialHandoffs =>

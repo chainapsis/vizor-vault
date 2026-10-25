@@ -46,72 +46,266 @@ Map<String, dynamic> _selection({
       'lifetime': _lifetime(timed: timed, remaining: remaining),
   },
   if (kind == 'request') 'requestState': requestState,
-      if (kind == 'request') 'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+  if (kind == 'request')
+    'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+};
+
+Map<String, dynamic> _selectedSnapshot({
+  String phase = 'scanning',
+  int revision = 11,
+  bool consumed = false,
+  int remaining = 700,
+  String code = 'native',
+}) => {
+  'version': 1,
+  'id': _id,
+  'handle': _selected,
+  'status': 'snapshot',
+  'revision': revision,
+  'phase': phase,
+  'consumed': consumed,
+  if (phase == 'scanning' || phase == 'scanReady') ...{
+    'progress': {'uniqueFragments': 3, 'expectedFragments': 9},
+    'lifetime': _lifetime(timed: true, remaining: remaining),
+  } else
+    'code': code,
 };
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('requires bounded actual adoption counters without inferred defaults', () {
+  test(
+    'requires bounded actual adoption counters without inferred defaults',
+    () {
+      final neutral = UnifiedScanSession.fromReply(_start(), _id);
+      for (final progress in <Object?>[
+        null,
+        {'uniqueFragments': 0, 'expectedFragments': 9},
+        {'uniqueFragments': true, 'expectedFragments': 9},
+        {'uniqueFragments': 513, 'expectedFragments': 9},
+        {'uniqueFragments': 1, 'expectedFragments': 181},
+        {'uniqueFragments': 1, 'expectedFragments': 0},
+        {'uniqueFragments': 1, 'expectedFragments': 9, 'pixels': <int>[]},
+      ]) {
+        expect(
+          () => UnifiedScanSelection.fromReply(
+            {..._selection(), 'progress': progress},
+            neutral,
+            neutral.lifetime,
+          ),
+          throwsA(isA<NativeFailure>()),
+        );
+      }
+      final parsed = UnifiedScanSelection.fromReply(
+        {
+          ..._selection(),
+          'progress': {'uniqueFragments': 3, 'expectedFragments': 17},
+        },
+        neutral,
+        neutral.lifetime,
+      ) as UnifiedRequestSelection;
+      expect(parsed.progress.uniqueFragments, 3);
+      expect(parsed.progress.expectedFragments, 17);
+    },
+  );
+
+  test('selected mailbox accepts only exact phase-specific snapshots', () {
     final neutral = UnifiedScanSession.fromReply(_start(), _id);
-    for (final progress in <Object?>[
-      null,
-      {'uniqueFragments': 0, 'expectedFragments': 9},
-      {'uniqueFragments': true, 'expectedFragments': 9},
-      {'uniqueFragments': 513, 'expectedFragments': 9},
-      {'uniqueFragments': 1, 'expectedFragments': 181},
-      {'uniqueFragments': 1, 'expectedFragments': 0},
-      {'uniqueFragments': 1, 'expectedFragments': 9, 'pixels': <int>[]},
-    ]) {
+    final selection = UnifiedScanSelection.fromReply(
+      _selection(),
+      neutral,
+      neutral.lifetime,
+    ) as UnifiedRequestSelection;
+
+    for (final phase in ['scanning', 'scanReady']) {
+      final parsed = SelectedScanState.fromReply(
+        _selectedSnapshot(phase: phase),
+        selection,
+      );
+      expect(parsed, isA<SelectedScanSnapshot>());
+      final snapshot = parsed as SelectedScanSnapshot;
+      expect(snapshot.phase.name, phase);
+      expect(snapshot.revision, 11);
+      expect(snapshot.consumed, isFalse);
+      expect(snapshot.progress!.uniqueFragments, 3);
       expect(
-        () => UnifiedScanSelection.fromReply(
-          {..._selection(), 'progress': progress}, neutral, neutral.lifetime,
-        ),
-        throwsA(isA<NativeFailure>()),
+        (snapshot.lifetime! as TimedQrLifetime).remaining,
+        const Duration(milliseconds: 700),
+      );
+      expect(snapshot.code, isNull);
+    }
+
+    for (final phase in ['error', 'revoked']) {
+      final parsed = SelectedScanState.fromReply(
+        _selectedSnapshot(phase: phase, code: 'cancelled'),
+        selection,
+      ) as SelectedScanSnapshot;
+      expect(parsed.phase.name, phase);
+      expect(parsed.code, 'cancelled');
+      expect(parsed.progress, isNull);
+      expect(parsed.lifetime, isNull);
+    }
+
+    for (final status in ['retired', 'absent']) {
+      expect(
+        SelectedScanState.fromReply({
+          'version': 1,
+          'id': _id,
+          'handle': _selected,
+          'status': status,
+        }, selection),
+        isA<SelectedScanUnavailable>(),
       );
     }
-    final parsed = UnifiedScanSelection.fromReply(
-      {..._selection(), 'progress': {'uniqueFragments': 3, 'expectedFragments': 17}},
-      neutral, neutral.lifetime,
-    ) as UnifiedRequestSelection;
-    expect(parsed.progress.uniqueFragments, 3);
-    expect(parsed.progress.expectedFragments, 17);
   });
 
-  test('presentation receipt binds the exact selected identity and absence', () async {
-    const channel = MethodChannel('com.chainapsis.seal/native');
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    Object? response;
-    MethodCall? observed;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      observed = call;
-      return response;
+  test(
+    'selected mailbox rejects extra, stale, impossible, and extending state',
+    () {
+      final neutral = UnifiedScanSession.fromReply(_start(), _id);
+      final selection = UnifiedScanSelection.fromReply(
+        _selection(),
+        neutral,
+        neutral.lifetime,
+      ) as UnifiedRequestSelection;
+      for (final invalid in <Object?>[
+        {..._selectedSnapshot(), 'extra': true},
+        {..._selectedSnapshot(), 'id': 'a' * 64},
+        {..._selectedSnapshot(), 'handle': _neutral},
+        {..._selectedSnapshot(), 'revision': 0},
+        {..._selectedSnapshot(), 'consumed': 1},
+        {..._selectedSnapshot(), 'phase': 'ready'},
+        {
+          ..._selectedSnapshot(phase: 'error'),
+          'progress': {'uniqueFragments': 3, 'expectedFragments': 9},
+        },
+        _selectedSnapshot(remaining: 801),
+        {
+          ..._selectedSnapshot(),
+          'progress': {'uniqueFragments': 0, 'expectedFragments': 9},
+        },
+        {
+          'version': 1,
+          'id': _id,
+          'handle': _selected,
+          'status': 'absent',
+          'revision': 1,
+        },
+      ]) {
+        expect(
+          () => SelectedScanState.fromReply(invalid, selection),
+          throwsA(isA<NativeFailure>()),
+        );
+      }
+    },
+  );
+
+  test('selected state hints require exact nonzero identity and revision', () {
+    final hint = SelectedScanStateHint.fromPlatform({
+      'version': 1,
+      'id': _id,
+      'handle': _selected,
+      'revision': 12,
     });
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    final neutral = UnifiedScanSession.fromReply(_start(), _id);
-    final selected = UnifiedScanSelection.fromReply(_selection(), neutral, neutral.lifetime);
-    final exact = <String, Object>{
-      'version': 1, 'id': _id, 'handle': _selected,
-      'selection': 'request', 'status': 'hidden',
-    };
-    final service = PlatformUnifiedScanService();
+    expect(hint?.id, _id);
+    expect(hint?.handle, _selected);
+    expect(hint?.revision, 12);
     for (final invalid in [
-      {...exact, 'id': 'a' * 64},
-      {...exact, 'handle': _neutral},
-      {...exact, 'selection': 'address'},
-      {...exact, 'status': 'visible'},
-      {...exact, 'pixels': <int>[]},
+      null,
+      {'version': 1, 'id': _id, 'handle': _selected, 'revision': 0},
+      {'version': 1, 'id': _id, 'handle': '0' * 64, 'revision': 1},
+      {
+        'version': 1,
+        'id': _id,
+        'handle': _selected,
+        'revision': 1,
+        'extra': true,
+      },
     ]) {
-      response = invalid;
-      await expectLater(service.acknowledgePresentation(selected), throwsA(isA<NativeFailure>()));
+      expect(SelectedScanStateHint.fromPlatform(invalid), isNull);
     }
-    response = exact;
-    await service.acknowledgePresentation(selected);
-    expect(observed!.method, 'acknowledgeScanPresentation');
-    expect(observed!.arguments, {
-      'version': 1, 'id': _id, 'handle': _selected, 'selection': 'request',
-    });
   });
+
+  test('platform routes only exact selected mailbox hints', () async {
+    const channel = MethodChannel('com.chainapsis.seal/native');
+    const codec = StandardMethodCodec();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final observed = <SelectedScanStateHint>[];
+    final subscription = PlatformUnifiedScanService().selectedStateHints.listen(
+      observed.add,
+    );
+    addTearDown(subscription.cancel);
+
+    Future<void> hint(Object? arguments) => messenger.handlePlatformMessage(
+      channel.name,
+      codec.encodeMethodCall(MethodCall('selectedScanStateChanged', arguments)),
+      (_) {},
+    );
+
+    await hint({'version': 1, 'id': _id, 'handle': _selected, 'revision': 17});
+    await hint({
+      'version': 1,
+      'id': _id,
+      'handle': _selected,
+      'revision': 18,
+      'extra': true,
+    });
+    expect(observed, hasLength(1));
+    expect(observed.single.revision, 17);
+  });
+
+  test(
+    'presentation receipt binds the exact selected identity and absence',
+    () async {
+      const channel = MethodChannel('com.chainapsis.seal/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      Object? response;
+      MethodCall? observed;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        observed = call;
+        return response;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final neutral = UnifiedScanSession.fromReply(_start(), _id);
+      final selected = UnifiedScanSelection.fromReply(
+        _selection(),
+        neutral,
+        neutral.lifetime,
+      );
+      final exact = <String, Object>{
+        'version': 1,
+        'id': _id,
+        'handle': _selected,
+        'selection': 'request',
+        'status': 'hidden',
+      };
+      final service = PlatformUnifiedScanService();
+      for (final invalid in [
+        {...exact, 'id': 'a' * 64},
+        {...exact, 'handle': _neutral},
+        {...exact, 'selection': 'address'},
+        {...exact, 'status': 'visible'},
+        {...exact, 'pixels': <int>[]},
+      ]) {
+        response = invalid;
+        await expectLater(
+          service.acknowledgePresentation(selected),
+          throwsA(isA<NativeFailure>()),
+        );
+      }
+      response = exact;
+      await service.acknowledgePresentation(selected);
+      expect(observed!.method, 'acknowledgeScanPresentation');
+      expect(observed!.arguments, {
+        'version': 1,
+        'id': _id,
+        'handle': _selected,
+        'selection': 'request',
+      });
+    },
+  );
 
   test('parses only the exact neutral session identity and lifetime', () {
     final session = UnifiedScanSession.fromReply(_start(), _id);
@@ -371,13 +565,21 @@ void main() {
         calls.add(call);
         return switch (call.method) {
           'startUnifiedScan' => _start(),
-          'acknowledgeUnifiedScanHidden' => _selection(),
+          'adoptUnifiedScan' => _selection(),
           'acknowledgeUnifiedScanSelection' => {
             'version': 1,
             'id': _id,
             'handle': _neutral,
             'generation': 7,
             'status': 'adopted',
+          },
+          'readSelectedScanState' => _selectedSnapshot(),
+          'consumeSelectedScanState' => {
+            'version': 1,
+            'id': _id,
+            'handle': _selected,
+            'revision': 11,
+            'status': 'consumed',
           },
           'cancelUnifiedScan' => {
             'version': 1,
@@ -400,9 +602,13 @@ void main() {
 
       final service = PlatformUnifiedScanService();
       final session = await service.start(_id);
-      final selection = await service.acknowledgeHidden(
-        session,
-        session.lifetime,
+      final selection = await service.adopt(session, session.lifetime);
+      final selectedRequest = selection as UnifiedRequestSelection;
+      final state = await service.readSelectedState(selectedRequest);
+      expect(state, isA<SelectedScanSnapshot>());
+      expect(
+        await service.consumeSelectedState(selectedRequest, 11),
+        SelectedScanConsumeStatus.consumed,
       );
       await service.acknowledgeSelection(session, selection);
       await service.cancel(session);
@@ -410,7 +616,9 @@ void main() {
 
       expect(calls.map((call) => call.method), [
         'startUnifiedScan',
-        'acknowledgeUnifiedScanHidden',
+        'adoptUnifiedScan',
+        'readSelectedScanState',
+        'consumeSelectedScanState',
         'acknowledgeUnifiedScanSelection',
         'cancelUnifiedScan',
         'acknowledgeUnifiedScanCancelledHidden',
@@ -424,12 +632,23 @@ void main() {
       };
       expect(calls[1].arguments, identity);
       expect(calls[2].arguments, {
+        'version': 1,
+        'id': _id,
+        'handle': _selected,
+      });
+      expect(calls[3].arguments, {
+        'version': 1,
+        'id': _id,
+        'handle': _selected,
+        'revision': 11,
+      });
+      expect(calls[4].arguments, {
         ...identity,
         'selection': 'request',
         'selectedHandle': _selected,
       });
-      expect(calls[3].arguments, identity);
-      expect(calls[4].arguments, identity);
+      expect(calls[5].arguments, identity);
+      expect(calls[6].arguments, identity);
     },
   );
 }
