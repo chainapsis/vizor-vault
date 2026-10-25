@@ -37,6 +37,7 @@ private enum IOSUnifiedScanE2E {
   private static var baselineReads: Int?
   private static var snapshot: (() -> IOSAppE2ERuntimeSnapshot)?
   private(set) static var exits: [[String: Any]] = []
+  static var hasPendingCapture: Bool { prefix != nil }
 
   static func configure(_ read: @escaping () -> IOSAppE2ERuntimeSnapshot) {
     guard supplement else { return }
@@ -112,9 +113,13 @@ private enum IOSUnifiedScanE2E {
     precondition(Thread.isMainThread && prefix != nil)
     let session = value["session"] as! [String: Any]
     precondition(value["handle"] as? String != session["handle"] as? String)
-    precondition(records[records.count - 1]["closedCount"] as? Int == 1)
+    let selection = value["selection"] as! String
+    let terminal = selection == "address" || value["requestState"] as? String == "scanReady"
+    if terminal { precondition(records[records.count - 1]["closedCount"] as? Int == 1) }
+    else { precondition(records[records.count - 1]["closedCount"] == nil) }
     records[records.count - 1]["hiddenAdoptionObserved"] = true
-    records[records.count - 1]["selection"] = value["selection"] as! String
+    records[records.count - 1]["selection"] = selection
+    records[records.count - 1]["terminalCapture"] = terminal
   }
 
   static func selected() {
@@ -139,6 +144,51 @@ private enum IOSUnifiedScanE2E {
     records[records.count - 1]["firstFragmentReinjected"] = false
     prefix = nil
     return tail
+  }
+
+  static func captureInstalled(
+    source: IOSCaptureConsumer,
+    identity: IOSStableCaptureIdentity
+  ) {
+    precondition(Thread.isMainThread && source.purpose == .unifiedRequestCandidate)
+    precondition(IOSUnifiedScanCommand.identity(source.handle) != nil)
+    precondition(source.epoch > 0 && identity.token > 0)
+    records[records.count - 1]["captureInstalled"] = true
+    records[records.count - 1]["captureToken"] = identity.token
+    records[records.count - 1]["captureViewId"] = identity.viewId
+    records[records.count - 1]["captureGeneration"] = identity.generation
+    records[records.count - 1]["sourceEpoch"] = source.epoch
+  }
+
+  static func sourceFenced(_ record: IOSCaptureCleanupRecord) {
+    precondition(Thread.isMainThread && record.sourceQuiescent)
+    records[records.count - 1]["sourceFenced"] = true
+  }
+
+  static func transferred(_ record: IOSCaptureCleanupRecord, admission: IOSCameraAdmission) {
+    let selected = record.currentConsumer
+    precondition(Thread.isMainThread && selected.purpose == .requestReview)
+    precondition(selected.handle == admission.handle && selected.epoch == record.source.epoch + 1)
+    precondition(record.identity.token == admission.token &&
+      record.identity.viewId == admission.viewId &&
+      record.identity.generation == admission.generation)
+    records[records.count - 1]["sameCaptureTransferred"] = true
+    records[records.count - 1]["selectedEpoch"] = selected.epoch
+  }
+
+  static func captureFactsClosed(_ record: IOSCaptureCleanupRecord, wasRunning: Bool) {
+    precondition(Thread.isMainThread && record.captureClosedAppDrained)
+    records[records.count - 1]["captureFactsClosed"] = true
+    records[records.count - 1]["wasRunning"] = wasRunning
+  }
+
+  static func captureRootReleased(_ record: IOSCaptureCleanupRecord) {
+    precondition(Thread.isMainThread)
+    precondition(record.renderedHiddenAcknowledged)
+    precondition(records[records.count - 1]["captureFactsClosed"] as? Bool == true)
+    precondition(records[records.count - 1]["rootReleased"] == nil)
+    records[records.count - 1]["rootReleased"] = true
+    records[records.count - 1]["releasedCaptureToken"] = record.identity.token
   }
 }
 
@@ -3978,6 +4028,7 @@ private final class IOSAppE2EAuthentication {
 private final class IOSAppE2ECameraFixture {
   private var running = false
   private(set) var lastStopWasRunning = false
+  var isRunning: Bool { running }
   func start() {
     precondition(Thread.isMainThread && !running)
     running = true
@@ -4071,7 +4122,8 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private let surface: IOSAppE2EPreviewSurface
   private let channel: FlutterMethodChannel
   private let bridge: NativeBridge
-  private let admission: IOSCameraAdmission
+  private let unifiedCaptureOrigin: Bool
+  private var admission: IOSCameraAdmission
   private let capture: Int
   private let addressCapture: Int?
   private let retiredAdmission: IOSCameraAdmission?
@@ -4079,12 +4131,29 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private var frames: [String] = []
   private var closed = false
   private var started = false
+  private var sourceFenced = false
   private var unifiedStopConfirmed = false
+  private var transferFaulted = false
+  private var terminalCloseRequested = false
+  private var unifiedContinuationFrames: [String] = []
+  private var captureRecord: IOSCaptureCleanupRecord?
   private let cameraFixture = IOSAppE2ECameraFixture()
   private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
     guard let self else { completion(IOSQrCameraResponse.error("camera_inactive")); return }
     let capture = self.capture
+    let record = self.captureRecord
+    let ticket: IOSCaptureCleanupRecord.Ticket?
+    if let record {
+      guard let admitted = record.admit(.nativeWork, consumer: record.currentConsumer) else {
+        completion(IOSQrCameraResponse.error("camera_inactive"))
+        return
+      }
+      ticket = admitted
+    } else {
+      ticket = nil
+    }
     self.bridge.submitScanFrame(admission: self.admission, fragment: frame) { response in
+      if let record, let ticket { record.release(ticket) }
       if IOSAppE2E.recordsIntakeFrameCompletions {
         IOSAppE2E.record(response, index: capture)
       }
@@ -4108,15 +4177,34 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   }, stop: { [weak self] in self?.closed = true }, stopAddress: { [weak self] completed in
     guard let self else { return }
     self.closed = true
-    // No sensor exists in this excluded view; only its native stop gate is exercised.
-    precondition(self.bridge.confirmAddressCameraStopped(self.admission))
-    IOSAppE2E.addressStopped(self.addressCapture!)
-    completed()
+    self.stopFixture { _ in
+      // No sensor exists in this excluded view; only its exact stop gate is exercised.
+      precondition(self.bridge.confirmAddressCameraStopped(self.admission))
+      IOSAppE2E.addressStopped(self.addressCapture!)
+      completed()
+    }
   }, stopSharedSpend: { [weak self] stopped in
     guard let self else { return }
+    if self.unifiedCaptureOrigin {
+      guard let record = self.captureRecord else {
+        preconditionFailure("Unified-origin selected capture lost its cleanup record")
+      }
+      self.terminalCloseRequested = true
+      record.closeAndJoin(consumer: record.currentConsumer) { [weak self] result in
+        DispatchQueue.main.async {
+          guard let self, (try? result.get()) != nil,
+                self.bridge.confirmSharedSpendCameraStopped(self.admission) else {
+            self?.coordinator.invalidate()
+            return
+          }
+          stopped()
+        }
+      }
+      return
+    }
     IOSQrTerminalCameraStop.sharedSpend(
       stopPhysical: { completion in
-        self.cameraFixture.stop { _ in completion() }
+        self.stopFixture { _ in completion() }
       },
       confirmStopped: { [weak self] in
         guard let self else { return false }
@@ -4138,38 +4226,36 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     )
   }, stopUnified: { [weak self] stopped in
     guard let self else { return }
-    guard let size = IOSScanPreviewPresentation.boundedSize(self.surface.bounds.size, scale: 1) else {
-      IOSAppE2E.recordPreviewFixture("freeze-size-rejected", purpose: String(describing: self.admission.purpose))
+    if !self.bridge.unifiedCandidateRequiresTerminalClose(self.admission) {
+      self.fenceUnifiedCapture { [weak self] in
+        guard let self,
+              self.bridge.confirmUnifiedCameraFenced(self.admission) else {
+          self?.previewUnavailable()
+          return
+        }
+        stopped()
+      }
+      return
+    }
+    guard self.bridge.prepareUnifiedAddressCapture(self.admission), self.captureRecord != nil else {
+      IOSAppE2E.recordPreviewFixture("capture-close-rejected", purpose: String(describing: self.admission.purpose))
       self.previewUnavailable(); return
     }
-    guard let source = self.bridge.beginScanPreviewFreeze(self.admission, preview: self.surface, cancelWork: { [weak self] in
-      self?.stop()
-    }) else {
-      IOSAppE2E.recordPreviewFixture("freeze-begin-rejected", purpose: String(describing: self.admission.purpose))
-      self.previewUnavailable(); return
-    }
-    IOSAppE2E.recordPreviewFixture("freeze-began", purpose: String(describing: self.admission.purpose))
-    let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
-    let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
-      context.cgContext.scaleBy(x: size.width / self.surface.bounds.width,
-                                y: size.height / self.surface.bounds.height)
-      self.surface.layer.render(in: context.cgContext)
-    }
-    let installed = image.cgImage.map {
-      self.bridge.installScanPreviewFreeze($0, source: source, preview: self.surface)
-    } ?? false
-    self.bridge.finishScanPreviewWork(source)
-    IOSAppE2E.recordPreviewFixture(installed ? "freeze-installed" : "freeze-install-rejected",
-                                  purpose: String(describing: self.admission.purpose))
-    guard installed else { self.bridge.failScanPreviewFreeze(source); return }
-    self.cameraFixture.stop { wasRunning in
-      precondition(wasRunning)
-      let confirmed = self.bridge.confirmUnifiedCameraStopped(self.admission)
-      IOSUnifiedScanE2E.stopped(confirmed: confirmed)
-      self.unifiedStopConfirmed = confirmed
-      self.closed = true
-      if let index = self.addressCapture { IOSAppE2E.addressStopped(index) }
-      if confirmed { stopped() } else { self.coordinator.invalidate() }
+    IOSAppE2E.recordPreviewFixture("capture-close-retained", purpose: String(describing: self.admission.purpose))
+    self.fenceUnifiedCapture { [weak self] in
+      guard let self,
+            self.bridge.closeUnifiedCamera(self.admission, completion: { [weak self] stop in
+              guard let self else { return }
+              let confirmed = self.cameraFixture.lastStopWasRunning && stop != nil &&
+                self.bridge.confirmUnifiedCameraStopped(self.admission)
+              self.unifiedStopConfirmed = confirmed
+              self.closed = confirmed
+              if confirmed, let index = self.addressCapture { IOSAppE2E.addressStopped(index) }
+              if confirmed { stopped() } else { self.coordinator.invalidate() }
+            }) else {
+        self?.previewUnavailable()
+        return
+      }
     }
   }
   )
@@ -4178,7 +4264,11 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     let values = arguments as! [String: Any]
     precondition(Set(values.keys) == ["handle"])
     let handle = values["handle"] as! String
+    if IOSSigningRoundE2E.enabled && IOSUnifiedScanE2E.hasPendingCapture {
+      preconditionFailure("A partial unified request must retain its original platform view")
+    }
     admission = bridge.reserveCamera(viewId: viewId, handle: handle)!
+    unifiedCaptureOrigin = admission.purpose == .unified
     self.bridge = bridge
     let signingInput = admission.purpose == .requestReview
       ? IOSSigningFaultE2E.cameraInput(owner: admission.handle)
@@ -4201,7 +4291,9 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     retiredFrame = intakeInput?.retiredFrame
     if admission.purpose == .unified {
       let input = IOSUnifiedScanE2E.begin(handle: handle)
-      addressCapture = input.address; capture = -1; frames = [input.frames.first!]
+      addressCapture = input.address; capture = -1
+      frames = [input.frames.first!]
+      unifiedContinuationFrames = input.frames
     } else if admission.purpose == .receiveAddress {
       let input = IOSAppE2E.beginAddress(handle)
       addressCapture = input.0
@@ -4268,7 +4360,91 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     surface.text = "Injected public UR frames. Camera sensor is not exercised."
     surface.numberOfLines = 0
     super.init()
-    precondition(bridge.attachCamera(admission, close: { [weak self] in self?.stop() }))
+    if admission.purpose == .unified {
+      guard let source = bridge.unifiedCaptureSource(admission) else {
+        bridge.releaseCamera(admission)
+        preconditionFailure("E2E unified capture source unavailable")
+      }
+      let identity = IOSStableCaptureIdentity(
+        root: ObjectIdentifier(self),
+        session: ObjectIdentifier(cameraFixture),
+        preview: ObjectIdentifier(surface),
+        token: admission.token,
+        viewId: admission.viewId,
+        generation: admission.generation)
+      let record = IOSCaptureCleanupRecord(
+        identity: identity,
+        source: source,
+        stop: { [self] record in closeCaptureRecord(record) })
+      guard bridge.installUnifiedCapture(record, admission: admission) else {
+        bridge.releaseCamera(admission)
+        preconditionFailure("E2E unified capture installation failed")
+      }
+      captureRecord = record
+      IOSUnifiedScanE2E.captureInstalled(source: source, identity: identity)
+    }
+    guard bridge.attachCamera(
+      admission,
+      close: { [weak self] in self?.stop() },
+      prepareTransfer: { [weak self] selected in
+        guard let self, let record = self.captureRecord,
+              self.sourceFenced && !self.closed && self.cameraFixture.isRunning &&
+          self.coordinator.canResumeTransferred &&
+          self.bridge.canAcceptTransferredCamera(self.admission, to: selected) &&
+          record.currentConsumer.handle == selected.handle &&
+          record.currentConsumer.purpose == .requestReview
+        else { return nil }
+        return { [self] in
+          self.admission = selected
+          guard self.coordinator.resumeTransferred() else {
+            self.stopAfterTransferFailure()
+            return false
+          }
+          self.sourceFenced = false
+          IOSUnifiedScanE2E.transferred(record, admission: selected)
+          let continuation = self.unifiedContinuationFrames
+          self.unifiedContinuationFrames.removeAll()
+          DispatchQueue.main.async { [weak self] in
+            guard let self, !self.closed, self.admission == selected else { return }
+            self.frames = IOSUnifiedScanE2E.selectedTail(continuation)
+            if !self.frames.isEmpty { self.submit(0) }
+          }
+          return true
+        }
+      },
+      terminalClose: { [weak self] completion in
+        guard let self, let record = self.captureRecord else {
+          completion(false)
+          return
+        }
+        self.terminalCloseRequested = true
+        record.closeAndJoin(consumer: record.currentConsumer) { result in
+          let closed = self.cameraFixture.lastStopWasRunning &&
+            (try? result.get()) != nil && record.captureClosedAppDrained
+          IOSAppE2E.recordPreviewFixture(
+            closed ? "capture-ready-stopped" : "capture-ready-stop-rejected",
+            purpose: String(describing: self.admission.purpose))
+          completion(closed)
+        }
+      },
+      releaseCaptureRoot: { [weak self] identity in
+        self?.releaseCaptureRoot(identity) == true
+      }
+    ) else {
+      bridge.releaseCamera(admission)
+      preconditionFailure("E2E camera attachment failed")
+    }
+    if admission.purpose != .unified {
+      guard bridge.registerScanPreviewCameraWork(admission) else {
+        bridge.releaseCamera(admission)
+        preconditionFailure("E2E camera work registration failed")
+      }
+      IOSAppE2E.recordPreviewFixture(
+        "camera-work-registered", purpose: String(describing: admission.purpose))
+    } else {
+      IOSAppE2E.recordPreviewFixture(
+        "capture-authority-registered", purpose: String(describing: admission.purpose))
+    }
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(nil); return }
       precondition(call.arguments == nil || call.arguments is NSNull)
@@ -4298,9 +4474,6 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     guard !closed else { return }
     IOSAppE2E.recordPreviewFixture("readiness-confirmed", purpose: String(describing: admission.purpose))
     self.cameraFixture.start()
-    if self.admission.purpose == .requestReview {
-      self.bridge.scanPreviewFixtureRasterRendered(self.admission)
-    }
     if IOSCanonicalPairedE2E.isEnabled {
       IOSCanonicalPairedE2E.loadRequest { [weak self] outcome in
         guard let self, !self.closed else { return }
@@ -4357,18 +4530,153 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     }
   }
   private func stop() {
+    guard !closed else { return }
     surface.cancelReady()
     closed = true
     coordinator.invalidate()
     if !unifiedStopConfirmed {
-      if admission.purpose == .unified { cameraFixture.stop { _ in } }
+      if unifiedCaptureOrigin {
+        guard let record = captureRecord else {
+          preconditionFailure("Unified-origin capture lost its cleanup record")
+        }
+        switch admission.purpose {
+        case .unified:
+          precondition(bridge.cancelUnifiedCapture(admission))
+        case .requestReview:
+          if !record.isClosing {
+            precondition(bridge.cancelUnifiedSelectedCapture(admission))
+          }
+          record.closeAndJoin(consumer: record.currentConsumer) { _ in }
+        case .receiveAddress:
+          preconditionFailure("Unified capture cannot become receive-address camera ingress")
+        }
+        return
+      }
+      bridge.scanPreviewCameraClosing(admission)
       bridge.releaseCamera(admission)
+      cameraFixture.stop { [bridge, admission] _ in
+        bridge.scanPreviewCameraDrained(admission)
+      }
     }
   }
+  private func stopAfterTransferFailure() {
+    guard !closed else { return }
+    surface.cancelReady()
+    closed = true
+    transferFaulted = true
+    coordinator.invalidate()
+    guard unifiedCaptureOrigin, let record = captureRecord else {
+      preconditionFailure("Unified-origin transfer lost its cleanup record")
+    }
+    if !record.isClosing {
+      precondition(bridge.cancelUnifiedSelectedCapture(admission))
+    }
+    record.closeAndJoin(consumer: record.currentConsumer) { _ in }
+  }
+  private func stopFixture(_ completion: @escaping (Bool) -> Void) {
+    bridge.scanPreviewCameraClosing(admission)
+    cameraFixture.stop { [bridge, admission] wasRunning in
+      bridge.scanPreviewCameraDrained(admission)
+      completion(wasRunning)
+    }
+  }
+
+  private func fenceUnifiedCapture(_ completion: @escaping () -> Void) {
+    precondition(Thread.isMainThread)
+    guard let record = captureRecord,
+          record.fenceSource(record.source) else {
+      previewUnavailable()
+      return
+    }
+    sourceFenced = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.captureRecord === record,
+            record.sourceQueueDrained(record.source), record.sourceQuiescent else {
+        self?.previewUnavailable()
+        return
+      }
+      IOSUnifiedScanE2E.sourceFenced(record)
+      completion()
+    }
+  }
+
+  private func closeCaptureRecord(_ record: IOSCaptureCleanupRecord) {
+    let close = { [self] in
+      precondition(Thread.isMainThread)
+      guard captureRecord === record,
+            record.identity.root == ObjectIdentifier(self),
+            record.identity.session == ObjectIdentifier(cameraFixture),
+            record.identity.preview == ObjectIdentifier(surface) else {
+        record.failCleanup()
+        return
+      }
+      surface.cancelReady()
+      surface.isHidden = true
+      coordinator.invalidate()
+      guard record.mark(.mainConcealed, capture: record.identity),
+            record.mark(.configurationSealed, capture: record.identity) else {
+        record.failCleanup()
+        return
+      }
+      cameraFixture.stop { [self] wasRunning in
+        guard !cameraFixture.isRunning,
+              record.mark(.sessionStopped, capture: record.identity),
+              record.mark(.metadataSentinel, capture: record.identity),
+              record.mark(.previewDetachedOnMain, capture: record.identity) else {
+          record.failCleanup()
+          return
+        }
+        channel.setMethodCallHandler(nil)
+        guard record.mark(.channelRetired, capture: record.identity),
+              record.mark(.captureUseClosed, capture: record.identity) else {
+          record.failCleanup()
+          return
+        }
+        IOSUnifiedScanE2E.captureFactsClosed(record, wasRunning: wasRunning)
+        if terminalCloseRequested && wasRunning {
+          IOSUnifiedScanE2E.stopped(confirmed: true)
+          unifiedStopConfirmed = true
+          closed = true
+        }
+      }
+    }
+    if Thread.isMainThread { close() } else { DispatchQueue.main.async(execute: close) }
+  }
+
+  private func releaseCaptureRoot(_ identity: IOSStableCaptureIdentity) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let record = captureRecord, record.identity == identity,
+          record.captureClosedAppDrained, record.renderedHiddenAcknowledged,
+          identity.root == ObjectIdentifier(self),
+          identity.session == ObjectIdentifier(cameraFixture),
+          identity.preview == ObjectIdentifier(surface),
+          surface.isHidden else { return false }
+    IOSUnifiedScanE2E.captureRootReleased(record)
+    captureRecord = nil
+    return true
+  }
+
   deinit {
     channel.setMethodCallHandler(nil)
-    let owner = bridge, token = admission, confirmed = unifiedStopConfirmed
-    DispatchQueue.main.async { if !confirmed { owner.releaseCamera(token) } }
+    let owner = bridge, token = admission, record = captureRecord
+    let unifiedOrigin = unifiedCaptureOrigin
+    let confirmed = unifiedStopConfirmed, faulted = transferFaulted
+    DispatchQueue.main.async {
+      guard !confirmed && !faulted else { return }
+      guard unifiedOrigin else { owner.releaseCamera(token); return }
+      guard let record else {
+        preconditionFailure("Unified-origin capture lost its cleanup record")
+      }
+      switch token.purpose {
+      case .unified:
+        _ = owner.cancelUnifiedCapture(token)
+      case .requestReview:
+        if !record.isClosing { _ = owner.cancelUnifiedSelectedCapture(token) }
+        record.closeAndJoin(consumer: record.currentConsumer) { _ in }
+      case .receiveAddress:
+        preconditionFailure("Unified capture cannot become receive-address camera ingress")
+      }
+    }
   }
 }
 #endif

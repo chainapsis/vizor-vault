@@ -2043,7 +2043,8 @@ final class IOSSigningRoundCoordinator {
     result: VaultRoundScanResult,
     originalLifetime: IOSQrLifetime,
     storageOwner: IOSVaultStorageGate.Owner,
-    stopped: IOSUnifiedCaptureStop,
+    selectedHandle alias: String,
+    stopped: IOSUnifiedCaptureStop?,
     registerCamera: (String) -> Bool,
     cameraStoppedNative: (VaultNativeToken) -> VaultRoundHiddenResult
   ) -> Result<UnifiedAdoption, IOSVaultFailure> {
@@ -2071,8 +2072,8 @@ final class IOSSigningRoundCoordinator {
       return .failure(hasCleanupFault ? .storage : .expired)
     }
     guard operation == nil, foreground(), !hasCleanupFault, storageOwner.isCurrent,
-          let alias = makeAlias(), IOSSharedSpendBinding.isDigest(alias),
-          alias != stopped.handle else {
+          IOSSharedSpendBinding.isDigest(alias),
+          alias != stopped?.handle else {
       if ![UInt32(0), 2, 5].contains(cancelIntake(result.scan)) {
         hasCleanupFault = true; storageOwner.block()
       }
@@ -2086,12 +2087,18 @@ final class IOSSigningRoundCoordinator {
     operation = current
     let state: String
     if isProgress {
-      guard stopped.claim(selectedHandle: alias), registerCamera(alias) else {
-        _ = rollbackStage(current, stage: stage, failure: .native)
-        return .failure(hasCleanupFault ? .storage : .native)
+      if let stopped {
+        guard stopped.claim(selectedHandle: alias), registerCamera(alias) else {
+          _ = rollbackStage(current, stage: stage, failure: .native)
+          return .failure(hasCleanupFault ? .storage : .native)
+        }
       }
       state = "scanning"
     } else {
+      guard let stopped else {
+        _ = rollbackStage(current, stage: stage, failure: .native)
+        return .failure(hasCleanupFault ? .storage : .native)
+      }
       stage.phase = .awaitingCameraStop
       let hidden = cameraStoppedNative(result.scan)
       guard cameraStopped(
@@ -2107,6 +2114,13 @@ final class IOSSigningRoundCoordinator {
         "lifetime": channelLifetime, "stagedFinalCandidate": false,
       ],
       requestState: state))
+  }
+
+  func prepareUnifiedHandle() -> String? {
+    precondition(Thread.isMainThread)
+    guard operation == nil, let alias = makeAlias(),
+          IOSSharedSpendBinding.isDigest(alias) else { return nil }
+    return alias
   }
 
   func ownsHandle(_ alias: String) -> Bool { operation?.stage?.alias == alias }

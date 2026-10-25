@@ -309,6 +309,28 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(deliveries, 1)
   }
 
+  func testUnifiedTransferCannotResumeBeforeSourceFenceCompletion() {
+    let accepted = try! JSONSerialization.data(withJSONObject: [
+      "ok": true, "handle": String(repeating: "b", count: 64),
+      "status": "unifiedCandidate",
+    ])
+    var finishFence: (() -> Void)?
+    let coordinator = IOSQrFrameCoordinator(
+      submit: { _, done in done(accepted) },
+      emit: { _, done in done() },
+      stop: {},
+      stopAddress: { _ in },
+      stopUnified: { finishFence = $0 }
+    )
+    coordinator.receive("ur:bytes/unified")
+    XCTAssertFalse(coordinator.canResumeTransferred)
+    XCTAssertFalse(coordinator.resumeTransferred())
+    finishFence?()
+    XCTAssertTrue(coordinator.canResumeTransferred)
+    XCTAssertTrue(coordinator.resumeTransferred())
+    XCTAssertFalse(coordinator.canResumeTransferred)
+  }
+
   func testSharedSpendPhysicalStopRetainsOwnerUntilConfirmationAndReleasesOnlyOnFailure() {
     var ownerCurrent = true
     var finishPhysicalStop: (() -> Void)?

@@ -73,7 +73,11 @@
 		7D5041535300000100000062 /* PassphraseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000062 /* PassphraseTests.swift */; };
 		A52500000000000100000001 /* ScanPreviewPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52500000000000200000001 /* ScanPreviewPresentation.swift */; };
 		A52500000000000100000002 /* ScanPreviewRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52500000000000200000002 /* ScanPreviewRenderer.swift */; };
+		F25000000000000100000001 /* SelectedScanState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25000000000000200000001 /* SelectedScanState.swift */; };
+		F25000000000000100000002 /* SelectedScanStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F25000000000000200000002 /* SelectedScanStateTests.swift */; };
 		F26000000000000100000001 /* PrivacyCoverAppearanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */; };
+		F27000000000000100000001 /* CaptureAuthority.swift in Sources */ = {isa = PBXBuildFile; fileRef = F27000000000000200000001 /* CaptureAuthority.swift */; };
+		F27000000000000100000002 /* CaptureAuthorityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F27000000000000200000002 /* CaptureAuthorityTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -181,7 +185,11 @@
 		7D5345414C00000200000024 /* PhraseViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhraseViewController.swift; sourceTree = "<group>"; };
 		A52500000000000200000001 /* ScanPreviewPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanPreviewPresentation.swift; sourceTree = "<group>"; };
 		A52500000000000200000002 /* ScanPreviewRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanPreviewRenderer.swift; sourceTree = "<group>"; };
+		F25000000000000200000001 /* SelectedScanState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectedScanState.swift; sourceTree = "<group>"; };
+		F25000000000000200000002 /* SelectedScanStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectedScanStateTests.swift; sourceTree = "<group>"; };
 		F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyCoverAppearanceTests.swift; sourceTree = "<group>"; };
+		F27000000000000200000001 /* CaptureAuthority.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureAuthority.swift; sourceTree = "<group>"; };
+		F27000000000000200000002 /* CaptureAuthorityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureAuthorityTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -214,6 +222,8 @@
 				7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */,
 				7D5345414C00000200000044 /* SharedSpendTests.swift */,
 				F10000000000000200000001 /* UnifiedScanTests.swift */,
+				F25000000000000200000002 /* SelectedScanStateTests.swift */,
+				F27000000000000200000002 /* CaptureAuthorityTests.swift */,
 				F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */,
 				7D5345414C00000200000093 /* round-review-schema2.json */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
@@ -305,6 +315,8 @@
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				7D5345414C00000200000001 /* NativeBridge.swift */,
 				F10000000000000200000002 /* UnifiedScanCoordinator.swift */,
+				F25000000000000200000001 /* SelectedScanState.swift */,
+				F27000000000000200000001 /* CaptureAuthority.swift */,
 				7D5345414C00000200000002 /* QRCameraView.swift */,
 				A52500000000000200000002 /* ScanPreviewRenderer.swift */,
 				A52500000000000200000001 /* ScanPreviewPresentation.swift */,
@@ -587,6 +599,8 @@
 				7D5345414C00000100000092 /* QrAutoClosePreferenceTransactionTests.swift in Sources */,
 				7D5345414C00000100000044 /* SharedSpendTests.swift in Sources */,
 				F10000000000000100000001 /* UnifiedScanTests.swift in Sources */,
+				F25000000000000100000002 /* SelectedScanStateTests.swift in Sources */,
+				F27000000000000100000002 /* CaptureAuthorityTests.swift in Sources */,
 				F26000000000000100000001 /* PrivacyCoverAppearanceTests.swift in Sources */,
 				7D5345414C00000100000027 /* VaultStorageGateTests.swift in Sources */,
 				7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */,
@@ -605,6 +619,8 @@
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				7D5345414C00000100000001 /* NativeBridge.swift in Sources */,
 				F10000000000000100000002 /* UnifiedScanCoordinator.swift in Sources */,
+				F25000000000000100000001 /* SelectedScanState.swift in Sources */,
+				F27000000000000100000001 /* CaptureAuthority.swift in Sources */,
 				7D5345414C00000100000002 /* QRCameraView.swift in Sources */,
 				A52500000000000100000002 /* ScanPreviewRenderer.swift in Sources */,
 				A52500000000000100000001 /* ScanPreviewPresentation.swift in Sources */,

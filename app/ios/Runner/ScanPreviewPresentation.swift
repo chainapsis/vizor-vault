@@ -217,9 +217,13 @@ final class IOSScanPreviewPresentation {
 
   private final class CameraWork {
     let id: String
-    let admission: IOSCameraAdmission
+    var admission: IOSCameraAdmission
     var waiters: [() -> Void] = []
     var closing = false
+    var retainAfterDrain = false
+    var drained = false
+    var selectedHandle: String?
+    var selection: String?
     init(id: String, admission: IOSCameraAdmission) { self.id = id; self.admission = admission }
   }
   private var cameraWork: CameraWork?
@@ -237,17 +241,86 @@ final class IOSScanPreviewPresentation {
     work.closing = true
   }
 
+  func retainCameraWorkForSelection(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let work = cameraWork, work.admission == admission,
+          admission.purpose == .unified, !work.drained else { return false }
+    work.retainAfterDrain = true
+    return true
+  }
+
+  func transferCameraWork(
+    _ source: IOSCameraAdmission,
+    to selected: IOSCameraAdmission
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let work = cameraWork,
+          work.admission == source,
+          source.purpose == .unified,
+          selected.purpose == .requestReview,
+          selected.token == source.token,
+          selected.viewId == source.viewId,
+          selected.generation == source.generation,
+          selected.handle != source.handle,
+          work.selectedHandle == nil else { return false }
+    work.admission = selected
+    work.selectedHandle = selected.handle
+    work.selection = "request"
+    return true
+  }
+
+  func canTransferCameraWork(
+    _ source: IOSCameraAdmission,
+    to selected: IOSCameraAdmission
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let work = cameraWork else { return false }
+    return work.admission == source && source.purpose == .unified &&
+      selected.purpose == .requestReview && selected.token == source.token &&
+      selected.viewId == source.viewId && selected.generation == source.generation &&
+      selected.handle != source.handle && work.selectedHandle == nil && !work.closing && !work.drained
+  }
+
+  func associateCameraWork(
+    id: String,
+    sourceHandle: String,
+    selectedHandle: String,
+    selection: String
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let work = cameraWork, work.id == id,
+          work.admission.purpose == .unified,
+          work.admission.handle == sourceHandle,
+          work.retainAfterDrain,
+          work.selectedHandle == nil,
+          selectedHandle != sourceHandle,
+          IOSQrFrameValidator.isValidHandle(selectedHandle),
+          selection == "request" || selection == "address" else { return false }
+    work.selectedHandle = selectedHandle
+    work.selection = selection
+    return true
+  }
+
   func cameraDrained(_ admission: IOSCameraAdmission) {
     precondition(Thread.isMainThread)
     guard let work = cameraWork, work.admission == admission else { return }
-    cameraWork = nil
-    work.waiters.forEach { $0() }
+    work.drained = true
+    if !work.retainAfterDrain || !work.waiters.isEmpty {
+      cameraWork = nil
+      work.waiters.forEach { $0() }
+    }
   }
 
   func clearAndDrain(id: String, handle: String? = nil, completion: @escaping () -> Void) {
     clear(id: id, handle: handle) {
       guard let work = self.cameraWork, work.id == id,
-            handle == nil || work.admission.handle == handle else { completion(); return }
+            handle == nil || work.admission.handle == handle || work.selectedHandle == handle
+      else { completion(); return }
+      if work.drained {
+        self.cameraWork = nil
+        completion()
+        return
+      }
       work.waiters.append(completion)
     }
   }
@@ -349,6 +422,8 @@ final class IOSScanPreviewPresentation {
   }
 
   func matches(id: String, handle: String, selection: String) -> Bool {
+    if let work = cameraWork, work.id == id, work.selectedHandle == handle,
+       work.selection == selection { return true }
     guard let current = pending ?? completed else { return false }
     return current.source.id == id && current.selectedHandle == handle &&
       current.selection == selection && current.root.isCurrent &&
@@ -363,8 +438,10 @@ final class IOSScanPreviewPresentation {
          current.selection == "request" { return true }
     }
     guard let work = cameraWork else { return false }
-    return work.id == id && work.admission.handle == selectedHandle &&
-      work.admission.purpose == .requestReview
+    return work.id == id && (
+      (work.selectedHandle == selectedHandle && work.selection == "request") ||
+      (work.admission.handle == selectedHandle && work.admission.purpose == .requestReview)
+    )
   }
 
   func finishedWork(_ source: Source) {

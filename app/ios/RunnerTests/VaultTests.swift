@@ -4533,7 +4533,9 @@ final class VaultTests: XCTestCase {
     presentation.finishedWork(source)
     XCTAssertTrue(presentation.associate(id: id, sourceHandle: neutral.handle,
       selectedHandle: selected, selection: "request"))
-    if firstFramePresented { bridge.scanPreviewPresented(camera) }
+    if firstFramePresented {
+      presentation.clear(id: id, handle: selected, retainAssociation: true) {}
+    }
     XCTAssertEqual(presentation.hasPresentation, !firstFramePresented)
     XCTAssertTrue(presentation.matches(id: id, handle: selected, selection: "request"))
 
@@ -7883,6 +7885,164 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(closed, 1)
     XCTAssertTrue(registry.complete(replacement))
     XCTAssertFalse(registry.release(replacement))
+    XCTAssertFalse(registry.hasOwner)
+  }
+
+  func testCameraRegistryTransferPreservesPhysicalViewAndRejectsSourceAdmission() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    let selected = String(repeating: "b", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .unified))
+    let original = registry.reserve(viewId: 7, handle: source)!
+    var closed = 0
+    var observed: IOSCameraAdmission?
+    XCTAssertTrue(registry.attach(original, close: { closed += 1 }, transferred: { observed = $0 }))
+
+    XCTAssertNil(registry.transfer(original, to: selected, purpose: .receiveAddress))
+    XCTAssertTrue(registry.isActive(original))
+    XCTAssertNil(observed)
+
+    let transferred = registry.transfer(
+      original, to: selected, purpose: .requestReview
+    )!
+    XCTAssertEqual(transferred.token, original.token)
+    XCTAssertEqual(transferred.viewId, original.viewId)
+    XCTAssertEqual(transferred.generation, original.generation)
+    XCTAssertEqual(transferred.handle, selected)
+    XCTAssertEqual(transferred.purpose, .requestReview)
+    XCTAssertEqual(registry.ownedHandle, selected)
+    XCTAssertTrue(registry.hasOwner)
+    XCTAssertTrue(registry.isActive(transferred))
+    XCTAssertEqual(observed, transferred)
+    XCTAssertFalse(registry.isActive(original))
+    XCTAssertFalse(registry.release(original))
+    XCTAssertFalse(registry.complete(original))
+    XCTAssertNil(registry.clearHandle(source))
+    XCTAssertNil(registry.transfer(original, to: String(repeating: "c", count: 64), purpose: .receiveAddress))
+    XCTAssertEqual(closed, 0)
+
+    registry.invalidate()?()
+    XCTAssertEqual(closed, 1)
+    XCTAssertFalse(registry.isActive(transferred))
+    XCTAssertFalse(registry.hasOwner)
+  }
+
+  func testCameraRegistryTransferRejectsNonUnifiedSource() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    let selected = String(repeating: "b", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .requestReview))
+    let original = registry.reserve(viewId: 8, handle: source)!
+    XCTAssertTrue(registry.attach(original) {})
+    XCTAssertNil(registry.transfer(original, to: selected, purpose: .requestReview))
+    XCTAssertTrue(registry.isActive(original))
+    XCTAssertEqual(registry.ownedHandle, source)
+    XCTAssertTrue(registry.release(original))
+  }
+
+  func testCameraRegistryTransferPreflightFailureKeepsExactSourceAdmission() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    let selected = String(repeating: "b", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .unified))
+    let original = registry.reserve(viewId: 8, handle: source)!
+    var preflights = 0
+    XCTAssertTrue(registry.attach(
+      original,
+      close: {},
+      transferPreflight: { candidate in
+        preflights += 1
+        XCTAssertEqual(candidate.handle, selected)
+        return false
+      },
+      transferred: { _ in XCTFail("Rejected preflight cannot commit transfer") }))
+    XCTAssertNil(registry.transfer(original, to: selected, purpose: .requestReview))
+    XCTAssertEqual(preflights, 1)
+    XCTAssertTrue(registry.isActive(original))
+    XCTAssertEqual(registry.ownedHandle, source)
+    XCTAssertTrue(registry.release(original))
+  }
+
+  func testCameraRegistryTransferCommitFailureKeepsSelectedAdmissionBusyUntilInvalidation() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    let selected = String(repeating: "b", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .unified))
+    let original = registry.reserve(viewId: 8, handle: source)!
+    var closed = 0
+    XCTAssertTrue(registry.attach(
+      original,
+      close: { closed += 1 },
+      prepareTransfer: { _ in { false } }))
+    XCTAssertNil(registry.transfer(original, to: selected, purpose: .requestReview))
+    XCTAssertEqual(closed, 0)
+    XCTAssertTrue(registry.hasOwner)
+    XCTAssertEqual(registry.ownedHandle, selected)
+    XCTAssertFalse(registry.isActive(original))
+    let faulted = IOSCameraAdmission(
+      token: original.token,
+      viewId: original.viewId,
+      handle: selected,
+      generation: original.generation,
+      purpose: .requestReview)
+    XCTAssertTrue(registry.isActive(faulted))
+    XCTAssertFalse(registry.release(faulted))
+    XCTAssertFalse(registry.complete(faulted))
+    XCTAssertNil(registry.clearHandle(selected))
+
+    registry.invalidate()?()
+    XCTAssertEqual(closed, 1)
+    XCTAssertFalse(registry.hasOwner)
+  }
+
+  func testCameraRegistryUnifiedCloseEndpointRunsOutsideLockAndKeepsExactSlot() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .unified))
+    let admission = registry.reserve(viewId: 9, handle: source)!
+    var callbacks = 0
+    XCTAssertTrue(registry.attach(
+      admission,
+      close: {},
+      terminalClose: { completion in
+        XCTAssertTrue(registry.isActive(admission))
+        callbacks += 1
+        completion(true)
+      }))
+    var stopped: [Bool] = []
+    XCTAssertTrue(registry.closeUnified(admission) { stopped.append($0) })
+    XCTAssertTrue(registry.closeUnified(admission) { stopped.append($0) })
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertEqual(stopped, [true, true])
+    XCTAssertTrue(registry.isActive(admission))
+    XCTAssertTrue(registry.complete(admission))
+    XCTAssertFalse(registry.closeUnified(admission) { _ in })
+  }
+
+  func testCameraRegistryCancellationJoinsInFlightUnifiedTerminalClose() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .unified))
+    let admission = registry.reserve(viewId: 10, handle: source)!
+    var starts = 0
+    var finish: ((Bool) -> Void)?
+    var results: [Bool] = []
+    XCTAssertTrue(registry.attach(
+      admission,
+      close: { XCTFail("Cancellation must join the accepted terminal close") },
+      terminalClose: { completion in
+        starts += 1
+        finish = completion
+      }))
+    XCTAssertTrue(registry.closeUnified(admission) { results.append($0) })
+    var cancellation = registry.clearHandle(source)
+    XCTAssertNotNil(cancellation)
+    cancellation?()
+    cancellation = nil
+    XCTAssertEqual(starts, 1)
+    XCTAssertTrue(results.isEmpty)
+    finish?(true)
+    XCTAssertEqual(results, [true])
     XCTAssertFalse(registry.hasOwner)
   }
 

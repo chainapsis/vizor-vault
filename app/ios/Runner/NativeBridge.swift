@@ -160,6 +160,7 @@ final class NativeBridge {
   private let rustQueue = DispatchQueue(label: "com.chainapsis.seal.native-rust")
   private let lifecycleGate = IOSLifecycleGate()
   private let cameraAdmissions = IOSCameraAdmissionRegistry()
+  private let captureCleanupRegistry = IOSCaptureCleanupRegistry()
   private let rustAdmission: IOSRustAdmission
   let vault: IOSVaultCoordinator
   private let retirements: IOSVaultRetirementRegistry
@@ -416,7 +417,7 @@ final class NativeBridge {
     },
     endKeepAwake: { [unowned self] id in _ = self.requestKeepAwake.end(id: id) },
     event: { [unowned self] event in
-      self.channel?.invokeMethod("sharedSpendEvent", arguments: event)
+      self.handleSigningRoundEvent(event)
     }
   )
   private lazy var addressScans = IOSVaultAddressScan(coordinator: vault,
@@ -461,6 +462,9 @@ final class NativeBridge {
         DispatchQueue.main.async { completion(value ?? nil) }
       }
     },
+    prepareRoundHandle: { [unowned self] in
+      self.signingRounds.prepareUnifiedHandle()
+    },
     cancelNeutral: { [unowned self] token in
       self.rustAdmission.transition { vault_native_cancel_handle(token) }
     },
@@ -483,18 +487,27 @@ final class NativeBridge {
       let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(handle) }
       close?()
     },
-    completeCamera: { [unowned self] admission in
-      self.cameraAdmissions.complete(admission)
+    closeCamera: { [unowned self] admission, completion in
+      self.closeUnifiedCamera(admission, completion: completion)
     },
-    adoptAddress: { [unowned self] id, native, lifetime, root, frame, stopped, network in
+    transferCamera: { [unowned self] admission, selected in
+      self.cameraAdmissions.transfer(
+        admission, to: selected, purpose: .requestReview) != nil
+    },
+    captureRegistry: captureCleanupRegistry,
+    releaseCaptureRoot: { [unowned self] record in
+      self.cameraAdmissions.releaseCapture(record.identity)
+    },
+    adoptAddress: { [unowned self] id, native, lifetime, root, frame, stopped, network, bindCapture in
       self.addressScans.adoptUnified(
         id: id, native: native, originalLifetime: lifetime,
-        storageOwner: root, candidate: frame, stopped: stopped, network: network)
+        storageOwner: root, candidate: frame, stopped: stopped, network: network,
+        bindCapture: bindCapture)
     },
-    adoptRound: { [unowned self] id, native, lifetime, root, stopped in
+    adoptRound: { [unowned self] id, native, lifetime, root, selectedHandle, stopped in
       let adopted = self.signingRounds.adoptUnified(
         id: id, result: native, originalLifetime: lifetime,
-        storageOwner: root, stopped: stopped,
+        storageOwner: root, selectedHandle: selectedHandle, stopped: stopped,
         registerCamera: { alias in
           self.rustAdmission.transition {
             self.cameraAdmissions.beginScan(alias, purpose: .requestReview)
@@ -526,17 +539,19 @@ final class NativeBridge {
         }
       }
     },
-    associatePresentation: { [unowned self] id, source, selected, kind in
-      self.scanPreviewPresentation.associate(id: id, sourceHandle: source,
-                                            selectedHandle: selected, selection: kind)
+    selectedStateChanged: { [unowned self] value in
+      self.channel?.invokeMethod("selectedScanStateChanged", arguments: value)
     },
-    retirePresentation: { [unowned self] id, completion in
-      self.scanPreviewPresentation.clearAndDrain(id: id, completion: completion)
-    },
-    presentationAbsent: { [unowned self] id in self.scanPreviewPresentation.isAbsent(id: id) },
     event: { [unowned self] value in
       self.channel?.invokeMethod("unifiedScanEvent", arguments: value)
     })
+  private func handleSigningRoundEvent(_ event: [String: Any]) {
+    let id = event["id"] as? String
+    unifiedScans.observeSelectedEvent(event) {
+      id.map(self.unifiedScans.selectedCaptureClosed(id:)) == true
+    }
+    channel?.invokeMethod("sharedSpendEvent", arguments: event)
+  }
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
   var hasPrivatePresentation: Bool { scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
@@ -670,12 +685,14 @@ final class NativeBridge {
     _ selection: IOSUnifiedScanCommand.Selection, id: String,
     completion: @escaping () -> Void
   ) {
+    unifiedScans.beginSelectedCleanup(selection, id: id)
     scanPreviewPresentation.clearAndDrain(id: id) {
-      let closed = self.unifiedScans.selectedCleanupCompleted(selection, id: id)
-      #if DEBUG
-      self.testUnifiedSelectedCleanupObserver?(selection, id, closed)
-      #endif
-      completion()
+      self.unifiedScans.finishSelectedCaptureCleanup(selection, id: id) { closed in
+        #if DEBUG
+        self.testUnifiedSelectedCleanupObserver?(selection, id, closed)
+        #endif
+        completion()
+      }
     }
   }
 
@@ -984,15 +1001,74 @@ final class NativeBridge {
     return try? root.acquireUse()
   }
 
-  func attachCamera(_ admission: IOSCameraAdmission, close: @escaping () -> Void) -> Bool {
+  func attachCamera(
+    _ admission: IOSCameraAdmission,
+    close: @escaping () -> Void,
+    prepareTransfer: ((IOSCameraAdmission) -> (() -> Bool)?)? = nil,
+    transferPreflight: ((IOSCameraAdmission) -> Bool)? = nil,
+    transferred: ((IOSCameraAdmission) -> Void)? = nil,
+    terminalClose: ((@escaping (Bool) -> Void) -> Void)? = nil,
+    releaseCaptureRoot: ((IOSStableCaptureIdentity) -> Bool)? = nil
+  ) -> Bool {
     precondition(Thread.isMainThread)
     guard cameraCanStart(admission.handle) else { return false }
-    return cameraAdmissions.attach(admission, close: close)
+    return cameraAdmissions.attach(
+      admission, close: close, prepareTransfer: prepareTransfer,
+      transferPreflight: transferPreflight,
+      transferred: transferred,
+      terminalClose: terminalClose,
+      releaseCaptureRoot: releaseCaptureRoot)
+  }
+
+  func unifiedCaptureSource(_ admission: IOSCameraAdmission) -> IOSCaptureConsumer? {
+    precondition(Thread.isMainThread)
+    guard cameraAdmissions.isActive(admission) else { return nil }
+    return unifiedScans.captureSource(for: admission)
+  }
+
+  func installUnifiedCapture(
+    _ record: IOSCaptureCleanupRecord,
+    admission: IOSCameraAdmission
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    guard cameraAdmissions.isActive(admission) else { return false }
+    return unifiedScans.installCapture(record, admission: admission)
+  }
+
+  func prepareUnifiedAddressCapture(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard cameraAdmissions.isActive(admission) else { return false }
+    return unifiedScans.prepareTerminalAddressCapture(admission)
+  }
+
+  func closeUnifiedCamera(
+    _ admission: IOSCameraAdmission,
+    completion: @escaping (IOSUnifiedCaptureStop?) -> Void
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    return cameraAdmissions.closeUnified(admission) { stopped in
+      guard stopped else {
+        completion(nil)
+        return
+      }
+      completion(IOSUnifiedCaptureStop(handle: admission.handle, admission: admission))
+    }
   }
 
   func canStartCamera(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
     return cameraAdmissions.isActive(admission) && cameraCanStart(admission.handle)
+  }
+
+  func canAcceptTransferredCamera(
+    _ source: IOSCameraAdmission,
+    to selected: IOSCameraAdmission
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    return source.purpose == .unified && selected.purpose == .requestReview &&
+      source.token == selected.token && source.viewId == selected.viewId &&
+      source.generation == selected.generation && source.handle != selected.handle &&
+      cameraAdmissions.isActive(source) && cameraCanStart(selected.handle)
   }
 
   func shouldRetainPausedUnifiedCamera(_ admission: IOSCameraAdmission) -> Bool {
@@ -1012,7 +1088,10 @@ final class NativeBridge {
        let token = signingRounds.token(for: admission.handle) {
       let native = rustAdmission.transition { vault_round_camera_stopped(token) }
       return signingRounds.cameraStopped(handle: admission.handle, result: native) {
-        cameraAdmissions.complete(admission)
+        if self.unifiedScans.selectedCaptureClosed(handle: admission.handle) {
+          return true
+        }
+        return self.cameraAdmissions.complete(admission)
       }
     }
     guard admission.purpose == .requestReview, sharedSpends.ownsHandle(admission.handle),
@@ -1036,71 +1115,43 @@ final class NativeBridge {
     scanPreviewPresentation.cameraClosing(admission)
   }
 
+  func retainScanPreviewCameraForSelection(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    return scanPreviewPresentation.retainCameraWorkForSelection(admission)
+  }
+
+  func unifiedCandidateRequiresTerminalClose(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard cameraAdmissions.isActive(admission) else { return false }
+    return unifiedScans.candidateRequiresTerminalClose(admission)
+  }
+
+  func confirmUnifiedCameraFenced(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard cameraAdmissions.isActive(admission) else { return false }
+    return unifiedScans.cameraFenced(admission)
+  }
+
+  func scanPreviewCameraTransferred(
+    _ source: IOSCameraAdmission,
+    to selected: IOSCameraAdmission
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    return scanPreviewPresentation.transferCameraWork(source, to: selected)
+  }
+
+  func canTransferScanPreviewCamera(
+    _ source: IOSCameraAdmission,
+    to selected: IOSCameraAdmission
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    return scanPreviewPresentation.canTransferCameraWork(source, to: selected)
+  }
+
   func scanPreviewCameraDrained(_ admission: IOSCameraAdmission) {
     scanPreviewPresentation.cameraDrained(admission)
     if !requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
   }
-
-  func beginScanPreviewFreeze(
-    _ admission: IOSCameraAdmission, preview: UIView, cancelWork: @escaping () -> Void
-  ) -> IOSScanPreviewPresentation.Source? {
-    precondition(Thread.isMainThread)
-    guard admission.purpose == .unified, cameraAdmissions.isActive(admission),
-          lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
-          let id = unifiedScans.currentId,
-          let root = unifiedScans.storageOwner(for: admission.handle) else { return nil }
-    return scanPreviewPresentation.begin(id: id, admission: admission, view: preview, root: root,
-      cancelWork: cancelWork, expired: { [weak self] source, selected in
-        guard let self else { return }
-        if let selected, self.signingRounds.id(for: selected) == source.id {
-          self.signingRounds.previewFailed(id: source.id, handle: selected)
-        } else if let selected, self.addressScans.ownsHandle(selected) {
-          _ = self.addressScans.cancel(id: source.id)
-          self.channel?.invokeMethod("privacyRevoked", arguments: [
-            "version": 1, "kind": "addressScan", "id": source.id])
-        } else if self.unifiedScans.currentId == source.id {
-          self.unifiedScans.previewFailed(source.admission.handle)
-        }
-      })
-  }
-
-  func installScanPreviewFreeze(_ image: CGImage, source: IOSScanPreviewPresentation.Source,
-                                preview: UIView) -> Bool {
-    guard cameraAdmissions.isActive(source.admission), accountDisplayIsSafe,
-          unifiedScans.currentId == source.id else { return false }
-    return scanPreviewPresentation.install(image, source: source, preview: preview)
-  }
-
-  func finishScanPreviewWork(_ source: IOSScanPreviewPresentation.Source) {
-    scanPreviewPresentation.finishedWork(source)
-  }
-
-  func failScanPreviewFreeze(_ source: IOSScanPreviewPresentation.Source) {
-    guard scanPreviewPresentation.owns(source) else { return }
-    scanPreviewPresentation.clear(id: source.id) {
-      if self.unifiedScans.currentId == source.id {
-        self.unifiedScans.previewFailed(source.admission.handle)
-      }
-    }
-  }
-
-  func scanPreviewPresented(_ admission: IOSCameraAdmission) {
-    precondition(Thread.isMainThread)
-    guard cameraAdmissions.isActive(admission), accountDisplayIsSafe,
-          let id = signingRounds.id(for: admission.handle),
-          scanPreviewPresentation.matches(id: id, handle: admission.handle, selection: "request") else { return }
-    scanPreviewPresentation.clear(id: id, handle: admission.handle, retainAssociation: true) {}
-  }
-
-  #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-  // Excluded public-raster lifecycle witness. Never a sensor/Metal presentation claim.
-  func scanPreviewFixtureRasterRendered(_ admission: IOSCameraAdmission) {
-    guard cameraAdmissions.isActive(admission), accountDisplayIsSafe,
-          let id = signingRounds.id(for: admission.handle),
-          scanPreviewPresentation.matches(id: id, handle: admission.handle, selection: "request") else { return }
-    scanPreviewPresentation.clear(id: id, handle: admission.handle, retainAssociation: true) {}
-  }
-  #endif
 
   func confirmUnifiedCameraStopped(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
@@ -1143,6 +1194,27 @@ final class NativeBridge {
       genericWork.interrupt(verified: released)
       if !released { recoveryAdmission.latchFault() }
     }
+  }
+
+  @discardableResult
+  func cancelUnifiedCapture(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard admission.purpose == .unified,
+          cameraAdmissions.isActive(admission),
+          unifiedScans.ownsHandle(admission.handle) else { return false }
+    unifiedScans.cancelHandle(admission.handle)
+    return true
+  }
+
+  @discardableResult
+  func cancelUnifiedSelectedCapture(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard admission.purpose == .requestReview,
+          cameraAdmissions.isActive(admission),
+          unifiedScans.ownsSelectedCapture(handle: admission.handle),
+          let id = signingRounds.id(for: admission.handle) else { return false }
+    _ = signingRounds.cancelScan(id: id, handle: admission.handle)
+    return true
   }
 
   private func closeGenericCamera() {
@@ -1410,7 +1482,7 @@ final class NativeBridge {
       case .failure(let failure):
         result(Self.flutterError(code: failure.channelCode, message: "Unified scan did not start."))
       }
-    case "acknowledgeUnifiedScanHidden":
+    case "adoptUnifiedScan":
       guard let request = IOSUnifiedScanCommand.parse(
         method: call.method, arguments: call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid unified scan acknowledgement.")); return
@@ -1425,6 +1497,18 @@ final class NativeBridge {
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Unified scan handoff did not complete."))
         }
+      }
+    case "readSelectedScanState", "consumeSelectedScanState":
+      guard let request = IOSSelectedScanCommand.parse(
+        method: call.method, arguments: call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid selected scan observation.")); return
+      }
+      if request.method == .read {
+        result(unifiedScans.readSelected(request))
+      } else if let value = unifiedScans.consumeSelected(request) {
+        result(value)
+      } else {
+        result(Self.flutterError(code: "vault_cancelled", message: "Selected scan is no longer current."))
       }
     case "acknowledgeUnifiedScanSelection":
       guard let request = IOSUnifiedScanCommand.parse(
@@ -1448,17 +1532,11 @@ final class NativeBridge {
       let ready = command.selection == "request"
         ? signingRounds.isPresentationReady(id: command.id, handle: command.handle)
         : addressScans.isPresentationReady(id: command.id, handle: command.handle)
-      guard ready, scanPreviewPresentation.matches(
-        id: command.id, handle: command.handle, selection: command.selection) else {
+      guard ready, unifiedScans.acknowledgePresentation(command) else {
         result(Self.flutterError(code: "vault_cancelled", message: "Scan presentation is no longer current.")); return
       }
-      scanPreviewPresentation.clearAndDrain(id: command.id, handle: command.handle) {
-        guard self.scanPreviewPresentation.isAbsent(id: command.id) else {
-          result(Self.flutterError(code: "vault_storage", message: "Scan presentation did not close.")); return
-        }
-        result(["version": 1, "id": command.id, "handle": command.handle,
-                "selection": command.selection, "status": "hidden"])
-      }
+      result(["version": 1, "id": command.id, "handle": command.handle,
+              "selection": command.selection, "status": "hidden"])
     case "cancelUnifiedScan":
       guard let request = IOSUnifiedScanCommand.parse(
         method: call.method, arguments: call.arguments) else {
