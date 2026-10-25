@@ -2,7 +2,6 @@ import Flutter
 import UIKit
 
 class SceneDelegate: FlutterSceneDelegate {
-  private static let privacyCoverTag = 0x5345414C
   private var captureObserver: AccountCaptureObserver?
   private var displayClosedObserver: NSObjectProtocol?
   private var displayRevokedObserver: NSObjectProtocol?
@@ -64,19 +63,15 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   private func removePrivacyCoverIfSafe() {
-    guard window?.windowScene?.activationState == .foregroundActive,
-          captureObserver?.isSafe == true, !NativeBridge.shared.requiresPrivacyCover else { return }
-    window?.viewWithTag(Self.privacyCoverTag)?.removeFromSuperview()
+    guard let window else { return }
+    IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
+      captureSafe: captureObserver?.isSafe == true,
+      cleanupRequiresCover: NativeBridge.shared.requiresPrivacyCover)
   }
 
   private func installPrivacyCover() {
-    guard let window, window.viewWithTag(Self.privacyCoverTag) == nil else { return }
-    let cover = UIView(frame: window.bounds)
-    cover.tag = Self.privacyCoverTag
-    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    cover.backgroundColor = .black
-    cover.isUserInteractionEnabled = true
-    window.addSubview(cover)
+    guard let window else { return }
+    IOSScanPreviewHost.installPrivacyCover(in: window)
   }
 
 }

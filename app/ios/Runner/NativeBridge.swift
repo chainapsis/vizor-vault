@@ -513,7 +513,7 @@ final class NativeBridge {
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
   var hasPrivatePresentation: Bool { scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var requiresPrivacyCover: Bool {
-    scanPreviewPresentation.hasWork || hasPrivateAccountDisplay || reviewScans.requiresPrivacyCover || sharedSpends.requiresPrivacyCover || signingRounds.requiresPrivacyCover || addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
+    scanPreviewPresentation.requiresPrivacyCover || hasPrivateAccountDisplay || reviewScans.requiresPrivacyCover || sharedSpends.requiresPrivacyCover || signingRounds.requiresPrivacyCover || addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
   }
   static let accountDisplayClosed = Notification.Name("com.chainapsis.seal.accountDisplayClosed")
   static let accountDisplayRevoked = Notification.Name("com.chainapsis.seal.accountDisplayRevoked")
@@ -1001,8 +1001,13 @@ final class NativeBridge {
     return scanPreviewPresentation.registerCameraWork(id: id, admission: admission)
   }
 
+  func scanPreviewCameraClosing(_ admission: IOSCameraAdmission) {
+    scanPreviewPresentation.cameraClosing(admission)
+  }
+
   func scanPreviewCameraDrained(_ admission: IOSCameraAdmission) {
     scanPreviewPresentation.cameraDrained(admission)
+    if !requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
   }
 
   func beginScanPreviewFreeze(
@@ -1608,7 +1613,13 @@ final class NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid address cancellation.")); return
       }
-      result(["version": 1, "status": addressScans.cancel(id: id) ? "revoked" : "absent"])
+      let alias = addressScans.scanAlias(id: id)
+      let status = addressScans.cancel(id: id) ? "revoked" : "absent"
+      if let alias {
+        scanPreviewPresentation.clearAndDrain(id: id, handle: alias) {
+          result(["version": 1, "status": status])
+        }
+      } else { result(["version": 1, "status": status]) }
     case "acknowledgeVaultAddressScanHidden":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid hidden acknowledgement.")); return

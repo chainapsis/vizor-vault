@@ -4116,6 +4116,96 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 0)
   }
 
+  func testLivePreviewWorkResumesActualSceneCoverWhileClosingWorkStaysCovered() throws {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission)
+    let lease = try XCTUnwrap(Mirror(reflecting: bridge).children
+      .first { $0.label == "scanPreviewPresentation" }?.value as? IOSScanPreviewPresentation)
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive })
+    let prior = scene.windows.first { $0.isKeyWindow }
+    let window = UIWindow(windowScene: scene); window.rootViewController = UIViewController()
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true; prior?.makeKey() }
+    let camera = IOSCameraAdmission(token: 1, viewId: 9, handle: String(repeating: "b", count: 64),
+      generation: 1, purpose: .unified)
+    XCTAssertTrue(lease.registerCameraWork(id: String(repeating: "a", count: 64), admission: camera))
+    bridge.didBecomeActive()
+    IOSScanPreviewHost.installPrivacyCover(in: window)
+    bridge.willResignActive()
+    XCTAssertNotNil(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+    bridge.didBecomeActive()
+    XCTAssertTrue(lease.hasWork)
+    XCTAssertFalse(bridge.requiresPrivacyCover, "A resumed live camera is not cleanup debt")
+    IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: true,
+      cleanupRequiresCover: bridge.requiresPrivacyCover)
+    XCTAssertNil(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+    lease.cameraClosing(camera)
+    IOSScanPreviewHost.installPrivacyCover(in: window)
+    IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: true,
+      cleanupRequiresCover: bridge.requiresPrivacyCover)
+    XCTAssertNotNil(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+    lease.cameraDrained(camera)
+    IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: false,
+      cleanupRequiresCover: bridge.requiresPrivacyCover)
+    XCTAssertNotNil(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag), "Capture protection remains enforced")
+    IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: true,
+      cleanupRequiresCover: bridge.requiresPrivacyCover)
+    XCTAssertNil(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+  }
+
+  func testSelectedAddressCancelConcealsImmediatelyAndJoinsExactImageWorkBeforeReply() throws {
+    let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testCameraAuthorized: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    create(coordinator)
+    let id = String(repeating: "cd", count: 32), args: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
+    let start = try XCTUnwrap(bridgeCall(messenger, "startVaultAddressScan", args) as? [String: Any])
+    let alias = try XCTUnwrap(start["handle"] as? String)
+    let lazy = try XCTUnwrap(Mirror(reflecting: bridge).children.first { $0.label?.contains("addressScans") == true })
+    let address = try XCTUnwrap((lazy.value as? IOSVaultAddressScan)
+      ?? (Mirror(reflecting: lazy.value).children.first?.value as? IOSVaultAddressScan))
+    let root = try XCTUnwrap(address.storageOwner(for: alias))
+    let lease = try XCTUnwrap(Mirror(reflecting: bridge).children
+      .first { $0.label == "scanPreviewPresentation" }?.value as? IOSScanPreviewPresentation)
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive })
+    let prior = scene.windows.first { $0.isKeyWindow }
+    let window = UIWindow(windowScene: scene); let host = UIViewController()
+    window.rootViewController = host; window.makeKeyAndVisible(); host.view.frame = window.bounds
+    let preview = UIView(frame: CGRect(x: 20, y: 80, width: 120, height: 120)); host.view.addSubview(preview)
+    defer { window.isHidden = true; prior?.makeKey() }
+    let source = try XCTUnwrap(lease.begin(id: id,
+      admission: IOSCameraAdmission(token: 10, viewId: 12, handle: String(repeating: "e", count: 64), generation: 1, purpose: .unified),
+      view: preview, root: root, cancelWork: {}, expired: { _, _ in }))
+    let format = UIGraphicsImageRendererFormat(); format.scale = 1
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8), format: format).image { context in
+      UIColor.white.setFill(); context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+    }.cgImage!
+    XCTAssertTrue(lease.install(image, source: source, preview: preview)); lease.finishedWork(source)
+    XCTAssertTrue(lease.associate(id: id, sourceHandle: source.admission.handle,
+      selectedHandle: alias, selection: "address"))
+    let work = IOSCameraAdmission(token: 11, viewId: 13, handle: alias, generation: 2, purpose: .receiveAddress)
+    XCTAssertTrue(lease.registerCameraWork(id: id, admission: work))
+    var reply: [String: Any]?
+    onMain { messenger.call("cancelVaultAddressScan", arguments: args) { reply = $0 as? [String: Any] } }
+    XCTAssertFalse(lease.hasPresentation, "Cancel conceals before publishing a cleanup reply")
+    XCTAssertNil(reply, "Pending exact native image work must drain first")
+    lease.cameraDrained(work)
+    XCTAssertEqual(reply?["status"] as? String, "revoked")
+    XCTAssertTrue(lease.isAbsent(id: id))
+    XCTAssertTrue(coordinator.storageGate.hasForeignOwner(nil), "Hidden acknowledgement still owns final root release")
+    _ = bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", args)
+    XCTAssertFalse(coordinator.storageGate.hasForeignOwner(nil))
+    XCTAssertEqual(sessions.begins, 0)
+  }
+
   func testSelectedCleanupBridgeRoutesAddressAndRequestTerminalSuccess() {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(

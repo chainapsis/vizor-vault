@@ -1681,6 +1681,10 @@ final class SharedRequestController extends ChangeNotifier {
         scheduleMicrotask(() => _acceptEvent(deferred));
       }
       _notify();
+    } else if (state == AppLifecycleState.inactive && presentationPending) {
+      // Native concealment discards the incomplete handoff association.
+      // Retire this presentation; never leave an untimed, disabled review.
+      unawaited(close());
     } else if (state == AppLifecycleState.inactive) {
       // A transient system interruption keeps the exact native owner and its
       // original lifetime. The app-level privacy cover hides its contents;

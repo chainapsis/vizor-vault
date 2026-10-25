@@ -500,8 +500,8 @@ final class ScanPreviewPresentationTests: XCTestCase {
     window.makeKeyAndVisible(); host.view.frame = window.bounds
     let preview = UIView(frame: CGRect(x: 20, y: 80, width: 120, height: 120))
     host.view.addSubview(preview)
-    let cover = UIView(frame: window.bounds); cover.backgroundColor = .black
-    window.addSubview(cover)
+    IOSScanPreviewHost.installPrivacyCover(in: window)
+    let cover = try XCTUnwrap(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
     let gate = IOSVaultStorageGate(), lease = IOSScanPreviewPresentation()
     let root = try gate.reserveOwner()
     let admission = IOSCameraAdmission(token: 1, viewId: 4, handle: handle, generation: 2, purpose: .unified)
@@ -521,8 +521,24 @@ final class ScanPreviewPresentationTests: XCTestCase {
     lease.finishedWork(source)
     XCTAssertTrue(lease.associate(id: id, sourceHandle: handle, selectedHandle: selected, selection: "request"))
     XCTAssertTrue(window.subviews.last === cover)
-    let still = try XCTUnwrap(host.view.subviews.last as? UIImageView)
-    XCTAssertEqual(still.frame, preview.frame)
+    let nativeHost = try XCTUnwrap(window.subviews.compactMap { $0 as? IOSScanPreviewHost }.first)
+    let still = try XCTUnwrap(nativeHost.subviews.last as? UIImageView)
+    XCTAssertTrue(nativeHost.superview === window)
+    XCTAssertFalse(nativeHost.isOpaque)
+    XCTAssertFalse(nativeHost.isUserInteractionEnabled)
+    XCTAssertTrue(nativeHost.accessibilityElementsHidden)
+    let opaqueSelectedPreview = UIView(frame: host.view.bounds)
+    opaqueSelectedPreview.backgroundColor = .black
+    host.view.addSubview(opaqueSelectedPreview)
+    host.view.bringSubviewToFront(opaqueSelectedPreview)
+    let compositorRoot = try XCTUnwrap(window.subviews.first {
+      host.view === $0 || host.view.isDescendant(of: $0)
+    })
+    XCTAssertLessThan(window.subviews.firstIndex(of: compositorRoot)!, window.subviews.firstIndex(of: nativeHost)!)
+    XCTAssertLessThan(window.subviews.firstIndex(of: nativeHost)!, window.subviews.firstIndex(of: cover)!)
+    IOSScanPreviewHost.installPrivacyCover(in: window)
+    XCTAssertTrue(window.subviews.last === cover)
+    XCTAssertEqual(still.frame, preview.convert(preview.bounds, to: window))
     XCTAssertFalse(still.isUserInteractionEnabled)
     XCTAssertTrue(still.accessibilityElementsHidden)
     lease.clear(id: id, handle: selected, retainAssociation: true) {}

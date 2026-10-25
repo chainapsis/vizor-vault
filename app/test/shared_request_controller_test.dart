@@ -287,8 +287,9 @@ void main() {
   (RecordingSharedSpendService, SharedRequestController) fixtureController({
     Future<void> Function()? waitForHiddenFrame,
     Duration Function()? now,
+    bool autoClose = true,
   }) {
-    final service = RecordingSharedSpendService()..installChannel();
+    final service = RecordingSharedSpendService(autoClose: autoClose)..installChannel();
     final controller = SharedRequestController(
       service,
       waitForHiddenFrame: waitForHiddenFrame ?? () async {},
@@ -374,9 +375,50 @@ void main() {
     await receipt;
     expect(controller.presentationPending, isFalse);
     expect(controller.canApprove, isTrue);
+    controller.onLifecycle(AppLifecycleState.inactive);
+    await flush();
+    expect(controller.hasOwner, isTrue);
+    expect(controller.review, same(frozen));
+    controller.onLifecycle(AppLifecycleState.resumed);
+    await flush();
+    expect(controller.canApprove, isTrue);
     await controller.acknowledgeRenderedReview(frozen);
     expect(confirmations, 1);
   });
+
+  for (final duringNative in [false, true]) {
+    test('inactive while ${duringNative ? "native absence" : "content frame"} is pending cannot strand an untimed review', () async {
+      var blockFrame = false;
+      final frame = Completer<void>(), absence = Completer<void>();
+      final (service, controller) = fixtureController(
+        autoClose: false,
+        waitForHiddenFrame: () => blockFrame ? frame.future : Future<void>.value(),
+      );
+      final id = '8' * 64;
+      final adoption = controller.prepareUnifiedSelection(
+        adoptedSession(id, timed: false), UnifiedRequestState.scanReady,
+        UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+        confirmPresentation: () => absence.future,
+      );
+      controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
+        adoption, const UntimedQrLifetime()));
+      await flush(); service.emitReview(id); await flush();
+      final frozen = controller.review!;
+      expect(controller.canApprove, isFalse);
+      blockFrame = true;
+      final ready = controller.acknowledgeRenderedReview(frozen);
+      await flush();
+      if (duringNative) { frame.complete(); await flush(); }
+      controller.onLifecycle(AppLifecycleState.inactive);
+      if (!duringNative) frame.complete();
+      absence.complete(); await ready; await flush();
+      controller.onLifecycle(AppLifecycleState.resumed);
+      await controller.acknowledgeRenderedReview(frozen); await flush();
+      expect(!controller.hasOwner || controller.canApprove, isTrue,
+        reason: 'An incomplete presentation must close or confirm exact absence; it must not remain disabled forever.');
+      expect(service.approvals, isEmpty);
+    });
+  }
 
   test('late presentation receipt after close cannot enable approval', () async {
     final (service, controller) = fixtureController();

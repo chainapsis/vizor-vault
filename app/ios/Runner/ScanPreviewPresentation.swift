@@ -20,6 +20,47 @@ struct IOSScanPresentationCommand {
   }
 }
 
+/// App-window layers sit outside Flutter's managed platform-view subviews.
+final class IOSScanPreviewHost: UIView {
+  static let privacyCoverTag = 0x5345414C
+
+  static func acquire(in window: UIWindow) -> IOSScanPreviewHost? {
+    guard let root = window.rootViewController?.view, root.window === window else { return nil }
+    var rootChild = root
+    while let parent = rootChild.superview, parent !== window { rootChild = parent }
+    guard rootChild.superview === window else { return nil }
+    let host = window.subviews.compactMap { $0 as? IOSScanPreviewHost }.first
+      ?? IOSScanPreviewHost(frame: window.bounds)
+    host.frame = window.bounds
+    host.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    host.isUserInteractionEnabled = false
+    host.isAccessibilityElement = false; host.accessibilityElementsHidden = true
+    host.clipsToBounds = true; host.backgroundColor = .clear; host.isOpaque = false
+    if let cover = window.viewWithTag(privacyCoverTag), cover.superview === window {
+      window.insertSubview(host, belowSubview: cover)
+    } else { window.insertSubview(host, aboveSubview: rootChild) }
+    return host
+  }
+
+  static func installPrivacyCover(in window: UIWindow) {
+    if let cover = window.viewWithTag(privacyCoverTag), cover.superview === window {
+      window.bringSubviewToFront(cover); return
+    }
+    let cover = UIView(frame: window.bounds)
+    cover.tag = privacyCoverTag; cover.backgroundColor = .black
+    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    cover.isUserInteractionEnabled = true
+    window.addSubview(cover)
+  }
+
+  static func removePrivacyCoverIfSafe(in window: UIWindow, captureSafe: Bool,
+                                       cleanupRequiresCover: Bool) {
+    guard window.windowScene?.activationState == .foregroundActive,
+          captureSafe, !cleanupRequiresCover else { return }
+    window.viewWithTag(privacyCoverTag)?.removeFromSuperview()
+  }
+}
+
 /// Native presentation state for one scan; it never grants input or key access.
 final class IOSScanPreviewPresentation {
   static let maximumSide = 1024
@@ -60,6 +101,7 @@ final class IOSScanPreviewPresentation {
     let id: String
     let admission: IOSCameraAdmission
     var waiters: [() -> Void] = []
+    var closing = false
     init(id: String, admission: IOSCameraAdmission) { self.id = id; self.admission = admission }
   }
   private var cameraWork: CameraWork?
@@ -69,6 +111,12 @@ final class IOSScanPreviewPresentation {
     guard cameraWork == nil else { return false }
     cameraWork = CameraWork(id: id, admission: admission)
     return true
+  }
+
+  func cameraClosing(_ admission: IOSCameraAdmission) {
+    precondition(Thread.isMainThread)
+    guard let work = cameraWork, work.admission == admission else { return }
+    work.closing = true
   }
 
   func cameraDrained(_ admission: IOSCameraAdmission) {
@@ -95,6 +143,7 @@ final class IOSScanPreviewPresentation {
 
   var hasPresentation: Bool { pending?.imageView != nil }
   var hasWork: Bool { pending != nil || cameraWork != nil }
+  var requiresPrivacyCover: Bool { pending?.revoked == true || cameraWork?.closing == true }
 
   /// Reserves bounded image work before any native pixel allocation.
   func begin(id: String, admission: IOSCameraAdmission, view: UIView,
@@ -148,14 +197,16 @@ final class IOSScanPreviewPresentation {
           image.bytesPerRow <= Self.maximumImageBytes / image.height,
           let window = preview.window,
           window.windowScene?.activationState == .foregroundActive,
-          let host = window.rootViewController?.view,
-          preview.isDescendant(of: host), !preview.isHidden, preview.alpha == 1 else { return false }
-    let rect = preview.convert(preview.bounds, to: host)
+          let root = window.rootViewController?.view,
+          preview.isDescendant(of: root), !preview.isHidden, preview.alpha == 1 else { return false }
+    let rect = preview.convert(preview.bounds, to: window)
     guard rect.width.isFinite, rect.height.isFinite, !rect.isEmpty,
-          host.bounds.contains(rect) else { return false }
+          window.bounds.contains(rect), let host = IOSScanPreviewHost.acquire(in: window),
+          host.subviews.isEmpty else { return false }
     let view = UIImageView(image: UIImage(cgImage: image))
     view.frame = rect
     view.contentMode = .scaleAspectFill
+    view.isOpaque = false
     view.clipsToBounds = true
     view.layer.cornerRadius = 16 // SharedScanLayout's HazeRadii.surface.
     view.isUserInteractionEnabled = false
@@ -208,9 +259,11 @@ final class IOSScanPreviewPresentation {
     current.revoked = true
     current.retainAssociation = retainAssociation
     let cancel = current.cancelWork; current.cancelWork = nil
+    let host = current.imageView?.superview as? IOSScanPreviewHost
     current.imageView?.image = nil
     current.imageView?.removeFromSuperview()
     current.imageView = nil
+    if host?.subviews.isEmpty == true { host?.removeFromSuperview() }
     current.drain.append(completion)
     cancel?()
     finishDrain(current)

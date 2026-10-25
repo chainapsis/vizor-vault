@@ -624,8 +624,11 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     captureLifecycle.close()
     if let cameraAdmission {
       let owner = bridge
-      if Thread.isMainThread { owner.releaseCamera(cameraAdmission) }
-      else { DispatchQueue.main.async { owner.releaseCamera(cameraAdmission) } }
+      if Thread.isMainThread {
+        owner.scanPreviewCameraClosing(cameraAdmission); owner.releaseCamera(cameraAdmission)
+      } else { DispatchQueue.main.async {
+        owner.scanPreviewCameraClosing(cameraAdmission); owner.releaseCamera(cameraAdmission)
+      } }
     }
     metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
     videoOutput.setSampleBufferDelegate(nil, queue: nil)
@@ -884,6 +887,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     dispatchPrecondition(condition: .onQueue(.main))
     frameAdmission.close()
     previewView.revoke()
+    if let cameraAdmission { bridge.scanPreviewCameraClosing(cameraAdmission) }
     if releaseAdmission, let cameraAdmission { bridge.releaseCamera(cameraAdmission) }
     if captureLifecycle.close() {
       metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
