@@ -1,14 +1,11 @@
 import AVFoundation
+import QuartzCore
 import UIKit
 
 /// One opaque host backed by the exact capture session's preview layer.
 /// Camera frames never enter app-owned sample buffers or copied images.
 final class IOSQrPreviewView: UIView {
-  override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-
-  private var previewLayer: AVCaptureVideoPreviewLayer {
-    layer as! AVCaptureVideoPreviewLayer
-  }
+  private let previewLayer = AVCaptureVideoPreviewLayer()
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -16,9 +13,18 @@ final class IOSQrPreviewView: UIView {
     backgroundColor = .black
     accessibilityElementsHidden = true
     previewLayer.videoGravity = .resizeAspectFill
+    layer.addSublayer(previewLayer)
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    previewLayer.frame = bounds
+    CATransaction.commit()
+  }
 
   func attach(_ session: AVCaptureSession) -> Bool {
     precondition(Thread.isMainThread)
@@ -52,5 +58,6 @@ final class IOSQrPreviewView: UIView {
   #if DEBUG
   var testSession: AVCaptureSession? { previewLayer.session }
   var testPreviewHidden: Bool { previewLayer.isHidden }
+  var testPreviewLayer: AVCaptureVideoPreviewLayer { previewLayer }
   #endif
 }

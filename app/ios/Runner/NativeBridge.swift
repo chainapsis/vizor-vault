@@ -486,6 +486,13 @@ final class NativeBridge {
     completeCamera: { [unowned self] admission in
       self.cameraAdmissions.complete(admission)
     },
+    closeCamera: { [unowned self] admission, completion in
+      self.closeUnifiedCamera(admission, completion: completion)
+    },
+    transferCamera: { [unowned self] admission, selected in
+      self.cameraAdmissions.transfer(
+        admission, to: selected, purpose: .requestReview) != nil
+    },
     adoptAddress: { [unowned self] id, native, lifetime, root, frame, stopped, network in
       self.addressScans.adoptUnified(
         id: id, native: native, originalLifetime: lifetime,
@@ -677,6 +684,7 @@ final class NativeBridge {
     _ selection: IOSUnifiedScanCommand.Selection, id: String,
     completion: @escaping () -> Void
   ) {
+    unifiedScans.beginSelectedCleanup(selection, id: id)
     scanPreviewPresentation.clearAndDrain(id: id) {
       let closed = self.unifiedScans.selectedCleanupCompleted(selection, id: id)
       #if DEBUG
@@ -994,11 +1002,28 @@ final class NativeBridge {
   func attachCamera(
     _ admission: IOSCameraAdmission,
     close: @escaping () -> Void,
-    transferred: ((IOSCameraAdmission) -> Void)? = nil
+    transferred: ((IOSCameraAdmission) -> Void)? = nil,
+    terminalClose: ((@escaping (Bool) -> Void) -> Void)? = nil
   ) -> Bool {
     precondition(Thread.isMainThread)
     guard cameraCanStart(admission.handle) else { return false }
-    return cameraAdmissions.attach(admission, close: close, transferred: transferred)
+    return cameraAdmissions.attach(
+      admission, close: close, transferred: transferred,
+      terminalClose: terminalClose)
+  }
+
+  func closeUnifiedCamera(
+    _ admission: IOSCameraAdmission,
+    completion: @escaping (IOSUnifiedCaptureStop?) -> Void
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    return cameraAdmissions.closeUnified(admission) { [weak self] stopped in
+      guard let self, stopped, self.cameraAdmissions.complete(admission) else {
+        completion(nil)
+        return
+      }
+      completion(IOSUnifiedCaptureStop(handle: admission.handle, admission: admission))
+    }
   }
 
   func canStartCamera(_ admission: IOSCameraAdmission) -> Bool {
@@ -1050,6 +1075,26 @@ final class NativeBridge {
   func retainScanPreviewCameraForSelection(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
     return scanPreviewPresentation.retainCameraWorkForSelection(admission)
+  }
+
+  func unifiedCandidateRequiresTerminalClose(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard cameraAdmissions.isActive(admission) else { return false }
+    return unifiedScans.candidateRequiresTerminalClose(admission)
+  }
+
+  func confirmUnifiedCameraFenced(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard cameraAdmissions.isActive(admission) else { return false }
+    return unifiedScans.cameraFenced(admission)
+  }
+
+  func scanPreviewCameraTransferred(
+    _ source: IOSCameraAdmission,
+    to selected: IOSCameraAdmission
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    return scanPreviewPresentation.transferCameraWork(source, to: selected)
   }
 
   func scanPreviewCameraDrained(_ admission: IOSCameraAdmission) {

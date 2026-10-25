@@ -7940,6 +7940,29 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(registry.release(original))
   }
 
+  func testCameraRegistryUnifiedCloseEndpointRunsOutsideLockAndKeepsExactSlot() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .unified))
+    let admission = registry.reserve(viewId: 9, handle: source)!
+    var callbacks = 0
+    XCTAssertTrue(registry.attach(
+      admission,
+      close: {},
+      terminalClose: { completion in
+        XCTAssertTrue(registry.isActive(admission))
+        callbacks += 1
+        completion(true)
+      }))
+    var stopped: Bool?
+    XCTAssertTrue(registry.closeUnified(admission) { stopped = $0 })
+    XCTAssertEqual(callbacks, 1)
+    XCTAssertEqual(stopped, true)
+    XCTAssertTrue(registry.isActive(admission))
+    XCTAssertTrue(registry.complete(admission))
+    XCTAssertFalse(registry.closeUnified(admission) { _ in })
+  }
+
   func testReviewOwnerRequiresRevocationThenExactHiddenAcknowledgement() {
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)

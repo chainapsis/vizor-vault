@@ -217,7 +217,7 @@ final class IOSScanPreviewPresentation {
 
   private final class CameraWork {
     let id: String
-    let admission: IOSCameraAdmission
+    var admission: IOSCameraAdmission
     var waiters: [() -> Void] = []
     var closing = false
     var retainAfterDrain = false
@@ -246,6 +246,26 @@ final class IOSScanPreviewPresentation {
     guard let work = cameraWork, work.admission == admission,
           admission.purpose == .unified, !work.drained else { return false }
     work.retainAfterDrain = true
+    return true
+  }
+
+  func transferCameraWork(
+    _ source: IOSCameraAdmission,
+    to selected: IOSCameraAdmission
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let work = cameraWork,
+          work.admission == source,
+          source.purpose == .unified,
+          selected.purpose == .requestReview,
+          selected.token == source.token,
+          selected.viewId == source.viewId,
+          selected.generation == source.generation,
+          selected.handle != source.handle,
+          work.selectedHandle == nil else { return false }
+    work.admission = selected
+    work.selectedHandle = selected.handle
+    work.selection = "request"
     return true
   }
 

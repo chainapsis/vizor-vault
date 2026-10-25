@@ -41,6 +41,7 @@ final class IOSCameraAdmissionRegistry {
     let admission: IOSCameraAdmission
     let close: (() -> Void)?
     let transferred: ((IOSCameraAdmission) -> Void)?
+    let terminalClose: ((@escaping (Bool) -> Void) -> Void)?
   }
   private let lock = NSLock()
   private var generation: UInt64 = 0
@@ -72,18 +73,22 @@ final class IOSCameraAdmissionRegistry {
     guard scanHandle == handle, entry == nil else { return nil }
     let admission = IOSCameraAdmission(token: nextToken, viewId: viewId, handle: handle, generation: generation, purpose: purpose)
     nextToken &+= 1
-    entry = Entry(admission: admission, close: nil, transferred: nil)
+    entry = Entry(
+      admission: admission, close: nil, transferred: nil, terminalClose: nil)
     return admission
   }
 
   func attach(
     _ admission: IOSCameraAdmission,
     close: @escaping () -> Void,
-    transferred: ((IOSCameraAdmission) -> Void)? = nil
+    transferred: ((IOSCameraAdmission) -> Void)? = nil,
+    terminalClose: ((@escaping (Bool) -> Void) -> Void)? = nil
   ) -> Bool {
     lock.lock(); defer { lock.unlock() }
     guard entry?.admission == admission, admission.generation == generation, entry?.close == nil else { return false }
-    entry = Entry(admission: admission, close: close, transferred: transferred)
+    entry = Entry(
+      admission: admission, close: close, transferred: transferred,
+      terminalClose: terminalClose)
     return true
   }
 
@@ -117,12 +122,34 @@ final class IOSCameraAdmissionRegistry {
     entry = Entry(
       admission: transferred,
       close: current.close,
-      transferred: current.transferred
+      transferred: current.transferred,
+      terminalClose: current.terminalClose
     )
     let notify = current.transferred
     lock.unlock()
     notify?(transferred)
     return transferred
+  }
+
+  /// Starts the exact unified endpoint's physical close outside the registry
+  /// lock. Completion does not itself release the registry slot.
+  func closeUnified(
+    _ admission: IOSCameraAdmission,
+    completion: @escaping (Bool) -> Void
+  ) -> Bool {
+    lock.lock()
+    guard admission.purpose == .unified,
+          admission.generation == generation,
+          scanHandle == admission.handle,
+          let current = entry,
+          current.admission == admission,
+          let close = current.terminalClose else {
+      lock.unlock()
+      return false
+    }
+    lock.unlock()
+    close(completion)
+    return true
   }
 
   func complete(_ admission: IOSCameraAdmission) -> Bool {

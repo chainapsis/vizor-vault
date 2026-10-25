@@ -401,6 +401,15 @@ final class IOSQrFrameCoordinator {
     currentRelease = nil
   }
 
+  func resumeTransferred() -> Bool {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard !active, !inFlight, currentRelease == nil, !addressStopPending else { return false }
+    generation &+= 1
+    lastSubmittedFragment = nil
+    active = true
+    return true
+  }
+
   private func fail(_ code: String, release releaseOnce: IOSQrFrameRelease) {
     currentRelease = releaseOnce
     active = false
@@ -508,6 +517,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   private let captureLifecycle = IOSQrCaptureLifecycle()
   private var observers: [NSObjectProtocol] = []
   private var startRequested = false
+  private var sourceFenced = false
 
   private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(
     submit: { [weak self] fragment, completion in
@@ -583,7 +593,12 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       )
     },
     stopUnified: { [weak self] stopped in
-      self?.closeUnifiedCandidate(stopped)
+      guard let self, let admission = self.cameraAdmission else { return }
+      if self.bridge.unifiedCandidateRequiresTerminalClose(admission) {
+        self.closeUnifiedCandidate(stopped)
+      } else {
+        self.fenceUnifiedCandidate(stopped)
+      }
     }
   )
 
@@ -624,7 +639,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
        !bridge.attachCamera(
          cameraAdmission,
          close: { [weak self] in self?.invalidateAndStop() },
-         transferred: { [weak self] in self?.acceptTransferredAdmission($0) }
+         transferred: { [weak self] in self?.acceptTransferredAdmission($0) },
+         terminalClose: { [weak self] completion in
+           self?.closeTransferredCandidate(completion) ?? completion(false)
+         }
        ) {
       bridge.releaseCamera(cameraAdmission)
       cameraUse?.close(); cameraUse = nil
@@ -682,8 +700,57 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
           current.viewId == admission.viewId,
           current.generation == admission.generation,
           current.handle != admission.handle,
+          sourceFenced,
+          bridge.canStartCamera(admission),
           !captureLifecycle.isClosed() else { return }
     cameraAdmission = admission
+    sourceFenced = false
+    guard bridge.scanPreviewCameraTransferred(current, to: admission),
+          coordinator.resumeTransferred() else {
+      invalidateAndStop()
+      return
+    }
+    let output = metadataOutput, queue = metadataQueue
+    sessionQueue.async { [weak self] in
+      guard let self, !self.captureLifecycle.isClosed() else { return }
+      output.setMetadataObjectsDelegate(self, queue: queue)
+    }
+  }
+
+  private func fenceUnifiedCandidate(_ fenced: @escaping () -> Void) {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard let admission = cameraAdmission,
+          admission.purpose == .unified,
+          !sourceFenced,
+          !captureLifecycle.isClosed() else {
+      emitStartupError("camera_unavailable")
+      return
+    }
+    sourceFenced = true
+    metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
+    metadataQueue.async { [weak self] in
+      DispatchQueue.main.async {
+        guard let self, self.sourceFenced,
+              self.cameraAdmission == admission,
+              self.bridge.confirmUnifiedCameraFenced(admission) else {
+          self?.invalidateAndStop()
+          return
+        }
+        fenced()
+      }
+    }
+  }
+
+  private func closeTransferredCandidate(_ completion: @escaping (Bool) -> Void) {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard let admission = cameraAdmission,
+          admission.purpose == .unified,
+          bridge.retainScanPreviewCameraForSelection(admission),
+          !captureLifecycle.isClosed() else {
+      completion(false)
+      return
+    }
+    stopCapture(releaseAdmission: false) { completion(true) }
   }
 
   private func closeUnifiedCandidate(_ stopped: @escaping () -> Void) {

@@ -4071,7 +4071,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private let surface: IOSAppE2EPreviewSurface
   private let channel: FlutterMethodChannel
   private let bridge: NativeBridge
-  private let admission: IOSCameraAdmission
+  private var admission: IOSCameraAdmission
   private let capture: Int
   private let addressCapture: Int?
   private let retiredAdmission: IOSCameraAdmission?
@@ -4108,15 +4108,17 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   }, stop: { [weak self] in self?.closed = true }, stopAddress: { [weak self] completed in
     guard let self else { return }
     self.closed = true
-    // No sensor exists in this excluded view; only its native stop gate is exercised.
-    precondition(self.bridge.confirmAddressCameraStopped(self.admission))
-    IOSAppE2E.addressStopped(self.addressCapture!)
-    completed()
+    self.stopFixture { _ in
+      // No sensor exists in this excluded view; only its exact stop gate is exercised.
+      precondition(self.bridge.confirmAddressCameraStopped(self.admission))
+      IOSAppE2E.addressStopped(self.addressCapture!)
+      completed()
+    }
   }, stopSharedSpend: { [weak self] stopped in
     guard let self else { return }
     IOSQrTerminalCameraStop.sharedSpend(
       stopPhysical: { completion in
-        self.cameraFixture.stop { _ in completion() }
+        self.stopFixture { _ in completion() }
       },
       confirmStopped: { [weak self] in
         guard let self else { return false }
@@ -4138,12 +4140,20 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     )
   }, stopUnified: { [weak self] stopped in
     guard let self else { return }
+    if !self.bridge.unifiedCandidateRequiresTerminalClose(self.admission) {
+      guard self.bridge.confirmUnifiedCameraFenced(self.admission) else {
+        self.previewUnavailable()
+        return
+      }
+      stopped()
+      return
+    }
     guard self.bridge.retainScanPreviewCameraForSelection(self.admission) else {
       IOSAppE2E.recordPreviewFixture("metadata-close-rejected", purpose: String(describing: self.admission.purpose))
       self.previewUnavailable(); return
     }
     IOSAppE2E.recordPreviewFixture("metadata-close-retained", purpose: String(describing: self.admission.purpose))
-    self.cameraFixture.stop { wasRunning in
+    self.stopFixture { wasRunning in
       precondition(wasRunning)
       let confirmed = self.bridge.confirmUnifiedCameraStopped(self.admission)
       IOSUnifiedScanE2E.stopped(confirmed: confirmed)
@@ -4249,7 +4259,37 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     surface.text = "Injected public UR frames. Camera sensor is not exercised."
     surface.numberOfLines = 0
     super.init()
-    precondition(bridge.attachCamera(admission, close: { [weak self] in self?.stop() }))
+    guard bridge.attachCamera(
+      admission,
+      close: { [weak self] in self?.stop() },
+      transferred: { [weak self] selected in
+        guard let self else { return }
+        let source = self.admission
+        self.admission = selected
+        guard self.bridge.scanPreviewCameraTransferred(source, to: selected),
+              self.coordinator.resumeTransferred() else {
+          self.stop()
+          return
+        }
+      },
+      terminalClose: { [weak self] completion in
+        guard let self,
+              self.bridge.retainScanPreviewCameraForSelection(self.admission) else {
+          completion(false)
+          return
+        }
+        self.stopFixture { _ in completion(true) }
+      }
+    ) else {
+      bridge.releaseCamera(admission)
+      preconditionFailure("E2E camera attachment failed")
+    }
+    guard bridge.registerScanPreviewCameraWork(admission) else {
+      bridge.releaseCamera(admission)
+      preconditionFailure("E2E camera work registration failed")
+    }
+    IOSAppE2E.recordPreviewFixture(
+      "camera-work-registered", purpose: String(describing: admission.purpose))
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(nil); return }
       precondition(call.arguments == nil || call.arguments is NSNull)
@@ -4335,12 +4375,23 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     }
   }
   private func stop() {
+    guard !closed else { return }
     surface.cancelReady()
     closed = true
     coordinator.invalidate()
     if !unifiedStopConfirmed {
-      if admission.purpose == .unified { cameraFixture.stop { _ in } }
+      bridge.scanPreviewCameraClosing(admission)
       bridge.releaseCamera(admission)
+      cameraFixture.stop { [bridge, admission] _ in
+        bridge.scanPreviewCameraDrained(admission)
+      }
+    }
+  }
+  private func stopFixture(_ completion: @escaping (Bool) -> Void) {
+    bridge.scanPreviewCameraClosing(admission)
+    cameraFixture.stop { [bridge, admission] wasRunning in
+      bridge.scanPreviewCameraDrained(admission)
+      completion(wasRunning)
     }
   }
   deinit {

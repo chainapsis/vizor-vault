@@ -116,12 +116,15 @@ final class IOSUnifiedScanCoordinator {
   ) -> Result<[String: Any], IOSVaultFailure>
   typealias AdoptRound = (
     String, VaultRoundScanResult, IOSQrLifetime,
-    IOSVaultStorageGate.Owner, IOSUnifiedCaptureStop
+    IOSVaultStorageGate.Owner, IOSUnifiedCaptureStop?
   ) -> Result<(session: [String: Any], requestState: String), IOSVaultFailure>
   typealias CancelSelected = (
     IOSUnifiedScanCommand.Selection, String, String,
     @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) -> Void
+  typealias CloseCamera = (
+    IOSCameraAdmission, @escaping (IOSUnifiedCaptureStop?) -> Void
+  ) -> Bool
 
   private enum Phase { case scanning, frozen, awaitingHidden, transferring, passive, retiring }
   private final class Operation {
@@ -136,6 +139,7 @@ final class IOSUnifiedScanCoordinator {
     var selection: IOSUnifiedScanCommand.Selection?
     var frame: IOSUnifiedFrozenFrame?
     var stop: IOSUnifiedCaptureStop?
+    var sourceAdmission: IOSCameraAdmission?
     var selectedHandle: String?
     var timer: DispatchWorkItem?
     var lastGuidance: (code: String, network: String?)?
@@ -162,6 +166,8 @@ final class IOSUnifiedScanCoordinator {
   private let registerCamera: (String) -> Bool
   private let clearCamera: (String) -> Void
   private let completeCamera: (IOSCameraAdmission) -> Bool
+  private let closeCamera: CloseCamera
+  private let transferCamera: (IOSCameraAdmission, String) -> Bool
   private let adoptAddress: AdoptAddress
   private let adoptRound: AdoptRound
   private let cancelSelected: CancelSelected
@@ -187,6 +193,8 @@ final class IOSUnifiedScanCoordinator {
     registerCamera: @escaping (String) -> Bool,
     clearCamera: @escaping (String) -> Void,
     completeCamera: @escaping (IOSCameraAdmission) -> Bool,
+    closeCamera: @escaping CloseCamera = { _, _ in false },
+    transferCamera: @escaping (IOSCameraAdmission, String) -> Bool = { _, _ in false },
     adoptAddress: @escaping AdoptAddress,
     adoptRound: @escaping AdoptRound,
     cancelSelected: @escaping CancelSelected,
@@ -201,7 +209,8 @@ final class IOSUnifiedScanCoordinator {
     self.cancelNeutral = cancelNeutral; self.classifyAddress = classifyAddress
     self.selectedNetwork = selectedNetwork
     self.registerCamera = registerCamera; self.clearCamera = clearCamera
-    self.completeCamera = completeCamera; self.adoptAddress = adoptAddress
+    self.completeCamera = completeCamera; self.closeCamera = closeCamera
+    self.transferCamera = transferCamera; self.adoptAddress = adoptAddress
     self.adoptRound = adoptRound; self.cancelSelected = cancelSelected; self.event = event
     self.associatePresentation = associatePresentation
     self.retirePresentation = retirePresentation; self.presentationAbsent = presentationAbsent
@@ -366,6 +375,30 @@ final class IOSUnifiedScanCoordinator {
     return true
   }
 
+  func candidateRequiresTerminalClose(_ admission: IOSCameraAdmission) -> Bool {
+    guard let current = operation, current.phase == .frozen,
+          current.selection == .address,
+          admission.purpose == .unified,
+          admission.handle == current.alias else { return false }
+    return true
+  }
+
+  func cameraFenced(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.phase == .frozen,
+          current.selection == .request,
+          admission.purpose == .unified,
+          admission.handle == current.alias else { return false }
+    current.sourceAdmission = admission
+    current.phase = .awaitingHidden
+    guard let lifetime = current.lifetime.channelValue(now: now()) else {
+      retireNeutral(current, failure: .expired)
+      return false
+    }
+    event(envelope(current, phase: "candidate", result: ["lifetime": lifetime]))
+    return true
+  }
+
   func acknowledgeHidden(
     _ command: IOSUnifiedScanCommand,
     completion: @escaping (Result<[String: Any], IOSVaultFailure>) -> Void
@@ -373,7 +406,8 @@ final class IOSUnifiedScanCoordinator {
     precondition(Thread.isMainThread)
     guard let current = matches(command), current.phase == .awaitingHidden,
           let selection = current.selection, let frame = current.frame,
-          current.stop != nil else { completion(.failure(.cancelled)); return }
+          (selection == .request ? current.sourceAdmission != nil : current.stop != nil)
+    else { completion(.failure(.cancelled)); return }
     if let failure = current.lifetime.failure(now: now()) {
       retireNeutral(current, failure: failure); completion(.failure(failure)); return
     }
@@ -383,11 +417,13 @@ final class IOSUnifiedScanCoordinator {
         self.cancelSelected(selected.selection, current.id, selected.selectedHandle) { _ in }
         return
       }
-      guard self.associatePresentation(current.id, current.alias,
-                                       selected.selectedHandle, selection.rawValue) else {
-        self.cancelSelected(selection, current.id, selected.selectedHandle) { _ in }
-        self.retireNeutral(current, failure: .storage)
-        completion(.failure(.storage)); return
+      let terminalCapture = selected.selection == .address || selected.requestState == "scanReady"
+      if terminalCapture && !self.associatePresentation(
+        current.id, current.alias, selected.selectedHandle, selection.rawValue
+      ) {
+          self.cancelSelected(selection, current.id, selected.selectedHandle) { _ in }
+          self.retireNeutral(current, failure: .storage)
+          completion(.failure(.storage)); return
       }
       current.frame?.close(); current.frame = nil
       current.selectedHandle = selected.selectedHandle
@@ -456,21 +492,40 @@ final class IOSUnifiedScanCoordinator {
     case .request:
       adoptRoundNative(current.handle, frame) { result in
         guard self.operation === current, current.phase == .transferring,
-              let result, let stop = current.stop else {
+              let result else {
           fail(self.operation === current ? .storage : .cancelled); return
         }
-        switch self.adoptRound(
-          current.id, result, current.lifetime, current.storageOwner, stop) {
-        case .failure(let failure): fail(failure)
-        case .success(let selected):
-          guard let handle = IOSUnifiedScanCommand.identity(selected.session["handle"]) else {
-            fail(.storage); return
+        let adopt: (IOSUnifiedCaptureStop?) -> Void = { stop in
+          guard self.operation === current, current.phase == .transferring else {
+            fail(.cancelled)
+            return
           }
-          receive(SelectionSession(
-            selection: .request, selectedHandle: handle,
-            session: selected.session, requestState: selected.requestState,
-            progress: ["uniqueFragments": result.unique_fragments,
-                       "expectedFragments": result.expected_fragments]))
+          switch self.adoptRound(
+            current.id, result, current.lifetime, current.storageOwner, stop) {
+          case .failure(let failure): fail(failure)
+          case .success(let selected):
+            guard let handle = IOSUnifiedScanCommand.identity(selected.session["handle"]) else {
+              fail(.storage); return
+            }
+            receive(SelectionSession(
+              selection: .request, selectedHandle: handle,
+              session: selected.session, requestState: selected.requestState,
+              progress: ["uniqueFragments": result.unique_fragments,
+                         "expectedFragments": result.expected_fragments]))
+          }
+        }
+        if result.status == 0, result.frame_state == 3 {
+          guard let admission = current.sourceAdmission,
+                self.closeCamera(admission, { stop in
+                  guard let stop else { fail(.storage); return }
+                  current.stop = stop
+                  adopt(stop)
+                }) else {
+            fail(.storage)
+            return
+          }
+        } else {
+          adopt(nil)
         }
       }
     }
@@ -479,9 +534,17 @@ final class IOSUnifiedScanCoordinator {
   func acknowledgeSelection(_ command: IOSUnifiedScanCommand) -> Result<[String: Any], IOSVaultFailure> {
     precondition(Thread.isMainThread)
     guard let current = matches(command), current.phase == .passive,
+          let selectedHandle = command.selectedHandle,
           current.selection == command.selection,
-          current.selectedHandle == command.selectedHandle else { return .failure(.cancelled) }
+          current.selectedHandle == selectedHandle else { return .failure(.cancelled) }
+    if command.selection == .request, current.stop == nil {
+      guard let admission = current.sourceAdmission,
+            transferCamera(admission, selectedHandle) else {
+        return .failure(.storage)
+      }
+    }
     current.timer?.cancel(); current.stop = nil
+    current.sourceAdmission = nil
     operation = nil
     return .success([
       "version": 1, "id": current.id, "handle": current.alias,
@@ -552,6 +615,17 @@ final class IOSUnifiedScanCoordinator {
     current.stop = nil
     operation = nil
     return true
+  }
+
+  func beginSelectedCleanup(
+    _ selection: IOSUnifiedScanCommand.Selection, id: String
+  ) {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.phase == .passive,
+          current.id == id, current.selection == selection,
+          current.stop == nil, current.sourceAdmission != nil else { return }
+    clearCamera(current.alias)
+    current.sourceAdmission = nil
   }
 
   func cancel(_ command: IOSUnifiedScanCommand) -> [String: Any] {
@@ -626,6 +700,10 @@ final class IOSUnifiedScanCoordinator {
       hasCleanupFault = true; current.storageOwner.block(); return
     }
     current.phase = .retiring; current.timer?.cancel(); current.frame?.close(); current.frame = nil
+    if current.stop == nil, current.sourceAdmission != nil {
+      clearCamera(current.alias)
+      current.sourceAdmission = nil
+    }
     retirePresentation(current.id) {
       guard self.operation === current else { return }
       if !self.presentationAbsent(current.id) {
