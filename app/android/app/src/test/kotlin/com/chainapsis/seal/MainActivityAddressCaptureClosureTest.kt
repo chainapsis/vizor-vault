@@ -25,6 +25,8 @@ class MainActivityAddressCaptureClosureTest {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner(); val use = owner.acquireUse()
         val record: ScanCaptureRecord
+        val scheduler = RoundScheduler()
+        val addresses: AndroidVaultAddressScan
         var releases = 0
         init {
             val registry = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply { isAccessible = true }.get(activity) as CameraAdmissionRegistry
@@ -47,7 +49,6 @@ class MainActivityAddressCaptureClosureTest {
             val scope = scopeClass.declaredConstructors.single().apply { isAccessible = true }.newInstance(kind, id, owner, 1L)
             MainActivity::class.java.getDeclaredField("nativeScope").apply { isAccessible = true }.set(activity, scope)
             MainActivity::class.java.getDeclaredField("currentCapture").apply { isAccessible = true }.set(activity, record)
-            val scheduler = RoundScheduler()
             val vault = AndroidVaultCoordinator({ error("No protected store access") }, AndroidRustAdmission(),
                 object : VaultAuthenticator {
                     override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
@@ -55,9 +56,14 @@ class MainActivityAddressCaptureClosureTest {
                 }, scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                     arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
                 { owner }, {})
-            val addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { registry.hasOwner },
+            addresses = AndroidVaultAddressScan(vault, scheduler, { true }, { registry.hasOwner },
                 { error("No new scan") }, { addressClassification() }, { false }, { registry.clearHandle(it)?.invoke() },
                 { 0 }, {}, { 2 })
+            val lease = AndroidQrLifetimeLease(ByteArray(32) { 0x34 }, AndroidQrLifetime.Untimed)
+            try {
+                addresses.adoptCandidate(id, lease, syntheticReceiveAddress(),
+                    UnifiedCaptureStop(source, physical).transfer(physical), 2).getOrThrow()
+            } finally { lease.close() }
             MainActivity::class.java.getDeclaredField("addressScans\$delegate").apply { isAccessible = true }.set(activity, lazyOf(addresses))
         }
         fun args() = mapOf<String, Any?>("version" to 1, "id" to id)
@@ -68,19 +74,35 @@ class MainActivityAddressCaptureClosureTest {
             return result
         }
     }
-    @Test fun preparedAddressCancellationConsumesOnlyItsAliasAndKeepsCustodyThroughBothHiddenBoundaries() {
+    @Test fun preparedAddressUsesActualCancelCameraAckThenFreshLogicalSdkHiddenOrder() {
         val f = Fixture()
         val cancelled = f.call("handleAddressCloseCall", "cancelVaultAddressScan", f.args())
+        f.scheduler.drain()
         assertNull(cancelled.error); assertNotNull(cancelled.value)
         assertFalse(f.record.acknowledgeSelection(f.record.source, f.selected, "address"))
-        assertNull(f.record.selectedMailbox); assertTrue(f.owner.isCurrent)
-        val sdkHidden = f.call("handleAddressCloseCall", "acknowledgeVaultAddressScanHidden", f.args())
-        assertNull(sdkHidden.error); assertTrue(f.owner.isCurrent)
-        assertFalse(f.record.presentationReleased); assertEquals(0, f.releases)
-        val rendered = f.call("handleScanPresentationCall", "acknowledgeScanPresentation",
+        assertNull(f.record.selectedMailbox); assertTrue(f.owner.isCurrent); assertTrue(f.addresses.hasOwner)
+        val cameraHidden = f.call("handleScanPresentationCall", "acknowledgeScanPresentation",
             f.args() + mapOf("handle" to f.selected, "selection" to "address"))
-        assertNull(rendered.error); assertEquals("hidden", (rendered.value as Map<*, *>)["status"])
-        assertFalse(f.owner.isCurrent); assertEquals(1, f.releases)
+        assertNull(cameraHidden.error); assertEquals(1, f.releases)
+        assertTrue("Camera-hidden is not logical address-result-hidden", f.owner.isCurrent)
+        assertTrue(f.addresses.hasOwner)
+        val sdkHidden = f.call("handleAddressCloseCall", "acknowledgeVaultAddressScanHidden", f.args())
+        f.scheduler.drain()
+        assertNull(sdkHidden.error); assertFalse(f.addresses.hasOwner); assertFalse(f.owner.isCurrent)
+    }
+    @Test fun cachedCameraReceiptBeforeCancelStillNeedsAFreshLogicalHiddenReceipt() {
+        val f = Fixture()
+        val camera = f.args() + mapOf("handle" to f.selected, "selection" to "address")
+        f.call("handleScanPresentationCall", "acknowledgeScanPresentation", camera)
+        assertTrue(f.record.presentationReleased); assertTrue(f.owner.isCurrent)
+        f.call("handleAddressCloseCall", "cancelVaultAddressScan", f.args()); f.scheduler.drain()
+        // The Dart callback may just join its cached success here: no new camera RPC.
+        assertTrue(f.owner.isCurrent); assertTrue(f.addresses.hasOwner)
+        assertEquals(1, f.releases)
+        val logical = f.call("handleAddressCloseCall", "acknowledgeVaultAddressScanHidden", f.args())
+        f.scheduler.drain()
+        assertNull(logical.error); assertFalse(f.owner.isCurrent); assertFalse(f.addresses.hasOwner)
+        assertEquals(1, f.releases)
     }
     @Test fun foreignAddressCancellationCannotConsumeTheCurrentPreparedAlias() {
         val f = Fixture()
