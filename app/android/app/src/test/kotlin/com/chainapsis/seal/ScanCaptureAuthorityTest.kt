@@ -9,8 +9,9 @@ class ScanCaptureAuthorityTest {
     private val selected = "3".repeat(64)
     private class Resources : ScanCaptureResources {
         var stops = 0; var releases = 0
+        var releasing: (ScanCaptureRecord) -> Unit = {}
         override fun stop(record: ScanCaptureRecord) { stops++ }
-        override fun releasePresentation(record: ScanCaptureRecord) { releases++ }
+        override fun releasePresentation(record: ScanCaptureRecord) { releases++; releasing(record) }
     }
     private val resources = Resources()
     private val record = ScanCaptureRecord(source, resources)
@@ -122,5 +123,24 @@ class ScanCaptureAuthorityTest {
         assertTrue(joined)
         assertEquals(VaultFailureCode.NETWORK_MISMATCH, record.failure)
         assertFalse(record.presentationReleased)
+    }
+
+    @Test fun presentationReleaseIsCommittedOnlyAfterSuccessAndFaultRetainsExactResources() {
+        adopt()
+        record.cancelSource(source) {}
+        drained()
+        resources.releasing = {
+            assertFalse(it.presentationReleased)
+            assertTrue(it.closedAndDrained)
+            error("Synthetic release failure")
+        }
+        assertFalse(record.acknowledgeHidden(source.id, selected, "request"))
+        assertFalse(record.presentationReleased)
+        assertTrue(record.hasCleanupFault)
+        val field = ScanCaptureRecord::class.java.getDeclaredField("resources").apply { isAccessible = true }
+        assertSame(resources, field.get(record))
+        var failed = false
+        record.cancelSource(source) { failed = it.isFailure }
+        assertTrue(failed)
     }
 }

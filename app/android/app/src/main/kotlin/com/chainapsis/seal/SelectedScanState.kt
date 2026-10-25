@@ -52,7 +52,7 @@ internal class SelectedScanMailbox(
         val nextLifetime = tighten(observed)
         if (phase != "scanning") return false
         if (unique < this.unique) fault()
-        val changed = unique != this.unique || expected != this.expected
+        val changed = unique != this.unique || expected != this.expected || nextLifetime != lifetime
         this.lifetime = nextLifetime
         if (!changed) return false
         advance()
@@ -66,6 +66,12 @@ internal class SelectedScanMailbox(
         if (!capture.closedAndDrained) fault()
         val nextLifetime = tighten(observed)
         if (phase == "scanReady" && this.unique == unique && this.expected == expected) {
+            if (nextLifetime != lifetime) {
+                advance()
+                consumed = false
+                lifetime = nextLifetime
+                return true
+            }
             lifetime = nextLifetime
             return false
         }
@@ -94,17 +100,16 @@ internal class SelectedScanMailbox(
     @Synchronized fun read(key: SelectedScanBinding, now: Long): Map<String, Any?> {
         exact(key, allowRetired = true)
         if (retired) return base() + mapOf("status" to "retired")
-        if (phase in setOf("scanning", "scanReady") && lifetime.failure(now) != null) {
-            failure(key, "error", VaultFailureCode.EXPIRED)
-        }
+        reconcileExpiry(now)
         val result = base() + mapOf("status" to "snapshot", "revision" to revision, "phase" to phase, "consumed" to consumed)
         return if (phase in setOf("error", "revoked")) result + mapOf("code" to checkNotNull(code).name.lowercase(Locale.ROOT))
         else result + mapOf("progress" to mapOf("uniqueFragments" to unique, "expectedFragments" to expected),
             "lifetime" to (lifetime.channelValue(now) ?: throw VaultFailure(VaultFailureCode.EXPIRED)))
     }
 
-    @Synchronized fun consume(key: SelectedScanBinding, requested: Int): Map<String, Any?> {
+    @Synchronized fun consume(key: SelectedScanBinding, requested: Int, now: Long): Map<String, Any?> {
         exact(key)
+        reconcileExpiry(now)
         if (requested !in 1..revision) throw VaultFailure(VaultFailureCode.CANCELLED)
         if (requested != revision) return base() + mapOf("revision" to revision, "status" to "changed")
         if (phase == "scanning") throw VaultFailure(VaultFailureCode.BUSY)
@@ -125,6 +130,12 @@ internal class SelectedScanMailbox(
     }
 
     private fun base(): Map<String, Any?> = mapOf("version" to 1, "id" to binding.id, "handle" to binding.handle)
+    private fun reconcileExpiry(now: Long) {
+        if (phase in setOf("scanning", "scanReady") && lifetime.failure(now) != null) {
+            advance()
+            phase = "error"; code = VaultFailureCode.EXPIRED; consumed = false
+        }
+    }
     private fun exact(key: SelectedScanBinding, allowRetired: Boolean = false) {
         if (key != binding || retired && !allowRetired) throw VaultFailure(VaultFailureCode.CANCELLED)
     }

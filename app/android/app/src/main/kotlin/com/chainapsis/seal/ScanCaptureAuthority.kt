@@ -23,7 +23,7 @@ internal class ScanCaptureRecord(
     val source: ScanCaptureSource,
     resources: ScanCaptureResources,
 ) : ScanCaptureCloseState {
-    private enum class Phase { SOURCE_ACTIVE, FENCING, QUIESCENT, SELECTED_PAUSED, SELECTED_ACTIVE, CLOSING, CLOSED, RELEASED }
+    private enum class Phase { SOURCE_ACTIVE, FENCING, QUIESCENT, SELECTED_PAUSED, SELECTED_ACTIVE, CLOSING, CLOSED, RELEASING, RELEASED }
     private enum class Alias { ACTIVE, CANCEL_CONSUMED, RECONCILED }
     private val gate = Any()
     private var resources: ScanCaptureResources? = resources
@@ -46,7 +46,7 @@ internal class ScanCaptureRecord(
     private var captureUseClosed = false
     private var cleanupFault = false
     private var firstFailure: VaultFailureCode? = null
-    override val closedAndDrained get() = synchronized(gate) { !cleanupFault && phase in setOf(Phase.CLOSED, Phase.RELEASED) }
+    override val closedAndDrained get() = synchronized(gate) { !cleanupFault && phase in setOf(Phase.CLOSED, Phase.RELEASING, Phase.RELEASED) }
     override val presentationReleased get() = synchronized(gate) { !cleanupFault && phase == Phase.RELEASED }
     val hasCleanupFault get() = synchronized(gate) { cleanupFault }
     val failure get() = synchronized(gate) { firstFailure }
@@ -155,7 +155,7 @@ internal class ScanCaptureRecord(
     private fun requestClose(completion: (Result<Unit>) -> Unit): ScanCaptureResources? {
         if (waiters.size >= MAX_JOINERS) throw VaultFailure(VaultFailureCode.BUSY)
         waiters.add(completion)
-        if (phase in setOf(Phase.CLOSED, Phase.RELEASED)) return null
+        if (phase in setOf(Phase.CLOSED, Phase.RELEASING, Phase.RELEASED)) return null
         phase = Phase.CLOSING
         fences.clear()
         if (stopRequested) return null
@@ -190,11 +190,17 @@ internal class ScanCaptureRecord(
         synchronized(gate) {
             if (id != source.id || selected != handle || selection != kind || !closedAndDrained) return false
             if (phase == Phase.RELEASED) return true
-            phase = Phase.RELEASED
-            owner = resources; resources = null
+            if (phase == Phase.RELEASING) return false
+            phase = Phase.RELEASING
+            owner = resources
         }
         try { owner?.releasePresentation(this) } catch (_: Exception) { failCleanup(); return false }
+        synchronized(gate) {
+            if (cleanupFault || phase != Phase.RELEASING) return false
+            phase = Phase.RELEASED; resources = null
+        }
         binding?.let { mailbox?.retire(it) }
+        progress()
         return true
     }
     fun acknowledgeCancelledHidden(expected: ScanCaptureSource): Boolean {
@@ -202,11 +208,17 @@ internal class ScanCaptureRecord(
         synchronized(gate) {
             if (expected != source || alias != Alias.CANCEL_CONSUMED || !closedAndDrained) return false
             if (phase == Phase.RELEASED) return true
-            phase = Phase.RELEASED
-            owner = resources; resources = null
+            if (phase == Phase.RELEASING) return false
+            phase = Phase.RELEASING
+            owner = resources
         }
         try { owner?.releasePresentation(this) } catch (_: Exception) { failCleanup(); return false }
+        synchronized(gate) {
+            if (cleanupFault || phase != Phase.RELEASING) return false
+            phase = Phase.RELEASED; resources = null
+        }
         binding?.let { mailbox?.retire(it) }
+        progress()
         return true
     }
     private fun checkSource(expected: ScanCaptureSource) {

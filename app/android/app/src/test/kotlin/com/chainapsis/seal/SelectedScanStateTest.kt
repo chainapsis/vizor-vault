@@ -35,8 +35,8 @@ class SelectedScanStateTest {
         val readyBox = mailbox()
         readyBox.ready(key, 3, 3, AndroidQrLifetime.Untimed)
         val revision = readyBox.read(key, 1)["revision"] as Int
-        assertEquals("consumed", readyBox.consume(key, revision)["status"])
-        assertEquals("consumed", readyBox.consume(key, revision)["status"])
+        assertEquals("consumed", readyBox.consume(key, revision, 0)["status"])
+        assertEquals("consumed", readyBox.consume(key, revision, 0)["status"])
         assertEquals(true, readyBox.read(key, 2)["consumed"])
         assertEquals("scanReady", readyBox.read(key, 2)["phase"])
         readyBox.progress(key, 3, 3, AndroidQrLifetime.Untimed)
@@ -49,7 +49,7 @@ class SelectedScanStateTest {
         box.ready(key, 3, 3, AndroidQrLifetime.Untimed)
         val old = box.read(key, 0)["revision"] as Int
         box.failure(key, "error", VaultFailureCode.NETWORK_MISMATCH)
-        assertEquals("changed", box.consume(key, old)["status"])
+        assertEquals("changed", box.consume(key, old, 0)["status"])
         val failure = box.read(key, 1)
         assertEquals(setOf("version", "id", "handle", "status", "revision", "phase", "consumed", "code"), failure.keys)
         assertEquals("network_mismatch", failure["code"])
@@ -78,7 +78,7 @@ class SelectedScanStateTest {
         val box = mailbox()
         closure.closedAndDrained = true
         box.ready(key, 3, 3, AndroidQrLifetime.Untimed)
-        box.consume(key, box.read(key, 0)["revision"] as Int)
+        box.consume(key, box.read(key, 0)["revision"] as Int, 0)
         try { box.retire(key); fail("Hidden debt was discarded") }
         catch (_: VaultFailure) { }
         assertEquals("scanReady", box.read(key, 0)["phase"])
@@ -86,4 +86,48 @@ class SelectedScanStateTest {
         box.retire(key)
         assertEquals(mapOf("version" to 1, "id" to key.id, "handle" to key.handle, "status" to "retired"), box.read(key, 0))
     }
+
+    @Test fun actualDeadlineTighteningChangesRevisionButReadTimePassageDoesNot() {
+        val box = mailbox(AndroidQrLifetime.Timed(1000))
+        val first = box.read(key, 10)["revision"] as Int
+        box.progress(key, 1, 3, AndroidQrLifetime.Timed(900))
+        assertTrue((box.read(key, 20)["revision"] as Int) > first)
+        assertEquals("changed", box.consume(key, first, 0)["status"])
+        closure.closedAndDrained = true
+        box.ready(key, 3, 3, AndroidQrLifetime.Timed(900))
+        val ready = box.read(key, 30)["revision"] as Int
+        box.ready(key, 3, 3, AndroidQrLifetime.Timed(800))
+        assertEquals("changed", box.consume(key, ready, 0)["status"])
+        val current = box.read(key, 40)["revision"]
+        assertEquals(current, box.read(key, 50)["revision"])
+    }
+
+    @Test fun actualExpiryReconcilesConsumedReadyWithoutInventingRemainingLifetime() {
+        closure.closedAndDrained = true
+        val box = mailbox(AndroidQrLifetime.Timed(100))
+        box.ready(key, 3, 3, AndroidQrLifetime.Timed(100))
+        val revision = box.read(key, 10)["revision"] as Int
+        box.consume(key, revision, 20)
+        assertEquals(true, box.read(key, 99)["consumed"])
+        assertEquals("changed", box.consume(key, revision, 100)["status"])
+        val expired = box.read(key, 101)
+        assertEquals("error", expired["phase"])
+        assertEquals("expired", expired["code"])
+        assertEquals(false, expired["consumed"])
+        assertFalse(expired.containsKey("lifetime"))
+        assertFalse(expired.containsKey("progress"))
+        assertFalse(closure.presentationReleased)
+        assertEquals(expired["revision"], box.read(key, 10000)["revision"])
+    }
+
+    @Test fun earlierFailureOutlivesDeadlineAndUntimedNeverExpires() {
+        val box = mailbox(AndroidQrLifetime.Timed(100))
+        box.failure(key, "error", VaultFailureCode.NETWORK_MISMATCH)
+        val revision = box.read(key, 10)["revision"]
+        assertEquals("network_mismatch", box.read(key, 10000)["code"])
+        assertEquals(revision, box.read(key, 10000)["revision"])
+        val untimed = mailbox()
+        assertEquals("scanning", untimed.read(key, Long.MAX_VALUE)["phase"])
+    }
+
 }
