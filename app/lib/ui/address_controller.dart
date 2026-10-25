@@ -496,9 +496,8 @@ class AddressController extends ChangeNotifier {
       await _hiddenFrame();
       if (current.selectedPresentation) {
         await _confirmSelectedPresentation(current);
-      } else {
-        await _service.acknowledgeHidden(current.id);
       }
+      await _service.acknowledgeHidden(current.id);
     } catch (_) {
       _cleanupFault = true;
     }

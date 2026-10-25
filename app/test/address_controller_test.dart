@@ -19,18 +19,21 @@ void main() {
   late AddressController controller;
   late Duration now;
   Completer<void>? hidden;
+  Future<void> Function()? hiddenWait;
   var disposed = false;
   setUp(() {
     service = RecordingAddressService();
     camera = RequestCamera();
     now = Duration.zero;
     hidden = null;
+    hiddenWait = null;
     disposed = false;
     controller = AddressController(
       service,
       camera: camera,
       now: () => now,
-      waitForHiddenFrame: () => hidden?.future ?? Future<void>.value(),
+      waitForHiddenFrame:
+          () => hiddenWait?.call() ?? hidden?.future ?? Future<void>.value(),
     );
   });
   tearDown(() async {
@@ -140,7 +143,13 @@ void main() {
     () async {
       final trace = <String>[];
       hidden = Completer<void>();
-      service.onCancel = (_) async => trace.add('native-absent');
+      hiddenWait = () async {
+        trace.add('hidden-start');
+        await hidden!.future;
+        trace.add('hidden-done');
+      };
+      service.onCancel = (_) async => trace.add('native-cancel');
+      service.onAcknowledge = (_) async => trace.add('sdk-hidden');
       controller.prepareUnifiedSelection(
         AddressScanSession.fromReply({
           'version': 1,
@@ -154,15 +163,23 @@ void main() {
       final first = controller.closePresentation();
       final second = controller.closePresentation();
       await settle();
-      expect(trace, ['native-absent']);
+      expect(trace, ['native-cancel', 'hidden-start']);
       expect(service.acknowledgements, isEmpty);
+      expect(service.retiring, {'3' * 64});
 
       hidden!.complete();
       expect(await first, PrivateCloseOutcome.released);
       expect(await second, PrivateCloseOutcome.released);
-      expect(trace, ['native-absent', 'presentation-ack']);
+      expect(trace, [
+        'native-cancel',
+        'hidden-start',
+        'hidden-done',
+        'presentation-ack',
+        'sdk-hidden',
+      ]);
       expect(service.cancellations, ['3' * 64]);
-      expect(service.acknowledgements, isEmpty);
+      expect(service.acknowledgements, ['3' * 64]);
+      expect(service.retiring, isEmpty);
 
       var successorConfirmations = 0;
       controller.prepareUnifiedSelection(
@@ -176,6 +193,7 @@ void main() {
       );
       expect(await controller.closePresentation(), PrivateCloseOutcome.released);
       expect(successorConfirmations, 1);
+      expect(service.acknowledgements, ['3' * 64, '5' * 64]);
     },
   );
 
@@ -204,7 +222,8 @@ void main() {
 
       expect(await controller.closePresentation(), PrivateCloseOutcome.released);
       expect(confirmations, 1);
-      expect(service.acknowledgements, isEmpty);
+      expect(service.acknowledgements, ['7' * 64]);
+      expect(service.retiring, isEmpty);
     },
   );
 
@@ -245,25 +264,86 @@ void main() {
       await rendered;
       expect(await cleanup, PrivateCloseOutcome.released);
       expect(confirmations, 1);
+      expect(service.acknowledgements, ['9' * 64]);
+      expect(service.retiring, isEmpty);
     },
   );
 
   test(
-    'selected address presentation ACK failure stays blocked',
+    'cleanup owns capture ACK after an early rendered attempt returns',
     () async {
-      controller.prepareUnifiedSelection(
+      final hiddenFrames = <Completer<void>>[];
+      var blockFrames = false;
+      hiddenWait = () {
+        if (!blockFrames) return Future<void>.value();
+        final frame = Completer<void>();
+        hiddenFrames.add(frame);
+        return frame.future;
+      };
+      var confirmations = 0;
+      final adoption = controller.prepareUnifiedSelection(
         AddressScanSession.fromReply({
           'version': 1,
           'id': 'b' * 64,
           'handle': 'c' * 64,
           'lifetime': {'kind': 'untimed'},
         }, 'b' * 64),
-        confirmPresentation: () async {
-          throw const NativeFailure('invalid_scan_presentation_receipt');
-        },
+        confirmPresentation: () async => confirmations++,
+      );
+      controller.commitUnifiedSelection(
+        controller.prepareUnifiedSelectionCommit(
+          adoption,
+          const UntimedQrLifetime(),
+        ),
+      );
+      await settle();
+
+      blockFrames = true;
+      final rendered = controller.acknowledgeRenderedResult(
+        controller.verification!,
+      );
+      await settle();
+      expect(hiddenFrames, hasLength(1));
+      final cleanup = controller.closePresentation();
+      await settle();
+      expect(hiddenFrames, hasLength(2));
+      expect(service.retiring, {'b' * 64});
+
+      hiddenFrames.first.complete();
+      await rendered;
+      expect(confirmations, 0);
+      hiddenFrames.last.complete();
+      expect(await cleanup, PrivateCloseOutcome.released);
+      expect(confirmations, 1);
+      expect(service.acknowledgements, ['b' * 64]);
+      expect(service.retiring, isEmpty);
+    },
+  );
+
+  test(
+    'selected address SDK hidden ACK failure stays blocked without duplication',
+    () async {
+      var confirmations = 0;
+      service.onAcknowledge = (_) async {
+        throw const NativeFailure('vault_storage');
+      };
+      controller.prepareUnifiedSelection(
+        AddressScanSession.fromReply({
+          'version': 1,
+          'id': 'd' * 64,
+          'handle': 'e' * 64,
+          'lifetime': {'kind': 'untimed'},
+        }, 'd' * 64),
+        confirmPresentation: () async => confirmations++,
       );
 
-      expect(await controller.closePresentation(), PrivateCloseOutcome.failed);
+      final first = controller.closePresentation();
+      final second = controller.closePresentation();
+      expect(await first, PrivateCloseOutcome.failed);
+      expect(await second, PrivateCloseOutcome.failed);
+      expect(confirmations, 1);
+      expect(service.acknowledgements, ['d' * 64]);
+      expect(service.retiring, {'d' * 64});
       expect(controller.hasCleanupFault, isTrue);
       expect(controller.phase, AddressPhase.blocked);
       expect(controller.message, AddressController.cleanupMessage);
@@ -271,10 +351,10 @@ void main() {
         () => controller.prepareUnifiedSelection(
           AddressScanSession.fromReply({
             'version': 1,
-            'id': 'd' * 64,
-            'handle': 'e' * 64,
+            'id': 'f' * 64,
+            'handle': '0' * 64,
             'lifetime': {'kind': 'untimed'},
-          }, 'd' * 64),
+          }, 'f' * 64),
           confirmPresentation: () async {},
         ),
         throwsA(isA<NativeFailure>()),

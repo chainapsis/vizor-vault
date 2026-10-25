@@ -429,7 +429,8 @@ void main() {
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.byType(StorageScreen), findsNothing);
       expect(result.isClosed, isTrue);
-      expect(service.acknowledgements, isEmpty);
+      expect(service.acknowledgements, [unified.session.id]);
+      expect(service.retiring, isEmpty);
       expect(
         unified.presentationAcknowledgements,
         [
