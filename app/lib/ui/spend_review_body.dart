@@ -31,13 +31,20 @@ class SigningRoundReviewBody extends StatelessWidget {
       );
     }
     if (review.members.length == 1) {
+      final memberReview = review.members.single.review.review;
+      final multiRoundMove =
+          review.roundCount > 1 &&
+          (memberReview.orchardToIronwoodOutput != null ||
+              (memberReview.payments.isEmpty &&
+                  memberReview.internalOutputs.isNotEmpty));
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SpendReviewBody(
-            review: review.members.single.review.review,
+            review: memberReview,
             accountName: accountName,
             showSigningAccount: showSigningAccount,
+            actionOverride: multiRoundMove ? 'Move' : null,
           ),
           if (review.intermediates.isNotEmpty)
             _RoundDependencies(review: review),
@@ -226,10 +233,7 @@ class _RoundMemberDetails extends StatelessWidget {
       ].indexed)
         if (output.memo case final memo?) ...[
           Text('Raw memo bytes · Output ${index + 1}'),
-          HazeChunkedValue(
-            memo.hex,
-            semanticsLabel: 'Raw memo bytes, ${memo.hex}',
-          ),
+          ReviewMemoBytes(rawHex: memo.hex),
         ],
       if (review.scope case final DependentSpendScope scope) ...[
         HazeFactRow(
@@ -370,12 +374,14 @@ class SpendReviewBody extends StatelessWidget {
     this.showFee = true,
     this.showDebit = true,
     this.showSigningAccount = true,
+    this.actionOverride,
   });
 
   final SpendReview review;
   final AccountDisplayName accountName;
   final bool showValueFlow;
   final bool showResult, showFee, showDebit, showSigningAccount;
+  final String? actionOverride;
 
   @override
   Widget build(BuildContext context) {
@@ -539,13 +545,15 @@ class SpendReviewBody extends StatelessWidget {
                 showResult: showResult,
                 showFee: showFee,
                 crossPoolAmountsPublic: showsCrossPoolAmounts,
-                action: migrationOutput != null
-                    ? 'Move'
-                    : review.payments.isNotEmpty
-                    ? 'Send'
-                    : review.transparentInputs.isNotEmpty
-                    ? 'Shield'
-                    : 'Keep',
+                action:
+                    actionOverride ??
+                    (migrationOutput != null
+                        ? 'Move'
+                        : review.payments.isNotEmpty
+                        ? 'Send'
+                        : review.transparentInputs.isNotEmpty
+                        ? 'Shield'
+                        : 'Keep'),
               ),
             ),
           ],

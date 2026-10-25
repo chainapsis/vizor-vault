@@ -101,7 +101,7 @@ void main() {
           await tester.ensureVisible(find.text('Details for support'));
           await tester.tap(find.text('Details for support'));
           await tester.pumpAndSettle();
-          expect(find.text('Storage inspection code: APP-I03'), findsOneWidget);
+          expect(find.text('Code: APP-I03'), findsOneWidget);
           expect(vault.inspections, 1);
           expect(native.calls, isEmpty);
           await _capture(

@@ -80,7 +80,7 @@ void main() {
         VaultProblemKind.authenticationRequired,
       );
       expect(find.text('Wallet locked'), findsOneWidget);
-      expect(find.textContaining('Storage inspection code:'), findsNothing);
+      expect(find.textContaining('Code:'), findsNothing);
       expect(find.text('Trouble unlocking?'), findsOneWidget);
       expect(find.text('Review recovery steps'), findsNothing);
       expect(find.text('Remove wallet from this phone'), findsNothing);
@@ -162,7 +162,7 @@ void main() {
       VaultProblemKind.authenticationRequired,
     );
     expect(find.text('Wallet locked'), findsOneWidget);
-    expect(find.textContaining('Storage inspection code:'), findsNothing);
+    expect(find.textContaining('Code:'), findsNothing);
     expect(find.text('Review recovery steps'), findsNothing);
     expect(find.text('Remove wallet from this phone'), findsNothing);
 

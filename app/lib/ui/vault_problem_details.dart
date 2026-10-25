@@ -62,7 +62,7 @@ class VaultProblemDetails extends StatelessWidget {
             'Storage inspection diagnostic: ${inventoryDiagnostic.phase} / '
             '${inventoryDiagnostic.reason}',
           ),
-        if (code != null) Text('Storage inspection code: ${code.wireId}'),
+        if (code != null) Text('Code: ${code.wireId}'),
         if (retirementDiagnostic != null) ...[
           Text('Removal phase: ${retirementDiagnostic.phase}'),
           if (retirementDiagnostic.osStatus case final status?)

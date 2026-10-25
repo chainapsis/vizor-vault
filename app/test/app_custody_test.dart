@@ -468,10 +468,7 @@ void main() {
       await app.launchRecovery(RecoveryMode.create);
       expect(app.stage, AppStage.storageBlocked);
       expect(app.storageProblem.title, 'Wallet setup could not be confirmed');
-      expect(
-        app.storageProblem.description,
-        isNot(contains('Storage inspection code:')),
-      );
+      expect(app.storageProblem.description, isNot(contains('Code:')));
       expect(
         app.storageProblem.inspectionCode,
         VaultInspectionCode.iosAccessibilityMismatch,
@@ -491,10 +488,7 @@ void main() {
       vault.profile = RecoveryProfile.androidStrongBox.wireId;
       await app.refreshInventory();
       expect(app.stage, AppStage.shell);
-      expect(
-        app.storageProblem.description,
-        isNot(contains('Storage inspection code:')),
-      );
+      expect(app.storageProblem.description, isNot(contains('Code:')));
     },
   );
 

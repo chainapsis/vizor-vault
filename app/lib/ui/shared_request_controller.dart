@@ -170,8 +170,8 @@ final class SharedRequestController extends ChangeNotifier {
       'Vizor Vault could not finish closing this step. Close and reopen the app.';
   static const walletAccessMessage =
       'Could not open your wallet on this phone. Review recovery steps before trying again.';
-  static String get wrongNetworkMessage =>
-      'This request uses a different network. Switch to ${kSignerNetwork == 'mainnet' ? 'Testnet' : 'Mainnet'} in Settings, then scan it again.';
+  static const wrongNetworkMessage =
+      'The signing network could not be verified.';
   static const resourceLimitMessage =
       'This request exceeds the supported limits. Return to your wallet app to prepare a new request.';
   static const unsupportedAddressMessage =

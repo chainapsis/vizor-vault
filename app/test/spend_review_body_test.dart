@@ -75,7 +75,7 @@ void main() {
       if (scenario == 'empty-memo') {
         expect(find.text('Empty memo'), findsOneWidget);
       }
-      expect(find.text('Total leaving Account 0'), findsOneWidget);
+      expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
       expect(find.text('Network fee'), findsOneWidget);
       for (final payment in review.payments) {
         expect(
@@ -102,7 +102,7 @@ void main() {
         if (output.memo case final memo?) {
           expect(
             find.byWidgetPredicate(
-              (w) => w is HazeChunkedValue && w.value == memo.hex,
+              (w) => w is ReviewMemoBytes && w.rawHex == memo.hex,
             ),
             findsWidgets,
           );
@@ -196,10 +196,10 @@ void main() {
     }
     await _openSupport(tester);
     for (final (index, _) in recipients.indexed) {
-      final bytes = tester.widget<HazeChunkedValue>(
+      final bytes = tester.widget<ReviewMemoBytes>(
         find.byKey(ValueKey('verified-value-output-memo-bytes-$index')),
       );
-      expect(bytes.value, review.payments[index].memo!.hex);
+      expect(bytes.rawHex, review.payments[index].memo!.hex);
     }
     expect(tester.takeException(), isNull);
   });

@@ -1,14 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/verified_value_flow.dart';
 
+import 'support/design_capture.dart';
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
+
   const address =
       'utest1recipientaddresswithenoughcharactersforseveralfourcharactergroups';
   VerifiedValueFlowFacts facts({
+    String accountLabel = 'Main',
     String? pool = 'Ironwood',
     String? source = 'Ironwood',
     String action = 'Send',
@@ -16,7 +23,7 @@ void main() {
     List<VerifiedValueOutput>? outputs,
   }) => VerifiedValueFlowFacts(
     source: VerifiedValueSource(
-      accountLabel: 'Main',
+      accountLabel: accountLabel,
       selectedInputZat: 1000000,
       poolLabel: source,
     ),
@@ -226,6 +233,176 @@ void main() {
       );
     });
   }
+
+  testWidgets(
+    '320x568 at 200% wraps fact words but keeps account and amount units together',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await pump(tester, facts(accountLabel: 'Account 0'));
+      await tester.pumpAndSettle();
+
+      final total = find.text('Total leaving Account\u00a00');
+      expect(total, findsOneWidget);
+      final paragraph = tester.renderObject<RenderParagraph>(total);
+      expect(paragraph.didExceedMaxLines, isFalse);
+      final totalText = paragraph.text.toPlainText();
+      final totalBoxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: totalText.length),
+      );
+      expect(totalBoxes.length, greaterThan(1));
+      for (final box in totalBoxes) {
+        expect(box.left, greaterThanOrEqualTo(-0.01));
+        expect(box.right, lessThanOrEqualTo(paragraph.size.width + 0.5));
+      }
+      final accountStart = totalText.indexOf('Account\u00a00');
+      expect(
+        paragraph.getBoxesForSelection(
+          TextSelection(
+            baseOffset: accountStart,
+            extentOffset: accountStart + 'Account\u00a00'.length,
+          ),
+        ),
+        hasLength(1),
+      );
+      final amount = find.byWidgetPredicate(
+        (widget) => widget is HazeAmountText && widget.amount == 210000,
+      );
+      final amountText = find.descendant(
+        of: amount,
+        matching: find.byType(RichText),
+      );
+      final amountParagraph = tester.renderObject<RenderParagraph>(amountText);
+      final renderedAmount = amountParagraph.text.toPlainText(
+        includeSemanticsLabels: false,
+      );
+      expect(renderedAmount, contains('\u00a0ZEC'));
+      for (final box in amountParagraph.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: renderedAmount.length),
+      )) {
+        expect(box.left, greaterThanOrEqualTo(-0.01));
+        expect(box.right, lessThanOrEqualTo(amountParagraph.size.width + 0.5));
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final memoCase
+      in <({String name, String rawHex, String? prefix, int trailingZeros})>[
+        (
+          name: 'all zero',
+          rawHex: List.filled(512, '00').join(),
+          prefix: null,
+          trailingZeros: 512,
+        ),
+        (
+          name: 'zero in the middle',
+          rawHex: 'f50001${List.filled(509, '00').join()}',
+          prefix: 'f50001',
+          trailingZeros: 509,
+        ),
+        (
+          name: 'nonzero final byte',
+          rawHex: List.generate(
+            512,
+            (index) => (index % 255 + 1).toRadixString(16).padLeft(2, '0'),
+          ).join(),
+          prefix: null,
+          trailingZeros: 0,
+        ),
+      ]) {
+    testWidgets('memo details preserve ${memoCase.name} bytes', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ReviewMemoBytes(rawHex: memoCase.rawHex),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      if (memoCase.trailingZeros == 0) {
+        expect(
+          find.bySemanticsLabel('Raw memo bytes, ${memoCase.rawHex}'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('zero bytes'), findsNothing);
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is HazeChunkedValue && widget.value == memoCase.rawHex,
+          ),
+          findsOneWidget,
+        );
+      } else {
+        final collapsedSemantics = memoCase.prefix == null
+            ? 'Raw memo bytes, ${memoCase.trailingZeros} zero bytes'
+            : 'Raw memo bytes, ${memoCase.prefix}, plus ${memoCase.trailingZeros} zero bytes';
+        expect(find.bySemanticsLabel(collapsedSemantics), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('Raw memo bytes, ${memoCase.rawHex}'),
+          findsNothing,
+        );
+        expect(
+          find.text('+ ${memoCase.trailingZeros} zero bytes'),
+          findsOneWidget,
+        );
+        if (memoCase.prefix case final prefix?) {
+          expect(
+            find.byWidgetPredicate(
+              (widget) => widget is HazeChunkedValue && widget.value == prefix,
+            ),
+            findsOneWidget,
+          );
+        }
+        expect(
+          find.byKey(const ValueKey('review-memo-bytes-full')),
+          findsNothing,
+        );
+        await tester.tap(
+          find.text('Show all ${memoCase.rawHex.length ~/ 2} memo bytes'),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<HazeChunkedValue>(
+                find.byKey(const ValueKey('review-memo-bytes-full')),
+              )
+              .value,
+          memoCase.rawHex,
+        );
+        expect(
+          find.bySemanticsLabel('Raw memo bytes, ${memoCase.rawHex}'),
+          findsOneWidget,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('memo disclosure reports the actual byte count', (tester) async {
+    const rawHex = '00a10000';
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: ReviewMemoBytes(rawHex: rawHex)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Show all 4 memo bytes'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Raw memo bytes, 00a1, plus 2 zero bytes'),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('Raw memo bytes, $rawHex'), findsNothing);
+  });
 }
 
 Future<void> pump(

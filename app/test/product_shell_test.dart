@@ -673,10 +673,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('Storage inspection code:'), findsNothing);
+    expect(find.textContaining('Code:'), findsNothing);
     await tester.tap(find.text('Details for support'));
     await tester.pumpAndSettle();
-    expect(find.text('Storage inspection code: IOS-A04'), findsOneWidget);
+    expect(find.text('Code: IOS-A04'), findsOneWidget);
     expect(find.text('Create wallet'), findsNothing);
     expect(find.text('Scan request'), findsNothing);
     await tester.tap(find.byTooltip('Close'));
@@ -846,10 +846,8 @@ void main() {
         await tester.scrollUntilVisible(find.text('Details for support'), 180);
         await tester.tap(find.text('Details for support'));
         await tester.pumpAndSettle();
-        expect(find.text('Storage inspection code: APP-I03'), findsOneWidget);
-        await tester.ensureVisible(
-          find.text('Storage inspection code: APP-I03'),
-        );
+        expect(find.text('Code: APP-I03'), findsOneWidget);
+        await tester.ensureVisible(find.text('Code: APP-I03'));
         await tester.pumpAndSettle();
         await captureDesignSurface(
           tester,
@@ -891,7 +889,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Wallet locked'), findsOneWidget);
       expect(find.text('Wallet setup could not be confirmed'), findsNothing);
-      expect(find.textContaining('Storage inspection code:'), findsNothing);
+      expect(find.textContaining('Code:'), findsNothing);
       expect(vault.authenticatedInspections, 0);
       await tester.tap(find.text('Unlock wallet'));
       await tester.pumpAndSettle();

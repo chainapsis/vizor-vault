@@ -225,7 +225,7 @@ void main() {
               expect(visibleText(number), '$expected ZEC');
               expect(
                 visibleText(find.byType(ReviewValueBar)),
-                contains('$fixed ZEC'),
+                contains('$fixed\u00a0ZEC'),
               );
               expect(
                 tester.getRect(find.text('Send')).bottom,

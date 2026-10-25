@@ -308,10 +308,9 @@ class VerifiedValueFlow extends StatelessWidget {
                     ),
                   if (output.memo case final memo?) ...[
                     const Text('Raw memo bytes'),
-                    HazeChunkedValue(
-                      memo.rawHex,
+                    ReviewMemoBytes(
+                      rawHex: memo.rawHex,
                       key: ValueKey('verified-value-output-memo-bytes-$i'),
-                      semanticsLabel: 'Raw memo bytes, ${memo.rawHex}',
                     ),
                   ],
                   const SizedBox(height: HazeSpacing.md),
@@ -408,4 +407,60 @@ class VerifiedRecipient extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Keeps the exact memo available while folding only its trailing zero padding.
+class ReviewMemoBytes extends StatelessWidget {
+  const ReviewMemoBytes({super.key, required this.rawHex});
+
+  final String rawHex;
+
+  @override
+  Widget build(BuildContext context) {
+    var visibleEnd = rawHex.length;
+    while (visibleEnd >= 2 &&
+        rawHex.substring(visibleEnd - 2, visibleEnd) == '00') {
+      visibleEnd -= 2;
+    }
+    final trailingZeroBytes = (rawHex.length - visibleEnd) ~/ 2;
+    if (trailingZeroBytes == 0) {
+      return HazeChunkedValue(
+        rawHex,
+        semanticsLabel: 'Raw memo bytes, $rawHex',
+      );
+    }
+
+    final prefix = rawHex.substring(0, visibleEnd);
+    final byteCount = rawHex.length ~/ 2;
+    final summarySemantics = prefix.isEmpty
+        ? 'Raw memo bytes, $trailingZeroBytes zero bytes'
+        : 'Raw memo bytes, $prefix, plus $trailingZeroBytes zero bytes';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          label: summarySemantics,
+          excludeSemantics: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (prefix.isNotEmpty) HazeChunkedValue(prefix),
+              Text('+ $trailingZeroBytes zero bytes'),
+            ],
+          ),
+        ),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: Text('Show all $byteCount memo bytes'),
+          children: [
+            HazeChunkedValue(
+              rawHex,
+              key: const ValueKey('review-memo-bytes-full'),
+              semanticsLabel: 'Raw memo bytes, $rawHex',
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }

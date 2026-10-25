@@ -476,8 +476,8 @@ void main() {
       );
       await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
-      expect(find.text('Storage inspection code: IOS-A04'), findsOneWidget);
-      await tester.ensureVisible(find.text('Storage inspection code: IOS-A04'));
+      expect(find.text('Code: IOS-A04'), findsOneWidget);
+      await tester.ensureVisible(find.text('Code: IOS-A04'));
       await tester.pumpAndSettle();
       await captureDesignSurface(
         tester,
@@ -500,8 +500,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Details for support').hitTestable());
       await tester.pumpAndSettle();
-      expect(find.text('Storage inspection code: IOS-A04'), findsOneWidget);
-      await tester.ensureVisible(find.text('Storage inspection code: IOS-A04'));
+      expect(find.text('Code: IOS-A04'), findsOneWidget);
+      await tester.ensureVisible(find.text('Code: IOS-A04'));
       await tester.pumpAndSettle();
       await captureDesignSurface(
         tester,
@@ -591,13 +591,10 @@ void main() {
         ),
       );
       expect(find.textContaining('APP-I01'), findsNothing);
-      expect(
-        find.bySemanticsLabel(RegExp('Storage inspection code:')),
-        findsNothing,
-      );
+      expect(find.bySemanticsLabel(RegExp('Code:')), findsNothing);
       await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
-      expect(find.text('Storage inspection code: APP-I01'), findsOneWidget);
+      expect(find.text('Code: APP-I01'), findsOneWidget);
     } finally {
       semantics.dispose();
     }
@@ -661,7 +658,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Storage inspection code: APP-I05'), findsOneWidget);
+    expect(find.text('Code: APP-I05'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
