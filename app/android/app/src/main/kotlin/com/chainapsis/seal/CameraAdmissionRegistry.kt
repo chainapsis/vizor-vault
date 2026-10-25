@@ -79,7 +79,8 @@ internal class CameraAdmissionRegistry {
 
     fun associateRecord(physical: CameraAdmission, record: ScanCaptureRecord): Boolean = synchronized(lock) {
         val current = entry ?: return@synchronized false
-        if (current.admission != physical || record.source.admission != physical || current.record != null || current.revoked) return@synchronized false
+        if (current.admission != physical || record.source.admission != physical || current.record != null || current.revoked ||
+            current.stopping || current.stopped != null) return@synchronized false
         current.record = record
         true
     }
@@ -89,13 +90,13 @@ internal class CameraAdmissionRegistry {
     }
 
     fun recordFor(physical: CameraAdmission): ScanCaptureRecord? = synchronized(lock) {
-        entry?.takeIf { it.admission == physical }?.record
+        entry?.takeIf { it.admission == physical || it.consumer == physical }?.record
     }
 
     /** Changes the logical sink, never the physical view, use cases or capture generation. */
     fun transferConsumer(physical: CameraAdmission, selectedHandle: String): CameraAdmission? = synchronized(lock) {
         val current = entry ?: return@synchronized null
-        if (current.admission != physical || current.revoked || current.consumer != physical ||
+        if (current.admission != physical || current.revoked || current.stopping || current.stopped != null || current.consumer != physical ||
             current.record?.selectedBinding?.handle != selectedHandle || physical.purpose != CameraPurpose.UNIFIED) return@synchronized null
         physical.copy(handle = selectedHandle, purpose = CameraPurpose.SHARED_SPEND).also {
             current.consumer = it; scanHandle = selectedHandle; purpose = it.purpose
@@ -114,6 +115,15 @@ internal class CameraAdmissionRegistry {
             scanHandle = null
             true
         }
+
+    /** Ends logical intake but retains the physical slot through real stop and hidden ACK. */
+    fun completeIntake(admission: CameraAdmission): Boolean = synchronized(lock) {
+        val current = entry ?: return@synchronized false
+        if (current.consumer != admission || current.revoked || current.record?.hasCleanupFault == true) return@synchronized false
+        if (current.record == null) return@synchronized false
+        current.revoked = true
+        true
+    }
 
     fun release(admission: CameraAdmission): Boolean =
         synchronized(lock) {

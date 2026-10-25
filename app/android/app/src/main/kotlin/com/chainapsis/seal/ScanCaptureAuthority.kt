@@ -16,6 +16,8 @@ internal data class ScanCaptureSource(
 internal enum class ScanCaptureDebt { STARTUP, WORKER, NATIVE, MAIN, IMAGE }
 internal interface ScanCaptureResources {
     fun stop(record: ScanCaptureRecord)
+    fun cleanupFailed(record: ScanCaptureRecord) {}
+    fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean = false
     /** One finalizer after real camera closure and all admitted app work; never a timeout. */
     fun appWorkDrained(record: ScanCaptureRecord) {}
     /** Capture/view/use only; implementations must not close the selected custody owner. */
@@ -49,6 +51,7 @@ internal class ScanCaptureRecord(
     private var channelRetired = false
     private var captureUseClosed = false
     private var appDrainNotified = false
+    private var appDrainDispatched = false
     private var cleanupFault = false
     private var firstFailure: VaultFailureCode? = null
     override val closedAndDrained get() = synchronized(gate) { !cleanupFault && phase in setOf(Phase.CLOSED, Phase.RELEASING, Phase.RELEASED) }
@@ -58,6 +61,16 @@ internal class ScanCaptureRecord(
     val consumerEpoch get() = synchronized(gate) { epoch }
     val selectedBinding get() = synchronized(gate) { binding }
     val selectedMailbox get() = synchronized(gate) { mailbox }
+    val ingressOpen get() = synchronized(gate) { authorized(epoch) }
+
+    fun rebindSelectedConsumer(expected: SelectedScanBinding): Boolean {
+        val owner = synchronized(gate) {
+            if (binding != expected || phase != Phase.SELECTED_PAUSED || cleanupFault) return false
+            resources ?: return false
+        }
+        return try { owner.rebindConsumer(this, expected.consumerEpoch - 1, expected.consumerEpoch) }
+        catch (_: Exception) { failCleanup(); false }
+    }
 
     /** Queued stamps do not retain a capture actor, Activity or custody root. */
     class Debt internal constructor(record: ScanCaptureRecord, private val kind: ScanCaptureDebt,
@@ -175,6 +188,7 @@ internal class ScanCaptureRecord(
             alias = Alias.CANCEL_CONSUMED
             stop = requestClose(completion)
         }
+        revokePending()
         stop(stop)
         progress()
         return true
@@ -186,6 +200,7 @@ internal class ScanCaptureRecord(
             if (alias == Alias.ACTIVE) alias = Alias.CANCEL_CONSUMED
             stop = requestClose(completion)
         }
+        revokePending()
         stop(stop)
         progress()
     }
@@ -209,11 +224,21 @@ internal class ScanCaptureRecord(
     }
 
     fun noteFailure(code: VaultFailureCode) = synchronized(gate) { if (firstFailure == null) firstFailure = code }
+    fun revokePending() {
+        val key = selectedBinding ?: return
+        val reason = failure ?: VaultFailureCode.CANCELLED
+        selectedMailbox?.failureIfPending(key, if (reason == VaultFailureCode.CANCELLED) "revoked" else "error", reason)
+    }
     fun failCleanup() {
+        var notify: ScanCaptureResources? = null
         val owner = synchronized(gate) {
+            if (!cleanupFault) notify = resources
             cleanupFault = true; phase = Phase.CLOSING; fences.clear()
             if (stopRequested) null else { stopRequested = true; resources }
         }
+        val key = selectedBinding
+        if (key != null) selectedMailbox?.failureIfPending(key, "error", VaultFailureCode.STORAGE)
+        runCatching { notify?.cleanupFailed(this) }
         stop(owner)
         progress()
     }
@@ -267,6 +292,15 @@ internal class ScanCaptureRecord(
         progress()
         return true
     }
+
+    /** Existing direct scan routes carry their own exact hidden acknowledgement. */
+    fun acknowledgeDirectHidden(expected: ScanCaptureSource): Boolean {
+        synchronized(gate) {
+            if (expected != source || source.admission.purpose == CameraPurpose.UNIFIED || selected != null || !closedAndDrained) return false
+            if (alias == Alias.ACTIVE) alias = Alias.CANCEL_CONSUMED
+        }
+        return acknowledgeCancelledHidden(expected)
+    }
     private fun checkSource(expected: ScanCaptureSource) {
         if (expected != source || cleanupFault) throw VaultFailure(VaultFailureCode.CANCELLED)
     }
@@ -288,11 +322,15 @@ internal class ScanCaptureRecord(
                 if (phase == Phase.CLOSING && debts.all { it == 0 } && concealed && endpointRetired && unbound && cameraClosed && !appDrainNotified) {
                     appDrainNotified = true
                     resources?.let { owner -> actions.add {
-                        try { owner.appWorkDrained(this) } catch (_: Exception) { failCleanup() }
+                        try {
+                            owner.appWorkDrained(this)
+                            synchronized(gate) { if (!cleanupFault) appDrainDispatched = true }
+                            progress()
+                        } catch (_: Exception) { failCleanup() }
                     } }
                 }
                 if (phase == Phase.CLOSING && debts.all { it == 0 } && concealed && endpointRetired && unbound &&
-                    cameraClosed && channelRetired && captureUseClosed) phase = Phase.CLOSED
+                    cameraClosed && channelRetired && captureUseClosed && appDrainDispatched) phase = Phase.CLOSED
                 if (phase in setOf(Phase.CLOSED, Phase.RELEASED)) {
                     waiters.toList().forEach { callback -> actions.add { callback(Result.success(Unit)) } }
                     waiters.clear()

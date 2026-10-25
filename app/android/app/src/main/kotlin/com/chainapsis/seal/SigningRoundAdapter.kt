@@ -3,6 +3,7 @@ package com.chainapsis.seal
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
+import java.lang.ref.WeakReference
 import java.nio.charset.CodingErrorAction
 import java.security.SecureRandom
 
@@ -57,6 +58,10 @@ internal class AndroidSigningRoundAdapter(
         val stagedFinalCandidate: Boolean,
     ) {
         var phase = Phase.SCANNING
+        var capture: ScanCaptureRecord? = null
+        var captureBinding: SelectedScanBinding? = null
+        var unique = 0
+        var expected = 0
         var hidden: ByteArray? = null
         var workerRunning = false
         var nativeClosed = false
@@ -81,6 +86,8 @@ internal class AndroidSigningRoundAdapter(
         fun erase() { pair.fill(0); displayId = null; metadata = null }
     }
     private class Operation(var id: String) {
+        var capture: ScanCaptureRecord? = null
+        var captureAlias: String? = null
         var nativeOperationId: String? = null
         var unifiedAlias: String? = null
         var stage: Stage? = null
@@ -161,12 +168,21 @@ internal class AndroidSigningRoundAdapter(
     @Synchronized fun ownsCamera(alias: String): Boolean = operation?.stage?.alias == alias
     @Synchronized fun cameraLifetime(alias: String) = operation?.stage?.takeIf { it.alias == alias }?.lifetime
 
+    @Synchronized fun attachCapture(id: String, alias: String, capture: ScanCaptureRecord): Boolean {
+        val current = operation?.takeIf { it.id == id } ?: return false
+        val stage = current.stage?.takeIf { it.alias == alias && it.phase == Phase.SCANNING } ?: return false
+        if (stage.capture != null || capture.source.admission.handle != alias) return false
+        stage.capture = capture
+        current.capture = capture; current.captureAlias = alias
+        return true
+    }
+
     @Synchronized fun rejectUnified(scan: ByteArray) {
         if (runCatching { native.cancel(scan) }.getOrNull() !in setOf(0, 2, 5)) fault = true
     }
 
     @Synchronized fun adoptInitial(id: String, first: UnifiedRoundAdoption,
-        stopped: UnifiedStoppedTransfer, activate: Boolean): Result<SharedSpendAdoption> = runCatching {
+        capture: ScanCaptureRecord, activate: Boolean): Result<SharedSpendAdoption> = runCatching {
         scheduler.requireMain()
         if (operation != null || fault) {
             rejectUnified(first.scan)
@@ -175,16 +191,21 @@ internal class AndroidSigningRoundAdapter(
         val current = Operation(id)
         val alias = randomId()
         current.unifiedAlias = alias
-        val stage = Stage(alias, first.scan.copyOf(), first.lifetime, false)
+        // Install cleanup identity and mailbox before exposing or scheduling selected work.
+        val key = try { capture.selectRequest(capture.source, alias, first.unique, first.expected, first.lifetime) }
+        catch (failure: Exception) { rejectUnified(first.scan); throw failure }
+        val stage = Stage(alias, first.scan.copyOf(), first.lifetime, false).also {
+            it.capture = capture; it.captureBinding = key; it.unique = first.unique; it.expected = first.expected
+        }
         current.stage = stage
+        current.capture = capture; current.captureAlias = alias
         operation = current
         try {
-            stopped.claim(alias)
             if (!activate || !foreground()) fail(VaultFailureCode.CANCELLED)
             if (first.ready) {
                 stage.phase = Phase.STOPPING
-                recordStopped(current, stage, publish = false)
-            } else if (!registerCamera(alias)) fail(VaultFailureCode.BUSY)
+            }
+            // Partial stays on the same paused physical capture; no new reservation or view.
             if (!beginKeepAwake(id)) fail(VaultFailureCode.BUSY)
             arm(current)
             SharedSpendAdoption(alias, stage.lifetime, false)
@@ -225,6 +246,7 @@ internal class AndroidSigningRoundAdapter(
             } else {
                 tighten(stage.lifetime, observed)
             }
+            stage.unique = unique; stage.expected = expected
             if (state == 3) stage.phase = Phase.STOPPING
             else publishStageEvent(current, stage, "scanProgress", mapOf(
                 "uniqueFragments" to unique, "expectedFragments" to expected,
@@ -249,6 +271,7 @@ internal class AndroidSigningRoundAdapter(
     }.getOrDefault(false)
 
     private fun recordStopped(current: Operation, stage: Stage, publish: Boolean) {
+        stage.capture?.let { if (!it.closedAndDrained) fail(VaultFailureCode.STORAGE) }
         val packet = native.stopped(stage.scan)
         try {
             requirePacket(packet, 44)
@@ -267,6 +290,7 @@ internal class AndroidSigningRoundAdapter(
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id } ?: return completion(failure(VaultFailureCode.CANCELLED))
         val stage = current.stage?.takeIf { it.alias == alias && it.phase == Phase.STOPPED } ?: return completion(failure(VaultFailureCode.CANCELLED))
+        if (stage.capture?.presentationReleased == false) return completion(failure(VaultFailureCode.STORAGE))
         if (!live(current, stage.lifetime)) return completion(failure(VaultFailureCode.EXPIRED))
         stage.phase = Phase.PREPARING
         stage.workerRunning = true
@@ -521,6 +545,22 @@ internal class AndroidSigningRoundAdapter(
         val stage = current.stage?.takeIf { it.alias == alias } ?: return completion(Result.success(false))
         cancelStage(current, stage) { completion(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(operation === current)) }
     }
+
+    /** Resolve the captured native owner first, including a lost review-preparation reply. */
+    @Synchronized fun cancelCapturedScan(id: String, alias: String, capture: ScanCaptureRecord,
+        completion: (Result<Boolean>) -> Unit) {
+        val current = operation?.takeIf { it.id == id && capture.source.id == id && it.capture === capture && it.captureAlias == alias }
+            ?: return completion(Result.success(false))
+        val stage = current.stage
+        if (stage != null && stage.alias != alias) return completion(Result.success(false))
+        // These existing entry points re-enter under the same monitor and capture current
+        // before dispatch; their asynchronous completions check object identity again.
+        if (current.terminating || current.phase == Phase.CLOSING) { terminate(current.id, completion); return }
+        if (stage != null) { cancelScan(current.id, alias, completion); return }
+        val review = current.review
+        if (review != null) { cancelReview(current.id, review.id, completion); return }
+        completion(if (fault) failure(VaultFailureCode.STORAGE) else Result.success(true))
+    }
     @Synchronized fun cancelCamera(alias: String): Boolean {
         val current = operation ?: return false
         val stage = current.stage?.takeIf { it.alias == alias } ?: return false
@@ -698,15 +738,51 @@ internal class AndroidSigningRoundAdapter(
     }
 
     private fun publishStageEvent(current: Operation, stage: Stage, phase: String, result: Map<String, Any?>) {
-        val id = current.id
-        scheduler.main {
-            synchronized(this) {
-                if (operation !== current || current.stage !== stage || current.id != id ||
-                    current.terminating || stage.phase == Phase.CLOSING) return@synchronized
-                event(mapOf("version" to 1, "kind" to "sharedSpend", "id" to id,
-                    "phase" to phase, "result" to result))
+        val capture = stage.capture
+        val key = stage.captureBinding
+        if (capture != null && key != null) {
+            val mailbox = capture.selectedMailbox ?: fail(VaultFailureCode.STORAGE)
+            val accepted = when (phase) {
+                "scanProgress" -> mailbox.progress(key, stage.unique, stage.expected, stage.lifetime)
+                "scanReady" -> mailbox.ready(key, stage.unique, stage.expected, stage.lifetime)
+                "error", "revoked" -> mailbox.failure(key, phase, VaultFailureCode.entries.firstOrNull {
+                    it.name.lowercase(java.util.Locale.ROOT) == result["code"]
+                } ?: VaultFailureCode.NATIVE)
+                else -> false
             }
+            if (!accepted) {
+                if (mailbox.hasContractFault) capture.failCleanup()
+                return
+            }
+            if (phase in setOf("error", "revoked")) {
+                capture.close {}
+                cancelStage(current, stage) {}
+            }
+            // Hints are optional: a closed capture retains terminal state for the passive reader.
+            val debt = capture.admit(ScanCaptureDebt.MAIN, key.consumerEpoch) ?: return
+            val delivery = SelectedScanHintDelivery(event, mailbox.hint(key), debt)
+            scheduler.main(delivery::run)
+            return
         }
+        val recipient = WeakReference(this)
+        val original = WeakReference(current)
+        val originalStage = WeakReference(stage)
+        val value = mapOf("version" to 1, "kind" to "sharedSpend", "id" to current.id, "phase" to phase, "result" to result)
+        val debt = capture?.admit(ScanCaptureDebt.MAIN, capture.consumerEpoch)
+        scheduler.main {
+            try {
+                val adapter = if (debt == null) recipient.get() else debt.promoteActor(recipient)
+                adapter?.deliverStageEvent(original, originalStage, value)
+            } catch (_: Throwable) { debt?.failCapture() }
+            finally { debt?.close() }
+        }
+    }
+
+    @Synchronized private fun deliverStageEvent(original: WeakReference<Operation>, originalStage: WeakReference<Stage>, value: Map<String, Any?>) {
+        val current = original.get() ?: return
+        val stage = originalStage.get() ?: return
+        if (operation !== current || current.stage !== stage || current.terminating || stage.phase == Phase.CLOSING) return
+        event(value)
     }
 
     private fun roundIndex(value: Any?): Long {
@@ -888,5 +964,16 @@ internal fun validSigningRoundReview(
             return rawSum == raw && delegatedSum == delegated && ballotSum == ballots
         }
         else -> return false
+    }
+}
+
+/** The queued hint cannot strongly retain the callback's Activity or custody root. */
+private class SelectedScanHintDelivery(callback: (Map<String, Any?>) -> Unit,
+    private val hint: Map<String, Any?>, private val debt: ScanCaptureRecord.Debt) : Runnable {
+    private val recipient = WeakReference(callback)
+    override fun run() {
+        try { debt.promoteActor(recipient)?.invoke(hint + ("kind" to "selectedScanStateChanged")) }
+        catch (_: Throwable) { debt.failCapture() }
+        finally { debt.close() }
     }
 }

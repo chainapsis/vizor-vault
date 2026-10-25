@@ -59,6 +59,20 @@ class ScanCaptureAuthorityTest {
         assertEquals(1, finalized)
     }
 
+    @Test fun finalizerFailureCannotPublishAnAlreadyQueuedSuccessfulClose() {
+        val worker = record.admit(ScanCaptureDebt.WORKER, 1)!!
+        var successes = 0; var failures = 0
+        resources.finalizing = { throw IllegalStateException("Finalization failed") }
+        record.close { if (it.isSuccess) successes++ else failures++ }
+        drained()
+        assertEquals(0, successes + failures)
+        worker.close()
+        assertEquals(0, successes)
+        assertEquals(1, failures)
+        assertTrue(record.hasCleanupFault)
+        assertFalse(record.closedAndDrained)
+    }
+
     @Test fun fencingWaitsForEveryAdmittedOldEpochAndDoesNotStopTheCamera() {
         val worker = record.admit(ScanCaptureDebt.WORKER, 1)!!
         val delivery = worker.child(ScanCaptureDebt.MAIN)!!

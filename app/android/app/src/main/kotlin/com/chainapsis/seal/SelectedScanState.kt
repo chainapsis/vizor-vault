@@ -97,6 +97,13 @@ internal class SelectedScanMailbox(
         return true
     }
 
+    /** Cleanup joins preserve the first terminal and never rewrite a consumed review edge. */
+    @Synchronized fun failureIfPending(key: SelectedScanBinding, phase: String, code: VaultFailureCode): Boolean {
+        exact(key, allowRetired = true)
+        if (retired || this.phase in setOf("error", "revoked") || this.phase == "scanReady" && consumed) return false
+        return failure(key, phase, code)
+    }
+
     @Synchronized fun read(key: SelectedScanBinding, now: Long): Map<String, Any?> {
         exact(key, allowRetired = true)
         if (retired) return base() + mapOf("status" to "retired")
