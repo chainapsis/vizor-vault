@@ -4361,6 +4361,9 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual((value["verification"] as? [String: Any])?["verdict"] as? String, "ownedReceive")
     let reset = FlutterStandardTypedData(bytes: try! JSONSerialization.data(withJSONObject: ["op": "reset"]))
     XCTAssertEqual((bridgeCall(messenger, "nativeCall", reset) as? FlutterError)?.code, "session_pending")
+    let wrong: [String: Any] = ["version": 1, "id": String(repeating: "ab", count: 32)]
+    XCTAssertEqual((bridgeCall(messenger, "cancelVaultAddressScan", wrong) as? [String: Any])?["status"] as? String, "absent")
+    XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", wrong) as? [String: Any])?["status"] as? String, "absent")
     XCTAssertEqual((bridgeCall(messenger, "cancelVaultAddressScan", arguments) as? [String: Any])?["status"] as? String, "revoked")
     XCTAssertEqual((bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments) as? [String: Any])?["status"] as? String, "closed")
     XCTAssertEqual(sessions.resets, 0)
@@ -4656,6 +4659,11 @@ final class VaultTests: XCTestCase {
     var observations: [(IOSUnifiedScanCommand.Selection, String, Bool)] = []
     bridge.testUnifiedSelectedCleanupObserver = { observations.append(($0, $1, $2)) }
     onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+
+    let cancelled = bridgeCall(
+      messenger, "cancelVaultAddressScan", ["version": 1, "id": id]) as! [String: Any]
+    XCTAssertEqual(Set(cancelled.keys), ["version", "status"])
+    XCTAssertEqual(cancelled["status"] as? String, "absent")
 
     let address = bridgeCall(
       messenger, "acknowledgeVaultAddressScanHidden", ["version": 1, "id": id]) as! [String: Any]

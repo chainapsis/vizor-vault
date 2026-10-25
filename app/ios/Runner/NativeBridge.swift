@@ -1759,30 +1759,30 @@ final class NativeBridge {
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid address cancellation.")); return
       }
-      let alias = addressScans.scanAlias(id: id)
       let status = addressScans.cancel(id: id) ? "revoked" : "absent"
-      if let alias {
-        scanPreviewPresentation.clearAndDrain(id: id, handle: alias) {
+      completeUnifiedSelectedCleanup(.address, id: id) { closed in
+        if closed {
           result(["version": 1, "status": status])
+        } else {
+          result(Self.flutterError(
+            code: IOSVaultFailure.storage.channelCode,
+            message: "Private address closure was not confirmed."))
         }
-      } else { result(["version": 1, "status": status]) }
+      }
     case "acknowledgeVaultAddressScanHidden":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid hidden acknowledgement.")); return
       }
+      guard !unifiedScans.hasSelectedCleanup(.address, id: id) else {
+        result(Self.flutterError(
+          code: IOSVaultFailure.storage.channelCode,
+          message: "Private address closure was not confirmed.")); return
+      }
       addressScans.acknowledgeHidden(id: id) { completion in
         switch completion {
         case .success(let closed):
-          self.completeUnifiedSelectedCleanup(.address, id: id) { captureClosed in
-            guard captureClosed else {
-              result(Self.flutterError(
-                code: IOSVaultFailure.storage.channelCode,
-                message: "Private address closure was not confirmed."))
-              return
-            }
-            if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
-            result(["version": 1, "status": closed ? "closed" : "absent"])
-          }
+          if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
+          result(["version": 1, "status": closed ? "closed" : "absent"])
         case .failure(let failure): result(Self.flutterError(code: failure.channelCode, message: "Private address closure was not confirmed."))
         }
       }

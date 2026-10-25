@@ -765,13 +765,15 @@ final class UnifiedScanTests: XCTestCase {
     }
     wait(for: [cleanup], timeout: 1)
     XCTAssertTrue(closed)
-    XCTAssertTrue(rig.coordinator.hasOwner)
+    XCTAssertFalse(rig.coordinator.hasOwner)
+    XCTAssertTrue(rig.gate.hasForeignOwner(nil))
     let presentation = IOSScanPresentationCommand.parse([
       "version": 1, "id": id, "handle": selectedHandle, "selection": "address",
     ])!
     XCTAssertTrue(rig.coordinator.hasRetainedPresentationCleanup(presentation))
     XCTAssertTrue(rig.coordinator.acknowledgePresentation(presentation))
     XCTAssertFalse(rig.coordinator.hasOwner)
+    XCTAssertFalse(rig.gate.hasForeignOwner(nil))
     let replacement = try rig.coordinator.start(id: String(repeating: "4", count: 64)).get()
     retireNewAdmission(rig, response: replacement)
   }
