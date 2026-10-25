@@ -158,9 +158,11 @@ final class CaptureAuthorityTests: XCTestCase {
     XCTAssertTrue(registry.install(record))
     XCTAssertTrue(registry.bindSelected(selected, transfer: transfer))
     let first = try XCTUnwrap(liveRecord(from: registry.sourceCancellation(source, capture: capture)))
-    let duplicate = try XCTUnwrap(liveRecord(from: registry.sourceCancellation(source, capture: capture)))
+    let duplicate = try XCTUnwrap(liveRecord(from: registry.sourceCancellation(
+      source, capture: capture, failure: "late_duplicate")))
     XCTAssertTrue(first === record)
     XCTAssertTrue(duplicate === record)
+    XCTAssertNil(record.firstFailure)
     var activationCalled = false
     XCTAssertFalse(registry.acknowledgeSelection(selected, capture: capture) { _ in
       activationCalled = true
@@ -278,8 +280,11 @@ final class CaptureAuthorityTests: XCTestCase {
     XCTAssertNil(record.admit(.metadataCallback, consumer: address))
 
     completeCapture(record, capture: capture, owner: addressSource)
+    XCTAssertFalse(registry.bindTerminalSelection(
+      source: addressSource, selected: address, capture: capture))
     XCTAssertTrue(record.sourceQueueDrained(source))
     XCTAssertTrue(record.consumedFirstFragment(source))
+    XCTAssertFalse(record.consumedFirstFragment(source))
     XCTAssertTrue(registry.bindTerminalSelection(
       source: addressSource, selected: address, capture: capture))
     XCTAssertTrue(registry.acknowledgeSelection(address, capture: capture))
@@ -293,10 +298,18 @@ final class CaptureAuthorityTests: XCTestCase {
   }
 
   func testReadyRequestTerminalBindingHasNoTransferOrActivationCapability() {
-    let (record, capture, source) = quiescentRecord()
+    let capture = identity()
+    let source = source()
+    let record = IOSCaptureCleanupRecord(identity: capture, source: source, stop: { _ in })
     let ready = selected()
     let registry = IOSCaptureCleanupRegistry()
     XCTAssertTrue(registry.install(record))
+    XCTAssertFalse(registry.bindTerminalSelection(
+      source: source, selected: ready, capture: capture))
+    XCTAssertTrue(record.fenceSource(source))
+    XCTAssertTrue(record.sourceQueueDrained(source))
+    XCTAssertTrue(record.consumedFirstFragment(source))
+    XCTAssertFalse(record.consumedFirstFragment(source))
     XCTAssertTrue(registry.bindTerminalSelection(
       source: source, selected: ready, capture: capture))
     XCTAssertNil(record.admit(.metadataCallback, consumer: ready))
@@ -311,10 +324,8 @@ final class CaptureAuthorityTests: XCTestCase {
   }
 
   func testTerminalBindingRejectsWrongRouteIdentity() {
-    let source = source()
+    let (record, capture, source) = quiescentRecord()
     let registry = IOSCaptureCleanupRegistry()
-    let capture = identity()
-    let record = IOSCaptureCleanupRecord(identity: capture, source: source, stop: { _ in })
     XCTAssertTrue(registry.install(record))
     let wrongPurpose = IOSCaptureConsumer(
       id: id, handle: sourceHandle, purpose: .receiveAddress, epoch: source.epoch)

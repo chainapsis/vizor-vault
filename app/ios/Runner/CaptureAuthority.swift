@@ -427,22 +427,27 @@ final class IOSCaptureCleanupRegistry {
       return completed.map(IOSCaptureCleanupResolution.completed)
     }
     let resolution: IOSCaptureCleanupResolution?
+    let wonCancellation: Bool
     switch alias {
     case .active:
       alias = .cancelConsumed
       resolution = .record(record)
+      wonCancellation = true
     case .activating:
       alias = .cancelConsumed
       resolution = .record(record)
+      wonCancellation = true
     case .cancelConsumed:
       resolution = .record(record)
+      wonCancellation = false
     case .reconciled:
       resolution = nil
+      wonCancellation = false
     }
     lock.unlock()
     if case .record = resolution {
       _ = record.claimHiddenOwner(expected)
-      if let failure { record.latchRequestFailure(failure) }
+      if wonCancellation, let failure { record.latchRequestFailure(failure) }
     }
     return resolution
   }
