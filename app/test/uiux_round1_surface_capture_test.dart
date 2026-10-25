@@ -129,7 +129,7 @@ Future<Object?> _catalogMetadataCall(MethodCall call) async {
   }
   if (call.method == 'qrAutoCloseRead') {
     return {
-      'version': 1,
+      'version': 2,
       'enabled': false,
       'revision': 1,
       'retryRequired': false,
@@ -215,11 +215,24 @@ AddressVerification _catalogAddressResult(
       'id': id,
       'verification': {
         'handle': handle,
-        'network': source['network'],
         'accountIndex': 0,
-        'ownership': item['ownership'] == 'not_owned'
-            ? 'notOwned'
-            : item['ownership'],
+        'verdict': item['ownership'] == 'internal'
+            ? 'ownedChange'
+            : item['ownership'] == 'not_owned'
+            ? 'foreign'
+            : 'ownedReceive',
+        'addressKind': 'UA',
+        'activeNetwork': source['network'],
+        'detectedNetwork': source['network'],
+        'receiverMask': 1,
+        'orchardState': item['ownership'] == 'internal'
+            ? 'ownedChange'
+            : item['ownership'] == 'not_owned'
+            ? 'foreign'
+            : 'ownedReceive',
+        'transparentState': 'absent',
+        'unsupportedMask': 0,
+        'searchLimit': 0,
         'address': item['address'],
       },
     },
@@ -911,6 +924,44 @@ void main() {
         });
         return _frame(viewport, boundary, ProductShell(controller: rig.app));
       });
+      await capture('address-check-ready', viewport, (boundary) async {
+        final rig = await _rig();
+        addTearDown(() {
+          rig.app.dispose();
+          rig.signer.dispose();
+        });
+        rig.app.openAddressCheck();
+        return _frame(viewport, boundary, ProductShell(controller: rig.app));
+      });
+      await capture('address-check-scan', viewport, (boundary) async {
+        final service = RecordingAddressService()
+          ..onStart = (id) async => AddressScanSession.fromReply({
+            'version': 1,
+            'id': id,
+            'handle': '2'.padLeft(64, '0'),
+            'lifetime': {'kind': 'untimed'},
+          }, id);
+        final controller = AddressController(
+          service,
+          camera: RequestCamera(),
+          waitForHiddenFrame: Future<void>.value,
+        );
+        await controller.start();
+        addTearDown(() async {
+          await controller.close();
+          controller.dispose();
+          await service.privacy.close();
+        });
+        return _frame(
+          viewport,
+          boundary,
+          AddressScreen(
+            controller: controller,
+            onExit: controller.close,
+            accountName: AccountDisplayName.defaultAccount0,
+          ),
+        );
+      }, settle: false);
       await capture('address-verifying', viewport, (boundary) async {
         final service = RecordingAddressService();
         final controller = AddressController(
@@ -1946,7 +1997,7 @@ void main() {
         6,
         'address-check-mismatch',
         'mismatch',
-        'Not from this wallet',
+        'Not from Account 0',
         'Reject the address and retry.',
       ),
       shown(

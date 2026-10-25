@@ -19,9 +19,17 @@ NetworkStateResult = TYPES["NetworkStateResult"]
 NetworkSwitchResult = TYPES["NetworkSwitchResult"]
 
 
+class AddressClassification(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_uint32) for name in
+                ("status", "category", "detected_network", "address_kind", "receiver_mask")]
+
+
 class AddressResult(ctypes.Structure):
-    _fields_ = [("status", ctypes.c_uint32), ("ownership", ctypes.c_uint32),
-                ("address_len", ctypes.c_uint32), ("canonical_address", ctypes.c_uint8 * 128)]
+    _fields_ = [(name, ctypes.c_uint32) for name in
+                ("status", "verdict", "address_kind", "active_network", "detected_network",
+                 "receiver_mask", "orchard_state", "transparent_state", "unsupported_mask",
+                 "search_limit", "address_len")]
+    _fields_.append(("original_address", ctypes.c_uint8 * 512))
 
 
 def main():
@@ -49,7 +57,7 @@ def main():
         "vault_address_scan_begin": ([], QrLifetimeLeaseResult),
         "vault_unified_scan_begin": ([], QrLifetimeLeaseResult),
         "vault_unified_scan_adopt_address": ([Token, pointer, ctypes.c_size_t], QrLifetimeLeaseResult),
-        "vault_address_validate_candidate": ([pointer, ctypes.c_size_t], ctypes.c_uint32),
+        "vault_address_classify_candidate": ([pointer, ctypes.c_size_t], AddressClassification),
         "vault_custody_verify_address": ([Token, pointer, ctypes.c_size_t], AddressResult),
         "vault_viewing_install_begin": ([], ViewingInstallResult),
         "vault_custody_viewing_install_prepare": ([Token, pointer, ctypes.c_size_t], ctypes.c_uint32),
@@ -73,7 +81,8 @@ def main():
     for name, (arguments, result) in functions.items():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
-    assert ctypes.sizeof(AddressResult) == 140 and AddressResult.canonical_address.offset == 12
+    assert ctypes.sizeof(AddressClassification) == 20
+    assert ctypes.sizeof(AddressResult) == 556 and AddressResult.original_address.offset == 44
     assert ctypes.sizeof(QrLifetimeLeaseResult) == 44
 
     def bytes_array(data):
@@ -137,8 +146,9 @@ def main():
             ctypes.memset(source, 0, len(source))
 
     def failed(result, expected):
-        assert result.status == expected and result.ownership == 0 and result.address_len == 0
-        assert not any(result.canonical_address)
+        assert result.status == expected
+        assert all(getattr(result, name) == 0 for name, _ in AddressResult._fields_[1:-1])
+        assert not any(result.original_address)
 
     assert call({"op":"reset"}) == {"ok":True}
     assert library.vault_signer_network() == 1
@@ -197,7 +207,9 @@ def main():
             handle = begin()
             encoded = case["address"].encode()
             source = bytes_array(encoded)
-            assert library.vault_address_validate_candidate(source, len(source)) == 0
+            classified = library.vault_address_classify_candidate(source, len(source))
+            assert (classified.status, classified.category, classified.detected_network,
+                    classified.address_kind, classified.receiver_mask) == (0, 1, 2, 1, 1)
             ctypes.memset(source, 0, len(source))
             # An address handle must never acquire spending authority.
             binding = Binding()
@@ -205,9 +217,14 @@ def main():
             assert library.vault_native_begin(binding).status == 2
             assert library.vault_custody_create().status == 4
             result = verify(handle, encoded)
-            assert result.status == 0 and result.ownership == {"external":1,"internal":2,"not_owned":3}[expected[case["name"]]]
-            assert bytes(result.canonical_address[:result.address_len]) == encoded
-            assert not any(result.canonical_address[result.address_len:])
+            state = {"external": 1, "internal": 2, "not_owned": 3}[expected[case["name"]]]
+            verdict = {"external": 1, "internal": 2, "not_owned": 4}[expected[case["name"]]]
+            assert (result.status, result.verdict, result.address_kind, result.active_network,
+                    result.detected_network, result.receiver_mask, result.orchard_state,
+                    result.transparent_state, result.unsupported_mask, result.search_limit) == (
+                        0, verdict, 1, 2, 2, 1, state, 0, 0, 0)
+            assert bytes(result.original_address[:result.address_len]) == encoded
+            assert not any(result.original_address[result.address_len:])
             failed(verify(handle, encoded), 4)
             assert not call({"op":"verifyaddress","handle":bytes(handle.bytes).hex(),"address":case["address"]})["ok"]
             assert library.vault_native_cancel_handle(handle) == 0
@@ -228,15 +245,26 @@ def main():
         assert bytes(adopted.lease.bytes) != bytes(unified.lease.bytes)
         assert library.vault_native_cancel_handle(unified.lease) == 2
         result = verify(adopted.lease, address)
-        assert result.status == 0 and result.ownership == 1
+        assert result.status == 0 and result.verdict == 1
         assert library.vault_native_cancel_handle(adopted.lease) == 0
         ctypes.memset(ctypes.addressof(result), 0, ctypes.sizeof(result))
         malformed = [b"", b"a" * 128, b"a" * 129, b"\xff", address.upper(), b" " + address, address + b"\n", b"zcash:" + address]
         unsupported = json.loads((ROOT / "fixtures/receive-addresses.json").read_text())
-        malformed += [case["address"].encode() for case in unsupported["invalid"] if case["expected_error"] != "address_not_owned"]
+        for case in unsupported["invalid"]:
+            raw = case["address"].encode()
+            source = bytes_array(raw)
+            classified = library.vault_address_classify_candidate(source, len(source))
+            ctypes.memset(source, 0, len(source))
+            assert classified.status == 0 and classified.category == 1
+            assert classified.detected_network in (1, 2) and 1 <= classified.address_kind <= 6
+            assert 1 <= classified.receiver_mask <= 0x1f
         for raw in malformed:
             source = bytes_array(raw)
-            assert library.vault_address_validate_candidate(source, len(source)) == 1
+            classified = library.vault_address_classify_candidate(source, len(source))
+            assert classified.status in (0, 1)
+            if classified.status == 0:
+                assert classified.category in (3, 4)
+                assert (classified.detected_network, classified.address_kind, classified.receiver_mask) == (0, 0, 0)
             ctypes.memset(source, 0, len(source))
             handle = begin()
             failed(verify(handle, raw), 1)
@@ -265,7 +293,7 @@ def main():
         failed(verify(stale, address), 2)
         assert library.vault_native_cancel_handle(stale) == 2
         result = verify(current, address)
-        assert result.status == 0 and result.ownership == 1
+        assert result.status == 0 and result.verdict == 1
         ctypes.memset(ctypes.addressof(result), 0, ctypes.sizeof(result))
         assert library.vault_native_cancel_handle(current) == 0
     finally:
@@ -276,10 +304,10 @@ def main():
         assert library.vault_viewing_invalidate() == 0
         assert library.vault_viewing_status() == 14
     output.parent.mkdir(exist_ok=True)
-    output.write_text(json.dumps({"schema":"seal.mobile-address-abi.v1","result":"passed","syntheticOnly":True,
+    output.write_text(json.dumps({"schema":"seal.mobile-address-abi.v2","result":"passed","syntheticOnly":True,
         "librarySha256":hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),"cases":results,
         "fixtureSha256":hashlib.sha256(vector_path.read_bytes()).hexdigest(),
-        "checks":["fixed C layout and zero failure shape","canonical plain-UA bounds before protected access",
+        "checks":["fixed C556 verifier and C20 classifier zero-failure shapes","bounded address classification before viewing verification",
                   "confirmed public vault, exact returned address and external/internal/not-owned distinction",
                   "one-use address ownership without spending authority","draft exclusion and forbidden JSON command",
                   "process viewing unavailable and staged-not-ready rejection",

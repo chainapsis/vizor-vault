@@ -15,7 +15,7 @@ ANDROID = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
 IOS = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
 GATE = runpy.run_path(str(ROOT / "scripts/verify-signing-ui-gate.py"))
 CASES = ["rotated_external", "internal_change", "other_account"]
-TITLES = ["Receive address verified", "This is a change address", "Not from this wallet"]
+TITLES = ["Receive address verified", "This is a change address", "Not from Account 0"]
 IOS_LEAF = "testUnifiedScanAddressOwnershipAndUnknownCancellation"
 
 

@@ -98,12 +98,7 @@ void main() {
     );
 
     expect(find.text('Travel vault (Account 0)'), findsOneWidget);
-    expect(
-      find.text(
-        'This address belongs to Travel vault (Account 0). Compare every group with your wallet app.',
-      ),
-      findsOneWidget,
-    );
+    expect(find.text('Receive address verified'), findsOneWidget);
     expect(find.text('This address belongs to Account 0.'), findsNothing);
     await controller.close();
     await tester.pumpWidget(const SizedBox.shrink());
@@ -112,7 +107,7 @@ void main() {
     for (final (name, title) in [
       ('rotated_external', _externalTitle),
       ('internal_change', 'This is a change address'),
-      ('other_account', 'Not from this wallet'),
+      ('other_account', 'Not from Account 0'),
     ]) {
       for (final scale in [1.0, 2.0]) {
         testWidgets('$name result in ${theme.name} at text scale $scale', (
@@ -344,7 +339,7 @@ void main() {
               .getTopLeft(
                 find
                     .ancestor(
-                      of: find.text('Shielded address'),
+                      of: find.text('Unified address'),
                       matching: find.byType(Container),
                     )
                     .first,

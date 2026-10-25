@@ -500,21 +500,36 @@ VaultScanResult vault_custody_begin_independent_batch_review_scan(
 VaultScanResult vault_custody_begin_linked_tex_review_scan(
     void);
 
-/* Plain canonical selected-network Orchard-only UA, 1..128 bytes; no URI/normalization.
- * Begin reserves camera ownership without key access. Candidate validation is
- * stateless. Verification consumes the exact address handle once using the
- * installed viewing identity; it cannot authorize spending. Cancel with the exact
- * originating handle. The original 120-second deadline is never renewed. */
+/* Bounded address recognition and selected-context verification. Recognition
+ * accepts at most 4096 bytes and is network-independent. Verification retains
+ * at most 512 exact printable ASCII bytes and uses the installed paired viewing
+ * identity without authentication or seed access. */
 VaultQrLifetimeLeaseResult vault_address_scan_begin(void);
-uint32_t vault_address_validate_candidate(const uint8_t *input, size_t len);
+typedef struct VaultAddressClassificationResult {
+  uint32_t status;
+  uint32_t category;
+  uint32_t detected_network;
+  uint32_t address_kind;
+  uint32_t receiver_mask;
+} VaultAddressClassificationResult;
+VaultAddressClassificationResult vault_address_classify_candidate(
+    const uint8_t *input, size_t len);
 typedef struct VaultAddressVerificationResult {
   uint32_t status;
-  uint32_t ownership; /* 1 external, 2 internal/change, 3 not owned */
+  uint32_t verdict;
+  uint32_t address_kind;
+  uint32_t active_network;
+  uint32_t detected_network;
+  uint32_t receiver_mask;
+  uint32_t orchard_state;
+  uint32_t transparent_state;
+  uint32_t unsupported_mask;
+  uint32_t search_limit;
   uint32_t address_len;
-  uint8_t canonical_address[128];
+  uint8_t original_address[512];
 } VaultAddressVerificationResult;
-/* Failure fields and unused address tail are zero. A successful not-owned
- * result is not a verified receive address. Internal ownership is distinct.
+/* Failure fields and the address tail are zero. Wrong-network and unsupported
+ * address options are successful domain verdicts, not operational failures.
  * Invalid inputs rejected before claim leave the owner intact. Every platform
  * terminal path must cancel this exact handle and confirm status 0, 2 or 5;
  * unknown cleanup is a sticky custody fault, never a generic reset fallback.

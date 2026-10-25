@@ -655,11 +655,12 @@ fn append_spend_binding(output: &mut Vec<u8>, binding: &VaultSpendBinding) {
 fn address_bytes(
     env: &JNIEnv<'_>,
     array: &JByteArray<'_>,
+    maximum: usize,
 ) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     let count = env
         .get_array_length(array)
         .map_err(|_| VaultNativeStatus::InvalidInput)? as usize;
-    if !(1..=vault_core::MAX_RECEIVE_ADDRESS_BYTES).contains(&count) {
+    if !(1..=maximum).contains(&count) {
         return Err(VaultNativeStatus::InvalidInput);
     }
     env.convert_byte_array(array)
@@ -709,7 +710,11 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanAdoptAdd
                 );
             }
         };
-        let result = match address_bytes(&env, &address) {
+        let result = match address_bytes(
+            &env,
+            &address,
+            vault_core::address_check::MAX_SCANNED_ADDRESS_BYTES,
+        ) {
             // SAFETY: The bounded zeroizing copy remains immutable through return.
             Ok(address) => unsafe {
                 vault_unified_scan_adopt_address(neutral, address.as_ptr(), address.len())
@@ -1565,19 +1570,42 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginAddressScan<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_validateAddressCandidate<'local>(
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_classifyAddressCandidate<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     address: JByteArray<'local>,
-) -> jint {
+) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        match address_bytes(&env, &address) {
-            // SAFETY: Bounded zeroizing address storage outlives the native call.
-            Ok(bytes) => unsafe { vault_address_validate_candidate(bytes.as_ptr(), bytes.len()) },
-            Err(status) => status,
+        let maximum = vault_core::address_check::MAX_ADDRESS_RECOGNITION_BYTES;
+        let result = match env.get_array_length(&address) {
+            Ok(count) if count as usize > maximum => {
+                address_api::VaultAddressClassificationResult::failure(
+                    VaultNativeStatus::ResourceLimit,
+                )
+            }
+            _ => match address_bytes(&env, &address, maximum) {
+                // SAFETY: Bounded zeroizing address storage outlives the native call.
+                Ok(bytes) => unsafe {
+                    vault_address_classify_candidate(bytes.as_ptr(), bytes.len())
+                },
+                Err(status) => address_api::VaultAddressClassificationResult::failure(status),
+            },
+        };
+        let mut packet = Zeroizing::new([0u8; 16]);
+        for (index, value) in [
+            result.category,
+            result.detected_network,
+            result.address_kind,
+            result.receiver_mask,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            packet[index * 4..index * 4 + 4].copy_from_slice(&value.to_be_bytes());
         }
+        native_packet(&env, result.status, packet.as_slice()).unwrap_or(ptr::null_mut())
     }))
-    .unwrap_or(VaultNativeStatus::Internal) as jint
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -1591,7 +1619,11 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_verifyVaultAddress<
         let Ok(handle) = native_token(&env, &handle) else {
             return ptr::null_mut();
         };
-        let result = match address_bytes(&env, &address) {
+        let result = match address_bytes(
+            &env,
+            &address,
+            vault_core::address_check::MAX_SCANNED_ADDRESS_BYTES,
+        ) {
             // SAFETY: The owned zeroizing input remains immutable through return.
             Ok(address) => unsafe {
                 vault_custody_verify_address(handle, address.as_ptr(), address.len())
