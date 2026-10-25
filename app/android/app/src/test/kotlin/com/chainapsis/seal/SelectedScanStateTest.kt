@@ -1,0 +1,89 @@
+package com.chainapsis.seal
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class SelectedScanStateTest {
+    private val key = SelectedScanBinding(1, "1".repeat(64), "2".repeat(64), 3, 4, 5, 6, CameraPurpose.SHARED_SPEND)
+    private class Closure : ScanCaptureCloseState {
+        override var closedAndDrained = false
+        override var presentationReleased = false
+    }
+    private val closure = Closure()
+    private fun mailbox(lifetime: AndroidQrLifetime = AndroidQrLifetime.Untimed) =
+        SelectedScanMailbox(key, 1, 3, lifetime, closure)
+
+    @Test fun lostHintsAndReadsRetainExactLatestStateWithoutRenewingLifetime() {
+        val box = mailbox(AndroidQrLifetime.Timed(1000))
+        box.progress(key, 2, 3, AndroidQrLifetime.Timed(900))
+        val first = box.read(key, 100)
+        assertEquals(setOf("version", "id", "handle", "status", "revision", "phase", "consumed", "progress", "lifetime"), first.keys)
+        assertEquals(mapOf("uniqueFragments" to 2, "expectedFragments" to 3), first["progress"])
+        assertEquals(mapOf("kind" to "timed", "remainingMs" to 800), first["lifetime"])
+        val revision = first["revision"]
+        box.progress(key, 2, 3, AndroidQrLifetime.Timed(950))
+        assertEquals(revision, box.read(key, 200)["revision"])
+        assertEquals(mapOf("kind" to "timed", "remainingMs" to 700), box.read(key, 200)["lifetime"])
+        assertEquals(setOf("version", "id", "handle", "revision"), box.hint(key).keys)
+    }
+
+    @Test fun readyRequiresCaptureClosureAndConsumeDoesNotDiscardTheTerminal() {
+        val box = mailbox()
+        try { box.ready(key, 3, 3, AndroidQrLifetime.Untimed); fail("Open capture published ready") }
+        catch (_: VaultFailure) { }
+        closure.closedAndDrained = true
+        val readyBox = mailbox()
+        readyBox.ready(key, 3, 3, AndroidQrLifetime.Untimed)
+        val revision = readyBox.read(key, 1)["revision"] as Int
+        assertEquals("consumed", readyBox.consume(key, revision)["status"])
+        assertEquals("consumed", readyBox.consume(key, revision)["status"])
+        assertEquals(true, readyBox.read(key, 2)["consumed"])
+        assertEquals("scanReady", readyBox.read(key, 2)["phase"])
+        readyBox.progress(key, 3, 3, AndroidQrLifetime.Untimed)
+        assertEquals(revision, readyBox.read(key, 2)["revision"])
+    }
+
+    @Test fun stageFirstFailureSupersedesUnconsumedReadyAndKeepsItsFirstCause() {
+        closure.closedAndDrained = true
+        val box = mailbox()
+        box.ready(key, 3, 3, AndroidQrLifetime.Untimed)
+        val old = box.read(key, 0)["revision"] as Int
+        box.failure(key, "error", VaultFailureCode.NETWORK_MISMATCH)
+        assertEquals("changed", box.consume(key, old)["status"])
+        val failure = box.read(key, 1)
+        assertEquals(setOf("version", "id", "handle", "status", "revision", "phase", "consumed", "code"), failure.keys)
+        assertEquals("network_mismatch", failure["code"])
+        box.failure(key, "revoked", VaultFailureCode.CANCELLED)
+        assertTrue(box.hasContractFault)
+        assertEquals("network_mismatch", box.read(key, 2)["code"])
+        box.progress(key, 3, 3, AndroidQrLifetime.Untimed)
+        assertEquals(failure["revision"], box.read(key, 2)["revision"])
+    }
+
+    @Test fun oldBindingAndImpossibleSnapshotsCannotAffectTheCurrentStage() {
+        val box = mailbox()
+        for (wrong in listOf(key.copy(rootGeneration = 2), key.copy(captureGeneration = 9),
+            key.copy(consumerEpoch = 9), key.copy(handle = "3".repeat(64)))) {
+            try { box.progress(wrong, 2, 3, AndroidQrLifetime.Untimed); fail("Wrong binding accepted") }
+            catch (_: VaultFailure) { }
+        }
+        assertEquals(mapOf("uniqueFragments" to 1, "expectedFragments" to 3), box.read(key, 0)["progress"])
+        try { box.progress(key, -1, 3, AndroidQrLifetime.Untimed); fail("Malformed progress") }
+        catch (_: VaultFailure) { }
+        try { mailbox().progress(key, 2, 3, AndroidQrLifetime.Timed(100)); fail("Untimed changed policy") }
+        catch (_: VaultFailure) { }
+    }
+
+    @Test fun consumptionCannotRetireTheMailboxBeforeActualHiddenRelease() {
+        val box = mailbox()
+        closure.closedAndDrained = true
+        box.ready(key, 3, 3, AndroidQrLifetime.Untimed)
+        box.consume(key, box.read(key, 0)["revision"] as Int)
+        try { box.retire(key); fail("Hidden debt was discarded") }
+        catch (_: VaultFailure) { }
+        assertEquals("scanReady", box.read(key, 0)["phase"])
+        closure.presentationReleased = true
+        box.retire(key)
+        assertEquals(mapOf("version" to 1, "id" to key.id, "handle" to key.handle, "status" to "retired"), box.read(key, 0))
+    }
+}
