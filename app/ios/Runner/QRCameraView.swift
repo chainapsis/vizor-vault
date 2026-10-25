@@ -746,36 +746,47 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     super.init()
 
     previewView.backgroundColor = .black
-    if !previewView.attach(captureSession) {
-      cameraAdmission.map(bridge.releaseCamera)
-      cameraUse?.close(); cameraUse = nil; cameraAdmission = nil
-    }
-    if let admission = cameraAdmission, admission.purpose == .unified,
-       let source = bridge.unifiedCaptureSource(admission) {
-      let identity = IOSStableCaptureIdentity(
-        root: ObjectIdentifier(self),
-        session: ObjectIdentifier(captureSession),
-        preview: ObjectIdentifier(previewView),
-        token: admission.token,
-        viewId: admission.viewId,
-        generation: admission.generation)
-      let record = IOSCaptureCleanupRecord(
-        identity: identity, source: source,
-        stop: { [self] record in closeCaptureRecord(record) })
-      let proxy = IOSQrMetadataProxy(consumer: source) { [weak self] consumer, output, values, connection in
-        self?.receiveMetadata(
-          consumer: consumer, output: output,
-          metadataObjects: values, connection: connection)
-      }
-      if bridge.installUnifiedCapture(record, admission: admission) {
-        captureRecord = record
-        metadataProxy = proxy
+    let previewAttached = previewView.attach(captureSession)
+    if !previewAttached {
+      if unifiedCaptureOrigin, let admission = cameraAdmission {
+        cameraUse?.block(); cameraUse?.close(); cameraUse = nil
+        _ = bridge.failUnifiedCaptureInstallation(admission)
       } else {
-        bridge.releaseCamera(admission)
+        cameraAdmission.map(bridge.releaseCamera)
         cameraUse?.close(); cameraUse = nil; cameraAdmission = nil
       }
     }
-    if let cameraAdmission,
+    if let admission = cameraAdmission, admission.purpose == .unified,
+       previewAttached {
+      if let source = bridge.unifiedCaptureSource(admission) {
+        let identity = IOSStableCaptureIdentity(
+          root: ObjectIdentifier(self),
+          session: ObjectIdentifier(captureSession),
+          preview: ObjectIdentifier(previewView),
+          token: admission.token,
+          viewId: admission.viewId,
+          generation: admission.generation)
+        let record = IOSCaptureCleanupRecord(
+          identity: identity, source: source,
+          stop: { [self] record in closeCaptureRecord(record) })
+        let proxy = IOSQrMetadataProxy(consumer: source) { [weak self] consumer, output, values, connection in
+          self?.receiveMetadata(
+            consumer: consumer, output: output,
+            metadataObjects: values, connection: connection)
+        }
+        if bridge.installUnifiedCapture(record, admission: admission) {
+          captureRecord = record
+          metadataProxy = proxy
+        } else {
+          cameraUse?.block(); cameraUse?.close(); cameraUse = nil
+          _ = bridge.failUnifiedCaptureInstallation(admission)
+        }
+      } else {
+        cameraUse?.block(); cameraUse?.close(); cameraUse = nil
+        _ = bridge.failUnifiedCaptureInstallation(admission)
+      }
+    }
+    if let cameraAdmission, (!unifiedCaptureOrigin || captureRecord != nil),
        !bridge.attachCamera(
          cameraAdmission,
          close: { [weak self] in self?.invalidateAndStop() },
@@ -792,7 +803,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
        ) {
       if let record = captureRecord {
         cameraUse?.block(); cameraUse?.close(); cameraUse = nil
-        record.failCleanup()
+        failCaptureCleanup(record)
         _ = bridge.cancelUnifiedCapture(cameraAdmission)
       } else {
         bridge.releaseCamera(cameraAdmission)
@@ -817,7 +828,9 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     captureLifecycle.close()
     if let cameraAdmission {
       let owner = bridge
-      if Thread.isMainThread {
+      if unifiedCaptureOrigin {
+        cameraUse?.block()
+      } else if Thread.isMainThread {
         owner.scanPreviewCameraClosing(cameraAdmission); owner.releaseCamera(cameraAdmission)
       } else { DispatchQueue.main.async {
         owner.scanPreviewCameraClosing(cameraAdmission); owner.releaseCamera(cameraAdmission)
@@ -1245,6 +1258,18 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     completion?()
   }
 
+  private func failCaptureCleanup(_ record: IOSCaptureCleanupRecord) {
+    if let admission = cameraAdmission {
+      _ = bridge.quarantineUnifiedCapture(admission)
+    }
+    record.failCleanup()
+    let report = { [weak self] in
+      _ = self?.bridge.reportUnifiedCaptureCleanupFailure(record)
+    }
+    if Thread.isMainThread { report() }
+    else { DispatchQueue.main.async { report() } }
+  }
+
   private func closeCaptureRecord(_ record: IOSCaptureCleanupRecord) {
     let close = { [self] in
       precondition(Thread.isMainThread)
@@ -1252,14 +1277,14 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
             record.identity.root == ObjectIdentifier(self),
             record.identity.session == ObjectIdentifier(captureSession),
             record.identity.preview == ObjectIdentifier(previewView) else {
-        record.failCleanup()
+        failCaptureCleanup(record)
         return
       }
       frameAdmission.close()
       coordinator.invalidate()
       guard previewView.concealForCaptureClose(captureSession),
             record.mark(.mainConcealed, capture: record.identity) else {
-        record.failCleanup()
+        failCaptureCleanup(record)
         return
       }
       _ = captureLifecycle.close()
@@ -1268,26 +1293,26 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       sessionQueue.async { [self] in
         output.setMetadataObjectsDelegate(nil, queue: nil)
         guard record.mark(.configurationSealed, capture: record.identity) else {
-          record.failCleanup(); return
+          failCaptureCleanup(record); return
         }
         if session.isRunning { session.stopRunning() }
         guard !session.isRunning,
               record.mark(.sessionStopped, capture: record.identity) else {
-          record.failCleanup(); return
+          failCaptureCleanup(record); return
         }
         metadataQueue.async { [self] in
           guard record.mark(.metadataSentinel, capture: record.identity) else {
-            record.failCleanup(); return
+            failCaptureCleanup(record); return
           }
           DispatchQueue.main.async { [self] in
             guard captureRecord === record,
                   previewView.detach(session),
                   record.mark(.previewDetachedOnMain, capture: record.identity) else {
-              record.failCleanup(); return
+              failCaptureCleanup(record); return
             }
             channelRetirement.retire { [self] in
               guard record.mark(.channelRetired, capture: record.identity) else {
-                record.failCleanup(); return
+                failCaptureCleanup(record); return
               }
               finishCaptureUseIfReady(record)
             }
@@ -1304,11 +1329,11 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
           let use = cameraUse else { return }
     cameraUse = nil
     guard use.isCurrent else {
-      use.block(); use.close(); record.failCleanup(); return
+      use.block(); use.close(); failCaptureCleanup(record); return
     }
     use.close()
     guard record.mark(.captureUseClosed, capture: record.identity) else {
-      record.failCleanup(); return
+      failCaptureCleanup(record); return
     }
   }
 

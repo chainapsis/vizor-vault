@@ -165,6 +165,7 @@ final class IOSUnifiedScanCoordinator {
     let selection: IOSUnifiedScanCommand.Selection
     let consumer: IOSCaptureConsumer
     let record: IOSCaptureCleanupRecord
+    let storageOwner: IOSVaultStorageGate.Owner
     var selectionAcknowledged: Bool
   }
 
@@ -279,6 +280,22 @@ final class IOSUnifiedScanCoordinator {
     return true
   }
 
+  func captureInstallationFailed(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.phase == .scanning,
+          current.alias == admission.handle,
+          admission.purpose == .unified,
+          current.captureRecord == nil else { return false }
+    current.phase = .retiring
+    current.timer?.cancel()
+    current.storageOwner.block()
+    hasCleanupFault = true
+    _ = cancelNeutral(current.handle)
+    current.cleanup = .failure(.storage)
+    event(envelope(current, phase: "error", result: ["code": "storage"]))
+    return true
+  }
+
   func prepareTerminalAddressCapture(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
     guard let current = operation, current.phase == .frozen,
@@ -316,7 +333,8 @@ final class IOSUnifiedScanCoordinator {
     current.selectedConsumer = selected
     selectedCaptureBinding = SelectedCaptureBinding(
       id: current.id, selection: .address, consumer: selected,
-      record: record, selectionAcknowledged: false)
+      record: record, storageOwner: current.storageOwner,
+      selectionAcknowledged: false)
     return true
   }
 
@@ -344,8 +362,24 @@ final class IOSUnifiedScanCoordinator {
     current.selectedConsumer = selected
     selectedCaptureBinding = SelectedCaptureBinding(
       id: current.id, selection: .request, consumer: selected,
-      record: record, selectionAcknowledged: false)
+      record: record, storageOwner: current.storageOwner,
+      selectionAcknowledged: false)
     return true
+  }
+
+  func captureCleanupFailed(_ record: IOSCaptureCleanupRecord) -> Bool {
+    precondition(Thread.isMainThread)
+    if let current = operation, current.captureRecord === record {
+      current.storageOwner.block()
+      hasCleanupFault = true
+      return true
+    }
+    if let binding = selectedCaptureBinding, binding.record === record {
+      binding.storageOwner.block()
+      hasCleanupFault = true
+      return true
+    }
+    return false
   }
 
   func canPauseCamera(_ alias: String) -> Bool {
