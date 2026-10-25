@@ -227,7 +227,7 @@ internal class AndroidRecoveryOverlay(
     private fun renderDiceBase() {
         revealHeading = addTaskHeading("Words before mixing")
         column.addView(text(
-            "These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup.",
+            "These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup. $WORDS_SHARING_WARNING",
             16f, regular, body, 12,
         ))
         column.addView(text(
@@ -341,7 +341,7 @@ internal class AndroidRecoveryOverlay(
 
     private fun renderReveal() {
         revealHeading = addTaskHeading("Write down your recovery words")
-        column.addView(text("Keep all 24 words in order on paper. Anyone with them can spend your funds.", 16f, regular, body, 12))
+        column.addView(text("Keep all 24 words in order on paper. Anyone with them can spend your funds. $WORDS_SHARING_WARNING", 16f, regular, body, 12))
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
         column.addView(button("I've written all 24 words", true) {
             mutate {
@@ -363,7 +363,7 @@ internal class AndroidRecoveryOverlay(
             addTaskHeading("Backup confirmed")
             column.addView(text("Protect your vault on this device to finish setup. Keep your written backup somewhere safe.",
                 16f, regular, body, 12))
-            column.addView(button("Confirm backup", true) { mutate { protectVault() } }, rowParams(20))
+            column.addView(button("Save wallet", true) { mutate { protectVault() } }, rowParams(20))
             addShowWordsAgain()
             return
         }

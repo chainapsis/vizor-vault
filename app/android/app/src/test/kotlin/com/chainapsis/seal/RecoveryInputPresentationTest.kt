@@ -91,13 +91,23 @@ class RecoveryInputPresentationTest {
     @Test fun diceBaseUsesPlainHeadingAndTimerImmediatelyBeforeWords() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE_DICE)
 
-    private fun checkWordScreen(mode: AndroidRecoverySession.Mode) {
+    @Test fun confirmedBackupOffersSaveWalletWithTheExistingRationale() =
+        checkWordScreen(AndroidRecoverySession.Mode.CREATE, confirmed = true)
+
+    private fun checkWordScreen(mode: AndroidRecoverySession.Mode, confirmed: Boolean = false) {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         val fonts = repositoryFontAssets()
         check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
             .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
         val session = AndroidRecoverySession(SyntheticRecoveryNative(), SystemClock::elapsedRealtime, mode)
+        if (confirmed) {
+            session.beginConfirmation()
+            repeat(3) {
+                session.replacePrefix(session.dictionary[0])
+                session.select(0)
+            }
+        }
         val deadline = session.deadline
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
             object : VaultAuthenticator {
@@ -108,9 +118,22 @@ class RecoveryInputPresentationTest {
             { error("No custody owner") }, {})
         val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
         try {
-            assertTimerPrecedesGrid(overlay)
             assertEquals(deadline, session.deadline)
             val labels = descendants(overlay).filterIsInstance<TextView>().map { it.text.toString() }
+            if (confirmed) {
+                assertTrue("Backup confirmed" in labels)
+                assertTrue("Save wallet" in labels)
+                assertFalse("Confirm backup" in labels)
+                assertTrue("Protect your vault on this device to finish setup. Keep your written backup somewhere safe." in labels)
+                return
+            }
+            assertTimerPrecedesGrid(overlay)
+            val warning = descendants(overlay).filterIsInstance<TextView>()
+                .single { it.text.contains(WORDS_SHARING_WARNING) }
+            val grid = descendants(overlay).filterIsInstance<NativeSecretWordGrid>().single()
+            val parent = grid.parent as ViewGroup
+            assertSame(parent, warning.parent)
+            assertTrue(parent.indexOfChild(warning) < parent.indexOfChild(grid))
             assertEquals(1, labels.count { it == PHRASE_EXPIRY_MESSAGE })
             if (mode == AndroidRecoverySession.Mode.CREATE_DICE) {
                 assertTrue("Words before mixing" in labels)
@@ -118,7 +141,6 @@ class RecoveryInputPresentationTest {
                 assertTrue(labels.any { it.contains("independently checked the final recovery words") })
             } else {
                 assertEquals(1, labels.count { it.contains("Anyone with them can spend your funds.") })
-                assertFalse(labels.any { it.startsWith("Do not photograph") })
             }
         } finally {
             overlay.close()

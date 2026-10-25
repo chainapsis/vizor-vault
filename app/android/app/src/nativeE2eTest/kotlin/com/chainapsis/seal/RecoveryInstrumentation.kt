@@ -1737,7 +1737,7 @@ class RecoveryInstrumentation : Instrumentation() {
             await { descendants(activity.window.decorView).any { it is TextView && it.text == "Backup confirmed" } }
 
             stage = "direct native dice protection"
-            click(activity, "Confirm backup")
+            click(activity, "Save wallet")
             allow(activity)
             await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
             mainNow {
