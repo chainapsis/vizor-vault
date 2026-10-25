@@ -780,7 +780,7 @@ open class MainActivity : FlutterActivity() {
                 { _, done -> sharedSpends.terminateRound(id, done) }) { outcome -> outcome.fold(
                 { closed ->
                     val deliver = { result.success(mapOf("version" to 1, "id" to id, "status" to if (closed) "closed" else "absent")) }
-                    if (!closed) deliver() else finishClosed {
+                    if (!closed && sharedSpends.hasOwner) deliver() else finishClosed {
                         sharedDisplayId?.let(qrPresentation::revoke); sharedDisplayId = null
                         deliver()
                     }

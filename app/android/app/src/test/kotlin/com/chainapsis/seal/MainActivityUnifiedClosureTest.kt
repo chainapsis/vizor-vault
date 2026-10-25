@@ -106,6 +106,17 @@ class MainActivityUnifiedClosureTest {
         assertEquals(1, f.viewReleases); assertFalse(f.cameras.hasOwner); assertFalse(f.owner.isCurrent)
         assertNotNull(f.gate.observationTicket())
     }
+
+    @Test fun terminalCloseOfAnAbsentSdkStageStillRetainsThenReleasesItsCapturedStorageOwner() {
+        val f = Fixture()
+        val reply = f.call("handleRoundCall", "terminateSigningOperation", mapOf("version" to 1, "id" to f.id))
+        assertNull(reply.value); assertTrue(f.owner.isCurrent)
+        f.stopped()
+        assertEquals("absent", (reply.value as Map<*, *>)["status"])
+        assertTrue(f.owner.isCurrent); assertFalse(f.record.presentationReleased)
+        f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
+        assertFalse(f.owner.isCurrent); assertEquals(1, f.viewReleases)
+    }
     @Test fun readyAdoptionStoppedTransitionInvalidatesPriorNativeAdmissionTickets() {
         val f = Fixture(withSdk = true)
         f.record.close {}; f.stopped()
