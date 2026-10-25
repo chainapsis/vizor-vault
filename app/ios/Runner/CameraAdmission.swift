@@ -266,6 +266,20 @@ final class IOSCameraAdmissionRegistry {
     return true
   }
 
+  func quarantine(_ admission: IOSCameraAdmission) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    guard admission.generation == generation,
+          let current = entry, current.admission == admission else { return false }
+    entry = Entry(
+      admission: current.admission,
+      close: current.close,
+      prepareTransfer: current.prepareTransfer,
+      terminalClose: current.terminalClose,
+      releaseCaptureRoot: current.releaseCaptureRoot,
+      transferFaulted: true)
+    return true
+  }
+
   /// Final release for an exact capture root after its rendered-hidden receipt.
   /// This is the only path allowed to retire a transfer-faulted admission.
   func releaseCapture(_ capture: IOSStableCaptureIdentity) -> Bool {

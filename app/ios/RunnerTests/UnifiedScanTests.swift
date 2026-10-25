@@ -363,6 +363,41 @@ final class UnifiedScanTests: XCTestCase {
       .claim(selectedHandle: handle))
   }
 
+  func testMissingPreclassificationRecordFaultsOwnerWithoutReleasingAdmission() throws {
+    let rig = Rig(begin: begin())
+    let response = try rig.coordinator.start(id: id).get()
+    let admission = IOSCameraAdmission(
+      token: 1, viewId: 2, handle: response["handle"] as! String,
+      generation: 1, purpose: .unified)
+    XCTAssertTrue(rig.coordinator.captureInstallationFailed(admission))
+    XCTAssertTrue(rig.coordinator.hasCleanupFault)
+    XCTAssertTrue(rig.coordinator.hasOwner)
+    XCTAssertTrue(rig.gate.hasForeignOwner(nil))
+  }
+
+  func testQuarantinedAdmissionRequiresExactCaptureRootRelease() {
+    let registry = IOSCameraAdmissionRegistry()
+    XCTAssertTrue(registry.beginScan(handle, purpose: .unified))
+    let admission = registry.reserve(viewId: 9, handle: handle)!
+    let root = NSObject(), session = NSObject(), preview = NSObject()
+    let identity = IOSStableCaptureIdentity(
+      root: ObjectIdentifier(root), session: ObjectIdentifier(session),
+      preview: ObjectIdentifier(preview), token: admission.token,
+      viewId: admission.viewId, generation: admission.generation)
+    var released: IOSStableCaptureIdentity?
+    XCTAssertTrue(registry.attach(
+      admission, close: {}, releaseCaptureRoot: {
+        released = $0
+        return $0 == identity
+      }))
+    XCTAssertTrue(registry.quarantine(admission))
+    XCTAssertNil(registry.invalidate())
+    XCTAssertFalse(registry.release(admission))
+    XCTAssertTrue(registry.releaseCapture(identity))
+    XCTAssertEqual(released, identity)
+    XCTAssertFalse(registry.hasOwner)
+  }
+
   func testUntimedUnifiedScanHasNoWallClockExpiryAcrossInactiveInterval() throws {
     let rig = Rig(begin: begin())
     let response = try rig.coordinator.start(id: id).get()

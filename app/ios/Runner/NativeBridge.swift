@@ -1035,6 +1035,26 @@ final class NativeBridge {
     return unifiedScans.installCapture(record, admission: admission)
   }
 
+  @discardableResult
+  func failUnifiedCaptureInstallation(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard cameraAdmissions.quarantine(admission) else { return false }
+    return unifiedScans.captureInstallationFailed(admission)
+  }
+
+  @discardableResult
+  func quarantineUnifiedCapture(_ admission: IOSCameraAdmission) -> Bool {
+    return cameraAdmissions.quarantine(admission)
+  }
+
+  @discardableResult
+  func reportUnifiedCaptureCleanupFailure(
+    _ record: IOSCaptureCleanupRecord
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    return unifiedScans.captureCleanupFailed(record)
+  }
+
   func prepareUnifiedAddressCapture(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
     guard cameraAdmissions.isActive(admission) else { return false }
