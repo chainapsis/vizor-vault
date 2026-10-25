@@ -547,6 +547,15 @@ class E2EMainActivity : MainActivity() {
     internal val productionCameraViewCount = AtomicInteger()
     private val productionCameraHandles = mutableListOf<String>()
     private var productionCameraView: io.flutter.plugin.platform.PlatformView? = null
+    private val productionCameraEvents = mutableListOf<org.json.JSONObject>()
+    private var productionCameraEventOrdinal = 0
+    private var productionCameraStateSource: androidx.lifecycle.LiveData<androidx.camera.core.CameraState>? = null
+    private var productionCameraStateObserver: androidx.lifecycle.Observer<androidx.camera.core.CameraState>? = null
+    private var productionStreamSource: androidx.lifecycle.LiveData<PreviewView.StreamState>? = null
+    private var productionStreamObserver: androidx.lifecycle.Observer<PreviewView.StreamState>? = null
+    private var productionHostObserverAttached = false
+    private var productionTransitionSampling = false
+    private val productionCameraMain = Handler(Looper.getMainLooper())
     private val appFaultCameraLock = Any()
     private var appFaultRetiredCamera: Pair<CameraAdmission, String>? = null
     private var appFaultReplacementCamera: CameraAdmission? = null
@@ -563,6 +572,9 @@ class E2EMainActivity : MainActivity() {
     }
 
     override fun onDestroy() {
+        productionCameraMain.removeCallbacks(productionTransitionSampler)
+        productionCameraStateObserver?.let { productionCameraStateSource?.removeObserver(it) }
+        productionStreamObserver?.let { productionStreamSource?.removeObserver(it) }
         directDiceRelay.clear()
         super.onDestroy()
     }
@@ -648,6 +660,7 @@ class E2EMainActivity : MainActivity() {
                         check(productionCameraView == null)
                         productionCameraView = delegated
                     }
+                    observeProductionCamera(delegated)
                 }
             }
         }
@@ -718,18 +731,114 @@ class E2EMainActivity : MainActivity() {
             .put("replacementOwnerPreserved", replacementOwnerPreserved)
     }
 
+    private fun productionCameraField(delegated: io.flutter.plugin.platform.PlatformView, name: String) =
+        delegated.javaClass.getDeclaredField(name).apply { isAccessible = true }
+
+    private fun recordProductionCameraEvent(name: String, detail: String? = null) {
+        synchronized(productionCameraHandles) {
+            if (productionCameraEvents.any { it.getString("name") == name }) return
+            productionCameraEventOrdinal++
+            productionCameraEvents += org.json.JSONObject()
+                .put("ordinal", productionCameraEventOrdinal)
+                .put("name", name)
+                .put("detail", detail ?: org.json.JSONObject.NULL)
+        }
+    }
+
+    private fun observeProductionCamera(delegated: io.flutter.plugin.platform.PlatformView) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val previewView = productionCameraField(delegated, "previewView").get(delegated) as PreviewView
+        if (!productionHostObserverAttached) {
+            (delegated.view as android.view.ViewGroup).setOnHierarchyChangeListener(
+                object : android.view.ViewGroup.OnHierarchyChangeListener {
+                    override fun onChildViewAdded(parent: android.view.View?, child: android.view.View?) = Unit
+                    override fun onChildViewRemoved(parent: android.view.View?, child: android.view.View?) {
+                        if (child === previewView) recordProductionCameraEvent("presentationHostReleased")
+                    }
+                },
+            )
+            productionHostObserverAttached = true
+        }
+        if (productionStreamSource == null) {
+            val source = previewView.previewStreamState
+            val observer = androidx.lifecycle.Observer<PreviewView.StreamState> { state ->
+                if (state == PreviewView.StreamState.STREAMING) {
+                    recordProductionCameraEvent("cameraXPreviewStreaming", state.name)
+                }
+            }
+            productionStreamSource = source
+            productionStreamObserver = observer
+            source.observeForever(observer)
+        }
+        val camera = productionCameraField(delegated, "camera").get(delegated) as? androidx.camera.core.Camera
+            ?: return
+        val source = camera.cameraInfo.cameraState
+        if (productionCameraStateSource == null) {
+            val observer = androidx.lifecycle.Observer<androidx.camera.core.CameraState> { state ->
+                when (state.type) {
+                    androidx.camera.core.CameraState.Type.OPEN ->
+                        recordProductionCameraEvent("cameraXOpen", state.type.name)
+                    androidx.camera.core.CameraState.Type.CLOSING -> {
+                        recordProductionCameraEvent("cameraXClosing", state.type.name)
+                        beginProductionTransitionSampling()
+                    }
+                    androidx.camera.core.CameraState.Type.CLOSED -> {
+                        recordProductionCameraEvent("cameraXClosed", state.type.name)
+                        beginProductionTransitionSampling()
+                    }
+                    else -> Unit
+                }
+            }
+            productionCameraStateSource = source
+            productionCameraStateObserver = observer
+            source.observeForever(observer)
+        } else check(productionCameraStateSource === source)
+    }
+
+    private fun beginProductionTransitionSampling() {
+        if (productionTransitionSampling) return
+        productionTransitionSampling = true
+        productionCameraMain.postAtFrontOfQueue(productionTransitionSampler)
+    }
+
+    private val productionTransitionSampler = object : Runnable {
+        override fun run() {
+            val delegated = synchronized(productionCameraHandles) { productionCameraView } ?: return
+            val record = productionCameraField(delegated, "captureRecord").get(delegated) as? ScanCaptureRecord
+                ?: return
+            val gate = checkNotNull(ScanCaptureRecord::class.java.getDeclaredField("gate")
+                .apply { isAccessible = true }.get(record))
+            fun recordFlag(name: String): Boolean = synchronized(gate) {
+                ScanCaptureRecord::class.java.getDeclaredField(name)
+                    .apply { isAccessible = true }.getBoolean(record)
+            }
+            if (recordFlag("unbound")) recordProductionCameraEvent("captureRecordUnbound")
+            if (recordFlag("cameraClosed")) recordProductionCameraEvent("captureRecordCameraClosed")
+            if (recordFlag("channelRetired") && recordFlag("captureUseClosed") && record.closedAndDrained) {
+                recordProductionCameraEvent("captureRecordAppWorkDrained")
+            }
+            if (record.presentationReleased) {
+                recordProductionCameraEvent("captureRecordPresentationReleased")
+                productionTransitionSampling = false
+            } else productionCameraMain.postDelayed(this, 1)
+        }
+    }
+
     // CameraX 1.6.2 PreviewView exposes a read-only bitmap snapshot. The
     // excluded public-fixture lane uses it only for one bounded diagnostic.
     internal fun cameraPreviewSnapshot(): Bitmap? = synchronized(productionCameraHandles) {
-        (productionCameraView?.view as? PreviewView)?.bitmap
+        productionCameraView
+    }?.let { delegated ->
+        (productionCameraField(delegated, "previewView").get(delegated) as PreviewView).bitmap
     }
 
     internal fun cameraRuntimeObservation(): E2ECameraRuntimeObservation? = synchronized(productionCameraHandles) {
         productionCameraView
     }?.let { delegated ->
-        fun field(name: String) = delegated.javaClass.getDeclaredField(name).apply { isAccessible = true }
+        observeProductionCamera(delegated)
+        fun field(name: String) = productionCameraField(delegated, name)
         val analyzing = (field("analyzing").get(delegated) as AtomicBoolean).get()
-        val view = delegated.view as PreviewView
+        val view = field("previewView").get(delegated) as PreviewView
         val camera = field("camera").get(delegated) as? androidx.camera.core.Camera
         val admission = field("admission").get(delegated) as? CameraAdmission
         val runtime = org.json.JSONObject()
@@ -754,6 +863,82 @@ class E2EMainActivity : MainActivity() {
             analyzing = analyzing,
             runtime = runtime,
         )
+    }
+
+    internal fun productionCameraTransferEvidence(): org.json.JSONObject {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val delegated = synchronized(productionCameraHandles) { productionCameraView }
+            ?: return org.json.JSONObject().put("available", false)
+        observeProductionCamera(delegated)
+        fun field(name: String) = productionCameraField(delegated, name)
+        val record = checkNotNull(field("captureRecord").get(delegated) as? ScanCaptureRecord)
+        val source = record.source
+        val binding = record.selectedBinding
+        val gate = checkNotNull(ScanCaptureRecord::class.java.getDeclaredField("gate")
+            .apply { isAccessible = true }.get(record))
+        fun recordFlag(name: String) = synchronized(gate) {
+            ScanCaptureRecord::class.java.getDeclaredField(name)
+                .apply { isAccessible = true }.getBoolean(record)
+        }
+        val previewView = field("previewView").get(delegated) as PreviewView
+        val host = delegated.view as android.view.ViewGroup
+        val events = synchronized(productionCameraHandles) {
+            org.json.JSONArray(productionCameraEvents.map { org.json.JSONObject(it.toString()) })
+        }
+        val debtValues = synchronized(gate) {
+            (ScanCaptureRecord::class.java.getDeclaredField("debts")
+                .apply { isAccessible = true }.get(record) as IntArray).copyOf()
+        }
+        val mailbox = record.selectedMailbox
+        val mailboxStatus = if (binding == null) org.json.JSONObject.NULL else
+            mailbox?.read(binding, android.os.SystemClock.elapsedRealtime())?.get("status")
+                ?: org.json.JSONObject.NULL
+        fun mailboxField(name: String): Any? = mailbox?.let { current -> synchronized(current) {
+            current.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(current)
+        } }
+        return org.json.JSONObject()
+            .put("schema", "vizor.sm25.production-camera-x-transfer.v1")
+            .put("provenance", "production-camera-x")
+            .put("syntheticCameraEvidence", false)
+            .put("available", true)
+            .put("productionViewClass", delegated.javaClass.name)
+            .put("viewCount", productionCameraViewCount.get())
+            .put("sourcePurpose", source.admission.purpose.name)
+            .put("sourceHandle", source.handle)
+            .put("sourceToken", source.admission.token)
+            .put("sourceViewId", source.admission.viewId)
+            .put("sourceGeneration", source.admission.generation)
+            .put("selectedHandle", binding?.handle ?: org.json.JSONObject.NULL)
+            .put("selectedPurpose", binding?.purpose?.name ?: org.json.JSONObject.NULL)
+            .put("selectedToken", binding?.captureToken ?: org.json.JSONObject.NULL)
+            .put("selectedViewId", binding?.viewId ?: org.json.JSONObject.NULL)
+            .put("selectedGeneration", binding?.captureGeneration ?: org.json.JSONObject.NULL)
+            .put("samePhysicalCapture", binding != null &&
+                binding.captureToken == source.admission.token && binding.viewId == source.admission.viewId &&
+                binding.captureGeneration == source.admission.generation)
+            .put("consumerEpoch", binding?.consumerEpoch ?: org.json.JSONObject.NULL)
+            .put("cameraXEvents", events)
+            .put("captureDebts", org.json.JSONObject().also { debt ->
+                ScanCaptureDebt.entries.forEach { kind -> debt.put(kind.name, debtValues[kind.ordinal]) }
+            })
+            .put("selectedMailboxStatus", mailboxStatus)
+            .put("selectedMailboxRevision", mailboxField("revision") ?: org.json.JSONObject.NULL)
+            .put("selectedMailboxPhase", mailboxField("phase") ?: org.json.JSONObject.NULL)
+            .put("selectedMailboxConsumed", mailboxField("consumed") ?: org.json.JSONObject.NULL)
+            .put("selectedMailboxRetired", mailboxField("retired") ?: org.json.JSONObject.NULL)
+            .put("admissionActive", isCameraActive(source.admission))
+            .put("unboundObserved", recordFlag("unbound"))
+            .put("cameraClosedObserved", recordFlag("cameraClosed"))
+            .put("channelRetired", recordFlag("channelRetired"))
+            .put("captureUseClosed", recordFlag("captureUseClosed"))
+            .put("appWorkDrained", recordFlag("appDrainDispatched"))
+            .put("closedAndDrained", record.closedAndDrained)
+            .put("presentationReleased", record.presentationReleased)
+            .put("providerBound", field("cameraProvider").get(delegated) != null)
+            .put("previewBound", field("preview").get(delegated) != null)
+            .put("analysisBound", field("analysis").get(delegated) != null)
+            .put("hostChildCount", host.childCount)
+            .put("streamState", previewView.previewStreamState.value?.name ?: "ABSENT")
     }
 
     // The production camera result is retained by MainActivity's native review
@@ -1028,10 +1213,8 @@ class E2EMainActivity : MainActivity() {
 
     internal fun previewHandoffRuntimeDiagnostic(): org.json.JSONObject {
         check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
-        val delegate = MainActivity::class.java.getDeclaredField("frozenPreview\$delegate")
-            .apply { isAccessible = true }.get(this) as Lazy<*>
-        val helper = delegate.value as AndroidFrozenPreviewHandoff
-        return previewHandoffEvidence.snapshot().put("nativeImageLeaseAbsent", !helper.hasOwner)
+        return unifiedCaptures.runtimeSnapshot()
+            .put("publicRaster", previewHandoffEvidence.snapshot())
     }
 
     internal fun unifiedRuntimeDiagnostic(): org.json.JSONObject {
@@ -1043,7 +1226,13 @@ class E2EMainActivity : MainActivity() {
         val address = checkNotNull(addressLazy.value) as AndroidVaultAddressScan
         return org.json.JSONObject().put("ownerPresent", operation != null)
             .put("passivePresent", selection != null).put("addressOwnerPresent", address.hasOwner)
+            .put("capture", unifiedCaptures.runtimeSnapshot())
     }
+
+    internal fun unifiedRequestPresentationConfirmed(): Boolean =
+        unifiedCaptures.requestPresentationConfirmed()
+
+    internal fun allUnifiedCapturesReleased(): Boolean = unifiedCaptures.allReleased()
 
     @Volatile internal var twoAppRequestFrames: List<String>? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
