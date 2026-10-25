@@ -2,6 +2,8 @@ package com.chainapsis.seal
 
 import java.nio.ByteBuffer
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import org.junit.Assert.*
 import org.junit.Rule
@@ -40,6 +42,7 @@ private class ManualVaultScheduler : VaultScheduler {
         isMain = false
         try { workers.removeFirst().invoke() } finally { isMain = true }
     }
+    fun takeWorker(): () -> Unit = workers.removeFirst()
     fun mainOne() { mains.removeFirst().invoke() }
     fun mainNow(body: () -> Unit) {
         val previous = isMain
@@ -1648,24 +1651,70 @@ class VaultCoordinatorTest {
         assertTrue(f.auth.prompts.isEmpty())
     }
 
-    @Test fun `address cancellation during native work waits for drain and suppresses the private result`() {
+    @Test fun `address cancellation keeps admission and acknowledgement blocked until native work drains`() {
         val f = fixture(); f.existingVault(); addressCandidate(f)
+        val enteredNative = CountDownLatch(1)
+        val releaseNative = CountDownLatch(1)
         var hidden: Result<Boolean>? = null
         f.native.afterAddress = {
-            f.scheduler.mainNow {
-                assertTrue(f.addressScans.cancel(addressId))
-                f.addressScans.acknowledgeHidden(addressId) { hidden = it }
-                assertNull(hidden)
-                assertTrue(f.addressScans.hasOwner)
-            }
+            enteredNative.countDown()
+            releaseNative.await()
         }
-        f.addressScans.verify(addressId) { f.addressResults.add(it) }; f.scheduler.drain(); f.success()
+        f.addressScans.verify(addressId) { f.addressResults.add(it) }
+        val worker = Thread(f.scheduler.takeWorker()).apply { isDaemon = true; start() }
+        assertTrue(enteredNative.await(5, TimeUnit.SECONDS))
+        try {
+            assertTrue(f.addressScans.cancel(addressId))
+            f.addressScans.acknowledgeHidden(addressId) { hidden = it }
+            assertNull(hidden)
+            assertTrue(f.addressScans.hasOwner)
+            assertTrue(f.coordinator.isBusy)
+            assertTrue(f.native.addressReferences.any { bytes -> bytes.any { it != 0.toByte() } })
+
+            var blockedScan: Result<AndroidQrLifetimeLease?>? = null
+            f.coordinator.beginReviewScan { blockedScan = it }
+            assertEquals(VaultFailureCode.BUSY,
+                (blockedScan!!.exceptionOrNull() as VaultFailure).code)
+
+            var blockedNetwork: Result<Unit>? = null
+            f.coordinator.prepareNetworkEntry(ByteArray(32) { 9 }) { blockedNetwork = it }
+            assertEquals(VaultFailureCode.BUSY,
+                (blockedNetwork!!.exceptionOrNull() as VaultFailure).code)
+
+            var blockedPassphrase: Result<ByteArray?>? = null
+            assertFalse(f.coordinator.beginPassphrase(
+                "ef".repeat(32), f.scheduler.now() + 120_000, {},
+            ) { blockedPassphrase = it })
+            assertEquals(VaultFailureCode.BUSY,
+                (blockedPassphrase!!.exceptionOrNull() as VaultFailure).code)
+        } finally {
+            releaseNative.countDown()
+            worker.join(5_000)
+        }
+        assertFalse(worker.isAlive)
+        assertNull(hidden)
+        assertTrue(f.coordinator.isBusy)
+        assertTrue(f.native.addressReferences.all { bytes -> bytes.all { it == 0.toByte() } })
+
+        f.scheduler.drain()
         assertTrue(f.addressResults.single().isFailure)
+        assertEquals(VaultFailureCode.CANCELLED,
+            (f.addressResults.single().exceptionOrNull() as VaultFailure).code)
         assertEquals(true, hidden!!.getOrThrow())
         assertFalse(f.addressScans.hasOwner)
+        assertFalse(f.coordinator.isBusy)
         assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
         assertTrue(f.native.addressReferences.all { bytes -> bytes.all { it == 0.toByte() } })
         assertEquals(0, f.sessions.resets)
+
+        var replacement: Result<AndroidVaultAddressScan.Adoption>? = null
+        val replacementId = "ce".repeat(32)
+        f.addressScans.start(replacementId) { replacement = it }
+        assertTrue(replacement!!.isSuccess)
+        assertTrue(f.addressScans.cancel(replacementId))
+        var replacementHidden: Result<Boolean>? = null
+        f.addressScans.acknowledgeHidden(replacementId) { replacementHidden = it }
+        assertEquals(true, replacementHidden!!.getOrThrow())
     }
 
     @Test fun `address verification retains its original deadline through native result cleanup`() {
