@@ -25,6 +25,33 @@ import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/passphrase_fakes.dart';
 
+const _round4CaptureViewports = <CaptureViewport>[
+  (
+    name: '375x812-light',
+    size: Size(375, 812),
+    textScale: 1,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '375x812-dark',
+    size: Size(375, 812),
+    textScale: 1,
+    brightness: Brightness.dark,
+  ),
+  (
+    name: '320x568-200-light',
+    size: Size(320, 568),
+    textScale: 2,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '320x568-200-dark',
+    size: Size(320, 568),
+    textScale: 2,
+    brightness: Brightness.dark,
+  ),
+];
+
 final class _AccountNameStore implements AccountDisplayNameStore {
   @override
   Future<AccountDisplayName?> load() async => null;
@@ -84,9 +111,14 @@ Map<String, dynamic> _migrationReview() {
 void main() {
   setUpAll(loadCaptureFonts);
 
-  for (final viewport in captureViewports) {
+  for (final viewport in _round4CaptureViewports) {
     testWidgets('request recovery follow-ups ${viewport.name}', (tester) async {
-      configureCaptureViewport(tester, viewport);
+      configureCaptureViewport(
+        tester,
+        viewport,
+        safeArea: true,
+        devicePixelRatio: 3,
+      );
       final boundary = GlobalKey();
       final native = CustodyObservationNative();
       final signer = VaultController(native);
@@ -134,6 +166,7 @@ void main() {
             scenario: 'ux-followup-$scenario',
             viewport: viewport,
             primaryControls: controls,
+            devicePixelRatio: 3,
             evidence: const {
               'renderPath': 'ProductShell request recovery and Home feedback',
               'nativeUiClaimed': false,
@@ -190,7 +223,12 @@ void main() {
     });
 
     testWidgets('Vault UX follow-ups ${viewport.name}', (tester) async {
-      configureCaptureViewport(tester, viewport);
+      configureCaptureViewport(
+        tester,
+        viewport,
+        safeArea: true,
+        devicePixelRatio: 3,
+      );
       final boundary = GlobalKey();
       final native = CustodyObservationNative();
       final signer = VaultController(native);
@@ -241,6 +279,7 @@ void main() {
           scenario: 'ux-followup-$name',
           viewport: viewport,
           primaryControls: controls,
+          devicePixelRatio: 3,
           evidence: {'protectionRowHitTarget': ?protectionHitTarget},
         );
       }
@@ -376,7 +415,12 @@ void main() {
     });
 
     testWidgets('storage support details ${viewport.name}', (tester) async {
-      configureCaptureViewport(tester, viewport);
+      configureCaptureViewport(
+        tester,
+        viewport,
+        safeArea: true,
+        devicePixelRatio: 3,
+      );
       final boundary = GlobalKey();
       final signer = VaultController(CustodyObservationNative());
       final vault = MemoryVaultService()
@@ -417,6 +461,10 @@ void main() {
       expect(app.storageProblem.description, isNot(contains('IOS-')));
       expect(find.textContaining('IOS-A04'), findsNothing);
       await tester.scrollUntilVisible(find.text('Details for support'), 180);
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Details for support')),
+        alignment: 0.5,
+      );
       await tester.pumpAndSettle();
       await captureDesignSurface(
         tester,
@@ -424,6 +472,7 @@ void main() {
         scenario: 'ux-followup-storage',
         viewport: viewport,
         primaryControls: ['Check again', 'Details for support'],
+        devicePixelRatio: 3,
       );
       await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
@@ -436,6 +485,7 @@ void main() {
         scenario: 'ux-followup-storage-support',
         viewport: viewport,
         primaryControls: ['Details for support'],
+        devicePixelRatio: 3,
       );
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
@@ -443,7 +493,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('IOS-A04'), findsNothing);
       await tester.scrollUntilVisible(find.text('Details for support'), 220);
-      await tester.tap(find.text('Details for support'));
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Details for support')),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Details for support').hitTestable());
       await tester.pumpAndSettle();
       expect(find.text('Storage inspection code: IOS-A04'), findsOneWidget);
       await tester.ensureVisible(find.text('Storage inspection code: IOS-A04'));
@@ -454,6 +509,7 @@ void main() {
         scenario: 'ux-followup-recovery-support',
         viewport: viewport,
         primaryControls: ['Details for support'],
+        devicePixelRatio: 3,
       );
       await app.closeRecoveryGuide();
     });
