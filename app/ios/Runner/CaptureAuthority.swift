@@ -29,6 +29,14 @@ final class IOSUnifiedCaptureTransfer {
   }
 }
 
+/// Exact source cancellation either joins the still-retained record or replays
+/// its bounded identity-only completion tombstone. Neither case grants selected
+/// input or logical custody authority.
+enum IOSCaptureCleanupResolution {
+  case record(IOSCaptureCleanupRecord)
+  case completed(Result<Void, IOSVaultFailure>)
+}
+
 /// Stage-independent app-owned cleanup authority. Nothing here closes a logical
 /// storage owner or claims erasure/drain of OS-private display/GPU buffers.
 final class IOSCaptureCleanupRecord {
@@ -54,10 +62,13 @@ final class IOSCaptureCleanupRecord {
   private var sourceSentinel = false
   private var firstFragmentConsumed = false
   private var transfer: IOSUnifiedCaptureTransfer?
+  private var terminalSourceBinding: IOSCaptureConsumer?
+  private var terminalSelectionBinding: IOSCaptureConsumer?
   private var activated = false
   private var closing = false
   private var closed = false
-  private var hidden = false
+  private var hiddenAcknowledged = false
+  private var rootReleased = false
   private var facts: Set<Fact> = []
   private var tickets: [ObjectIdentifier: Ticket] = [:]
   private var waiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
@@ -71,11 +82,21 @@ final class IOSCaptureCleanupRecord {
   }
 
   var currentConsumer: IOSCaptureConsumer { synchronized { consumer } }
+  var terminalSource: IOSCaptureConsumer? { synchronized { terminalSourceBinding } }
   var captureClosedAppDrained: Bool { synchronized { closed && !fault } }
-  var hiddenAndRootReleased: Bool { synchronized { hidden && closed && !fault } }
+  var renderedHiddenAcknowledged: Bool { synchronized { hiddenAcknowledged && closed && !fault } }
+  var hiddenAndRootReleased: Bool {
+    synchronized { hiddenAcknowledged && rootReleased && closed && !fault }
+  }
   var hasFault: Bool { synchronized { fault } }
   var firstFailure: String? { synchronized { primaryCode } }
   var isClosing: Bool { synchronized { closing } }
+  var cleanupResult: Result<Void, IOSVaultFailure>? {
+    synchronized {
+      if fault { return .failure(.storage) }
+      return closed ? .success(()) : nil
+    }
+  }
 
   func admit(_ kind: Work, consumer expected: IOSCaptureConsumer) -> Ticket? {
     synchronized {
@@ -122,7 +143,8 @@ final class IOSCaptureCleanupRecord {
 
   func select(_ selected: IOSCaptureConsumer) -> IOSUnifiedCaptureTransfer? {
     synchronized {
-      guard !closing, !fault, transfer == nil, firstFragmentConsumed,
+      guard !closing, !fault, transfer == nil, terminalSelectionBinding == nil,
+            firstFragmentConsumed,
             sourceFenced, sourceSentinel, tickets.isEmpty,
             source.purpose == .unifiedRequestCandidate,
             selected.id == source.id, selected.handle != source.handle,
@@ -132,6 +154,51 @@ final class IOSCaptureCleanupRecord {
             selected.epoch == source.epoch + 1 else { return nil }
       let value = IOSUnifiedCaptureTransfer(capture: identity, source: source, selected: selected)
       transfer = value; consumer = selected; return value
+    }
+  }
+
+  /// Promotes a classified address while preserving the original request-
+  /// candidate identity as the exact lost-reply cancellation alias.
+  func promoteTerminalSource(_ terminalSource: IOSCaptureConsumer) -> Bool {
+    synchronized {
+      guard !closing, !fault, transfer == nil, terminalSourceBinding == nil,
+            terminalSelectionBinding == nil,
+            source.purpose == .unifiedRequestCandidate,
+            terminalSource.id == source.id,
+            terminalSource.handle == source.handle,
+            terminalSource.epoch == source.epoch,
+            terminalSource.purpose == .unifiedAddress else { return false }
+      terminalSourceBinding = terminalSource
+      return true
+    }
+  }
+
+  /// Binds an already-terminal ready request or address selection to this
+  /// record. The original source remains immutable as the lost-reply alias.
+  /// This creates no live transfer and can never activate metadata ingress.
+  func bindTerminalSelection(
+    source terminalSource: IOSCaptureConsumer,
+    selected: IOSCaptureConsumer
+  ) -> Bool {
+    synchronized {
+      guard !fault, !hiddenAcknowledged, transfer == nil, !activated,
+            terminalSelectionBinding == nil,
+            terminalSource.id == source.id,
+            terminalSource.handle == source.handle,
+            terminalSource.epoch == source.epoch,
+            selected.id == source.id, selected.handle != source.handle,
+            IOSUnifiedScanCommand.identity(selected.handle) != nil,
+            source.epoch < UInt64.max, selected.epoch == source.epoch + 1 else { return false }
+      let readyRequest = terminalSource == source &&
+        source.purpose == .unifiedRequestCandidate && selected.purpose == .requestReview &&
+        terminalSourceBinding == nil && !closing
+      let address = source.purpose == .unifiedRequestCandidate &&
+        terminalSource.purpose == .unifiedAddress && selected.purpose == .receiveAddress &&
+        terminalSourceBinding == terminalSource && closed
+      guard readyRequest || address else { return false }
+      if readyRequest { terminalSourceBinding = terminalSource }
+      terminalSelectionBinding = selected
+      return true
     }
   }
 
@@ -151,7 +218,9 @@ final class IOSCaptureCleanupRecord {
   func closeAndJoin(consumer expected: IOSCaptureConsumer,
                     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     lock.lock()
-    guard expected == consumer || expected == source else { lock.unlock(); completion(.failure(.cancelled)); return }
+    guard acceptsOwnerLocked(expected) else {
+      lock.unlock(); completion(.failure(.cancelled)); return
+    }
     if fault { lock.unlock(); completion(.failure(.storage)); return }
     if closed { lock.unlock(); completion(.success(())); return }
     waiters.append(completion)
@@ -162,7 +231,7 @@ final class IOSCaptureCleanupRecord {
 
   func mark(_ fact: Fact, capture expected: IOSStableCaptureIdentity) -> Bool {
     lock.lock()
-    guard expected == identity, closing, !fault, !hidden else { lock.unlock(); return false }
+    guard expected == identity, closing, !fault, !hiddenAcknowledged else { lock.unlock(); return false }
     switch fact {
     case .mainConcealed: break
     case .configurationSealed: guard facts.contains(.mainConcealed) else { lock.unlock(); return false }
@@ -190,9 +259,24 @@ final class IOSCaptureCleanupRecord {
   /// This is an app rendered-hidden receipt, not camera closure or custody close.
   func acknowledgeHidden(consumer expected: IOSCaptureConsumer) -> Bool {
     synchronized {
-      guard expected == consumer, closed, !fault else { return false }
-      hidden = true; return true
+      guard acceptsOwnerLocked(expected), closed, !fault else { return false }
+      hiddenAcknowledged = true; return true
     }
+  }
+
+  /// Called only after the endpoint has actually released the exact opaque host
+  /// and capture root. The Flutter hidden receipt alone cannot set this fact.
+  func markRootReleased(capture expected: IOSStableCaptureIdentity) -> Bool {
+    synchronized {
+      guard expected == identity, hiddenAcknowledged, closed, !fault else { return false }
+      rootReleased = true
+      return true
+    }
+  }
+
+  private func acceptsOwnerLocked(_ expected: IOSCaptureConsumer) -> Bool {
+    expected == consumer || expected == source || expected == terminalSourceBinding ||
+      expected == terminalSelectionBinding
   }
 
   private func finishLocked() -> [(Result<Void, IOSVaultFailure>) -> Void] {
@@ -210,12 +294,23 @@ final class IOSCaptureCleanupRecord {
 /// Source alias and selected lookup converge on ONE retained record. CAS is
 /// serialized here; native ACK reconciles identity only, never Dart commit.
 final class IOSCaptureCleanupRegistry {
-  private enum Alias { case active, cancelConsumed, reconciled }
+  private final class ActivationToken {}
+  private enum Alias {
+    case active
+    case activating(ActivationToken)
+    case cancelConsumed
+    case reconciled
+  }
+  private struct SourceTombstone {
+    let source: IOSCaptureConsumer
+    let result: Result<Void, IOSVaultFailure>
+  }
   private let lock = NSLock()
   private var record: IOSCaptureCleanupRecord?
   private var alias: Alias = .active
   private var selected: IOSCaptureConsumer?
   private var transfer: IOSUnifiedCaptureTransfer?
+  private var sourceTombstone: SourceTombstone?
 
   func install(_ value: IOSCaptureCleanupRecord) -> Bool {
     lock.lock(); defer { lock.unlock() }
@@ -224,30 +319,94 @@ final class IOSCaptureCleanupRegistry {
   }
   func bindSelected(_ consumer: IOSCaptureConsumer, transfer value: IOSUnifiedCaptureTransfer) -> Bool {
     lock.lock(); defer { lock.unlock() }
-    guard let record, selected == nil, alias == .active,
+    guard let record, selected == nil, isActiveLocked(),
           value.capture == record.identity, value.source == record.source,
           value.selected == consumer else { return false }
     selected = consumer; transfer = value; return true
   }
-  func acknowledgeSelection(_ expected: IOSCaptureConsumer, activate: Bool) -> Bool {
+
+  func promoteTerminalSource(_ terminalSource: IOSCaptureConsumer) -> Bool {
     lock.lock(); defer { lock.unlock() }
-    guard let record, selected == expected, alias == .active, !record.isClosing,
-          let transfer else { return false }
-    if activate, !record.activate(transfer, selected: expected) { return false }
-    alias = .reconciled; return true
+    guard let record, selected == nil, isActiveLocked() else { return false }
+    return record.promoteTerminalSource(terminalSource)
   }
-  func sourceCancellation(_ expected: IOSCaptureConsumer) -> IOSCaptureCleanupRecord? {
+
+  func bindTerminalSelection(
+    source terminalSource: IOSCaptureConsumer,
+    selected consumer: IOSCaptureConsumer
+  ) -> Bool {
     lock.lock(); defer { lock.unlock() }
-    guard let record, record.source == expected else { return nil }
+    guard let record, selected == nil, isActiveLocked(),
+          record.bindTerminalSelection(source: terminalSource, selected: consumer) else { return false }
+    selected = consumer
+    transfer = nil
+    return true
+  }
+
+  /// Reserves the source-vs-selection CAS before calling the fallible endpoint.
+  /// The callback intentionally runs without the registry lock. A concurrent
+  /// source cancellation consumes the same record and makes final ACK fail.
+  func acknowledgeSelection(
+    _ expected: IOSCaptureConsumer,
+    activate: (IOSUnifiedCaptureTransfer) -> Bool
+  ) -> Bool {
+    lock.lock()
+    guard let record, selected == expected, isActiveLocked(), !record.isClosing,
+          let transfer else { lock.unlock(); return false }
+    let token = ActivationToken()
+    alias = .activating(token)
+    lock.unlock()
+
+    let endpointActivated = activate(transfer)
+    if !endpointActivated { record.latchRequestFailure("capture_activation") }
+
+    lock.lock(); defer { lock.unlock() }
+    guard self.record === record, selected == expected,
+          case .activating(let current) = alias, current === token else { return false }
+    guard endpointActivated, record.activate(transfer, selected: expected) else {
+      record.latchRequestFailure("capture_activation")
+      alias = .cancelConsumed
+      return false
+    }
+    alias = .reconciled
+    return true
+  }
+
+  /// Terminal ready/address selection has no activation callback or ingress.
+  func acknowledgeSelection(_ expected: IOSCaptureConsumer) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    guard let record, selected == expected, transfer == nil, isActiveLocked(),
+          record.captureClosedAppDrained else { return false }
+    alias = .reconciled
+    return true
+  }
+
+  func sourceCancellation(
+    _ expected: IOSCaptureConsumer,
+    failure: String? = nil
+  ) -> IOSCaptureCleanupResolution? {
+    lock.lock()
+    guard let record, record.source == expected else {
+      let completed = sourceTombstone.flatMap { $0.source == expected ? $0.result : nil }
+      lock.unlock()
+      return completed.map(IOSCaptureCleanupResolution.completed)
+    }
+    let resolution: IOSCaptureCleanupResolution?
     switch alias {
     case .active:
       alias = .cancelConsumed
-      return record
+      resolution = .record(record)
+    case .activating:
+      alias = .cancelConsumed
+      resolution = .record(record)
     case .cancelConsumed:
-      return record
+      resolution = .record(record)
     case .reconciled:
-      return nil
+      resolution = nil
     }
+    lock.unlock()
+    if let failure { record.latchRequestFailure(failure) }
+    return resolution
   }
   func selectedRecord(_ expected: IOSCaptureConsumer) -> IOSCaptureCleanupRecord? {
     lock.lock(); defer { lock.unlock() }
@@ -255,8 +414,22 @@ final class IOSCaptureCleanupRegistry {
   }
   func retire(_ expected: IOSCaptureCleanupRecord) -> Bool {
     lock.lock(); defer { lock.unlock() }
-    guard record === expected, expected.hiddenAndRootReleased else { return false }
+    guard record === expected, expected.hiddenAndRootReleased,
+          let result = expected.cleanupResult else { return false }
+    switch alias {
+    case .active, .cancelConsumed:
+      sourceTombstone = SourceTombstone(source: expected.source, result: result)
+    case .activating:
+      return false
+    case .reconciled:
+      break
+    }
     record = nil; selected = nil; transfer = nil; alias = .reconciled; return true
   }
   var hasOwner: Bool { lock.lock(); defer { lock.unlock() }; return record != nil }
+
+  private func isActiveLocked() -> Bool {
+    if case .active = alias { return true }
+    return false
+  }
 }

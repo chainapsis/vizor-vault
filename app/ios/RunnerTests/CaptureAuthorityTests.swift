@@ -21,6 +21,29 @@ final class CaptureAuthorityTests: XCTestCase {
     IOSCaptureConsumer(id: id, handle: selectedHandle, purpose: purpose, epoch: 18)
   }
 
+  private func completeCapture(
+    _ record: IOSCaptureCleanupRecord,
+    capture: IOSStableCaptureIdentity,
+    owner: IOSCaptureConsumer
+  ) {
+    record.closeAndJoin(consumer: owner) { _ in }
+    for fact in IOSCaptureCleanupRecord.Fact.allCases {
+      XCTAssertTrue(record.mark(fact, capture: capture))
+    }
+  }
+
+  private func liveRecord(
+    from resolution: IOSCaptureCleanupResolution?,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) -> IOSCaptureCleanupRecord? {
+    guard case .record(let record) = resolution else {
+      XCTFail("expected live cleanup record", file: file, line: line)
+      return nil
+    }
+    return record
+  }
+
   private func quiescentRecord(stop: @escaping (IOSCaptureCleanupRecord) -> Void = { _ in })
     -> (IOSCaptureCleanupRecord, IOSStableCaptureIdentity, IOSCaptureConsumer) {
     let capture = identity()
@@ -132,11 +155,16 @@ final class CaptureAuthorityTests: XCTestCase {
     let transfer = try XCTUnwrap(record.select(selected))
     XCTAssertTrue(registry.install(record))
     XCTAssertTrue(registry.bindSelected(selected, transfer: transfer))
-    let first = try XCTUnwrap(registry.sourceCancellation(source))
-    let duplicate = try XCTUnwrap(registry.sourceCancellation(source))
+    let first = try XCTUnwrap(liveRecord(from: registry.sourceCancellation(source)))
+    let duplicate = try XCTUnwrap(liveRecord(from: registry.sourceCancellation(source)))
     XCTAssertTrue(first === record)
     XCTAssertTrue(duplicate === record)
-    XCTAssertFalse(registry.acknowledgeSelection(selected, activate: true))
+    var activationCalled = false
+    XCTAssertFalse(registry.acknowledgeSelection(selected) { _ in
+      activationCalled = true
+      return true
+    })
+    XCTAssertFalse(activationCalled)
     XCTAssertFalse(registry.retire(record))
 
     record.closeAndJoin(consumer: selected) { _ in }
@@ -144,9 +172,14 @@ final class CaptureAuthorityTests: XCTestCase {
       XCTAssertTrue(record.mark(fact, capture: capture))
     }
     XCTAssertTrue(record.acknowledgeHidden(consumer: selected))
-    XCTAssertTrue(try XCTUnwrap(registry.sourceCancellation(source)) === record)
+    XCTAssertFalse(registry.retire(record))
+    XCTAssertTrue(record.markRootReleased(capture: capture))
+    XCTAssertTrue(try XCTUnwrap(liveRecord(from: registry.sourceCancellation(source))) === record)
     XCTAssertTrue(registry.retire(record))
     XCTAssertFalse(registry.hasOwner)
+    guard case .completed(.success) = registry.sourceCancellation(source) else {
+      return XCTFail("duplicate source cancellation must retain the completed result")
+    }
   }
 
   func testSelectionAckWinsAgainstLateSourceCancellation() throws {
@@ -156,8 +189,111 @@ final class CaptureAuthorityTests: XCTestCase {
     let transfer = try XCTUnwrap(record.select(selected))
     XCTAssertTrue(registry.install(record))
     XCTAssertTrue(registry.bindSelected(selected, transfer: transfer))
-    XCTAssertTrue(registry.acknowledgeSelection(selected, activate: true))
+    var activated = false
+    XCTAssertTrue(registry.acknowledgeSelection(selected) { value in
+      XCTAssertTrue(value === transfer)
+      activated = true
+      return true
+    })
+    XCTAssertTrue(activated)
     XCTAssertNil(registry.sourceCancellation(source))
     XCTAssertTrue(registry.selectedRecord(selected) === record)
+  }
+
+  func testFailedTransactionalActivationLeavesSourceCancellationJoinable() throws {
+    let registry = IOSCaptureCleanupRegistry()
+    let (record, _, source) = quiescentRecord()
+    let selected = selected()
+    let transfer = try XCTUnwrap(record.select(selected))
+    XCTAssertTrue(registry.install(record))
+    XCTAssertTrue(registry.bindSelected(selected, transfer: transfer))
+
+    XCTAssertFalse(registry.acknowledgeSelection(selected) { value in
+      XCTAssertTrue(value === transfer)
+      return false
+    })
+    XCTAssertEqual(record.firstFailure, "capture_activation")
+    XCTAssertNil(record.admit(.metadataCallback, consumer: selected))
+    XCTAssertFalse(registry.acknowledgeSelection(selected) { _ in
+      XCTFail("failed activation receipt must be one-use")
+      return true
+    })
+    XCTAssertTrue(try XCTUnwrap(liveRecord(from: registry.sourceCancellation(source))) === record)
+  }
+
+  func testCancelDuringActivationWinsAndDuplicateCallsJoinSameRecord() throws {
+    let registry = IOSCaptureCleanupRegistry()
+    let (record, _, source) = quiescentRecord()
+    let selected = selected()
+    let transfer = try XCTUnwrap(record.select(selected))
+    XCTAssertTrue(registry.install(record))
+    XCTAssertTrue(registry.bindSelected(selected, transfer: transfer))
+    var cancelled: IOSCaptureCleanupRecord?
+    XCTAssertFalse(registry.acknowledgeSelection(selected) { _ in
+      cancelled = self.liveRecord(from: registry.sourceCancellation(source, failure: "scan_cancelled"))
+      return true
+    })
+    XCTAssertTrue(cancelled === record)
+    XCTAssertEqual(record.firstFailure, "scan_cancelled")
+    XCTAssertTrue(try XCTUnwrap(liveRecord(from: registry.sourceCancellation(source))) === record)
+    XCTAssertNil(record.admit(.metadataCallback, consumer: selected))
+  }
+
+  func testTerminalAddressBindingPromotesSourceWithoutLiveIngressAndNeedsRootRelease() throws {
+    let capture = identity()
+    let source = source()
+    let addressSource = IOSCaptureConsumer(
+      id: id, handle: sourceHandle, purpose: .unifiedAddress, epoch: source.epoch)
+    let address = selected(.receiveAddress)
+    let record = IOSCaptureCleanupRecord(identity: capture, source: source, stop: { _ in })
+    let registry = IOSCaptureCleanupRegistry()
+    XCTAssertTrue(registry.install(record))
+    XCTAssertTrue(registry.promoteTerminalSource(addressSource))
+    XCTAssertEqual(record.source, source)
+    XCTAssertEqual(record.terminalSource, addressSource)
+    XCTAssertNil(record.admit(.metadataCallback, consumer: address))
+
+    completeCapture(record, capture: capture, owner: addressSource)
+    XCTAssertTrue(registry.bindTerminalSelection(source: addressSource, selected: address))
+    XCTAssertTrue(registry.acknowledgeSelection(address))
+    XCTAssertNil(registry.sourceCancellation(source))
+    XCTAssertTrue(registry.selectedRecord(address) === record)
+    XCTAssertTrue(record.acknowledgeHidden(consumer: address))
+    XCTAssertFalse(registry.retire(record))
+    XCTAssertTrue(record.markRootReleased(capture: capture))
+    XCTAssertTrue(registry.retire(record))
+  }
+
+  func testReadyRequestTerminalBindingHasNoTransferOrActivationCapability() {
+    let capture = identity()
+    let source = source()
+    let ready = selected()
+    let record = IOSCaptureCleanupRecord(identity: capture, source: source, stop: { _ in })
+    let registry = IOSCaptureCleanupRegistry()
+    XCTAssertTrue(registry.install(record))
+    XCTAssertTrue(registry.bindTerminalSelection(source: source, selected: ready))
+    XCTAssertNil(record.admit(.metadataCallback, consumer: ready))
+    completeCapture(record, capture: capture, owner: ready)
+    var activationCalled = false
+    XCTAssertFalse(registry.acknowledgeSelection(ready) { _ in
+      activationCalled = true
+      return true
+    })
+    XCTAssertFalse(activationCalled)
+    XCTAssertTrue(registry.acknowledgeSelection(ready))
+  }
+
+  func testTerminalBindingRejectsWrongRouteIdentity() {
+    let source = source()
+    let registry = IOSCaptureCleanupRegistry()
+    let record = IOSCaptureCleanupRecord(identity: identity(), source: source, stop: { _ in })
+    XCTAssertTrue(registry.install(record))
+    let wrongPurpose = IOSCaptureConsumer(
+      id: id, handle: sourceHandle, purpose: .receiveAddress, epoch: source.epoch)
+    XCTAssertFalse(registry.promoteTerminalSource(wrongPurpose))
+    let wrongEpoch = IOSCaptureConsumer(
+      id: id, handle: sourceHandle, purpose: .unifiedAddress, epoch: source.epoch + 1)
+    XCTAssertFalse(registry.promoteTerminalSource(wrongEpoch))
+    XCTAssertFalse(registry.bindTerminalSelection(source: source, selected: selected(.receiveAddress)))
   }
 }
