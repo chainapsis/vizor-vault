@@ -477,7 +477,7 @@ void main() {
     await controller.approve();
     await _pumpWidgetFrames(tester);
 
-    expect(find.text('Step 2 of 2'), findsOneWidget);
+    expect(find.text('Show response'), findsOneWidget);
     expect(find.byType(LazyQrFramePlayer), findsOneWidget);
     await tester.tap(find.text('Scan next request'));
     await tester.pump();
@@ -501,7 +501,7 @@ void main() {
     service.emitScanReady(id);
     await _pumpWidgetFrames(tester);
 
-    expect(find.text('Step 2 of 2'), findsOneWidget);
+    expect(find.text('Show response'), findsOneWidget);
     expect(find.byType(LazyQrFramePlayer), findsOneWidget);
     expect(service.approvals, [id]);
     expect(

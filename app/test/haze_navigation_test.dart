@@ -55,8 +55,8 @@ void main() {
       expect(find.byType(SettingsScreen), findsOneWidget);
       expect(find.text('Account'), findsOneWidget);
       expect(find.text('Security'), findsNothing);
-      await tester.scrollUntilVisible(find.text('Recovery backup'), 140);
-      expect(find.text('Recovery backup'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('View recovery words'), 140);
+      expect(find.text('Recovery backup'), findsNothing);
       await tester.scrollUntilVisible(
         find.text('Protected by').hitTestable(),
         -140,
@@ -66,8 +66,8 @@ void main() {
       expect(find.text('Protection details'), findsOneWidget);
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text('About'), 140);
-      expect(find.text('About'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Version'), 140);
+      expect(find.text('About'), findsNothing);
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(find.byType(HomeScreen), findsOneWidget);

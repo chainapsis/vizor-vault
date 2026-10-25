@@ -62,7 +62,7 @@ class TransparentOperationReviewBody extends StatelessWidget {
                     ? _poolLabel(SpendPool.transparent)
                     : null,
                 selectedInputZat: validatedValueIn,
-                amountLabel: 'Spending from (checked total)',
+                amountLabel: 'Spending from',
                 hasPublicInputs: review.transactions.any(
                   (t) => t.transparentInputCount > 0,
                 ),

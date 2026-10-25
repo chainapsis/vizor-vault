@@ -115,25 +115,12 @@ class ReviewActionAmount extends StatelessWidget {
             inlineSize ??
             fittingSize(unit: false) ??
             logicalSize(minimumRendered);
-        final amount = inlineSize != null
-            ? Text.rich(
-                amountSpan(size, unit: true),
-                softWrap: false,
-                maxLines: 1,
-                overflow: TextOverflow.visible,
-              )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text.rich(
-                    amountSpan(size, unit: false),
-                    softWrap: false,
-                    maxLines: 1,
-                    overflow: TextOverflow.visible,
-                  ),
-                  Text('ZEC', style: fittedUnitStyle(size)),
-                ],
-              );
+        final amount = Text.rich(
+          amountSpan(size, unit: true),
+          softWrap: false,
+          maxLines: 1,
+          overflow: TextOverflow.visible,
+        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -266,6 +253,7 @@ class ReviewRoute extends StatelessWidget {
           final children = <Widget>[
             Text(
               node.label,
+              softWrap: !node.label.contains('Account '),
               textAlign: trailing ? TextAlign.end : TextAlign.start,
               style: theme.labelLarge,
             ),
@@ -532,11 +520,12 @@ class ReviewResultBox extends StatelessWidget {
   const ReviewResultBox({
     super.key,
     required this.title,
-    required this.message,
+    this.message,
     this.caution = false,
     this.compact = false,
   });
-  final String title, message;
+  final String title;
+  final String? message;
   final bool caution;
   final bool compact;
   @override
@@ -569,8 +558,10 @@ class ReviewResultBox extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 4),
-        Text(message, style: Theme.of(context).textTheme.bodySmall),
+        if (message case final message?) ...[
+          const SizedBox(height: 4),
+          Text(message, style: Theme.of(context).textTheme.bodySmall),
+        ],
       ],
     ),
   );

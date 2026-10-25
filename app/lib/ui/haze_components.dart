@@ -214,6 +214,7 @@ class HazeScopeLine extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             child: Text(
               label,
+              softWrap: !label.contains('Account '),
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: cautionLabels.contains(label)
                     ? context.warningMark
@@ -254,11 +255,14 @@ class HazeFactRow extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
       final stacked = stacks(context, bounds.maxWidth);
-      final labelWidget = labelChild ?? Text(label, style: labelStyle);
+      final labelWidget =
+          labelChild ??
+          Text(label, style: labelStyle, softWrap: !label.contains('Account '));
       final valueWidget =
           valueChild ??
           Text(
             value!,
+            softWrap: !value!.contains('Account '),
             textAlign: stacked ? TextAlign.start : TextAlign.end,
             style: valueStyle ?? Theme.of(context).textTheme.labelLarge,
           );

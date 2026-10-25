@@ -10,7 +10,7 @@ class RevealConsent extends StatefulWidget {
     super.key,
     required this.title,
     required this.heading,
-    required this.description,
+    this.description,
     required this.warning,
     required this.scopeLabels,
     this.cautionLabels = const {},
@@ -27,7 +27,8 @@ class RevealConsent extends StatefulWidget {
     this.supportDetails,
   });
 
-  final String title, heading, description, warning, binding;
+  final String title, heading, warning, binding;
+  final String? description;
   final List<String> scopeLabels;
   final Set<String> cautionLabels;
   final String label, cancelLabel;
@@ -77,8 +78,10 @@ class _RevealConsentState extends State<RevealConsent> {
                     cautionLabels: widget.cautionLabels,
                   ),
                   const SizedBox(height: 12),
-                  Text(widget.description),
-                  const SizedBox(height: 20),
+                  if (widget.description case final description?) ...[
+                    Text(description),
+                    const SizedBox(height: 20),
+                  ],
                   HazeNotice(
                     tone: HazeNoticeTone.caution,
                     title: widget.warning,

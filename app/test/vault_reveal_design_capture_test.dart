@@ -122,14 +122,21 @@ void main() {
           final consent = tester.widget<RevealConsent>(
             find.byType(RevealConsent),
           );
-          expect(
-            tester.getRect(scopes).bottom,
-            lessThan(tester.getRect(find.text(consent.description)).top),
-          );
-          expect(
-            tester.getRect(find.text(consent.description)).bottom,
-            lessThan(tester.getRect(find.text(consent.warning)).top),
-          );
+          if (consent.description case final description?) {
+            expect(
+              tester.getRect(scopes).bottom,
+              lessThan(tester.getRect(find.text(description)).top),
+            );
+            expect(
+              tester.getRect(find.text(description)).bottom,
+              lessThan(tester.getRect(find.text(consent.warning)).top),
+            );
+          } else {
+            expect(
+              tester.getRect(scopes).bottom,
+              lessThan(tester.getRect(find.text(consent.warning)).top),
+            );
+          }
           expect(
             tester.getRect(find.text(consent.warning)).bottom,
             lessThan(tester.getRect(find.text('Details')).top),
@@ -200,7 +207,7 @@ void main() {
         if (viewport.textScale == 2 && scene.endsWith('consent')) {
           final dock = tester.getRect(find.byType(ReviewApprovalDock));
           final warning = scene == 'phrase-consent'
-              ? 'Never share these words or record your screen.'
+              ? 'Your recovery words give full access to your funds. View them in private, and never share or record them.'
               : 'Anyone who copies this QR keeps the same viewing access.';
           await tester.scrollUntilVisible(find.text(warning), 200);
           await tester.pumpAndSettle();

@@ -20,8 +20,7 @@ class PhraseScreen extends StatelessWidget {
   Widget build(BuildContext context) => RevealConsent(
     title: 'Recovery words',
     heading: 'View in private',
-    description: 'Your recovery words give full access to your funds. View them only where no one can see your screen.',
-    warning: 'Never share these words or record your screen.',
+    warning: 'Your recovery words give full access to your funds. View them in private, and never share or record them.',
     scopeLabels: [
       accountName.signingLabel,
       kSignerNetworkLabel,

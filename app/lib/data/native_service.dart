@@ -12,6 +12,26 @@ abstract interface class NativeService {
   Future<Map<String, dynamic>> probe();
 }
 
+abstract interface class ApplicationSettingsService {
+  Future<void> open();
+}
+
+class PlatformApplicationSettingsService implements ApplicationSettingsService {
+  const PlatformApplicationSettingsService();
+
+  @override
+  Future<void> open() async {
+    try {
+      await PlatformNativeService.channel.invokeMethod<void>(
+        'openApplicationSettings',
+        const {'version': 1},
+      );
+    } catch (_) {
+      throw const NativeFailure('application_settings_unavailable');
+    }
+  }
+}
+
 class NativeFailure implements Exception {
   const NativeFailure(this.code, {this.diagnostic, this.retirementDiagnostic});
   final String code;

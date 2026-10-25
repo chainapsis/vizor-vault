@@ -168,7 +168,10 @@ void main() {
         ],
       ),
     );
-    expect(find.byKey(const ValueKey('verified-value-no-change')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('verified-value-no-change')),
+      findsNothing,
+    );
     await pump(
       tester,
       facts(

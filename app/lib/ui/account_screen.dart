@@ -40,7 +40,6 @@ class AccountScreen extends StatelessWidget {
         scopeLabels: [
           controller.accountDisplayName.signingLabel,
           kSignerNetworkLabel,
-          'Viewing access',
         ],
         cautionLabels: {if (kSignerNetwork == 'testnet') kSignerNetworkLabel},
         binding: 'account-reveal',
@@ -73,11 +72,7 @@ class AccountScreen extends StatelessWidget {
         MediaQuery.textScalerOf(context).scale(14) >= 14 * 1.3 ||
         MediaQuery.sizeOf(context).height < 640;
     final scope = HazeScopeLine(
-      labels: [
-        controller.accountDisplayName.signingLabel,
-        kSignerNetworkLabel,
-        'Viewing access',
-      ],
+      labels: [controller.accountDisplayName.signingLabel, kSignerNetworkLabel],
       cautionLabels: {if (kSignerNetwork == 'testnet') kSignerNetworkLabel},
     );
     return Scaffold(
@@ -141,10 +136,6 @@ class AccountScreen extends StatelessWidget {
                                   ),
                                 ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Use your wallet app to scan this QR and connect your account.',
                       ),
                       const SizedBox(height: 12),
                       if (qrFirst) ...[scope, const SizedBox(height: 12)],

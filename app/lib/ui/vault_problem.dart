@@ -88,7 +88,8 @@ class VaultProblem {
         when inspectionCode == VaultInspectionCode.channelStorage ||
             entryInspectionCode == 'vault_storage' =>
       'Close this app completely, then reopen it to check your wallet.',
-    VaultProblemKind.unavailable => 'Return to this app and check wallet access again. This check does not access recovery words or sign a transaction.',
+    VaultProblemKind.unavailable =>
+      'Return to this app and check wallet access again.',
     VaultProblemKind.missing => 'Your wallet data could not be found. Keep your recovery words and review recovery steps before making changes.',
     VaultProblemKind.corrupt => 'Keep your recovery backup before continuing.',
     VaultProblemKind.inconsistent

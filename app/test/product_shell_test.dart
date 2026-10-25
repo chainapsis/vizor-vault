@@ -60,8 +60,7 @@ class ProductNative implements NativeService {
                 'status': 'available',
                 'securityLevel': 'strongbox',
                 'hardwareAuthentication': true,
-                'reason':
-                    'The disposable key matched the requested prototype profile.',
+                'reason': 'The disposable key matched the requested prototype profile.',
               },
             ],
           };
@@ -170,7 +169,7 @@ void main() {
 
     expect(
       find.textContaining('Set a screen lock and keep this phone offline'),
-      findsOneWidget,
+      findsNothing,
     );
     expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
     expect(find.byType(CheckboxListTile), findsNothing);
@@ -320,7 +319,7 @@ void main() {
       );
       await _reachProtection(tester);
 
-      expect(find.text('Check this phone'), findsOneWidget);
+      expect(find.text('Device protection not checked'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('protection-heading-mark')),
         findsNothing,
@@ -467,18 +466,18 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         final native = ProductNative(
-          observation:
-              profile == RecoveryProfile.androidTee ? _teeObservation() : null,
+          observation: profile == RecoveryProfile.androidTee
+              ? _teeObservation()
+              : null,
         );
         final signer = _controller(native);
         final vault = MemoryVaultService();
-        final recovery =
-            RecordingRecoveryService()
-              ..onLaunch = () async {
-                vault.state = VaultState.locked;
-                vault.profile = profile.wireId;
-                return RecoveryOutcome.completed;
-              };
+        final recovery = RecordingRecoveryService()
+          ..onLaunch = () async {
+            vault.state = VaultState.locked;
+            vault.profile = profile.wireId;
+            return RecoveryOutcome.completed;
+          };
         addTearDown(signer.dispose);
         await tester.pumpWidget(
           VaultApp(
@@ -538,7 +537,7 @@ void main() {
       find.text(
         'Show a signing request or receiving address from your wallet app.',
       ),
-      findsOneWidget,
+      findsNothing,
     );
     expect(find.text(kSignerNetworkLabel), findsOneWidget);
     expect(find.text('Create wallet'), findsNothing);
@@ -547,7 +546,7 @@ void main() {
     expect(find.text('Security'), findsNothing);
     expect(find.text('Account'), findsOneWidget);
     expect(find.text('Name'), findsOneWidget);
-    expect(find.text('Recovery backup'), findsOneWidget);
+    expect(find.text('Recovery backup'), findsNothing);
     expect(find.text('Connection'), findsNothing);
     expect(find.text('Privacy'), findsNothing);
     await tester.tap(find.text('Protected by'));
@@ -659,15 +658,13 @@ void main() {
     final native = ProductNative();
     final signer = _controller(native);
     addTearDown(signer.dispose);
-    final vault =
-        MemoryVaultService()
-          ..onInventory =
-              () async => VaultInventory.fromNative({
-                'version': 1,
-                'state': 'inconsistent',
-                'recoveryEligible': false,
-                'inspectionCode': 'IOS-A04',
-              });
+    final vault = MemoryVaultService()
+      ..onInventory = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'inconsistent',
+        'recoveryEligible': false,
+        'inspectionCode': 'IOS-A04',
+      });
     await tester.pumpWidget(
       VaultApp(
         passphraseService: PassphraseFake(),
@@ -724,11 +721,10 @@ void main() {
 
     await app.openUnifiedScan();
     final session = unified.session;
-    app.unified.acceptCameraResult(
-      session.id,
-      session.handle,
-      {'ok': false, 'error': 'camera_unavailable'},
-    );
+    app.unified.acceptCameraResult(session.id, session.handle, {
+      'ok': false,
+      'error': 'camera_unavailable',
+    });
     await tester.pumpAndSettle();
 
     expect(find.byType(HomeScreen), findsOneWidget);
@@ -812,10 +808,9 @@ void main() {
         final native = ProductNative();
         final signer = _controller(native);
         addTearDown(signer.dispose);
-        final vault =
-            MemoryVaultService()
-              ..onInventory =
-                  () async => throw const NativeFailure('vault_storage');
+        final vault = MemoryVaultService()
+          ..onInventory = () async =>
+              throw const NativeFailure('vault_storage');
         await tester.pumpWidget(
           RepaintBoundary(
             key: boundary,
@@ -874,20 +869,18 @@ void main() {
       final signer = _controller(native);
       addTearDown(signer.dispose);
       final vault = MemoryVaultService();
-      vault.onInventory =
-          () async => VaultInventory.fromNative({
-            'version': 1,
-            'state': 'unavailable',
-            'recoveryEligible': false,
-            'inspectionCode': 'IOS-K03',
-          });
-      vault.onInspect =
-          () async => VaultInventory.fromNative({
-            'version': 1,
-            'state': 'locked',
-            'profile': 'ios-keychain-device-passcode',
-            'recoveryEligible': true,
-          });
+      vault.onInventory = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'unavailable',
+        'recoveryEligible': false,
+        'inspectionCode': 'IOS-K03',
+      });
+      vault.onInspect = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'locked',
+        'profile': 'ios-keychain-device-passcode',
+        'recoveryEligible': true,
+      });
       await tester.pumpWidget(
         VaultApp(
           passphraseService: PassphraseFake(),
@@ -948,8 +941,8 @@ void main() {
     expect(find.text('Security'), findsNothing);
     await tester.scrollUntilVisible(find.text('View recovery words'), 180);
     expect(find.text('View recovery words'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('About'), 180);
-    expect(find.text('About'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Version'), 180);
+    expect(find.text('About'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -1031,15 +1024,14 @@ void main() {
       return signer;
     }
 
-    ScrollPosition homeScroll(WidgetTester tester) =>
-        tester
-            .state<ScrollableState>(
-              find.descendant(
-                of: find.byType(HomeScreen),
-                matching: find.byType(Scrollable),
-              ),
-            )
-            .position;
+    ScrollPosition homeScroll(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(HomeScreen),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
 
     testWidgets('presents the Vizor Vault lockup and one account line', (
       tester,
@@ -1151,24 +1143,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Account'), findsOneWidget);
       expect(find.byKey(const ValueKey('testnet-switch')), findsOneWidget);
-      final accountGroup =
-          find
-              .ancestor(
-                of: find.byKey(const ValueKey('testnet-switch')),
-                matching: find.byType(HazeSurface),
-              )
-              .first;
+      final accountGroup = find
+          .ancestor(
+            of: find.byKey(const ValueKey('testnet-switch')),
+            matching: find.byType(HazeSurface),
+          )
+          .first;
       expect(
         find.descendant(of: accountGroup, matching: find.text('Name')),
         findsOneWidget,
       );
-      final aboutGroup =
-          find
-              .ancestor(
-                of: find.text('Version'),
-                matching: find.byType(HazeSurface),
-              )
-              .first;
+      final aboutGroup = find
+          .ancestor(
+            of: find.text('Version'),
+            matching: find.byType(HazeSurface),
+          )
+          .first;
       expect(
         find.descendant(
           of: aboutGroup,

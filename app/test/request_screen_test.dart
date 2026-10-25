@@ -120,8 +120,9 @@ void main() {
               'id': id,
               'status': 'closed',
             },
-            _ =>
-              throw StateError('Unexpected shared route call ${call.method}'),
+            _ => throw StateError(
+              'Unexpected shared route call ${call.method}',
+            ),
           };
         });
         addTearDown(
@@ -138,11 +139,8 @@ void main() {
         );
         final signer = VaultController(
           CustodyObservationNative(),
-          fixtureLoader:
-              () async =>
-                  throw StateError(
-                    'The production route must not load a fixture',
-                  ),
+          fixtureLoader: () async =>
+              throw StateError('The production route must not load a fixture'),
         );
         addTearDown(signer.dispose);
         CameraResult? cameraResult;

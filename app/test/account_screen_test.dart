@@ -318,21 +318,12 @@ void main() {
         expect(plateRect.size, qrRect.size);
         expect(find.byKey(const ValueKey('qr-frame-controls')), findsNothing);
         expect(find.textContaining('Part '), findsNothing);
-        final direction = find.text(
-          'Use your wallet app to scan this QR and connect your account.',
-          skipOffstage: false,
-        );
-        expect(direction, findsOneWidget);
-        final directionRect = tester.getRect(direction);
-        expect(directionRect.overlaps(plateRect), isFalse);
-        expect(directionRect.top, greaterThanOrEqualTo(plateRect.bottom));
-        await tester.ensureVisible(direction);
-        await tester.pumpAndSettle();
         expect(
-          find.bySemanticsLabel(
+          find.text(
             'Use your wallet app to scan this QR and connect your account.',
+            skipOffstage: false,
           ),
-          findsOneWidget,
+          findsNothing,
         );
         await tester.drag(find.byType(Scrollable).first, const Offset(0, 1000));
         await tester.pumpAndSettle();

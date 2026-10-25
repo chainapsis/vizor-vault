@@ -51,7 +51,7 @@ class HazeStatusPanel extends StatelessWidget {
     super.key,
     required this.icon,
     required this.title,
-    required this.message,
+    this.message,
     required this.primary,
     this.secondary,
     this.supportDetails,
@@ -60,7 +60,7 @@ class HazeStatusPanel extends StatelessWidget {
 
   final IconData icon;
   final String title;
-  final String message;
+  final String? message;
   final Widget primary;
   final Widget? secondary;
   final Widget? supportDetails;

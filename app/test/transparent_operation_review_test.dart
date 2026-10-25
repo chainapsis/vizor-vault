@@ -385,7 +385,7 @@ void main() {
     );
     await tester.tap(find.text('Transaction details'));
     await tester.pumpAndSettle();
-    expect(find.text('Spending from (checked total)'), findsOneWidget);
+    expect(find.text('Spending from'), findsOneWidget);
     expect(find.text('Payment transaction'), findsOneWidget);
     expect(find.text('Transparent inputs'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -489,7 +489,7 @@ void main() {
     await tester.ensureVisible(find.text('Transaction details'));
     await tester.tap(find.text('Transaction details'));
     await tester.pumpAndSettle();
-    expect(find.text('Spending from (checked total)'), findsOneWidget);
+    expect(find.text('Spending from'), findsOneWidget);
     expect(find.text('Back to you'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

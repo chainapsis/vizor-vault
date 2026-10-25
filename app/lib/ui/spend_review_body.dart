@@ -114,13 +114,9 @@ class SigningRoundReviewBody extends StatelessWidget {
               ? 'Public amounts and addresses will be visible on the blockchain.'
               : publicFunds
               ? 'Transparent addresses and their amounts are public on the blockchain.'
-              : review.externalOutgoingZat == 0
-              ? (crossPool
-                    ? 'Nothing is sent outside this account. Cross-pool amounts are public.'
-                    : 'Nothing is sent outside this account. The network fee leaves your wallet.')
               : crossPool
               ? 'The recipients are shielded. Cross-pool amounts are public.'
-              : 'Amount, sender and recipients stay shielded.',
+              : null,
           caution: publicRecipient || publicFunds,
         ),
         const SizedBox(height: HazeSpacing.lg),
@@ -307,14 +303,6 @@ class _VotingRoundReviewBody extends StatelessWidget {
         action: 'Delegate',
         amountZat: review.delegatedAmountZat,
       ),
-      if (requestCount > 1) ...[
-        const SizedBox(height: HazeSpacing.sm),
-        Text(
-          requestIndex == 0
-              ? 'This request covers the first portion of voting power.'
-              : 'Continues the same delegation with the next portion of voting power.',
-        ),
-      ],
       const SizedBox(height: HazeSpacing.lg),
       ReviewRoute(
         source: accountName.signingLabel,
@@ -322,10 +310,7 @@ class _VotingRoundReviewBody extends StatelessWidget {
         voting: true,
       ),
       const SizedBox(height: HazeSpacing.md),
-      const ReviewResultBox(
-        title: 'No funds are sent',
-        message: 'Your ZEC stays in this account. Only voting power is delegated for this round.',
-      ),
+      const ReviewResultBox(title: 'No funds are sent'),
       const SizedBox(height: HazeSpacing.md),
       if (showSigningAccount)
         HazeFactRow(

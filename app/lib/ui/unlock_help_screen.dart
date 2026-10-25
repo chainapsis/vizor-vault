@@ -60,9 +60,6 @@ class UnlockHelpScreen extends StatelessWidget {
             centerContent: true,
             icon: Icons.lock_outline,
             title: 'Try your screen lock again',
-            message: android
-                ? 'Enter your phone’s PIN, pattern or password to try again.'
-                : 'Enter your phone’s passcode to try again.',
             primary: const SizedBox.shrink(),
             secondary: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

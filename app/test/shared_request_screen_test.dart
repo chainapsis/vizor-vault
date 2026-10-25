@@ -132,13 +132,20 @@ void _expectApprovalNumeralLines(WidgetTester tester, String exact) {
   final glyphs = <({String char, Rect rect})>[];
   final currency = <({String char, Rect rect})>[];
   final visible = StringBuffer();
-  final track = tester.getRect(find.byKey(const ValueKey('slide-to-approve-control')));
-  final clip = find.descendant(
-    of: find.byKey(const ValueKey('slide-to-approve-control')),
-    matching: find.byType(ClipRRect),
-  ).first;
-  final clipShape = tester.widget<ClipRRect>(clip).borderRadius
-      .resolve(TextDirection.ltr).toRRect(tester.getRect(clip));
+  final track = tester.getRect(
+    find.byKey(const ValueKey('slide-to-approve-control')),
+  );
+  final clip = find
+      .descendant(
+        of: find.byKey(const ValueKey('slide-to-approve-control')),
+        matching: find.byType(ClipRRect),
+      )
+      .first;
+  final clipShape = tester
+      .widget<ClipRRect>(clip)
+      .borderRadius
+      .resolve(TextDirection.ltr)
+      .toRRect(tester.getRect(clip));
   for (final element in paragraphs.evaluate()) {
     final paragraph = element.renderObject! as RenderParagraph;
     final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
@@ -149,19 +156,34 @@ void _expectApprovalNumeralLines(WidgetTester tester, String exact) {
           const ['\uFFFC', '\u200B', '\u2060'].contains(text[index])) {
         continue;
       }
-      final boxes = paragraph.getBoxesForSelection(TextSelection(baseOffset: index, extentOffset: index + 1));
-      expect(boxes, hasLength(1), reason: 'Each visible amount character must be laid out');
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: index, extentOffset: index + 1),
+      );
+      expect(
+        boxes,
+        hasLength(1),
+        reason: 'Each visible amount character must be laid out',
+      );
       final rect = MatrixUtils.transformRect(
-        paragraph.getTransformTo(null), boxes.single.toRect());
+        paragraph.getTransformTo(null),
+        boxes.single.toRect(),
+      );
       expect(rect.left, greaterThanOrEqualTo(track.left - 1));
       expect(rect.right, lessThanOrEqualTo(track.right + 1));
       expect(rect.top, greaterThanOrEqualTo(track.top - 1));
       expect(rect.bottom, lessThanOrEqualTo(track.bottom + 1));
       final inkBounds = rect.deflate(.5);
-      for (final corner in [inkBounds.topLeft, inkBounds.topRight,
-          inkBounds.bottomLeft, inkBounds.bottomRight]) {
-        expect(clipShape.contains(corner), isTrue,
-          reason: 'Every visible caption glyph must stay inside the actual rounded clip');
+      for (final corner in [
+        inkBounds.topLeft,
+        inkBounds.topRight,
+        inkBounds.bottomLeft,
+        inkBounds.bottomRight,
+      ]) {
+        expect(
+          clipShape.contains(corner),
+          isTrue,
+          reason: 'Every visible caption glyph must stay inside the actual rounded clip',
+        );
       }
       if (numeric) {
         glyphs.add((char: text[index], rect: rect));
@@ -173,23 +195,35 @@ void _expectApprovalNumeralLines(WidgetTester tester, String exact) {
   expect(visible.toString(), contains('Slide to send'));
   expect(visible.toString(), contains('ZEC'));
   expect(currency.map((g) => g.char).join(), 'ZEC');
-  expect(glyphs.map((g) => g.char).join(), exact,
-    reason: 'The visible control retains every exact digit and the decimal point');
+  expect(
+    glyphs.map((g) => g.char).join(),
+    exact,
+    reason:
+        'The visible control retains every exact digit and the decimal point',
+  );
   final dot = glyphs.indexWhere((g) => g.char == '.');
   final integer = dot == -1 ? glyphs : glyphs.sublist(0, dot);
-  final fraction = dot == -1 ? <({String char, Rect rect})>[] : glyphs.sublist(dot + 1);
+  final fraction = dot == -1
+      ? <({String char, Rect rect})>[]
+      : glyphs.sublist(dot + 1);
   for (final run in [integer, fraction, currency]) {
     if (run.isEmpty) continue;
     for (final glyph in run) {
-      expect((glyph.rect.center.dy - run.first.rect.center.dy).abs(), lessThan(1),
-        reason: 'Only the decimal boundary may reflow; never split the integer or fractional digits');
+      expect(
+        (glyph.rect.center.dy - run.first.rect.center.dy).abs(),
+        lessThan(1),
+        reason: 'Only the decimal boundary may reflow; never split the integer or fractional digits',
+      );
     }
   }
   if (dot != -1) {
     final y = glyphs[dot].rect.center.dy;
-    expect((y - integer.last.rect.center.dy).abs() < 1 ||
-        (y - fraction.first.rect.center.dy).abs() < 1, isTrue,
-      reason: 'The decimal point must stay with one complete numeric run');
+    expect(
+      (y - integer.last.rect.center.dy).abs() < 1 ||
+          (y - fraction.first.rect.center.dy).abs() < 1,
+      isTrue,
+      reason: 'The decimal point must stay with one complete numeric run',
+    );
   }
 }
 
@@ -604,9 +638,14 @@ void main() {
     return value;
   }
 
-  testWidgets('internal move uses its verified flow during approval', (tester) async {
+  testWidgets('internal move uses its verified flow during approval', (
+    tester,
+  ) async {
     final finish = Completer<Map<String, dynamic>>();
-    final value = rig(finishReply: finish, nativeReview: _nativeMigrationReview('migration-ironwood-input'));
+    final value = rig(
+      finishReply: finish,
+      nativeReview: _nativeMigrationReview('migration-ironwood-input'),
+    );
     await _reachReview(tester, value);
     expect(find.text('Review internal move'), findsOneWidget);
     final frozen = value.controller.review;
@@ -618,8 +657,11 @@ void main() {
     expect(find.text('Approve payment'), findsNothing);
     expect(value.controller.review, same(frozen));
     finish.complete({
-      'version': 1, 'id': value.id, 'phase': 'response',
-      'displayId': _display, 'frameCount': 1,
+      'version': 1,
+      'id': value.id,
+      'phase': 'response',
+      'displayId': _display,
+      'frameCount': 1,
       'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     });
     await signing;
@@ -629,56 +671,131 @@ void main() {
   });
 
   for (final viewport in <CaptureViewport>[
-    (name: '375-light', size: Size(375, 812), textScale: 1, brightness: Brightness.light),
-    (name: '375-dark', size: Size(375, 812), textScale: 1, brightness: Brightness.dark),
-    (name: '320-200-light', size: Size(320, 568), textScale: 2, brightness: Brightness.light),
-    (name: '320-200-dark', size: Size(320, 568), textScale: 2, brightness: Brightness.dark),
+    (
+      name: '375-light',
+      size: Size(375, 812),
+      textScale: 1,
+      brightness: Brightness.light,
+    ),
+    (
+      name: '375-dark',
+      size: Size(375, 812),
+      textScale: 1,
+      brightness: Brightness.dark,
+    ),
+    (
+      name: '320-200-light',
+      size: Size(320, 568),
+      textScale: 2,
+      brightness: Brightness.light,
+    ),
+    (
+      name: '320-200-dark',
+      size: Size(320, 568),
+      textScale: 2,
+      brightness: Brightness.dark,
+    ),
   ]) {
-    testWidgets('polish3 linked TEX labels both transactions ${viewport.name}', (tester) async {
-      configureCaptureViewport(tester, viewport, safeArea: true, devicePixelRatio: 3);
-      final value = rig(linkedTex: true);
-      await _reachReview(tester, value);
-      expect(find.text('Transaction 1 of 2'), findsOneWidget);
-      expect(find.text('Transaction 2 of 2'), findsOneWidget);
-      expect(find.text('This payment uses two linked transactions, signed together.'), findsOneWidget);
-      expect(find.text('1 of 2'), findsNothing);
-      final slide = tester.widget<SlideToApprove>(find.byType(SlideToApprove));
-      expect(slide.label, 'Slide to send 0.00075 ZEC');
-      expect(slide.compactLabel, 'Slide to send 0.00075 ZEC');
-      expect(find.bySemanticsLabel('Slide to send 0.00075 ZEC'), findsOneWidget);
-      _expectApprovalNumeralLines(tester, '0.00075');
-      if (const bool.fromEnvironment('POLISH3_FLOW_CAPTURE')) {
-        final scroll = tester.widget<SingleChildScrollView>(find.byKey(const ValueKey('shared-request-scroll'))).controller!;
-        var segment = 0;
-        while (true) {
-          await captureDesignSurface(tester,
-            boundaryKey: value.boundaryKey,
-            scenario: 'linked-tex-review-s${++segment}', viewport: viewport,
-            devicePixelRatio: 3,
-            primaryControls: [tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label],
-            evidence: {
-              'flow': 'Linked TEX', 'screen_id': 'linked-tex-review',
-              'segment': segment, 'scrollOffset': scroll.offset,
-              'maxScrollExtent': scroll.position.maxScrollExtent,
-              'renderPath': 'SharedRequestScreen production linked TEX review; public fixture',
-              'nativeAdmissionOrAuthenticationExecuted': false,
-            },
-          );
-          if (scroll.offset >= scroll.position.maxScrollExtent - .5) break;
-          scroll.jumpTo((scroll.offset + scroll.position.viewportDimension * .8).clamp(0, scroll.position.maxScrollExtent));
-          await tester.pump();
+    testWidgets(
+      'polish3 linked TEX labels both transactions ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(
+          tester,
+          viewport,
+          safeArea: true,
+          devicePixelRatio: 3,
+        );
+        final value = rig(linkedTex: true);
+        await _reachReview(tester, value);
+        expect(find.text('Transaction 1 of 2'), findsOneWidget);
+        expect(find.text('Transaction 2 of 2'), findsOneWidget);
+        expect(
+          find.text(
+            'This payment uses two linked transactions, signed together.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('1 of 2'), findsNothing);
+        final slide = tester.widget<SlideToApprove>(
+          find.byType(SlideToApprove),
+        );
+        expect(slide.label, 'Slide to send 0.00075 ZEC');
+        expect(slide.compactLabel, 'Slide to send 0.00075 ZEC');
+        expect(
+          find.bySemanticsLabel('Slide to send 0.00075 ZEC'),
+          findsOneWidget,
+        );
+        _expectApprovalNumeralLines(tester, '0.00075');
+        if (const bool.fromEnvironment('POLISH3_FLOW_CAPTURE')) {
+          final scroll = tester
+              .widget<SingleChildScrollView>(
+                find.byKey(const ValueKey('shared-request-scroll')),
+              )
+              .controller!;
+          var segment = 0;
+          while (true) {
+            await captureDesignSurface(
+              tester,
+              boundaryKey: value.boundaryKey,
+              scenario: 'linked-tex-review-s${++segment}',
+              viewport: viewport,
+              devicePixelRatio: 3,
+              primaryControls: [
+                tester
+                    .widget<SlideToApprove>(find.byType(SlideToApprove))
+                    .label,
+              ],
+              evidence: {
+                'flow': 'Linked TEX',
+                'screen_id': 'linked-tex-review',
+                'segment': segment,
+                'scrollOffset': scroll.offset,
+                'maxScrollExtent': scroll.position.maxScrollExtent,
+                'renderPath': 'SharedRequestScreen production linked TEX review; public fixture',
+                'nativeAdmissionOrAuthenticationExecuted': false,
+              },
+            );
+            if (scroll.offset >= scroll.position.maxScrollExtent - .5) break;
+            scroll.jumpTo(
+              (scroll.offset + scroll.position.viewportDimension * .8).clamp(
+                0,
+                scroll.position.maxScrollExtent,
+              ),
+            );
+            await tester.pump();
+          }
         }
-      }
-      expect(tester.takeException(), isNull);
-      await _closeController(tester, value.controller);
-    });
+        expect(tester.takeException(), isNull);
+        await _closeController(tester, value.controller);
+      },
+    );
   }
 
   for (final viewport in <CaptureViewport>[
-    (name: '375-light', size: Size(375, 812), textScale: 1, brightness: Brightness.light),
-    (name: '375-dark', size: Size(375, 812), textScale: 1, brightness: Brightness.dark),
-    (name: '320-200-light', size: Size(320, 568), textScale: 2, brightness: Brightness.light),
-    (name: '320-200-dark', size: Size(320, 568), textScale: 2, brightness: Brightness.dark),
+    (
+      name: '375-light',
+      size: Size(375, 812),
+      textScale: 1,
+      brightness: Brightness.light,
+    ),
+    (
+      name: '375-dark',
+      size: Size(375, 812),
+      textScale: 1,
+      brightness: Brightness.dark,
+    ),
+    (
+      name: '320-200-light',
+      size: Size(320, 568),
+      textScale: 2,
+      brightness: Brightness.light,
+    ),
+    (
+      name: '320-200-dark',
+      size: Size(320, 568),
+      textScale: 2,
+      brightness: Brightness.dark,
+    ),
   ]) {
     for (final (amount, exact) in <(int, String)>[
       (1, '0.00000001'),
@@ -686,44 +803,87 @@ void main() {
       (799999912345678, '7999999.12345678'),
       (2099999999990000, '20999999.9999'),
     ]) {
-      testWidgets('payment caption keeps exact intent $exact at ${viewport.name}', (tester) async {
-        configureCaptureViewport(tester, viewport, safeArea: true, devicePixelRatio: 3);
-        final native = _nativeMigrationReview('large-amount');
-        for (final input in (native['inputs'] as List).cast<Map>()) {
-          if (input['authorization'] == 'required') input['value_zat'] = amount + 10000;
-        }
-        ((native['outputs'] as List).single as Map)['amount_zat'] = amount;
-        for (final pool in (native['pool_balances'] as List).cast<Map>()) {
-          if (pool['pool'] == 'ironwood') {
-            pool['input_zat'] = amount + 10000;
-            pool['output_zat'] = amount;
+      testWidgets(
+        'payment caption keeps exact intent $exact at ${viewport.name}',
+        (tester) async {
+          configureCaptureViewport(
+            tester,
+            viewport,
+            safeArea: true,
+            devicePixelRatio: 3,
+          );
+          final native = _nativeMigrationReview('large-amount');
+          for (final input in (native['inputs'] as List).cast<Map>()) {
+            if (input['authorization'] == 'required') {
+              input['value_zat'] = amount + 10000;
+            }
           }
-        }
-        native['external_payment_zat'] = amount;
-        native['external_debit_zat'] = amount + 10000;
-        final value = rig(nativeReview: native);
-        await _reachReview(tester, value);
-        final slide = tester.widget<SlideToApprove>(find.byType(SlideToApprove));
-        expect(slide.label, 'Slide to send $exact ZEC');
-        expect(slide.compactLabel, 'Slide to send $exact ZEC');
-        final frozen = value.controller.review!;
-        expect(slide.binding,
-          '${value.id}:${frozen.binding.toChannelValue().values.join(':')}:${value.controller.approvalAttempt}');
-        expect(value.finishCalls, 0, reason: 'Rendering never requests protected signing access');
-        expect(value.controller.phase, RequestPhase.reviewing);
-        expect(find.bySemanticsLabel('Slide to send $exact ZEC'), findsOneWidget);
-        _expectApprovalNumeralLines(tester, exact);
-        expect(tester.widget<ReviewActionAmount>(find.byType(ReviewActionAmount)).amountZat, amount);
-        expect(tester.getSemantics(find.byKey(const ValueKey('review-action-amount'))).label, 'Send $exact ZEC');
-        final number = tester.widget<RichText>(find.descendant(
-          of: find.byKey(const ValueKey('review-headline-number')),
-          matching: find.byType(RichText),
-        ).first).text.toPlainText(includeSemanticsLabels: false);
-        expect(number == exact || number == '$exact ZEC', isTrue,
-          reason: 'The verified headline keeps the complete numeral unbroken; only the unit may move');
-        expect(tester.takeException(), isNull);
-        await _closeController(tester, value.controller);
-      });
+          ((native['outputs'] as List).single as Map)['amount_zat'] = amount;
+          for (final pool in (native['pool_balances'] as List).cast<Map>()) {
+            if (pool['pool'] == 'ironwood') {
+              pool['input_zat'] = amount + 10000;
+              pool['output_zat'] = amount;
+            }
+          }
+          native['external_payment_zat'] = amount;
+          native['external_debit_zat'] = amount + 10000;
+          final value = rig(nativeReview: native);
+          await _reachReview(tester, value);
+          final slide = tester.widget<SlideToApprove>(
+            find.byType(SlideToApprove),
+          );
+          expect(slide.label, 'Slide to send $exact ZEC');
+          expect(slide.compactLabel, 'Slide to send $exact ZEC');
+          final frozen = value.controller.review!;
+          expect(
+            slide.binding,
+            '${value.id}:${frozen.binding.toChannelValue().values.join(':')}:${value.controller.approvalAttempt}',
+          );
+          expect(
+            value.finishCalls,
+            0,
+            reason: 'Rendering never requests protected signing access',
+          );
+          expect(value.controller.phase, RequestPhase.reviewing);
+          expect(
+            find.bySemanticsLabel('Slide to send $exact ZEC'),
+            findsOneWidget,
+          );
+          _expectApprovalNumeralLines(tester, exact);
+          expect(
+            tester
+                .widget<ReviewActionAmount>(find.byType(ReviewActionAmount))
+                .amountZat,
+            amount,
+          );
+          expect(
+            tester
+                .getSemantics(
+                  find.byKey(const ValueKey('review-action-amount')),
+                )
+                .label,
+            'Send $exact ZEC',
+          );
+          final number = tester
+              .widget<RichText>(
+                find
+                    .descendant(
+                      of: find.byKey(const ValueKey('review-headline-number')),
+                      matching: find.byType(RichText),
+                    )
+                    .first,
+              )
+              .text
+              .toPlainText(includeSemanticsLabels: false);
+          expect(
+            number == exact || number == '$exact ZEC',
+            isTrue,
+            reason: 'The verified headline keeps the complete numeral unbroken; only the unit may move',
+          );
+          expect(tester.takeException(), isNull);
+          await _closeController(tester, value.controller);
+        },
+      );
     }
   }
 
@@ -794,7 +954,24 @@ void main() {
 
       expect(find.text(title), findsOneWidget);
       expect(find.byIcon(icon), findsOneWidget);
-      expect(find.text(message), findsOneWidget);
+      final repeatsTitleOrAction = {
+        SharedRequestController.expiredMessage,
+        SharedRequestController.wrongNetworkMessage,
+        'Camera permission is required. Allow it in settings and retry.',
+        'The request could not be verified. Try scanning again.',
+        'Signed response unavailable. Check your wallet app before signing again.',
+      }.contains(message);
+      expect(
+        find.text(message),
+        repeatsTitleOrAction ? findsNothing : findsOneWidget,
+      );
+      if (message ==
+          'Signed response unavailable. Check your wallet app before signing again.') {
+        expect(
+          find.text('Check your wallet app before signing again.'),
+          findsOneWidget,
+        );
+      }
       expect(find.text('Could not open this request'), findsNothing);
     });
   }
@@ -1395,7 +1572,7 @@ void main() {
     expect(find.text('Total leaving Main vault (Account 0)'), findsOneWidget);
     expect(
       tester.widget<HazeScopeLine>(find.byType(HazeScopeLine).first).labels,
-      containsAll(['Main vault (Account 0)', 'Zcash testnet']),
+      ['Zcash testnet'],
     );
     expect(find.text('Signing with'), findsNothing);
     expect(
@@ -1847,10 +2024,7 @@ void main() {
         final value = rig();
         await value.controller.start();
         await _mountScreen(tester, value);
-        value.camera.result!({
-          'ok': false,
-          'error': testCase.source,
-        });
+        value.camera.result!({'ok': false, 'error': testCase.source});
         await value.flush();
         await _pumpFrames(tester);
         expect(
@@ -1914,7 +2088,10 @@ void main() {
         expect(find.text('Failure code: invalid_camera_result'), findsNothing);
         await tester.tap(find.text('Details for support'));
         await _pumpFrames(tester);
-        expect(find.text('Failure code: invalid_camera_result'), findsOneWidget);
+        expect(
+          find.text('Failure code: invalid_camera_result'),
+          findsOneWidget,
+        );
         expect(
           value.calls.where((call) => call.method == 'finishSharedSpend'),
           isEmpty,
@@ -2197,13 +2374,10 @@ void main() {
       expect(qrRect.width, closeTo(qrRect.height, 0.01));
       expect(qrRect.left, greaterThanOrEqualTo(0));
       expect(qrRect.right, lessThanOrEqualTo(320));
-      final direction = find.text('Scan this response with your wallet app.');
-      expect(direction, findsOneWidget);
       expect(
-        tester.getRect(direction).top,
-        greaterThanOrEqualTo(qrRect.bottom),
+        find.text('Scan this response with your wallet app.'),
+        findsNothing,
       );
-      expect(tester.getRect(direction).overlaps(qrRect), isFalse);
       expect(tester.getRect(find.text('Done')).overlaps(qrRect), isFalse);
 
       expect(find.text('Done').hitTestable(), findsOneWidget);
@@ -2278,7 +2452,7 @@ void main() {
           final scope = tester.widget<HazeScopeLine>(
             find.byType(HazeScopeLine).first,
           );
-          expect(scope.labels, containsAll(['Account 0', 'Zcash testnet']));
+          expect(scope.labels, ['Zcash testnet']);
           final scroll = tester.state<ScrollableState>(
             find
                 .descendant(

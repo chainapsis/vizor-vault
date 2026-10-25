@@ -842,14 +842,12 @@ Future<void> _captureResponseExit(
     _surface(viewport, boundary, ProductShell(controller: app)),
   );
   await tester.pumpAndSettle();
-  expect(find.text('Step 2 of 2'), findsOneWidget);
+  expect(find.text('Show response'), findsOneWidget);
   expect(find.text('Part 1 of 32'), findsOneWidget);
   expect(find.text('Request 1 of 2'), findsOneWidget);
   expect(
-    find.text(
-      'Scan this response with your wallet app. When it shows the next code, tap Scan next request.',
-    ),
-    findsOneWidget,
+    find.textContaining('Scan this response with your wallet app.'),
+    findsNothing,
   );
   final plate = tester.getRect(find.byKey(const ValueKey('qr-plate-square')));
   final controls = tester.getRect(

@@ -148,11 +148,11 @@ class VerifiedValueFlow extends StatelessWidget {
     final resultBody = facts.action == 'Shield'
         ? publicSource
               ? 'These funds become shielded in your wallet. Their public source addresses and amounts remain on the blockchain.'
-              : 'These funds move into the shielded pool and stay in your wallet.'
+              : null
         : facts.action == 'Move'
-        ? 'Only the pool changes. Nothing is sent to anyone else.'
+        ? null
         : recipients.isEmpty
-        ? 'These funds remain in this account.'
+        ? null
         : publicRecipient
         ? recipients.length == 1
               ? 'This amount and address will be visible on the blockchain.'
@@ -162,7 +162,7 @@ class VerifiedValueFlow extends StatelessWidget {
         : !knownRecipientPools
         ? 'The complete destination and checked amounts are shown below.'
         : privatePayment
-        ? 'Amount, sender and recipient stay shielded.'
+        ? null
         : publicSource
         ? recipients.length == 1
               ? 'The recipient is shielded. The source address and amount are public.'
@@ -239,15 +239,6 @@ class VerifiedValueFlow extends StatelessWidget {
                 ),
             ],
           ),
-          if (retained.isEmpty)
-            const Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: HazeFactRow(
-                label: 'Back to you',
-                valueChild: HazeAmountText(0, style: HazeType.value),
-                key: ValueKey('verified-value-no-change'),
-              ),
-            ),
           SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.md),
           if (facts.showResult) ...[
             ReviewResultBox(
@@ -376,7 +367,10 @@ class VerifiedRecipient extends StatelessWidget {
                 : 'Recipient pool, ${output.poolLabel}',
             child: HazeFactRow(
               label: output.poolLabel ?? 'Amount',
-              valueChild: HazeAmountText(output.amountZat, style: HazeType.value),
+              valueChild: HazeAmountText(
+                output.amountZat,
+                style: HazeType.value,
+              ),
             ),
           ),
         if (output.ownershipNote case final note?) Text(note),

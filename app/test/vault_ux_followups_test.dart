@@ -173,7 +173,8 @@ void main() {
       expect(find.text('Version'), findsOneWidget);
       expect(find.text('0.1.0 (build 1)'), findsNothing);
       await capture('settings-about', ['Version']);
-      await tester.scrollUntilVisible(find.text('Recovery backup'), -180);
+      await tester.scrollUntilVisible(find.text('View recovery words'), -180);
+      expect(find.text('Recovery backup'), findsNothing);
       expect(find.text('View recovery words'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Remove wallet from this phone'),

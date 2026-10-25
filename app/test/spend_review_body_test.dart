@@ -213,7 +213,10 @@ void main() {
     await tester.pumpWidget(frame(review));
     await tester.pumpAndSettle();
     expect(review.internalOutputs, isEmpty);
-    expect(find.byKey(const ValueKey('verified-value-no-change')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('verified-value-no-change')),
+      findsNothing,
+    );
     expect(review.externalDebitZat, review.externalPaymentZat + review.feeZat);
     await _openSupport(tester);
     expect(

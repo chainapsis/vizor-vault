@@ -254,6 +254,17 @@ def main() -> None:
         if identity in variants:
             entry["round2_variants"] = variants[identity]
 
+    retired_address_routes = {
+        ("Address check", "address-check-ready"): "home-single-scan-request",
+        ("Address check", "address-check-scan"): "unified-scan-neutral",
+    }
+    for identity, replacement in retired_address_routes.items():
+        entry = merged[identity]
+        assert entry.get("missing"), (identity, entry)
+        mapping = entry.get("f1_state_mapping")
+        assert mapping is not None, (identity, entry)
+        assert mapping["replacement_variant"] == replacement, (identity, mapping)
+
     neutral = variants[("Ordinary send", "ordinary-permission-pending")]
     selected = variants[("Ordinary send", "ordinary-scan")]
     assert {item["scenario"] for item in neutral} >= {

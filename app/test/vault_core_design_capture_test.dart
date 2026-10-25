@@ -208,7 +208,7 @@ void main() {
           }
         }
         if (scene == 'home' || scene == 'restored-home') {
-          expect(find.text('Viewing access'), findsOneWidget);
+          expect(find.text('Viewing access'), findsNothing);
           expect(find.byType(HazeZcashSeal), findsNothing);
         }
         if (scene == 'home' && viewport.textScale == 1) {
@@ -231,8 +231,7 @@ void main() {
                 'production widgets; synthetic public custody and camera input',
             'safeAreaTop': 47,
             'safeAreaBottom': 34,
-            'versionMetadata':
-                'public synthetic package fields; candidate metadata is checked separately',
+            'versionMetadata': 'public synthetic package fields; candidate metadata is checked separately',
           },
         );
         if (scene.startsWith('address-')) {

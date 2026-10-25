@@ -325,8 +325,8 @@ void main() {
             'Slide to send 0.0004 ZEC',
           ),
           'migration-private-round-1-review' => (
-            'Slide to keep in wallet',
-            'Keep in wallet',
+            'Slide to move funds',
+            'Move funds',
           ),
           'voting-round-2-review' => ('Slide to delegate', 'Delegate'),
           _ => ('Slide to send 0.002 ZEC', 'Slide to send 0.002 ZEC'),
@@ -380,7 +380,7 @@ void main() {
             );
           }
         } else if (scenario == 'migration-private-round-1-review') {
-          expect(find.text('Review internal move'), findsOneWidget);
+          expect(find.text('Review transfer'), findsOneWidget);
           expect(find.byIcon(Icons.arrow_outward_rounded), findsNothing);
           expect(find.text('Back to you'), findsNothing);
           expect(
@@ -391,7 +391,7 @@ void main() {
           expect(find.text('Continue voting delegation'), findsOneWidget);
           expect(
             find.textContaining('Continues the same delegation'),
-            findsOneWidget,
+            findsNothing,
           );
           expect(find.text('Request 2 of 2'), findsOneWidget);
           expect(find.text('No funds are sent'), findsOneWidget);
@@ -418,7 +418,7 @@ void main() {
             await tester.pump();
             await tester.pump();
             expect(controller.phase, RequestPhase.authorizing);
-            expect(find.text('Approve internal move'), findsOneWidget);
+            expect(find.text('Approve transfer'), findsOneWidget);
             expect(find.text('Approve payment'), findsNothing);
             final scroll = tester
                 .widget<SingleChildScrollView>(

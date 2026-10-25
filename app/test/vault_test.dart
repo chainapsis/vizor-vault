@@ -223,6 +223,55 @@ void main() {
     expect(captured.length, 1);
   });
 
+  test('application settings launcher sends only its fixed version', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    MethodCall? captured;
+    messenger.setMockMethodCallHandler(PlatformNativeService.channel, (
+      call,
+    ) async {
+      captured = call;
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        PlatformNativeService.channel,
+        null,
+      ),
+    );
+
+    await const PlatformApplicationSettingsService().open();
+
+    expect(captured?.method, 'openApplicationSettings');
+    expect(captured?.arguments, {'version': 1});
+  });
+
+  test('application settings launcher bounds platform failures', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      PlatformNativeService.channel,
+      (_) async => throw PlatformException(code: 'private_native_detail'),
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        PlatformNativeService.channel,
+        null,
+      ),
+    );
+
+    await expectLater(
+      const PlatformApplicationSettingsService().open(),
+      throwsA(
+        isA<NativeFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'application_settings_unavailable',
+        ),
+      ),
+    );
+  });
+
   testWidgets('native response latency does not extend the review deadline', (
     tester,
   ) async {
