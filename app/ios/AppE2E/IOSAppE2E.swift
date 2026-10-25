@@ -4225,7 +4225,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     }
   }, emit: { [weak self] response, delivered in
     guard let self else { delivered(); return }
-    if self.admission.purpose == .unified {
+    if self.unifiedCaptureOrigin {
       if IOSQrCameraResponse.isUnifiedUnsupported(response) { IOSUnifiedScanE2E.unsupported() }
       delivered(); return
     }
