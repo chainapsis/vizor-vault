@@ -27,6 +27,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var realKeystoreProbe = false
     private var polishProfile: String? = null
     private var polishCredential = false
+    private var polishChangedWords = false
     private var retirementAuthPath = false
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
@@ -84,6 +85,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val lane = arguments?.getString("lane")
         if (lane == "polish-catalog" || lane == "polish-credential") {
             polishCredential = lane == "polish-credential"
+            polishChangedWords = arguments.getString("polishChangedWords") == "true"
             polishProfile = checkNotNull(arguments.getString("polishProfile"))
             check(polishProfile in setOf("light", "dark", "dense-light", "dense-dark"))
         }
@@ -7540,6 +7542,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val directory = java.io.File(activity.filesDir, "polish-catalog").apply { mkdirs() }
         val metrics = JSONArray()
         fun record(id: String) {
+            if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "dice-base-words", "recovery-words")) return
             stage = "native catalog $profile $id"
             waitForIdleSync()
             Thread.sleep(100)
@@ -7615,7 +7618,22 @@ class RecoveryInstrumentation : Instrumentation() {
         await { recovery() != null && descendants(recovery()!!).filterIsInstance<TextView>()
             .any { it.text.toString().startsWith("Enter word ") } }
         record("create-confirm")
+        if (polishChangedWords) {
+            repeat(3) { enterWord(activity, "abandon") }
+            await { descendants(recovery()!!).filterIsInstance<TextView>().any { it.text.toString() == "Backup confirmed" } }
+            mainNow {
+                val labels = descendants(recovery()!!).filterIsInstance<Button>().map { it.text.toString() }.toList()
+                check("Save wallet" in labels && "Confirm backup" !in labels)
+            }
+            record("create-save")
+        }
         closeRecovery()
+        if (polishChangedWords) {
+            mainNow { activity.recoveryNativeOverride = PublicDiceRecoveryNative(); activity.beginCreateDice() }
+            await { recovery() != null }
+            record("dice-base-words")
+            closeRecovery()
+        }
         mainNow { activity.recoveryNativeOverride = null; activity.beginRestore() }
         await { recovery() != null }
         record("restore-entry")
@@ -7641,28 +7659,30 @@ class RecoveryInstrumentation : Instrumentation() {
         record("recovery-words")
         click(activity, "Done viewing"); await { phraseDone != null }
         phraseDone!!.getOrThrow()
-        var passDone: Result<Unit>? = null
-        mainNow { activity.presentPassphrase("97".repeat(32)) { passDone = it } }
-        await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
-        record("passphrase-entry")
-        var masked = false
-        mainNow {
-            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-            val fields = descendants(overlay).filterIsInstance<EditText>().toList()
-            masked = fields.size == 2 && fields.all { it.transformationMethod is android.text.method.PasswordTransformationMethod }
-            if (masked) fields.forEach { it.setText("public capture fixture") }
-            else metrics.put(JSONObject().put("screen_id", "passphrase-masked").put("profile", profile)
-                .put("missing", "Capture refused: native passphrase fields did not expose the expected password transformation")
-                .put("field_count", fields.size).put("transformation_classes", JSONArray(fields.map {
-                    it.transformationMethod?.javaClass?.simpleName ?: "none"
-                })).put("fixed_public_probe_unchanged", JSONArray(fields.map { field ->
-                    val publicProbe = "public-capture-probe"
-                    field.transformationMethod?.getTransformation(publicProbe, field)?.toString() == publicProbe
-                })))
+        if (!polishChangedWords) {
+            var passDone: Result<Unit>? = null
+            mainNow { activity.presentPassphrase("97".repeat(32)) { passDone = it } }
+            await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
+            record("passphrase-entry")
+            var masked = false
+            mainNow {
+                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
+                val fields = descendants(overlay).filterIsInstance<EditText>().toList()
+                masked = fields.size == 2 && fields.all { it.transformationMethod is android.text.method.PasswordTransformationMethod }
+                if (masked) fields.forEach { it.setText("public capture fixture") }
+                else metrics.put(JSONObject().put("screen_id", "passphrase-masked").put("profile", profile)
+                    .put("missing", "Capture refused: native passphrase fields did not expose the expected password transformation")
+                    .put("field_count", fields.size).put("transformation_classes", JSONArray(fields.map {
+                        it.transformationMethod?.javaClass?.simpleName ?: "none"
+                    })).put("fixed_public_probe_unchanged", JSONArray(fields.map { field ->
+                        val publicProbe = "public-capture-probe"
+                        field.transformationMethod?.getTransformation(publicProbe, field)?.toString() == publicProbe
+                    })))
+            }
+            if (masked) record("passphrase-masked")
+            mainNow { descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single().close() }
+            await { passDone != null }
         }
-        if (masked) record("passphrase-masked")
-        mainNow { descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single().close() }
-        await { passDone != null }
         java.io.File(directory, "metrics-$profile.json").writeText(metrics.toString(2))
         report.putString("polishCatalogDirectory", directory.absolutePath)
         report.putBoolean("publicFixtureOnly", true)
