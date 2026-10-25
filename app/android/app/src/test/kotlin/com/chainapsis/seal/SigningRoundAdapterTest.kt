@@ -197,17 +197,26 @@ class SigningRoundAdapterTest {
         }
     }
 
-    @Test fun unifiedReadyUsesTheObservedStopAndWaitsForSelectedHiddenWithoutReplaying() {
+    @Test fun unifiedReadyWaitsForTheSameCaptureStopAndSelectedHiddenWithoutReplaying() {
         val f = Fixture()
-        val capture = CameraAdmission(1, 2, "cc".repeat(32), 0, CameraPurpose.UNIFIED)
-        val stop = UnifiedCaptureStop(capture.handle, capture).transfer(capture)
+        val capture = CameraAdmission(1, 2, "cc".repeat(32), 1, CameraPurpose.UNIFIED)
+        val stop = ScanCaptureRecord(ScanCaptureSource(1, f.id, capture.handle, 1, capture), object : ScanCaptureResources {
+            override fun stop(record: ScanCaptureRecord) {}
+            override fun releasePresentation(record: ScanCaptureRecord) {}
+        }).also { it.fence {} }
         val packet = ByteBuffer.allocate(56).putInt(0).put(f.native.scan).putInt(1).putInt(1)
             .putInt(1).putInt(60_000).putInt(3).array()
         UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Timed(f.scheduler.now() + 60_000), f.scheduler.now()).use { first ->
             val adopted = f.coordinator.adoptInitial(f.id, first, stop, true).getOrThrow()
             assertEquals(0, f.native.begins)
             assertEquals(0, f.native.intakeFrames)
+            assertEquals(0, f.native.physicalStops)
+            stop.close {}
+            stop.observeConcealed(stop.source); stop.observeEndpointRetired(stop.source); stop.observeUnbound(stop.source)
+            stop.observeCameraClosed(stop.source); stop.observeChannelRetired(stop.source); stop.observeCaptureUseClosed(stop.source)
+            assertTrue(f.coordinator.cameraStopped(adopted.handle))
             assertEquals(1, f.native.physicalStops)
+            assertTrue(stop.acknowledgeHidden(f.id, adopted.handle, "request"))
             assertEquals(0, f.cameraRegistrations)
             assertTrue(f.events.isEmpty())
             assertFalse(f.coordinator.allowsCamera(adopted.handle))
@@ -224,18 +233,21 @@ class SigningRoundAdapterTest {
         }
     }
 
-    @Test fun unifiedIncompleteStartsOnlyTheFreshCameraAndCancellationBeforePublicationDoesNot() {
+    @Test fun unifiedIncompleteNeverRegistersAnotherCameraAndCancellationBeforePublicationRejectsIt() {
         for (activate in listOf(true, false)) {
             val f = Fixture()
             f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG; f.native.remaining = 0
-            val capture = CameraAdmission(1, 2, "cc".repeat(32), 0, CameraPurpose.UNIFIED)
-            val stop = UnifiedCaptureStop(capture.handle, capture).transfer(capture)
+            val capture = CameraAdmission(1, 2, "cc".repeat(32), 1, CameraPurpose.UNIFIED)
+            val stop = ScanCaptureRecord(ScanCaptureSource(1, f.id, capture.handle, 1, capture), object : ScanCaptureResources {
+            override fun stop(record: ScanCaptureRecord) {}
+            override fun releasePresentation(record: ScanCaptureRecord) {}
+        }).also { it.fence {} }
             val packet = ByteBuffer.allocate(56).putInt(4).put(f.native.scan).putInt(1).putInt(2)
                 .putInt(2).putInt(0).putInt(1).array()
             UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Untimed, f.scheduler.now()).use { first ->
                 val adopted = f.coordinator.adoptInitial(f.id, first, stop, activate)
                 assertEquals(activate, adopted.isSuccess)
-                assertEquals(if (activate) 1 else 0, f.cameraRegistrations)
+                assertEquals(0, f.cameraRegistrations)
                 assertEquals(0, f.native.begins + f.native.intakeFrames + f.native.physicalStops)
                 if (activate) {
                     f.scheduler.advance(120_001)
