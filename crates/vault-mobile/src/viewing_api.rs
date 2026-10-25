@@ -150,6 +150,21 @@ pub(super) struct ViewingOwner {
 pub(super) struct ViewingSnapshot {
     pub(super) generation: u64,
     pub(super) identity: Arc<VaultProcessViewingIdentity>,
+    network: NetworkId,
+    activation_epoch: u64,
+    origin: SelectedOrigin,
+}
+
+impl ViewingSnapshot {
+    fn is_current(&self, owner: &ViewingOwner) -> bool {
+        !selection_mutation_pending(owner)
+            && owner.generation == self.generation
+            && crate::selected_network() == self.network
+            && network::activation_epoch() == self.activation_epoch
+            && selected_origin(owner) == Some(self.origin)
+            && selected_identity(owner)
+                .is_some_and(|identity| Arc::ptr_eq(&identity, &self.identity))
+    }
 }
 
 pub(super) enum SelectedAuthorizationClaim {
@@ -371,12 +386,15 @@ pub(super) fn selection_mutation_pending(owner: &ViewingOwner) -> bool {
 
 pub(super) fn snapshot() -> Result<ViewingSnapshot, VaultNativeStatus> {
     let owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
-    if network::mutation_pending(&owner) {
+    if selection_mutation_pending(&owner) {
         return Err(VaultNativeStatus::Pending);
     }
     Ok(ViewingSnapshot {
         generation: owner.generation,
         identity: selected_identity(&owner).ok_or(VaultNativeStatus::ViewingUnavailable)?,
+        network: crate::selected_network(),
+        activation_epoch: network::activation_epoch(),
+        origin: selected_origin(&owner).ok_or(VaultNativeStatus::ViewingStale)?,
     })
 }
 
@@ -435,6 +453,9 @@ pub(super) fn begin_selected_disclosure<T>(
         snapshot: ViewingSnapshot {
             generation: viewing.generation,
             identity,
+            network: crate::selected_network(),
+            activation_epoch: network::activation_epoch(),
+            origin: selected_origin(&viewing).ok_or(VaultNativeStatus::ViewingStale)?,
         },
         network: crate::selected_network(),
         activation_epoch: network::activation_epoch(),
@@ -520,6 +541,33 @@ pub(super) fn with_address_publication_fence<T>(
         .lock()
         .map_err(|_| VaultNativeStatus::Internal)?;
     Ok(f(&mut session, current))
+}
+
+/// Cooperative address-work check. It follows the sole permitted nested lock
+/// order and verifies both selected viewing context and the exact Verifying
+/// handle without holding either mutex during derivation.
+pub(super) fn address_compute_is_current(
+    snapshot: &ViewingSnapshot,
+    handle: VaultNativeToken,
+) -> bool {
+    let Ok(viewing) = owner().lock() else {
+        return false;
+    };
+    if !snapshot.is_current(&viewing) {
+        return false;
+    }
+    let Ok(session) = OWNER
+        .get_or_init(|| Mutex::new(SessionOwner::default()))
+        .lock()
+    else {
+        return false;
+    };
+    matches!(
+        &session.state,
+        SessionState::Address(current)
+            if current.handle == handle.bytes
+                && current.stage == address_api::AddressStage::Verifying
+    )
 }
 
 /// Acquires the exact selected authorization and moves the matching request

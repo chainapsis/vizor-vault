@@ -1442,7 +1442,8 @@ private final class IOSVaultStore {
         let verified: Result<IOSVaultReadResult, IOSVaultFailure>? = input.withInputs { token, candidate in
           var value = vault_custody_verify_address(token, candidate.baseAddress, candidate.count)
           defer { withUnsafeMutableBytes(of: &value) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-          return IOSAddressVerificationResult.accept(&value, expected: candidate).map { .address($0) }
+          return IOSAddressVerificationResult.accept(
+            &value, expected: candidate, expectedNetwork: input.expectedNetwork).map { .address($0) }
         }
         guard isCurrent(), admission.isCurrent(admissionTicket) else {
           if case .success(let result)? = verified { result.closePresentation() }
@@ -1583,7 +1584,8 @@ private final class IOSVaultStore {
     let verified: Result<IOSVaultReadResult, IOSVaultFailure>? = input.withInputs { token, candidate in
       var value = vault_custody_verify_address(token, candidate.baseAddress, candidate.count)
       defer { withUnsafeMutableBytes(of: &value) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-      return IOSAddressVerificationResult.accept(&value, expected: candidate).map { .address($0) }
+      return IOSAddressVerificationResult.accept(
+        &value, expected: candidate, expectedNetwork: input.expectedNetwork).map { .address($0) }
     }
     guard isCurrent(), admission.isCurrent(admissionTicket) else {
       if case .success(let result)? = verified { result.closePresentation() }
@@ -3677,7 +3679,8 @@ final class IOSVaultCoordinator {
     if !accepted { custody.close(released: !hasCleanupFault); completion(.failure(.inactive)) }
   }
 
-  func verifyAddress(handle: VaultNativeToken, candidate: IOSAddressBytes, deadline: TimeInterval, completion: @escaping AddressCompletion) {
+  func verifyAddress(handle: VaultNativeToken, candidate: IOSAddressBytes, network: IOSVaultNetwork,
+                     deadline: TimeInterval, completion: @escaping AddressCompletion) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
     guard deadline.isFinite, deadline > now(), deadline - now() <= 120 else { completion(.failure(.expired)); return }
@@ -3688,8 +3691,10 @@ final class IOSVaultCoordinator {
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
     guard withUnsafeBytes(of: handle, { $0.contains(where: { $0 != 0 }) }),
           let input = candidate.withBytes({ bytes -> IOSAddressVerificationInput? in
-            guard (1...128).contains(bytes.count), vault_address_validate_candidate(bytes.baseAddress, bytes.count) == 0 else { return nil }
-            return IOSAddressVerificationInput(handle, bytes)
+            guard (1...512).contains(bytes.count),
+                  let classified = IOSAddressClassification.classify(bytes),
+                  classified.status == 0, classified.category == 1 else { return nil }
+            return IOSAddressVerificationInput(handle, bytes, expectedNetwork: network.rawValue)
           }) ?? nil else { completion(.failure(.native)); return }
     let accepted = admission.transitionWithTicket { admissionTicket in
       guard let ticket = lifetime.reserve(deadline: deadline) else { return false }

@@ -44,6 +44,7 @@ final class UnifiedScanTests: XCTestCase {
     var cameraRegistered = true
     var pixelsAbsent = true
     var presentationDrain: ((@escaping () -> Void) -> Void)?
+    var classifications: [IOSAddressClassification] = []
     let addressValidator: ([UInt8]) -> Bool
     lazy var coordinator = IOSUnifiedScanCoordinator(
       now: { self.now },
@@ -59,11 +60,20 @@ final class UnifiedScanTests: XCTestCase {
       },
       adoptRoundNative: { _, _, completion in completion(nil) },
       cancelNeutral: { _ in self.neutralCancels += 1; return self.cancelStatus },
-      validateAddress: { self.addressValidator($0) },
+      classifyAddress: { bytes in
+        if !self.classifications.isEmpty { return self.classifications.removeFirst() }
+        let valid = self.addressValidator(bytes)
+        return IOSAddressClassification.accept(
+          status: 0, category: valid ? 1 : 4,
+          detectedNetwork: valid ? 2 : 0,
+          addressKind: valid ? 1 : 0,
+          receiverMask: valid ? 1 : 0)
+      },
+      selectedNetwork: { .testnet },
       registerCamera: { _ in self.cameraRegistered },
       clearCamera: { _ in },
       completeCamera: { _ in true },
-      adoptAddress: { _, _, lifetime, owner, _, _ in
+      adoptAddress: { _, _, lifetime, owner, _, _, _ in
         self.adoptedLifetime = lifetime
         self.adoptedOwner = owner
         return .success([
@@ -281,6 +291,56 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertTrue(rig.coordinator.hasOwner)
     XCTAssertEqual(rig.events.count, 1)
     XCTAssertEqual(rig.events.first?["phase"] as? String, "unsupported")
+    let result = rig.events.first?["result"] as? [String: Any]
+    XCTAssertEqual(Set(result?.keys.map { $0 } ?? []), ["code", "detectedNetwork"])
+    XCTAssertEqual(result?["code"] as? String, "unsupported_qr")
+    XCTAssertTrue(result?["detectedNetwork"] is NSNull)
+  }
+
+  func testGuidanceReplacesOnlyDifferentConsecutiveKeysAndKeepsNetworkCause() throws {
+    let rig = Rig(begin: begin(), validateAddress: { _ in false })
+    let response = try rig.coordinator.start(id: id).get()
+    let alias = response["handle"] as! String
+    XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "unrelated"), .unsupported)
+    rig.classifications.append(IOSAddressClassification.accept(
+      status: 0, category: 3, detectedNetwork: 0, addressKind: 0, receiverMask: 0)!)
+    XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: " malformed "), .unsupported)
+    rig.classifications.append(IOSAddressClassification.accept(
+      status: 0, category: 2, detectedNetwork: 1, addressKind: 1, receiverMask: 1)!)
+    XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: String(repeating: "a", count: 513)), .unsupported)
+    rig.classifications.append(IOSAddressClassification.accept(
+      status: 0, category: 2, detectedNetwork: 2, addressKind: 1, receiverMask: 1)!)
+    XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: String(repeating: "b", count: 513)), .unsupported)
+    rig.classifications.append(IOSAddressClassification.accept(
+      status: 0, category: 2, detectedNetwork: 2, addressKind: 1, receiverMask: 1)!)
+    XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: String(repeating: "c", count: 513)), .unsupported)
+    let results = rig.events.compactMap { $0["result"] as? [String: Any] }
+    XCTAssertEqual(results.compactMap { $0["code"] as? String }, [
+      "unsupported_qr", "address_malformed", "address_too_long_wrong_network", "address_too_long",
+    ])
+    XCTAssertTrue(results[0]["detectedNetwork"] is NSNull)
+    XCTAssertTrue(results[1]["detectedNetwork"] is NSNull)
+    XCTAssertEqual(results[2]["detectedNetwork"] as? String, "mainnet")
+    XCTAssertEqual(results[3]["detectedNetwork"] as? String, "testnet")
+  }
+
+  func testClassifierCategoryMustMatchCandidateLength() throws {
+    let short = Rig(begin: begin())
+    let shortResponse = try short.coordinator.start(id: id).get()
+    short.classifications.append(IOSAddressClassification.accept(
+      status: 0, category: 2, detectedNetwork: 2, addressKind: 1, receiverMask: 1)!)
+    XCTAssertEqual(short.coordinator.receive(
+      handle: shortResponse["handle"] as! String, fragment: "too short"), .inactive)
+    XCTAssertTrue(short.coordinator.hasCleanupFault)
+
+    let long = Rig(begin: begin())
+    let longResponse = try long.coordinator.start(id: id).get()
+    long.classifications.append(IOSAddressClassification.accept(
+      status: 0, category: 1, detectedNetwork: 2, addressKind: 1, receiverMask: 1)!)
+    XCTAssertEqual(long.coordinator.receive(
+      handle: longResponse["handle"] as! String,
+      fragment: String(repeating: "a", count: 513)), .inactive)
+    XCTAssertTrue(long.coordinator.hasCleanupFault)
   }
 
   func testLostSelectionReplyCanStillBeInterruptedAndJoined() throws {

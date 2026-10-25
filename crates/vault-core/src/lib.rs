@@ -4,6 +4,7 @@
 //! Explicit closed modules add separately authorized profiles without widening that default.
 //! The crate has no database, network, proving, finalization, or broadcast dependency.
 
+pub mod address_check;
 mod bounded;
 mod consensus_branch;
 pub use consensus_branch::SupportedConsensusBranch;
