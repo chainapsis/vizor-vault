@@ -388,6 +388,37 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
+  func testPolishRoundFourDiceEntryCatalog() throws {
+    for profile in NativePolishCapture.profiles {
+      let shown = expectation(description: "public dice entry fixture shown")
+      let done = expectation(description: "public dice entry fixture closed")
+      var ui: NativeRecoveryTestUI!
+      try onMain {
+        let native = RecoveryFaultNative(); native.publicDisplay = true
+        let controller = IOSRecoveryViewController(testMode: .createDice, native: native,
+          committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+        controller.overrideUserInterfaceStyle = profile.style
+        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      }
+      wait(for: [shown], timeout: 8)
+      try onMain {
+        try ui.click("I've written all 24 starting words")
+        NativePolishCapture.apply(profile, to: ui.controller)
+        let nodes = NativeRecoveryTestUI.descendants(ui.controller.view)
+        let labels = nodes.compactMap { ($0 as? UILabel)?.text }
+        XCTAssertTrue(labels.contains("Enter physical dice rolls"))
+        XCTAssertTrue(labels.contains("Roll a physical six-sided die and tap the matching face for every roll. Record the rolls in order on paper so you can check the final recovery words."))
+        XCTAssertTrue(labels.contains("0 of at least 50 rolls"))
+        XCTAssertFalse(nodes.contains { $0 is UITextInput || $0 is IOSSecretWordCell })
+        XCTAssertEqual(nodes.filter { $0.accessibilityLabel?.hasPrefix("Dice face ") == true }.count, 6)
+        XCTAssertTrue(nodes.compactMap { ($0 as? UIButton)?.configuration?.title }.contains("Mix and show wallet backup"))
+        try NativePolishCapture.record("dice-entry", profile: profile, controller: ui.controller, test: self)
+        ui.hide()
+      }
+      wait(for: [done], timeout: 8)
+    }
+  }
+
   func testPolishRoundThreeLongHeaderAt320Normal() throws {
     for profile in [
       NativePolishCapture.Profile(name: "compact-light", width: 320, height: 568, style: .light, category: .large),
