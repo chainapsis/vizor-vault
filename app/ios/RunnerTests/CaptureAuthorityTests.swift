@@ -198,6 +198,7 @@ final class CaptureAuthorityTests: XCTestCase {
     XCTAssertTrue(activated)
     XCTAssertNil(registry.sourceCancellation(source))
     XCTAssertTrue(registry.selectedRecord(selected) === record)
+    XCTAssertFalse(record.acknowledgeHidden(consumer: source))
   }
 
   func testFailedTransactionalActivationLeavesSourceCancellationJoinable() throws {
@@ -258,6 +259,7 @@ final class CaptureAuthorityTests: XCTestCase {
     XCTAssertTrue(registry.acknowledgeSelection(address))
     XCTAssertNil(registry.sourceCancellation(source))
     XCTAssertTrue(registry.selectedRecord(address) === record)
+    XCTAssertFalse(record.acknowledgeHidden(consumer: source))
     XCTAssertTrue(record.acknowledgeHidden(consumer: address))
     XCTAssertFalse(registry.retire(record))
     XCTAssertTrue(record.markRootReleased(capture: capture))

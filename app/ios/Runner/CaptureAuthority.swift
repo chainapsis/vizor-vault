@@ -64,6 +64,7 @@ final class IOSCaptureCleanupRecord {
   private var transfer: IOSUnifiedCaptureTransfer?
   private var terminalSourceBinding: IOSCaptureConsumer?
   private var terminalSelectionBinding: IOSCaptureConsumer?
+  private var hiddenOwner: IOSCaptureConsumer?
   private var activated = false
   private var closing = false
   private var closed = false
@@ -259,7 +260,10 @@ final class IOSCaptureCleanupRecord {
   /// This is an app rendered-hidden receipt, not camera closure or custody close.
   func acknowledgeHidden(consumer expected: IOSCaptureConsumer) -> Bool {
     synchronized {
-      guard acceptsOwnerLocked(expected), closed, !fault else { return false }
+      let unselectedSource = transfer == nil && terminalSelectionBinding == nil && expected == source
+      guard (hiddenOwner == expected || (hiddenOwner == nil && unselectedSource)),
+            closed, !fault else { return false }
+      if hiddenOwner == nil { hiddenOwner = expected }
       hiddenAcknowledged = true; return true
     }
   }
@@ -277,6 +281,14 @@ final class IOSCaptureCleanupRecord {
   private func acceptsOwnerLocked(_ expected: IOSCaptureConsumer) -> Bool {
     expected == consumer || expected == source || expected == terminalSourceBinding ||
       expected == terminalSelectionBinding
+  }
+
+  fileprivate func claimHiddenOwner(_ expected: IOSCaptureConsumer) -> Bool {
+    synchronized {
+      guard acceptsOwnerLocked(expected), hiddenOwner == nil || hiddenOwner == expected else { return false }
+      hiddenOwner = expected
+      return true
+    }
   }
 
   private func finishLocked() -> [(Result<Void, IOSVaultFailure>) -> Void] {
@@ -368,6 +380,11 @@ final class IOSCaptureCleanupRegistry {
       alias = .cancelConsumed
       return false
     }
+    guard record.claimHiddenOwner(expected) else {
+      alias = .cancelConsumed
+      record.latchRequestFailure("capture_activation")
+      return false
+    }
     alias = .reconciled
     return true
   }
@@ -376,7 +393,7 @@ final class IOSCaptureCleanupRegistry {
   func acknowledgeSelection(_ expected: IOSCaptureConsumer) -> Bool {
     lock.lock(); defer { lock.unlock() }
     guard let record, selected == expected, transfer == nil, isActiveLocked(),
-          record.captureClosedAppDrained else { return false }
+          record.captureClosedAppDrained, record.claimHiddenOwner(expected) else { return false }
     alias = .reconciled
     return true
   }
@@ -405,6 +422,7 @@ final class IOSCaptureCleanupRegistry {
       resolution = nil
     }
     lock.unlock()
+    if case .record = resolution { _ = record.claimHiddenOwner(expected) }
     if let failure { record.latchRequestFailure(failure) }
     return resolution
   }

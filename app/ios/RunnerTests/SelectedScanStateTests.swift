@@ -78,6 +78,16 @@ final class SelectedScanStateTests: XCTestCase {
     XCTAssertEqual(state.read(command("readSelectedScanState"))?["status"] as? String, "retired")
   }
 
+  func testConsumedReadyRejectsConflictingFailureAsContractFaultBeforeDeadline() {
+    let state = mailbox()
+    XCTAssertTrue(state.publishReady(.init(unique: 3, expected: 3), captureClosed: { true }))
+    XCTAssertEqual(state.consume(command("consumeSelectedScanState", revision: state.revision))?["status"] as? String,
+                   "consumed")
+    XCTAssertFalse(state.publishFailure(code: "scan_native"))
+    XCTAssertTrue(state.contractFault)
+    XCTAssertEqual(state.phase, .scanReady)
+  }
+
   func testSelectedObservationNeverExtendsCapturedLifetime() {
     var time: TimeInterval = 100
     let state = mailbox(now: { time })

@@ -91,8 +91,9 @@ final class IOSSelectedScanMailbox {
     if reconcileExpiredLifetime() { return true }
     guard !retired, value.valid else { return false }
     if phase == .scanReady { return progress == value }
+    guard phase == .scanning else { return false }
     guard captureClosed() else { return false }
-    guard phase == .scanning, value.unique >= progress.unique,
+    guard value.unique >= progress.unique,
           progress.expected == 0 || value.expected == progress.expected, advance() else { return false }
     progress = value; phase = .scanReady; notify(); return true
   }
@@ -107,6 +108,10 @@ final class IOSSelectedScanMailbox {
     if phase == .error || phase == .revoked {
       if phase == next && code == value { return true }
       contractFault = true; return false
+    }
+    if phase == .scanReady && consumed {
+      contractFault = true
+      return false
     }
     guard phase == .scanning || (phase == .scanReady && !consumed), advance() else { return false }
     phase = next; code = value; notify(); return true
