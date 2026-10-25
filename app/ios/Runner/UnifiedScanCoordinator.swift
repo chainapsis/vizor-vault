@@ -769,6 +769,17 @@ final class IOSUnifiedScanCoordinator {
     return selectedCaptureBinding?.consumer.handle == handle
   }
 
+  func hasSelectedCleanup(
+    _ selection: IOSUnifiedScanCommand.Selection, id: String
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    if let binding = selectedCaptureBinding {
+      return binding.id == id && binding.selection == selection
+    }
+    guard let current = operation, current.phase == .passive else { return false }
+    return current.id == id && current.selection == selection
+  }
+
   func observeSelectedEvent(_ value: [String: Any], captureClosed: () -> Bool) {
     precondition(Thread.isMainThread)
     guard value["version"] as? Int == 1, value["kind"] as? String == "sharedSpend",
@@ -857,20 +868,30 @@ final class IOSUnifiedScanCoordinator {
       guard let resolution = captureRegistry.sourceCancellation(
         binding.record.source, capture: binding.record.identity,
         failure: Self.errorCode(.cancelled)) else {
+        _ = captureCleanupFailed(binding.record)
         completion(false)
         return
       }
       switch resolution {
       case .record(let record):
-        guard record === binding.record else { completion(false); return }
+        guard record === binding.record else {
+          _ = captureCleanupFailed(binding.record)
+          completion(false)
+          return
+        }
       case .completed(let result):
-        guard (try? result.get()) != nil else { completion(false); return }
+        guard (try? result.get()) != nil else {
+          _ = captureCleanupFailed(binding.record)
+          completion(false)
+          return
+        }
       }
       hiddenConsumer = binding.record.source
     }
     binding.record.closeAndJoin(consumer: hiddenConsumer) { [weak self] result in
       DispatchQueue.main.async {
-        guard let self, (try? result.get()) != nil,
+        guard let self else { completion(false); return }
+        guard (try? result.get()) != nil,
               let current = self.selectedCaptureBinding,
               current.id == id, current.selection == selection,
               current.record === binding.record,
@@ -878,6 +899,7 @@ final class IOSUnifiedScanCoordinator {
               self.releaseCaptureRoot(binding.record),
               binding.record.markRootReleased(capture: binding.record.identity),
               self.captureRegistry.retire(binding.record) else {
+          _ = self.captureCleanupFailed(binding.record)
           completion(false)
           return
         }
