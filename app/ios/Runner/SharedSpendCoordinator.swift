@@ -2053,9 +2053,8 @@ final class IOSSigningRoundCoordinator {
     let isProgress = result.status == 4 && [UInt32(1), 2].contains(result.frame_state)
     let isReady = result.status == 0 && result.frame_state == 3
     guard nonzero, isProgress || isReady,
-          (0...512).contains(result.unique_fragments),
-          (0...180).contains(result.expected_fragments),
-          result.unique_fragments > 0, result.expected_fragments > 0,
+          (1...512).contains(result.unique_fragments),
+          (1...180).contains(result.expected_fragments),
           let observed = IOSQrLifetime.capture(
             kind: result.lifetime_kind, remainingMs: result.remaining_ms, now: now()),
           let lifetime = originalLifetime.tightened(with: observed) else {
@@ -2189,13 +2188,12 @@ final class IOSSigningRoundCoordinator {
     guard Self.same(result.scan, stage.scan) else {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }
-    guard (0...512).contains(result.unique_fragments),
-          (0...180).contains(result.expected_fragments) else {
+    guard (1...512).contains(result.unique_fragments),
+          (1...180).contains(result.expected_fragments) else {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }
     let isProgress = result.status == 4 && [UInt32(1), 2].contains(result.frame_state)
-    let isReady = result.status == 0 && result.frame_state == 3 &&
-      result.unique_fragments > 0 && result.expected_fragments > 0
+    let isReady = result.status == 0 && result.frame_state == 3
     guard isProgress || isReady else {
       rollbackStage(current, stage: stage, failure: .native); return nil
     }

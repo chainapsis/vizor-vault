@@ -102,6 +102,28 @@ final class SelectedScanStateTests: XCTestCase {
     XCTAssertNil(state.read(wrong))
   }
 
+  func testProgressCountsUseIndependentPositiveCappedDomains() throws {
+    func state(unique: UInt32, expected: UInt32) -> IOSSelectedScanMailbox? {
+      IOSSelectedScanMailbox(
+        id: id, handle: handle, generation: 7, lifetime: .timed(deadline: 200),
+        progress: .init(unique: unique, expected: expected), now: { 100 }, changed: { _ in })
+    }
+
+    XCTAssertNil(state(unique: 0, expected: 1))
+    XCTAssertNil(state(unique: 1, expected: 0))
+    XCTAssertNil(state(unique: 0, expected: 0))
+    XCTAssertNil(state(unique: 513, expected: 180))
+    XCTAssertNil(state(unique: 512, expected: 181))
+
+    let beyondSourceCount = try XCTUnwrap(state(unique: 181, expected: 180))
+    XCTAssertTrue(beyondSourceCount.publishProgress(.init(unique: 512, expected: 180)))
+    XCTAssertEqual(beyondSourceCount.currentProgress, .init(unique: 512, expected: 180))
+    let revision = beyondSourceCount.revision
+    XCTAssertTrue(beyondSourceCount.publishProgress(.init(unique: 512, expected: 180)))
+    XCTAssertEqual(beyondSourceCount.revision, revision)
+    XCTAssertFalse(beyondSourceCount.publishProgress(.init(unique: 511, expected: 180)))
+  }
+
   func testConsumedReadyReconcilesExpiredBeforeReadOrConsume() {
     var time: TimeInterval = 100
     var hints: [Int64] = []

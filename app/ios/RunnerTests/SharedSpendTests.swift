@@ -703,7 +703,7 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(parseVotingRound(projection(memberCount: 41)))
   }
 
-  func testSigningRoundProgressAcceptsInclusiveNativeBounds() {
+  func testSigningRoundProgressAcceptsIndependentNativeBounds() {
     onMain {
       func accepted(unique: UInt32, expected: UInt32) -> Bool {
         let id = String(repeating: "a", count: 64)
@@ -727,7 +727,44 @@ final class SharedSpendTests: XCTestCase {
         ) != nil
       }
 
-      XCTAssertTrue(accepted(unique: 0, expected: 0))
+      XCTAssertFalse(accepted(unique: 0, expected: 180))
+      XCTAssertFalse(accepted(unique: 181, expected: 0))
+      XCTAssertFalse(accepted(unique: 0, expected: 0))
+      XCTAssertTrue(accepted(unique: 181, expected: 180))
+      XCTAssertTrue(accepted(unique: 512, expected: 180))
+      XCTAssertFalse(accepted(unique: 513, expected: 180))
+      XCTAssertFalse(accepted(unique: 512, expected: 181))
+    }
+  }
+
+  func testSigningRoundUnifiedAdoptionUsesIndependentProgressBounds() {
+    onMain {
+      func accepted(unique: UInt32, expected: UInt32) -> Bool {
+        let gate = IOSVaultStorageGate()
+        let coordinator = IOSSigningRoundCoordinator(
+          now: { 100 }, foreground: { true },
+          acknowledge: { _, _ in }, review: { _, _, _, _ in },
+          finish: { _, _, _, _, _, _ in }, redisplay: { _, _, _, _, _ in },
+          frame: { _, _, _, _, _, _, _, done in done(.failure(.unavailable)) },
+          cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+          clearCamera: { _ in }, makeAlias: { String(repeating: "1", count: 64) },
+          event: { _ in }
+        )
+        let result = coordinator.adoptUnified(
+          id: String(repeating: "a", count: 64),
+          result: roundScan(10, state: 1, unique: unique, expected: expected),
+          originalLifetime: .timed(deadline: 200), storageOwner: try! gate.reserveOwner(),
+          selectedHandle: String(repeating: "1", count: 64), stopped: nil,
+          registerCamera: { _ in true }, cameraStoppedNative: { _ in self.roundHidden(11) }
+        )
+        if case .success = result { return true }
+        return false
+      }
+
+      XCTAssertFalse(accepted(unique: 0, expected: 180))
+      XCTAssertFalse(accepted(unique: 181, expected: 0))
+      XCTAssertFalse(accepted(unique: 0, expected: 0))
+      XCTAssertTrue(accepted(unique: 181, expected: 180))
       XCTAssertTrue(accepted(unique: 512, expected: 180))
       XCTAssertFalse(accepted(unique: 513, expected: 180))
       XCTAssertFalse(accepted(unique: 512, expected: 181))
