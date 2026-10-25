@@ -2788,7 +2788,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 else -> "Review payment"
             })
             if (fixture.round == 0) {
-                await { mainNowResult { activity.unifiedRequestPresentationConfirmed() } }
+                await { activity.unifiedRequestPresentationConfirmed() }
                 mainNow {
                     val handoffs = activity.unifiedCaptures.snapshot()
                     val handoff = handoffs.getJSONObject(handoffs.length() - 1)
@@ -3281,7 +3281,7 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { activity.unifiedCaptures.completeAddress() }
             clickFlutter("Hide and return home")
             awaitSigningRoundHome(expectedOwners = 0)
-            await { mainNowResult { activity.allUnifiedCapturesReleased() } }
+            await { activity.allUnifiedCapturesReleased() }
             mainNow {
                 val capture = activity.unifiedCaptures.snapshot().getJSONObject(results.length())
                 check(capture.getString("evidenceScope") == "synthetic_logical_capture")
@@ -3322,7 +3322,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("This QR isn't a request or address from your wallet app.")
         clickFlutter("Cancel")
         awaitSigningRoundHome(expectedOwners = 0)
-        await { mainNowResult { activity.allUnifiedCapturesReleased() } }
+        await { activity.allUnifiedCapturesReleased() }
         mainNow { activity.unifiedCaptures.completeRejected(activity) }
         clickFlutter("Settings")
         awaitFlutter("Settings")
@@ -5257,7 +5257,7 @@ class RecoveryInstrumentation : Instrumentation() {
             sendStatus(2, Bundle().apply { putString("cameraStage", "native_review_observed") })
             awaitFlutter("Review payment")
             await {
-                mainNowResult { activity.productionCameraTransferEvidence() }.let { evidence ->
+                activity.productionCameraTransferEvidence().let { evidence ->
                     cameraXRuntimeEvidence = evidence
                     evidence.optBoolean("presentationReleased") &&
                         evidence.optInt("hostChildCount", -1) == 0 &&
