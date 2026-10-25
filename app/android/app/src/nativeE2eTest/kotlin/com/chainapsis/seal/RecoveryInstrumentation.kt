@@ -649,10 +649,15 @@ class RecoveryInstrumentation : Instrumentation() {
             if (signingRoundPath || signingRoundLifetimePath) {
                 runCatching {
                     report.putString("signingRoundCompletedCases", (signingRoundCompletedCases ?: org.json.JSONArray()).toString())
+                    var previewDiagnostic: JSONObject? = null
+                    currentActivity?.let { activity -> mainNow {
+                        previewDiagnostic = activity.previewHandoffRuntimeDiagnostic()
+                    } }
                     report.putString("signingRoundFailureDiagnostic", JSONObject()
                         .put("partial", true)
                         .put("stage", stage)
                         .put("currentRound", currentActivity?.signingRoundRuntimeDiagnostic())
+                        .put("previewHandoff", previewDiagnostic ?: JSONObject.NULL)
                         .put("frameCaptureProgress", signingRoundFrameCaptureProgress)
                         .put("qrCropDecodeFailure", qrCropDecodeFailure ?: JSONObject.NULL)
                         .put("failedQrRaster", failedQrRaster ?: JSONObject.NULL)
@@ -2681,9 +2686,13 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun currentSharedSigningAction(): String {
+        stage = "await enabled signing approval"
         val pattern = Regex("^Slide to (send [0-9]+(?:\\.[0-9]{1,8})? ZEC|shield|move funds|delegate|keep in wallet)$")
         fun visit(node: AccessibilityNodeInfo): String? {
-            accessibilityLines(node).map { it.substringBefore(", ") }.firstOrNull { pattern.matches(it) }?.let { return it }
+            if (node.isVisibleToUser && node.isEnabled && node.isClickable) {
+                accessibilityLines(node).map { it.substringBefore(", ") }
+                    .firstOrNull { pattern.matches(it) }?.let { return it }
+            }
             repeat(node.childCount) { node.getChild(it)?.let { child -> visit(child)?.let { found -> return found } } }
             return null
         }
@@ -2691,7 +2700,7 @@ class RecoveryInstrumentation : Instrumentation() {
             uiAutomation.rootInActiveWindow?.let { visit(it) }?.let { return it }
             Thread.sleep(50)
         }
-        error("Missing result-labelled signing approval")
+        error("Missing enabled result-labelled signing approval")
     }
 
     private fun allowSigningRoundCameraIfPrompted() {
