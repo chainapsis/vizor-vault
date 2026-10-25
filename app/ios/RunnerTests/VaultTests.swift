@@ -8832,3 +8832,150 @@ private extension Result {
     return nil
   }
 }
+
+/// Records real FlutterMethodChannel connection retirement without aborting the
+/// process, so an off-platform call is an ordinary failing regression assertion.
+private final class CameraChannelRecorder {
+  private let lock = NSLock()
+  private var retired: [(String, Bool)] = []
+  private var releases: [Bool] = []
+  var onRetire: (() -> Void)?
+  var onRelease: (() -> Void)?
+  func retire(_ channel: String) {
+    lock.lock(); retired.append((channel, Thread.isMainThread)); let callback = onRetire; lock.unlock()
+    callback?()
+  }
+  func release() {
+    lock.lock(); releases.append(Thread.isMainThread); let callback = onRelease; lock.unlock()
+    callback?()
+  }
+  var retirements: [(String, Bool)] { lock.lock(); defer { lock.unlock() }; return retired }
+  var releaseThreads: [Bool] { lock.lock(); defer { lock.unlock() }; return releases }
+}
+
+private final class CameraThreadMessenger: NSObject, FlutterBinaryMessenger {
+  let record: CameraChannelRecorder
+  private let lock = NSLock()
+  private var handlers: [String: FlutterBinaryMessageHandler] = [:]
+  private var connections: [Int64: String] = [:]
+  private var nextConnection: Int64 = 1
+  init(_ record: CameraChannelRecorder) { self.record = record }
+  deinit { record.release() }
+  func send(onChannel channel: String, message: Data?) {}
+  func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) { callback?(nil) }
+  func setMessageHandlerOnChannel(_ channel: String, binaryMessageHandler handler: FlutterBinaryMessageHandler?) -> Int64 {
+    lock.lock(); handlers[channel] = handler
+    let connection = nextConnection; nextConnection += 1
+    connections[connection] = channel; lock.unlock()
+    if handler == nil { record.retire(channel) }
+    return connection
+  }
+  func cleanUpConnection(_ connection: Int64) {
+    lock.lock(); let channel = connections.removeValue(forKey: connection)
+    if let channel { handlers[channel] = nil }; lock.unlock()
+    if let channel { record.retire(channel) }
+  }
+  func hasHandler(_ channel: String) -> Bool {
+    lock.lock(); defer { lock.unlock() }; return handlers[channel] != nil
+  }
+  func stop(_ channel: String) {
+    lock.lock(); let handler = handlers[channel]; lock.unlock()
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    handler?(codec.encode(FlutterMethodCall(methodName: "stop", arguments: nil))) { _ in }
+  }
+}
+
+private final class CameraPlatformViewBox {
+  var value: IOSQrCameraPlatformView?
+}
+
+final class QrCameraTeardownTests: XCTestCase {
+  private func onMain(_ body: () -> Void) {
+    if Thread.isMainThread { body() } else { DispatchQueue.main.sync(execute: body) }
+  }
+  private func bridge() -> NativeBridge {
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission)
+    return NativeBridge(testVault: coordinator, admission: admission)
+  }
+  private func checkLastRelease(queue: DispatchQueue?, explicitStop: Bool = false) {
+    let record = CameraChannelRecorder(), box = CameraPlatformViewBox()
+    let retired = expectation(description: "exact channel retired")
+    let messengerReleased = expectation(description: "channel's final messenger ownership released")
+    record.onRetire = { retired.fulfill() }; record.onRelease = { messengerReleased.fulfill() }
+    weak var platform: IOSQrCameraPlatformView?
+    weak var preview: UIView?
+    onMain {
+      autoreleasepool {
+        let messenger = CameraThreadMessenger(record)
+        box.value = IOSQrCameraPlatformView(frame: CGRect(x: 0, y: 0, width: 64, height: 64),
+          viewId: 4101, arguments: nil, messenger: messenger, bridge: bridge())
+        platform = box.value; preview = box.value?.view()
+        if explicitStop {
+          messenger.stop("com.chainapsis.seal/qr-camera/4101")
+          messenger.stop("com.chainapsis.seal/qr-camera/4101")
+        }
+      }
+    }
+    let released = expectation(description: "platform final release origin")
+    let drop = {
+      autoreleasepool { box.value = nil }
+      XCTAssertNil(platform, "The platform view must not escape its deinit")
+      released.fulfill()
+    }
+    if let queue { queue.async(execute: drop) } else { onMain(drop) }
+    wait(for: [released, retired, messengerReleased], timeout: 8)
+    XCTAssertEqual(record.retirements.map { $0.0 }, ["com.chainapsis.seal/qr-camera/4101"])
+    XCTAssertEqual(record.retirements.map { $0.1 }, [true], "Flutter connection removal must use the platform thread")
+    XCTAssertEqual(record.releaseThreads, [true], "The final channel-owned messenger reference must be released on main")
+    let previewReleased = expectation(description: "native preview and empty capture shutdown drain")
+    func observeDrain(_ remaining: Int) {
+      if preview == nil { previewReleased.fulfill(); return }
+      guard remaining > 0 else { XCTFail("Preview retained after actual queue teardown"); previewReleased.fulfill(); return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { observeDrain(remaining - 1) }
+    }
+    onMain { observeDrain(200) }
+    wait(for: [previewReleased], timeout: 4)
+  }
+  func testVideoAutoreleaseFinalReleaseRetiresRealChannelOnMain() {
+    checkLastRelease(queue: DispatchQueue(label: "vault.qr.preview.test-release"))
+  }
+  func testMetadataAutoreleaseFinalReleaseRetiresRealChannelOnMain() {
+    checkLastRelease(queue: DispatchQueue(label: "vault.qr.metadata.test-release"))
+  }
+  func testSessionAutoreleaseFinalReleaseRetiresRealChannelOnMain() {
+    checkLastRelease(queue: DispatchQueue(label: "vault.qr.session.test-release"))
+  }
+  func testMainFinalReleaseRetiresInline() { checkLastRelease(queue: nil) }
+  func testRepeatedExplicitStopThenWorkerFinalReleaseJoinsExistingShutdown() {
+    checkLastRelease(queue: DispatchQueue(label: "vault.qr.preview.test-stop-release"), explicitStop: true)
+  }
+  func testDeferredOldChannelRetirementPreservesSuccessor() {
+    let record = CameraChannelRecorder(), old = CameraPlatformViewBox(), next = CameraPlatformViewBox()
+    let retired = expectation(description: "two exact channel retirements"); retired.expectedFulfillmentCount = 2
+    record.onRetire = { retired.fulfill() }
+    var messenger: CameraThreadMessenger!
+    let firstRetired = expectation(description: "old view released")
+    onMain {
+      messenger = CameraThreadMessenger(record)
+      let native = bridge()
+      old.value = IOSQrCameraPlatformView(frame: .zero, viewId: 4102, arguments: nil, messenger: messenger, bridge: native)
+      next.value = IOSQrCameraPlatformView(frame: .zero, viewId: 4103, arguments: nil, messenger: messenger, bridge: native)
+    }
+    DispatchQueue(label: "vault.qr.preview.test-successor").async {
+      autoreleasepool { old.value = nil }
+      DispatchQueue.main.async {
+        XCTAssertFalse(messenger.hasHandler("com.chainapsis.seal/qr-camera/4102"))
+        XCTAssertTrue(messenger.hasHandler("com.chainapsis.seal/qr-camera/4103"))
+        messenger.stop("com.chainapsis.seal/qr-camera/4103")
+        next.value = nil; firstRetired.fulfill()
+      }
+    }
+    wait(for: [firstRetired, retired], timeout: 8)
+    XCTAssertEqual(record.retirements.map { $0.0 }.sorted(),
+      ["com.chainapsis.seal/qr-camera/4102", "com.chainapsis.seal/qr-camera/4103"])
+    XCTAssertTrue(record.retirements.allSatisfy { $0.1 })
+    onMain { messenger = nil }
+  }
+}

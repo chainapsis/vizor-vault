@@ -471,6 +471,25 @@ final class IOSQrCameraViewFactory: NSObject, FlutterPlatformViewFactory {
   }
 }
 
+/// A capture callback may release the platform view on a worker. The holder
+/// itself may also die there, but its Flutter channel is consumed only on main.
+private final class IOSQrCameraChannelRetirement {
+  private(set) var channel: FlutterMethodChannel?
+
+  init(_ channel: FlutterMethodChannel) { self.channel = channel }
+
+  func retire() {
+    if Thread.isMainThread { finish() }
+    else { DispatchQueue.main.async { self.finish() } }
+  }
+
+  private func finish() {
+    precondition(Thread.isMainThread)
+    channel?.setMethodCallHandler(nil)
+    channel = nil
+  }
+}
+
 final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   AVCaptureMetadataOutputObjectsDelegate, AVCaptureVideoDataOutputSampleBufferDelegate
 {
@@ -478,7 +497,8 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   private let handle: String?
   private var cameraAdmission: IOSCameraAdmission?
   private var cameraUse: IOSVaultStorageGate.Use?
-  private let channel: FlutterMethodChannel
+  private let channelRetirement: IOSQrCameraChannelRetirement
+  private var channel: FlutterMethodChannel? { channelRetirement.channel }
   private let bridge: NativeBridge
   private let sessionQueue = DispatchQueue(label: "com.chainapsis.seal.qr-camera.session")
   private let metadataQueue = DispatchQueue(label: "com.chainapsis.seal.qr-camera.metadata")
@@ -525,7 +545,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
         delivered()
         return
       }
-      self.channel.invokeMethod(
+      self.channel?.invokeMethod(
         "result",
         arguments: FlutterStandardTypedData(bytes: response),
         result: { _ in delivered() }
@@ -578,10 +598,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   ) {
     previewView = IOSQrPreviewView(frame: frame)
     self.bridge = bridge
-    channel = FlutterMethodChannel(
+    channelRetirement = IOSQrCameraChannelRetirement(FlutterMethodChannel(
       name: "com.chainapsis.seal/qr-camera/\(viewId)",
       binaryMessenger: messenger
-    )
+    ))
     if let dictionary = arguments as? [String: Any], Set(dictionary.keys) == ["handle"],
        let candidate = dictionary["handle"] as? String,
        IOSQrFrameValidator.isValidHandle(candidate) {
@@ -612,13 +632,13 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       bridge.releaseCamera(admission); cameraUse?.close(); cameraUse = nil; cameraAdmission = nil
     }
     installLifecycleObservers()
-    channel.setMethodCallHandler { [weak self] call, result in
+    channel?.setMethodCallHandler { [weak self] call, result in
       self?.handleMethodCall(call, result: result)
     }
   }
 
   deinit {
-    channel.setMethodCallHandler(nil)
+    channelRetirement.retire()
     observers.forEach(NotificationCenter.default.removeObserver)
     frameAdmission.close()
     captureLifecycle.close()
@@ -868,7 +888,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     dispatchPrecondition(condition: .onQueue(.main))
     guard !captureLifecycle.isClosed() else { return }
     coordinator.invalidate()
-    channel.invokeMethod(
+    channel?.invokeMethod(
       "result",
       arguments: FlutterStandardTypedData(
         bytes: IOSQrCameraResponse.error(code)
