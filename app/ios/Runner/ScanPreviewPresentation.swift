@@ -20,9 +20,134 @@ struct IOSScanPresentationCommand {
   }
 }
 
+protocol IOSPrivacyCoverAnimating: AnyObject {
+  func addCompletion(_ completion: @escaping (UIViewAnimatingPosition) -> Void)
+  func startAnimation()
+  func stopAnimation(_ withoutFinishing: Bool)
+}
+
+extension UIViewPropertyAnimator: IOSPrivacyCoverAnimating {}
+
+/// Owns only the appearance transition for the already-authorized privacy cover.
+final class IOSPrivacyCoverAppearance {
+  static let removalDuration: TimeInterval = 0.14
+
+  typealias AnimatorFactory = (TimeInterval, @escaping () -> Void) -> IOSPrivacyCoverAnimating
+
+  private struct Removal {
+    let generation: UInt64
+    let cover: UIView
+    let animator: IOSPrivacyCoverAnimating
+  }
+
+  private let reduceMotionEnabled: () -> Bool
+  private let makeAnimator: AnimatorFactory
+  private var nextGeneration: UInt64 = 0
+  private var removals: [ObjectIdentifier: Removal] = [:]
+
+  init(
+    reduceMotionEnabled: @escaping () -> Bool = { UIAccessibility.isReduceMotionEnabled },
+    makeAnimator: @escaping AnimatorFactory = { duration, animations in
+      UIViewPropertyAnimator(duration: duration, curve: .easeOut, animations: animations)
+    }
+  ) {
+    self.reduceMotionEnabled = reduceMotionEnabled
+    self.makeAnimator = makeAnimator
+  }
+
+  func install(in window: UIWindow, tag: Int) {
+    precondition(Thread.isMainThread)
+    cancelRemoval(in: window)
+    let cover: UIView
+    if let existing = window.viewWithTag(tag), existing.superview === window {
+      cover = existing
+    } else {
+      cover = UIView(frame: window.bounds)
+      cover.tag = tag
+      cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      cover.isUserInteractionEnabled = true
+      window.addSubview(cover)
+    }
+    restoreOpaque(cover, in: window)
+  }
+
+  func removeIfSafe(
+    in window: UIWindow,
+    tag: Int,
+    foregroundActive: Bool,
+    captureSafe: Bool,
+    cleanupRequiresCover: Bool
+  ) {
+    precondition(Thread.isMainThread)
+    guard foregroundActive, captureSafe, !cleanupRequiresCover else {
+      cancelRemoval(in: window)
+      if let cover = window.viewWithTag(tag), cover.superview === window {
+        restoreOpaque(cover, in: window)
+      }
+      return
+    }
+    guard let cover = window.viewWithTag(tag), cover.superview === window else {
+      cancelRemoval(in: window)
+      return
+    }
+    if reduceMotionEnabled() {
+      cancelRemoval(in: window)
+      if cover.superview === window, window.viewWithTag(tag) === cover {
+        cover.removeFromSuperview()
+      }
+      return
+    }
+
+    let key = ObjectIdentifier(window)
+    if let removal = removals[key], removal.cover === cover { return }
+    cancelRemoval(in: window)
+    guard nextGeneration < UInt64.max else {
+      restoreOpaque(cover, in: window)
+      return
+    }
+    nextGeneration += 1
+    let generation = nextGeneration
+    let animator = makeAnimator(Self.removalDuration) { cover.alpha = 0 }
+    removals[key] = Removal(generation: generation, cover: cover, animator: animator)
+    animator.addCompletion { [weak self, weak window, weak cover, weak animator] position in
+      guard let self, let animator else { return }
+      guard let current = self.removals[key], current.generation == generation,
+            current.animator === animator else { return }
+      self.removals.removeValue(forKey: key)
+      guard let window, let cover, current.cover === cover else { return }
+      guard position == .end, cover.superview === window,
+            window.viewWithTag(tag) === cover else {
+        if cover.superview === window {
+          self.restoreOpaque(cover, in: window)
+        }
+        return
+      }
+      cover.removeFromSuperview()
+    }
+    animator.startAnimation()
+  }
+
+  private func cancelRemoval(in window: UIWindow) {
+    guard let removal = removals.removeValue(forKey: ObjectIdentifier(window)) else { return }
+    removal.animator.stopAnimation(true)
+    removal.cover.layer.removeAllAnimations()
+  }
+
+  private func restoreOpaque(_ cover: UIView, in window: UIWindow) {
+    UIView.performWithoutAnimation {
+      cover.layer.removeAllAnimations()
+      cover.backgroundColor = IOSRecoveryStyle.ground
+      cover.alpha = 1
+      cover.isOpaque = true
+      window.bringSubviewToFront(cover)
+    }
+  }
+}
+
 /// App-window layers sit outside Flutter's managed platform-view subviews.
 final class IOSScanPreviewHost: UIView {
   static let privacyCoverTag = 0x5345414C
+  private static let privacyCoverAppearance = IOSPrivacyCoverAppearance()
 
   static func acquire(in window: UIWindow) -> IOSScanPreviewHost? {
     guard let root = window.rootViewController?.view, root.window === window else { return nil }
@@ -43,24 +168,14 @@ final class IOSScanPreviewHost: UIView {
   }
 
   static func installPrivacyCover(in window: UIWindow) {
-    if let cover = window.viewWithTag(privacyCoverTag), cover.superview === window {
-      cover.backgroundColor = IOSRecoveryStyle.ground
-      cover.alpha = 1; cover.isOpaque = true
-      window.bringSubviewToFront(cover); return
-    }
-    let cover = UIView(frame: window.bounds)
-    cover.tag = privacyCoverTag; cover.backgroundColor = IOSRecoveryStyle.ground
-    cover.alpha = 1; cover.isOpaque = true
-    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    cover.isUserInteractionEnabled = true
-    window.addSubview(cover)
+    privacyCoverAppearance.install(in: window, tag: privacyCoverTag)
   }
 
   static func removePrivacyCoverIfSafe(in window: UIWindow, captureSafe: Bool,
                                        cleanupRequiresCover: Bool) {
-    guard window.windowScene?.activationState == .foregroundActive,
-          captureSafe, !cleanupRequiresCover else { return }
-    window.viewWithTag(privacyCoverTag)?.removeFromSuperview()
+    privacyCoverAppearance.removeIfSafe(in: window, tag: privacyCoverTag,
+      foregroundActive: window.windowScene?.activationState == .foregroundActive,
+      captureSafe: captureSafe, cleanupRequiresCover: cleanupRequiresCover)
   }
 }
 
