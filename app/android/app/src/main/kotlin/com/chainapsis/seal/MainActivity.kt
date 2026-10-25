@@ -341,7 +341,9 @@ open class MainActivity : FlutterActivity() {
                 "address" -> addressScans.owns(id, handle)
                 else -> false
             }
-            override fun cameraStopped(id: String, handle: String) = sharedSpends.ownsUnifiedRound(id, handle) && sharedSpends.cameraStopped(handle)
+            override fun cameraStopped(id: String, handle: String) = rustAdmission.transition {
+                sharedSpends.ownsUnifiedRound(id, handle) && sharedSpends.cameraStopped(handle)
+            }
             override fun cancel(id: String, selection: String, handle: String?, completion: (Result<Unit>) -> Unit) {
                 if (handle == null || !current(id, selection, handle)) { completion(Result.success(Unit)); return }
                 if (selection == "request") sharedSpends.terminateRound(id) { completion(it.map { Unit }) }
@@ -754,7 +756,7 @@ open class MainActivity : FlutterActivity() {
                     !sharedSpends.ownsUnifiedRound(id, handle)) {
                     result.success(mapOf("version" to 1, "id" to id, "status" to "absent"))
                 }
-                else joinSigningCaptureCancellation(id, handle, { record, done ->
+                else joinCaptureCancellation(id, handle, { record, done ->
                     if (record != null) sharedSpends.cancelCapturedRoundScan(id, handle, record, done)
                     else sharedSpends.cancelRoundScan(id, handle, done)
                 }) { outcome -> outcome.fold(
@@ -774,7 +776,7 @@ open class MainActivity : FlutterActivity() {
                     }, ::failed,
                 ) }
             }
-            "terminateSigningOperation" -> if (!exact()) invalid() else joinSigningCaptureCancellation(id, null,
+            "terminateSigningOperation" -> if (!exact()) invalid() else joinCaptureCancellation(id, null,
                 { _, done -> sharedSpends.terminateRound(id, done) }) { outcome -> outcome.fold(
                 { closed ->
                     val deliver = { result.success(mapOf("version" to 1, "id" to id, "status" to if (closed) "closed" else "absent")) }
@@ -805,12 +807,19 @@ open class MainActivity : FlutterActivity() {
             return true
         }
         if (call.method == "cancelVaultAddressScan") {
-            result.success(mapOf("version" to 1, "status" to if (addressScans.cancel(id)) "revoked" else "absent"))
+            val scope = nativeScope?.takeIf { it.kind == ScopeKind.ADDRESS && it.id == id }
+            if (scope == null) { result.success(mapOf("version" to 1, "status" to "absent")); return true }
+            val owned = addressScans.hasOwner
+            joinCaptureCancellation(id, null, { _, done -> addressScans.cancelAndDrain(id) { done(it.map { owned }) } }) { cleanup ->
+                cleanup.fold({ result.success(mapOf("version" to 1, "status" to if (it) "revoked" else "absent")) },
+                    { result.error("vault_storage", "Private address closure was not confirmed.", null) })
+            }
         } else {
             val scope = nativeScope?.takeIf { it.kind == ScopeKind.ADDRESS && it.id == id }
             addressScans.acknowledgeHidden(id) { cleanup ->
                 val deliver = {
                     if (cleanup.isFailure) result.error("vault_storage", "Private address closure was not confirmed.", null)
+                    else if (!retireDirectCapture(id)) result.error("vault_storage", "Camera closure was not confirmed.", null)
                     else result.success(mapOf("version" to 1, "status" to if (cleanup.getOrThrow()) "closed" else "absent"))
                 }
                 if (cleanup.isSuccess) clearScanPrivacy(ScopeKind.ADDRESS, id)
@@ -2230,7 +2239,7 @@ open class MainActivity : FlutterActivity() {
             unifiedScans.cameraFailure(record.source.handle, VaultFailureCode.STORAGE)
     }
 
-    private fun joinSigningCaptureCancellation(id: String, handle: String?,
+    private fun joinCaptureCancellation(id: String, handle: String?,
         nativeCleanup: (ScanCaptureRecord?, (Result<Boolean>) -> Unit) -> Unit, completion: (Result<Boolean>) -> Unit) {
         val scope = nativeScope
         val record = currentCapture?.takeIf { it.source.id == id && it.source.rootGeneration == scope?.captureRootGeneration &&
@@ -2247,7 +2256,12 @@ open class MainActivity : FlutterActivity() {
         }
         val closed: (Result<Unit>) -> Unit = { outcome -> runOnUiThread { captureResult = outcome; deliverIfJoined() } }
         val binding = record.selectedBinding
-        try { if (binding != null) record.cancelSelected(binding, closed) else record.close(closed) }
+        val address = record.selectedAddressHandle
+        try {
+            if (binding != null) record.cancelSelected(binding, closed)
+            else if (address != null) record.cancelSelectedAddress(record.source, address, closed)
+            else record.close(closed)
+        }
         catch (failure: Exception) { captureResult = Result.failure(failure) }
         nativeCleanup(record) { outcome -> runOnUiThread { nativeResult = outcome; deliverIfJoined() } }
     }

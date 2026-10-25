@@ -113,6 +113,19 @@ class ScanCaptureAuthorityTest {
         assertEquals(1, resources.releases)
     }
 
+    @Test fun preparedAddressCancellationConsumesItsSourceAliasAndNeedsTheRealHiddenAck() {
+        record.close {}; drained()
+        assertTrue(record.selectAddress(source, selected))
+        assertNull(record.selectedMailbox)
+        var joined = false
+        record.cancelSelectedAddress(source, selected) { joined = it.isSuccess }
+        assertTrue(joined)
+        assertFalse(record.acknowledgeSelection(source, selected, "address"))
+        assertEquals(0, resources.releases)
+        assertTrue(record.acknowledgeCancelledHidden(source))
+        assertTrue(record.presentationReleased); assertEquals(1, resources.releases)
+    }
+
     @Test fun ackWinnerRejectsStaleSourceButSelectedCancelStillJoinsWithoutReleasingCustody() {
         val key = adopt()
         assertTrue(record.acknowledgeSelection(source, selected))

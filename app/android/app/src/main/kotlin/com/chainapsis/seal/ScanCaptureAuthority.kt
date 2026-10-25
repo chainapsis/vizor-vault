@@ -61,6 +61,7 @@ internal class ScanCaptureRecord(
     val consumerEpoch get() = synchronized(gate) { epoch }
     val selectedBinding get() = synchronized(gate) { binding }
     val selectedMailbox get() = synchronized(gate) { mailbox }
+    val selectedAddressHandle get() = synchronized(gate) { selected.takeIf { selection == "address" } }
     val ingressOpen get() = synchronized(gate) { authorized(epoch) }
 
     fun rebindSelectedConsumer(expected: SelectedScanBinding): Boolean {
@@ -201,6 +202,16 @@ internal class ScanCaptureRecord(
             stop = requestClose(completion)
         }
         revokePending()
+        stop(stop)
+        progress()
+    }
+    fun cancelSelectedAddress(expected: ScanCaptureSource, handle: String, completion: (Result<Unit>) -> Unit) {
+        val stop: ScanCaptureResources?
+        synchronized(gate) {
+            if (expected != source || selection != "address" || selected != handle) throw VaultFailure(VaultFailureCode.CANCELLED)
+            if (alias == Alias.ACTIVE) alias = Alias.CANCEL_CONSUMED
+            stop = requestClose(completion)
+        }
         stop(stop)
         progress()
     }

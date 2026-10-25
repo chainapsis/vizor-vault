@@ -106,6 +106,18 @@ class MainActivityUnifiedClosureTest {
         assertEquals(1, f.viewReleases); assertFalse(f.cameras.hasOwner); assertFalse(f.owner.isCurrent)
         assertNotNull(f.gate.observationTicket())
     }
+    @Test fun readyAdoptionStoppedTransitionInvalidatesPriorNativeAdmissionTickets() {
+        val f = Fixture(withSdk = true)
+        f.record.close {}; f.stopped()
+        val admission = MainActivity::class.java.getDeclaredField("rustAdmission").apply { isAccessible = true }.get(f.activity) as AndroidRustAdmission
+        val before = admission.ticket()
+        val lazyCoordinator = MainActivity::class.java.getDeclaredField("unifiedScans\$delegate").apply { isAccessible = true }.get(f.activity) as Lazy<*>
+        val coordinator = lazyCoordinator.value as AndroidUnifiedScanCoordinator
+        val target = AndroidUnifiedScanCoordinator::class.java.getDeclaredField("target").apply { isAccessible = true }.get(coordinator) as UnifiedScanTarget
+        assertTrue(target.cameraStopped(f.id, f.selected))
+        assertFalse(admission.isCurrent(before))
+    }
+
     @Test fun sdkPrepareStillRejectsBeforeActualCameraAndAppWorkDrain() {
         val f = Fixture(withSdk = true)
         val reply = f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())

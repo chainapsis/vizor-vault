@@ -159,10 +159,8 @@ internal class QrCameraView(
         val providerFuture = try { ProcessCameraProvider.getInstance(activity) }
         catch (_: Throwable) { startupDebt?.close(); startupDebt = null; fatal("camera_unavailable"); return }
         providerPending = true
-        try {
-            providerFuture.addListener(CaptureProviderDelivery(this, record, startupDebt!!, providerFuture),
-                ContextCompat.getMainExecutor(activity))
-        } catch (_: Throwable) { record.failCleanup() }
+        registerCaptureProviderListener(providerFuture, CaptureProviderDelivery(this, record, startupDebt!!, providerFuture),
+            ContextCompat.getMainExecutor(activity), record)
     }
 
     internal fun providerAvailable(providerFuture: ListenableFuture<ProcessCameraProvider>) {
@@ -544,7 +542,7 @@ private class CaptureCleanupDelivery(actor: QrCameraView, record: ScanCaptureRec
     }
 }
 
-private class CaptureProviderDelivery(actor: QrCameraView, record: ScanCaptureRecord,
+internal class CaptureProviderDelivery(actor: QrCameraView, record: ScanCaptureRecord,
     private val debt: ScanCaptureRecord.Debt, private val future: ListenableFuture<ProcessCameraProvider>) : Runnable {
     private val actorRef = WeakReference(actor)
     private val recordRef = WeakReference(record)
@@ -555,6 +553,13 @@ private class CaptureProviderDelivery(actor: QrCameraView, record: ScanCaptureRe
             actor.providerAvailable(future)
         } finally { debt.close() }
     }
+}
+
+/** A throwing registration is not proof that its already-admitted callback was discarded. */
+internal fun registerCaptureProviderListener(future: ListenableFuture<ProcessCameraProvider>, listener: Runnable,
+    executor: Executor, record: ScanCaptureRecord) {
+    try { future.addListener(listener, executor) }
+    catch (_: Throwable) { record.failCleanup() }
 }
 
 private class CaptureOpenedObserver(actor: QrCameraView) : Observer<CameraState> {
