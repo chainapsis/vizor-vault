@@ -6,7 +6,7 @@ struct IOSUnifiedScanCommand: Equatable {
 
   static let methods: Set<String> = [
     "startUnifiedScan",
-    "acknowledgeUnifiedScanHidden",
+    "adoptUnifiedScan",
     "acknowledgeUnifiedScanSelection",
     "cancelUnifiedScan",
     "acknowledgeUnifiedScanCancelledHidden",
