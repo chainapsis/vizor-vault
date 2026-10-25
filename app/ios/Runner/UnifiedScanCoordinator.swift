@@ -166,6 +166,10 @@ final class IOSUnifiedScanCoordinator {
     let consumer: IOSCaptureConsumer
     let record: IOSCaptureCleanupRecord
     let storageOwner: IOSVaultStorageGate.Owner
+    /// Metadata-only release barrier. Camera work drains independently; the
+    /// shared root remains reserved until the rendered-hidden acknowledgement
+    /// releases the exact retained capture.
+    let rootReleaseUse: IOSVaultStorageGate.Use
     var selectionAcknowledged: Bool
   }
 
@@ -347,13 +351,20 @@ final class IOSUnifiedScanCoordinator {
     let selected = IOSCaptureConsumer(
       id: current.id, handle: selectedHandle,
       purpose: .receiveAddress, epoch: source.epoch + 1)
+    let rootReleaseUse: IOSVaultStorageGate.Use
+    do { rootReleaseUse = try current.storageOwner.acquireUse() }
+    catch { return false }
     guard captureRegistry.bindTerminalSelection(
       source: terminal, selected: selected,
-      capture: record.identity) else { return false }
+      capture: record.identity) else {
+      rootReleaseUse.close()
+      return false
+    }
     current.selectedConsumer = selected
     selectedCaptureBinding = SelectedCaptureBinding(
       id: current.id, selection: .address, consumer: selected,
       record: record, storageOwner: current.storageOwner,
+      rootReleaseUse: rootReleaseUse,
       selectionAcknowledged: false)
     selectedCleanupFlight = nil
     return true
@@ -372,18 +383,28 @@ final class IOSUnifiedScanCoordinator {
     let selected = IOSCaptureConsumer(
       id: current.id, handle: selectedHandle,
       purpose: .requestReview, epoch: source.epoch + 1)
+    let rootReleaseUse: IOSVaultStorageGate.Use
+    do { rootReleaseUse = try current.storageOwner.acquireUse() }
+    catch { return false }
+    let bound: Bool
     if ready {
-      guard captureRegistry.bindTerminalSelection(
+      bound = captureRegistry.bindTerminalSelection(
         source: source, selected: selected,
-        capture: record.identity) else { return false }
+        capture: record.identity)
     } else {
-      guard let transfer = record.select(selected),
-            captureRegistry.bindSelected(selected, transfer: transfer) else { return false }
+      bound = record.select(selected).map {
+        captureRegistry.bindSelected(selected, transfer: $0)
+      } ?? false
+    }
+    guard bound else {
+      rootReleaseUse.close()
+      return false
     }
     current.selectedConsumer = selected
     selectedCaptureBinding = SelectedCaptureBinding(
       id: current.id, selection: .request, consumer: selected,
       record: record, storageOwner: current.storageOwner,
+      rootReleaseUse: rootReleaseUse,
       selectionAcknowledged: false)
     selectedCleanupFlight = nil
     return true
@@ -781,6 +802,7 @@ final class IOSUnifiedScanCoordinator {
       _ = captureCleanupFailed(record)
       return false
     }
+    binding.rootReleaseUse.close()
     selectedCaptureBinding = nil
     selectedCleanupFlight = nil
     if let operation, operation.id == command.id, operation.phase == .passive {
@@ -1092,7 +1114,10 @@ final class IOSUnifiedScanCoordinator {
           releaseCaptureRoot(record),
           record.markRootReleased(capture: record.identity),
           captureRegistry.retire(record) else { return .failure(.storage) }
-    if selectedCaptureBinding?.record === record { selectedCaptureBinding = nil }
+    if let binding = selectedCaptureBinding, binding.record === record {
+      binding.rootReleaseUse.close()
+      selectedCaptureBinding = nil
+    }
     if selectedMailbox?.id == current.id { selectedMailbox?.retire() }
     return .success(())
   }

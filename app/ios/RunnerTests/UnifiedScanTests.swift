@@ -677,6 +677,8 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertTrue(rig.coordinator.hasRetainedPresentationCleanup(presentation))
     XCTAssertTrue(rig.coordinator.acknowledgePresentation(presentation))
     XCTAssertFalse(rig.coordinator.hasOwner)
+    XCTAssertFalse(rig.gate.hasForeignOwner(nil))
+    XCTAssertFalse(rig.coordinator.acknowledgePresentation(presentation))
   }
 
   func testNeutralRetirementJoinsCaptureDrainAndHiddenBeforeReleasingRoot() throws {
