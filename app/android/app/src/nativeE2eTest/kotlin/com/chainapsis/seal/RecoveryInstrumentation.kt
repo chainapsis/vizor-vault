@@ -3278,7 +3278,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 activity.addressCaptures.snapshot().getJSONObject(results.length()).getString("address")
             }
             revealFlutter(expectedAddress)
-            mainNow { activity.unifiedCaptures.completeAddress() }
+            mainNow { activity.unifiedCaptures.completeAddress(results.length()) }
             clickFlutter("Hide and return home")
             awaitSigningRoundHome(expectedOwners = 0)
             await { activity.allUnifiedCapturesReleased() }

@@ -78,7 +78,16 @@ internal class E2ESharedSpendStops {
 }
 
 internal class E2EUnifiedCaptures {
+    private data class AddressRelease(
+        val source: ScanCaptureSource,
+        val selectedHandle: String,
+        val consumerEpoch: Long,
+        val phase: String,
+        val neutralFrameWasNull: Boolean,
+    )
     private val records = mutableListOf<JSONObject>()
+    // Value metadata only: never keep the released capture, operation or Activity alive.
+    private val addressReleases = mutableMapOf<Int, AddressRelease>()
     private var activeRecord: ScanCaptureRecord? = null
     private var activeEvidence: JSONObject? = null
     private var firstFragment: String? = null
@@ -206,6 +215,38 @@ internal class E2EUnifiedCaptures {
                 .put("selectedMailboxPhase", snapshot["phase"])
                 .put("selectedMailboxConsumed", true)
         }
+        if (field("selection") == "address") {
+            val source = record.source
+            val selectedHandle = checkNotNull(record.selectedAddressHandle)
+            val operation = checkNotNull(nativeOperation)
+            val key = checkNotNull(field("key"))
+            fun keyField(name: String) = key.javaClass.getDeclaredField(name)
+                .apply { isAccessible = true }.get(key)
+            check(keyField("id") == source.id && keyField("handle") == source.handle &&
+                keyField("generation") == source.generation && field("capture") === record)
+            check(field("selectedHandle") == selectedHandle && selectedHandle != source.handle)
+            check(record.selectedBinding == null && record.selectedMailbox == null && record.consumerEpoch == 1L)
+            val phase = field("phase").toString()
+            // Operation.frame is the current nullable ByteArray, erased by adopt's finally.
+            val frameField = operation.javaClass.getDeclaredField("frame").apply { isAccessible = true }
+            check(frameField.type == ByteArray::class.java)
+            val frameWasNull = frameField.get(operation) == null
+            check(phase == "HANDOFF" && frameWasNull)
+            check(item.getString("sourceHandle") == source.handle &&
+                item.getLong("physicalToken") == source.admission.token &&
+                item.getInt("physicalViewId") == source.admission.viewId &&
+                item.getLong("physicalGeneration") == source.admission.generation)
+            check(!addressReleases.containsKey(records.lastIndex))
+            addressReleases[records.lastIndex] = AddressRelease(source, selectedHandle,
+                record.consumerEpoch, phase, frameWasNull)
+            item.put("firstFragmentReinjected", false)
+                .put("samePhysicalAdmission", true)
+                .put("selectedHandle", selectedHandle)
+                .put("selectedPurpose", CameraPurpose.RECEIVE_ADDRESS.name)
+                .put("selectedToken", source.admission.token)
+                .put("selectedViewId", source.admission.viewId)
+                .put("selectedGeneration", source.admission.generation)
+        }
         item.put("hiddenAdoptionObserved", field("phase").toString() == "HANDOFF")
             .put("selection", field("selection"))
             .put("presentationAckExact", true)
@@ -219,17 +260,20 @@ internal class E2EUnifiedCaptures {
         nativeOperation = null
     }
 
-    fun completeAddress() {
-        check(activeRecord != null && field("selection") == "address")
-        check(field("phase").toString() == "HANDOFF" && field("frame") == null)
-        checkNotNull(activeEvidence).put("selection", "address")
-            .put("firstFragmentReinjected", false)
-            .put("samePhysicalAdmission", true)
-            .put("selectedHandle", field("selectedHandle"))
-            .put("selectedPurpose", CameraPurpose.RECEIVE_ADDRESS.name)
-            .put("selectedToken", checkNotNull(activeRecord).source.admission.token)
-            .put("selectedViewId", checkNotNull(activeRecord).source.admission.viewId)
-            .put("selectedGeneration", checkNotNull(activeRecord).source.admission.generation)
+    fun completeAddress(expectedIndex: Int) {
+        check(activeRecord == null && activeEvidence == null && firstFragment == null && nativeOperation == null)
+        check(expectedIndex == records.lastIndex)
+        val released = checkNotNull(addressReleases[expectedIndex])
+        val item = records[expectedIndex]
+        check(released.phase == "HANDOFF" && released.neutralFrameWasNull && released.consumerEpoch == 1L)
+        check(item.getString("selection") == "address" && item.getBoolean("hiddenAdoptionObserved") &&
+            item.getBoolean("presentationAckExact") && item.getBoolean("presentationReleased"))
+        check(item.getString("sourceHandle") == released.source.handle &&
+            item.getString("selectedHandle") == released.selectedHandle &&
+            item.getString("selectedPurpose") == CameraPurpose.RECEIVE_ADDRESS.name)
+        check(item.getLong("selectedToken") == released.source.admission.token &&
+            item.getInt("selectedViewId") == released.source.admission.viewId &&
+            item.getLong("selectedGeneration") == released.source.admission.generation)
     }
 
     fun completeRejected(activity: E2EMainActivity) {
