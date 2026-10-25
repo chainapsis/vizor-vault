@@ -4645,7 +4645,7 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testSelectedCleanupBridgeRoutesAddressAndRequestTerminalSuccess() {
+  func testAbsentSelectedCleanupBridgeReturnsAbsentWithoutRecordCleanup() {
     let admission = IOSRustAdmission()
     let coordinator = IOSVaultCoordinator(
       testKeychain: SyntheticVaultKeychain(),
@@ -4666,13 +4666,10 @@ final class VaultTests: XCTestCase {
       messenger, "terminateSigningOperation", ["version": 1, "id": id]) as! [String: Any]
     XCTAssertEqual(Set(request.keys), ["version", "id", "status"])
     XCTAssertEqual(request["status"] as? String, "absent")
-    XCTAssertEqual(observations.count, 2)
-    XCTAssertEqual(observations[0].0, .address)
-    XCTAssertEqual(observations[0].1, id)
-    XCTAssertFalse(observations[0].2)
-    XCTAssertEqual(observations[1].0, .request)
-    XCTAssertEqual(observations[1].1, id)
-    XCTAssertFalse(observations[1].2)
+    XCTAssertTrue(
+      observations.isEmpty,
+      "Absent public routes have no unified selected record to clean up"
+    )
   }
 
   func testQueuedGenericAdmissionAndResultAreInvalidatedByCustodyTransition() {
