@@ -269,6 +269,18 @@ final class IOSScanPreviewPresentation {
     return true
   }
 
+  func canTransferCameraWork(
+    _ source: IOSCameraAdmission,
+    to selected: IOSCameraAdmission
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let work = cameraWork else { return false }
+    return work.admission == source && source.purpose == .unified &&
+      selected.purpose == .requestReview && selected.token == source.token &&
+      selected.viewId == source.viewId && selected.generation == source.generation &&
+      selected.handle != source.handle && work.selectedHandle == nil && !work.closing && !work.drained
+  }
+
   func associateCameraWork(
     id: String,
     sourceHandle: String,

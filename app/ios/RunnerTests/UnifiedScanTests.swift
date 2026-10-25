@@ -833,6 +833,9 @@ final class ScanPreviewPresentationTests: XCTestCase {
     XCTAssertTrue(preview.detach(session))
     XCTAssertNil(preview.testSession)
     XCTAssertTrue(preview.testPreviewHidden)
+    XCTAssertNil(preview.testPreviewLayer.superlayer)
+    XCTAssertFalse(preview.isHidden)
+    XCTAssertFalse(preview.layer.isHidden)
     XCTAssertTrue(preview.detach(session))
   }
 

@@ -81,7 +81,7 @@ final class IOSCameraAdmissionRegistry {
   private struct Entry {
     let admission: IOSCameraAdmission
     let close: (() -> Void)?
-    let transferred: ((IOSCameraAdmission) -> Void)?
+    let prepareTransfer: ((IOSCameraAdmission) -> (() -> Void)?)?
     let terminalClose: IOSCameraTerminalClose?
   }
   private let lock = NSLock()
@@ -115,20 +115,26 @@ final class IOSCameraAdmissionRegistry {
     let admission = IOSCameraAdmission(token: nextToken, viewId: viewId, handle: handle, generation: generation, purpose: purpose)
     nextToken &+= 1
     entry = Entry(
-      admission: admission, close: nil, transferred: nil, terminalClose: nil)
+      admission: admission, close: nil, prepareTransfer: nil, terminalClose: nil)
     return admission
   }
 
   func attach(
     _ admission: IOSCameraAdmission,
     close: @escaping () -> Void,
+    prepareTransfer: ((IOSCameraAdmission) -> (() -> Void)?)? = nil,
+    transferPreflight: ((IOSCameraAdmission) -> Bool)? = nil,
     transferred: ((IOSCameraAdmission) -> Void)? = nil,
     terminalClose: ((@escaping (Bool) -> Void) -> Void)? = nil
   ) -> Bool {
     lock.lock(); defer { lock.unlock() }
     guard entry?.admission == admission, admission.generation == generation, entry?.close == nil else { return false }
+    let prepare = prepareTransfer ?? { candidate in
+      guard transferPreflight?(candidate) != false else { return nil }
+      return { transferred?(candidate) }
+    }
     entry = Entry(
-      admission: admission, close: close, transferred: transferred,
+      admission: admission, close: close, prepareTransfer: prepare,
       terminalClose: terminalClose.map(IOSCameraTerminalClose.init))
     return true
   }
@@ -158,17 +164,28 @@ final class IOSCameraAdmissionRegistry {
       generation: admission.generation,
       purpose: purpose
     )
+    let prepare = current.prepareTransfer
+    lock.unlock()
+    guard let commit = prepare?(transferred) else { return nil }
+
+    lock.lock()
+    guard admission.generation == generation,
+          scanHandle == admission.handle,
+          let latest = entry,
+          latest.admission == admission else {
+      lock.unlock()
+      return nil
+    }
     scanHandle = handle
     self.purpose = purpose
     entry = Entry(
       admission: transferred,
-      close: current.close,
-      transferred: current.transferred,
-      terminalClose: current.terminalClose
+      close: latest.close,
+      prepareTransfer: latest.prepareTransfer,
+      terminalClose: latest.terminalClose
     )
-    let notify = current.transferred
     lock.unlock()
-    notify?(transferred)
+    commit()
     return transferred
   }
 

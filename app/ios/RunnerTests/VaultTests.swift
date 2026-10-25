@@ -7940,6 +7940,29 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(registry.release(original))
   }
 
+  func testCameraRegistryTransferPreflightFailureKeepsExactSourceAdmission() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    let selected = String(repeating: "b", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .unified))
+    let original = registry.reserve(viewId: 8, handle: source)!
+    var preflights = 0
+    XCTAssertTrue(registry.attach(
+      original,
+      close: {},
+      transferPreflight: { candidate in
+        preflights += 1
+        XCTAssertEqual(candidate.handle, selected)
+        return false
+      },
+      transferred: { _ in XCTFail("Rejected preflight cannot commit transfer") }))
+    XCTAssertNil(registry.transfer(original, to: selected, purpose: .requestReview))
+    XCTAssertEqual(preflights, 1)
+    XCTAssertTrue(registry.isActive(original))
+    XCTAssertEqual(registry.ownedHandle, source)
+    XCTAssertTrue(registry.release(original))
+  }
+
   func testCameraRegistryUnifiedCloseEndpointRunsOutsideLockAndKeepsExactSlot() {
     let registry = IOSCameraAdmissionRegistry()
     let source = String(repeating: "a", count: 64)

@@ -410,6 +410,11 @@ final class IOSQrFrameCoordinator {
     return true
   }
 
+  var canResumeTransferred: Bool {
+    dispatchPrecondition(condition: .onQueue(.main))
+    return !active && !inFlight && currentRelease == nil && !addressStopPending
+  }
+
   private func fail(_ code: String, release releaseOnce: IOSQrFrameRelease) {
     currentRelease = releaseOnce
     active = false
@@ -639,7 +644,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
        !bridge.attachCamera(
          cameraAdmission,
          close: { [weak self] in self?.invalidateAndStop() },
-         transferred: { [weak self] in self?.acceptTransferredAdmission($0) },
+         prepareTransfer: { [weak self] selected in
+           guard let self, self.canAcceptTransferredAdmission(selected) else { return nil }
+           return { [self] in self.acceptTransferredAdmission(selected) }
+         },
          terminalClose: { [weak self] completion in
            self?.closeTransferredCandidate(completion) ?? completion(false)
          }
@@ -680,7 +688,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       isRunning: { session.isRunning }, stopRunning: session.stopRunning) {
         metadataQueue.async {
           DispatchQueue.main.async {
-            _ = preview.detach(session)
+            guard preview.detach(session) else {
+              use?.block(); use?.close()
+              return
+            }
             if session.isRunning { use?.block() }
             use?.close()
             if let admission { owner.scanPreviewCameraDrained(admission) }
@@ -710,11 +721,20 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       invalidateAndStop()
       return
     }
-    let output = metadataOutput, queue = metadataQueue
-    sessionQueue.async { [weak self] in
-      guard let self, !self.captureLifecycle.isClosed() else { return }
-      output.setMetadataObjectsDelegate(self, queue: queue)
-    }
+    metadataOutput.setMetadataObjectsDelegate(self, queue: metadataQueue)
+  }
+
+  private func canAcceptTransferredAdmission(_ admission: IOSCameraAdmission) -> Bool {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard let current = cameraAdmission else { return false }
+    return current.purpose == .unified && admission.purpose == .requestReview &&
+      current.token == admission.token && current.viewId == admission.viewId &&
+      current.generation == admission.generation && current.handle != admission.handle &&
+      sourceFenced && !captureLifecycle.isClosed() && captureSession.isRunning &&
+      captureSession.outputs.contains(where: { $0 === metadataOutput }) &&
+      coordinator.canResumeTransferred &&
+      bridge.canAcceptTransferredCamera(current, to: admission) &&
+      bridge.canTransferScanPreviewCamera(current, to: admission)
   }
 
   private func fenceUnifiedCandidate(_ fenced: @escaping () -> Void) {
@@ -973,7 +993,10 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       isRunning: { session.isRunning }, stopRunning: session.stopRunning) {
         metadataQueue.async {
           DispatchQueue.main.async {
-            _ = preview.detach(session)
+            guard preview.detach(session) else {
+              use?.block(); use?.close()
+              return
+            }
             guard !session.isRunning else { use?.block(); use?.close(); return }
             use?.close()
             if let admission { owner.scanPreviewCameraDrained(admission) }

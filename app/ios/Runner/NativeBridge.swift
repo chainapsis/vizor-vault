@@ -1002,13 +1002,17 @@ final class NativeBridge {
   func attachCamera(
     _ admission: IOSCameraAdmission,
     close: @escaping () -> Void,
+    prepareTransfer: ((IOSCameraAdmission) -> (() -> Void)?)? = nil,
+    transferPreflight: ((IOSCameraAdmission) -> Bool)? = nil,
     transferred: ((IOSCameraAdmission) -> Void)? = nil,
     terminalClose: ((@escaping (Bool) -> Void) -> Void)? = nil
   ) -> Bool {
     precondition(Thread.isMainThread)
     guard cameraCanStart(admission.handle) else { return false }
     return cameraAdmissions.attach(
-      admission, close: close, transferred: transferred,
+      admission, close: close, prepareTransfer: prepareTransfer,
+      transferPreflight: transferPreflight,
+      transferred: transferred,
       terminalClose: terminalClose)
   }
 
@@ -1029,6 +1033,17 @@ final class NativeBridge {
   func canStartCamera(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)
     return cameraAdmissions.isActive(admission) && cameraCanStart(admission.handle)
+  }
+
+  func canAcceptTransferredCamera(
+    _ source: IOSCameraAdmission,
+    to selected: IOSCameraAdmission
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    return source.purpose == .unified && selected.purpose == .requestReview &&
+      source.token == selected.token && source.viewId == selected.viewId &&
+      source.generation == selected.generation && source.handle != selected.handle &&
+      cameraAdmissions.isActive(source) && cameraCanStart(selected.handle)
   }
 
   func shouldRetainPausedUnifiedCamera(_ admission: IOSCameraAdmission) -> Bool {
@@ -1095,6 +1110,14 @@ final class NativeBridge {
   ) -> Bool {
     precondition(Thread.isMainThread)
     return scanPreviewPresentation.transferCameraWork(source, to: selected)
+  }
+
+  func canTransferScanPreviewCamera(
+    _ source: IOSCameraAdmission,
+    to selected: IOSCameraAdmission
+  ) -> Bool {
+    precondition(Thread.isMainThread)
+    return scanPreviewPresentation.canTransferCameraWork(source, to: selected)
   }
 
   func scanPreviewCameraDrained(_ admission: IOSCameraAdmission) {

@@ -49,10 +49,14 @@ final class IOSQrPreviewView: UIView {
 
   func detach(_ session: AVCaptureSession) -> Bool {
     precondition(Thread.isMainThread)
-    guard previewLayer.session === session else { return previewLayer.session == nil }
+    guard previewLayer.session === session,
+          previewLayer.superlayer === layer else {
+      return previewLayer.session == nil && previewLayer.superlayer == nil
+    }
     previewLayer.isHidden = true
     previewLayer.session = nil
-    return true
+    previewLayer.removeFromSuperlayer()
+    return previewLayer.session == nil && previewLayer.superlayer == nil
   }
 
   #if DEBUG

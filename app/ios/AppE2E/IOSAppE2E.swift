@@ -3978,6 +3978,7 @@ private final class IOSAppE2EAuthentication {
 private final class IOSAppE2ECameraFixture {
   private var running = false
   private(set) var lastStopWasRunning = false
+  var isRunning: Bool { running }
   func start() {
     precondition(Thread.isMainThread && !running)
     running = true
@@ -4079,6 +4080,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private var frames: [String] = []
   private var closed = false
   private var started = false
+  private var sourceFenced = false
   private var unifiedStopConfirmed = false
   private let cameraFixture = IOSAppE2ECameraFixture()
   private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
@@ -4145,6 +4147,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         self.previewUnavailable()
         return
       }
+      self.sourceFenced = true
       stopped()
       return
     }
@@ -4262,14 +4265,22 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     guard bridge.attachCamera(
       admission,
       close: { [weak self] in self?.stop() },
-      transferred: { [weak self] selected in
-        guard let self else { return }
-        let source = self.admission
-        self.admission = selected
-        guard self.bridge.scanPreviewCameraTransferred(source, to: selected),
-              self.coordinator.resumeTransferred() else {
-          self.stop()
-          return
+      prepareTransfer: { [weak self] selected in
+        guard let self,
+              self.sourceFenced && !self.closed && self.cameraFixture.isRunning &&
+          self.coordinator.canResumeTransferred &&
+          self.bridge.canAcceptTransferredCamera(self.admission, to: selected) &&
+          self.bridge.canTransferScanPreviewCamera(self.admission, to: selected)
+        else { return nil }
+        return { [self] in
+          let source = self.admission
+          self.admission = selected
+          guard self.bridge.scanPreviewCameraTransferred(source, to: selected),
+                self.coordinator.resumeTransferred() else {
+            self.stop()
+            return
+          }
+          self.sourceFenced = false
         }
       },
       terminalClose: { [weak self] completion in
@@ -4278,7 +4289,12 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           completion(false)
           return
         }
-        self.stopFixture { _ in completion(true) }
+        self.stopFixture { wasRunning in
+          IOSAppE2E.recordPreviewFixture(
+            wasRunning ? "metadata-ready-stopped" : "metadata-ready-stop-rejected",
+            purpose: String(describing: self.admission.purpose))
+          completion(wasRunning)
+        }
       }
     ) else {
       bridge.releaseCamera(admission)
