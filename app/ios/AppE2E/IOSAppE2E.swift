@@ -4082,6 +4082,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private var started = false
   private var sourceFenced = false
   private var unifiedStopConfirmed = false
+  private var transferFaulted = false
   private let cameraFixture = IOSAppE2ECameraFixture()
   private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
     guard let self else { completion(IOSQrCameraResponse.error("camera_inactive")); return }
@@ -4277,7 +4278,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           self.admission = selected
           guard self.bridge.scanPreviewCameraTransferred(source, to: selected),
                 self.coordinator.resumeTransferred() else {
-            self.stop()
+            self.stopAfterTransferFailure()
             return false
           }
           self.sourceFenced = false
@@ -4404,6 +4405,17 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       }
     }
   }
+  private func stopAfterTransferFailure() {
+    guard !closed else { return }
+    surface.cancelReady()
+    closed = true
+    transferFaulted = true
+    coordinator.invalidate()
+    bridge.scanPreviewCameraClosing(admission)
+    cameraFixture.stop { [bridge, admission] _ in
+      bridge.scanPreviewCameraDrained(admission)
+    }
+  }
   private func stopFixture(_ completion: @escaping (Bool) -> Void) {
     bridge.scanPreviewCameraClosing(admission)
     cameraFixture.stop { [bridge, admission] wasRunning in
@@ -4413,8 +4425,9 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   }
   deinit {
     channel.setMethodCallHandler(nil)
-    let owner = bridge, token = admission, confirmed = unifiedStopConfirmed
-    DispatchQueue.main.async { if !confirmed { owner.releaseCamera(token) } }
+    let owner = bridge, token = admission
+    let confirmed = unifiedStopConfirmed, faulted = transferFaulted
+    DispatchQueue.main.async { if !confirmed && !faulted { owner.releaseCamera(token) } }
   }
 }
 #endif

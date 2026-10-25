@@ -83,6 +83,7 @@ final class IOSCameraAdmissionRegistry {
     let close: (() -> Void)?
     let prepareTransfer: ((IOSCameraAdmission) -> (() -> Bool)?)?
     let terminalClose: IOSCameraTerminalClose?
+    let transferFaulted: Bool
   }
   private let lock = NSLock()
   private var generation: UInt64 = 0
@@ -115,7 +116,8 @@ final class IOSCameraAdmissionRegistry {
     let admission = IOSCameraAdmission(token: nextToken, viewId: viewId, handle: handle, generation: generation, purpose: purpose)
     nextToken &+= 1
     entry = Entry(
-      admission: admission, close: nil, prepareTransfer: nil, terminalClose: nil)
+      admission: admission, close: nil, prepareTransfer: nil,
+      terminalClose: nil, transferFaulted: false)
     return admission
   }
 
@@ -135,7 +137,8 @@ final class IOSCameraAdmissionRegistry {
     }
     entry = Entry(
       admission: admission, close: close, prepareTransfer: prepare,
-      terminalClose: terminalClose.map(IOSCameraTerminalClose.init))
+      terminalClose: terminalClose.map(IOSCameraTerminalClose.init),
+      transferFaulted: false)
     return true
   }
 
@@ -155,7 +158,8 @@ final class IOSCameraAdmissionRegistry {
     guard admission.purpose == .unified, purpose == .requestReview,
           IOSQrFrameValidator.isValidHandle(handle), handle != admission.handle,
           admission.generation == generation, scanHandle == admission.handle,
-          let current = entry, current.admission == admission
+          let current = entry, current.admission == admission,
+          !current.transferFaulted
     else { lock.unlock(); return nil }
     let transferred = IOSCameraAdmission(
       token: admission.token,
@@ -182,21 +186,21 @@ final class IOSCameraAdmissionRegistry {
       admission: transferred,
       close: latest.close,
       prepareTransfer: latest.prepareTransfer,
-      terminalClose: latest.terminalClose
+      terminalClose: latest.terminalClose,
+      transferFaulted: false
     )
     lock.unlock()
     guard commit() else {
       lock.lock()
-      let close: (() -> Void)?
-      if entry?.admission == transferred {
-        scanHandle = nil
-        close = entry?.close
-        entry = nil
-      } else {
-        close = nil
+      if let current = entry, current.admission == transferred {
+        entry = Entry(
+          admission: current.admission,
+          close: current.close,
+          prepareTransfer: current.prepareTransfer,
+          terminalClose: current.terminalClose,
+          transferFaulted: true)
       }
       lock.unlock()
-      close?()
       return nil
     }
     return transferred
@@ -214,6 +218,7 @@ final class IOSCameraAdmissionRegistry {
           scanHandle == admission.handle,
           let current = entry,
           current.admission == admission,
+          !current.transferFaulted,
           let close = current.terminalClose else {
       lock.unlock()
       return false
@@ -225,7 +230,8 @@ final class IOSCameraAdmissionRegistry {
 
   func complete(_ admission: IOSCameraAdmission) -> Bool {
     lock.lock(); defer { lock.unlock() }
-    guard admission.generation == generation, entry?.admission == admission else { return false }
+    guard admission.generation == generation, entry?.admission == admission,
+          entry?.transferFaulted == false else { return false }
     entry = nil
     scanHandle = nil
     return true
@@ -234,7 +240,7 @@ final class IOSCameraAdmissionRegistry {
   /// Returns the close callback for invocation outside the registry lock.
   func clearHandle(_ handle: String) -> (() -> Void)? {
     lock.lock(); defer { lock.unlock() }
-    guard scanHandle == handle else { return nil }
+    guard scanHandle == handle, entry?.transferFaulted != true else { return nil }
     scanHandle = nil
     let close: (() -> Void)?
     if let terminal = entry?.terminalClose, terminal.hasStarted {
@@ -248,7 +254,8 @@ final class IOSCameraAdmissionRegistry {
 
   func release(_ admission: IOSCameraAdmission) -> Bool {
     lock.lock(); defer { lock.unlock() }
-    guard admission.generation == generation, entry?.admission == admission else { return false }
+    guard admission.generation == generation, entry?.admission == admission,
+          entry?.transferFaulted == false else { return false }
     entry = nil
     scanHandle = nil
     return true

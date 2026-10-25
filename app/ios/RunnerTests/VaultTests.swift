@@ -7963,7 +7963,7 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(registry.release(original))
   }
 
-  func testCameraRegistryTransferCommitFailureClosesSelectedAdmission() {
+  func testCameraRegistryTransferCommitFailureKeepsSelectedAdmissionBusyUntilInvalidation() {
     let registry = IOSCameraAdmissionRegistry()
     let source = String(repeating: "a", count: 64)
     let selected = String(repeating: "b", count: 64)
@@ -7975,9 +7975,24 @@ final class VaultTests: XCTestCase {
       close: { closed += 1 },
       prepareTransfer: { _ in { false } }))
     XCTAssertNil(registry.transfer(original, to: selected, purpose: .requestReview))
+    XCTAssertEqual(closed, 0)
+    XCTAssertTrue(registry.hasOwner)
+    XCTAssertEqual(registry.ownedHandle, selected)
+    XCTAssertFalse(registry.isActive(original))
+    let faulted = IOSCameraAdmission(
+      token: original.token,
+      viewId: original.viewId,
+      handle: selected,
+      generation: original.generation,
+      purpose: .requestReview)
+    XCTAssertTrue(registry.isActive(faulted))
+    XCTAssertFalse(registry.release(faulted))
+    XCTAssertFalse(registry.complete(faulted))
+    XCTAssertNil(registry.clearHandle(selected))
+
+    registry.invalidate()?()
     XCTAssertEqual(closed, 1)
     XCTAssertFalse(registry.hasOwner)
-    XCTAssertFalse(registry.isActive(original))
   }
 
   func testCameraRegistryUnifiedCloseEndpointRunsOutsideLockAndKeepsExactSlot() {

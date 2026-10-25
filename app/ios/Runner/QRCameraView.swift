@@ -718,7 +718,8 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     sourceFenced = false
     guard bridge.scanPreviewCameraTransferred(current, to: admission),
           coordinator.resumeTransferred() else {
-      invalidateAndStop()
+      coordinator.invalidate()
+      stopCapture(releaseAdmission: false)
       return false
     }
     metadataOutput.setMetadataObjectsDelegate(self, queue: metadataQueue)
