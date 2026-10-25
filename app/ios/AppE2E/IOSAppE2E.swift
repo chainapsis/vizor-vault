@@ -68,6 +68,7 @@ private enum IOSUnifiedScanE2E {
 
   static func unsupported() {
     records[records.count - 1]["unsupportedObserved"] = true
+    appendLifecycle("unsupportedObserved")
     if supplement {
       CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
         CFNotificationName("com.chainapsis.seal.unified-scan-e2e.unknown-observed" as CFString), nil, nil, true)
@@ -97,8 +98,22 @@ private enum IOSUnifiedScanE2E {
     }
     if baselineReads == nil { baselineReads = IOSAppE2E.keychain.reads }
     prefix = frames.first!
-    records.append(["cameraAuthorized": authorized, "neutralFragments": 1])
+    records.append([
+      "cameraAuthorized": authorized,
+      "evidenceScope": "synthetic_logical_capture",
+      "physicalCameraEvidence": false,
+      "neutralFragments": 1,
+      "logicalLifecycleOrder": [],
+    ])
     return (frames, address)
+  }
+
+  private static func appendLifecycle(_ event: String) {
+    precondition(Thread.isMainThread && !records.isEmpty)
+    var order = records[records.count - 1]["logicalLifecycleOrder"] as! [String]
+    precondition(!order.contains(event))
+    order.append(event)
+    records[records.count - 1]["logicalLifecycleOrder"] = order
   }
 
   static func stopped(confirmed: Bool) {
@@ -107,6 +122,7 @@ private enum IOSUnifiedScanE2E {
     records[records.count - 1]["closedCount"] = 1
     records[records.count - 1]["stopConfirmed"] = confirmed
     records[records.count - 1]["stopEvidence"] = "CLOSED"
+    appendLifecycle("syntheticCameraClosed")
   }
 
   static func hidden(_ value: [String: Any]) {
@@ -120,11 +136,16 @@ private enum IOSUnifiedScanE2E {
     records[records.count - 1]["hiddenAdoptionObserved"] = true
     records[records.count - 1]["selection"] = selection
     records[records.count - 1]["terminalCapture"] = terminal
+    records[records.count - 1]["selectedHandle"] = session["handle"] as! String
+    // This callback observes the native adopt reply after the frozen first
+    // fragment was consumed. It is not the later rendered-presentation ACK.
+    appendLifecycle("nativePrefixConsumed")
   }
 
   static func selected() {
     precondition(Thread.isMainThread && records.last?["hiddenAdoptionObserved"] as? Bool == true)
     records[records.count - 1]["selectedAckObserved"] = true
+    appendLifecycle("nativeSelectionAckAccepted")
     if records.last?["selection"] as? String == "address" {
       prefix = nil
       records[records.count - 1]["firstFragmentReinjected"] = false
@@ -142,6 +163,7 @@ private enum IOSUnifiedScanE2E {
     records[records.count - 1]["selectedTailFirstOrdinal"] = 2
     records[records.count - 1]["selectedTailCount"] = tail.count
     records[records.count - 1]["firstFragmentReinjected"] = false
+    appendLifecycle("selectedTailResumed")
     prefix = nil
     return tail
   }
@@ -158,28 +180,43 @@ private enum IOSUnifiedScanE2E {
     records[records.count - 1]["captureViewId"] = identity.viewId
     records[records.count - 1]["captureGeneration"] = identity.generation
     records[records.count - 1]["sourceEpoch"] = source.epoch
+    records[records.count - 1]["sourceHandle"] = source.handle
+    appendLifecycle("captureInstalled")
   }
 
   static func sourceFenced(_ record: IOSCaptureCleanupRecord) {
     precondition(Thread.isMainThread && record.sourceQuiescent)
     records[records.count - 1]["sourceFenced"] = true
+    appendLifecycle("sourceFenced")
   }
 
-  static func transferred(_ record: IOSCaptureCleanupRecord, admission: IOSCameraAdmission) {
+  static func transferred(
+    _ record: IOSCaptureCleanupRecord,
+    admission: IOSCameraAdmission,
+    session: ObjectIdentifier
+  ) {
     let selected = record.currentConsumer
     precondition(Thread.isMainThread && selected.purpose == .requestReview)
     precondition(selected.handle == admission.handle && selected.epoch == record.source.epoch + 1)
     precondition(record.identity.token == admission.token &&
       record.identity.viewId == admission.viewId &&
       record.identity.generation == admission.generation)
+    precondition(record.identity.session == session)
     records[records.count - 1]["sameCaptureTransferred"] = true
+    records[records.count - 1]["sameStableSessionAttested"] = true
     records[records.count - 1]["selectedEpoch"] = selected.epoch
+    records[records.count - 1]["selectedCaptureToken"] = admission.token
+    records[records.count - 1]["selectedCaptureViewId"] = admission.viewId
+    records[records.count - 1]["selectedCaptureGeneration"] = admission.generation
+    precondition(records.last?["selectedHandle"] as? String == admission.handle)
+    appendLifecycle("sameCaptureTransferred")
   }
 
   static func captureFactsClosed(_ record: IOSCaptureCleanupRecord, wasRunning: Bool) {
     precondition(Thread.isMainThread && record.captureClosedAppDrained)
     records[records.count - 1]["captureFactsClosed"] = true
     records[records.count - 1]["wasRunning"] = wasRunning
+    appendLifecycle("captureClosedAppDrained")
   }
 
   static func captureRootReleased(_ record: IOSCaptureCleanupRecord) {
@@ -187,8 +224,15 @@ private enum IOSUnifiedScanE2E {
     precondition(record.renderedHiddenAcknowledged)
     precondition(records[records.count - 1]["captureFactsClosed"] as? Bool == true)
     precondition(records[records.count - 1]["rootReleased"] == nil)
+    switch record.currentConsumer.purpose {
+    case .requestReview, .receiveAddress:
+      appendLifecycle("renderedPresentationHidden")
+    case .unifiedRequestCandidate, .unifiedAddress:
+      appendLifecycle("renderedSourceHidden")
+    }
     records[records.count - 1]["rootReleased"] = true
     records[records.count - 1]["releasedCaptureToken"] = record.identity.token
+    appendLifecycle("captureRootReleased")
   }
 }
 
@@ -3356,9 +3400,10 @@ enum IOSAppE2E {
       return
     }
     var object: [String: Any] = [
-      "schema": IOSSigningRoundE2E.enabled ? "seal.ios-signing-round-app-e2e.v1"
+      "schema": IOSSigningRoundE2E.enabled ? "seal.ios-signing-round-app-e2e.v2"
         : ordinaryViewingE2E ? "seal.ios-shared-spend-app-e2e.v2"
         : passphraseE2E ? "seal.ios-passphrase-signing-app-e2e.v1"
+        : IOSUnifiedScanE2E.supplement ? "seal.ios-unified-scan-supplement.v2"
         : sharedRouteCase == nil ? "seal.ios-app-review.v1" : "seal.ios-shared-route-app-e2e.v2",
       "captures": captures, "addressCaptures": addressCaptures,
       "sharedSpendEvents": sharedSpendEvents, "sharedSpendCameraStops": sharedSpendCameraStops,
@@ -3372,10 +3417,13 @@ enum IOSAppE2E {
     ]
     if IOSSigningRoundE2E.enabled {
       object["signingRound"] = IOSSigningRoundE2E.evidence()
-      object["syntheticOnly"] = ["vault custody", "authentication", "decoded camera frames"]
+      object["syntheticOnly"] = [
+        "vault custody", "authentication", "decoded camera frames", "logical camera lifecycle events",
+      ]
       object["network"] = "testnet"
     }
     if IOSUnifiedScanE2E.supplement {
+      object["syntheticOnly"] = ["decoded camera frames", "logical camera lifecycle events"]
       object["unifiedHandoffs"] = IOSUnifiedScanE2E.records
       object["unifiedExits"] = IOSUnifiedScanE2E.exits
     }
@@ -4401,7 +4449,11 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
             return false
           }
           self.sourceFenced = false
-          IOSUnifiedScanE2E.transferred(record, admission: selected)
+          IOSUnifiedScanE2E.transferred(
+            record,
+            admission: selected,
+            session: ObjectIdentifier(self.cameraFixture)
+          )
           let continuation = self.unifiedContinuationFrames
           self.unifiedContinuationFrames.removeAll()
           DispatchQueue.main.async { [weak self] in

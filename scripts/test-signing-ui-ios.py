@@ -2,6 +2,7 @@
 """Focused host tests for the fixed iOS signing UI adapter."""
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 import plistlib
@@ -390,6 +391,49 @@ class SigningUiIosTest(unittest.TestCase):
                 "canonicalOwnerPresent": False, "observations": 1,
                 "unifiedOwnerPresent": False, "unifiedPassivePresent": False}
 
+    @staticmethod
+    def request_handoff(frame_count=10):
+        return {
+            "cameraAuthorized": True,
+            "evidenceScope": "synthetic_logical_capture",
+            "physicalCameraEvidence": False,
+            "neutralFragments": 1,
+            "logicalLifecycleOrder": [
+                "captureInstalled", "sourceFenced", "nativePrefixConsumed",
+                "sameCaptureTransferred", "nativeSelectionAckAccepted", "selectedTailResumed",
+                "captureClosedAppDrained", "syntheticCameraClosed",
+                "renderedPresentationHidden", "captureRootReleased",
+            ],
+            "captureInstalled": True,
+            "captureToken": 7,
+            "captureViewId": 11,
+            "captureGeneration": 0,
+            "sourceEpoch": 1,
+            "sourceHandle": "a" * 64,
+            "sourceFenced": True,
+            "hiddenAdoptionObserved": True,
+            "selection": "request",
+            "terminalCapture": False,
+            "selectedAckObserved": True,
+            "sameCaptureTransferred": True,
+            "sameStableSessionAttested": True,
+            "selectedHandle": "b" * 64,
+            "selectedCaptureToken": 7,
+            "selectedCaptureViewId": 11,
+            "selectedCaptureGeneration": 0,
+            "selectedEpoch": 2,
+            "selectedTailFirstOrdinal": 2,
+            "selectedTailCount": frame_count - 1,
+            "firstFragmentReinjected": False,
+            "captureFactsClosed": True,
+            "wasRunning": True,
+            "closedCount": 1,
+            "stopConfirmed": True,
+            "stopEvidence": "CLOSED",
+            "rootReleased": True,
+            "releasedCaptureToken": 7,
+        }
+
     def test_final_home_requires_fresh_canonical_zero_not_legacy_or_setup(self):
         MODULE["validate_final_home"](self.final_home())
         invalid = [None, {}, {"sharedOwner": False}]
@@ -406,19 +450,63 @@ class SigningUiIosTest(unittest.TestCase):
                 MODULE["validate_final_home"](value)
 
     def test_actual_app_evidence_has_exact_profile_and_native_call_counts(self):
-        evidence = {"schema": "seal.ios-signing-round-app-e2e.v1", "network": "testnet",
+        evidence = {"schema": "seal.ios-signing-round-app-e2e.v2", "network": "testnet",
+                    "syntheticOnly": MODULE["SIGNING_SYNTHETIC_ONLY"],
                     "signingRound": {"profile": "two-round", "scanCount": 2,
                                      "reviewCalls": 2, "approveCalls": 2, "finishCalls": 2,
-                                     "finalHome": self.final_home(), "unifiedHandoffs": [{
-                                         "cameraAuthorized": True, "neutralFragments": 1, "closedCount": 1,
-                                         "stopConfirmed": True, "stopEvidence": "CLOSED", "hiddenAdoptionObserved": True,
-                                         "selection": "request", "selectedAckObserved": True,
-                                         "selectedTailFirstOrdinal": 2, "selectedTailCount": 9,
-                                         "firstFragmentReinjected": False}]}}
+                                     "finalHome": self.final_home(),
+                                     "unifiedHandoffs": [self.request_handoff()]}}
         MODULE["validate_app_evidence"](evidence, "two-round")
         evidence["signingRound"]["finishCalls"] = 1
         with self.assertRaises(AdapterError):
             MODULE["validate_app_evidence"](evidence, "two-round")
+
+    def test_request_handoff_rejects_identity_replay_order_and_shape_mutations(self):
+        good = self.request_handoff()
+        MODULE["validate_ios_request_handoff"](good, 10)
+        mutations = (
+            lambda value: value.update(selectedCaptureToken=8),
+            lambda value: value.update(selectedCaptureViewId=12),
+            lambda value: value.update(selectedCaptureGeneration=1),
+            lambda value: value.update(sameCaptureTransferred=False),
+            lambda value: value.update(sameStableSessionAttested=False),
+            lambda value: value.update(selectedHandle=value["sourceHandle"]),
+            lambda value: value.update(selectedHandle="not-a-capture-handle"),
+            lambda value: value.update(selectedEpoch=value["sourceEpoch"]),
+            lambda value: value.update(firstFragmentReinjected=True),
+            lambda value: value.update(selectedTailFirstOrdinal=1),
+            lambda value: value.update(selectedTailCount=10),
+            lambda value: value.update(physicalCameraEvidence=True),
+            lambda value: value.update(evidenceScope="physical_camera"),
+            lambda value: value["logicalLifecycleOrder"].insert(2, "captureRootReleased"),
+            lambda value: value["logicalLifecycleOrder"].reverse(),
+            lambda value: value.update(extra=True),
+            lambda value: value.pop("sourceFenced"),
+            lambda value: value.update(captureToken=True),
+        )
+        for mutate in mutations:
+            changed = copy.deepcopy(good)
+            mutate(changed)
+            with self.subTest(changed=changed), self.assertRaises(AdapterError):
+                MODULE["validate_ios_request_handoff"](changed, 10)
+
+    def test_signing_evidence_requires_current_schema_and_explicit_logical_provenance(self):
+        evidence = {"schema": "seal.ios-signing-round-app-e2e.v2", "network": "testnet",
+                    "syntheticOnly": MODULE["SIGNING_SYNTHETIC_ONLY"],
+                    "signingRound": {"profile": "ordinary", "scanCount": 1,
+                                     "reviewCalls": 1, "approveCalls": 1, "finishCalls": 1,
+                                     "finalHome": self.final_home(),
+                                     "unifiedHandoffs": [self.request_handoff(9)]}}
+        MODULE["validate_app_evidence"](evidence, "ordinary")
+        for mutate in (
+            lambda value: value.update(schema="seal.ios-signing-round-app-e2e.v1"),
+            lambda value: value.update(syntheticOnly=["decoded camera frames"]),
+            lambda value: value.pop("syntheticOnly"),
+        ):
+            changed = copy.deepcopy(evidence)
+            mutate(changed)
+            with self.assertRaises(AdapterError):
+                MODULE["validate_app_evidence"](changed, "ordinary")
 
     def test_qr_cycle_comes_from_ordered_successful_attachments_and_calls_real_verifier(self):
         uuid = "01234567-89AB-CDEF-0123-456789ABCDEF"

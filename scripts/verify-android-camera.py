@@ -510,6 +510,121 @@ def run_gradle_build(log_path):
         raise RuntimeError("Excluded camera APK build failed")
 
 
+def _exact_int(value, minimum=0):
+    return type(value) is int and value >= minimum
+
+
+def _validate_camera_x_runtime(value, request_frame_count):
+    required = {
+        "schema", "provenance", "syntheticCameraEvidence", "available",
+        "productionViewClass", "viewCount", "sourcePurpose", "sourceHandle",
+        "sourceToken", "sourceViewId", "sourceGeneration", "selectedHandle",
+        "selectedPurpose", "selectedToken", "selectedViewId", "selectedGeneration",
+        "samePhysicalCapture", "consumerEpoch", "cameraXEvents", "captureDebts",
+        "selectedMailboxStatus", "selectedMailboxRevision", "selectedMailboxPhase",
+        "selectedMailboxConsumed", "selectedMailboxRetired", "admissionActive",
+        "unboundObserved", "cameraClosedObserved", "channelRetired", "captureUseClosed",
+        "appWorkDrained", "closedAndDrained", "presentationReleased", "providerBound",
+        "previewBound", "analysisBound", "hostChildCount", "streamState",
+    }
+    if not isinstance(value, dict) or set(value) != required:
+        raise RuntimeError("Production CameraX evidence shape is not exact")
+    if (
+        value["schema"] != "vizor.sm25.production-camera-x-transfer.v1"
+        or value["provenance"] != "production-camera-x"
+        or value["syntheticCameraEvidence"] is not False
+        or value["available"] is not True
+        or value["productionViewClass"] != "com.chainapsis.seal.QrCameraView"
+        or value["viewCount"] != 1
+        or type(value["viewCount"]) is not int
+        or value["sourcePurpose"] != "UNIFIED"
+        or value["selectedPurpose"] != "SHARED_SPEND"
+        or not isinstance(value["sourceHandle"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", value["sourceHandle"])
+        or not isinstance(value["selectedHandle"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", value["selectedHandle"])
+        or value["selectedHandle"] == value["sourceHandle"]
+        or not _exact_int(value["sourceToken"], 1)
+        or not _exact_int(value["sourceViewId"])
+        or not _exact_int(value["sourceGeneration"])
+        or value["selectedToken"] != value["sourceToken"]
+        or type(value["selectedToken"]) is not int
+        or value["selectedViewId"] != value["sourceViewId"]
+        or type(value["selectedViewId"]) is not int
+        or value["selectedGeneration"] != value["sourceGeneration"]
+        or type(value["selectedGeneration"]) is not int
+        or value["samePhysicalCapture"] is not True
+        or value["consumerEpoch"] != 2
+        or type(value["consumerEpoch"]) is not int
+    ):
+        raise RuntimeError("Production CameraX evidence did not preserve one physical capture")
+
+    events = value["cameraXEvents"]
+    if not isinstance(events, list) or len(events) != 9:
+        raise RuntimeError("Production CameraX lifecycle evidence is incomplete")
+    expected_names = {
+        "cameraXOpen", "cameraXPreviewStreaming", "cameraXClosing",
+        "captureRecordUnbound", "cameraXClosed", "captureRecordCameraClosed",
+        "captureRecordAppWorkDrained", "presentationHostReleased",
+        "captureRecordPresentationReleased",
+    }
+    if any(not isinstance(event, dict) or set(event) != {"ordinal", "name", "detail"}
+           for event in events):
+        raise RuntimeError("Production CameraX lifecycle event shape changed")
+    if [event["ordinal"] for event in events] != list(range(1, 10)) or any(
+        type(event["ordinal"]) is not int for event in events
+    ):
+        raise RuntimeError("Production CameraX lifecycle ordinals are not contiguous")
+    by_name = {event["name"]: event for event in events
+               if isinstance(event["name"], str)}
+    if set(by_name) != expected_names or len(by_name) != len(events):
+        raise RuntimeError("Production CameraX lifecycle events changed")
+    expected_details = {
+        "cameraXOpen": "OPEN",
+        "cameraXPreviewStreaming": "STREAMING",
+        "cameraXClosing": "CLOSING",
+        "cameraXClosed": "CLOSED",
+    }
+    if any(event["detail"] != expected_details.get(name)
+           for name, event in by_name.items()):
+        raise RuntimeError("Production CameraX lifecycle details changed")
+    ordinal = {name: event["ordinal"] for name, event in by_name.items()}
+    if not (
+        ordinal["cameraXOpen"] < ordinal["cameraXClosing"]
+        and ordinal["cameraXPreviewStreaming"] < ordinal["cameraXClosing"]
+        and ordinal["cameraXClosing"] < ordinal["captureRecordUnbound"]
+        < ordinal["cameraXClosed"] < ordinal["captureRecordCameraClosed"]
+        < ordinal["captureRecordAppWorkDrained"] < ordinal["presentationHostReleased"]
+        < ordinal["captureRecordPresentationReleased"]
+    ):
+        raise RuntimeError("Production CameraX lifecycle order changed")
+
+    debts = value["captureDebts"]
+    debt_names = {"STARTUP", "WORKER", "NATIVE", "MAIN", "IMAGE"}
+    if (not isinstance(debts, dict) or set(debts) != debt_names
+            or any(type(debts[name]) is not int or debts[name] != 0 for name in debt_names)):
+        raise RuntimeError("Production CameraX callback debt was not drained")
+    if (
+        value["selectedMailboxStatus"] != "retired"
+        or value["selectedMailboxRevision"] != request_frame_count
+        or type(value["selectedMailboxRevision"]) is not int
+        or value["selectedMailboxPhase"] != "scanReady"
+        or value["selectedMailboxConsumed"] is not True
+        or value["selectedMailboxRetired"] is not True
+    ):
+        raise RuntimeError("Production CameraX selected mailbox was not consumed and retired")
+    true_fields = {
+        "unboundObserved", "cameraClosedObserved", "channelRetired", "captureUseClosed",
+        "appWorkDrained", "closedAndDrained", "presentationReleased",
+    }
+    false_fields = {"admissionActive", "providerBound", "previewBound", "analysisBound"}
+    if (any(value[name] is not True for name in true_fields)
+            or any(value[name] is not False for name in false_fields)
+            or value["hostChildCount"] != 0 or type(value["hostChildCount"]) is not int
+            or value["streamState"] != "IDLE"):
+        raise RuntimeError("Production CameraX capture resources were not fully released")
+
+
 def parse_camera_result(raw):
     if len(raw.encode()) > 256 * 1024:
         raise RuntimeError("Instrumentation report exceeds its bound")
@@ -526,28 +641,42 @@ def parse_camera_result(raw):
         "productionFactorySelected",
         "productionViewCount",
         "injectedRequestCaptures",
+        "cameraXRuntime",
+        "addressCameraXCoverage",
         "requestDigest",
         "reviewHash",
         "effectHash",
         "reviewFixtureSha256",
         "frozenAfterLateFrames",
         "discardedToLockedHome",
+        "reviewOwnerAbsent",
         "nativeIdle",
     }
-    if set(value) != required or value["schema"] != "seal.android-camera-path.v1":
+    if not isinstance(value, dict) or set(value) != required or value["schema"] != "seal.android-camera-path.v2":
         raise RuntimeError("Camera result schema is not exact")
-    if any(
-        value[key] is not True
-        for key in (
-            "syntheticOnly",
-            "productionFactorySelected",
-            "frozenAfterLateFrames",
-            "discardedToLockedHome",
-            "nativeIdle",
-        )
-    ) or value["productionViewCount"] != 1 or value["injectedRequestCaptures"] != 0:
+    if (
+        value["syntheticOnly"] != [
+            "vault custody", "authentication", "presented QR fixture pixels",
+        ]
+        or any(value[key] is not True for key in (
+            "productionFactorySelected", "frozenAfterLateFrames", "discardedToLockedHome",
+            "reviewOwnerAbsent", "nativeIdle",
+        ))
+        or value["productionViewCount"] != 1
+        or type(value["productionViewCount"]) is not int
+        or value["injectedRequestCaptures"] != 0
+        or type(value["injectedRequestCaptures"]) is not int
+        or value["addressCameraXCoverage"] is not False
+    ):
         raise RuntimeError("Camera result did not preserve the production-only path")
     manifest = json.loads((ROOT / "fixtures/native-vault/manifest.json").read_text())
+    request_frames = json.loads((ROOT / "fixtures/native-vault/request-frames.json").read_text())
+    frames = request_frames.get("frames") if isinstance(request_frames, dict) else None
+    if not isinstance(frames, list) or not 1 <= len(frames) <= 128:
+        raise RuntimeError("Camera request fixture frame count is invalid")
+    _validate_camera_x_runtime(value["cameraXRuntime"], len(frames))
+    if value["cameraXRuntime"]["viewCount"] != value["productionViewCount"]:
+        raise RuntimeError("CameraX runtime view count differs from the path report")
     review_hash = hashlib.sha256((ROOT / "fixtures/native-vault/review.json").read_bytes()).hexdigest()
     expected = {
         "requestDigest": manifest["request_digest"],

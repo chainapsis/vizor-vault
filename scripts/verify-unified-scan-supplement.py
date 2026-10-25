@@ -53,48 +53,63 @@ def zero(value: object, fields: list[str]) -> None:
 
 
 def validate_android(value: dict) -> None:
-    require(value.get("schema") == "vizor.android-unified-scan-supplement.v1", "wrong Android evidence")
+    fields = {
+        "schema", "provenance", "cameraXCoverage", "addressCameraXCoverage",
+        "cases", "syntheticLogicalHandoffs", "unknownCancelled",
+        "settingsAndNetworkEnabled", "additionalProtectedReads", "finalNative",
+    }
+    require(isinstance(value, dict) and set(value) == fields
+            and value["schema"] == "vizor.android-unified-scan-supplement.v2"
+            and value["provenance"] == "synthetic-logical-capture"
+            and value["cameraXCoverage"] == "none"
+            and value["addressCameraXCoverage"] is False, "wrong Android evidence")
     cases = value.get("cases")
     require(isinstance(cases, list) and len(cases) == 3, "missing address cases")
-    for item, name, title in zip(cases, CASES, TITLES):
-        require(item.get("case") == name and item.get("visibleTitle") == title, "wrong address UI result")
-        zero(item.get("native"), ["ownerPresent", "passivePresent", "addressOwnerPresent"])
+    handoffs = value.get("syntheticLogicalHandoffs")
+    require(isinstance(handoffs, list) and len(handoffs) == 4, "missing neutral input observations")
+    for index, row in enumerate(handoffs[:3]):
+        ANDROID["validate_synthetic_address_handoff"](row)
+        item, name, title = cases[index], CASES[index], TITLES[index]
+        require(isinstance(item, dict) and set(item) == {"case", "visibleTitle", "native"}
+                and item["case"] == name and item["visibleTitle"] == title, "wrong address UI result")
+        native = item["native"]
+        require(isinstance(native, dict)
+                and set(native) == {"ownerPresent", "passivePresent", "addressOwnerPresent", "capture"},
+                "address native result shape changed")
+        zero(native, ["ownerPresent", "passivePresent", "addressOwnerPresent"])
+        ANDROID["validate_synthetic_capture_snapshot"](native["capture"], handoffs[:index + 1])
+    ANDROID["validate_synthetic_unknown_handoff"](handoffs[3])
     require(value.get("unknownCancelled") is True and value.get("settingsAndNetworkEnabled") is True,
             "unknown cancellation/Settings did not complete")
     require(type(value.get("additionalProtectedReads")) is int and value["additionalProtectedReads"] == 0,
             "address/unknown supplement read protected custody")
-    zero(value.get("finalNative"), ["ownerPresent", "passivePresent", "addressOwnerPresent"])
-    handoffs = value.get("handoffs")
-    require(isinstance(handoffs, list) and len(handoffs) == 4, "missing neutral input observations")
-    for index, row in enumerate(handoffs):
-        require(row.get("cameraAuthorized") is True and type(row.get("neutralFragments")) is int
-                and row["neutralFragments"] == 1 and type(row.get("closedCount")) is int and row["closedCount"] == 1 and row.get("stopEvidence") == "CLOSED", "no native CLOSED receipt")
-        if index < 3:
-            require(row.get("hiddenAdoptionObserved") is True and row.get("selection") == "address"
-                    and row.get("firstFragmentReinjected") is False, "address bypassed unified adoption")
-        else:
-            require(row.get("unsupportedObserved") is True and row.get("retiredWithoutSelection") is True,
-                    "unknown QR was not observed and retired")
+    final = value.get("finalNative")
+    require(isinstance(final, dict)
+            and set(final) == {"ownerPresent", "passivePresent", "addressOwnerPresent", "capture"},
+            "final Android native result shape changed")
+    zero(final, ["ownerPresent", "passivePresent", "addressOwnerPresent"])
+    ANDROID["validate_synthetic_capture_snapshot"](final["capture"], handoffs)
 
 
 def validate_ios(value: dict) -> None:
-    require(value.get("schema") == "seal.ios-app-review.v1" and value.get("cameraAuthorization") == 3,
+    require(value.get("schema") == "seal.ios-unified-scan-supplement.v2"
+            and value.get("syntheticOnly") == IOS["SUPPLEMENT_SYNTHETIC_ONLY"]
+            and value.get("cameraAuthorization") == 3,
             "missing real authorized iOS application evidence")
     rows = value.get("unifiedHandoffs")
     require(isinstance(rows, list) and len(rows) == 4, "missing iOS unified observations")
-    for index, row in enumerate(rows):
-        require(row.get("cameraAuthorized") is True and type(row.get("neutralFragments")) is int and row["neutralFragments"] == 1,
-                "neutral input was not authorized")
-        if index < 3:
-            require(row.get("closedCount") == 1 and row.get("stopConfirmed") is True
-                    and row.get("stopEvidence") == "CLOSED" and row.get("hiddenAdoptionObserved") is True
-                    and row.get("selectedAckObserved") is True and row.get("selection") == "address"
-                    and row.get("firstFragmentReinjected") is False, "missing CLOSED/hidden/address selection")
-        else:
-            require(row.get("unsupportedObserved") is True, "unknown QR never reached native classifier")
+    for row in rows[:3]:
+        IOS["validate_ios_address_handoff"](row)
+    IOS["validate_ios_unknown_handoff"](rows[3])
     exits = value.get("unifiedExits")
     require(isinstance(exits, list) and len(exits) == 5, "missing address/cancel/Settings native exit witnesses")
+    exit_fields = {
+        "canonicalOwnerPresent", "addressOwnerPresent", "sharedOwnerPresent",
+        "unifiedOwnerPresent", "unifiedPassivePresent", "cameraOwnerPresent",
+        "vaultBusy", "additionalProtectedReads",
+    }
     for row in exits:
+        require(isinstance(row, dict) and set(row) == exit_fields, "iOS native exit shape changed")
         zero(row, ["canonicalOwnerPresent", "addressOwnerPresent", "sharedOwnerPresent", "unifiedOwnerPresent",
                    "unifiedPassivePresent", "cameraOwnerPresent", "vaultBusy"])
         require(type(row.get("additionalProtectedReads")) is int and row["additionalProtectedReads"] == 0,

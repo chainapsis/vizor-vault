@@ -27,6 +27,21 @@ HEX64_RE = re.compile(r"[0-9a-f]{64}")
 CAPTURE_POLICY = {"PreferredScreenCaptureFormat": "screenshot",
                   "SystemAttachmentLifetime": "keepNever",
                   "UserAttachmentLifetime": "keepAlways"}
+SIGNING_SYNTHETIC_ONLY = [
+    "vault custody", "authentication", "decoded camera frames",
+    "logical camera lifecycle events",
+]
+SUPPLEMENT_SYNTHETIC_ONLY = ["decoded camera frames", "logical camera lifecycle events"]
+
+IOS_CAPTURE_BASE_FIELDS = {
+    "cameraAuthorized", "evidenceScope", "physicalCameraEvidence", "neutralFragments",
+    "logicalLifecycleOrder", "captureInstalled", "captureToken", "captureViewId",
+    "captureGeneration", "sourceEpoch", "sourceHandle",
+}
+IOS_CAPTURE_CLOSED_FIELDS = {
+    "captureFactsClosed", "wasRunning", "closedCount", "stopConfirmed", "stopEvidence",
+    "rootReleased", "releasedCaptureToken",
+}
 
 CASES = {
     "ios-ordinary-completion": {
@@ -514,9 +529,136 @@ def validate_final_home(value: object) -> dict:
     return value
 
 
+def _exact_int(value: object, *, minimum: int = 0) -> bool:
+    return type(value) is int and value >= minimum
+
+
+def _validate_ios_capture_base(record: object, expected_fields: set[str]) -> dict:
+    if not isinstance(record, dict) or set(record) != expected_fields:
+        raise AdapterError("iOS unified logical-capture evidence shape changed")
+    if (record["cameraAuthorized"] is not True
+            or record["evidenceScope"] != "synthetic_logical_capture"
+            or record["physicalCameraEvidence"] is not False
+            or not _exact_int(record["neutralFragments"], minimum=1)
+            or record["neutralFragments"] != 1
+            or record["captureInstalled"] is not True
+            or not _exact_int(record["captureToken"], minimum=1)
+            or not _exact_int(record["captureViewId"])
+            or not _exact_int(record["captureGeneration"])
+            or not _exact_int(record["sourceEpoch"], minimum=1)
+            or not isinstance(record["sourceHandle"], str)
+            or HEX64_RE.fullmatch(record["sourceHandle"]) is None
+            or not isinstance(record["logicalLifecycleOrder"], list)
+            or any(not isinstance(item, str) or not item
+                   for item in record["logicalLifecycleOrder"])):
+        raise AdapterError("iOS unified logical-capture origin is invalid")
+    return record
+
+
+def _validate_ios_capture_closed(record: dict) -> None:
+    if (record["captureFactsClosed"] is not True
+            or record["wasRunning"] is not True
+            or not _exact_int(record["closedCount"], minimum=1)
+            or record["closedCount"] != 1
+            or record["stopConfirmed"] is not True
+            or record["stopEvidence"] != "CLOSED"
+            or record["rootReleased"] is not True
+            or record["releasedCaptureToken"] != record["captureToken"]
+            or type(record["releasedCaptureToken"]) is not int):
+        raise AdapterError("iOS unified logical-capture close/drain/release is invalid")
+
+
+def validate_ios_request_handoff(record: object, frame_count: int) -> None:
+    fields = IOS_CAPTURE_BASE_FIELDS | IOS_CAPTURE_CLOSED_FIELDS | {
+        "sourceFenced", "hiddenAdoptionObserved", "selection", "terminalCapture",
+        "selectedAckObserved", "sameCaptureTransferred", "selectedEpoch",
+        "selectedTailFirstOrdinal", "selectedTailCount", "firstFragmentReinjected",
+        "selectedHandle", "sameStableSessionAttested", "selectedCaptureToken",
+        "selectedCaptureViewId", "selectedCaptureGeneration",
+    }
+    value = _validate_ios_capture_base(record, fields)
+    _validate_ios_capture_closed(value)
+    if (not _exact_int(frame_count, minimum=2)
+            or value["sourceFenced"] is not True
+            or value["hiddenAdoptionObserved"] is not True
+            or value["selection"] != "request"
+            or value["terminalCapture"] is not False
+            or value["selectedAckObserved"] is not True
+            or value["sameCaptureTransferred"] is not True
+            or value["sameStableSessionAttested"] is not True
+            or not isinstance(value["selectedHandle"], str)
+            or HEX64_RE.fullmatch(value["selectedHandle"]) is None
+            or value["selectedHandle"] == value["sourceHandle"]
+            or value["selectedCaptureToken"] != value["captureToken"]
+            or type(value["selectedCaptureToken"]) is not int
+            or value["selectedCaptureViewId"] != value["captureViewId"]
+            or type(value["selectedCaptureViewId"]) is not int
+            or value["selectedCaptureGeneration"] != value["captureGeneration"]
+            or type(value["selectedCaptureGeneration"]) is not int
+            or not _exact_int(value["selectedEpoch"], minimum=2)
+            or value["selectedEpoch"] != value["sourceEpoch"] + 1
+            or not _exact_int(value["selectedTailFirstOrdinal"], minimum=1)
+            or value["selectedTailFirstOrdinal"] != 2
+            or not _exact_int(value["selectedTailCount"])
+            or value["selectedTailCount"] != frame_count - 1
+            or value["firstFragmentReinjected"] is not False
+            or value["logicalLifecycleOrder"] != [
+                "captureInstalled", "sourceFenced", "nativePrefixConsumed",
+                "sameCaptureTransferred", "nativeSelectionAckAccepted", "selectedTailResumed",
+                "captureClosedAppDrained", "syntheticCameraClosed",
+                "renderedPresentationHidden", "captureRootReleased",
+            ]):
+        raise AdapterError("iOS partial request did not preserve one selected capture and tail")
+
+
+def validate_ios_address_handoff(record: object) -> None:
+    fields = IOS_CAPTURE_BASE_FIELDS | IOS_CAPTURE_CLOSED_FIELDS | {
+        "sourceFenced", "hiddenAdoptionObserved", "selection", "terminalCapture",
+        "selectedAckObserved", "firstFragmentReinjected", "selectedHandle",
+    }
+    value = _validate_ios_capture_base(record, fields)
+    _validate_ios_capture_closed(value)
+    if (value["sourceFenced"] is not True
+            or value["hiddenAdoptionObserved"] is not True
+            or value["selection"] != "address"
+            or value["terminalCapture"] is not True
+            or value["selectedAckObserved"] is not True
+            or not isinstance(value["selectedHandle"], str)
+            or HEX64_RE.fullmatch(value["selectedHandle"]) is None
+            or value["selectedHandle"] == value["sourceHandle"]
+            or value["firstFragmentReinjected"] is not False
+            or value["logicalLifecycleOrder"] != [
+                "captureInstalled", "sourceFenced", "captureClosedAppDrained",
+                "syntheticCameraClosed", "nativePrefixConsumed",
+                "nativeSelectionAckAccepted", "renderedPresentationHidden",
+                "captureRootReleased",
+            ]):
+        raise AdapterError("iOS address handoff did not close/drain before native adoption and rendered release")
+
+
+def validate_ios_unknown_handoff(record: object) -> None:
+    fields = IOS_CAPTURE_BASE_FIELDS | {
+        "unsupportedObserved", "captureFactsClosed", "wasRunning",
+        "rootReleased", "releasedCaptureToken",
+    }
+    value = _validate_ios_capture_base(record, fields)
+    if (value["unsupportedObserved"] is not True
+            or value["captureFactsClosed"] is not True
+            or value["wasRunning"] is not True
+            or value["rootReleased"] is not True
+            or value["releasedCaptureToken"] != value["captureToken"]
+            or type(value["releasedCaptureToken"]) is not int
+            or value["logicalLifecycleOrder"] != [
+                "captureInstalled", "unsupportedObserved", "captureClosedAppDrained",
+                "renderedSourceHidden", "captureRootReleased",
+            ]):
+        raise AdapterError("iOS rejected neutral capture did not drain and release exactly")
+
+
 def validate_app_evidence(value: object, profile: str) -> None:
-    if (not isinstance(value, dict) or value.get("schema") != "seal.ios-signing-round-app-e2e.v1"
-            or value.get("network") != "testnet"):
+    if (not isinstance(value, dict) or value.get("schema") != "seal.ios-signing-round-app-e2e.v2"
+            or value.get("network") != "testnet"
+            or value.get("syntheticOnly") != SIGNING_SYNTHETIC_ONLY):
         raise AdapterError("missing actual signing-round application evidence")
     signing = value.get("signingRound")
     expected_count = 2 if profile == "two-round" else 1
@@ -529,13 +671,9 @@ def validate_app_evidence(value: object, profile: str) -> None:
     validate_final_home(signing.get("finalHome"))
     handoffs = signing.get("unifiedHandoffs")
     count = {"ordinary": 9, "two-round": 10, "voting-single": 12, "voting-multi": 23}[profile]
-    expected_handoff = {"cameraAuthorized": True, "neutralFragments": 1, "closedCount": 1,
-                        "stopConfirmed": True, "stopEvidence": "CLOSED", "hiddenAdoptionObserved": True,
-                        "selection": "request", "selectedAckObserved": True, "selectedTailFirstOrdinal": 2,
-                        "selectedTailCount": count - 1, "firstFragmentReinjected": False}
-    if (not isinstance(handoffs, list) or len(handoffs) != 1 or handoffs[0] != expected_handoff
-            or any(type(handoffs[0].get(k)) is not type(v) for k, v in expected_handoff.items())):
-        raise AdapterError("missing exact CLOSED/hidden/native-only first-fragment handoff")
+    if not isinstance(handoffs, list) or len(handoffs) != 1:
+        raise AdapterError("missing exact iOS unified logical-capture handoff")
+    validate_ios_request_handoff(handoffs[0], count)
 
 
 def collect_attachments(result: Path, leaf_id: str, output: Path) -> tuple[Path, list[dict]]:
