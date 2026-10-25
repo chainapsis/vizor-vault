@@ -51,7 +51,12 @@ final class SelectedScanStateTests: XCTestCase {
     XCTAssertEqual(state.phase, .scanning)
     XCTAssertTrue(state.publishReady(.init(unique: 3, expected: 3), captureClosed: { true }))
     let revision = state.revision
-    XCTAssertTrue(state.publishReady(.init(unique: 3, expected: 3), captureClosed: { true }))
+    var closeChecks = 0
+    XCTAssertTrue(state.publishReady(.init(unique: 3, expected: 3), captureClosed: {
+      closeChecks += 1
+      return false
+    }))
+    XCTAssertEqual(closeChecks, 0)
     XCTAssertEqual(state.revision, revision)
   }
 

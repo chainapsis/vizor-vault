@@ -76,8 +76,9 @@ final class IOSSelectedScanMailbox {
   @discardableResult
   func publishReady(_ value: Progress, captureClosed: () -> Bool) -> Bool {
     precondition(Thread.isMainThread)
-    guard !retired, value.valid, captureClosed() else { return false }
+    guard !retired, value.valid else { return false }
     if phase == .scanReady { return progress == value }
+    guard captureClosed() else { return false }
     guard phase == .scanning, value.unique >= progress.unique,
           progress.expected == 0 || value.expected == progress.expected, advance() else { return false }
     progress = value; phase = .scanReady; notify(); return true

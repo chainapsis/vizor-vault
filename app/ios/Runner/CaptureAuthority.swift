@@ -47,9 +47,7 @@ final class IOSCaptureCleanupRecord {
   }
   let identity: IOSStableCaptureIdentity
   let source: IOSCaptureConsumer
-  let deadline: TimeInterval
   private let lock = NSLock()
-  private let now: () -> TimeInterval
   private let stop: (IOSCaptureCleanupRecord) -> Void
   private var consumer: IOSCaptureConsumer
   private var sourceFenced = false
@@ -66,11 +64,10 @@ final class IOSCaptureCleanupRecord {
   private var fault = false
   private var primaryCode: String?
 
-  init(identity: IOSStableCaptureIdentity, source: IOSCaptureConsumer, deadline: TimeInterval,
-       now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+  init(identity: IOSStableCaptureIdentity, source: IOSCaptureConsumer,
        stop: @escaping (IOSCaptureCleanupRecord) -> Void) {
     self.identity = identity; self.source = source; self.consumer = source
-    self.deadline = deadline; self.now = now; self.stop = stop
+    self.stop = stop
   }
 
   var currentConsumer: IOSCaptureConsumer { synchronized { consumer } }
@@ -129,7 +126,8 @@ final class IOSCaptureCleanupRecord {
             sourceFenced, sourceSentinel, tickets.isEmpty,
             selected.id == source.id, selected.handle != source.handle,
             IOSUnifiedScanCommand.identity(selected.handle) != nil,
-            selected.purpose == .requestReview, source.epoch < UInt64.max,
+            (selected.purpose == .requestReview || selected.purpose == .receiveAddress),
+            source.epoch < UInt64.max,
             selected.epoch == source.epoch + 1 else { return nil }
       let value = IOSUnifiedCaptureTransfer(capture: identity, source: source, selected: selected)
       transfer = value; consumer = selected; return value
@@ -153,7 +151,6 @@ final class IOSCaptureCleanupRecord {
                     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     lock.lock()
     guard expected == consumer || expected == source else { lock.unlock(); completion(.failure(.cancelled)); return }
-    if now() >= deadline, !closed { fault = true; if primaryCode == nil { primaryCode = "capture_cleanup" } }
     if fault { lock.unlock(); completion(.failure(.storage)); return }
     if closed { lock.unlock(); completion(.success(())); return }
     waiters.append(completion)
@@ -165,10 +162,6 @@ final class IOSCaptureCleanupRecord {
   func mark(_ fact: Fact, capture expected: IOSStableCaptureIdentity) -> Bool {
     lock.lock()
     guard expected == identity, closing, !fault, !hidden else { lock.unlock(); return false }
-    guard now() < deadline else {
-      fault = true; if primaryCode == nil { primaryCode = "capture_cleanup" }
-      let callbacks = finishLocked(); lock.unlock(); deliver(callbacks); return false
-    }
     switch fact {
     case .mainConcealed: break
     case .configurationSealed: guard facts.contains(.mainConcealed) else { lock.unlock(); return false }
@@ -197,9 +190,6 @@ final class IOSCaptureCleanupRecord {
   func acknowledgeHidden(consumer expected: IOSCaptureConsumer) -> Bool {
     synchronized {
       guard expected == consumer, closed, !fault else { return false }
-      guard now() < deadline else {
-        fault = true; if primaryCode == nil { primaryCode = "capture_cleanup" }; return false
-      }
       hidden = true; return true
     }
   }
@@ -247,7 +237,7 @@ final class IOSCaptureCleanupRegistry {
   }
   func sourceCancellation(_ expected: IOSCaptureConsumer) -> IOSCaptureCleanupRecord? {
     lock.lock(); defer { lock.unlock() }
-    guard let record, record.source == expected, alias != .reconciled else { return nil }
+    guard let record, record.source == expected, alias == .active else { return nil }
     alias = .cancelConsumed; return record
   }
   func selectedRecord(_ expected: IOSCaptureConsumer) -> IOSCaptureCleanupRecord? {
