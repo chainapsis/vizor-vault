@@ -1,5 +1,6 @@
 package com.chainapsis.seal
 
+import io.flutter.plugin.common.StandardMessageCodec
 import java.nio.ByteBuffer
 import org.junit.Assert.*
 import org.junit.Test
@@ -23,7 +24,8 @@ private class UnifiedScheduler : VaultScheduler {
 }
 
 class UnifiedScanCoordinatorTest {
-    private class Fixture(val timed: Boolean = false, var ready: Boolean = false, val withCapture: Boolean = true) {
+    private class Fixture(val timed: Boolean = false, var ready: Boolean = false, val withCapture: Boolean = true,
+        val registrationElapsed: Long = 0) {
         val id = "1".repeat(64); val alias = "2".repeat(64); val selectedAlias = "3".repeat(64)
         val scheduler = UnifiedScheduler()
         val gate = AndroidVaultStorageGate(); val root = gate.reserveOwner()
@@ -93,6 +95,7 @@ class UnifiedScanCoordinatorTest {
         val coordinator = AndroidUnifiedScanCoordinator(scheduler, native, target, { foreground }, {
             registrations++
             val begun = cameras.beginScan(it, CameraPurpose.UNIFIED)
+            scheduler.clock += registrationElapsed
             if (begun && withCapture) {
                 val admission = cameras.reserve(42, it)!!; physical = admission
                 captureUse = root.acquireUse()
@@ -130,6 +133,35 @@ class UnifiedScanCoordinatorTest {
         fun ack(selection: String = "request") = coordinator.selection(command("acknowledgeUnifiedScanSelection").copy(selection = selection, selectedHandle = selectedAlias))
         fun cancel(done: (Result<Map<String, Any?>>) -> Unit) = coordinator.cancel(command("cancelUnifiedScan"), done)
         fun hidden(done: (Result<Map<String, Any?>>) -> Unit) = coordinator.cancelledHidden(command("acknowledgeUnifiedScanCancelledHidden"), done)
+    }
+
+    @Test fun startReplyMatchesStrictDartSessionEnvelopeAfterPlatformCodecDelivery() {
+        for (timed in listOf(false, true)) {
+            val f = Fixture(timed = timed, registrationElapsed = 17)
+            val encoded = StandardMessageCodec.INSTANCE.encodeMessage(f.start())!!
+            encoded.flip()
+            val delivered = StandardMessageCodec.INSTANCE.decodeMessage(encoded) as Map<*, *>
+            // UnifiedScanSession.fromReply requires exactly these keys, including phase.
+            assertEquals(setOf("version", "id", "handle", "generation", "phase", "lifetime"), delivered.keys)
+            assertEquals(1, delivered["version"])
+            assertEquals(f.id, delivered["id"])
+            assertEquals(f.alias, delivered["handle"])
+            assertEquals("scanning", delivered["phase"])
+            assertEquals(1L, delivered["generation"])
+            assertEquals(f.coordinator.captureSourceGeneration(f.alias), delivered["generation"])
+            assertEquals(if (timed) mapOf("kind" to "timed", "remainingMs" to 83)
+                else mapOf("kind" to "untimed"), delivered["lifetime"])
+            assertTrue(f.coordinator.allowsCamera(f.alias))
+        }
+    }
+
+    @Test fun cancellationReplyDoesNotAcquireTheStartOnlyPhaseField() {
+        val f = Fixture(); f.start()
+        var cancelled: Result<Map<String, Any?>>? = null
+        f.cancel { cancelled = it }; f.stopped()
+        val reply = cancelled!!.getOrThrow()
+        assertEquals(setOf("version", "id", "handle", "generation", "status"), reply.keys)
+        assertEquals("revoked", reply["status"])
     }
 
     @Test fun unknownInputDoesNotStopOrSelectAndGuidanceIsDeduplicated() {

@@ -106,7 +106,7 @@ internal class AndroidUnifiedScanCoordinator(
                 current.timer = scheduler.timeout(remaining.toLong()) { if (operation === current) retire(current, VaultFailureCode.EXPIRED) }
             }
             live(current)
-            current.key.base() + mapOf("lifetime" to lifetime(current))
+            current.key.base() + mapOf("phase" to "scanning", "lifetime" to lifetime(current))
         } catch (failure: Exception) { current.unpublished = true; retire(current, code(failure)); throw failure }
     }
 
