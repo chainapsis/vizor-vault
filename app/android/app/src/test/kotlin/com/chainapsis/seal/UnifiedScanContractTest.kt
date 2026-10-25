@@ -16,7 +16,7 @@ class UnifiedScanContractTest {
 
     @Test fun exactMethodsRequireNonzeroIdentitiesPositiveIntegerGenerationAndClosedKeys() {
         assertNotNull(UnifiedScanCommand.parse("startUnifiedScan", mapOf("version" to 1, "id" to id)))
-        for (method in listOf("acknowledgeUnifiedScanHidden", "cancelUnifiedScan", "acknowledgeUnifiedScanCancelledHidden")) {
+        for (method in listOf("adoptUnifiedScan", "cancelUnifiedScan", "acknowledgeUnifiedScanCancelledHidden")) {
             assertNotNull(UnifiedScanCommand.parse(method, command()))
             for (value in listOf<Any>(0, -1, 1.0, true, "7")) {
                 assertNull(UnifiedScanCommand.parse(method, command() + ("generation" to value)))
@@ -29,6 +29,28 @@ class UnifiedScanContractTest {
         assertNull(UnifiedScanCommand.parse("acknowledgeUnifiedScanSelection", command("selection" to "other", "selectedHandle" to selected)))
         assertNull(UnifiedScanCommand.parse("startUnifiedScan", mapOf("version" to true, "id" to id)))
         assertNull(UnifiedScanCommand.parse("startUnifiedScan", mapOf("version" to 1, "id" to "0".repeat(64))))
+    }
+
+    @Test fun oldAdoptionNameIsRejectedInsteadOfFallingBack() {
+        assertNull(UnifiedScanCommand.parse("acknowledgeUnifiedScanHidden", command()))
+    }
+
+    @Test fun selectedReadsConsumesAndPresentationHaveClosedDistinctSchemas() {
+        val selectedIdentity = mapOf<String, Any>("version" to 1, "id" to id, "handle" to selected)
+        assertNotNull(UnifiedScanCommand.parse("readSelectedScanState", selectedIdentity))
+        assertNull(UnifiedScanCommand.parse("readSelectedScanState", selectedIdentity + ("generation" to 1)))
+        assertNull(UnifiedScanCommand.parse("readSelectedScanState", selectedIdentity + ("payload" to "forbidden")))
+        assertNotNull(UnifiedScanCommand.parse("consumeSelectedScanState", selectedIdentity + ("revision" to 1)))
+        for (revision in listOf<Any>(0, -1, true, 1.0, "1", 2147483648L)) {
+            assertNull(UnifiedScanCommand.parse("consumeSelectedScanState", selectedIdentity + ("revision" to revision)))
+        }
+        assertNull(UnifiedScanCommand.parse("consumeSelectedScanState", selectedIdentity))
+        for (kind in listOf("request", "address")) {
+            assertNotNull(UnifiedScanCommand.parse("acknowledgeScanPresentation", selectedIdentity + ("selection" to kind)))
+        }
+        assertNull(UnifiedScanCommand.parse("acknowledgeScanPresentation", selectedIdentity + ("selection" to "other")))
+        assertNull(UnifiedScanCommand.parse("acknowledgeScanPresentation", selectedIdentity + mapOf("selection" to "request", "generation" to 1)))
+        assertNull(UnifiedScanCommand.parse("readSelectedScanState", selectedIdentity + ("handle" to "0".repeat(64))))
     }
 
     @Test fun roundAdoptionConsumesPostReplayPacketsWithoutTreatingPendingAsBeginFailure() {

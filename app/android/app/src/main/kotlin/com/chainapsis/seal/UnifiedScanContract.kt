@@ -8,17 +8,38 @@ internal fun unifiedIdentity(value: Any?): String? = (value as? String)?.takeIf 
 
 internal data class UnifiedScanCommand(
     val method: String, val id: String, val handle: String? = null, val generation: Long? = null,
-    val selection: String? = null, val selectedHandle: String? = null,
+    val selection: String? = null, val selectedHandle: String? = null, val revision: Int? = null,
 ) {
     companion object {
-        val methods = setOf("startUnifiedScan", "acknowledgeUnifiedScanHidden", "acknowledgeUnifiedScanSelection",
-            "cancelUnifiedScan", "acknowledgeUnifiedScanCancelledHidden")
+        val methods = setOf("startUnifiedScan", "adoptUnifiedScan", "acknowledgeUnifiedScanSelection",
+            "cancelUnifiedScan", "acknowledgeUnifiedScanCancelledHidden", "readSelectedScanState",
+            "consumeSelectedScanState", "acknowledgeScanPresentation")
         fun parse(method: String, value: Any?): UnifiedScanCommand? {
             if (method !in methods) return null
             val source = value as? Map<*, *> ?: return null
             if (source["version"] !is Int || source["version"] != 1) return null
             val id = unifiedIdentity(source["id"]) ?: return null
             if (method == "startUnifiedScan") return if (source.keys == setOf("version", "id")) UnifiedScanCommand(method, id) else null
+            if (method in setOf("readSelectedScanState", "consumeSelectedScanState", "acknowledgeScanPresentation")) {
+                val extras = when (method) {
+                    "consumeSelectedScanState" -> setOf("revision")
+                    "acknowledgeScanPresentation" -> setOf("selection")
+                    else -> emptySet()
+                }
+                if (source.keys != setOf("version", "id", "handle") + extras) return null
+                val handle = unifiedIdentity(source["handle"]) ?: return null
+                val revision = if (method == "consumeSelectedScanState") {
+                    when (val raw = source["revision"]) {
+                        is Int -> raw.toLong()
+                        is Long -> raw
+                        else -> return null
+                    }.takeIf { it in 1..Int.MAX_VALUE.toLong() }?.toInt() ?: return null
+                } else null
+                val selection = if (method == "acknowledgeScanPresentation") {
+                    (source["selection"] as? String)?.takeIf { it in setOf("request", "address") } ?: return null
+                } else null
+                return UnifiedScanCommand(method, id, handle, selection = selection, revision = revision)
+            }
             val extras = if (method == "acknowledgeUnifiedScanSelection") setOf("selection", "selectedHandle") else emptySet()
             if (source.keys != setOf("version", "id", "handle", "generation") + extras) return null
             val handle = unifiedIdentity(source["handle"]) ?: return null
