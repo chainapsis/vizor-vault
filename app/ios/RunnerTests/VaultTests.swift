@@ -4211,8 +4211,10 @@ final class VaultTests: XCTestCase {
     let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: sessions)
+    var nativeCancels = 0
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
-      testPresentationSafe: { true }, testCameraAuthorized: { true })
+      testPresentationSafe: { true }, testCameraAuthorized: { true },
+      testSigningRoundCancelIntake: { _ in nativeCancels += 1; return 0 })
     let messenger = NativeBridgeTestMessenger()
     onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
     create(coordinator)
@@ -4265,14 +4267,29 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(presentation.hasPresentation)
     XCTAssertTrue(presentation.matches(id: id, handle: selected, selection: "request"))
 
+    // Stale callers cannot consume another id or another selected handle.
+    for stale in [
+      ["version": 1, "id": String(repeating: "b", count: 64), "handle": selected],
+      ["version": 1, "id": id, "handle": String(repeating: "c", count: 64)],
+    ] as [[String: Any]] {
+      XCTAssertEqual((bridgeCall(messenger, "cancelSigningScan", stale) as? [String: Any])?["status"] as? String, "absent")
+      XCTAssertTrue(rounds.hasOwner)
+      XCTAssertTrue(presentation.matches(id: id, handle: selected, selection: "request"))
+    }
+    XCTAssertEqual(nativeCancels, 0)
+
     // The actual error/stop path releases the camera before Dart asks to cancel.
     bridge.scanPreviewCameraClosing(camera)
     bridge.releaseCamera(camera)
     bridge.scanPreviewCameraDrained(camera)
     XCTAssertFalse(rounds.hasOwner)
+    XCTAssertEqual(nativeCancels, 1, "Immediate native status 0 removes the stage before Dart cleanup")
     let cancelled = try XCTUnwrap(bridgeCall(messenger, "cancelSigningScan",
       ["version": 1, "id": id, "handle": selected]) as? [String: Any])
     XCTAssertEqual(cancelled["status"] as? String, "absent")
+    XCTAssertEqual((bridgeCall(messenger, "cancelSigningScan",
+      ["version": 1, "id": id, "handle": selected]) as? [String: Any])?["status"] as? String, "absent")
+    XCTAssertEqual(nativeCancels, 1)
     XCTAssertFalse(presentation.hasWork)
     XCTAssertTrue(presentation.isAbsent(id: id))
     XCTAssertFalse(coordinator.storageGate.hasForeignOwner(nil))
@@ -4282,7 +4299,11 @@ final class VaultTests: XCTestCase {
     let next = presentation.begin(id: String(repeating: "a", count: 64), admission: fresh,
       view: preview, root: nextRoot!, cancelWork: {}, expired: { _, _ in })
     XCTAssertNotNil(next, "Acknowledged camera-error cleanup must not leave a completed association that rejects the next neutral freeze")
-    if let next { presentation.clear(id: next.id) {}; presentation.finishedWork(next) }
+    if let next {
+      _ = bridgeCall(messenger, "cancelSigningScan", ["version": 1, "id": id, "handle": selected])
+      XCTAssertTrue(presentation.isCurrent(next), "Duplicate old cleanup must not clear a fresh presentation")
+      presentation.clear(id: next.id) {}; presentation.finishedWork(next)
+    }
   }
 
   func testSelectedCleanupBridgeRoutesAddressAndRequestTerminalSuccess() {

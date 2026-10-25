@@ -361,7 +361,10 @@ final class NativeBridge {
       }
     },
     cancelIntake: { [unowned self] scan in
-      self.rustAdmission.transition { vault_round_cancel_intake(scan) }
+      #if DEBUG
+      if let testSigningRoundCancelIntake { return testSigningRoundCancelIntake(scan) }
+      #endif
+      return self.rustAdmission.transition { vault_round_cancel_intake(scan) }
     },
     drainIntake: { [unowned self] scan, deadline, completion in
       self.rustQueue.async {
@@ -613,6 +616,7 @@ final class NativeBridge {
   private var testBeforeGenericDispatch: (() -> Void)?
   private var testGenericResult: ((Data?) -> Data?)?
   private var testGenericReset: (() -> Bool)?
+  private var testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)?
   var testUnifiedSelectedCleanupObserver: ((IOSUnifiedScanCommand.Selection, String, Bool) -> Void)?
   init(testVault: IOSVaultCoordinator, admission: IOSRustAdmission,
        testPresentationSafe: (() -> Bool)? = nil, testCameraAuthorized: (() -> Bool)? = nil,
@@ -620,6 +624,7 @@ final class NativeBridge {
        testInventoryObservation: (() -> IOSVaultInventoryObservation)? = nil,
        testBeforeGenericDispatch: (() -> Void)? = nil, testGenericResult: ((Data?) -> Data?)? = nil,
        testGenericReset: (() -> Bool)? = nil,
+       testSigningRoundCancelIntake: ((VaultNativeToken) -> UInt32)? = nil,
        testRetirements: IOSVaultRetirementRegistry = IOSVaultRetirementRegistry()) {
     vault = testVault
     retirements = testRetirements
@@ -632,6 +637,7 @@ final class NativeBridge {
     self.testBeforeGenericDispatch = testBeforeGenericDispatch
     self.testGenericResult = testGenericResult
     self.testGenericReset = testGenericReset
+    self.testSigningRoundCancelIntake = testSigningRoundCancelIntake
   }
   #endif
 
