@@ -4182,6 +4182,20 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     }
   }, stopSharedSpend: { [weak self] stopped in
     guard let self else { return }
+    if let record = self.captureRecord {
+      self.terminalCloseRequested = true
+      record.closeAndJoin(consumer: record.currentConsumer) { [weak self] result in
+        DispatchQueue.main.async {
+          guard let self, (try? result.get()) != nil,
+                self.bridge.confirmSharedSpendCameraStopped(self.admission) else {
+            self?.coordinator.invalidate()
+            return
+          }
+          stopped()
+        }
+      }
+      return
+    }
     IOSQrTerminalCameraStop.sharedSpend(
       stopPhysical: { completion in
         self.stopFixture { _ in completion() }
