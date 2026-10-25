@@ -73,7 +73,7 @@ class SigningUiAndroidTest(unittest.TestCase):
         self.assertEqual(sha, MODULE.digest(self.resources))
 
     def test_instrumentation_requires_one_success_and_one_evidence_value(self):
-        evidence = {"schema": "seal.android-signing-round-app-e2e.v1"}
+        evidence = {"schema": "seal.android-signing-round-app-e2e.v2"}
         line = json.dumps(evidence, separators=(",", ":"))
         raw = f"INSTRUMENTATION_RESULT: signingRoundEvidence={line}\nINSTRUMENTATION_CODE: -1\n"
         self.assertEqual(MODULE.parse_instrumentation(raw), evidence)
@@ -136,9 +136,10 @@ class SigningUiAndroidTest(unittest.TestCase):
                     "responseCryptographicVerification": "pending-independent-host-verifier",
                 })
         voting = invocation.startswith("voting-")
+        handoffs = self.handoffs(invocation)
         evidence = {
-            "schema": "seal.android-signing-round-app-e2e.v1",
-            "syntheticOnly": ["vault custody", "authentication", "decoded camera frames"],
+            "schema": "seal.android-signing-round-app-e2e.v2",
+            "syntheticOnly": MODULE.SIGNING_SYNTHETIC_ONLY,
             "network": "testnet", "profile": MODULE.PROFILES[invocation] or "all",
             "pairingSha256": MODULE.PAIRING_SHA256,
             "hiddenOpen": None, "hiddenPairing": None, "hiddenBackground": None,
@@ -147,8 +148,12 @@ class SigningUiAndroidTest(unittest.TestCase):
             "doneTerminallyRetiresOwner": True,
             "continuationUsesPrivateNativePrefix": not voting,
             "votingReviewValidated": voting,
-            "finalNative": {"ownerPresent": False, "passivePresent": False, "addressOwnerPresent": False, "selectedOwnerCount": 0},
-            "unifiedHandoffs": self.handoffs(invocation),
+            "finalNative": {
+                "ownerPresent": False, "passivePresent": False,
+                "addressOwnerPresent": False, "selectedOwnerCount": 0,
+                "capture": self.capture_snapshot(handoffs),
+            },
+            "syntheticLogicalHandoffs": handoffs,
         }
         return apk, evidence
 
@@ -157,20 +162,93 @@ class SigningUiAndroidTest(unittest.TestCase):
         counts = {"ordinary": [9, 3, 10], "continuation": [10],
                   "voting-single": [12], "voting-multi": [23]}[invocation]
         result = []
-        for count in counts:
-            row = {"cameraAuthorized": True, "neutralFragments": 1, "closedCount": 1, "stopEvidence": "CLOSED"}
-            row.update(hiddenAdoptionObserved=True, selection="request", selectedTailFirstOrdinal=2,
-                       selectedTailCount=count - 1, firstFragmentReinjected=False)
+        direct_index = {"ordinary": 2, "continuation": 0}.get(invocation)
+        for index, count in enumerate(counts):
+            token, view, generation = index + 1, index + 11, index
+            row = {
+                "cameraAuthorized": True,
+                "evidenceScope": "synthetic_logical_capture",
+                "origin": "unified",
+                "neutralFragments": 1,
+                "physicalToken": token,
+                "physicalGeneration": generation,
+                "physicalViewId": view,
+                "sourceHandle": f"{index + 1:064x}",
+                "viewCount": 1,
+                "bindCount": 1,
+                "startCount": 1,
+                "replacementViewAttempted": False,
+                "selection": "request",
+                "consumerEpoch": 2,
+                "samePhysicalAdmission": True,
+                "immutableOrigin": True,
+                "selectedHandle": f"{index + 101:064x}",
+                "selectedPurpose": "SHARED_SPEND",
+                "selectedToken": token,
+                "selectedViewId": view,
+                "selectedGeneration": generation,
+                "selectedTailFirstOrdinal": 2,
+                "selectedTailCount": count - 1,
+                "selectedPlatformResultCount": 0,
+                "firstFragmentReinjected": False,
+                "closedCount": 1,
+                "syntheticPumpWasRunning": True,
+                "syntheticCoordinatorStopResult": "CLOSED",
+                "captureCloseRequested": True,
+                "syntheticLogicalClosureOrder": MODULE.SYNTHETIC_LOGICAL_CLOSE_ORDER.copy(),
+                "appWorkDrained": True,
+                "selectedMailboxRead": True,
+                "selectedMailboxRevision": count,
+                "selectedMailboxPhase": "scanReady",
+                "selectedMailboxConsumed": True,
+                "hiddenAdoptionObserved": True,
+                "presentationAckExact": True,
+                "presentationReleased": True,
+                "hostReleasedAfterAck": True,
+            }
+            if index == direct_index:
+                row.update(directRoundOriginDistinct=True,
+                           directRoundPhysicalTokenDistinct=True,
+                           directRoundViewId=view + 100)
             result.append(row)
         return result
 
-    def test_unified_handoff_requires_real_stop_hidden_and_no_first_fragment_reinjection(self):
-        for key, bad in (("closedCount", 0), ("stopEvidence", "NEVER_STARTED"),
+    @staticmethod
+    def capture_snapshot(records):
+        return {
+            "schema": "vizor.sm25.synthetic-logical-capture.v2",
+            "physicalCameraEvidence": False,
+            "activeCapture": False,
+            "captureCount": len(records),
+            "allReleased": True,
+            "syntheticCaptureResourcesReleased": True,
+            "records": copy.deepcopy(records),
+        }
+
+    def test_unified_handoff_requires_exact_logical_identity_drain_mailbox_and_tail(self):
+        for key, bad in (("closedCount", 0), ("syntheticCoordinatorStopResult", "NEVER_STARTED"),
                          ("hiddenAdoptionObserved", False), ("firstFragmentReinjected", True),
-                         ("selectedTailFirstOrdinal", 1), ("cameraAuthorized", False)):
+                         ("selectedTailFirstOrdinal", 1), ("cameraAuthorized", False),
+                         ("selectedToken", 8), ("selectedViewId", 12),
+                         ("selectedGeneration", 1), ("consumerEpoch", 1),
+                         ("selectedMailboxRevision", 9), ("selectedMailboxPhase", "partial"),
+                         ("selectedMailboxConsumed", False), ("presentationReleased", False),
+                         ("replacementViewAttempted", True)):
             rows = self.handoffs("continuation")
             rows[0][key] = bad
             with self.subTest(key=key), self.assertRaises(MODULE.AdapterError):
+                MODULE.validate_unified_handoffs(rows, "continuation")
+
+        for mutate in (
+            lambda row: row.update(extra=True),
+            lambda row: row.pop("appWorkDrained"),
+            lambda row: row["syntheticLogicalClosureOrder"].reverse(),
+            lambda row: row.update(directRoundViewId=row["physicalViewId"]),
+            lambda row: row.update(physicalToken=True),
+        ):
+            rows = self.handoffs("continuation")
+            mutate(rows[0])
+            with self.assertRaises(MODULE.AdapterError):
                 MODULE.validate_unified_handoffs(rows, "continuation")
 
     def test_each_profile_requires_exact_cases_apk_fixtures_and_done_evidence(self):
@@ -189,6 +267,24 @@ class SigningUiAndroidTest(unittest.TestCase):
                 changed["cases"][0]["displayedResponseFrames"]["frames"][0]["decoded"] = "ur:changed"
                 with self.assertRaises(MODULE.AdapterError):
                     MODULE.validate_evidence(changed, invocation, apk, MODULE.digest(apk))
+
+    def test_current_schema_and_final_capture_snapshot_are_exact(self):
+        apk, evidence = self._apk_and_evidence("continuation")
+        MODULE.validate_evidence(evidence, "continuation", apk, MODULE.digest(apk))
+        for mutate in (
+            lambda value: value.update(schema="seal.android-signing-round-app-e2e.v1"),
+            lambda value: value.update(unifiedHandoffs=value.pop("syntheticLogicalHandoffs")),
+            lambda value: value["finalNative"]["capture"].update(physicalCameraEvidence=True),
+            lambda value: value["finalNative"]["capture"].update(activeCapture=True),
+            lambda value: value["finalNative"]["capture"].update(captureCount=True),
+            lambda value: value["finalNative"]["capture"]["records"][0].update(selectedToken=99),
+            lambda value: value["finalNative"].update(extra=False),
+            lambda value: value.update(syntheticOnly=["logical camera lifecycle events"]),
+        ):
+            changed = copy.deepcopy(evidence)
+            mutate(changed)
+            with self.assertRaises(MODULE.AdapterError):
+                MODULE.validate_evidence(changed, "continuation", apk, MODULE.digest(apk))
 
     def test_selected_profiles_require_explicit_null_hidden_evidence_keys(self):
         for invocation in MODULE.PROFILES:

@@ -21,6 +21,26 @@ TEST_PACKAGE = PACKAGE + ".test"
 TEST_ID = TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
 PAIRING_SHA256 = "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
 HEX = set("0123456789abcdef")
+SIGNING_SYNTHETIC_ONLY = [
+    "vault custody", "authentication", "decoded camera frames",
+    "logical camera lifecycle events",
+]
+SYNTHETIC_LOGICAL_CLOSE_ORDER = [
+    "fixtureConcealed", "fixtureEndpointRetired", "fixtureUnbound",
+    "fixtureCameraClosedEvent", "fixtureChannelRetired", "fixtureCaptureUseClosed",
+    "fixtureHiddenAck", "fixtureHostReleased",
+]
+SYNTHETIC_COMMON_FIELDS = {
+    "cameraAuthorized", "evidenceScope", "origin", "neutralFragments",
+    "physicalToken", "physicalGeneration", "physicalViewId", "sourceHandle",
+    "viewCount", "bindCount", "startCount", "replacementViewAttempted",
+}
+SYNTHETIC_CLOSE_FIELDS = {
+    "closedCount", "syntheticPumpWasRunning", "syntheticCoordinatorStopResult",
+    "captureCloseRequested", "syntheticLogicalClosureOrder", "appWorkDrained",
+    "hiddenAdoptionObserved", "presentationAckExact", "presentationReleased",
+    "hostReleasedAfterAck",
+}
 
 GATE = runpy.run_path(str(ROOT / "scripts/verify-signing-ui-gate.py"))
 source_identity = GATE["source_identity"]
@@ -391,18 +411,156 @@ def validate_round(value: object, expected: tuple[str, int, int], app_apk: Path)
     return value
 
 
-def validate_unified_handoffs(value: object, invocation: str) -> None:
+def _exact_int(value: object, *, minimum: int = 0) -> bool:
+    return type(value) is int and value >= minimum
+
+
+def _capture_handle(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _validate_synthetic_common(record: object, expected_fields: set[str]) -> dict:
+    if not isinstance(record, dict) or set(record) != expected_fields:
+        raise AdapterError("Android synthetic logical-capture evidence shape changed")
+    if (record["cameraAuthorized"] is not True
+            or record["evidenceScope"] != "synthetic_logical_capture"
+            or record["origin"] != "unified"
+            or not _exact_int(record["neutralFragments"], minimum=1)
+            or record["neutralFragments"] != 1
+            or not _exact_int(record["physicalToken"], minimum=1)
+            or not _exact_int(record["physicalGeneration"])
+            or not _exact_int(record["physicalViewId"])
+            or not _capture_handle(record["sourceHandle"])
+            or any(not _exact_int(record[key], minimum=1) or record[key] != 1
+                   for key in ("viewCount", "bindCount", "startCount"))
+            or record["replacementViewAttempted"] is not False):
+        raise AdapterError("Android synthetic logical-capture origin is invalid")
+    return record
+
+
+def _validate_synthetic_close(record: dict, *, hidden: bool) -> None:
+    if (not _exact_int(record["closedCount"], minimum=1)
+            or record["closedCount"] != 1
+            or record["syntheticPumpWasRunning"] is not True
+            or record["syntheticCoordinatorStopResult"] != "CLOSED"
+            or record["captureCloseRequested"] is not True
+            or record["syntheticLogicalClosureOrder"] != SYNTHETIC_LOGICAL_CLOSE_ORDER
+            or record["appWorkDrained"] is not True
+            or record["hiddenAdoptionObserved"] is not hidden
+            or record["presentationAckExact"] is not True
+            or record["presentationReleased"] is not True
+            or record["hostReleasedAfterAck"] is not True):
+        raise AdapterError("Android synthetic logical capture did not close, drain and release exactly")
+
+
+def validate_synthetic_request_handoff(
+    record: object, frame_count: int, *, direct_round: bool = False,
+) -> None:
+    fields = SYNTHETIC_COMMON_FIELDS | SYNTHETIC_CLOSE_FIELDS | {
+        "selection", "consumerEpoch", "samePhysicalAdmission", "immutableOrigin",
+        "selectedHandle", "selectedPurpose", "selectedToken", "selectedViewId",
+        "selectedGeneration", "selectedTailFirstOrdinal", "selectedTailCount",
+        "selectedPlatformResultCount", "firstFragmentReinjected", "selectedMailboxRead",
+        "selectedMailboxRevision", "selectedMailboxPhase", "selectedMailboxConsumed",
+    }
+    if direct_round:
+        fields |= {"directRoundOriginDistinct", "directRoundPhysicalTokenDistinct", "directRoundViewId"}
+    value = _validate_synthetic_common(record, fields)
+    _validate_synthetic_close(value, hidden=True)
+    if (not _exact_int(frame_count, minimum=2)
+            or value["selection"] != "request"
+            or not _exact_int(value["consumerEpoch"], minimum=1)
+            or value["consumerEpoch"] != 2
+            or value["samePhysicalAdmission"] is not True
+            or value["immutableOrigin"] is not True
+            or not _capture_handle(value["selectedHandle"])
+            or value["selectedHandle"] == value["sourceHandle"]
+            or value["selectedPurpose"] != "SHARED_SPEND"
+            or value["selectedToken"] != value["physicalToken"]
+            or type(value["selectedToken"]) is not int
+            or value["selectedViewId"] != value["physicalViewId"]
+            or type(value["selectedViewId"]) is not int
+            or value["selectedGeneration"] != value["physicalGeneration"]
+            or type(value["selectedGeneration"]) is not int
+            or not _exact_int(value["selectedTailFirstOrdinal"], minimum=1)
+            or value["selectedTailFirstOrdinal"] != 2
+            or not _exact_int(value["selectedTailCount"])
+            or value["selectedTailCount"] != frame_count - 1
+            or not _exact_int(value["selectedPlatformResultCount"])
+            or value["selectedPlatformResultCount"] != 0
+            or value["firstFragmentReinjected"] is not False
+            or value["selectedMailboxRead"] is not True
+            or not _exact_int(value["selectedMailboxRevision"], minimum=1)
+            or value["selectedMailboxRevision"] != frame_count
+            or value["selectedMailboxPhase"] != "scanReady"
+            or value["selectedMailboxConsumed"] is not True):
+        raise AdapterError("Android request handoff changed identity, epoch, mailbox or fragment order")
+    if direct_round and (value["directRoundOriginDistinct"] is not True
+            or value["directRoundPhysicalTokenDistinct"] is not True
+            or not _exact_int(value["directRoundViewId"])
+            or value["directRoundViewId"] == value["physicalViewId"]):
+        raise AdapterError("Android direct round did not use a distinct post-release origin")
+
+
+def validate_synthetic_address_handoff(record: object) -> None:
+    fields = SYNTHETIC_COMMON_FIELDS | SYNTHETIC_CLOSE_FIELDS | {
+        "selection", "firstFragmentReinjected", "samePhysicalAdmission", "selectedHandle",
+        "selectedPurpose", "selectedToken", "selectedViewId", "selectedGeneration",
+    }
+    value = _validate_synthetic_common(record, fields)
+    _validate_synthetic_close(value, hidden=True)
+    if (value["selection"] != "address"
+            or value["firstFragmentReinjected"] is not False
+            or value["samePhysicalAdmission"] is not True
+            or not _capture_handle(value["selectedHandle"])
+            or value["selectedHandle"] == value["sourceHandle"]
+            or value["selectedPurpose"] != "RECEIVE_ADDRESS"
+            or value["selectedToken"] != value["physicalToken"]
+            or type(value["selectedToken"]) is not int
+            or value["selectedViewId"] != value["physicalViewId"]
+            or type(value["selectedViewId"]) is not int
+            or value["selectedGeneration"] != value["physicalGeneration"]
+            or type(value["selectedGeneration"]) is not int):
+        raise AdapterError("Android address handoff changed the selected capture identity")
+
+
+def validate_synthetic_unknown_handoff(record: object) -> None:
+    fields = SYNTHETIC_COMMON_FIELDS | SYNTHETIC_CLOSE_FIELDS | {
+        "unsupportedObserved", "retiredWithoutSelection",
+    }
+    value = _validate_synthetic_common(record, fields)
+    _validate_synthetic_close(value, hidden=False)
+    if (value["unsupportedObserved"] is not True
+            or value["retiredWithoutSelection"] is not True):
+        raise AdapterError("Android unsupported capture did not retire without selection")
+
+
+def validate_synthetic_capture_snapshot(value: object, records: list[dict]) -> None:
+    fields = {
+        "schema", "physicalCameraEvidence", "activeCapture", "captureCount",
+        "allReleased", "syntheticCaptureResourcesReleased", "records",
+    }
+    if (not isinstance(value, dict) or set(value) != fields
+            or value["schema"] != "vizor.sm25.synthetic-logical-capture.v2"
+            or value["physicalCameraEvidence"] is not False
+            or value["activeCapture"] is not False
+            or not _exact_int(value["captureCount"])
+            or value["captureCount"] != len(records)
+            or value["allReleased"] is not True
+            or value["syntheticCaptureResourcesReleased"] is not True
+            or value["records"] != records):
+        raise AdapterError("Android synthetic capture runtime snapshot is not exact")
+
+
+def validate_unified_handoffs(value: object, invocation: str) -> list[dict]:
     first_count = {"ordinary": 9, "continuation": 10, "voting-single": 12, "voting-multi": 23}[invocation]
     counts = [first_count, 3, 10] if invocation == "ordinary" else [first_count]
     if not isinstance(value, list) or len(value) != len(counts):
         raise AdapterError("missing exact neutral handoffs")
-    for record, count in zip(value, counts):
-        expected = {"cameraAuthorized": True, "neutralFragments": 1,
-                    "closedCount": 1, "stopEvidence": "CLOSED"}
-        expected.update(hiddenAdoptionObserved=True, selection="request", selectedTailFirstOrdinal=2,
-                        selectedTailCount=count - 1, firstFragmentReinjected=False)
-        if (record != expected or any(type(record.get(k)) is not type(v) for k, v in expected.items())):
-            raise AdapterError("unified intake did not close, hide and transfer exactly once")
+    direct_index = {"ordinary": 2, "continuation": 0}.get(invocation)
+    for index, (record, count) in enumerate(zip(value, counts)):
+        validate_synthetic_request_handoff(record, count, direct_round=index == direct_index)
+    return value
 
 
 def validate_evidence(value: dict, invocation: str, app_apk: Path,
@@ -415,13 +573,13 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
         "schema", "syntheticOnly", "network", "profile", "pairingSha256",
         "hiddenOpen", "hiddenPairing", "hiddenBackground", "cases",
         "badStageRejectedBeforeProtectedRead", "doneTerminallyRetiresOwner",
-        "continuationUsesPrivateNativePrefix", "votingReviewValidated", "unifiedHandoffs", "finalNative",
+        "continuationUsesPrivateNativePrefix", "votingReviewValidated",
+        "syntheticLogicalHandoffs", "finalNative",
     }
     profile = PROFILES[invocation] or "all"
     voting = invocation.startswith("voting-")
-    if (set(value) != fields or value.get("schema") != "seal.android-signing-round-app-e2e.v1"
-            or value.get("syntheticOnly") != [
-                "vault custody", "authentication", "decoded camera frames"]
+    if (set(value) != fields or value.get("schema") != "seal.android-signing-round-app-e2e.v2"
+            or value.get("syntheticOnly") != SIGNING_SYNTHETIC_ONLY
             or value.get("network") != "testnet" or value.get("profile") != profile
             or value.get("pairingSha256") != PAIRING_SHA256
             or any(value.get(key) is not None
@@ -431,13 +589,16 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
             or value.get("continuationUsesPrivateNativePrefix") is not (not voting)
             or value.get("votingReviewValidated") is not voting):
         raise AdapterError("Android signing-round aggregate evidence changed")
-    validate_unified_handoffs(value.get("unifiedHandoffs"), invocation)
+    handoffs = validate_unified_handoffs(value.get("syntheticLogicalHandoffs"), invocation)
     final = value.get("finalNative")
-    if (final != {"ownerPresent": False, "passivePresent": False, "addressOwnerPresent": False, "selectedOwnerCount": 0}
+    if (not isinstance(final, dict)
+            or set(final) != {"ownerPresent", "passivePresent", "addressOwnerPresent", "capture", "selectedOwnerCount"}
             or final.get("ownerPresent") is not False or final.get("passivePresent") is not False
             or final.get("addressOwnerPresent") is not False
-            or type(final.get("selectedOwnerCount")) is not int):
+            or type(final.get("selectedOwnerCount")) is not int
+            or final["selectedOwnerCount"] != 0):
         raise AdapterError("selected or unified/passive owner remains after Done")
+    validate_synthetic_capture_snapshot(final["capture"], handoffs)
     cases = value.get("cases")
     expected = EXPECTED_ROUNDS[invocation]
     if not isinstance(cases, list) or len(cases) != len(expected):

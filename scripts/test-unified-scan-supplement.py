@@ -14,129 +14,178 @@ M = runpy.run_path(str(Path(__file__).with_name("verify-unified-scan-supplement.
 
 
 class UnifiedSupplementTests(unittest.TestCase):
+    @staticmethod
+    def android_common(index):
+        return {
+            "cameraAuthorized": True,
+            "evidenceScope": "synthetic_logical_capture",
+            "origin": "unified",
+            "neutralFragments": 1,
+            "physicalToken": index + 1,
+            "physicalGeneration": index,
+            "physicalViewId": index + 11,
+            "sourceHandle": f"{index + 1:064x}",
+            "viewCount": 1,
+            "bindCount": 1,
+            "startCount": 1,
+            "replacementViewAttempted": False,
+        }
+
+    @staticmethod
+    def android_close(hidden):
+        return {
+            "closedCount": 1,
+            "syntheticPumpWasRunning": True,
+            "syntheticCoordinatorStopResult": "CLOSED",
+            "captureCloseRequested": True,
+            "syntheticLogicalClosureOrder": M["ANDROID"]["SYNTHETIC_LOGICAL_CLOSE_ORDER"].copy(),
+            "appWorkDrained": True,
+            "hiddenAdoptionObserved": hidden,
+            "presentationAckExact": True,
+            "presentationReleased": True,
+            "hostReleasedAfterAck": True,
+        }
+
+    def android_address(self, index):
+        value = {**self.android_common(index), **self.android_close(True)}
+        value.update({
+            "selection": "address",
+            "firstFragmentReinjected": False,
+            "samePhysicalAdmission": True,
+            "selectedHandle": f"{index + 101:064x}",
+            "selectedPurpose": "RECEIVE_ADDRESS",
+            "selectedToken": value["physicalToken"],
+            "selectedViewId": value["physicalViewId"],
+            "selectedGeneration": value["physicalGeneration"],
+        })
+        return value
+
+    def android_unknown(self, index):
+        return {**self.android_common(index), **self.android_close(False),
+                "unsupportedObserved": True, "retiredWithoutSelection": True}
+
+    @staticmethod
+    def android_snapshot(records):
+        return {
+            "schema": "vizor.sm25.synthetic-logical-capture.v2",
+            "physicalCameraEvidence": False,
+            "activeCapture": False,
+            "captureCount": len(records),
+            "allReleased": True,
+            "syntheticCaptureResourcesReleased": True,
+            "records": copy.deepcopy(records),
+        }
+
     def android(self):
-        zero = {"ownerPresent": False, "passivePresent": False, "addressOwnerPresent": False}
-        rows = [{"cameraAuthorized": True, "neutralFragments": 1, "closedCount": 1,
-                 "stopEvidence": "CLOSED", "hiddenAdoptionObserved": True, "selection": "address",
-                 "firstFragmentReinjected": False} for _ in range(3)]
-        rows.append({"cameraAuthorized": True, "neutralFragments": 1, "closedCount": 1,
-                     "stopEvidence": "CLOSED", "unsupportedObserved": True, "retiredWithoutSelection": True})
-        return {"schema": "vizor.android-unified-scan-supplement.v1",
-                "cases": [{"case": name, "visibleTitle": title, "native": zero.copy()}
-                          for name, title in zip(M["CASES"], M["TITLES"])],
+        rows = [self.android_address(index) for index in range(3)]
+        rows.append(self.android_unknown(3))
+        cases = []
+        for index, (name, title) in enumerate(zip(M["CASES"], M["TITLES"])):
+            native = {"ownerPresent": False, "passivePresent": False,
+                      "addressOwnerPresent": False,
+                      "capture": self.android_snapshot(rows[:index + 1])}
+            cases.append({"case": name, "visibleTitle": title, "native": native})
+        final = {"ownerPresent": False, "passivePresent": False,
+                 "addressOwnerPresent": False, "capture": self.android_snapshot(rows)}
+        return {"schema": "vizor.android-unified-scan-supplement.v2",
+                "provenance": "synthetic-logical-capture", "cameraXCoverage": "none",
+                "addressCameraXCoverage": False, "cases": cases,
                 "unknownCancelled": True, "settingsAndNetworkEnabled": True,
-                "additionalProtectedReads": 0, "finalNative": zero.copy(), "handoffs": rows}
+                "additionalProtectedReads": 0, "finalNative": final,
+                "syntheticLogicalHandoffs": rows}
+
+    @staticmethod
+    def ios_base(index):
+        return {
+            "cameraAuthorized": True,
+            "evidenceScope": "synthetic_logical_capture",
+            "physicalCameraEvidence": False,
+            "neutralFragments": 1,
+            "captureInstalled": True,
+            "captureToken": index + 1,
+            "captureViewId": index + 11,
+            "captureGeneration": index,
+            "sourceEpoch": 1,
+            "sourceHandle": f"{index + 1:064x}",
+        }
+
+    def ios_address(self, index):
+        value = self.ios_base(index)
+        value.update({
+            "logicalLifecycleOrder": [
+                "captureInstalled", "sourceFenced", "captureClosedAppDrained",
+                "syntheticCameraClosed", "nativePrefixConsumed",
+                "nativeSelectionAckAccepted", "terminalAddressRenderedHiddenAcknowledged",
+                "captureRootReleased",
+            ],
+            "sourceFenced": True,
+            "captureFactsClosed": True,
+            "wasRunning": True,
+            "closedCount": 1,
+            "stopConfirmed": True,
+            "stopEvidence": "CLOSED",
+            "hiddenAdoptionObserved": True,
+            "selection": "address",
+            "terminalCapture": True,
+            "selectedAckObserved": True,
+            "firstFragmentReinjected": False,
+            "selectedHandle": f"{index + 101:064x}",
+            "rootReleased": True,
+            "releasedCaptureToken": value["captureToken"],
+            "captureConsumerAtRelease": "source_terminal_address",
+        })
+        return value
+
+    def ios_unknown(self, index):
+        value = self.ios_base(index)
+        value.update({
+            "logicalLifecycleOrder": [
+                "captureInstalled", "unsupportedObserved", "captureClosedAppDrained",
+                "unselectedSourceRenderedHiddenAcknowledged", "captureRootReleased",
+            ],
+            "unsupportedObserved": True,
+            "captureFactsClosed": True,
+            "wasRunning": True,
+            "rootReleased": True,
+            "releasedCaptureToken": value["captureToken"],
+            "captureConsumerAtRelease": "source_unselected",
+        })
+        return value
 
     def ios(self):
-        # Exact public native projection captured by the accepted c865 build.
-        # Full evidence SHA256: 3eea384331a10ec94c04aa2df033d6a4c41d5e8cc883e0f9caef14d43916cc4d
-        return json.loads(r'''
-{
-  "schema": "seal.ios-app-review.v1",
-  "cameraAuthorization": 3,
-  "unifiedHandoffs": [
-    {
-      "cameraAuthorized": true,
-      "closedCount": 1,
-      "firstFragmentReinjected": false,
-      "hiddenAdoptionObserved": true,
-      "neutralFragments": 1,
-      "selectedAckObserved": true,
-      "selection": "address",
-      "stopConfirmed": true,
-      "stopEvidence": "CLOSED"
-    },
-    {
-      "cameraAuthorized": true,
-      "closedCount": 1,
-      "firstFragmentReinjected": false,
-      "hiddenAdoptionObserved": true,
-      "neutralFragments": 1,
-      "selectedAckObserved": true,
-      "selection": "address",
-      "stopConfirmed": true,
-      "stopEvidence": "CLOSED"
-    },
-    {
-      "cameraAuthorized": true,
-      "closedCount": 1,
-      "firstFragmentReinjected": false,
-      "hiddenAdoptionObserved": true,
-      "neutralFragments": 1,
-      "selectedAckObserved": true,
-      "selection": "address",
-      "stopConfirmed": true,
-      "stopEvidence": "CLOSED"
-    },
-    {
-      "cameraAuthorized": true,
-      "neutralFragments": 1,
-      "unsupportedObserved": true
-    }
-  ],
-  "unifiedExits": [
-    {
-      "additionalProtectedReads": 0,
-      "addressOwnerPresent": false,
-      "cameraOwnerPresent": false,
-      "canonicalOwnerPresent": false,
-      "sharedOwnerPresent": false,
-      "unifiedOwnerPresent": false,
-      "unifiedPassivePresent": false,
-      "vaultBusy": false
-    },
-    {
-      "additionalProtectedReads": 0,
-      "addressOwnerPresent": false,
-      "cameraOwnerPresent": false,
-      "canonicalOwnerPresent": false,
-      "sharedOwnerPresent": false,
-      "unifiedOwnerPresent": false,
-      "unifiedPassivePresent": false,
-      "vaultBusy": false
-    },
-    {
-      "additionalProtectedReads": 0,
-      "addressOwnerPresent": false,
-      "cameraOwnerPresent": false,
-      "canonicalOwnerPresent": false,
-      "sharedOwnerPresent": false,
-      "unifiedOwnerPresent": false,
-      "unifiedPassivePresent": false,
-      "vaultBusy": false
-    },
-    {
-      "additionalProtectedReads": 0,
-      "addressOwnerPresent": false,
-      "cameraOwnerPresent": false,
-      "canonicalOwnerPresent": false,
-      "sharedOwnerPresent": false,
-      "unifiedOwnerPresent": false,
-      "unifiedPassivePresent": false,
-      "vaultBusy": false
-    },
-    {
-      "additionalProtectedReads": 0,
-      "addressOwnerPresent": false,
-      "cameraOwnerPresent": false,
-      "canonicalOwnerPresent": false,
-      "sharedOwnerPresent": false,
-      "unifiedOwnerPresent": false,
-      "unifiedPassivePresent": false,
-      "vaultBusy": false
-    }
-  ]
-}
-''')
+        exit_row = {
+            "additionalProtectedReads": 0,
+            "addressOwnerPresent": False,
+            "cameraOwnerPresent": False,
+            "canonicalOwnerPresent": False,
+            "sharedOwnerPresent": False,
+            "unifiedOwnerPresent": False,
+            "unifiedPassivePresent": False,
+            "vaultBusy": False,
+        }
+        return {
+            "schema": "seal.ios-unified-scan-supplement.v2",
+            "syntheticOnly": M["IOS"]["SUPPLEMENT_SYNTHETIC_ONLY"],
+            "cameraAuthorization": 3,
+            "unifiedHandoffs": [self.ios_address(index) for index in range(3)]
+                + [self.ios_unknown(3)],
+            "unifiedExits": [exit_row.copy() for _ in range(5)],
+        }
 
     def test_captured_ios_schema_matches_the_actual_native_writer_branch(self):
         writer = (Path(__file__).resolve().parents[1] / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
-        match = re.search(r'sharedRouteCase == nil \? "([^"]+)" : "seal\.ios-shared-route-app-e2e\.v2"', writer)
-        self.assertIsNotNone(match)
         captured = self.ios()
-        self.assertEqual(captured["schema"], match.group(1))
+        self.assertIn('IOSUnifiedScanE2E.supplement ? "seal.ios-unified-scan-supplement.v2"', writer)
+        self.assertIn("let current = record.currentConsumer", writer)
+        self.assertIn("let terminal = record.terminalSource", writer)
+        self.assertIn("if current.purpose == .requestReview", writer)
+        self.assertIn("terminal?.purpose == .unifiedAddress", writer)
+        self.assertIn("current.purpose == .unifiedRequestCandidate && terminal == nil", writer)
+        self.assertIn('["captureConsumerAtRelease"] = "source_terminal_address"', writer)
+        self.assertIn('["captureConsumerAtRelease"] = "source_unselected"', writer)
+        self.assertEqual(captured["schema"], "seal.ios-unified-scan-supplement.v2")
         M["validate_ios"](captured)
-        for other in ["seal.ios-app-e2e.v1", "seal.ios-signing-round-app-e2e.v1", None]:
+        for other in ["seal.ios-app-review.v1", "seal.ios-signing-round-app-e2e.v2", None]:
             wrong = copy.deepcopy(captured); wrong["schema"] = other
             with self.assertRaises(RuntimeError): M["validate_ios"](wrong)
 
@@ -208,9 +257,9 @@ class UnifiedSupplementTests(unittest.TestCase):
         good = self.android(); M["validate_android"](good)
         for change in (lambda x: x["cases"].pop(), lambda x: x["finalNative"].update(passivePresent=True),
                        lambda x: x.update(settingsAndNetworkEnabled=False),
-                       lambda x: x["handoffs"][0].update(firstFragmentReinjected=True),
-                       lambda x: x["handoffs"][1].update(hiddenAdoptionObserved=False),
-                       lambda x: x["handoffs"][3].update(unsupportedObserved=False)):
+                       lambda x: x["syntheticLogicalHandoffs"][0].update(firstFragmentReinjected=True),
+                       lambda x: x["syntheticLogicalHandoffs"][1].update(hiddenAdoptionObserved=False),
+                       lambda x: x["syntheticLogicalHandoffs"][3].update(unsupportedObserved=False)):
             bad = copy.deepcopy(good); change(bad)
             with self.assertRaises(RuntimeError): M["validate_android"](bad)
 
@@ -221,6 +270,8 @@ class UnifiedSupplementTests(unittest.TestCase):
                        lambda x: x["unifiedExits"][3].update(unifiedOwnerPresent=True),
                        lambda x: x["unifiedExits"][4].update(additionalProtectedReads=1),
                        lambda x: x["unifiedHandoffs"][0].update(selectedAckObserved=False),
+                       lambda x: x["unifiedHandoffs"][1].update(captureConsumerAtRelease="selected_request"),
+                       lambda x: x["unifiedHandoffs"][3].update(captureConsumerAtRelease="source_terminal_address"),
                        lambda x: x["unifiedHandoffs"][3].update(unsupportedObserved=False)):
             bad = copy.deepcopy(good); change(bad)
             with self.assertRaises(RuntimeError): M["validate_ios"](bad)

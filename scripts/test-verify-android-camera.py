@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pure-Python tests for the Android virtual-scene camera verifier."""
 
+import copy
 import importlib.util
 import json
 import os
@@ -278,6 +279,93 @@ class CameraInputTests(unittest.TestCase):
 
 
 class CameraReportTests(unittest.TestCase):
+    @staticmethod
+    def camera_x_runtime():
+        frame_count = len(json.loads(
+            (camera.ROOT / "fixtures/native-vault/request-frames.json").read_text()
+        )["frames"])
+        names = [
+            ("cameraXOpen", "OPEN"),
+            ("cameraXPreviewStreaming", "STREAMING"),
+            ("cameraXClosing", "CLOSING"),
+            ("captureRecordUnbound", None),
+            ("cameraXClosed", "CLOSED"),
+            ("captureRecordCameraClosed", None),
+            ("captureRecordAppWorkDrained", None),
+            ("presentationHostReleased", None),
+            ("captureRecordPresentationReleased", None),
+        ]
+        return {
+            "schema": "vizor.sm25.production-camera-x-transfer.v1",
+            "provenance": "production-camera-x",
+            "syntheticCameraEvidence": False,
+            "available": True,
+            "productionViewClass": "com.chainapsis.seal.QrCameraView",
+            "viewCount": 1,
+            "sourcePurpose": "UNIFIED",
+            "sourceHandle": "1" * 64,
+            "sourceToken": 7,
+            "sourceViewId": 11,
+            "sourceGeneration": 0,
+            "selectedHandle": "2" * 64,
+            "selectedPurpose": "SHARED_SPEND",
+            "selectedToken": 7,
+            "selectedViewId": 11,
+            "selectedGeneration": 0,
+            "samePhysicalCapture": True,
+            "consumerEpoch": 2,
+            "cameraXEvents": [
+                {"ordinal": index, "name": name, "detail": detail}
+                for index, (name, detail) in enumerate(names, start=1)
+            ],
+            "captureDebts": {
+                "STARTUP": 0, "WORKER": 0, "NATIVE": 0, "MAIN": 0, "IMAGE": 0,
+            },
+            "selectedMailboxStatus": "retired",
+            "selectedMailboxRevision": frame_count,
+            "selectedMailboxPhase": "scanReady",
+            "selectedMailboxConsumed": True,
+            "selectedMailboxRetired": True,
+            "admissionActive": False,
+            "unboundObserved": True,
+            "cameraClosedObserved": True,
+            "channelRetired": True,
+            "captureUseClosed": True,
+            "appWorkDrained": True,
+            "closedAndDrained": True,
+            "presentationReleased": True,
+            "providerBound": False,
+            "previewBound": False,
+            "analysisBound": False,
+            "hostChildCount": 0,
+            "streamState": "IDLE",
+        }
+
+    @classmethod
+    def camera_path_report(cls):
+        manifest = json.loads((camera.ROOT / "fixtures/native-vault/manifest.json").read_text())
+        return {
+            "schema": "seal.android-camera-path.v2",
+            "syntheticOnly": [
+                "vault custody", "authentication", "presented QR fixture pixels",
+            ],
+            "productionFactorySelected": True,
+            "productionViewCount": 1,
+            "injectedRequestCaptures": 0,
+            "cameraXRuntime": cls.camera_x_runtime(),
+            "addressCameraXCoverage": False,
+            "requestDigest": manifest["request_digest"],
+            "reviewHash": manifest["review_hash"],
+            "effectHash": manifest["effect_hash"],
+            "reviewFixtureSha256": camera.hashlib.sha256(
+                (camera.ROOT / "fixtures/native-vault/review.json").read_bytes()
+            ).hexdigest(),
+            "frozenAfterLateFrames": True,
+            "discardedToLockedHome": True,
+            "reviewOwnerAbsent": True,
+            "nativeIdle": True,
+        }
+
     def camera_diagnostic_raw(self):
         png = camera.png_from_pgm(b"P5\n1 1\n255\n\x00")[0]
         diagnostic = {
@@ -478,23 +566,7 @@ class CameraReportTests(unittest.TestCase):
             self.assertEqual(protected.read_bytes(), b"preserve")
 
     def test_exact_bounded_camera_result_is_accepted(self):
-        manifest = json.loads((camera.ROOT / "fixtures/native-vault/manifest.json").read_text())
-        value = {
-            "schema": "seal.android-camera-path.v1",
-            "syntheticOnly": True,
-            "productionFactorySelected": True,
-            "productionViewCount": 1,
-            "injectedRequestCaptures": 0,
-            "requestDigest": manifest["request_digest"],
-            "reviewHash": manifest["review_hash"],
-            "effectHash": manifest["effect_hash"],
-            "reviewFixtureSha256": camera.hashlib.sha256(
-                (camera.ROOT / "fixtures/native-vault/review.json").read_bytes()
-            ).hexdigest(),
-            "frozenAfterLateFrames": True,
-            "discardedToLockedHome": True,
-            "nativeIdle": True,
-        }
+        value = self.camera_path_report()
         raw = (
             "INSTRUMENTATION_RESULT: cameraPathReport="
             + json.dumps(value, separators=(",", ":"))
@@ -502,29 +574,47 @@ class CameraReportTests(unittest.TestCase):
         )
         self.assertEqual(camera.parse_camera_result(raw), value)
 
+        # Camera OPEN and Preview STREAMING may be observed in either order;
+        # both must precede CameraX CLOSING.
+        alternate = copy.deepcopy(value)
+        alternate["cameraXRuntime"]["cameraXEvents"][:2] = [
+            {"ordinal": 1, "name": "cameraXPreviewStreaming", "detail": "STREAMING"},
+            {"ordinal": 2, "name": "cameraXOpen", "detail": "OPEN"},
+        ]
+        raw = (
+            "INSTRUMENTATION_RESULT: cameraPathReport="
+            + json.dumps(alternate, separators=(",", ":"))
+            + "\nINSTRUMENTATION_CODE: -1\n"
+        )
+        self.assertEqual(camera.parse_camera_result(raw), alternate)
+
     def test_injected_capture_or_changed_binding_is_rejected(self):
-        manifest = json.loads((camera.ROOT / "fixtures/native-vault/manifest.json").read_text())
-        base = {
-            "schema": "seal.android-camera-path.v1",
-            "syntheticOnly": True,
-            "productionFactorySelected": True,
-            "productionViewCount": 1,
-            "injectedRequestCaptures": 0,
-            "requestDigest": manifest["request_digest"],
-            "reviewHash": manifest["review_hash"],
-            "effectHash": manifest["effect_hash"],
-            "reviewFixtureSha256": camera.hashlib.sha256(
-                (camera.ROOT / "fixtures/native-vault/review.json").read_bytes()
-            ).hexdigest(),
-            "frozenAfterLateFrames": True,
-            "discardedToLockedHome": True,
-            "nativeIdle": True,
-        }
-        for changed in (
-            {**base, "injectedRequestCaptures": 1},
-            {**base, "requestDigest": "00" * 32},
-            {**base, "nativeIdle": False},
-        ):
+        base = self.camera_path_report()
+        mutations = (
+            lambda value: value.update(schema="seal.android-camera-path.v1"),
+            lambda value: value.update(syntheticOnly=True),
+            lambda value: value.update(injectedRequestCaptures=1),
+            lambda value: value.update(requestDigest="00" * 32),
+            lambda value: value.update(nativeIdle=False),
+            lambda value: value.update(reviewOwnerAbsent=False),
+            lambda value: value.update(addressCameraXCoverage=True),
+            lambda value: value.update(extra=False),
+            lambda value: value["cameraXRuntime"].update(syntheticCameraEvidence=True),
+            lambda value: value["cameraXRuntime"].update(selectedHandle="1" * 64),
+            lambda value: value["cameraXRuntime"].update(selectedToken=8),
+            lambda value: value["cameraXRuntime"].update(consumerEpoch=1),
+            lambda value: value["cameraXRuntime"]["cameraXEvents"][2].update(detail="CLOSED"),
+            lambda value: value["cameraXRuntime"]["cameraXEvents"][3].update(ordinal=8),
+            lambda value: value["cameraXRuntime"]["captureDebts"].update(MAIN=1),
+            lambda value: value["cameraXRuntime"].update(selectedMailboxRevision=1),
+            lambda value: value["cameraXRuntime"].update(selectedMailboxConsumed=False),
+            lambda value: value["cameraXRuntime"].update(providerBound=True),
+            lambda value: value["cameraXRuntime"].update(hostChildCount=True),
+            lambda value: value["cameraXRuntime"].update(streamState="STREAMING"),
+        )
+        for mutate in mutations:
+            changed = copy.deepcopy(base)
+            mutate(changed)
             raw = (
                 "INSTRUMENTATION_RESULT: cameraPathReport="
                 + json.dumps(changed, separators=(",", ":"))
