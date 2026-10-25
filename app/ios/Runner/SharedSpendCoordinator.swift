@@ -2043,6 +2043,7 @@ final class IOSSigningRoundCoordinator {
     result: VaultRoundScanResult,
     originalLifetime: IOSQrLifetime,
     storageOwner: IOSVaultStorageGate.Owner,
+    selectedHandle alias: String,
     stopped: IOSUnifiedCaptureStop?,
     registerCamera: (String) -> Bool,
     cameraStoppedNative: (VaultNativeToken) -> VaultRoundHiddenResult
@@ -2071,7 +2072,7 @@ final class IOSSigningRoundCoordinator {
       return .failure(hasCleanupFault ? .storage : .expired)
     }
     guard operation == nil, foreground(), !hasCleanupFault, storageOwner.isCurrent,
-          let alias = makeAlias(), IOSSharedSpendBinding.isDigest(alias),
+          IOSSharedSpendBinding.isDigest(alias),
           alias != stopped?.handle else {
       if ![UInt32(0), 2, 5].contains(cancelIntake(result.scan)) {
         hasCleanupFault = true; storageOwner.block()
@@ -2113,6 +2114,13 @@ final class IOSSigningRoundCoordinator {
         "lifetime": channelLifetime, "stagedFinalCandidate": false,
       ],
       requestState: state))
+  }
+
+  func prepareUnifiedHandle() -> String? {
+    precondition(Thread.isMainThread)
+    guard operation == nil, let alias = makeAlias(),
+          IOSSharedSpendBinding.isDigest(alias) else { return nil }
+    return alias
   }
 
   func ownsHandle(_ alias: String) -> Bool { operation?.stage?.alias == alias }

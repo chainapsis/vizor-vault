@@ -48,9 +48,13 @@ final class UnifiedScanTests: XCTestCase {
     var cameraRegistered = true
     var closeCameraCalls = 0
     var transferredCamera: (IOSCameraAdmission, String)?
-    var pixelsAbsent = true
-    var presentationDrain: ((@escaping () -> Void) -> Void)?
+    var captureClose: ((IOSCaptureCleanupRecord) -> Void)?
     var classifications: [IOSAddressClassification] = []
+    let captureRegistry = IOSCaptureCleanupRegistry()
+    let captureRoot = NSObject()
+    let captureSession = NSObject()
+    let capturePreview = NSObject()
+    var captureRecord: IOSCaptureCleanupRecord?
     let addressValidator: ([UInt8]) -> Bool
     lazy var coordinator = IOSUnifiedScanCoordinator(
       now: { self.now },
@@ -65,6 +69,7 @@ final class UnifiedScanTests: XCTestCase {
         }
       },
       adoptRoundNative: { _, _, completion in completion(self.roundNative) },
+      prepareRoundHandle: { String(repeating: "3", count: 64) },
       cancelNeutral: { _ in self.neutralCancels += 1; return self.cancelStatus },
       classifyAddress: { bytes in
         if !self.classifications.isEmpty { return self.classifications.removeFirst() }
@@ -78,22 +83,40 @@ final class UnifiedScanTests: XCTestCase {
       selectedNetwork: { .testnet },
       registerCamera: { _ in self.cameraRegistered },
       clearCamera: { _ in },
-      completeCamera: { _ in true },
-      closeCamera: { _, _ in self.closeCameraCalls += 1; return false },
+      closeCamera: { admission, completion in
+        self.closeCameraCalls += 1
+        guard let record = self.captureRecord else { return false }
+        record.closeAndJoin(consumer: record.currentConsumer) { result in
+          completion((try? result.get()).map {
+            IOSUnifiedCaptureStop(handle: admission.handle, admission: admission)
+          })
+        }
+        return true
+      },
       transferCamera: { admission, selected in
         self.transferredCamera = (admission, selected)
         return true
       },
-      adoptAddress: { _, _, lifetime, owner, _, _, _ in
+      captureRegistry: captureRegistry,
+      releaseCaptureRoot: { record in
+        self.captureRecord === record
+      },
+      adoptAddress: { _, _, lifetime, owner, _, _, _, bindCapture in
         self.adoptedLifetime = lifetime
         self.adoptedOwner = owner
+        guard bindCapture(String(repeating: "3", count: 64)) else {
+          return .failure(.storage)
+        }
         return .success([
           "version": 1, "id": String(repeating: "1", count: 64),
           "handle": String(repeating: "3", count: 64),
           "lifetime": ["kind": "untimed"],
         ])
       },
-      adoptRound: { _, _, _, _, _ in
+      adoptRound: { _, _, _, _, selectedHandle, _ in
+        guard selectedHandle == String(repeating: "3", count: 64) else {
+          return .failure(.storage)
+        }
         guard let selected = self.roundSelected else { return .failure(.native) }
         return .success(selected)
       },
@@ -102,11 +125,6 @@ final class UnifiedScanTests: XCTestCase {
         self.adoptedOwner?.close()
         completion(.success(()))
       },
-      associatePresentation: { _, _, _, _ in true },
-      retirePresentation: { _, completion in
-        if let drain = self.presentationDrain { drain(completion) } else { completion() }
-      },
-      presentationAbsent: { _ in self.pixelsAbsent },
       selectedStateChanged: { self.selectedHints.append($0) },
       event: { self.events.append($0) })
 
@@ -116,6 +134,55 @@ final class UnifiedScanTests: XCTestCase {
     ) {
       self.begin = begin
       addressValidator = validateAddress
+    }
+
+    func installCapture(_ response: [String: Any]) -> IOSCameraAdmission {
+      let alias = response["handle"] as! String
+      let admission = IOSCameraAdmission(
+        token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)
+      if captureRecord == nil {
+        let source = coordinator.captureSource(for: admission)!
+        let record = IOSCaptureCleanupRecord(
+          identity: .init(
+            root: ObjectIdentifier(captureRoot),
+            session: ObjectIdentifier(captureSession),
+            preview: ObjectIdentifier(capturePreview),
+            token: admission.token, viewId: admission.viewId,
+            generation: admission.generation),
+          source: source,
+          stop: { [weak self] record in
+            if let custom = self?.captureClose { custom(record) }
+            else { self?.completeClose(record) }
+          })
+        XCTAssertTrue(coordinator.installCapture(record, admission: admission))
+        captureRecord = record
+      }
+      return admission
+    }
+
+    func fence(_ admission: IOSCameraAdmission) -> Bool {
+      guard let record = captureRecord,
+            record.fenceSource(record.source),
+            record.sourceQueueDrained(record.source) else { return false }
+      return coordinator.cameraFenced(admission)
+    }
+
+    func closeAddress(_ admission: IOSCameraAdmission) -> Bool {
+      guard coordinator.prepareTerminalAddressCapture(admission),
+            let record = captureRecord,
+            record.fenceSource(record.source),
+            record.sourceQueueDrained(record.source) else { return false }
+      var closed = false
+      record.closeAndJoin(consumer: record.currentConsumer) { result in
+        closed = (try? result.get()) != nil
+      }
+      return closed && coordinator.cameraStopped(admission)
+    }
+
+    private func completeClose(_ record: IOSCaptureCleanupRecord) {
+      for fact in IOSCaptureCleanupRecord.Fact.allCases {
+        XCTAssertTrue(record.mark(fact, capture: record.identity))
+      }
     }
 
     private func token(_ seed: UInt8) -> VaultNativeToken {
@@ -150,9 +217,9 @@ final class UnifiedScanTests: XCTestCase {
     _ rig: Rig, response: [String: Any]
   ) throws -> [String: Any] {
     let alias = response["handle"] as! String
+    let admission = rig.installCapture(response)
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .candidate)
-    XCTAssertTrue(rig.coordinator.cameraStopped(IOSCameraAdmission(
-      token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)))
+    XCTAssertTrue(rig.closeAddress(admission))
     let hidden = startedCommand(response, method: "adoptUnifiedScan")
     var selected: Result<[String: Any], IOSVaultFailure>?
     rig.coordinator.acknowledgeHidden(hidden) { selected = $0 }
@@ -183,9 +250,9 @@ final class UnifiedScanTests: XCTestCase {
     ], requestState: "scanning")
     let started = try rig.coordinator.start(id: id).get()
     let alias = started["handle"] as! String
+    let admission = rig.installCapture(started)
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "ur:bytes/a"), .candidate)
-    XCTAssertTrue(rig.coordinator.cameraStopped(.init(
-      token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)))
+    XCTAssertTrue(rig.fence(admission))
     var adopted: Result<[String: Any], IOSVaultFailure>?
     rig.coordinator.acknowledgeHidden(startedCommand(started, method: "adoptUnifiedScan")) {
       adopted = $0
@@ -213,7 +280,11 @@ final class UnifiedScanTests: XCTestCase {
       ])!
     _ = try rig.coordinator.acknowledgeSelection(acknowledgement).get()
     XCTAssertEqual(rig.coordinator.readSelected(read)["status"] as? String, "snapshot")
-    XCTAssertTrue(rig.coordinator.selectedCleanupCompleted(.request, id: id))
+    var captureClosed = false
+    rig.coordinator.finishSelectedCaptureCleanup(.request, id: id) {
+      captureClosed = $0
+    }
+    XCTAssertTrue(captureClosed)
     XCTAssertEqual(rig.coordinator.readSelected(read)["status"] as? String, "retired")
   }
 
@@ -226,12 +297,11 @@ final class UnifiedScanTests: XCTestCase {
     ], requestState: "scanning")
     let started = try rig.coordinator.start(id: id).get()
     let alias = started["handle"] as! String
-    let admission = IOSCameraAdmission(
-      token: 9, viewId: 4, handle: alias, generation: 3, purpose: .unified)
+    let admission = rig.installCapture(started)
     XCTAssertEqual(
       rig.coordinator.receive(handle: alias, fragment: "ur:bytes/a"), .candidate)
     XCTAssertFalse(rig.coordinator.candidateRequiresTerminalClose(admission))
-    XCTAssertTrue(rig.coordinator.cameraFenced(admission))
+    XCTAssertTrue(rig.fence(admission))
 
     var adopted: Result<[String: Any], IOSVaultFailure>?
     rig.coordinator.acknowledgeHidden(
@@ -319,11 +389,10 @@ final class UnifiedScanTests: XCTestCase {
     let rig = Rig(begin: begin(kind: IOSQrLifetime.timedTag, remainingMs: 120_000))
     let response = try rig.coordinator.start(id: id).get()
     let alias = response["handle"] as! String
+    let admission = rig.installCapture(response)
     rig.now = 150
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .candidate)
-    let admission = IOSCameraAdmission(
-      token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)
-    XCTAssertTrue(rig.coordinator.cameraStopped(admission))
+    XCTAssertTrue(rig.closeAddress(admission))
 
     let hidden = startedCommand(response, method: "adoptUnifiedScan")
     let transferred = expectation(description: "selected owner adopted")
@@ -364,9 +433,9 @@ final class UnifiedScanTests: XCTestCase {
     rig.addressNative = { _ in }
     let response = try rig.coordinator.start(id: id).get()
     let alias = response["handle"] as! String
+    let admission = rig.installCapture(response)
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .candidate)
-    XCTAssertTrue(rig.coordinator.cameraStopped(IOSCameraAdmission(
-      token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)))
+    XCTAssertTrue(rig.closeAddress(admission))
     let hidden = startedCommand(response, method: "adoptUnifiedScan")
     let expired = expectation(description: "transfer reports expiry")
     rig.coordinator.acknowledgeHidden(hidden) { result in
@@ -450,9 +519,9 @@ final class UnifiedScanTests: XCTestCase {
     let rig = Rig(begin: begin())
     let response = try rig.coordinator.start(id: id).get()
     let alias = response["handle"] as! String
+    let admission = rig.installCapture(response)
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .candidate)
-    XCTAssertTrue(rig.coordinator.cameraStopped(IOSCameraAdmission(
-      token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)))
+    XCTAssertTrue(rig.closeAddress(admission))
     let hidden = startedCommand(response, method: "adoptUnifiedScan")
     let reply = expectation(description: "reply produced but not acknowledged")
     rig.coordinator.acknowledgeHidden(hidden) { _ in reply.fulfill() }
@@ -470,29 +539,35 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertFalse(rig.coordinator.hasOwner)
   }
 
-  func testPassiveCleanupCannotCloseBeforePresentationAbsence() throws {
+  func testPassiveCleanupUsesExactRecordWithoutLegacyPresentationAssociation() throws {
     let rig = Rig(begin: begin())
     let response = try rig.coordinator.start(id: id).get()
     _ = try enterPassiveAddress(rig, response: response)
-    rig.pixelsAbsent = false
-    XCTAssertFalse(rig.coordinator.selectedCleanupCompleted(.address, id: id))
-    XCTAssertTrue(rig.coordinator.hasOwner)
-    rig.pixelsAbsent = true
     rig.adoptedOwner?.close()
-    XCTAssertTrue(rig.coordinator.selectedCleanupCompleted(.address, id: id))
+    var closed = false
+    rig.coordinator.finishSelectedCaptureCleanup(.address, id: id) { closed = $0 }
+    XCTAssertTrue(closed)
+    XCTAssertFalse(rig.coordinator.hasOwner)
   }
 
-  func testNeutralRetirementJoinsPresentationDrainBeforeReleasingRoot() throws {
+  func testNeutralRetirementJoinsCaptureDrainAndHiddenBeforeReleasingRoot() throws {
     let rig = Rig(begin: begin())
-    _ = try rig.coordinator.start(id: id).get()
-    var finish: (() -> Void)?
-    rig.pixelsAbsent = false
-    rig.presentationDrain = { finish = $0 }
+    let response = try rig.coordinator.start(id: id).get()
+    _ = rig.installCapture(response)
+    var pendingRecord: IOSCaptureCleanupRecord?
+    rig.captureClose = { pendingRecord = $0 }
     rig.coordinator.interrupt()
+    var closed = false
+    rig.coordinator.acknowledgeCancelledHidden(
+      startedCommand(response, method: "acknowledgeUnifiedScanCancelledHidden")
+    ) { result in closed = (try? result.get()) != nil }
     XCTAssertTrue(rig.coordinator.hasOwner)
     XCTAssertTrue(rig.gate.hasForeignOwner(nil))
-    rig.pixelsAbsent = true
-    finish?()
+    let record = try XCTUnwrap(pendingRecord)
+    for fact in IOSCaptureCleanupRecord.Fact.allCases {
+      XCTAssertTrue(record.mark(fact, capture: record.identity))
+    }
+    XCTAssertTrue(closed)
     XCTAssertFalse(rig.gate.hasForeignOwner(nil))
   }
 
@@ -505,7 +580,9 @@ final class UnifiedScanTests: XCTestCase {
     // This is the selected controller's successful terminal cleanup, not a
     // synthetic unified hidden acknowledgement.
     rig.adoptedOwner?.close()
-    XCTAssertTrue(rig.coordinator.selectedCleanupCompleted(.address, id: id))
+    var closed = false
+    rig.coordinator.finishSelectedCaptureCleanup(.address, id: id) { closed = $0 }
+    XCTAssertTrue(closed)
     XCTAssertFalse(rig.coordinator.hasOwner)
 
     let replacement = try rig.coordinator.start(id: String(repeating: "4", count: 64)).get()
@@ -533,10 +610,39 @@ final class UnifiedScanTests: XCTestCase {
 
     // Dart did not receive the reply and executes only selected cleanup.
     rig.adoptedOwner?.close()
-    XCTAssertFalse(rig.coordinator.selectedCleanupCompleted(.address, id: id))
+    var closed = false
+    rig.coordinator.finishSelectedCaptureCleanup(.address, id: id) { closed = $0 }
+    XCTAssertTrue(closed)
     XCTAssertFalse(rig.coordinator.hasOwner)
     let replacement = try rig.coordinator.start(id: String(repeating: "4", count: 64)).get()
     retireNewAdmission(rig, response: replacement)
+  }
+
+  func testPresentationHiddenReleasesCaptureButNotLogicalAddressStorage() throws {
+    let rig = Rig(begin: begin())
+    let response = try rig.coordinator.start(id: id).get()
+    let selectedSession = try enterPassiveAddress(rig, response: response)
+    let selectedHandle = try XCTUnwrap(
+      (selectedSession["session"] as? [String: Any])?["handle"] as? String)
+    let selection = IOSUnifiedScanCommand.parse(
+      method: "acknowledgeUnifiedScanSelection",
+      arguments: [
+        "version": 1, "id": id, "handle": response["handle"]!,
+        "generation": response["generation"]!, "selection": "address",
+        "selectedHandle": selectedHandle,
+      ])!
+    _ = try rig.coordinator.acknowledgeSelection(selection).get()
+    XCTAssertTrue(rig.gate.hasForeignOwner(nil))
+
+    let presentation = IOSScanPresentationCommand.parse([
+      "version": 1, "id": id, "handle": selectedHandle, "selection": "address",
+    ])!
+    XCTAssertTrue(rig.coordinator.acknowledgePresentation(presentation))
+    XCTAssertFalse(rig.coordinator.acknowledgePresentation(presentation))
+    XCTAssertTrue(rig.gate.hasForeignOwner(nil))
+
+    rig.adoptedOwner?.close()
+    XCTAssertFalse(rig.gate.hasForeignOwner(nil))
   }
 
   func testUncertainAdoptionReplyLatchesCleanupFault() throws {
@@ -544,9 +650,9 @@ final class UnifiedScanTests: XCTestCase {
     rig.addressNative = { _ in }
     let response = try rig.coordinator.start(id: id).get()
     let alias = response["handle"] as! String
+    let admission = rig.installCapture(response)
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .candidate)
-    XCTAssertTrue(rig.coordinator.cameraStopped(IOSCameraAdmission(
-      token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)))
+    XCTAssertTrue(rig.closeAddress(admission))
     let hidden = startedCommand(response, method: "adoptUnifiedScan")
     let failed = expectation(description: "uncertain native reply rejected")
     rig.coordinator.acknowledgeHidden(hidden) { _ in failed.fulfill() }

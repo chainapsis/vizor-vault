@@ -40,6 +40,19 @@ final class IOSQrPreviewView: UIView {
     previewLayer.isHidden = true
   }
 
+  func concealForCaptureClose(_ session: AVCaptureSession) -> Bool {
+    precondition(Thread.isMainThread)
+    guard previewLayer.session === session,
+          previewLayer.superlayer === layer,
+          !isHidden, isOpaque, alpha == 1,
+          bounds.contains(previewLayer.frame) else { return false }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    previewLayer.isHidden = true
+    CATransaction.commit()
+    return previewLayer.isHidden
+  }
+
   func reveal(session: AVCaptureSession) -> Bool {
     precondition(Thread.isMainThread)
     guard previewLayer.session === session else { return false }
@@ -57,6 +70,14 @@ final class IOSQrPreviewView: UIView {
     previewLayer.session = nil
     previewLayer.removeFromSuperlayer()
     return previewLayer.session == nil && previewLayer.superlayer == nil
+  }
+
+  func releaseOpaqueHost() -> Bool {
+    precondition(Thread.isMainThread)
+    guard previewLayer.session == nil, previewLayer.superlayer == nil,
+          isOpaque, alpha == 1 else { return false }
+    removeFromSuperview()
+    return superview == nil && window == nil
   }
 
   #if DEBUG

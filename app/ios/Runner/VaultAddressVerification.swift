@@ -287,7 +287,8 @@ final class IOSVaultAddressScan {
     storageOwner: IOSVaultStorageGate.Owner,
     candidate: IOSUnifiedFrozenFrame,
     stopped: IOSUnifiedCaptureStop,
-    network: IOSVaultNetwork
+    network: IOSVaultNetwork,
+    bindCapture: (String) -> Bool
   ) -> Result<[String: Any], IOSVaultFailure> {
     precondition(Thread.isMainThread)
     let nonzero = withUnsafeBytes(of: native.lease) { $0.contains { $0 != 0 } }
@@ -315,7 +316,7 @@ final class IOSVaultAddressScan {
     }
     guard !hasCleanupFault, !hasOwner, !coordinator.isBusy,
           storageOwner.isCurrent, foreground(), alias != stopped.handle,
-          stopped.claim(selectedHandle: alias) else {
+          stopped.claim(selectedHandle: alias), bindCapture(alias) else {
       if ![UInt32(0), 2, 5].contains(cancelNative(native.lease)) {
         cleanupFault = true; storageOwner.block()
       }

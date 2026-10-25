@@ -83,6 +83,7 @@ final class IOSCameraAdmissionRegistry {
     let close: (() -> Void)?
     let prepareTransfer: ((IOSCameraAdmission) -> (() -> Bool)?)?
     let terminalClose: IOSCameraTerminalClose?
+    let releaseCaptureRoot: ((IOSStableCaptureIdentity) -> Bool)?
     let transferFaulted: Bool
   }
   private let lock = NSLock()
@@ -117,7 +118,7 @@ final class IOSCameraAdmissionRegistry {
     nextToken &+= 1
     entry = Entry(
       admission: admission, close: nil, prepareTransfer: nil,
-      terminalClose: nil, transferFaulted: false)
+      terminalClose: nil, releaseCaptureRoot: nil, transferFaulted: false)
     return admission
   }
 
@@ -127,7 +128,8 @@ final class IOSCameraAdmissionRegistry {
     prepareTransfer: ((IOSCameraAdmission) -> (() -> Bool)?)? = nil,
     transferPreflight: ((IOSCameraAdmission) -> Bool)? = nil,
     transferred: ((IOSCameraAdmission) -> Void)? = nil,
-    terminalClose: ((@escaping (Bool) -> Void) -> Void)? = nil
+    terminalClose: ((@escaping (Bool) -> Void) -> Void)? = nil,
+    releaseCaptureRoot: ((IOSStableCaptureIdentity) -> Bool)? = nil
   ) -> Bool {
     lock.lock(); defer { lock.unlock() }
     guard entry?.admission == admission, admission.generation == generation, entry?.close == nil else { return false }
@@ -138,6 +140,7 @@ final class IOSCameraAdmissionRegistry {
     entry = Entry(
       admission: admission, close: close, prepareTransfer: prepare,
       terminalClose: terminalClose.map(IOSCameraTerminalClose.init),
+      releaseCaptureRoot: releaseCaptureRoot,
       transferFaulted: false)
     return true
   }
@@ -187,6 +190,7 @@ final class IOSCameraAdmissionRegistry {
       close: latest.close,
       prepareTransfer: latest.prepareTransfer,
       terminalClose: latest.terminalClose,
+      releaseCaptureRoot: latest.releaseCaptureRoot,
       transferFaulted: false
     )
     lock.unlock()
@@ -198,6 +202,7 @@ final class IOSCameraAdmissionRegistry {
           close: current.close,
           prepareTransfer: current.prepareTransfer,
           terminalClose: current.terminalClose,
+          releaseCaptureRoot: current.releaseCaptureRoot,
           transferFaulted: true)
       }
       lock.unlock()
@@ -261,8 +266,36 @@ final class IOSCameraAdmissionRegistry {
     return true
   }
 
+  /// Final release for an exact capture root after its rendered-hidden receipt.
+  /// This is the only path allowed to retire a transfer-faulted admission.
+  func releaseCapture(_ capture: IOSStableCaptureIdentity) -> Bool {
+    lock.lock()
+    guard capture.generation == generation, let current = entry,
+          current.admission.token == capture.token,
+          current.admission.viewId == capture.viewId,
+          current.admission.generation == capture.generation else {
+      lock.unlock(); return false
+    }
+    guard let releaseRoot = current.releaseCaptureRoot else {
+      lock.unlock(); return false
+    }
+    lock.unlock()
+    guard releaseRoot(capture) else { return false }
+    lock.lock(); defer { lock.unlock() }
+    guard capture.generation == generation, let latest = entry,
+          latest.admission.token == capture.token,
+          latest.admission.viewId == capture.viewId,
+          latest.admission.generation == capture.generation else { return false }
+    entry = nil
+    scanHandle = nil
+    return true
+  }
+
   func invalidate() -> (() -> Void)? {
     lock.lock(); defer { lock.unlock() }
+    // A failed transfer is owned by the exact capture-cleanup record. Generic
+    // lifecycle reset cannot manufacture its hidden/root-release proof.
+    guard entry?.transferFaulted != true else { return nil }
     generation &+= 1
     scanHandle = nil
     let close: (() -> Void)?
