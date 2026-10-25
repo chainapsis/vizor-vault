@@ -169,7 +169,9 @@ final class IOSUnifiedScanCoordinator {
   private let retirePresentation: (String, @escaping () -> Void) -> Void
   private let presentationAbsent: (String) -> Bool
   private let event: ([String: Any]) -> Void
+  private let selectedStateChanged: ([String: Any]) -> Void
   private var operation: Operation?
+  private var selectedMailbox: IOSSelectedScanMailbox?
   private var nextGeneration: Int64 = 0
   private(set) var hasCleanupFault = false
 
@@ -191,6 +193,7 @@ final class IOSUnifiedScanCoordinator {
     associatePresentation: @escaping (String, String, String, String) -> Bool,
     retirePresentation: @escaping (String, @escaping () -> Void) -> Void,
     presentationAbsent: @escaping (String) -> Bool,
+    selectedStateChanged: @escaping ([String: Any]) -> Void,
     event: @escaping ([String: Any]) -> Void
   ) {
     self.now = now; self.storageGate = storageGate; self.beginNative = beginNative
@@ -202,6 +205,7 @@ final class IOSUnifiedScanCoordinator {
     self.adoptRound = adoptRound; self.cancelSelected = cancelSelected; self.event = event
     self.associatePresentation = associatePresentation
     self.retirePresentation = retirePresentation; self.presentationAbsent = presentationAbsent
+    self.selectedStateChanged = selectedStateChanged
   }
 
   var hasOwner: Bool { operation != nil }
@@ -399,6 +403,30 @@ final class IOSUnifiedScanCoordinator {
       ]
       if let state = selected.requestState { reply["requestState"] = state }
       if let progress = selected.progress { reply["progress"] = progress }
+      if selected.selection == .request {
+        guard selectedMailbox == nil || selectedMailbox?.isRetired == true,
+              let progress = selected.progress,
+              let unique = progress["uniqueFragments"],
+              let expected = progress["expectedFragments"],
+              let lifetime = Self.wireLifetime(selected.session["lifetime"], now: self.now()),
+              let mailbox = IOSSelectedScanMailbox(
+                id: current.id, handle: selected.selectedHandle,
+                generation: current.generation, lifetime: lifetime,
+                progress: .init(unique: unique, expected: expected), now: self.now,
+                changed: self.selectedStateChanged) else {
+          self.cancelSelected(selection, current.id, selected.selectedHandle) { _ in }
+          self.retireNeutral(current, failure: .storage)
+          completion(.failure(.storage)); return
+        }
+        self.selectedMailbox = mailbox
+        if selected.requestState == "scanReady",
+           !mailbox.publishReady(
+             .init(unique: unique, expected: expected), captureClosed: { current.stop != nil }) {
+          self.cancelSelected(selection, current.id, selected.selectedHandle) { _ in }
+          self.retireNeutral(current, failure: .storage)
+          completion(.failure(.storage)); return
+        }
+      }
       completion(.success(reply))
     }
     let fail: (IOSVaultFailure) -> Void = { failure in
@@ -461,6 +489,49 @@ final class IOSUnifiedScanCoordinator {
     ])
   }
 
+  func readSelected(_ command: IOSSelectedScanCommand) -> [String: Any] {
+    precondition(Thread.isMainThread)
+    if let value = selectedMailbox?.read(command) { return value }
+    return ["version": 1, "id": command.id, "handle": command.handle, "status": "absent"]
+  }
+
+  func consumeSelected(_ command: IOSSelectedScanCommand) -> [String: Any]? {
+    precondition(Thread.isMainThread)
+    return selectedMailbox?.consume(command)
+  }
+
+  func observeSelectedEvent(_ value: [String: Any], captureClosed: () -> Bool) {
+    precondition(Thread.isMainThread)
+    guard value["version"] as? Int == 1, value["kind"] as? String == "sharedSpend",
+          let id = value["id"] as? String, let phase = value["phase"] as? String,
+          let result = value["result"] as? [String: Any],
+          let mailbox = selectedMailbox, mailbox.id == id else { return }
+    switch phase {
+    case "scanProgress":
+      guard let unique = Self.strictUInt32(result["uniqueFragments"]),
+            let expected = Self.strictUInt32(result["expectedFragments"]),
+            let lifetime = Self.wireLifetime(result["lifetime"], now: now()) else {
+        _ = mailbox.publishFailure(code: "native"); return
+      }
+      if !mailbox.publishProgress(.init(unique: unique, expected: expected), lifetime: lifetime) {
+        _ = mailbox.publishFailure(code: "native")
+      }
+    case "scanReady":
+      guard let unique = Self.strictUInt32(result["uniqueFragments"] ?? mailbox.currentProgress.unique),
+            let expected = Self.strictUInt32(result["expectedFragments"] ?? mailbox.currentProgress.expected),
+            mailbox.publishReady(.init(unique: unique, expected: expected), captureClosed: captureClosed) else {
+        _ = mailbox.publishFailure(code: "native"); return
+      }
+    case "error":
+      let stable = ["inactive", "busy", "cancelled", "expired", "denied", "unavailable",
+                    "camera_permission", "network_mismatch", "resource_limit", "storage", "native"]
+      let code = result["code"] as? String
+      _ = mailbox.publishFailure(code: code.map(stable.contains) == true ? code! : "native")
+    case "revoked": _ = mailbox.publishFailure(code: "cancelled", revoked: true)
+    default: break
+    }
+  }
+
   /// The selected controller's ordinary terminal cleanup is also proof that a
   /// passive handoff can no longer be acknowledged. This closes only the exact
   /// wrapper; the selected controller already released the shared storage root.
@@ -469,9 +540,14 @@ final class IOSUnifiedScanCoordinator {
     _ selection: IOSUnifiedScanCommand.Selection, id: String
   ) -> Bool {
     precondition(Thread.isMainThread)
+    var completed = false
+    if selection == .request, selectedMailbox?.id == id {
+      selectedMailbox?.retire()
+      completed = true
+    }
     guard let current = operation, current.phase == .passive,
           current.id == id, current.selection == selection,
-          presentationAbsent(id) else { return false }
+          presentationAbsent(id) else { return completed }
     current.timer?.cancel()
     current.stop = nil
     operation = nil
@@ -592,6 +668,21 @@ final class IOSUnifiedScanCoordinator {
     guard let current = operation, command.id == current.id,
           command.handle == current.alias, command.generation == current.generation else { return nil }
     return current
+  }
+
+  private static func strictUInt32(_ value: Any?) -> UInt32? {
+    guard let number = value as? NSNumber,
+          CFGetTypeID(number) != CFBooleanGetTypeID(), !CFNumberIsFloatType(number),
+          number.int64Value >= 0, number.int64Value <= Int64(UInt32.max) else { return nil }
+    return UInt32(number.int64Value)
+  }
+
+  private static func wireLifetime(_ value: Any?, now: TimeInterval) -> IOSQrLifetime? {
+    guard let map = value as? [String: Any], let kind = map["kind"] as? String else { return nil }
+    if kind == "untimed", Set(map.keys) == ["kind"] { return .untimed }
+    guard kind == "timed", Set(map.keys) == ["kind", "remainingMs"],
+          let remaining = strictUInt32(map["remainingMs"]) else { return nil }
+    return IOSQrLifetime.capture(kind: IOSQrLifetime.timedTag, remainingMs: remaining, now: now)
   }
 
   private func scheduleExpiry(_ current: Operation) {

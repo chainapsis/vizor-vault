@@ -416,7 +416,7 @@ final class NativeBridge {
     },
     endKeepAwake: { [unowned self] id in _ = self.requestKeepAwake.end(id: id) },
     event: { [unowned self] event in
-      self.channel?.invokeMethod("sharedSpendEvent", arguments: event)
+      self.handleSigningRoundEvent(event)
     }
   )
   private lazy var addressScans = IOSVaultAddressScan(coordinator: vault,
@@ -534,9 +534,16 @@ final class NativeBridge {
       self.scanPreviewPresentation.clearAndDrain(id: id, completion: completion)
     },
     presentationAbsent: { [unowned self] id in self.scanPreviewPresentation.isAbsent(id: id) },
+    selectedStateChanged: { [unowned self] value in
+      self.channel?.invokeMethod("selectedScanStateChanged", arguments: value)
+    },
     event: { [unowned self] value in
       self.channel?.invokeMethod("unifiedScanEvent", arguments: value)
     })
+  private func handleSigningRoundEvent(_ event: [String: Any]) {
+    unifiedScans.observeSelectedEvent(event) { !cameraAdmissions.hasOwner }
+    channel?.invokeMethod("sharedSpendEvent", arguments: event)
+  }
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
   var hasPrivatePresentation: Bool { scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
@@ -1410,7 +1417,7 @@ final class NativeBridge {
       case .failure(let failure):
         result(Self.flutterError(code: failure.channelCode, message: "Unified scan did not start."))
       }
-    case "acknowledgeUnifiedScanHidden":
+    case "adoptUnifiedScan":
       guard let request = IOSUnifiedScanCommand.parse(
         method: call.method, arguments: call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid unified scan acknowledgement.")); return
@@ -1425,6 +1432,18 @@ final class NativeBridge {
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Unified scan handoff did not complete."))
         }
+      }
+    case "readSelectedScanState", "consumeSelectedScanState":
+      guard let request = IOSSelectedScanCommand.parse(
+        method: call.method, arguments: call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid selected scan observation.")); return
+      }
+      if request.method == .read {
+        result(unifiedScans.readSelected(request))
+      } else if let value = unifiedScans.consumeSelected(request) {
+        result(value)
+      } else {
+        result(Self.flutterError(code: "vault_cancelled", message: "Selected scan is no longer current."))
       }
     case "acknowledgeUnifiedScanSelection":
       guard let request = IOSUnifiedScanCommand.parse(

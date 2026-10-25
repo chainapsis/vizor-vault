@@ -91,4 +91,39 @@ final class SelectedScanStateTests: XCTestCase {
       arguments: ["version": 1, "id": id, "handle": String(repeating: "4", count: 64)])!
     XCTAssertNil(state.read(wrong))
   }
+
+  func testConsumedReadyReconcilesExpiredBeforeReadOrConsume() {
+    var time: TimeInterval = 100
+    var hints: [Int64] = []
+    let state = mailbox(now: { time }, changed: { hints.append($0["revision"] as! Int64) })
+    XCTAssertTrue(state.publishReady(.init(unique: 3, expected: 3), captureClosed: { true }))
+    let readyRevision = state.revision
+    XCTAssertEqual(state.consume(command("consumeSelectedScanState", revision: readyRevision))?["status"] as? String,
+                   "consumed")
+    time = 200
+    XCTAssertEqual(state.consume(command("consumeSelectedScanState", revision: readyRevision))?["status"] as? String,
+                   "changed")
+    let expired = state.read(command("readSelectedScanState"))!
+    XCTAssertEqual(expired["revision"] as? Int64, readyRevision + 1)
+    XCTAssertEqual(expired["phase"] as? String, "error")
+    XCTAssertEqual(expired["code"] as? String, "expired")
+    XCTAssertNil(expired["lifetime"])
+    XCTAssertEqual(hints.last, readyRevision + 1)
+  }
+
+  func testDeadlineShorteningAdvancesRevisionButElapsedTimeDoesNot() {
+    var time: TimeInterval = 100
+    let state = mailbox(now: { time })
+    let initial = state.revision
+    time = 110
+    XCTAssertTrue(state.publishProgress(.init(unique: 1, expected: 3)))
+    XCTAssertEqual(state.revision, initial)
+    XCTAssertTrue(state.publishProgress(
+      .init(unique: 1, expected: 3), lifetime: .timed(deadline: 150)))
+    XCTAssertEqual(state.revision, initial + 1)
+    let remaining = (state.read(command("readSelectedScanState"))!["lifetime"] as! [String: Any])["remainingMs"] as? UInt32
+    XCTAssertEqual(remaining, 40_000)
+    XCTAssertFalse(state.publishProgress(
+      .init(unique: 1, expected: 3), lifetime: .untimed))
+  }
 }

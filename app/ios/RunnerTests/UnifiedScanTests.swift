@@ -41,6 +41,9 @@ final class UnifiedScanTests: XCTestCase {
     var adoptedLifetime: IOSQrLifetime?
     var adoptedOwner: IOSVaultStorageGate.Owner?
     var addressNative: ((VaultQrLifetimeLeaseResult?) -> Void)?
+    var roundNative: VaultRoundScanResult?
+    var roundSelected: (session: [String: Any], requestState: String)?
+    var selectedHints: [[String: Any]] = []
     var cameraRegistered = true
     var pixelsAbsent = true
     var presentationDrain: ((@escaping () -> Void) -> Void)?
@@ -58,7 +61,7 @@ final class UnifiedScanTests: XCTestCase {
             lifetime_kind: IOSQrLifetime.timedTag, remaining_ms: 300_000))
         }
       },
-      adoptRoundNative: { _, _, completion in completion(nil) },
+      adoptRoundNative: { _, _, completion in completion(self.roundNative) },
       cancelNeutral: { _ in self.neutralCancels += 1; return self.cancelStatus },
       classifyAddress: { bytes in
         if !self.classifications.isEmpty { return self.classifications.removeFirst() }
@@ -82,7 +85,10 @@ final class UnifiedScanTests: XCTestCase {
           "lifetime": ["kind": "untimed"],
         ])
       },
-      adoptRound: { _, _, _, _, _ in .failure(.native) },
+      adoptRound: { _, _, _, _, _ in
+        guard let selected = self.roundSelected else { return .failure(.native) }
+        return .success(selected)
+      },
       cancelSelected: { _, _, _, completion in
         self.selectedCancels += 1
         self.adoptedOwner?.close()
@@ -93,6 +99,7 @@ final class UnifiedScanTests: XCTestCase {
         if let drain = self.presentationDrain { drain(completion) } else { completion() }
       },
       presentationAbsent: { _ in self.pixelsAbsent },
+      selectedStateChanged: { self.selectedHints.append($0) },
       event: { self.events.append($0) })
 
     init(
@@ -122,6 +129,15 @@ final class UnifiedScanTests: XCTestCase {
     return try! XCTUnwrap(parsed)
   }
 
+  private func roundScan(unique: UInt32, expected: UInt32) -> VaultRoundScanResult {
+    var value = VaultRoundScanResult()
+    value.status = 4; value.scan = token(4)
+    value.unique_fragments = unique; value.expected_fragments = expected
+    value.lifetime_kind = IOSQrLifetime.untimedTag; value.remaining_ms = 0
+    value.frame_state = 1
+    return value
+  }
+
   private func enterPassiveAddress(
     _ rig: Rig, response: [String: Any]
   ) throws -> [String: Any] {
@@ -129,7 +145,7 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .candidate)
     XCTAssertTrue(rig.coordinator.cameraStopped(IOSCameraAdmission(
       token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)))
-    let hidden = startedCommand(response, method: "acknowledgeUnifiedScanHidden")
+    let hidden = startedCommand(response, method: "adoptUnifiedScan")
     var selected: Result<[String: Any], IOSVaultFailure>?
     rig.coordinator.acknowledgeHidden(hidden) { selected = $0 }
     return try XCTUnwrap(selected).get()
@@ -150,11 +166,54 @@ final class UnifiedScanTests: XCTestCase {
     }
   }
 
+  func testRequestMailboxExistsBeforeReplyAndRetiresAfterSelectedCleanup() throws {
+    let rig = Rig(begin: begin())
+    rig.roundNative = roundScan(unique: 1, expected: 3)
+    rig.roundSelected = (session: [
+      "version": 1, "id": id, "handle": selected, "phase": "scanning",
+      "lifetime": ["kind": "untimed"], "stagedFinalCandidate": false,
+    ], requestState: "scanning")
+    let started = try rig.coordinator.start(id: id).get()
+    let alias = started["handle"] as! String
+    XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "ur:bytes/a"), .candidate)
+    XCTAssertTrue(rig.coordinator.cameraStopped(.init(
+      token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)))
+    var adopted: Result<[String: Any], IOSVaultFailure>?
+    rig.coordinator.acknowledgeHidden(startedCommand(started, method: "adoptUnifiedScan")) {
+      adopted = $0
+    }
+    _ = try XCTUnwrap(adopted).get()
+
+    let read = IOSSelectedScanCommand.parse(method: "readSelectedScanState", arguments: [
+      "version": 1, "id": id, "handle": selected,
+    ])!
+    XCTAssertEqual(rig.coordinator.readSelected(read)["phase"] as? String, "scanning")
+    rig.coordinator.observeSelectedEvent([
+      "version": 1, "kind": "sharedSpend", "id": id, "phase": "scanProgress",
+      "result": [
+        "uniqueFragments": UInt32(2), "expectedFragments": UInt32(3),
+        "lifetime": ["kind": "untimed"],
+      ],
+    ], captureClosed: { false })
+    XCTAssertFalse(rig.selectedHints.isEmpty)
+
+    let acknowledgement = IOSUnifiedScanCommand.parse(
+      method: "acknowledgeUnifiedScanSelection", arguments: [
+        "version": 1, "id": id, "handle": alias,
+        "generation": started["generation"]!, "selection": "request",
+        "selectedHandle": selected,
+      ])!
+    _ = try rig.coordinator.acknowledgeSelection(acknowledgement).get()
+    XCTAssertEqual(rig.coordinator.readSelected(read)["status"] as? String, "snapshot")
+    XCTAssertTrue(rig.coordinator.selectedCleanupCompleted(.request, id: id))
+    XCTAssertEqual(rig.coordinator.readSelected(read)["status"] as? String, "retired")
+  }
+
   func testUnifiedCommandsUseExactClosedMapsAndStrictPositiveGeneration() {
     XCTAssertNotNil(IOSUnifiedScanCommand.parse(
       method: "startUnifiedScan", arguments: ["version": 1, "id": id]))
     for method in [
-      "acknowledgeUnifiedScanHidden", "cancelUnifiedScan",
+      "adoptUnifiedScan", "cancelUnifiedScan",
       "acknowledgeUnifiedScanCancelledHidden",
     ] {
       XCTAssertNotNil(IOSUnifiedScanCommand.parse(method: method, arguments: command()))
@@ -222,7 +281,7 @@ final class UnifiedScanTests: XCTestCase {
       token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)
     XCTAssertTrue(rig.coordinator.cameraStopped(admission))
 
-    let hidden = startedCommand(response, method: "acknowledgeUnifiedScanHidden")
+    let hidden = startedCommand(response, method: "adoptUnifiedScan")
     let transferred = expectation(description: "selected owner adopted")
     rig.coordinator.acknowledgeHidden(hidden) { result in
       if case .failure(let failure) = result { XCTFail("Unexpected adoption failure: \(failure)") }
@@ -264,7 +323,7 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .candidate)
     XCTAssertTrue(rig.coordinator.cameraStopped(IOSCameraAdmission(
       token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)))
-    let hidden = startedCommand(response, method: "acknowledgeUnifiedScanHidden")
+    let hidden = startedCommand(response, method: "adoptUnifiedScan")
     let expired = expectation(description: "transfer reports expiry")
     rig.coordinator.acknowledgeHidden(hidden) { result in
       XCTAssertEqual(result.failure, .expired)
@@ -350,7 +409,7 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .candidate)
     XCTAssertTrue(rig.coordinator.cameraStopped(IOSCameraAdmission(
       token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)))
-    let hidden = startedCommand(response, method: "acknowledgeUnifiedScanHidden")
+    let hidden = startedCommand(response, method: "adoptUnifiedScan")
     let reply = expectation(description: "reply produced but not acknowledged")
     rig.coordinator.acknowledgeHidden(hidden) { _ in reply.fulfill() }
     wait(for: [reply], timeout: 1)
@@ -444,7 +503,7 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "u1example"), .candidate)
     XCTAssertTrue(rig.coordinator.cameraStopped(IOSCameraAdmission(
       token: 1, viewId: 2, handle: alias, generation: 1, purpose: .unified)))
-    let hidden = startedCommand(response, method: "acknowledgeUnifiedScanHidden")
+    let hidden = startedCommand(response, method: "adoptUnifiedScan")
     let failed = expectation(description: "uncertain native reply rejected")
     rig.coordinator.acknowledgeHidden(hidden) { _ in failed.fulfill() }
     rig.addressNative?(nil)
