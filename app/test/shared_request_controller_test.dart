@@ -450,6 +450,34 @@ void main() {
     expect(service.starts, isEmpty);
   });
 
+  test('selected mailbox rejects progress regression before commit', () {
+    final (_, controller) = fixtureController();
+    final selection = selectedRequest('7' * 64);
+    final adoption = controller.prepareUnifiedSelection(
+      selection.session,
+      selection.requestState,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 2,
+        'expectedFragments': 9,
+      }),
+      confirmPresentation: () async {},
+    );
+
+    expect(
+      () => controller.applyUnifiedSelectedState(
+        adoption,
+        selectedSnapshot(selection, revision: 1, phase: 'scanning'),
+      ),
+      throwsA(
+        isA<NativeFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'invalid_selected_scan_state',
+        ),
+      ),
+    );
+  });
+
   test(
     'selected mailbox ready advances the committed request in place',
     () async {

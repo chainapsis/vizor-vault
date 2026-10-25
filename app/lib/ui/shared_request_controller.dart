@@ -590,14 +590,14 @@ final class SharedRequestController extends ChangeNotifier {
         if (adoption._state == UnifiedRequestState.scanReady) {
           throw const NativeFailure('invalid_selected_scan_state');
         }
-        adoption._progress = state.progress!;
+        _replaceAdoptionProgress(adoption, state.progress!);
         _tightenAdoptionLifetime(adoption, state.lifetime!);
         if (phase == RequestPhase.scanning) {
           _applyAdoptedProgress(adoption, state.lifetime!);
         }
       case SelectedScanPhase.scanReady:
         adoption._state = UnifiedRequestState.scanReady;
-        adoption._progress = state.progress!;
+        _replaceAdoptionProgress(adoption, state.progress!);
         _tightenAdoptionLifetime(adoption, state.lifetime!);
         if (phase == RequestPhase.scanning) {
           _applyAdoptedProgress(adoption, state.lifetime!);
@@ -620,6 +620,18 @@ final class SharedRequestController extends ChangeNotifier {
       identical(_operation, adoption._operation) &&
       adoption._operation.cleanup == null &&
       phase == RequestPhase.scanning;
+
+  void _replaceAdoptionProgress(
+    SharedRequestAdoption adoption,
+    UnifiedScanProgress progress,
+  ) {
+    final current = adoption._progress;
+    if (progress.uniqueFragments < current.uniqueFragments ||
+        progress.expectedFragments != current.expectedFragments) {
+      throw const NativeFailure('invalid_selected_scan_state');
+    }
+    adoption._progress = progress;
+  }
 
   void _tightenAdoptionLifetime(
     SharedRequestAdoption adoption,
