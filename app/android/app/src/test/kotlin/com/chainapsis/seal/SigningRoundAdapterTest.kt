@@ -157,7 +157,9 @@ class SigningRoundAdapterTest {
         val owner = gate.reserveOwner()
         var foreground = true
         var cameraRegistrations = 0
-        val coordinator = AndroidSigningRoundAdapter(scheduler, native, protected, { foreground }, { cameraRegistrations++; true }, {}, events::add, native::decode)
+        var presentationClear = true
+        val coordinator = AndroidSigningRoundAdapter(scheduler, native, protected, { foreground }, { cameraRegistrations++; true }, {}, events::add, native::decode,
+            approvalPresentationClear = { presentationClear })
         val id = "ab".repeat(32)
         fun capture(id: String = this.id): String {
             val alias = coordinator.start(id).getOrThrow().handle
@@ -209,11 +211,15 @@ class SigningRoundAdapterTest {
             assertEquals(0, f.cameraRegistrations)
             assertTrue(f.events.isEmpty())
             assertFalse(f.coordinator.allowsCamera(adopted.handle))
+            assertFalse(f.coordinator.presentationReady(f.id, adopted.handle))
             var reviewed: Result<Map<String, Any?>>? = null
             f.coordinator.acknowledgeHidden(f.id, adopted.handle) { reviewed = it }
             assertNull(reviewed)
             f.scheduler.drain()
             assertEquals("reviewing", reviewed!!.getOrThrow()["phase"])
+            assertTrue(f.coordinator.presentationReady(f.id, adopted.handle))
+            assertFalse(f.coordinator.presentationReady("ee".repeat(32), adopted.handle))
+            assertFalse(f.coordinator.presentationReady(f.id, "ab".repeat(32)))
             assertEquals(0, f.protected.reads)
         }
     }
@@ -873,4 +879,16 @@ class SigningRoundAdapterTest {
         assertTrue(f.native.terminals > 0)
         assertEquals(1, f.protected.reads)
     }
+    @Test fun nativeApprovalCannotStartWhileAnInertPreviewStillOwnsPixels() {
+        val f = Fixture(); val review = f.reviewed()
+        f.presentationClear = false
+        var result: Result<Map<String, Any?>>? = null
+        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { result = it }
+        assertEquals(VaultFailureCode.BUSY, (result!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.native.approvals); assertEquals(0, f.protected.reads)
+        f.presentationClear = true
+        f.coordinator.finish(f.id, review["reviewId"] as String, review["binding"] as String) { result = it }
+        assertTrue(result!!.isSuccess); assertEquals(1, f.native.approvals)
+    }
+
 }

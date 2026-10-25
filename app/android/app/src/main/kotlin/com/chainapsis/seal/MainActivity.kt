@@ -107,6 +107,8 @@ open class MainActivity : FlutterActivity() {
     }
     private fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}) {
         if (nativeScope !== scope) { runCatching(delivery); return }
+        // No original hidden ACK is evidence that a separate native image disappeared.
+        if (!frozenPreview.clear(scope.id) || !frozenPreview.absent(scope.id)) { scope.owner.block(); return }
         // A selected cleanup may race the automatic delivery receipt. Retain
         // the same root until the unified close/drained-hidden barrier joins it.
         if (unifiedScans.owns(scope.id)) {
@@ -154,6 +156,7 @@ open class MainActivity : FlutterActivity() {
     private fun screenIsInteractive(): Boolean =
         (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == true
     private fun cancelCredentialForScreenOff() {
+        frozenPreview.clearAll()
         // Every native credential intent is revoked, even without a QR-setting request.
         credentialHandoff.screenLocked()
         if (qrPreferenceRequestId != null) {
@@ -293,6 +296,7 @@ open class MainActivity : FlutterActivity() {
         { value -> deliverSharedSpendEvent(value) },
         beginKeepAwake = requestKeepAwake::begin,
         endKeepAwake = { requestKeepAwake.end(it) },
+        approvalPresentationClear = frozenPreview::absent,
     ) }
     private val unifiedScans: AndroidUnifiedScanCoordinator by lazy { AndroidUnifiedScanCoordinator(
         SystemVaultScheduler(),
@@ -356,6 +360,26 @@ open class MainActivity : FlutterActivity() {
         },
         beginKeepAwake = requestKeepAwake::begin,
         endKeepAwake = { requestKeepAwake.end(it) },
+        beginPresentation = frozenPreview::begin,
+        preparePresentation = cameraAdmissions::freezeUnified,
+        associatePresentation = frozenPreview::associate,
+        clearPresentation = frozenPreview::clear,
+        presentationAbsent = frozenPreview::absent,
+    ) }
+    private val frozenPreview by lazy { AndroidFrozenPreviewHandoff(
+        SystemVaultScheduler(),
+        { findViewById<ViewGroup>(android.R.id.content) },
+        { id -> nativeScope?.takeIf { it.id == id && it.owner.isCurrent && isForeground }?.owner },
+        { reviewPrivacyCover != null || accountPrivacyCover != null },
+        { id, _ ->
+            if (unifiedScans.owns(id)) unifiedScans.presentationFailure(id)
+            else nativeScope?.takeIf { it.id == id }?.let { scope ->
+                if (scope.kind == ScopeKind.SHARED_SPEND) {
+                    sharedSpends.terminateRound(id) { }
+                    deliverSharedSpendEvent(sharedSpendError(id, "unavailable"))
+                } else if (scope.kind == ScopeKind.ADDRESS) addressScans.interrupt()
+            }
+        },
     ) }
     private fun deliverSharedSpendEvent(value: Map<String, Any?>) = runOnUiThread {
         val phase = value["phase"] as? String
@@ -418,7 +442,7 @@ open class MainActivity : FlutterActivity() {
     private var reviewPrivacyCover: android.view.View? = null
     private val custodyFault get() = AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || nativeVault.hasCleanupFault || reviewScans.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
     private val custodyUnavailable get() = AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || passphraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
-    private val custodyBusy get() = custodyUnavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null ||
+    private val custodyBusy get() = frozenPreview.hasOwner || custodyUnavailable || reviewScans.hasOwner || reviewScans.hasCleanupFault || sharedSpends.hasOwner || sharedSpends.hasCleanupFault || reviewPrivacyId != null ||
         addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || unifiedScans.hasOwner || unifiedPrivacyId != null
     @Volatile private var isForeground = false
     private val cameraPermission = AndroidCameraPermissionGate(AndroidVaultStorageGate.process)
@@ -661,6 +685,8 @@ open class MainActivity : FlutterActivity() {
                 "cancelSigningScan", "cancelSharedSpendReview", "terminateSigningOperation")) {
             failed(VaultFailure(VaultFailureCode.BUSY)); return true
         }
+        if (cleanupScope != null && call.method in setOf("cancelSigningScan", "cancelSharedSpendReview", "terminateSigningOperation") &&
+            !frozenPreview.clear(id)) { failed(VaultFailure(VaultFailureCode.STORAGE)); return true }
         when (call.method) {
             "startSigningScan" -> {
                 when {
@@ -758,6 +784,29 @@ open class MainActivity : FlutterActivity() {
                 if (scope != null) finishScope(scope, cleanup.isSuccess, deliver) else deliver()
             }
         }
+        return true
+    }
+
+    private fun handleScanPresentationCall(call: MethodCall, result: MethodChannel.Result): Boolean {
+        if (call.method != "acknowledgeScanPresentation") return false
+        val args = call.arguments as? Map<*, *>
+        val id = unifiedIdentity(args?.get("id"))
+        val handle = unifiedIdentity(args?.get("handle"))
+        val selection = args?.get("selection") as? String
+        if (args?.keys != setOf("version", "id", "handle", "selection") || args["version"] !is Int ||
+            args["version"] != 1 || id == null || handle == null || selection !in setOf("request", "address")) {
+            result.error("invalid_argument", "Invalid scan presentation.", null); return true
+        }
+        val scope = nativeScope?.takeIf { it.id == id && it.owner.isCurrent && isForeground }
+        val ready = scope != null && !unifiedScans.owns(id) && when (selection) {
+            "request" -> scope.kind == ScopeKind.SHARED_SPEND && sharedSpends.unifiedPresentationReady(id, handle)
+            "address" -> scope.kind == ScopeKind.ADDRESS && addressScans.presentationReady(id, handle)
+            else -> false
+        }
+        if (!ready || !frozenPreview.contentPresented(id, handle) || !frozenPreview.absent(id)) {
+            result.error("vault_cancelled", "Scan presentation is not current.", null); return true
+        }
+        result.success(mapOf("version" to 1, "id" to id, "handle" to handle, "selection" to selection, "status" to "hidden"))
         return true
     }
 
@@ -1079,6 +1128,11 @@ open class MainActivity : FlutterActivity() {
                         } catch (_: Exception) { appVersionMetadataPayload(null, null) }
                         result.success(metadata)
                     }
+                    return@setMethodCallHandler
+                }
+                if (handleScanPresentationCall(call, result)) return@setMethodCallHandler
+                if (frozenPreview.hasOwner && call.method in setOf("finishSharedSpend", "approveVaultReview", "approveVaultIndependentTransactionBatchReview")) {
+                    result.error("vault_busy", "Finish the current step first.", null)
                     return@setMethodCallHandler
                 }
                 if (handleUnifiedCall(call, result)) return@setMethodCallHandler
@@ -1773,6 +1827,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun coverAccountDisplay() {
+        frozenPreview.clearAll()
         if (accountPrivacyCover != null) return
         val parent = findViewById<ViewGroup>(android.R.id.content)
         val cover = android.view.View(this)
@@ -1784,6 +1839,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun coverReviewDisplay() {
+        frozenPreview.clearAll()
         if (reviewPrivacyCover != null) return
         val parent = findViewById<ViewGroup>(android.R.id.content)
         val cover = android.view.View(this)
@@ -1827,6 +1883,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
+        frozenPreview.clearAll()
         isForeground = false
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
         val credentialTransition = credentialHandoff.paused()
@@ -1849,6 +1906,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
+        frozenPreview.clearAll()
         isForeground = false
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
         val credentialTransition = credentialHandoff.stopped()
@@ -1869,6 +1927,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onUserLeaveHint() {
+        frozenPreview.clearAll()
         qrPreferenceEpoch += 1
         qrAutoClose.cancelAll()
         credentialHandoff.userLeft()
@@ -1877,6 +1936,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        frozenPreview.clearAll()
         if (screenOffReceiverRegistered) {
             unregisterReceiver(screenOffReceiver)
             screenOffReceiverRegistered = false
@@ -2076,8 +2136,13 @@ open class MainActivity : FlutterActivity() {
     }
 
     internal fun attachCamera(admission: CameraAdmission, close: () -> Unit,
-        stop: (((Result<CameraStopEvidence>) -> Unit) -> Unit)? = null): Boolean =
-        cameraAllowed(admission.handle) && cameraAdmissions.attach(admission, close, stop)
+        stop: (((Result<CameraStopEvidence>) -> Unit) -> Unit)? = null, freeze: (() -> Boolean)? = null): Boolean =
+        cameraAllowed(admission.handle) && cameraAdmissions.attach(admission, close, stop, freeze)
+
+    internal fun freezeUnifiedPreview(admission: CameraAdmission, preview: androidx.camera.view.PreviewView): Boolean =
+        isCameraActive(admission) && frozenPreview.freeze(admission, preview)
+    internal fun observeSelectedPreview(admission: CameraAdmission, preview: androidx.camera.view.PreviewView): Boolean =
+        isCameraActive(admission) && frozenPreview.observeSelected(admission, preview)
 
     internal fun cameraLifetime(admission: CameraAdmission): AndroidQrLifetime? = when (admission.purpose) {
         CameraPurpose.UNIFIED -> unifiedScans.cameraLifetime(admission.handle)
@@ -2214,6 +2279,7 @@ open class MainActivity : FlutterActivity() {
 
     internal fun releaseCamera(admission: CameraAdmission) {
         if (cameraAdmissions.release(admission)) {
+            frozenPreview.cameraDisposed(admission)
             if (reviewScans.ownsHandle(admission.handle)) reviewScans.cancelHandle(admission.handle)
             if (admission.purpose == CameraPurpose.SHARED_SPEND) sharedSpends.cancelHandle(admission.handle)
             if (addressScans.ownsHandle(admission.handle)) addressScans.cancelHandle(admission.handle)

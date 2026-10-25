@@ -126,4 +126,20 @@ class CameraAdmissionRegistryTest {
     private fun assertEqualsOnce(expected: Int, actual: Int) {
         org.junit.Assert.assertEquals(expected, actual)
     }
+    @Test fun onlyTheExactLiveUnifiedAdmissionCanPrepareOneSnapshotBeforeStopping() {
+        val registry = CameraAdmissionRegistry()
+        assertTrue(registry.beginScan(firstHandle, CameraPurpose.UNIFIED))
+        val source = registry.reserve(1, firstHandle)!!
+        var copies = 0
+        var stop: ((Result<CameraStopEvidence>) -> Unit)? = null
+        assertTrue(registry.attach(source, {}, { stop = it }, { copies++; true }))
+        assertFalse(registry.freezeUnified(source.copy(token = 90)))
+        assertTrue(registry.freezeUnified(source)); org.junit.Assert.assertEquals(1, copies)
+        registry.stopUnified(firstHandle) { }
+        assertFalse(registry.freezeUnified(source)); org.junit.Assert.assertEquals(1, copies)
+        stop!!.invoke(Result.success(CameraStopEvidence.CLOSED))
+        registry.invalidate()?.invoke()
+        assertFalse(registry.freezeUnified(source))
+    }
+
 }

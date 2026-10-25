@@ -1,5 +1,12 @@
 package com.chainapsis.seal
 
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.view.View
+import android.widget.FrameLayout
+import androidx.camera.view.PreviewView
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.lang.reflect.Proxy
@@ -49,10 +56,17 @@ class MainActivityUnifiedClosureTest {
             { error("Do not restart address scan") }, { 0 }, { error("Adopted address cannot reopen a camera") }, {},
             { addressCancels++; 0 }, { field(activity, "addressPrivacyId", it) }, { "testnet" })
         val rounds = AndroidSigningRoundAdapter(scheduler, native, protected, { true },
-            { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {})
+            { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {}, native::decode)
         val shared = AndroidSharedSpendCoordinator(scheduler, DirectSharedSpendNative, protected, { true },
             { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {})
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val imageRoot = FrameLayout(activity)
+        val imageCopies = mutableListOf<FrozenPreviewImage>()
+        val frozen = AndroidFrozenPreviewHandoff(scheduler, { imageRoot }, { if (it == id && owner.isCurrent) owner else null },
+            { false }, { _, _ -> error("No handoff timeout") }, { _, _ ->
+                FrozenPreviewImage(Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) },
+                    Matrix(), Rect(0, 0, 16, 16)).also { imageCopies += it }
+            })
         private val scopeKind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
         private val scopeType = MainActivity::class.java.declaredClasses.single { it.simpleName == "NativeScope" }
         private fun kind(name: String) = checkNotNull(scopeKind.enumConstants).single { (it as Enum<*>).name == name }
@@ -100,11 +114,18 @@ class MainActivityUnifiedClosureTest {
             {}, { field(activity, "unifiedPrivacyId", it) }, { _, verified ->
                 invoke("finishScope", arrayOf(scopeType, Boolean::class.javaPrimitiveType!!, Function0::class.java), scope, verified,
                     { invoke("clearUnifiedPrivacy", arrayOf(String::class.java), id); Unit })
-            }, { alias })
+            }, { alias },
+            beginPresentation = frozen::begin,
+            preparePresentation = { frozen.freeze(it, PreviewView(activity)) },
+            associatePresentation = frozen::associate,
+            clearPresentation = frozen::clear,
+            presentationAbsent = frozen::absent)
 
         init {
             field(shared, "rounds", rounds)
             field(activity, "sharedSpends\$delegate", lazyOf(shared))
+            field(activity, "frozenPreview\$delegate", lazyOf(frozen))
+            field(activity, "isForeground", true)
             field(activity, "addressScans\$delegate", lazyOf(addresses))
             field(activity, "unifiedScans\$delegate", lazyOf(coordinator))
             field(activity, "rustAdmission", admissionGate)
@@ -131,7 +152,10 @@ class MainActivityUnifiedClosureTest {
         }
         fun neutral() = mapOf("version" to 1, "id" to id, "handle" to alias, "generation" to 1L)
         fun terminate() = channel("handleRoundCall", "terminateSigningOperation", mapOf("version" to 1, "id" to id))
-        fun assertReleased() {
+        fun assertReleased(reviewPrepared: Boolean = false) {
+            assertTrue(frozen.absent(id))
+            assertEquals(0, imageRoot.childCount)
+            assertTrue(imageCopies.all { it.bitmap.isRecycled })
             assertFalse(shared.hasOwner)
             assertFalse(addresses.hasOwner)
             assertFalse(coordinator.hasOwner)
@@ -143,7 +167,8 @@ class MainActivityUnifiedClosureTest {
                 assertNull(MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity))
             }
             gate.reserveOwner().close()
-            assertEquals(if (address) 0 else 1, native.cancellations)
+            assertEquals(if (address || reviewPrepared) 0 else 1, native.cancellations)
+            if (reviewPrepared) assertEquals(1, native.terminals)
             assertEquals(if (address) 1 else 0, addressCancels)
             assertEquals(0, neutralCancels)
             assertEquals(0, targetCancels)
@@ -222,6 +247,60 @@ class MainActivityUnifiedClosureTest {
         f.scheduler.drain()
         assertNull(terminal.error)
         f.assertReleased()
+    }
+
+
+    @Test fun presentationReceiptIsStrictAndCannotHideOrAuthorizeAnUnreadyOwner() {
+        val f = Fixture(); val transfer = f.transfer()
+        val selected = (transfer["session"] as Map<*, *>)["handle"] as String
+        val args = mapOf("version" to 1, "id" to f.id, "handle" to selected, "selection" to "request")
+        assertEquals("invalid_argument", f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", args + ("pixels" to byteArrayOf(1))).error)
+        assertEquals("vault_cancelled", f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", args).error)
+        assertFalse(f.frozen.absent(f.id))
+        f.channel("handleUnifiedCall", "acknowledgeUnifiedScanSelection", f.neutral() + mapOf("selection" to "request", "selectedHandle" to selected))
+        assertEquals("vault_cancelled", f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", args).error)
+        var reviewed: Result<Map<String, Any?>>? = null
+        f.rounds.acknowledgeHidden(f.id, selected) { reviewed = it }
+        f.scheduler.drain(); assertTrue(reviewed!!.isSuccess)
+        val wrong = f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", args + ("handle" to "ee".repeat(32)))
+        assertEquals("vault_cancelled", wrong.error); assertFalse(f.frozen.absent(f.id))
+        val reply = f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", args)
+        assertNull(reply.error)
+        assertEquals(args + ("status" to "hidden"), reply.value)
+        assertTrue(f.frozen.absent(f.id)); assertTrue(f.imageCopies.single().bitmap.isRecycled)
+        assertNull(f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", args).error)
+        f.terminate(); f.scheduler.drain(); f.assertReleased(reviewPrepared = true)
+    }
+
+    @Test fun missingNativeImageLeaseCannotBeInventedByAValidLookingPresentationCall() {
+        val f = Fixture(); val transfer = f.transfer()
+        val selected = (transfer["session"] as Map<*, *>)["handle"] as String
+        f.channel("handleUnifiedCall", "acknowledgeUnifiedScanSelection", f.neutral() + mapOf("selection" to "request", "selectedHandle" to selected))
+        f.rounds.acknowledgeHidden(f.id, selected) { }; f.scheduler.drain()
+        assertTrue(f.frozen.clear(f.id))
+        val reply = f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", mapOf("version" to 1, "id" to f.id,
+            "handle" to selected, "selection" to "request"))
+        assertEquals("vault_cancelled", reply.error)
+        assertEquals(0, f.protected.reads)
+        f.terminate(); f.scheduler.drain(); f.assertReleased(reviewPrepared = true)
+    }
+
+
+    @Test fun lostContentPresentationReplyStillLeavesExactNativeAbsenceAndSelectedCleanup() {
+        val f = Fixture(); val transfer = f.transfer()
+        val selected = (transfer["session"] as Map<*, *>)["handle"] as String
+        f.channel("handleUnifiedCall", "acknowledgeUnifiedScanSelection", f.neutral() + mapOf("selection" to "request", "selectedHandle" to selected))
+        f.rounds.acknowledgeHidden(f.id, selected) { }; f.scheduler.drain()
+        try {
+            f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", mapOf("version" to 1, "id" to f.id,
+                "handle" to selected, "selection" to "request"), loseDelivery = true)
+            fail("Expected synthetic channel delivery loss")
+        } catch (expected: java.lang.reflect.InvocationTargetException) {
+            assertTrue(expected.cause is IllegalStateException)
+        }
+        assertTrue(f.frozen.absent(f.id)); assertTrue(f.owner.isCurrent)
+        assertEquals(0, f.protected.reads)
+        f.terminate(); f.scheduler.drain(); f.assertReleased(reviewPrepared = true)
     }
 
     companion object {

@@ -252,6 +252,7 @@ internal class AndroidSharedSpendCoordinator(
     private val displayDecoder: (SharedSpendProfile, ByteArray, SharedSpendApprovalBinding) -> List<SharedSpendFrame>? = ::parseSigningDisplay,
     private val beginKeepAwake: (String) -> Boolean = { true },
     private val endKeepAwake: (String) -> Unit = {},
+    private val approvalPresentationClear: (String) -> Boolean = { true },
 ) {
     private enum class Phase { SCANNING, CAPTURE_STOPPING, CAPTURE_STOPPED, REVIEW_AUTH, REVIEW, SIGN_AUTH, RESPONSE, RETIRING }
     private class Operation(val id: String, val handle: ByteArray, var lifetime: AndroidQrLifetime) {
@@ -269,11 +270,12 @@ internal class AndroidSharedSpendCoordinator(
     private var cleanupFault = false
     private val rounds = AndroidSigningRoundAdapter(scheduler, DirectSigningRoundNative, protected,
         foreground, registerCamera, clearCamera, event,
-        beginKeepAwake = beginKeepAwake, endKeepAwake = endKeepAwake)
+        beginKeepAwake = beginKeepAwake, endKeepAwake = endKeepAwake, approvalPresentationClear = approvalPresentationClear)
     val hasOwner get() = synchronized(this) { operation != null || rounds.hasOwner }
     val hasCleanupFault get() = synchronized(this) { cleanupFault || rounds.hasCleanupFault }
     fun ownsRound(id: String) = rounds.owns(id)
     fun ownsUnifiedRound(id: String, handle: String) = rounds.ownsStage(id, handle)
+    fun unifiedPresentationReady(id: String, handle: String) = rounds.presentationReady(id, handle)
     fun cameraLifetime(handle: String) = if (rounds.ownsCamera(handle)) rounds.cameraLifetime(handle)
         else operation?.takeIf { it.handle.hex() == handle }?.lifetime
     @Synchronized fun adoptUnifiedRound(id: String, first: UnifiedRoundAdoption, stopped: UnifiedStoppedTransfer,
@@ -522,6 +524,7 @@ internal class AndroidSharedSpendCoordinator(
 
     @Synchronized fun finish(id: String, binding: Map<*, *>, completion: (Result<SharedSpendResponse>) -> Unit) {
         scheduler.requireMain()
+        if (!approvalPresentationClear(id)) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
         val current = operation?.takeIf { it.id == id && it.phase == Phase.REVIEW }
         val held = current?.binding
         if (current == null || held == null || !held.matches(binding)) {

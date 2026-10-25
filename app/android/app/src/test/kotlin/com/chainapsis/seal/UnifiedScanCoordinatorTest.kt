@@ -41,6 +41,11 @@ class UnifiedScanCoordinatorTest {
         var input: ByteArray? = null
         var nullAdoption = false
         var validAddress = false
+        var imagePresent = false
+        var copyAllowed = true
+        var imageClearAllowed = true
+        var snapshotBeforeStop = false
+        var associated = false
         var selectedKind = ""
         val native = object : UnifiedScanNative {
             override fun begin(): ByteArray = lease(1)
@@ -78,7 +83,14 @@ class UnifiedScanCoordinatorTest {
             { registered++; true }, { _, reply -> stops++; stopReply = reply }, { retired++; true },
             { _, kind -> selectedKind = kind }, events::add, {}, { _, verified ->
                 releases++; if (verified) root.close() else root.abandon()
-            }, { alias })
+            }, { alias },
+            preparePresentation = { snapshotBeforeStop = stops == 0; if (copyAllowed) imagePresent = true; copyAllowed },
+            associatePresentation = { _, actual, selected, needsCamera ->
+                associated = actual == admission && selected == selectedAlias && imagePresent
+                associated
+            },
+            clearPresentation = { if (imageClearAllowed) imagePresent = false; imageClearAllowed },
+            presentationAbsent = { !imagePresent })
         fun lease(token: Byte): ByteArray = ByteBuffer.allocate(44).putInt(0).put(ByteArray(32) { token })
             .putInt(if (timed) 1 else 2).putInt(if (timed) 100 else 0).array()
         fun start() = coordinator.start(id).getOrThrow()
@@ -119,7 +131,7 @@ class UnifiedScanCoordinatorTest {
         assertEquals(0, f.adopted)
         val reply = f.hidden()
         assertEquals("request", reply["selection"]); assertEquals("scanning", reply["requestState"])
-        assertEquals(setOf("version", "id", "handle", "generation", "selection", "session", "requestState"), reply.keys)
+        assertEquals(setOf("version", "id", "handle", "generation", "selection", "session", "requestState", "progress"), reply.keys)
         assertEquals(1, f.adopted); assertEquals(1, f.retired)
         assertTrue(f.input!!.all { it == 0.toByte() })
         assertTrue(f.coordinator.hidden(f.command()).isFailure); assertEquals(1, f.adopted)
@@ -216,4 +228,41 @@ class UnifiedScanCoordinatorTest {
         assertTrue(f.coordinator.hasCleanupFault)
         assertTrue(f.coordinator.hidden(f.command()).isFailure)
     }
+    @Test fun snapshotBeforePhysicalStopAndActualNativeCountersSurviveHiddenAdoption() {
+        val f = Fixture(); f.start(); f.freeze()
+        assertTrue(f.snapshotBeforeStop); assertTrue(f.imagePresent)
+        assertEquals(0, f.adopted)
+        f.stopped(); val reply = f.hidden()
+        assertTrue(f.associated)
+        assertEquals(mapOf("uniqueFragments" to 1, "expectedFragments" to 2), reply["progress"])
+        val address = Fixture(); address.validAddress = true
+        address.start(); address.freeze("uvalid"); address.stopped()
+        assertFalse(address.hidden().containsKey("progress"))
+    }
+
+    @Test fun nullSnapshotStopsAndCancelsWithoutAdoptionOrCandidate() {
+        val f = Fixture(); f.copyAllowed = false; f.start(); f.freeze(); f.stopped()
+        assertFalse(f.events.any { it["phase"] == "candidate" })
+        assertEquals(0, f.adopted); assertEquals(1, f.nativeCancelled)
+        assertEquals("closed", f.cancelledHidden()!!.getOrThrow()["status"])
+    }
+
+    @Test fun selectedClosedCannotInferNativeImageAbsenceFromOriginalClosedAndHidden() {
+        val f = Fixture(); f.start(); f.freeze(); f.stopped(); f.hidden()
+        f.targetOwned = false
+        assertFalse(f.coordinator.selectedClosed(f.id, "request", true))
+        assertTrue(f.coordinator.hasOwner); assertEquals(0, f.releases)
+        f.imagePresent = false
+        assertTrue(f.coordinator.selectedClosed(f.id, "request", true))
+        assertFalse(f.coordinator.hasOwner); assertEquals(1, f.releases)
+    }
+
+    @Test fun terminalHiddenCannotReleaseRootWhileNativeImageDetachIsUnconfirmed() {
+        val f = Fixture(); f.start(); f.freeze(); f.imageClearAllowed = false
+        f.cancel(); f.stopped()
+        assertTrue(f.cancelledHidden()!!.isFailure)
+        assertTrue(f.coordinator.hasOwner); assertEquals(0, f.releases)
+        assertTrue(f.root.isCurrent); assertTrue(f.coordinator.hasCleanupFault)
+    }
+
 }

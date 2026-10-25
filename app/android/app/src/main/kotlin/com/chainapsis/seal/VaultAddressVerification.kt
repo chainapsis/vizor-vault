@@ -116,6 +116,9 @@ internal class AndroidVaultAddressScan(
 
     fun ownsHandle(handle: String) = operation?.hex == handle
     fun owns(id: String, handle: String) = operation?.let { it.id == id && it.hex == handle && it.phase != Phase.RETIRING } == true
+    fun presentationReady(id: String, handle: String) = operation?.let {
+        it.id == id && it.hex == handle && it.phase == Phase.PRESENTING && it.result != null && activeFailure(it) == null
+    } == true
     fun cameraLifetime(handle: String) = operation?.takeIf { it.hex == handle }?.lifetime
 
     fun adoptCandidate(id: String, lease: AndroidQrLifetimeLease, candidate: ByteArray,

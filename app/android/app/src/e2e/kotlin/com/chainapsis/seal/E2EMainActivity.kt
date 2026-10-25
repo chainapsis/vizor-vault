@@ -539,6 +539,7 @@ class E2EMainActivity : MainActivity() {
     internal val signingFaultControl = E2ESigningFaultControl()
     internal val appFaultCounters = E2EAppFaultCounters()
     internal val requestCaptures = E2EReviewCaptures()
+    internal val previewHandoffEvidence = E2EPreviewHandoffEvidence()
     internal val addressCaptures = E2EAddressCaptures()
     internal val sharedSpendStops = E2ESharedSpendStops()
     internal val pairingBoundaryDiagnostic = E2EPairingBoundaryDiagnostic()
@@ -1023,6 +1024,14 @@ class E2EMainActivity : MainActivity() {
             .apply { isAccessible = true }.get(this) as Lazy<*>
         val coordinator = checkNotNull(lazy.value)
         return coordinator.javaClass.getDeclaredField("operation").apply { isAccessible = true }.get(coordinator)
+    }
+
+    internal fun previewHandoffRuntimeDiagnostic(): org.json.JSONObject {
+        check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+        val delegate = MainActivity::class.java.getDeclaredField("frozenPreview\$delegate")
+            .apply { isAccessible = true }.get(this) as Lazy<*>
+        val helper = delegate.value as AndroidFrozenPreviewHandoff
+        return previewHandoffEvidence.snapshot().put("nativeImageLeaseAbsent", !helper.hasOwner)
     }
 
     internal fun unifiedRuntimeDiagnostic(): org.json.JSONObject {

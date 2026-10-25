@@ -47,6 +47,7 @@ internal class AndroidSigningRoundAdapter(
     private val jsonDecoder: ((ByteArray) -> Map<String, Any?>)? = null,
     private val beginKeepAwake: (String) -> Boolean = { true },
     private val endKeepAwake: (String) -> Unit = {},
+    private val approvalPresentationClear: (String) -> Boolean = { true },
 ) {
     private enum class Phase { SCANNING, STOPPING, STOPPED, PREPARING, REVIEW, AUTH, IDLE, CLOSING }
     private class Stage(
@@ -81,6 +82,7 @@ internal class AndroidSigningRoundAdapter(
     }
     private class Operation(var id: String) {
         var nativeOperationId: String? = null
+        var unifiedAlias: String? = null
         var stage: Stage? = null
         var review: Review? = null
         var response: Response? = null
@@ -101,6 +103,11 @@ internal class AndroidSigningRoundAdapter(
     fun owns(id: String) = synchronized(this) { operation?.id == id }
     @Synchronized fun ownsStage(id: String, alias: String) = operation?.let {
         it.id == id && it.phase != Phase.CLOSING && it.stage?.let { stage -> stage.alias == alias && stage.phase != Phase.CLOSING } == true
+    } == true
+
+    @Synchronized fun presentationReady(id: String, alias: String): Boolean = operation?.let {
+        it.id == id && it.unifiedAlias == alias && it.phase == Phase.REVIEW && it.stage == null &&
+            it.review?.let { review -> live(it, review.lifetime) } == true
     } == true
 
     @Synchronized fun start(id: String): Result<SharedSpendAdoption> = runCatching {
@@ -133,6 +140,7 @@ internal class AndroidSigningRoundAdapter(
             if (current.terminal == null && current.response == null) operation = null
             fail(if (released) VaultFailureCode.NATIVE else VaultFailureCode.STORAGE)
         }
+        current.unifiedAlias = null
         val alias = randomId()
         val stage = Stage(alias, scan, lifetime, stagedFinalCandidate)
         current.stage = stage
@@ -166,6 +174,7 @@ internal class AndroidSigningRoundAdapter(
         }
         val current = Operation(id)
         val alias = randomId()
+        current.unifiedAlias = alias
         val stage = Stage(alias, first.scan.copyOf(), first.lifetime, false)
         current.stage = stage
         operation = current
@@ -375,6 +384,7 @@ internal class AndroidSigningRoundAdapter(
 
     @Synchronized fun finish(id: String, reviewId: String, binding: String, completion: (Result<Map<String, Any?>>) -> Unit) {
         scheduler.requireMain()
+        if (!approvalPresentationClear(id)) return completion(failure(VaultFailureCode.BUSY))
         val current = operation?.takeIf { it.id == id && it.phase == Phase.REVIEW }
         val review = current?.review?.takeIf { it.id == reviewId && it.binding.hex() == binding }
         if (current == null || review == null || !live(current, review.lifetime)) return completion(failure(VaultFailureCode.CANCELLED))

@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import android.widget.TextView
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMessageCodec
@@ -180,7 +179,8 @@ internal class E2EReviewQrViewFactory(
         val admission = activity.reserveCamera(viewId, handle) ?: error("Camera admission rejected")
         val view = E2EReviewQrView(activity, messenger, viewId, admission, captures)
         check(activity.attachCamera(admission, view::closeForLifecycle,
-            if (admission.purpose == CameraPurpose.UNIFIED) view::stopForUnifiedTransfer else null))
+            if (admission.purpose == CameraPurpose.UNIFIED) view::stopForUnifiedTransfer else null,
+            if (admission.purpose == CameraPurpose.UNIFIED) view::freezeForUnifiedTransfer else null))
         return view
     }
 }
@@ -192,9 +192,7 @@ internal class E2EReviewQrView(
     private val admission: CameraAdmission,
     private val captures: E2EReviewCaptures,
 ) : PlatformView {
-    private val surface = TextView(activity).apply {
-        text = "Injected public QR frames. Camera sensor is not exercised."
-    }
+    private val surface = E2ERasterPreview(activity, admission, activity.previewHandoffEvidence)
     private val channel = MethodChannel(messenger, "com.chainapsis.seal/qr-camera/$viewId")
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -297,7 +295,12 @@ internal class E2EReviewQrView(
                             activity.appFaultCounters.cameraStarts.incrementAndGet()
                         }
                         syntheticCameraRunning = true
-                        if (!activity.shouldPauseAppFaultFrames()) submit(0)
+                        surface.whenSyntheticPresented {
+                            if (!closed && activity.isCameraActive(admission)) {
+                                check(activity.observeSelectedPreview(admission, surface.view))
+                                if (!activity.shouldPauseAppFaultFrames()) submit(0)
+                            }
+                        }
                     }
                 }
                 "stop" -> { stop(); result.success(null) }
@@ -306,7 +309,7 @@ internal class E2EReviewQrView(
         }
     }
 
-    override fun getView(): View = surface
+    override fun getView(): View = surface.view
 
     private fun submit(index: Int) {
         if (closed) return
@@ -462,6 +465,8 @@ internal class E2EReviewQrView(
         }
     }
 
+    fun freezeForUnifiedTransfer(): Boolean = !closed && activity.freezeUnifiedPreview(admission, surface.view)
+
     fun stopForUnifiedTransfer(completion: (Result<CameraStopEvidence>) -> Unit) {
         check(Looper.myLooper() == Looper.getMainLooper())
         unifiedStop?.let { completion(it); return }
@@ -478,6 +483,7 @@ internal class E2EReviewQrView(
     }
 
     fun closeForLifecycle() {
+        surface.closeSynthetic()
         markStopped()
         closed = true
         syntheticCameraRunning = false

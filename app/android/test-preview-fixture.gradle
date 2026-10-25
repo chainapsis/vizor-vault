@@ -1,0 +1,14 @@
+// Unit-test the excluded native raster without adding it to production/debug
+// source sets or enabling a new app flavor. AGP only creates Debug unit tests.
+// Usage: ./gradlew -I test-preview-fixture.gradle :app:testDebugUnitTest
+//        --tests '*E2ERasterPreviewTest' -x buildVaultMobileNative
+//        -x compileFlutterBuildDebug
+// This exercises synthetic native pixels, not CameraX or optical acquisition.
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.findProject(':app')
+    if (app == null) return
+    app.tasks.named('compileDebugUnitTestKotlin').configure {
+        source(app.file('src/e2e/kotlin/com/chainapsis/seal/E2ERasterPreview.kt'))
+        source(app.file('src/testE2e/kotlin/com/chainapsis/seal/E2ERasterPreviewTest.kt'))
+    }
+}

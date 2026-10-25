@@ -7383,6 +7383,8 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!activity.unifiedRuntimeDiagnostic().getBoolean("ownerPresent"))
             check(!activity.unifiedRuntimeDiagnostic().getBoolean("passivePresent"))
             check(!activity.unifiedRuntimeDiagnostic().getBoolean("addressOwnerPresent"))
+            // The original CLOSED/hidden receipt cannot stand in for native image absence.
+            check(activity.previewHandoffRuntimeDiagnostic().getBoolean("nativeImageLeaseAbsent"))
         }
     }
 

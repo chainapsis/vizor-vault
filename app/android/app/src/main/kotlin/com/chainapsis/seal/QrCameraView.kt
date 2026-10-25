@@ -39,7 +39,8 @@ internal class QrCameraViewFactory(
         val admission = handle?.let { activity.reserveCamera(viewId, it) }
         val view = QrCameraView(activity, messenger, viewId, handle, admission)
         if (admission == null || !activity.attachCamera(admission, view::closeForLifecycle,
-                if (admission.purpose == CameraPurpose.UNIFIED) view::stopForUnifiedTransfer else null)) {
+                if (admission.purpose == CameraPurpose.UNIFIED) view::stopForUnifiedTransfer else null,
+                if (admission.purpose == CameraPurpose.UNIFIED) view::freezeForUnifiedTransfer else null)) {
             view.rejectStale()
         }
         return view
@@ -56,7 +57,7 @@ internal class QrCameraView(
     private val previewView =
         PreviewView(activity).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
-            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     private val channel = MethodChannel(messenger, "$VIEW_CHANNEL_PREFIX/$viewId")
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -173,6 +174,7 @@ internal class QrCameraView(
                     cameraProvider = provider
                     preview = localPreview
                     analysis = localAnalysis
+                    if (!activity.observeSelectedPreview(admission, previewView)) fatal("camera_unavailable")
                 } catch (_: Throwable) {
                     fatal("camera_unavailable")
                 }
@@ -191,6 +193,12 @@ internal class QrCameraView(
     private fun analyze(image: androidx.camera.core.ImageProxy) {
         val localAdmission = admission
         val localHandle = handle
+        // A neutral candidate can only freeze a preview already presented to the user.
+        if (localAdmission?.purpose == CameraPurpose.UNIFIED &&
+            previewView.previewStreamState.value != PreviewView.StreamState.STREAMING) {
+            image.close()
+            return
+        }
         if (closed || localAdmission == null || localHandle == null ||
             !activity.isCameraActive(localAdmission) || !analyzing.compareAndSet(false, true)
         ) {
@@ -440,6 +448,12 @@ internal class QrCameraView(
         } else {
             mainHandler.post(::closeLocalCamera)
         }
+    }
+
+    fun freezeForUnifiedTransfer(): Boolean {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val source = admission ?: return false
+        return !closed && activity.freezeUnifiedPreview(source, previewView)
     }
 
     fun stopForUnifiedTransfer(completion: (Result<CameraStopEvidence>) -> Unit) {

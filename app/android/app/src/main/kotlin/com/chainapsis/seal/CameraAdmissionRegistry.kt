@@ -17,6 +17,7 @@ internal class CameraAdmissionRegistry {
         val admission: CameraAdmission,
         var close: (() -> Unit)? = null,
         var stop: (((Result<CameraStopEvidence>) -> Unit) -> Unit)? = null,
+        var freeze: (() -> Boolean)? = null,
         var stopping: Boolean = false,
         var stopped: Result<UnifiedCaptureStop>? = null,
         val stopWaiters: MutableList<(Result<UnifiedCaptureStop>) -> Unit> = mutableListOf(),
@@ -54,7 +55,7 @@ internal class CameraAdmissionRegistry {
     fun attach(admission: CameraAdmission, close: () -> Unit): Boolean = attach(admission, close, null)
 
     fun attach(admission: CameraAdmission, close: () -> Unit,
-        stop: (((Result<CameraStopEvidence>) -> Unit) -> Unit)?): Boolean =
+        stop: (((Result<CameraStopEvidence>) -> Unit) -> Unit)?, freeze: (() -> Boolean)? = null): Boolean =
         synchronized(lock) {
             val current = entry ?: return@synchronized false
             if (current.admission != admission || admission.generation != generation) {
@@ -62,6 +63,7 @@ internal class CameraAdmissionRegistry {
             }
             current.close = close
             current.stop = stop
+            current.freeze = freeze
             true
         }
 
@@ -88,6 +90,14 @@ internal class CameraAdmissionRegistry {
             if (admission.purpose != CameraPurpose.UNIFIED) entry = null
             true
         }
+
+    fun freezeUnified(admission: CameraAdmission): Boolean {
+        val freeze = synchronized(lock) {
+            entry?.takeIf { it.admission == admission && admission.generation == generation &&
+                admission.purpose == CameraPurpose.UNIFIED && !it.stopping }?.freeze
+        } ?: return false
+        return runCatching { freeze() }.getOrDefault(false)
+    }
 
     fun stopUnified(handle: String, completion: (Result<UnifiedCaptureStop>) -> Unit) {
         var immediate: Result<UnifiedCaptureStop>? = null

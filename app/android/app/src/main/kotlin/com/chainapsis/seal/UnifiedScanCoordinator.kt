@@ -37,6 +37,11 @@ internal class AndroidUnifiedScanCoordinator(
     },
     private val beginKeepAwake: (String) -> Boolean = { true },
     private val endKeepAwake: (String) -> Unit = {},
+    private val beginPresentation: (String, String, Long) -> Boolean = { _, _, _ -> true },
+    private val preparePresentation: (CameraAdmission) -> Boolean = { true },
+    private val associatePresentation: (String, CameraAdmission, String, Boolean) -> Boolean = { _, _, _, _ -> true },
+    private val clearPresentation: (String) -> Boolean = { true },
+    private val presentationAbsent: (String) -> Boolean = { true },
 ) {
     private enum class Phase { SCANNING, STOPPING, CANDIDATE, TRANSFERRING, HANDOFF, CLOSING }
     private data class Key(val id: String, val handle: String, val generation: Long) {
@@ -94,6 +99,7 @@ internal class AndroidUnifiedScanCoordinator(
         try {
             if (!registerCamera(alias)) fail(VaultFailureCode.BUSY)
             if (!beginKeepAwake(id)) fail(VaultFailureCode.BUSY)
+            if (!beginPresentation(id, alias, key.generation)) fail(VaultFailureCode.STORAGE)
             current.lifetime.remainingMilliseconds(scheduler.now())?.let { remaining ->
                 current.timer = scheduler.timeout(remaining.toLong()) {
                     if (operation === current) retire(current, VaultFailureCode.EXPIRED)
@@ -132,6 +138,8 @@ internal class AndroidUnifiedScanCoordinator(
             current.frame = bytes; retained = true
             current.frameAdmission = admission
             current.inputSelection = if (request) "request" else "address"
+            if (!preparePresentation(admission)) { retire(current, VaultFailureCode.UNAVAILABLE); return true }
+            live(current)
             current.phase = Phase.STOPPING
             stop(current)
             return true
@@ -180,9 +188,11 @@ internal class AndroidUnifiedScanCoordinator(
             current.cameraRetired = true
             val stopped = receipt.transfer(admission)
             val selection = checkNotNull(current.inputSelection)
+            var progress: Map<String, Int>? = null
             val session = if (selection == "request") {
                 UnifiedRoundAdoption.consume(native.adoptRound(current.token, bytes), current.lifetime, scheduler.now()).use { round ->
                     if (round.scan.contentEquals(current.token)) fail(VaultFailureCode.STORAGE)
+                    progress = mapOf("uniqueFragments" to round.unique, "expectedFragments" to round.expected)
                     current.selection = selection
                     val adopted = target.request(current.key.id, round, stopped,
                         current.phase == Phase.TRANSFERRING && foreground() && current.lifetime.failure(scheduler.now()) == null).getOrThrow()
@@ -199,13 +209,20 @@ internal class AndroidUnifiedScanCoordinator(
             val handle = unifiedIdentity(session.first["handle"])?.takeIf { it != current.key.handle } ?: fail(VaultFailureCode.STORAGE)
             validateSession(current, session.first, selection, adoptionStarted)
             current.selectedHandle = handle
+            live(current)
+            if (current.phase != Phase.TRANSFERRING) fail(VaultFailureCode.CANCELLED)
+            if (!associatePresentation(current.key.id, admission, handle, session.second == "scanning")) fail(VaultFailureCode.STORAGE)
             if (!target.current(current.key.id, selection, handle)) fail(VaultFailureCode.STORAGE)
             live(current)
             if (current.phase != Phase.TRANSFERRING) fail(VaultFailureCode.CANCELLED)
             selected(current.key.id, selection)
             current.phase = Phase.HANDOFF
-            current.key.base() + mapOf("selection" to selection, "session" to session.first) +
-                (session.second?.let { mapOf("requestState" to it) } ?: emptyMap())
+            val reply: MutableMap<String, Any?> = current.key.base().toMutableMap()
+            reply["selection"] = selection
+            reply["session"] = session.first
+            session.second?.let { reply["requestState"] = it }
+            progress?.let { reply["progress"] = it }
+            reply
         } catch (failure: Exception) {
             retire(current, code(failure)); throw failure
         } finally {
@@ -236,7 +253,7 @@ internal class AndroidUnifiedScanCoordinator(
         // Selection cannot render a new surface before its receipt is processed.
         // This is the original actual capture-stop + rendered-hidden barrier,
         // not an inferred hidden ACK for a selected camera or visible review.
-        if (!current.cameraRetired || current.frame != null || current.transferRunning ||
+        if (!presentationAbsent(id) || !current.cameraRetired || current.frame != null || current.transferRunning ||
             current.stopped?.getOrNull()?.evidence != CameraStopEvidence.CLOSED) return false
         if (!verified || fault) { fault = true; return false }
         if (target.current(id, selection, checkNotNull(current.selectedHandle))) return false
@@ -270,6 +287,10 @@ internal class AndroidUnifiedScanCoordinator(
         finish(current)
     }
 
+    fun presentationFailure(id: String) {
+        scheduler.requireMain()
+        operation?.takeIf { it.key.id == id }?.let { retire(it, VaultFailureCode.UNAVAILABLE) }
+    }
     fun interrupt() { scheduler.requireMain(); operation?.let { retire(it, VaultFailureCode.CANCELLED) } }
     fun cameraFailure(handle: String, code: VaultFailureCode) {
         scheduler.requireMain()
@@ -291,6 +312,7 @@ internal class AndroidUnifiedScanCoordinator(
         if (reason == VaultFailureCode.STORAGE) fault = true
         if (current.phase != Phase.CLOSING) {
             current.phase = Phase.CLOSING
+            if (!runCatching { clearPresentation(current.key.id) }.getOrDefault(false)) fault = true
             current.timer?.close()
             runCatching { endKeepAwake(current.key.id) }.onFailure { fault = true }
             if (!current.transferRunning) { current.frame?.fill(0); current.frame = null }
@@ -352,6 +374,13 @@ internal class AndroidUnifiedScanCoordinator(
 
     private fun completeRootClosure(current: Operation, result: Result<Unit>) {
         if (operation !== current) return
+        if (!presentationAbsent(current.key.id)) {
+            fault = true
+            current.hiddenWaiters.toList().also { current.hiddenWaiters.clear() }.forEach {
+                it(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+            }
+            return
+        }
         if (result.isFailure) fault = true
         current.frame?.fill(0); current.token.fill(0)
         operation = null; lastClosed = current.key
