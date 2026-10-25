@@ -163,7 +163,7 @@ def gallery(entries: list[dict], manifest: dict) -> str:
             "<span class='missing'>honest missing</span>" if entry.get("missing") else "",
         ]
         image_html = (
-            f"<a href='{html.escape(image)}'><img loading='lazy' src='{html.escape(image)}'></a>"
+            f"<a href='{html.escape(entry['review_page'])}'><img alt='{html.escape(entry['screen_id'])}' loading='lazy' src='{html.escape(image)}'></a>"
             if image
             else "<div class='empty'>No Flutter pixels</div>"
         )
@@ -176,6 +176,7 @@ def gallery(entries: list[dict], manifest: dict) -> str:
             "<article>"
             f"<header><small>{html.escape(entry['flow'])}</small><h2>{html.escape(entry['screen_id'])}</h2></header>"
             f"{image_html}<div class='badges'>{''.join(badges)}</div>"
+            f"<p><a href='{html.escape(entry['review_page'])}'>Inspect every viewport, scroll segment and Details sheet</a></p>"
             f"<p>{html.escape(entry.get('note', ''))}</p>{mapping_html}"
             "</article>"
         )
@@ -251,6 +252,81 @@ def validate_renders(entries: list[dict], output: Path) -> dict:
     return result
 
 
+def state_pages(entries: list[dict], output: Path) -> int:
+    """Make every manifest PNG reachable without loading all full-size images."""
+    directory = output / "states"
+    directory.mkdir(exist_ok=True)
+    labels = {
+        "light": "375×812 · light · 100%",
+        "dark": "375×812 · dark · 100%",
+        "dense_light": "320×568 · light · 200%",
+        "dense_dark": "320×568 · dark · 200%",
+    }
+    for index, entry in enumerate(entries):
+        groups = []
+        for field, label in labels.items():
+            files = entry.get(field + "_segments", entry.get(field, []))
+            files = [files] if isinstance(files, str) else files
+            if files:
+                groups.append(("Body · " + label, list(dict.fromkeys(files))))
+        for viewport, records in entry.get("details_sheets", {}).items():
+            for record in records:
+                groups.append((
+                    f"{viewport} · {record['label']} · {record['inset']}",
+                    list(dict.fromkeys(record["files"])),
+                ))
+        variants = defaultdict(list)
+        for variant in entry.get("round4_variants", []):
+            variants[variant["scenario"]].append(variant["file"])
+        groups.extend(("Current route · " + name, list(dict.fromkeys(files)))
+                      for name, files in variants.items())
+        covered = {file for _, files in groups for file in files}
+        assert covered == referenced_pngs(entry), (key(entry), "review page lost PNGs")
+        parts = []
+        for group_index, (label, files) in enumerate(groups):
+            images = "".join(
+                "<figure>"
+                f"<a href='../{html.escape(file)}'><img loading='lazy' "
+                f"alt='{html.escape(entry['screen_id'])}, segment {number}' "
+                f"src='../{html.escape(file)}'></a>"
+                f"<figcaption>{number}/{len(files)} · {html.escape(Path(file).name)}</figcaption>"
+                "</figure>"
+                for number, file in enumerate(files, 1)
+            )
+            parts.append(
+                f"<details {'open' if group_index == 0 else ''}>"
+                f"<summary>{html.escape(label)} · {len(files)} images</summary>"
+                f"<div class='strip'>{images}</div></details>"
+            )
+        relative = f"states/{index + 1:03d}.html"
+        entry["review_page"] = relative
+        missing = entry.get("missing")
+        notice = (f"<p class='missing'>No Flutter capture: {html.escape(missing)}</p>"
+                  if missing else "")
+        document = """<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__ · Vault 2031 catalog</title><style>
+:root{color-scheme:dark;background:#10110f;color:#f1f2ed;font:15px/1.5 system-ui}
+body{margin:0;padding:24px}a{color:#b6d3c8}h1{overflow-wrap:anywhere}
+details{border-top:1px solid #414840;padding:16px 0}summary{cursor:pointer}
+.strip{display:flex;overflow:auto;gap:18px;padding:18px 0;align-items:flex-start}
+figure{margin:0;flex:0 0 min(360px,80vw)}img{width:100%;height:auto;background:#050505}
+figcaption{font-size:12px;overflow-wrap:anywhere}.missing{color:#ffb3aa}
+</style><body><a href="../gallery.html">← All states</a>
+<h1>__TITLE__</h1><p>__FLOW__ · public synthetic host capture only · DPR 3</p>
+<p>__NOTE__</p>__NOTICE____GROUPS__</body></html>"""
+        for marker, value in {
+            "__TITLE__": html.escape(entry["screen_id"]),
+            "__FLOW__": html.escape(entry["flow"]),
+            "__NOTE__": html.escape(entry.get("note", "")),
+            "__NOTICE__": notice,
+            "__GROUPS__": "".join(parts),
+        }.items():
+            document = document.replace(marker, value)
+        (output / relative).write_text(document, encoding="utf-8")
+    return len(entries)
+
+
 def contact_sheets(entries: list[dict], output: Path) -> list[dict]:
     directory = output / "contact-sheets"
     directory.mkdir(parents=True, exist_ok=True)
@@ -287,6 +363,7 @@ def main() -> None:
     parser.add_argument("--supplement", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--capture-harness-revision", required=True)
+    parser.add_argument("--capture-log", type=Path, action="append", required=True)
     args = parser.parse_args()
 
     surfaces = load(args.surfaces)
@@ -295,6 +372,15 @@ def main() -> None:
     assert surfaces["schema"] == requests["schema"] == "vizor-vault.screen-catalog.v1"
     assert surfaces["source_revision"] == requests["source_revision"] == EXPECTED_SOURCE
     assert supplement["sourceRevision"] == EXPECTED_SOURCE
+    assert len(args.capture_log) == 3, "Provide the surface, request and supplement suite logs"
+    for log in args.capture_log:
+        contents = log.read_text(encoding="utf-8")
+        assert "All tests passed!" in contents, log
+        assert "Some tests failed" not in contents, log
+        assert "EXCEPTION CAUGHT BY" not in contents, log
+    capture_files = [capture["file"] for capture in supplement["captures"]]
+    assert len(capture_files) == len(set(capture_files)), "Duplicate supplement file records"
+    assert all(capture["devicePixelRatio"] == 3 for capture in supplement["captures"])
 
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -359,6 +445,11 @@ def main() -> None:
     assert {item["scenario"] for item in wrong_network_address} == {
         "unified-scan-wrong-network-address"
     }
+    assert len(wrong_network_address) == 4
+    assert all(item.get("selectedNetwork") == "testnet"
+               and item.get("inputNetwork") == "mainnet"
+               and item.get("nativeSourceStatus") == 1
+               for item in wrong_network_address)
 
     entries = [merged[identity] for identity in keys]
     detail_groups, detail_records = collect_detail_contract(entries)
@@ -371,7 +462,11 @@ def main() -> None:
         flow_state_counts[entry["flow"]][entry.get("state", "missing")] += 1
     mapped = sum("f1_state_mapping" in entry for entry in entries)
     render_validation = validate_renders(entries, output)
+    render_validation["layout_error_basis"] = "Capture assertions and all three passed suite logs"
+    render_validation["capture_logs"] = [os.path.relpath(log.resolve(), output)
+                                         for log in args.capture_log]
     sheets = contact_sheets(entries, output)
+    review_page_count = state_pages(entries, output)
     manifest = {
         "schema": "vizor-vault.screen-catalog.v1",
         "generated": "2026-10-25",
@@ -419,6 +514,7 @@ def main() -> None:
         ],
         "render_validation": render_validation,
         "contact_sheets": sheets,
+        "review_page_count": review_page_count,
         "entries": entries,
     }
     (output / "manifest.json").write_text(

@@ -125,7 +125,7 @@ final class _Names implements AccountDisplayNameStore {
 
 Future<Object?> _catalogMetadataCall(MethodCall call) async {
   if (call.method == 'appVersion') {
-    return {'version': 1, 'name': '0.1.0', 'build': '2026101909'};
+    return {'version': 1, 'name': '0.1.0', 'build': '2026102031'};
   }
   if (call.method == 'qrAutoCloseRead') {
     return {
