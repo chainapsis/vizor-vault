@@ -629,6 +629,252 @@ private final class RetirementTestPresenter: UIViewController {
 }
 
 final class VaultTests: XCTestCase {
+  func testApplicationSettingsRejectsMalformedArgumentsWithoutOpening() {
+    let invalid: [Any?] = [nil, NSNull(), [:], ["version": 2], ["version": true],
+      ["version": 1.0], ["version": "1"], ["version": 1, "url": "https://example.invalid"],
+      ["version": 1, "package": "another.app"], ["version": 1, "id": "unexpected"]]
+    for arguments in invalid {
+      var replies = 0
+      onMain {
+        XCTAssertTrue(IOSApplicationSettingsLauncher.route(
+          FlutterMethodCall(methodName: "openApplicationSettings", arguments: arguments),
+          open: { _, _ in XCTFail("Malformed input must not open a URL") }, result: { value in
+            replies += 1
+            XCTAssertEqual((value as? FlutterError)?.code, "application_settings_unavailable")
+          }))
+      }
+      XCTAssertEqual(replies, 1)
+    }
+  }
+
+  func testApplicationSettingsOpensOnlyOwnTargetAndCompletesWithNull() {
+    var completion: ((Bool) -> Void)?
+    var replies: [Any?] = []
+    onMain {
+      XCTAssertTrue(IOSApplicationSettingsLauncher.route(
+        FlutterMethodCall(methodName: "openApplicationSettings", arguments: ["version": 1]),
+        open: { url, done in
+          XCTAssertEqual(url.absoluteString, UIApplication.openSettingsURLString)
+          completion = done
+        }, result: { replies.append($0) }))
+      XCTAssertTrue(replies.isEmpty)
+      completion?(true)
+    }
+    XCTAssertEqual(replies.count, 1); XCTAssertNil(replies[0])
+  }
+
+  func testApplicationSettingsFailureIsLocalAndOtherMethodsAreUntouched() {
+    var replies: [Any?] = []
+    onMain {
+      XCTAssertTrue(IOSApplicationSettingsLauncher.route(
+        FlutterMethodCall(methodName: "openApplicationSettings", arguments: ["version": 1]),
+        open: { _, done in done(false) }, result: { replies.append($0) }))
+      XCTAssertFalse(IOSApplicationSettingsLauncher.route(
+        FlutterMethodCall(methodName: "nativeCall", arguments: ["version": 1]),
+        open: { _, _ in XCTFail("Other methods cannot open settings") },
+        result: { _ in XCTFail("Other methods must not be consumed") }))
+    }
+    XCTAssertEqual(replies.count, 1)
+    XCTAssertEqual((replies[0] as? FlutterError)?.code, "application_settings_unavailable")
+  }
+
+  #if VAULT_NATIVE_POLISH_CAPTURE
+  func testPolishRoundOneEmptyPassphraseKeyboard() throws {
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    for profile in NativePolishCapture.profiles.prefix(2) {
+      let shown = expectation(description: "empty secure keyboard shown")
+      let done = expectation(description: "empty secure keyboard closed")
+      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
+      try polishOnMain {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }!
+        previous = scene.windows.first { $0.isKeyWindow }
+        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
+        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
+        controller = IOSPassphraseViewController(id: "polish-keyboard", coordinator: coordinator,
+          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
+        controller.overrideUserInterfaceStyle = profile.style
+        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
+        presenter.present(controller, animated: false) { shown.fulfill() }
+      }
+      wait(for: [shown], timeout: 8)
+      onMain {
+        XCTAssertTrue(controller.testFirstField.isSecureTextEntry && controller.testConfirmationField.isSecureTextEntry)
+        XCTAssertTrue(controller.testFirstField.text?.isEmpty ?? true)
+        XCTAssertTrue(controller.testConfirmationField.text?.isEmpty ?? true)
+        controller.testFirstField.becomeFirstResponder()
+      }
+      try NativePolishCapture.keyboardCheckpoint("passphrase-entry-" + profile.name, test: self)
+      onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
+      wait(for: [done], timeout: 8)
+      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    }
+  }
+  func testPolishRoundTwoMaskedPassphraseKeyboard() throws {
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    for profile in NativePolishCapture.profiles.prefix(2) {
+      let shown = expectation(description: "public masked secure keyboard shown")
+      let done = expectation(description: "public masked secure keyboard closed")
+      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
+      try polishOnMain {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }!
+        previous = scene.windows.first { $0.isKeyWindow }
+        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
+        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
+        controller = IOSPassphraseViewController(id: "polish-keyboard", coordinator: coordinator,
+          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
+        controller.overrideUserInterfaceStyle = profile.style
+        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
+        presenter.present(controller, animated: false) { shown.fulfill() }
+      }
+      wait(for: [shown], timeout: 8)
+      onMain {
+        XCTAssertTrue(controller.testFirstField.isSecureTextEntry && controller.testConfirmationField.isSecureTextEntry)
+        XCTAssertTrue(controller.testFirstField.text?.isEmpty ?? true)
+        XCTAssertTrue(controller.testConfirmationField.text?.isEmpty ?? true)
+        controller.testFillPublicFixture()
+        XCTAssertFalse(controller.testFirstField.text?.isEmpty ?? true)
+        XCTAssertFalse(controller.testConfirmationField.text?.isEmpty ?? true)
+        controller.testFirstField.becomeFirstResponder()
+      }
+      try NativePolishCapture.keyboardCheckpoint("passphrase-masked-" + profile.name, test: self)
+      onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
+      wait(for: [done], timeout: 8)
+      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    }
+  }
+  func testPolishRoundFourPhraseCopy() throws {
+    for profile in NativePolishCapture.profiles {
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
+      onMain { coordinator.didBecomeActive() }; create(coordinator)
+      let shown = expectation(description: "public changed phrase screen shown")
+      let done = expectation(description: "public changed phrase screen closed")
+      var window: UIWindow!, previous: UIWindow?, phrase: IOSPhraseViewController!
+      try polishOnMain {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
+        previous = scene.windows.first { $0.isKeyWindow }
+        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
+        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
+        phrase = IOSPhraseViewController(id: "polish4-phrase", coordinator: coordinator,
+          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
+        phrase.setTestCapture { .safe }; phrase.testScreenFocus = { _ in shown.fulfill() }
+        presenter.present(phrase, animated: false)
+      }
+      wait(for: [shown], timeout: 8)
+      try polishOnMain {
+        let nodes = NativeRecoveryTestUI.descendants(phrase.view)
+        let cells = nodes.compactMap { $0 as? IOSSecretWordCell }
+        guard cells.count == 24, cells.enumerated().allSatisfy({ $0.element.accessibilityValue == ($0.offset == 23 ? "art" : "abandon") }) else {
+          phrase.close(); throw NSError(domain: "NonPublicPhraseCaptureRefused", code: 1)
+        }
+        let texts = nodes.compactMap { ($0 as? UILabel)?.text }
+        XCTAssertEqual(texts.filter { $0.contains("Anyone with these words can spend") }.count, 1)
+        XCTAssertEqual(texts.filter { $0.contains("Do not photograph or share this screen.") }.count, 1)
+        XCTAssertEqual(texts.filter { $0 == iosPhraseExpiryMessage }.count, 1)
+        XCTAssertFalse(texts.contains("Do not photograph or share this screen. It closes automatically."))
+        try NativePolishCapture.record("recovery-words", profile: profile, controller: phrase, test: self)
+        phrase.close()
+      }
+      wait(for: [done], timeout: 8)
+      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    }
+  }
+
+  func testPolishRoundOneNativePrivateSurfaces() throws {
+    for profile in NativePolishCapture.profiles {
+      let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+        testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+      onMain { coordinator.didBecomeActive() }; create(coordinator)
+      var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
+      onMain {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          .first { $0.activationState == .foregroundActive }!
+        previous = scene.windows.first { $0.isKeyWindow }
+        presenter = UIViewController(); window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = profile.style
+        window.rootViewController = presenter; window.makeKeyAndVisible()
+      }
+      let passShown = expectation(description: "polish passphrase shown")
+      let passDone = expectation(description: "polish passphrase closed")
+      var passphrase: IOSPassphraseViewController!
+      try polishOnMain {
+        passphrase = IOSPassphraseViewController(id: "polish-passphrase", coordinator: coordinator,
+          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in passDone.fulfill() }
+        passphrase.setTestCapture { .safe }; passphrase.testFocus = { _ in }
+        presenter.present(passphrase, animated: false) { passShown.fulfill() }
+      }
+      wait(for: [passShown], timeout: 8)
+      try polishOnMain {
+        try NativePolishCapture.record("passphrase-entry", profile: profile, controller: passphrase, test: self)
+        XCTAssertTrue(passphrase.testFirstField.isSecureTextEntry)
+        XCTAssertTrue(passphrase.testConfirmationField.isSecureTextEntry)
+        passphrase.testFillPublicFixture()
+        try NativePolishCapture.record("passphrase-masked", profile: profile, controller: passphrase, test: self)
+        passphrase.testMarkedText = { true }; passphrase.testSubmit()
+        try NativePolishCapture.record("passphrase-input-error", profile: profile, controller: passphrase, test: self)
+        passphrase.testCancelButton.sendActions(for: .touchUpInside)
+      }
+      wait(for: [passDone], timeout: 8)
+
+      let phraseReady = expectation(description: "public phrase ready")
+      let phraseDone = expectation(description: "public phrase closed")
+      var phrase: IOSPhraseViewController!
+      try polishOnMain {
+        phrase = IOSPhraseViewController(id: "polish-phrase", coordinator: coordinator,
+          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in phraseDone.fulfill() }
+        phrase.setTestCapture { .safe }; phrase.testScreenFocus = { _ in phraseReady.fulfill() }
+        presenter.present(phrase, animated: false)
+      }
+      wait(for: [phraseReady], timeout: 8)
+      try polishOnMain {
+        let cells = NativeRecoveryTestUI.descendants(phrase.view).compactMap { $0 as? IOSSecretWordCell }
+        XCTAssertEqual(cells.count, 24)
+        guard cells.enumerated().allSatisfy({ $0.element.accessibilityValue == ($0.offset == 23 ? "art" : "abandon") }) else {
+          phrase.close(); throw NSError(domain: "NonPublicPhraseCaptureRefused", code: 1)
+        }
+        try NativePolishCapture.record("recovery-words", profile: profile, controller: phrase, test: self)
+        phrase.close()
+      }
+      wait(for: [phraseDone], timeout: 8)
+
+      let removalReady = expectation(description: "native removal shown")
+      let removalDone = expectation(description: "native removal dismissed")
+      var removal: IOSRetirementViewController!
+      onMain {
+        removal = IOSRetirementViewController()
+        presenter.present(removal, animated: false) { removalReady.fulfill() }
+      }
+      wait(for: [removalReady], timeout: 8)
+      try polishOnMain {
+        try NativePolishCapture.record("remove-native-confirm", profile: profile, controller: removal, test: self)
+        let acknowledgment = try XCTUnwrap(NativeRecoveryTestUI.descendants(removal.view).compactMap { $0 as? UIButton }
+          .first { $0.configuration?.title == "I have a recovery copy or have verified that my funds moved" })
+        acknowledgment.sendActions(for: .touchUpInside)
+        try NativePolishCapture.record("remove-native-confirm-selected", profile: profile, controller: removal, test: self)
+        removal.setAuthenticating(true)
+        try NativePolishCapture.record("remove-native-auth-pending", profile: profile, controller: removal, test: self)
+        removal.setAuthenticating(false)
+        try NativePolishCapture.record("remove-native-auth-cancelled", profile: profile, controller: removal, test: self)
+        removal.disable()
+        try NativePolishCapture.record("remove-native-busy", profile: profile, controller: removal, test: self)
+        removal.dismissVerified { _ in removalDone.fulfill() }
+      }
+      wait(for: [removalDone], timeout: 8)
+      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    }
+  }
+  private func polishOnMain(_ body: () throws -> Void) throws {
+    var result: Result<Void, Error>!
+    onMain { result = Result { try body() } }
+    try result.get()
+  }
+  #endif
+
   private static let accountRevealId = String(repeating: "ab", count: 32)
   override func setUp() {
     super.setUp()

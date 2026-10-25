@@ -491,6 +491,36 @@ final class ScanPreviewPresentationTests: XCTestCase {
     XCTAssertTrue(lease.isAbsent(id: id))
   }
 
+  func testPrivacyCoverUsesDynamicGroundAndIsImmediatelyOpaque() throws {
+    for style in [UIUserInterfaceStyle.light, .dark] {
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+      window.overrideUserInterfaceStyle = style
+      IOSScanPreviewHost.installPrivacyCover(in: window)
+      let cover = try XCTUnwrap(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+      XCTAssertEqual(cover.backgroundColor?.resolvedColor(with: UITraitCollection(userInterfaceStyle: style)),
+                     IOSRecoveryStyle.ground.resolvedColor(with: UITraitCollection(userInterfaceStyle: style)))
+      XCTAssertEqual(cover.alpha, 1); XCTAssertTrue(cover.isOpaque)
+      XCTAssertTrue(cover.isUserInteractionEnabled); XCTAssertEqual(cover.frame, window.bounds)
+      XCTAssertEqual(cover.autoresizingMask, [.flexibleWidth, .flexibleHeight])
+      XCTAssertTrue(window.subviews.last === cover)
+    }
+  }
+
+  func testPrivacyCoverReinstallRestoresOpacityAndTopmostWithoutAnimation() throws {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 568))
+    IOSScanPreviewHost.installPrivacyCover(in: window)
+    let cover = try XCTUnwrap(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+    cover.alpha = 0.2; cover.isOpaque = false; cover.backgroundColor = .clear
+    window.addSubview(UIView(frame: window.bounds))
+    IOSScanPreviewHost.installPrivacyCover(in: window)
+    XCTAssertTrue(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag) === cover)
+    XCTAssertEqual(window.subviews.filter { $0.tag == IOSScanPreviewHost.privacyCoverTag }.count, 1)
+    XCTAssertEqual(cover.alpha, 1); XCTAssertTrue(cover.isOpaque)
+    XCTAssertEqual(cover.backgroundColor, IOSRecoveryStyle.ground)
+    XCTAssertTrue(window.subviews.last === cover)
+    XCTAssertTrue(cover.layer.animationKeys()?.isEmpty ?? true)
+  }
+
   func testPublicImageUsesExactViewAndStaysBelowWindowPrivacyCover() throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
       .first { $0.activationState == .foregroundActive })

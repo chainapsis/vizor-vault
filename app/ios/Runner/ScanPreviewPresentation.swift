@@ -44,10 +44,13 @@ final class IOSScanPreviewHost: UIView {
 
   static func installPrivacyCover(in window: UIWindow) {
     if let cover = window.viewWithTag(privacyCoverTag), cover.superview === window {
+      cover.backgroundColor = IOSRecoveryStyle.ground
+      cover.alpha = 1; cover.isOpaque = true
       window.bringSubviewToFront(cover); return
     }
     let cover = UIView(frame: window.bounds)
-    cover.tag = privacyCoverTag; cover.backgroundColor = .black
+    cover.tag = privacyCoverTag; cover.backgroundColor = IOSRecoveryStyle.ground
+    cover.alpha = 1; cover.isOpaque = true
     cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     cover.isUserInteractionEnabled = true
     window.addSubview(cover)
