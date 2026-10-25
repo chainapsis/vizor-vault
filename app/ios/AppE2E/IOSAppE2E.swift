@@ -4213,6 +4213,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private var terminalCloseRequested = false
   private var unifiedContinuationFrames: [String] = []
   private var captureRecord: IOSCaptureCleanupRecord?
+  private var releasedCaptureRootIdentity: IOSStableCaptureIdentity?
   private let cameraFixture = IOSAppE2ECameraFixture()
   private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
     guard let self else { completion(IOSQrCameraResponse.error("camera_inactive")); return }
@@ -4731,13 +4732,15 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
 
   private func releaseCaptureRoot(_ identity: IOSStableCaptureIdentity) -> Bool {
     precondition(Thread.isMainThread)
-    guard let record = captureRecord, record.identity == identity,
+    guard releasedCaptureRootIdentity == nil,
+          let record = captureRecord, record.identity == identity,
           record.captureClosedAppDrained, record.renderedHiddenAcknowledged,
           identity.root == ObjectIdentifier(self),
           identity.session == ObjectIdentifier(cameraFixture),
           identity.preview == ObjectIdentifier(surface),
           surface.isHidden else { return false }
     IOSUnifiedScanE2E.captureRootReleased(record)
+    releasedCaptureRootIdentity = identity
     captureRecord = nil
     return true
   }
@@ -4745,11 +4748,21 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   deinit {
     channel.setMethodCallHandler(nil)
     let owner = bridge, token = admission, record = captureRecord
+    let releasedRoot = releasedCaptureRootIdentity
     let unifiedOrigin = unifiedCaptureOrigin
     let confirmed = unifiedStopConfirmed, faulted = transferFaulted
     DispatchQueue.main.async {
       guard !confirmed && !faulted else { return }
       guard unifiedOrigin else { owner.releaseCamera(token); return }
+      if let releasedRoot {
+        guard record == nil,
+              releasedRoot.token == token.token,
+              releasedRoot.viewId == token.viewId,
+              releasedRoot.generation == token.generation else {
+          preconditionFailure("Released unified capture has inconsistent finalizer identity")
+        }
+        return
+      }
       guard let record else {
         preconditionFailure("Unified-origin capture lost its cleanup record")
       }
