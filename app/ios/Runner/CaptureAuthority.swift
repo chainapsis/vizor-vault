@@ -124,6 +124,7 @@ final class IOSCaptureCleanupRecord {
     synchronized {
       guard !closing, !fault, transfer == nil, firstFragmentConsumed,
             sourceFenced, sourceSentinel, tickets.isEmpty,
+            source.purpose == .unifiedRequestCandidate,
             selected.id == source.id, selected.handle != source.handle,
             IOSUnifiedScanCommand.identity(selected.handle) != nil,
             selected.purpose == .requestReview,

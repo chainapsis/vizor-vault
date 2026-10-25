@@ -66,6 +66,25 @@ final class CaptureAuthorityTests: XCTestCase {
     XCTAssertEqual(record.currentConsumer, source())
   }
 
+  func testOnlyUnifiedRequestCandidateSourceCanMintLiveTransfer() throws {
+    for purpose in [
+      IOSCaptureConsumer.Purpose.unifiedAddress,
+      .receiveAddress,
+      .requestReview,
+    ] {
+      let capture = identity()
+      let invalidSource = IOSCaptureConsumer(
+        id: id, handle: sourceHandle, purpose: purpose, epoch: 17)
+      let record = IOSCaptureCleanupRecord(
+        identity: capture, source: invalidSource, stop: { _ in })
+      XCTAssertTrue(record.fenceSource(invalidSource))
+      XCTAssertTrue(record.sourceQueueDrained(invalidSource))
+      XCTAssertTrue(record.consumedFirstFragment(invalidSource))
+      XCTAssertNil(record.select(selected()))
+      XCTAssertEqual(record.currentConsumer, invalidSource)
+    }
+  }
+
   func testCloseIsOneShotAndRequiresAllPhysicalAndAppDrainFacts() {
     var stopCalls = 0
     let capture = identity()
