@@ -1794,17 +1794,62 @@ void main() {
     },
   );
 
-  for (final extraDetail in [false, true]) {
+  for (final testCase in <({String source, String support, String message})>[
+    (
+      source: 'camera_inactive',
+      support: 'camera_inactive',
+      message: SharedRequestController.cameraUnavailableMessage,
+    ),
+    (
+      source: 'camera_invalid_frame',
+      support: 'camera_invalid_frame',
+      message: SharedRequestController.cameraUnavailableMessage,
+    ),
+    (
+      source: 'camera_invalid_handle',
+      support: 'camera_invalid_handle',
+      message: SharedRequestController.cameraUnavailableMessage,
+    ),
+    (
+      source: 'camera_native',
+      support: 'camera_native',
+      message: SharedRequestController.cameraUnavailableMessage,
+    ),
+    (
+      source: 'camera_permission',
+      support: 'camera_permission',
+      message: SharedRequestController.cameraUnavailableMessage,
+    ),
+    (
+      source: 'camera_resource_limit',
+      support: 'camera_resource_limit',
+      message: SharedRequestController.resourceLimitMessage,
+    ),
+    (
+      source: 'camera_unavailable',
+      support: 'camera_unavailable',
+      message: SharedRequestController.cameraUnavailableMessage,
+    ),
+    (
+      source: 'camera_start_failed',
+      support: 'camera_unavailable',
+      message: SharedRequestController.cameraUnavailableMessage,
+    ),
+    (
+      source: 'camera_result_invalid',
+      support: 'invalid_camera_result',
+      message: SharedRequestController.cameraUnavailableMessage,
+    ),
+  ]) {
     testWidgets(
-      'camera resource limit uses only its fixed error envelope ($extraDetail)',
+      'selected camera failure retains bounded support code ${testCase.source}',
       (tester) async {
         final value = rig();
         await value.controller.start();
         await _mountScreen(tester, value);
         value.camera.result!({
           'ok': false,
-          'error': 'camera_resource_limit',
-          if (extraDetail) 'detail': 'private camera data',
+          'error': testCase.source,
         });
         await value.flush();
         await _pumpFrames(tester);
@@ -1813,14 +1858,63 @@ void main() {
           findsNothing,
         );
         expect(find.byType(ReviewApprovalDock), findsNothing);
-        expect(find.text('private camera data'), findsNothing);
+        expect(value.controller.message, testCase.message);
+        expect(value.controller.responseFailureCode, testCase.support);
+        expect(find.text(value.controller.message!), findsOneWidget);
+        expect(find.text('Details for support'), findsOneWidget);
+        expect(find.text('Failure code: ${testCase.support}'), findsNothing);
+        await tester.tap(find.text('Details for support'));
+        await _pumpFrames(tester);
+        expect(find.text('Failure code: ${testCase.support}'), findsOneWidget);
+        expect(
+          value.calls.where((call) => call.method == 'finishSharedSpend'),
+          isEmpty,
+        );
+        expect(
+          value.calls.where((call) => call.method == 'cancelSigningScan'),
+          hasLength(1),
+        );
+        await _closeController(tester, value.controller);
+      },
+    );
+  }
+
+  for (final testCase in <({String name, Map<String, dynamic> result})>[
+    (
+      name: 'unknown code',
+      result: {'ok': false, 'error': 'vendor_camera_payload'},
+    ),
+    (
+      name: 'extra payload',
+      result: {
+        'ok': false,
+        'error': 'camera_resource_limit',
+        'detail': 'private camera data',
+      },
+    ),
+  ]) {
+    testWidgets(
+      'selected camera ${testCase.name} retains only protocol failure',
+      (tester) async {
+        final value = rig();
+        await value.controller.start();
+        await _mountScreen(tester, value);
+        value.camera.result!(testCase.result);
+        await value.flush();
+        await _pumpFrames(tester);
+
         expect(
           value.controller.message,
-          extraDetail
-              ? 'Camera access is unavailable. Try scanning again.'
-              : SharedRequestController.resourceLimitMessage,
+          SharedRequestController.cameraUnavailableMessage,
         );
-        expect(find.text(value.controller.message!), findsOneWidget);
+        expect(value.controller.responseFailureCode, 'invalid_camera_result');
+        expect(find.textContaining('vendor_camera_payload'), findsNothing);
+        expect(find.textContaining('private camera data'), findsNothing);
+        expect(find.text('Details for support'), findsOneWidget);
+        expect(find.text('Failure code: invalid_camera_result'), findsNothing);
+        await tester.tap(find.text('Details for support'));
+        await _pumpFrames(tester);
+        expect(find.text('Failure code: invalid_camera_result'), findsOneWidget);
         expect(
           value.calls.where((call) => call.method == 'finishSharedSpend'),
           isEmpty,

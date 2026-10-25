@@ -178,6 +178,21 @@ final class SharedRequestController extends ChangeNotifier {
       'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.';
   static const consensusBranchExpiryMessage =
       'This transaction expires before the selected network upgrade starts. Return to your wallet app to prepare a new request.';
+  static const cameraUnavailableMessage =
+      'Camera access is unavailable. Try scanning again.';
+  static const _nativeCameraResultCodes = {
+    'camera_inactive',
+    'camera_invalid_frame',
+    'camera_invalid_handle',
+    'camera_native',
+    'camera_permission',
+    'camera_resource_limit',
+    'camera_unavailable',
+  };
+  static const _wrapperCameraResultCodes = {
+    'camera_start_failed',
+    'camera_result_invalid',
+  };
   static const unconfirmedResponseMessage =
       'Check your wallet app before signing this transaction again.';
   static const unconfirmedVotingSignatureMessage =
@@ -708,6 +723,45 @@ final class SharedRequestController extends ChangeNotifier {
         await close(message: _failureMessage(failure));
       }
     }
+  }
+
+  void acceptSelectedCameraResult(
+    String operationId,
+    String handle,
+    Map<String, dynamic> result,
+  ) {
+    final current = _operation;
+    if (_disposed ||
+        !_active ||
+        phase != RequestPhase.scanning ||
+        current?.cleanup != null ||
+        current?.id != operationId ||
+        current?.session?.handle != handle ||
+        result['ok'] != false) {
+      return;
+    }
+    final error = result['error'];
+    final exactFailure =
+        result.length == 2 &&
+        error is String &&
+        (_nativeCameraResultCodes.contains(error) ||
+            _wrapperCameraResultCodes.contains(error));
+    final supportCode = exactFailure
+        ? switch (error) {
+          'camera_start_failed' => 'camera_unavailable',
+          'camera_result_invalid' => 'invalid_camera_result',
+          _ => error,
+        }
+        : 'invalid_camera_result';
+    _responseFailureCode = supportCode;
+    unawaited(
+      close(
+        message:
+            exactFailure && error == 'camera_resource_limit'
+                ? resourceLimitMessage
+                : cameraUnavailableMessage,
+      ),
+    );
   }
 
   void _acceptEvent(SharedSpendEvent event) {

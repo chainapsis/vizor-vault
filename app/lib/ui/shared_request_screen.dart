@@ -77,23 +77,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
     String handle,
     Map<String, dynamic> result,
   ) {
-    final controller = widget.controller;
-    if (controller.operationId != operationId ||
-        controller.scanHandle != handle) {
-      return;
-    }
     // Only sharedSpendEvent can advance the native preflight/review. The
     // preview channel remains a failure signal, never signing authority.
-    if (result['ok'] == false) {
-      unawaited(
-        controller.close(
-          message:
-              result.length == 2 && result['error'] == 'camera_resource_limit'
-                  ? SharedRequestController.resourceLimitMessage
-                  : 'Camera access is unavailable. Try scanning again.',
-        ),
-      );
-    }
+    widget.controller.acceptSelectedCameraResult(
+      operationId,
+      handle,
+      result,
+    );
   }
 
   Widget _camera(String id, String handle) {
