@@ -885,6 +885,84 @@ void main() {
   );
 
   test(
+    'current camera failure closes while inactive and stale or closed results stay ignored',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      final id = value.controller.operationId!;
+      final handle = value.controller.scanHandle!;
+      value.controller.onLifecycle(AppLifecycleState.inactive);
+      expect(value.controller.covered, isTrue);
+
+      value.controller.acceptSelectedCameraResult(
+        _foreign,
+        handle,
+        {'ok': false, 'error': 'camera_native'},
+      );
+      value.controller.acceptSelectedCameraResult(
+        id,
+        _foreign,
+        {'ok': false, 'error': 'camera_native'},
+      );
+      await value.flush();
+      expect(value.controller.phase, RequestPhase.scanning);
+      expect(value.controller.responseFailureCode, isNull);
+      expect(
+        value.calls.where((call) => call.method == 'cancelSigningScan'),
+        isEmpty,
+      );
+
+      value.controller.acceptSelectedCameraResult(
+        id,
+        handle,
+        {'ok': false, 'error': 'camera_native'},
+      );
+      await value.waitForClosed();
+      expect(value.controller.responseFailureCode, 'camera_native');
+      expect(
+        value.controller.message,
+        SharedRequestController.cameraUnavailableMessage,
+      );
+      expect(
+        value.calls.where((call) => call.method == 'cancelSigningScan'),
+        hasLength(1),
+      );
+
+      value.controller.acceptSelectedCameraResult(
+        id,
+        handle,
+        {'ok': false, 'error': 'camera_unavailable'},
+      );
+      await value.flush();
+      expect(value.controller.responseFailureCode, 'camera_native');
+      expect(
+        value.calls.where((call) => call.method == 'cancelSigningScan'),
+        hasLength(1),
+      );
+
+      final backgrounded = rig();
+      await backgrounded.controller.start();
+      final backgroundedId = backgrounded.controller.operationId!;
+      final backgroundedHandle = backgrounded.controller.scanHandle!;
+      backgrounded.controller.onLifecycle(AppLifecycleState.paused);
+      await backgrounded.waitForClosed();
+      backgrounded.controller.acceptSelectedCameraResult(
+        backgroundedId,
+        backgroundedHandle,
+        {'ok': false, 'error': 'camera_native'},
+      );
+      await backgrounded.flush();
+      expect(backgrounded.controller.responseFailureCode, isNull);
+      expect(
+        backgrounded.calls.where(
+          (call) => call.method == 'cancelSigningScan',
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
     'a resource error during authorization keeps the signing warning',
     () async {
       final finish = Completer<Map<String, dynamic>>();

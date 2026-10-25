@@ -732,7 +732,6 @@ final class SharedRequestController extends ChangeNotifier {
   ) {
     final current = _operation;
     if (_disposed ||
-        !_active ||
         phase != RequestPhase.scanning ||
         current?.cleanup != null ||
         current?.id != operationId ||
