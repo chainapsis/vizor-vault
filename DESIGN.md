@@ -35,6 +35,8 @@ typography:
 
 ## Product and evidence
 
+Use layout instead of redundant subtitles, descriptions, chips, or repeated labels; preserve required security warnings, each error's cause and next action, and exact approval amounts.
+
 Haze is the project codename for the independent offline signer. People meet it as **Vizor Vault**: platform display names, the app title, the Welcome and Home lockups and every companion instruction use that name, and Haze never appears in the product UI. The Dart package and native crates use the vault namespace. Shared Haze-prefixed design components and the Haze design-system name remain internal; they are not product labels. Product instructions call the companion **your wallet app**. Vizor remains the verified executable integration; generic wording does not establish support for another app. Vault never lists or picks wallet apps. Connection surfaces give one concrete step: in the wallet app, choose to connect Vizor Vault, then scan this code. Repository, bundle, channel, custody, fixture and protocol identities remain unchanged. The ronin-in-mist direction supersedes the earlier signet identity study for the application presentation.
 
 The interface has two levels. Welcome is an authored ink scene with broad negative space and a clear invitation to create or restore. Everyday use is a restrained signing instrument: one task, exact numbers and addresses, explicit outcomes, and no balances, prices, activity feed or chain-status claims. The ronin silhouette keeps its traveling hat, robes, sash and sheathed sword. Its main masses and gaps remain clean with restrained dry brush only at extremities. Do not reuse the old Vizor Samurai character or add overt national decoration.
