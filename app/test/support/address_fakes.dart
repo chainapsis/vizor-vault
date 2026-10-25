@@ -65,6 +65,7 @@ class RecordingAddressService implements AddressService {
       verifications = <String>[],
       cancellations = <String>[],
       acknowledgements = <String>[];
+  final retiring = <String>{};
   Future<AddressScanSession> Function(String)? onStart;
   Future<AddressVerification> Function(String, String)? onVerify;
   Future<void> Function(String)? onCancel, onAcknowledge;
@@ -95,11 +96,13 @@ class RecordingAddressService implements AddressService {
   Future<void> cancel(String id) async {
     cancellations.add(id);
     await onCancel?.call(id);
+    retiring.add(id);
   }
 
   @override
   Future<void> acknowledgeHidden(String id) async {
     acknowledgements.add(id);
     await onAcknowledge?.call(id);
+    retiring.remove(id);
   }
 }
