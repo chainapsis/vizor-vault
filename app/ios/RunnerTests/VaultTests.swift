@@ -4207,6 +4207,14 @@ final class VaultTests: XCTestCase {
   }
 
   func testSelectedCameraFailureAfterFirstPresentationAllowsFreshNeutralFreeze() throws {
+    try reproduceSelectedCameraFailure(firstFramePresented: true)
+  }
+
+  func testSelectedCameraFailureBeforeFirstPresentationClearsPendingFreeze() throws {
+    try reproduceSelectedCameraFailure(firstFramePresented: false)
+  }
+
+  private func reproduceSelectedCameraFailure(firstFramePresented: Bool) throws {
     // Public synthetic coordinator state; no private request, camera or device.
     let admission = IOSRustAdmission(), sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
@@ -4263,8 +4271,8 @@ final class VaultTests: XCTestCase {
     presentation.finishedWork(source)
     XCTAssertTrue(presentation.associate(id: id, sourceHandle: neutral.handle,
       selectedHandle: selected, selection: "request"))
-    bridge.scanPreviewPresented(camera)
-    XCTAssertFalse(presentation.hasPresentation)
+    if firstFramePresented { bridge.scanPreviewPresented(camera) }
+    XCTAssertEqual(presentation.hasPresentation, !firstFramePresented)
     XCTAssertTrue(presentation.matches(id: id, handle: selected, selection: "request"))
 
     // Stale callers cannot consume another id or another selected handle.
@@ -4291,6 +4299,8 @@ final class VaultTests: XCTestCase {
       ["version": 1, "id": id, "handle": selected]) as? [String: Any])?["status"] as? String, "absent")
     XCTAssertEqual(nativeCancels, 1)
     XCTAssertFalse(presentation.hasWork)
+    // Preserve the first failure and avoid secondary owner-reservation errors.
+    if presentation.hasWork { return }
     XCTAssertTrue(presentation.isAbsent(id: id))
     XCTAssertFalse(coordinator.storageGate.hasForeignOwner(nil))
     nextRoot = try coordinator.storageGate.reserveOwner()
