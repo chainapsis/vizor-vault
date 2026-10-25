@@ -401,32 +401,115 @@ void main() {
     );
   });
 
-  test('camera failures retain only fixed local support codes', () async {
-    final unavailable = rig();
-    await unavailable.controller.start();
-    unavailable.controller.acceptCameraResult(
-      unavailable.service.session.id,
-      unavailable.service.session.handle,
-      {'ok': false, 'error': 'camera_start_failed'},
-    );
-    await _flush();
-    expect(
-      unavailable.controller.terminalFailure?.supportCode,
-      'camera_unavailable',
-    );
+  test('camera failures retain the producer finite code set', () async {
+    for (final testCase in <({
+      String source,
+      String support,
+      String message,
+    })>[
+      (
+        source: 'camera_inactive',
+        support: 'camera_inactive',
+        message: UnifiedScanController.invalidCameraResultMessage,
+      ),
+      (
+        source: 'camera_invalid_frame',
+        support: 'camera_invalid_frame',
+        message: UnifiedScanController.invalidCameraResultMessage,
+      ),
+      (
+        source: 'camera_invalid_handle',
+        support: 'camera_invalid_handle',
+        message: UnifiedScanController.invalidCameraResultMessage,
+      ),
+      (
+        source: 'camera_native',
+        support: 'camera_native',
+        message: UnifiedScanController.invalidCameraResultMessage,
+      ),
+      (
+        source: 'camera_permission',
+        support: 'camera_permission',
+        message: UnifiedScanController.invalidCameraResultMessage,
+      ),
+      (
+        source: 'camera_resource_limit',
+        support: 'camera_resource_limit',
+        message: UnifiedScanController.cameraResourceLimitMessage,
+      ),
+      (
+        source: 'camera_unavailable',
+        support: 'camera_unavailable',
+        message: UnifiedScanController.invalidCameraResultMessage,
+      ),
+      (
+        source: 'camera_start_failed',
+        support: 'camera_unavailable',
+        message: UnifiedScanController.cameraUnavailableMessage,
+      ),
+      (
+        source: 'camera_result_invalid',
+        support: 'invalid_camera_result',
+        message: UnifiedScanController.cameraUnavailableMessage,
+      ),
+    ]) {
+      final value = rig();
+      await value.controller.start();
+      value.controller.acceptCameraResult(
+        value.service.session.id,
+        value.service.session.handle,
+        {'ok': false, 'error': testCase.source},
+      );
+      await _flush();
+      expect(
+        value.controller.terminalFailure?.supportCode,
+        testCase.support,
+        reason: testCase.source,
+      );
+      expect(
+        value.controller.terminalFailure?.message,
+        testCase.message,
+        reason: testCase.source,
+      );
+      expect(value.controller.settledOutcome, PrivateCloseOutcome.released);
+    }
+  });
 
-    final malformed = rig();
-    await malformed.controller.start();
-    malformed.controller.acceptCameraResult(
-      malformed.service.session.id,
-      malformed.service.session.handle,
+  test('unknown camera values and payloads retain only protocol failure', (
+    ) async {
+    for (final result in <Map<String, dynamic>>[
       {'ok': false, 'error': 'vendor_camera_payload'},
-    );
-    await _flush();
-    expect(
-      malformed.controller.terminalFailure?.supportCode,
-      'invalid_camera_result',
-    );
+      {
+        'ok': false,
+        'error': 'camera_unavailable',
+        'payload': 'secret camera details',
+      },
+    ]) {
+      final value = rig();
+      await value.controller.start();
+      value.controller.acceptCameraResult(
+        value.service.session.id,
+        value.service.session.handle,
+        result,
+      );
+      await _flush();
+      expect(
+        value.controller.terminalFailure?.supportCode,
+        'invalid_camera_result',
+      );
+      expect(
+        value.controller.terminalFailure?.message,
+        UnifiedScanController.invalidCameraResultMessage,
+      );
+      expect(
+        value.controller.terminalFailure?.message,
+        isNot(contains('secret camera details')),
+      );
+      expect(
+        value.controller.terminalFailure?.supportCode,
+        isNot(contains('vendor_camera_payload')),
+      );
+    }
   });
 
   test(

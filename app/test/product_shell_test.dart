@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
-import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/main.dart';
 import 'package:vault/ui/action_dock.dart';
@@ -725,29 +724,24 @@ void main() {
 
     await app.openUnifiedScan();
     final session = unified.session;
-    unified.eventsController.add(
-      UnifiedScanEvent.fromNative({
-        'version': 1,
-        'id': session.id,
-        'handle': session.handle,
-        'generation': session.generation,
-        'phase': 'error',
-        'result': {'code': 'native'},
-      }),
+    app.unified.acceptCameraResult(
+      session.id,
+      session.handle,
+      {'ok': false, 'error': 'camera_unavailable'},
     );
     await tester.pumpAndSettle();
 
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(
-      find.text(UnifiedScanController.failureMessage),
+      find.text(UnifiedScanController.invalidCameraResultMessage),
       findsOneWidget,
     );
     expect(find.text('Details for support'), findsOneWidget);
-    expect(find.text('Code: native'), findsNothing);
+    expect(find.text('Code: camera_unavailable'), findsNothing);
 
     await tester.tap(find.text('Details for support'));
     await tester.pumpAndSettle();
-    expect(find.text('Code: native'), findsOneWidget);
+    expect(find.text('Code: camera_unavailable'), findsOneWidget);
     expect(find.textContaining(session.id), findsNothing);
     expect(find.textContaining(session.handle), findsNothing);
   });

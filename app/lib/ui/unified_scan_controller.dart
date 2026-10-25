@@ -84,8 +84,27 @@ final class UnifiedScanController extends ChangeNotifier {
       'This request uses a different network. Select the matching network in Vault Settings, then scan it again.';
   static const failureMessage =
       'The scan could not be completed. Start a new scan and try again.';
+  static const cameraUnavailableMessage =
+      'Camera access is unavailable. Try scanning again.';
+  static const cameraResourceLimitMessage =
+      'The camera is unavailable because another scan is active.';
+  static const invalidCameraResultMessage =
+      'The camera result could not be read safely.';
 
   static const _genericSupportCode = 'unified_scan_unavailable';
+  static const _nativeCameraResultCodes = {
+    'camera_inactive',
+    'camera_invalid_frame',
+    'camera_invalid_handle',
+    'camera_native',
+    'camera_permission',
+    'camera_resource_limit',
+    'camera_unavailable',
+  };
+  static const _wrapperCameraResultCodes = {
+    'camera_start_failed',
+    'camera_result_invalid',
+  };
   static const _admittedSupportCodes = {
     'inactive',
     'busy',
@@ -101,7 +120,7 @@ final class UnifiedScanController extends ChangeNotifier {
   };
   static const _localSupportCodes = {
     _genericSupportCode,
-    'camera_unavailable',
+    ..._nativeCameraResultCodes,
     'invalid_camera_result',
     'invalid_unified_scan_event',
     'invalid_unified_scan_lifetime',
@@ -245,27 +264,27 @@ final class UnifiedScanController extends ChangeNotifier {
         current?.session?.handle != handle) {
       return;
     }
+    final error = result['error'];
     if (result.length == 2 &&
         result['ok'] == false &&
-        const {
-          'camera_start_failed',
-          'camera_resource_limit',
-          'camera_result_invalid',
-        }.contains(result['error'])) {
+        error is String &&
+        (_nativeCameraResultCodes.contains(error) ||
+            _wrapperCameraResultCodes.contains(error))) {
+      final supportCode = switch (error) {
+        'camera_start_failed' => 'camera_unavailable',
+        'camera_result_invalid' => 'invalid_camera_result',
+        _ => error,
+      };
       unawaited(
         _closeForFailure(
           current!,
-          const NativeFailure('camera_unavailable'),
-          supportCode:
-              result['error'] == 'camera_resource_limit'
-                  ? 'resource_limit'
-                  : result['error'] == 'camera_result_invalid'
-                  ? 'invalid_camera_result'
-                  : 'camera_unavailable',
-          message:
-              result['error'] == 'camera_resource_limit'
-                  ? 'The camera is unavailable because another scan is active.'
-                  : 'Camera access is unavailable. Try scanning again.',
+          NativeFailure(supportCode),
+          message: switch (error) {
+            'camera_resource_limit' => cameraResourceLimitMessage,
+            'camera_start_failed' || 'camera_result_invalid' =>
+              cameraUnavailableMessage,
+            _ => invalidCameraResultMessage,
+          },
         ),
       );
       return;
@@ -274,7 +293,7 @@ final class UnifiedScanController extends ChangeNotifier {
       _closeForFailure(
         current!,
         const NativeFailure('invalid_camera_result'),
-        message: 'The camera result could not be read safely.',
+        message: invalidCameraResultMessage,
       ),
     );
   }
