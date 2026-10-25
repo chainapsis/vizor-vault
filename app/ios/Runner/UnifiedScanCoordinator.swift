@@ -169,6 +169,24 @@ final class IOSUnifiedScanCoordinator {
     var selectionAcknowledged: Bool
   }
 
+  private final class SelectedCleanupFlight {
+    let id: String
+    let selection: IOSUnifiedScanCommand.Selection
+    let record: IOSCaptureCleanupRecord
+    var result: Bool?
+    var waiters: [(Bool) -> Void] = []
+
+    init(
+      id: String,
+      selection: IOSUnifiedScanCommand.Selection,
+      record: IOSCaptureCleanupRecord
+    ) {
+      self.id = id
+      self.selection = selection
+      self.record = record
+    }
+  }
+
   private let now: () -> TimeInterval
   private let storageGate: IOSVaultStorageGate
   private let beginNative: () -> VaultQrLifetimeLeaseResult
@@ -192,6 +210,7 @@ final class IOSUnifiedScanCoordinator {
   private var operation: Operation?
   private var selectedMailbox: IOSSelectedScanMailbox?
   private var selectedCaptureBinding: SelectedCaptureBinding?
+  private var selectedCleanupFlight: SelectedCleanupFlight?
   private var nextGeneration: Int64 = 0
   private(set) var hasCleanupFault = false
 
@@ -335,6 +354,7 @@ final class IOSUnifiedScanCoordinator {
       id: current.id, selection: .address, consumer: selected,
       record: record, storageOwner: current.storageOwner,
       selectionAcknowledged: false)
+    selectedCleanupFlight = nil
     return true
   }
 
@@ -364,6 +384,7 @@ final class IOSUnifiedScanCoordinator {
       id: current.id, selection: .request, consumer: selected,
       record: record, storageOwner: current.storageOwner,
       selectionAcknowledged: false)
+    selectedCleanupFlight = nil
     return true
   }
 
@@ -856,10 +877,28 @@ final class IOSUnifiedScanCoordinator {
     completion: @escaping (Bool) -> Void
   ) {
     precondition(Thread.isMainThread)
+    if let flight = selectedCleanupFlight,
+       flight.id == id, flight.selection == selection {
+      if let result = flight.result { completion(result) }
+      else { flight.waiters.append(completion) }
+      return
+    }
     guard let binding = selectedCaptureBinding,
           binding.id == id, binding.selection == selection else {
       completion(selectedCleanupCompleted(selection, id: id))
       return
+    }
+    let flight = SelectedCleanupFlight(
+      id: id, selection: selection, record: binding.record)
+    flight.waiters.append(completion)
+    selectedCleanupFlight = flight
+    let finish: (Bool) -> Void = { [weak self, weak flight] result in
+      guard let self, let flight,
+            self.selectedCleanupFlight === flight else { return }
+      flight.result = result
+      let waiters = flight.waiters
+      flight.waiters.removeAll()
+      waiters.forEach { $0(result) }
     }
     let hiddenConsumer: IOSCaptureConsumer
     if binding.selectionAcknowledged {
@@ -869,20 +908,20 @@ final class IOSUnifiedScanCoordinator {
         binding.record.source, capture: binding.record.identity,
         failure: Self.errorCode(.cancelled)) else {
         _ = captureCleanupFailed(binding.record)
-        completion(false)
+        finish(false)
         return
       }
       switch resolution {
       case .record(let record):
         guard record === binding.record else {
           _ = captureCleanupFailed(binding.record)
-          completion(false)
+          finish(false)
           return
         }
       case .completed(let result):
         guard (try? result.get()) != nil else {
           _ = captureCleanupFailed(binding.record)
-          completion(false)
+          finish(false)
           return
         }
       }
@@ -890,8 +929,9 @@ final class IOSUnifiedScanCoordinator {
     }
     binding.record.closeAndJoin(consumer: hiddenConsumer) { [weak self] result in
       DispatchQueue.main.async {
-        guard let self else { completion(false); return }
+        guard let self else { finish(false); return }
         guard (try? result.get()) != nil,
+              self.selectedCleanupFlight === flight,
               let current = self.selectedCaptureBinding,
               current.id == id, current.selection == selection,
               current.record === binding.record,
@@ -900,7 +940,7 @@ final class IOSUnifiedScanCoordinator {
               binding.record.markRootReleased(capture: binding.record.identity),
               self.captureRegistry.retire(binding.record) else {
           _ = self.captureCleanupFailed(binding.record)
-          completion(false)
+          finish(false)
           return
         }
         self.selectedCaptureBinding = nil
@@ -913,7 +953,7 @@ final class IOSUnifiedScanCoordinator {
         if selection == .request, self.selectedMailbox?.id == id {
           self.selectedMailbox?.retire()
         }
-        completion(true)
+        finish(true)
       }
     }
   }
