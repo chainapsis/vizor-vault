@@ -131,6 +131,15 @@ final class UnifiedScanTests: XCTestCase {
     rig.coordinator.acknowledgeCancelledHidden(close) { _ in }
   }
 
+  func testAdoptionHasNoHiddenMeaningAndRejectsLegacyWireMethod() {
+    XCTAssertNotNil(IOSUnifiedScanCommand.parse(method: "adoptUnifiedScan", arguments: command()))
+    XCTAssertNil(IOSUnifiedScanCommand.parse(method: "acknowledgeUnifiedScanHidden", arguments: command()))
+    for invalid: [String: Any] in [command(["generation": true]), command(["generation": 7.0]),
+                                 command(["extra": 1]), command(["handle": String(repeating: "0", count: 64)])] {
+      XCTAssertNil(IOSUnifiedScanCommand.parse(method: "adoptUnifiedScan", arguments: invalid))
+    }
+  }
+
   func testUnifiedCommandsUseExactClosedMapsAndStrictPositiveGeneration() {
     XCTAssertNotNil(IOSUnifiedScanCommand.parse(
       method: "startUnifiedScan", arguments: ["version": 1, "id": id]))
