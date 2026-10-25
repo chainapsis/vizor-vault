@@ -34,6 +34,47 @@ final class IOSUnifiedCaptureStop {
   }
 }
 
+private final class IOSCameraTerminalClose {
+  private let lock = NSLock()
+  private let start: (@escaping (Bool) -> Void) -> Void
+  private var started = false
+  private var result: Bool?
+  private var waiters: [(Bool) -> Void] = []
+
+  init(_ start: @escaping (@escaping (Bool) -> Void) -> Void) {
+    self.start = start
+  }
+
+  var hasStarted: Bool {
+    lock.lock(); defer { lock.unlock() }
+    return started
+  }
+
+  func join(_ completion: @escaping (Bool) -> Void) {
+    lock.lock()
+    if let result {
+      lock.unlock()
+      completion(result)
+      return
+    }
+    waiters.append(completion)
+    let begin = !started
+    started = true
+    lock.unlock()
+    if begin { start { [weak self] in self?.finish($0) } }
+  }
+
+  private func finish(_ value: Bool) {
+    lock.lock()
+    guard result == nil else { lock.unlock(); return }
+    result = value
+    let callbacks = waiters
+    waiters.removeAll()
+    lock.unlock()
+    callbacks.forEach { $0(value) }
+  }
+}
+
 /// Process-wide camera ownership. Worker queues use this lock-owned identity,
 /// never UIKit state or a main-thread custody predicate.
 final class IOSCameraAdmissionRegistry {
@@ -41,7 +82,7 @@ final class IOSCameraAdmissionRegistry {
     let admission: IOSCameraAdmission
     let close: (() -> Void)?
     let transferred: ((IOSCameraAdmission) -> Void)?
-    let terminalClose: ((@escaping (Bool) -> Void) -> Void)?
+    let terminalClose: IOSCameraTerminalClose?
   }
   private let lock = NSLock()
   private var generation: UInt64 = 0
@@ -88,7 +129,7 @@ final class IOSCameraAdmissionRegistry {
     guard entry?.admission == admission, admission.generation == generation, entry?.close == nil else { return false }
     entry = Entry(
       admission: admission, close: close, transferred: transferred,
-      terminalClose: terminalClose)
+      terminalClose: terminalClose.map(IOSCameraTerminalClose.init))
     return true
   }
 
@@ -148,7 +189,7 @@ final class IOSCameraAdmissionRegistry {
       return false
     }
     lock.unlock()
-    close(completion)
+    close.join(completion)
     return true
   }
 
@@ -165,7 +206,12 @@ final class IOSCameraAdmissionRegistry {
     lock.lock(); defer { lock.unlock() }
     guard scanHandle == handle else { return nil }
     scanHandle = nil
-    let close = entry?.close
+    let close: (() -> Void)?
+    if let terminal = entry?.terminalClose, terminal.hasStarted {
+      close = { terminal.join { _ in } }
+    } else {
+      close = entry?.close
+    }
     entry = nil
     return close
   }
@@ -182,7 +228,12 @@ final class IOSCameraAdmissionRegistry {
     lock.lock(); defer { lock.unlock() }
     generation &+= 1
     scanHandle = nil
-    let close = entry?.close
+    let close: (() -> Void)?
+    if let terminal = entry?.terminalClose, terminal.hasStarted {
+      close = { terminal.join { _ in } }
+    } else {
+      close = entry?.close
+    }
     entry = nil
     return close
   }

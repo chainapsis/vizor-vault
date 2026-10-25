@@ -7954,13 +7954,40 @@ final class VaultTests: XCTestCase {
         callbacks += 1
         completion(true)
       }))
-    var stopped: Bool?
-    XCTAssertTrue(registry.closeUnified(admission) { stopped = $0 })
+    var stopped: [Bool] = []
+    XCTAssertTrue(registry.closeUnified(admission) { stopped.append($0) })
+    XCTAssertTrue(registry.closeUnified(admission) { stopped.append($0) })
     XCTAssertEqual(callbacks, 1)
-    XCTAssertEqual(stopped, true)
+    XCTAssertEqual(stopped, [true, true])
     XCTAssertTrue(registry.isActive(admission))
     XCTAssertTrue(registry.complete(admission))
     XCTAssertFalse(registry.closeUnified(admission) { _ in })
+  }
+
+  func testCameraRegistryCancellationJoinsInFlightUnifiedTerminalClose() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .unified))
+    let admission = registry.reserve(viewId: 10, handle: source)!
+    var starts = 0
+    var finish: ((Bool) -> Void)?
+    var results: [Bool] = []
+    XCTAssertTrue(registry.attach(
+      admission,
+      close: { XCTFail("Cancellation must join the accepted terminal close") },
+      terminalClose: { completion in
+        starts += 1
+        finish = completion
+      }))
+    XCTAssertTrue(registry.closeUnified(admission) { results.append($0) })
+    let cancellation = registry.clearHandle(source)
+    XCTAssertNotNil(cancellation)
+    cancellation?()
+    XCTAssertEqual(starts, 1)
+    XCTAssertTrue(results.isEmpty)
+    finish?(true)
+    XCTAssertEqual(results, [true])
+    XCTAssertFalse(registry.hasOwner)
   }
 
   func testReviewOwnerRequiresRevocationThenExactHiddenAcknowledgement() {
