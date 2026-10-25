@@ -303,6 +303,44 @@ class MainActivityUnifiedClosureTest {
         f.terminate(); f.scheduler.drain(); f.assertReleased(reviewPrepared = true)
     }
 
+
+    @Test fun multipartStreamingAbsenceAllowsLaterReadyReviewReceiptButNeverAnEarlyAck() {
+        val f = Fixture(ready = false)
+        val host = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        host.setContentView(f.imageRoot)
+        fun layout() {
+            f.imageRoot.measure(View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY))
+            f.imageRoot.layout(0, 0, 200, 300)
+        }
+        layout()
+        val transfer = f.transfer()
+        assertEquals("scanning", transfer["requestState"])
+        val selected = (transfer["session"] as Map<*, *>)["handle"] as String
+        val args = mapOf("version" to 1, "id" to f.id, "handle" to selected, "selection" to "request")
+        f.channel("handleUnifiedCall", "acknowledgeUnifiedScanSelection", f.neutral() + mapOf("selection" to "request", "selectedHandle" to selected))
+        val preview = PreviewView(host).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
+        f.imageRoot.addView(preview, FrameLayout.LayoutParams(16, 16)); layout()
+        assertTrue(f.frozen.observeSelected(CameraAdmission(2, 9, selected, 0, CameraPurpose.SHARED_SPEND), preview))
+        assertEquals("vault_cancelled", f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", args).error)
+        assertFalse(f.frozen.absent(f.id))
+        (preview.previewStreamState as androidx.lifecycle.MutableLiveData<PreviewView.StreamState>).value = PreviewView.StreamState.STREAMING
+        assertTrue(f.frozen.absent(f.id)); assertTrue(f.imageCopies.single().bitmap.isRecycled)
+        // Image absence is not authority to acknowledge an unready native review.
+        assertEquals("vault_cancelled", f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", args).error)
+        assertTrue(f.rounds.scanFrame(selected, byteArrayOf(1)).getOrThrow().complete)
+        assertTrue(f.rounds.cameraStopped(selected))
+        f.imageRoot.removeView(preview) // original selected live surface hidden before review preparation
+        var reviewed: Result<Map<String, Any?>>? = null
+        f.rounds.acknowledgeHidden(f.id, selected) { reviewed = it }; f.scheduler.drain()
+        assertTrue(reviewed!!.isSuccess)
+        val reply = f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", args)
+        assertNull(reply.error); assertEquals(args + ("status" to "hidden"), reply.value)
+        assertNull(f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", args).error)
+        assertEquals("vault_cancelled", f.channel("handleScanPresentationCall", "acknowledgeScanPresentation", args + ("handle" to "ee".repeat(32))).error)
+        f.terminate(); f.scheduler.drain(); f.assertReleased(reviewPrepared = true)
+    }
+
     companion object {
         private fun field(target: Any, name: String, value: Any?) = target.javaClass.getDeclaredField(name)
             .apply { isAccessible = true }.set(target, value)

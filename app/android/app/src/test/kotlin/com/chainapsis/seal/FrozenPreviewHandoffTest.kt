@@ -135,6 +135,11 @@ class FrozenPreviewHandoffTest {
         f.streaming(selectedPreview)
         assertTrue(f.helper.absent(f.id)); assertTrue(f.images.single().bitmap.isRecycled)
         assertTrue(f.failures.isEmpty())
+        assertTrue(f.helper.contentPresented(f.id, f.selected))
+        assertTrue(f.helper.contentPresented(f.id, f.selected))
+        assertFalse(f.helper.contentPresented(f.id, "44".repeat(32)))
+        f.owner = Any()
+        assertFalse(f.helper.contentPresented(f.id, f.selected))
     }
 
     @Test fun staleFirstFrameAndOldTimeoutCannotTouchASuccessorImage() {
@@ -249,6 +254,21 @@ class FrozenPreviewHandoffTest {
         image.transform.mapPoints(actual)
         assertArrayEquals(expected, actual, .01f)
         image.close()
+    }
+
+    @Test fun streamingAbsenceReceiptCannotBeReusedForANewPresentationEpoch() {
+        val f = Fixture(); f.freeze()
+        assertTrue(f.helper.associate(f.id, f.admission, f.selected, true))
+        val preview = f.preview()
+        f.root.addView(preview, FrameLayout.LayoutParams(80, 80).apply { leftMargin = 30; topMargin = 40 })
+        f.layout(); assertTrue(f.helper.observeSelected(f.next, preview)); f.streaming(preview)
+        assertTrue(f.helper.contentPresented(f.id, f.selected))
+        assertTrue(f.helper.begin(f.id, f.neutral, 2))
+        assertFalse(f.helper.contentPresented(f.id, f.selected))
+        assertTrue(f.helper.freeze(f.admission.copy(token = 7), f.preview()))
+        assertFalse(f.helper.contentPresented(f.id, f.selected))
+        assertFalse(f.helper.absent(f.id))
+        assertTrue(f.helper.clearAll())
     }
 
 }

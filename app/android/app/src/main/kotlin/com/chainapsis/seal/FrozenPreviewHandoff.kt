@@ -146,7 +146,10 @@ internal class AndroidFrozenPreviewHandoff(
         var frameObserver: AutoCloseable? = null
         var layoutObserver: AutoCloseable? = null
     }
-    private class Presented(val id: String, val selected: String, val epoch: Long, val owner: Any)
+    private class Presented(
+        val id: String, val source: CameraAdmission, val generation: Long, val selected: String,
+        val selectedAdmission: CameraAdmission?, val epoch: Long, val owner: Any,
+    )
     private var presented: Presented? = null
     private var epoch = 0L
     private var lease: Lease? = null
@@ -220,7 +223,7 @@ internal class AndroidFrozenPreviewHandoff(
                 value == PreviewView.StreamState.STREAMING) {
                 if (FrozenPreviewImage.viewport(preview, root()) != current.image?.bounds) {
                     clear(current.id); failed(current.id, admission.handle)
-                } else releasePresented(current, content = false)
+                } else releasePresented(current)
             }
         }
         current.frameObserver = AutoCloseable { state.removeObserver(observer) }
@@ -233,10 +236,14 @@ internal class AndroidFrozenPreviewHandoff(
         scheduler.requireMain()
         val current = lease
         if (current == null) return presented?.let {
-            it.id == id && it.selected == selected && currentRoot(id) === it.owner && !privacyCovered()
+            it.id == id && it.selected == selected && it.epoch == epoch && it.generation > 0 &&
+                it.source.purpose == CameraPurpose.UNIFIED && it.source.handle != selected &&
+                (it.selectedAdmission == null || (it.selectedAdmission.handle == selected &&
+                    it.selectedAdmission.purpose == CameraPurpose.SHARED_SPEND)) &&
+                currentRoot(id) === it.owner && !privacyCovered()
         } == true
         if (current.id != id || current.selected != selected || current.needsCamera || !live(current)) return false
-        return releasePresented(current, content = true)
+        return releasePresented(current)
     }
 
     fun cameraDisposed(admission: CameraAdmission) {
@@ -275,9 +282,13 @@ internal class AndroidFrozenPreviewHandoff(
         presented = null
         return lease?.let { clear(it.id) } ?: true
     }
-    private fun releasePresented(current: Lease, content: Boolean): Boolean {
-        val receipt = if (content) Presented(current.id, checkNotNull(current.selected), current.epoch, current.owner) else null
-        if (!clear(current.id)) return false
+    private fun releasePresented(current: Lease): Boolean {
+        if (lease !== current || !live(current) || current.epoch != epoch) return false
+        val receipt = Presented(current.id, checkNotNull(current.source), current.generation,
+            checkNotNull(current.selected), current.selectedAdmission, current.epoch, current.owner)
+        if (!clear(current.id) || !absent(current.id)) return false
+        // First visible preview and committed content both establish exact image
+        // absence. A later review ACK must still pass the native ready-owner gate.
         presented = receipt
         return true
     }
