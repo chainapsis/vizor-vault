@@ -260,6 +260,39 @@ internal class E2EUnifiedCaptures {
         nativeOperation = null
     }
 
+    fun addressReleaseReady(expectedIndex: Int): Boolean {
+        if (activeRecord != null || activeEvidence != null || firstFragment != null || nativeOperation != null ||
+            expectedIndex != records.lastIndex) return false
+        val released = addressReleases[expectedIndex] ?: return false
+        val item = records.getOrNull(expectedIndex) ?: return false
+        return released.phase == "HANDOFF" && released.neutralFrameWasNull && released.consumerEpoch == 1L &&
+            item.optString("selection") == "address" && item.optBoolean("hiddenAdoptionObserved") &&
+            item.optBoolean("presentationAckExact") && item.optBoolean("presentationReleased") &&
+            item.optString("sourceHandle") == released.source.handle &&
+            item.optString("selectedHandle") == released.selectedHandle &&
+            item.optString("selectedPurpose") == CameraPurpose.RECEIVE_ADDRESS.name &&
+            item.optLong("physicalToken") == released.source.admission.token &&
+            item.optInt("physicalViewId", -1) == released.source.admission.viewId &&
+            item.optLong("physicalGeneration") == released.source.admission.generation &&
+            item.optLong("selectedToken") == released.source.admission.token &&
+            item.optInt("selectedViewId", -1) == released.source.admission.viewId &&
+            item.optLong("selectedGeneration") == released.source.admission.generation
+    }
+
+    fun addressReleaseDiagnostic(expectedIndex: Int): JSONObject = JSONObject()
+        .put("expectedIndex", expectedIndex)
+        .put("latestIndex", records.lastIndex)
+        .put("exactIndex", expectedIndex == records.lastIndex)
+        .put("witnessPresent", addressReleases.containsKey(expectedIndex))
+        .put("ready", addressReleaseReady(expectedIndex))
+        .put("activeRecordPresent", activeRecord != null)
+        .put("activeEvidencePresent", activeEvidence != null)
+        .put("fragmentPresent", firstFragment != null)
+        .put("operationPresent", nativeOperation != null)
+        .put("captureClosedAndDrained", activeRecord?.closedAndDrained ?: JSONObject.NULL)
+        .put("capturePresentationReleased", activeRecord?.presentationReleased ?: JSONObject.NULL)
+        .put("captureCleanupFault", activeRecord?.hasCleanupFault ?: JSONObject.NULL)
+
     fun completeAddress(expectedIndex: Int) {
         check(activeRecord == null && activeEvidence == null && firstFragment == null && nativeOperation == null)
         check(expectedIndex == records.lastIndex)

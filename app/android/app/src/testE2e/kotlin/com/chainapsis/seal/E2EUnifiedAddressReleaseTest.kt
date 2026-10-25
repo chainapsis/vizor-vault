@@ -119,15 +119,59 @@ class E2EUnifiedAddressReleaseTest {
         f.observer.completeAddress(0)
     }
 
+    @Test fun readinessIsReadOnlyAndChangesOnlyAfterTheExactReleaseCallback() {
+        val f = Fixture()
+        val pending = f.observer.snapshot().toString()
+        repeat(3) {
+            assertFalse(f.observer.addressReleaseReady(0))
+            assertFalse(f.observer.addressReleaseReady(1))
+        }
+        assertEquals(pending, f.observer.snapshot().toString())
+        assertTrue(f.release())
+        val released = f.observer.snapshot().toString()
+        assertTrue(f.observer.addressReleaseReady(0))
+        assertFalse(f.observer.addressReleaseReady(-1))
+        assertFalse(f.observer.addressReleaseReady(1))
+        assertEquals(released, f.observer.snapshot().toString())
+        f.observer.completeAddress(0)
+    }
+
+    @Test fun cleanupFaultCannotBecomeReleaseReady() {
+        val f = Fixture(); f.record.failCleanup()
+        assertFalse(f.release())
+        assertFalse(f.observer.addressReleaseReady(0))
+        assertThrows(IllegalStateException::class.java) { f.observer.completeAddress(0) }
+    }
+
+    @Test fun failureDiagnosticContainsOnlyReadOnlyBoundedPrimitiveMetadata() {
+        val f = Fixture(); f.record.failCleanup()
+        val before = f.observer.snapshot().toString()
+        val diagnostic = f.observer.addressReleaseDiagnostic(0)
+        assertEquals(0, diagnostic.getInt("expectedIndex"))
+        assertTrue(diagnostic.getBoolean("exactIndex"))
+        assertFalse(diagnostic.getBoolean("ready"))
+        assertFalse(diagnostic.getBoolean("witnessPresent"))
+        assertTrue(diagnostic.getBoolean("activeRecordPresent"))
+        assertTrue(diagnostic.getBoolean("captureCleanupFault"))
+        assertTrue(diagnostic.toString().length < 1024)
+        diagnostic.keys().forEach { key ->
+            val value = diagnostic.get(key)
+            assertTrue(value is Int || value is Boolean || value === org.json.JSONObject.NULL)
+        }
+        assertEquals(before, f.observer.snapshot().toString())
+    }
+
     @Test fun retainedNeutralFrameAtActualReleaseStillFailsTheObserver() {
         val f = Fixture(); f.replaceNativeField("frame", byteArrayOf(1))
         assertFalse(f.release()); assertTrue(f.record.hasCleanupFault)
         assertFalse(f.observer.allReleased())
+        assertFalse(f.observer.addressReleaseReady(0))
     }
 
     @Test fun selectedHandleMismatchAtActualReleaseStillFailsTheObserver() {
         val f = Fixture(); f.replaceNativeField("selectedHandle", "44".repeat(32))
         assertFalse(f.release()); assertTrue(f.record.hasCleanupFault)
         assertFalse(f.observer.allReleased())
+        assertFalse(f.observer.addressReleaseReady(0))
     }
 }

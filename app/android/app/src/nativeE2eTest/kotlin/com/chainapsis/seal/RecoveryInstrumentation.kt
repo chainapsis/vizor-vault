@@ -3278,7 +3278,21 @@ class RecoveryInstrumentation : Instrumentation() {
                 activity.addressCaptures.snapshot().getJSONObject(results.length()).getString("address")
             }
             revealFlutter(expectedAddress)
-            mainNow { activity.unifiedCaptures.completeAddress(results.length()) }
+            val captureIndex = results.length()
+            stage = "unified address $name awaits exact capture release"
+            var releaseWaitDiagnostic: JSONObject? = null
+            try {
+                await {
+                    releaseWaitDiagnostic = activity.unifiedCaptures.addressReleaseDiagnostic(captureIndex)
+                    activity.unifiedCaptures.addressReleaseReady(captureIndex)
+                }
+            } catch (failure: Throwable) {
+                report.putString("unifiedAddressReleaseFailureDiagnostic",
+                    (releaseWaitDiagnostic ?: JSONObject().put("expectedIndex", captureIndex)
+                        .put("sampleAvailable", false)).toString())
+                throw failure
+            }
+            mainNow { activity.unifiedCaptures.completeAddress(captureIndex) }
             clickFlutter("Hide and return home")
             awaitSigningRoundHome(expectedOwners = 0)
             await { activity.allUnifiedCapturesReleased() }
