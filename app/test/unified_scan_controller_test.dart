@@ -51,6 +51,7 @@ UnifiedScanSelection _selection(
         'lifetime': _lifetime(timed, remaining),
     },
     if (kind == 'request') 'requestState': requestState,
+      if (kind == 'request') 'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
   },
   session,
   session.lifetime,
@@ -164,6 +165,9 @@ final class _Service implements UnifiedScanService {
     log.add('selection-ack');
     await selectionReceipt?.future;
   }
+
+  @override
+  Future<void> acknowledgePresentation(UnifiedScanSelection selection) async {}
 
   @override
   Future<void> cancel(UnifiedScanSession session) async {

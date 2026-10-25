@@ -1987,10 +1987,12 @@ class AppController extends ChangeNotifier {
     }
 
     return switch (selection) {
-      UnifiedRequestSelection(:final session, :final requestState) => () {
+      UnifiedRequestSelection(:final session, :final requestState, :final progress) => () {
         final adoption = requests.prepareUnifiedSelection(
           session,
           requestState,
+          progress,
+          confirmPresentation: () => unified.acknowledgeSelectedPresentation(selection),
         );
         return _PreparedAppUnifiedSelection(
           selectedHandle: session.handle,
@@ -2010,7 +2012,9 @@ class AppController extends ChangeNotifier {
         );
       }(),
       UnifiedAddressSelection(:final session) => () {
-        final adoption = addresses.prepareUnifiedSelection(session);
+        final adoption = addresses.prepareUnifiedSelection(session,
+          confirmPresentation: () => unified.acknowledgeSelectedPresentation(selection),
+        );
         return _PreparedAppUnifiedSelection(
           selectedHandle: session.handle,
           commit: (maximumLifetime) {

@@ -76,6 +76,9 @@ final class _SharedRequestOperation {
   bool awaitingNativeFailure = false;
   bool revokedWhileSigning = false;
   CustodyFault? terminalFault;
+  Future<void> Function()? confirmPresentation;
+  Future<void>? presentationConfirmation;
+  bool presentationPending = false;
   bool canonicalRound = false;
   bool terminalCleanup = false;
   SharedRoundBinding? roundBinding;
@@ -127,10 +130,11 @@ final class RemainingRoundExitFence {
 }
 
 final class SharedRequestAdoption {
-  const SharedRequestAdoption._(this._operation, this._state, this._deadline);
+  const SharedRequestAdoption._(this._operation, this._state, this._deadline, this._progress);
 
   final _SharedRequestOperation _operation;
   final UnifiedRequestState _state;
+  final UnifiedScanProgress _progress;
   final Duration? _deadline;
 }
 
@@ -331,9 +335,11 @@ final class SharedRequestController extends ChangeNotifier {
       _active &&
       !_cleanupFault &&
       _custodyFault == null &&
+      _operation?.presentationPending != true &&
       phase == RequestPhase.reviewing &&
       _review != null &&
       hasOwner;
+  bool get presentationPending => _operation?.presentationPending == true;
   int get approvalAttempt => _approvalAttempt;
 
   String? get operationId => _operation?.id;
@@ -473,7 +479,9 @@ final class SharedRequestController extends ChangeNotifier {
   SharedRequestAdoption prepareUnifiedSelection(
     SharedSpendScanSession session,
     UnifiedRequestState state,
-  ) {
+    UnifiedScanProgress progress, {
+    required Future<void> Function() confirmPresentation,
+  }) {
     if (_disposed ||
         !_active ||
         _cleanupFault ||
@@ -484,7 +492,10 @@ final class SharedRequestController extends ChangeNotifier {
       throw const NativeFailure('invalid_shared_spend_session');
     }
     ++_generation;
-    final current = _SharedRequestOperation(session.id)..session = session;
+    final current = _SharedRequestOperation(session.id)
+      ..session = session
+      ..presentationPending = true
+      ..confirmPresentation = confirmPresentation;
     _service.prepareAdoptedSession(session);
     _observeLifetime(current, session.lifetime);
     _operation = current;
@@ -492,7 +503,7 @@ final class SharedRequestController extends ChangeNotifier {
       TimedQrLifetime(:final remaining) => _now() + remaining,
       UntimedQrLifetime() => null,
     };
-    return SharedRequestAdoption._(current, state, deadline);
+    return SharedRequestAdoption._(current, state, deadline, progress);
   }
 
   SharedRequestAdoptionCommit prepareUnifiedSelectionCommit(
@@ -531,8 +542,8 @@ final class SharedRequestController extends ChangeNotifier {
     _hasUnconfirmedVotingSignature = false;
     _signedResponseExpired = false;
     _approvalAttempt = 0;
-    uniqueFragments = 0;
-    expectedFragments = 0;
+    uniqueFragments = adoption._progress.uniqueFragments;
+    expectedFragments = adoption._progress.expectedFragments;
     message = null;
     phase =
         adoption._state == UnifiedRequestState.scanning
@@ -542,6 +553,36 @@ final class SharedRequestController extends ChangeNotifier {
     _notify();
     if (adoption._state == UnifiedRequestState.scanReady) {
       unawaited(_completeScanReady(current, handle: current.session!.handle));
+    }
+  }
+
+  Future<void> acknowledgeRenderedReview(SharedReviewReady frozen) async {
+    final current = _operation;
+    if (current == null || !current.presentationPending ||
+        current.presentationConfirmation != null || _disposed || !_active ||
+        current.cleanup != null || phase != RequestPhase.reviewing ||
+        !identical(_review, frozen)) { return; }
+    final generation = _generation;
+    final done = Completer<void>();
+    current.presentationConfirmation = done.future;
+    try {
+      await _hiddenFrame();
+      if (_disposed || !_active || !identical(_operation, current) ||
+          generation != _generation || current.cleanup != null ||
+          !identical(_review, frozen)) { return; }
+      await current.confirmPresentation!().timeout(const Duration(seconds: 10));
+      if (_disposed || !_active || !identical(_operation, current) ||
+          generation != _generation || current.cleanup != null ||
+          !identical(_review, frozen)) { return; }
+      current.presentationPending = false;
+      current.confirmPresentation = null;
+      _notify();
+    } catch (failure) {
+      if (!_disposed && identical(_operation, current) && current.cleanup == null) {
+        await close(message: _failureMessage(failure), terminal: true);
+      }
+    } finally {
+      done.complete();
     }
   }
 

@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 
 typedef CameraResult = void Function(Map<String, dynamic> response);
@@ -107,11 +109,28 @@ class _QrCameraState extends State<QrCamera> {
     final parameters = {'handle': widget.handle};
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
-        return AndroidView(
+        // The native inert handoff image uses the same Activity coordinate
+        // space as this preview. A virtual-display root cannot establish it.
+        return PlatformViewLink(
           viewType: viewType,
-          creationParams: parameters,
-          creationParamsCodec: const StandardMessageCodec(),
-          onPlatformViewCreated: _created,
+          surfaceFactory: (context, controller) => AndroidViewSurface(
+            controller: controller as AndroidViewController,
+            gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
+            hitTestBehavior: PlatformViewHitTestBehavior.opaque,
+          ),
+          onCreatePlatformView: (parametersForView) {
+            return PlatformViewsService.initExpensiveAndroidView(
+              id: parametersForView.id,
+              viewType: viewType,
+              layoutDirection: Directionality.of(context),
+              creationParams: parameters,
+              creationParamsCodec: const StandardMessageCodec(),
+              onFocus: () => parametersForView.onFocusChanged(true),
+            )
+              ..addOnPlatformViewCreatedListener(parametersForView.onPlatformViewCreated)
+              ..addOnPlatformViewCreatedListener(_created)
+              ..create();
+          },
         );
       case TargetPlatform.iOS:
         return UiKitView(

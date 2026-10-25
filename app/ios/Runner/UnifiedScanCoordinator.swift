@@ -99,6 +99,7 @@ final class IOSUnifiedScanCoordinator {
     let selectedHandle: String
     let session: [String: Any]
     let requestState: String?
+    let progress: [String: UInt32]?
   }
 
   typealias AddressNative = (
@@ -162,6 +163,9 @@ final class IOSUnifiedScanCoordinator {
   private let adoptAddress: AdoptAddress
   private let adoptRound: AdoptRound
   private let cancelSelected: CancelSelected
+  private let associatePresentation: (String, String, String, String) -> Bool
+  private let retirePresentation: (String, @escaping () -> Void) -> Void
+  private let presentationAbsent: (String) -> Bool
   private let event: ([String: Any]) -> Void
   private var operation: Operation?
   private var nextGeneration: Int64 = 0
@@ -181,6 +185,9 @@ final class IOSUnifiedScanCoordinator {
     adoptAddress: @escaping AdoptAddress,
     adoptRound: @escaping AdoptRound,
     cancelSelected: @escaping CancelSelected,
+    associatePresentation: @escaping (String, String, String, String) -> Bool,
+    retirePresentation: @escaping (String, @escaping () -> Void) -> Void,
+    presentationAbsent: @escaping (String) -> Bool,
     event: @escaping ([String: Any]) -> Void
   ) {
     self.now = now; self.storageGate = storageGate; self.beginNative = beginNative
@@ -189,6 +196,8 @@ final class IOSUnifiedScanCoordinator {
     self.registerCamera = registerCamera; self.clearCamera = clearCamera
     self.completeCamera = completeCamera; self.adoptAddress = adoptAddress
     self.adoptRound = adoptRound; self.cancelSelected = cancelSelected; self.event = event
+    self.associatePresentation = associatePresentation
+    self.retirePresentation = retirePresentation; self.presentationAbsent = presentationAbsent
   }
 
   var hasOwner: Bool { operation != nil }
@@ -216,6 +225,14 @@ final class IOSUnifiedScanCoordinator {
           current.storageOwner.isCurrent,
           current.lifetime.failure(now: now()) == nil else { return false }
     return true
+  }
+
+  func previewFailed(_ alias: String) {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.alias == alias else { return }
+    if current.phase == .passive { retireSelected(current, failure: .unavailable) }
+    else if current.phase == .transferring { setPendingFailure(.unavailable, on: current) }
+    else if current.phase != .retiring { retireNeutral(current, failure: .unavailable) }
   }
 
   func cancelHandle(_ alias: String) {
@@ -325,6 +342,12 @@ final class IOSUnifiedScanCoordinator {
         self.cancelSelected(selected.selection, current.id, selected.selectedHandle) { _ in }
         return
       }
+      guard self.associatePresentation(current.id, current.alias,
+                                       selected.selectedHandle, selection.rawValue) else {
+        self.cancelSelected(selection, current.id, selected.selectedHandle) { _ in }
+        self.retireNeutral(current, failure: .storage)
+        completion(.failure(.storage)); return
+      }
       current.frame?.close(); current.frame = nil
       current.selectedHandle = selected.selectedHandle
       current.phase = .passive
@@ -338,6 +361,7 @@ final class IOSUnifiedScanCoordinator {
         "session": selected.session,
       ]
       if let state = selected.requestState { reply["requestState"] = state }
+      if let progress = selected.progress { reply["progress"] = progress }
       completion(.success(reply))
     }
     let fail: (IOSVaultFailure) -> Void = { failure in
@@ -361,7 +385,7 @@ final class IOSUnifiedScanCoordinator {
             fail(.storage); return
           }
           receive(SelectionSession(
-            selection: .address, selectedHandle: selected, session: session, requestState: nil))
+            selection: .address, selectedHandle: selected, session: session, requestState: nil, progress: nil))
         }
       }
     case .request:
@@ -379,7 +403,9 @@ final class IOSUnifiedScanCoordinator {
           }
           receive(SelectionSession(
             selection: .request, selectedHandle: handle,
-            session: selected.session, requestState: selected.requestState))
+            session: selected.session, requestState: selected.requestState,
+            progress: ["uniqueFragments": result.unique_fragments,
+                       "expectedFragments": result.expected_fragments]))
         }
       }
     }
@@ -407,7 +433,8 @@ final class IOSUnifiedScanCoordinator {
   ) -> Bool {
     precondition(Thread.isMainThread)
     guard let current = operation, current.phase == .passive,
-          current.id == id, current.selection == selection else { return false }
+          current.id == id, current.selection == selection,
+          presentationAbsent(id) else { return false }
     current.timer?.cancel()
     current.stop = nil
     operation = nil
@@ -465,12 +492,18 @@ final class IOSUnifiedScanCoordinator {
       hasCleanupFault = true
       current.storageOwner.block()
     }
-    current.storageOwner.close()
-    current.cleanup = hasCleanupFault ? .failure(.storage) : .success(())
-    if failure != .cancelled {
-      event(envelope(current, phase: "error", result: ["code": Self.errorCode(failure)]))
+    retirePresentation(current.id) {
+      guard self.operation === current else { return }
+      if !self.presentationAbsent(current.id) {
+        self.hasCleanupFault = true; current.storageOwner.block()
+      }
+      current.storageOwner.close()
+      current.cleanup = self.hasCleanupFault ? .failure(.storage) : .success(())
+      if failure != .cancelled {
+        self.event(self.envelope(current, phase: "error", result: ["code": Self.errorCode(failure)]))
+      }
+      self.finishCleanup(current)
     }
-    finishCleanup(current)
   }
 
   private func retireSelected(_ current: Operation, failure: IOSVaultFailure) {
@@ -480,15 +513,21 @@ final class IOSUnifiedScanCoordinator {
       hasCleanupFault = true; current.storageOwner.block(); return
     }
     current.phase = .retiring; current.timer?.cancel(); current.frame?.close(); current.frame = nil
-    cancelSelected(selection, current.id, selected) { cleanup in
+    retirePresentation(current.id) {
       guard self.operation === current else { return }
-      if case .failure = cleanup { self.hasCleanupFault = true; current.storageOwner.block() }
-      current.cleanup = self.hasCleanupFault ? .failure(.storage) : .success(())
-      if failure != .cancelled {
-        self.event(self.envelope(
-          current, phase: "error", result: ["code": Self.errorCode(failure)]))
+      if !self.presentationAbsent(current.id) {
+        self.hasCleanupFault = true; current.storageOwner.block()
       }
-      self.finishCleanup(current)
+      self.cancelSelected(selection, current.id, selected) { cleanup in
+        guard self.operation === current else { return }
+        if case .failure = cleanup { self.hasCleanupFault = true; current.storageOwner.block() }
+        current.cleanup = self.hasCleanupFault ? .failure(.storage) : .success(())
+        if failure != .cancelled {
+          self.event(self.envelope(
+            current, phase: "error", result: ["code": Self.errorCode(failure)]))
+        }
+        self.finishCleanup(current)
+      }
     }
   }
 

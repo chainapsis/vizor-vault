@@ -361,6 +361,9 @@ final class UnifiedScanController extends ChangeNotifier {
     }
   }
 
+  Future<void> acknowledgeSelectedPresentation(UnifiedScanSelection selection) =>
+      _service.acknowledgePresentation(selection);
+
   Future<void> close({String? message}) {
     final current = _operation;
     if (current?.cleanup case final pending?) return pending;

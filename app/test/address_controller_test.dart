@@ -59,6 +59,7 @@ void main() {
           'handle': '2' * 64,
           'lifetime': {'kind': 'untimed'},
         }, '1' * 64),
+      confirmPresentation: () async {},
       );
       expect(controller.phase, AddressPhase.idle);
       expect(controller.hasOwner, isTrue);
@@ -82,6 +83,56 @@ void main() {
     },
   );
 
+  test('address content waits for native image absence and ignores a late receipt after close', () async {
+    final native = Completer<void>();
+    var calls = 0;
+    final adoption = controller.prepareUnifiedSelection(
+      AddressScanSession.fromReply({
+        'version': 1, 'id': '1' * 64, 'handle': '2' * 64,
+        'lifetime': {'kind': 'untimed'},
+      }, '1' * 64),
+      confirmPresentation: () { calls++; return native.future; },
+    );
+    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
+      adoption, const UntimedQrLifetime()));
+    await settle();
+    final value = controller.verification!;
+    expect(controller.presentationPending, isTrue);
+    final showing = controller.acknowledgeRenderedResult(value);
+    await settle();
+    expect(calls, 1);
+    expect(controller.presentationPending, isTrue);
+    await controller.close();
+    native.complete();
+    await showing;
+    expect(controller.hasOwner, isFalse);
+    expect(controller.verification, isNull);
+    expect(value.isClosed, isTrue);
+  });
+
+  test('address content actions release only after the exact native absence receipt', () async {
+    final native = Completer<void>();
+    var calls = 0;
+    final adoption = controller.prepareUnifiedSelection(
+      AddressScanSession.fromReply({
+        'version': 1, 'id': '1' * 64, 'handle': '2' * 64,
+        'lifetime': {'kind': 'untimed'},
+      }, '1' * 64),
+      confirmPresentation: () { calls++; return native.future; },
+    );
+    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
+      adoption, const UntimedQrLifetime()));
+    await settle();
+    final showing = controller.acknowledgeRenderedResult(controller.verification!);
+    await settle();
+    expect(controller.presentationPending, isTrue);
+    native.complete();
+    await showing;
+    expect(controller.presentationPending, isFalse);
+    await controller.acknowledgeRenderedResult(controller.verification!);
+    expect(calls, 1);
+  });
+
   test(
     'unified address commit preserves the prepared absolute deadline',
     () async {
@@ -93,6 +144,7 @@ void main() {
           'handle': '4' * 64,
           'lifetime': {'kind': 'timed', 'remainingMs': 120000},
         }, '3' * 64),
+      confirmPresentation: () async {},
       );
       now = const Duration(seconds: 30);
       final prepared = controller.prepareUnifiedSelectionCommit(

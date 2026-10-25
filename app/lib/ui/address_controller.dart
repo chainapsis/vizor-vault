@@ -31,6 +31,9 @@ class _AddressOperation {
   bool expired(Duration now) =>
       lifetime is TimedQrLifetime && deadline != null && now >= deadline!;
   AddressScanSession? session;
+  Future<void> Function()? confirmPresentation;
+  Future<void>? presentationConfirmation;
+  bool presentationPending = false;
   AddressVerification? pending;
   Future<void>? cleanup;
   int? cleanupGeneration;
@@ -102,6 +105,7 @@ class AddressController extends ChangeNotifier {
   bool get hasOwner => _operation != null;
   bool get hasCleanupFault => _cleanupFault;
   CustodyFault? get custodyFault => _custodyFault;
+  bool get presentationPending => _operation?.presentationPending == true;
   bool get covered => !_active;
   bool get busy =>
       !_active ||
@@ -133,7 +137,9 @@ class AddressController extends ChangeNotifier {
   bool _current(_AddressOperation current) =>
       !_disposed && identical(_operation, current) && current.cleanup == null;
 
-  AddressAdoption prepareUnifiedSelection(AddressScanSession session) {
+  AddressAdoption prepareUnifiedSelection(AddressScanSession session, {
+    required Future<void> Function() confirmPresentation,
+  }) {
     if (_disposed ||
         !_active ||
         _cleanupFault ||
@@ -146,6 +152,8 @@ class AddressController extends ChangeNotifier {
     final current =
         _AddressOperation(session.id, _now())
           ..session = session
+          ..presentationPending = true
+          ..confirmPresentation = confirmPresentation
           ..lifetime = session.lifetime;
     if (session.lifetime case TimedQrLifetime(:final remaining)) {
       current.deadline = _now() + remaining;
@@ -197,6 +205,30 @@ class AddressController extends ChangeNotifier {
     phase = AddressPhase.verifying;
     _notify();
     unawaited(_verify(current));
+  }
+
+  Future<void> acknowledgeRenderedResult(AddressVerification result) async {
+    final current = _operation;
+    if (current == null || !current.presentationPending ||
+        current.presentationConfirmation != null || !_current(current) || !_active ||
+        phase != AddressPhase.presenting || !identical(verification, result)) { return; }
+    final done = Completer<void>();
+    current.presentationConfirmation = done.future;
+    try {
+      await _hiddenFrame();
+      if (!_current(current) || !_active || !identical(verification, result)) { return; }
+      await current.confirmPresentation!().timeout(const Duration(seconds: 10));
+      if (!_current(current) || !_active || !identical(verification, result)) { return; }
+      current.presentationPending = false;
+      current.confirmPresentation = null;
+      _notify();
+    } catch (_) {
+      if (_current(current)) {
+        await close(message: 'Address check closed. Start a new scan when you are ready.');
+      }
+    } finally {
+      done.complete();
+    }
   }
 
   Future<void> start() async {

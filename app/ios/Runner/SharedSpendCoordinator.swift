@@ -2117,6 +2117,27 @@ final class IOSSigningRoundCoordinator {
           current.storageOwner.isCurrent else { return nil }
     return current.storageOwner
   }
+  func previewFailed(id: String, handle: String) {
+    precondition(Thread.isMainThread)
+    guard let current = operation, current.id == id, let stage = current.stage,
+          stage.alias == handle, stage.phase != .authorizing else { return }
+    _ = rollbackStage(current, stage: stage, failure: .unavailable,
+                      drainAsynchronously: stage.phase == .preparing)
+  }
+
+  func reviewScanAlias(id: String, reviewId: String) -> String? {
+    guard let current = operation, current.id == id, let stage = current.stage,
+          stage.reviewId == reviewId else { return nil }
+    return stage.alias
+  }
+
+  func isPresentationReady(id: String, handle: String) -> Bool {
+    guard let current = operation, current.id == id, let stage = current.stage,
+          stage.alias == handle, stage.phase == .reviewing, stage.review != nil,
+          current.storageOwner.isCurrent, foreground() else { return false }
+    return true
+  }
+
   func allowsCamera(_ alias: String) -> Bool {
     guard let current = operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .scanning,

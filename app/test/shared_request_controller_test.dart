@@ -322,6 +322,8 @@ void main() {
       final adoption = controller.prepareUnifiedSelection(
         adoptedSession('1' * 64),
         UnifiedRequestState.scanning,
+        UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 9}),
+        confirmPresentation: () async {},
       );
       expect(controller.phase, RequestPhase.idle);
       expect(controller.hasOwner, isTrue);
@@ -335,11 +337,71 @@ void main() {
       );
       controller.commitUnifiedSelection(prepared);
       expect(controller.phase, RequestPhase.scanning);
+      expect(controller.uniqueFragments, 1);
+      expect(controller.expectedFragments, 9);
       expect(notifications, 1);
       expect(service.starts, isEmpty);
       expect(service.roundScanAcknowledgements, isEmpty);
     },
   );
+
+  test('adopted review cannot approve before exact native pixels are absent', () async {
+    final (service, controller) = fixtureController();
+    final absence = Completer<void>();
+    var confirmations = 0;
+    final id = '8' * 64;
+    final adoption = controller.prepareUnifiedSelection(
+      adoptedSession(id), UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+      confirmPresentation: () { confirmations++; return absence.future; },
+    );
+    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
+      adoption, const TimedQrLifetime(Duration(seconds: 120)),
+    ));
+    await flush();
+    service.emitReview(id);
+    await flush();
+    final frozen = controller.review!;
+    expect(controller.phase, RequestPhase.reviewing);
+    expect(controller.canApprove, isFalse);
+    await controller.approve();
+    expect(service.approvals, isEmpty);
+    final receipt = controller.acknowledgeRenderedReview(frozen);
+    await flush();
+    expect(confirmations, 1);
+    expect(controller.canApprove, isFalse);
+    absence.complete();
+    await receipt;
+    expect(controller.presentationPending, isFalse);
+    expect(controller.canApprove, isTrue);
+    await controller.acknowledgeRenderedReview(frozen);
+    expect(confirmations, 1);
+  });
+
+  test('late presentation receipt after close cannot enable approval', () async {
+    final (service, controller) = fixtureController();
+    final absence = Completer<void>();
+    final id = '9' * 64;
+    final adoption = controller.prepareUnifiedSelection(
+      adoptedSession(id), UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+      confirmPresentation: () => absence.future,
+    );
+    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
+      adoption, const TimedQrLifetime(Duration(seconds: 120)),
+    ));
+    await flush();
+    service.emitReview(id);
+    await flush();
+    final receipt = controller.acknowledgeRenderedReview(controller.review!);
+    await flush();
+    await controller.close(terminal: true);
+    absence.complete();
+    await receipt;
+    expect(controller.canApprove, isFalse);
+    expect(controller.hasOwner, isFalse);
+    expect(service.approvals, isEmpty);
+  });
 
   test(
     'scan-ready adoption waits for selected hidden barrier after commit',
@@ -351,6 +413,8 @@ void main() {
       final adoption = controller.prepareUnifiedSelection(
         adoptedSession('2' * 64),
         UnifiedRequestState.scanReady,
+        UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+        confirmPresentation: () async {},
       );
       expect(service.roundScanAcknowledgements, isEmpty);
       final prepared = controller.prepareUnifiedSelectionCommit(
@@ -373,6 +437,8 @@ void main() {
     final adoption = controller.prepareUnifiedSelection(
       adoptedSession('3' * 64),
       UnifiedRequestState.scanning,
+      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 9}),
+        confirmPresentation: () async {},
     );
     now = const Duration(seconds: 30);
     final prepared = controller.prepareUnifiedSelectionCommit(

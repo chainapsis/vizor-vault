@@ -71,6 +71,8 @@
 		7D5041535300000100000060 /* VaultPassphrase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000060 /* VaultPassphrase.swift */; };
 		7D5041535300000100000061 /* PassphraseViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000061 /* PassphraseViewController.swift */; };
 		7D5041535300000100000062 /* PassphraseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5041535300000200000062 /* PassphraseTests.swift */; };
+		A52500000000000100000001 /* ScanPreviewPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52500000000000200000001 /* ScanPreviewPresentation.swift */; };
+		A52500000000000100000002 /* ScanPreviewRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52500000000000200000002 /* ScanPreviewRenderer.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -176,6 +178,8 @@
 		B68C8B7E6A55D4154AF9DE94 /* AppFlowUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppFlowUITests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000023 /* VaultPhrase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultPhrase.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000024 /* PhraseViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhraseViewController.swift; sourceTree = "<group>"; };
+		A52500000000000200000001 /* ScanPreviewPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanPreviewPresentation.swift; sourceTree = "<group>"; };
+		A52500000000000200000002 /* ScanPreviewRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanPreviewRenderer.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -299,6 +303,8 @@
 				7D5345414C00000200000001 /* NativeBridge.swift */,
 				F10000000000000200000002 /* UnifiedScanCoordinator.swift */,
 				7D5345414C00000200000002 /* QRCameraView.swift */,
+				A52500000000000200000002 /* ScanPreviewRenderer.swift */,
+				A52500000000000200000001 /* ScanPreviewPresentation.swift */,
 				7D5345414C00000200000003 /* VaultStore.swift */,
 				7D5345414C00000200000043 /* SharedSpendCoordinator.swift */,
 				7D5345414C00000200000025 /* VaultExpectation.swift */,
@@ -596,6 +602,8 @@
 				7D5345414C00000100000001 /* NativeBridge.swift in Sources */,
 				F10000000000000100000002 /* UnifiedScanCoordinator.swift in Sources */,
 				7D5345414C00000100000002 /* QRCameraView.swift in Sources */,
+				A52500000000000100000002 /* ScanPreviewRenderer.swift in Sources */,
+				A52500000000000100000001 /* ScanPreviewPresentation.swift in Sources */,
 				7D5345414C00000100000003 /* VaultStore.swift in Sources */,
 				7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */,
 				7D5345414C00000100000025 /* VaultExpectation.swift in Sources */,

@@ -218,6 +218,12 @@ final class IOSVaultAddressScan {
       "version": 1, "id": id, "handle": alias, "lifetime": channelLifetime,
     ])
   }
+  func isPresentationReady(id: String, handle: String) -> Bool {
+    guard let current = operation, current.id == id, current.hex == handle,
+          current.phase == .presenting, current.storageOwner.isCurrent else { return false }
+    return activeFailure(current) == nil
+  }
+
   func ownsHandle(_ handle: String) -> Bool { operation?.hex == handle }
   func storageOwner(for handle: String) -> IOSVaultStorageGate.Owner? {
     guard let current = operation, current.hex == handle, current.phase != .retiring,

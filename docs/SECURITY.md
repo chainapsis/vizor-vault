@@ -4,6 +4,27 @@ Naming: the user-facing product name is Vizor Vault and the internal codename is
 
 This document defines design and verification requirements alongside the Rust reference and [synthetic mobile prototype](G2_MOBILE.md). Native recovery, one-use signing and platform protected-store/coordinator components exist. Ordinary, multiple-recipient and independent-batch software lanes have synthetic-custody evidence at their recorded revisions; actual QR pixels and retained PCZT material are independently verified. The earlier bounded PoC source review and separate partial-range private-companion scan do not establish repository-wide audit closure. Runtime, final-artifact, release, distribution and physical acceptance remain outstanding.
 
+## Same-scan native camera image
+
+A scan may retain at most one bounded, inert preview image in native RAM while
+its exact neutral admission transfers to the selected route. This image grants
+no input or key authority and is not called hidden. No image, texture token or
+new presentation identity crosses Dart, storage, logs or accessibility. Its native
+lease binds the logical id, admission/view/generation, native epoch, viewing and
+storage root, and one selected handle. Source input still reaches actual CLOSED
+before the original one-use stop and rendered-hidden adoption. The existing
+selection delivery acknowledgement stays before the selected route commits.
+An exact selected native first-presented frame retires a multipart image; ready
+review/address content instead needs the matching rendered-content absence
+receipt before its actions are enabled. A stale frame, receipt or cleanup cannot
+act on a successor. Terminal and lost-reply cleanup join image concealment,
+detachment and pending image/video work before hidden receipts or root release.
+The image stays under the native privacy cover and is discarded on lifecycle,
+capture, error or cancellation. Allocation bounds apply before copying, including
+temporary images; the existing finite camera-start budget is not renewed.
+See [QR transport](QR_TRANSPORT.md#native-scan-presentation-handoff). Synthetic
+raster tests do not establish actual device presentation or optical continuity.
+
 ## Optional QR auto-close boundary
 
 QR wall-clock closing is OFF by default; exact native owners and privacy/cleanup

@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import XCTest
 @testable import Runner
 
@@ -41,6 +42,8 @@ final class UnifiedScanTests: XCTestCase {
     var adoptedOwner: IOSVaultStorageGate.Owner?
     var addressNative: ((VaultQrLifetimeLeaseResult?) -> Void)?
     var cameraRegistered = true
+    var pixelsAbsent = true
+    var presentationDrain: ((@escaping () -> Void) -> Void)?
     let addressValidator: ([UInt8]) -> Bool
     lazy var coordinator = IOSUnifiedScanCoordinator(
       now: { self.now },
@@ -75,6 +78,11 @@ final class UnifiedScanTests: XCTestCase {
         self.adoptedOwner?.close()
         completion(.success(()))
       },
+      associatePresentation: { _, _, _, _ in true },
+      retirePresentation: { _, completion in
+        if let drain = self.presentationDrain { drain(completion) } else { completion() }
+      },
+      presentationAbsent: { _ in self.pixelsAbsent },
       event: { self.events.append($0) })
 
     init(
@@ -290,6 +298,32 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertFalse(rig.coordinator.hasOwner)
   }
 
+  func testPassiveCleanupCannotCloseBeforePresentationAbsence() throws {
+    let rig = Rig(begin: begin())
+    let response = try rig.coordinator.start(id: id).get()
+    _ = try enterPassiveAddress(rig, response: response)
+    rig.pixelsAbsent = false
+    XCTAssertFalse(rig.coordinator.selectedCleanupCompleted(.address, id: id))
+    XCTAssertTrue(rig.coordinator.hasOwner)
+    rig.pixelsAbsent = true
+    rig.adoptedOwner?.close()
+    XCTAssertTrue(rig.coordinator.selectedCleanupCompleted(.address, id: id))
+  }
+
+  func testNeutralRetirementJoinsPresentationDrainBeforeReleasingRoot() throws {
+    let rig = Rig(begin: begin())
+    _ = try rig.coordinator.start(id: id).get()
+    var finish: (() -> Void)?
+    rig.pixelsAbsent = false
+    rig.presentationDrain = { finish = $0 }
+    rig.coordinator.interrupt()
+    XCTAssertTrue(rig.coordinator.hasOwner)
+    XCTAssertTrue(rig.gate.hasForeignOwner(nil))
+    rig.pixelsAbsent = true
+    finish?()
+    XCTAssertFalse(rig.gate.hasForeignOwner(nil))
+  }
+
   func testSelectedCleanupClosesPassiveWrapperWhenSelectionAckNeverArrived() throws {
     let rig = Rig(begin: begin())
     let response = try rig.coordinator.start(id: id).get()
@@ -393,5 +427,147 @@ private extension Result {
   var failure: Failure? {
     if case .failure(let failure) = self { return failure }
     return nil
+  }
+}
+
+final class ScanPreviewPresentationTests: XCTestCase {
+  private let id = String(repeating: "1", count: 64)
+  private let handle = String(repeating: "2", count: 64)
+  private let selected = String(repeating: "3", count: 64)
+
+  func testPresentationCommandHasExactIdentityAndNoPixelPayload() {
+    let valid: [String: Any] = ["version": 1, "id": id, "handle": selected, "selection": "request"]
+    XCTAssertNotNil(IOSScanPresentationCommand.parse(valid))
+    for invalid in [
+      valid.merging(["version": true]) { _, rhs in rhs },
+      valid.merging(["version": 1.0]) { _, rhs in rhs },
+      valid.merging(["selection": "other"]) { _, rhs in rhs },
+      valid.merging(["image": "forbidden"]) { _, rhs in rhs },
+      valid.merging(["id": String(repeating: "0", count: 64)]) { _, rhs in rhs },
+    ] { XCTAssertNil(IOSScanPresentationCommand.parse(invalid)) }
+  }
+
+  func testImageBoundsAreAppliedBeforeAllocation() {
+    XCTAssertEqual(IOSScanPreviewPresentation.boundedSize(CGSize(width: 4000, height: 2000), scale: 3),
+                   CGSize(width: 1024, height: 512))
+    XCTAssertNil(IOSScanPreviewPresentation.boundedSize(CGSize(width: CGFloat.infinity, height: 2), scale: 1))
+    XCTAssertNil(IOSScanPreviewPresentation.boundedSize(.zero, scale: 1))
+    XCTAssertNil(IOSScanPreviewPresentation.boundedSize(CGSize(width: 2, height: 2), scale: .nan))
+  }
+
+  func testPendingImageWorkHoldsRootUntilCancellationHasDrained() throws {
+    let gate = IOSVaultStorageGate(), lease = IOSScanPreviewPresentation()
+    let root = try gate.reserveOwner()
+    let admission = IOSCameraAdmission(token: 1, viewId: 4, handle: handle, generation: 2, purpose: .unified)
+    var cancelled = 0, acknowledged = false
+    let source = try XCTUnwrap(lease.begin(id: id, admission: admission, view: UIView(), root: root,
+      cancelWork: { cancelled += 1 }, expired: { _, _ in XCTFail("Unexpected deadline") }))
+    root.close()
+    lease.clear(id: id) { acknowledged = true }
+    XCTAssertEqual(cancelled, 1)
+    XCTAssertFalse(acknowledged)
+    XCTAssertTrue(gate.hasForeignOwner(nil))
+    lease.finishedWork(source)
+    XCTAssertTrue(acknowledged)
+    XCTAssertFalse(gate.hasForeignOwner(nil))
+    XCTAssertTrue(lease.isAbsent(id: id))
+    lease.finishedWork(source)
+    XCTAssertFalse(lease.hasWork)
+  }
+
+  func testTerminalAbsenceJoinsTheExactCameraVideoDrain() {
+    let lease = IOSScanPreviewPresentation()
+    let camera = IOSCameraAdmission(token: 1, viewId: 4, handle: selected, generation: 2, purpose: .requestReview)
+    let stale = IOSCameraAdmission(token: 2, viewId: 4, handle: selected, generation: 1, purpose: .requestReview)
+    XCTAssertTrue(lease.registerCameraWork(id: id, admission: camera))
+    var hidden = false
+    lease.clearAndDrain(id: id) { hidden = true }
+    XCTAssertFalse(hidden)
+    XCTAssertFalse(lease.isAbsent(id: id))
+    lease.cameraDrained(stale)
+    XCTAssertFalse(hidden)
+    lease.cameraDrained(camera)
+    XCTAssertTrue(hidden)
+    XCTAssertTrue(lease.isAbsent(id: id))
+  }
+
+  func testPublicImageUsesExactViewAndStaysBelowWindowPrivacyCover() throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive })
+    let prior = scene.windows.first { $0.isKeyWindow }
+    let window = UIWindow(windowScene: scene)
+    let host = UIViewController(); window.rootViewController = host
+    window.makeKeyAndVisible(); host.view.frame = window.bounds
+    let preview = UIView(frame: CGRect(x: 20, y: 80, width: 120, height: 120))
+    host.view.addSubview(preview)
+    let cover = UIView(frame: window.bounds); cover.backgroundColor = .black
+    window.addSubview(cover)
+    let gate = IOSVaultStorageGate(), lease = IOSScanPreviewPresentation()
+    let root = try gate.reserveOwner()
+    let admission = IOSCameraAdmission(token: 1, viewId: 4, handle: handle, generation: 2, purpose: .unified)
+    let source = try XCTUnwrap(lease.begin(id: id, admission: admission, view: preview, root: root,
+      cancelWork: {}, expired: { _, _ in }))
+    defer {
+      lease.clearAll(); lease.finishedWork(source); root.close()
+      window.isHidden = true; prior?.makeKey()
+    }
+    let format = UIGraphicsImageRendererFormat(); format.scale = 1
+    let publicRaster = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8), format: format).image { context in
+      UIColor.white.setFill(); context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+    }.cgImage!
+    XCTAssertFalse(lease.install(publicRaster, source: source, preview: host.view))
+    XCTAssertTrue(lease.install(publicRaster, source: source, preview: preview))
+    XCTAssertFalse(lease.install(publicRaster, source: source, preview: preview))
+    lease.finishedWork(source)
+    XCTAssertTrue(lease.associate(id: id, sourceHandle: handle, selectedHandle: selected, selection: "request"))
+    XCTAssertTrue(window.subviews.last === cover)
+    let still = try XCTUnwrap(host.view.subviews.last as? UIImageView)
+    XCTAssertEqual(still.frame, preview.frame)
+    XCTAssertFalse(still.isUserInteractionEnabled)
+    XCTAssertTrue(still.accessibilityElementsHidden)
+    lease.clear(id: id, handle: selected, retainAssociation: true) {}
+    XCTAssertNil(still.superview); XCTAssertNil(still.image)
+    XCTAssertTrue(lease.matches(id: id, handle: selected, selection: "request"))
+    lease.clear(id: id, handle: selected) {}
+    XCTAssertFalse(lease.matches(id: id, handle: selected, selection: "request"))
+  }
+
+  func testLateCopyCannotOwnOrDrainAReusedLogicalId() throws {
+    let gate = IOSVaultStorageGate(), lease = IOSScanPreviewPresentation()
+    let firstRoot = try gate.reserveOwner()
+    let firstAdmission = IOSCameraAdmission(token: 1, viewId: 4, handle: handle, generation: 2, purpose: .unified)
+    let first = try XCTUnwrap(lease.begin(id: id, admission: firstAdmission, view: UIView(), root: firstRoot,
+      cancelWork: {}, expired: { _, _ in }))
+    lease.clear(id: id) {}; lease.finishedWork(first); firstRoot.close()
+    let nextRoot = try gate.reserveOwner()
+    let nextAdmission = IOSCameraAdmission(token: 2, viewId: 5, handle: handle, generation: 3, purpose: .unified)
+    let next = try XCTUnwrap(lease.begin(id: id, admission: nextAdmission, view: UIView(), root: nextRoot,
+      cancelWork: {}, expired: { _, _ in }))
+    XCTAssertFalse(lease.owns(first)); XCTAssertTrue(lease.owns(next))
+    lease.finishedWork(first)
+    XCTAssertTrue(lease.hasWork)
+    lease.clear(id: id) {}; lease.finishedWork(next); nextRoot.close()
+    XCTAssertFalse(gate.hasForeignOwner(nil))
+  }
+
+  func testRendererRevocationDrainsAnOutstandingCopyExactlyOnce() {
+    let preview = IOSQrPreviewView(frame: CGRect(x: 0, y: 0, width: 32, height: 32))
+    var completions = 0
+    preview.requestFreeze { image in XCTAssertNil(image); completions += 1 }
+    preview.revoke(); preview.drained(); preview.drained()
+    XCTAssertEqual(completions, 1)
+  }
+
+  func testNoAssociationBeforeAnImageExistsOrAfterCancellation() throws {
+    let gate = IOSVaultStorageGate(), lease = IOSScanPreviewPresentation()
+    let root = try gate.reserveOwner()
+    let admission = IOSCameraAdmission(token: 1, viewId: 4, handle: handle, generation: 2, purpose: .unified)
+    let source = try XCTUnwrap(lease.begin(id: id, admission: admission, view: UIView(), root: root,
+      cancelWork: {}, expired: { _, _ in }))
+    XCTAssertFalse(lease.associate(id: id, sourceHandle: handle, selectedHandle: selected, selection: "request"))
+    lease.clear(id: id) {}
+    XCTAssertFalse(lease.isCurrent(source))
+    XCTAssertFalse(lease.matches(id: id, handle: selected, selection: "request"))
+    lease.finishedWork(source); root.close()
   }
 }

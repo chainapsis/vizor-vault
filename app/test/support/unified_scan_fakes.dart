@@ -48,6 +48,7 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
           'lifetime': _lifetime(110000),
       },
       if (selectionKind == 'request') 'requestState': requestState,
+      if (selectionKind == 'request') 'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
     },
     session,
     session.lifetime,
@@ -99,6 +100,9 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
     selections.add(selection.selectedHandle);
     await selectionReceipt?.future;
   }
+
+  @override
+  Future<void> acknowledgePresentation(UnifiedScanSelection selection) async {}
 
   @override
   Future<void> cancel(UnifiedScanSession session) async {

@@ -16,6 +16,25 @@ temporary role permits selecting the original replay or fresh replacement
 lifetime after classification; all other owners retain their captured kind.
 Hidden acknowledgement distinguishes `reviewed`, `replay` and `replaced`.
 
+## Native scan presentation handoff
+
+[The presentation handoff contract](QR_TRANSPORT.md#native-scan-presentation-handoff)
+keeps one bounded, native-only inert camera image during the same logical scan.
+It carries no input or signing authority and is not reported as hidden pixels.
+The original physical capture stop, one-use stopped receipt, rendered-hidden
+adoption and precommit selection-delivery acknowledgement retain their order.
+Request adoption reports the actual Rust unique/expected fragment counts.
+A multipart image retires on the exact selected native preview's first presented
+frame; a ready request or address result retires after its matching Flutter
+content frame through `acknowledgeScanPresentation`. Content actions remain
+disabled until exact native image absence. Cancellation remains available.
+Terminal cleanup joins image removal and pending native image/video work before
+reporting hidden or releasing the storage root. Privacy covers conceal the image
+on inactivity, background or capture. The finite existing 10-second camera-start
+budget bounds the handoff; QR lifetimes are unchanged. Excluded public-raster
+fixtures exercise association and cleanup, never sensor, optical or physical
+first-presented guarantees. Both-phone no-blink acceptance remains physical work.
+
 ## Components and build profile
 
 | Component | Implemented responsibility |

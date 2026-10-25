@@ -1,0 +1,238 @@
+import CoreFoundation
+import UIKit
+
+struct IOSScanPresentationCommand {
+  let id: String
+  let handle: String
+  let selection: String
+
+  static func parse(_ arguments: Any?) -> IOSScanPresentationCommand? {
+    guard let map = arguments as? [String: Any],
+          Set(map.keys) == ["version", "id", "handle", "selection"],
+          let version = map["version"] as? NSNumber,
+          CFGetTypeID(version) != CFBooleanGetTypeID(),
+          !CFNumberIsFloatType(version), version.int64Value == 1,
+          let id = IOSUnifiedScanCommand.identity(map["id"]),
+          let handle = IOSUnifiedScanCommand.identity(map["handle"]),
+          let selection = map["selection"] as? String,
+          selection == "request" || selection == "address" else { return nil }
+    return IOSScanPresentationCommand(id: id, handle: handle, selection: selection)
+  }
+}
+
+/// Native presentation state for one scan; it never grants input or key access.
+final class IOSScanPreviewPresentation {
+  static let maximumSide = 1024
+  static let maximumPixels = 1024 * 1024
+  static let maximumImageBytes = maximumPixels * 4
+  static let startupBudget: TimeInterval = 10
+
+  struct Source: Equatable {
+    let id: String
+    let admission: IOSCameraAdmission
+    let epoch: UInt64
+  }
+
+  private final class Pending {
+    let source: Source
+    let sourceView: ObjectIdentifier
+    let root: IOSVaultStorageGate.Owner
+    let use: IOSVaultStorageGate.Use
+    let deadline: TimeInterval
+    var selectedHandle: String?
+    var selection: String?
+    var imageView: UIImageView?
+    var work = 1
+    var revoked = false
+    var retainAssociation = false
+    var cancelWork: (() -> Void)?
+    var expiry: DispatchWorkItem?
+    var drain: [() -> Void] = []
+
+    init(source: Source, view: UIView, root: IOSVaultStorageGate.Owner,
+         use: IOSVaultStorageGate.Use, deadline: TimeInterval) {
+      self.source = source; self.sourceView = ObjectIdentifier(view)
+      self.root = root; self.use = use; self.deadline = deadline
+    }
+  }
+
+  private final class CameraWork {
+    let id: String
+    let admission: IOSCameraAdmission
+    var waiters: [() -> Void] = []
+    init(id: String, admission: IOSCameraAdmission) { self.id = id; self.admission = admission }
+  }
+  private var cameraWork: CameraWork?
+
+  func registerCameraWork(id: String, admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    guard cameraWork == nil else { return false }
+    cameraWork = CameraWork(id: id, admission: admission)
+    return true
+  }
+
+  func cameraDrained(_ admission: IOSCameraAdmission) {
+    precondition(Thread.isMainThread)
+    guard let work = cameraWork, work.admission == admission else { return }
+    cameraWork = nil
+    work.waiters.forEach { $0() }
+  }
+
+  func clearAndDrain(id: String, handle: String? = nil, completion: @escaping () -> Void) {
+    clear(id: id, handle: handle) {
+      guard let work = self.cameraWork, work.id == id,
+            handle == nil || work.admission.handle == handle else { completion(); return }
+      work.waiters.append(completion)
+    }
+  }
+
+  private let now: () -> TimeInterval
+  private var epoch: UInt64 = 0
+  private var pending: Pending?
+  private var completed: Pending?
+
+  init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now) { self.now = now }
+
+  var hasPresentation: Bool { pending?.imageView != nil }
+  var hasWork: Bool { pending != nil || cameraWork != nil }
+
+  /// Reserves bounded image work before any native pixel allocation.
+  func begin(id: String, admission: IOSCameraAdmission, view: UIView,
+             root: IOSVaultStorageGate.Owner, cancelWork: @escaping () -> Void,
+             expired: @escaping (Source, String?) -> Void) -> Source? {
+    precondition(Thread.isMainThread)
+    guard pending == nil, completed == nil, root.isCurrent, epoch < UInt64.max,
+          let use = try? root.acquireUse() else { return nil }
+    epoch += 1
+    let source = Source(id: id, admission: admission, epoch: epoch)
+    pending = Pending(source: source, view: view, root: root, use: use,
+                      deadline: now() + Self.startupBudget)
+    pending?.cancelWork = cancelWork
+    let item = DispatchWorkItem { [weak self, weak current = pending] in
+      guard let self, let current, self.pending === current else { return }
+      let selected = current.selectedHandle
+      self.clear(id: source.id) { expired(source, selected) }
+    }
+    pending?.expiry = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.startupBudget, execute: item)
+    return source
+  }
+
+  func owns(_ source: Source) -> Bool { pending?.source == source }
+
+  func isCurrent(_ source: Source) -> Bool {
+    guard let current = pending else { return false }
+    return current.source == source && !current.revoked && current.root.isCurrent &&
+      now() < current.deadline
+  }
+
+  static func boundedSize(_ size: CGSize, scale: CGFloat) -> CGSize? {
+    guard size.width.isFinite, size.height.isFinite, scale.isFinite,
+          size.width > 0, size.height > 0, scale > 0 else { return nil }
+    let requested = CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
+    guard requested.width.isFinite, requested.height.isFinite else { return nil }
+    let factor = min(1, CGFloat(maximumSide) / max(requested.width, requested.height))
+    let output = CGSize(width: max(1, floor(requested.width * factor)),
+                        height: max(1, floor(requested.height * factor)))
+    guard output.width * output.height <= CGFloat(maximumPixels) else { return nil }
+    return output
+  }
+
+  /// A view-scoped image only: the separate UIWindow privacy cover stays above it.
+  func install(_ image: CGImage, source: Source, preview: UIView) -> Bool {
+    precondition(Thread.isMainThread)
+    guard isCurrent(source), let current = pending, current.imageView == nil,
+          current.sourceView == ObjectIdentifier(preview), image.width > 0, image.height > 0,
+          image.width <= Self.maximumSide, image.height <= Self.maximumSide,
+          image.width <= Self.maximumPixels / image.height,
+          image.bytesPerRow <= Self.maximumImageBytes / image.height,
+          let window = preview.window,
+          window.windowScene?.activationState == .foregroundActive,
+          let host = window.rootViewController?.view,
+          preview.isDescendant(of: host), !preview.isHidden, preview.alpha == 1 else { return false }
+    let rect = preview.convert(preview.bounds, to: host)
+    guard rect.width.isFinite, rect.height.isFinite, !rect.isEmpty,
+          host.bounds.contains(rect) else { return false }
+    let view = UIImageView(image: UIImage(cgImage: image))
+    view.frame = rect
+    view.contentMode = .scaleAspectFill
+    view.clipsToBounds = true
+    view.layer.cornerRadius = 16 // SharedScanLayout's HazeRadii.surface.
+    view.isUserInteractionEnabled = false
+    view.accessibilityElementsHidden = true
+    view.isAccessibilityElement = false
+    host.addSubview(view)
+    current.imageView = view
+    return true
+  }
+
+  /// The stop receipt is unchanged; this associates only the inert presentation.
+  func associate(id: String, sourceHandle: String, selectedHandle: String,
+                 selection: String) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let current = pending, isCurrent(current.source),
+          current.source.id == id, current.source.admission.handle == sourceHandle,
+          current.imageView != nil, current.work == 0, current.selectedHandle == nil, selectedHandle != sourceHandle,
+          IOSQrFrameValidator.isValidHandle(selectedHandle),
+          selection == "request" || selection == "address" else { return false }
+    current.selectedHandle = selectedHandle; current.selection = selection
+    return true
+  }
+
+  func matches(id: String, handle: String, selection: String) -> Bool {
+    guard let current = pending ?? completed else { return false }
+    return current.source.id == id && current.selectedHandle == handle &&
+      current.selection == selection && current.root.isCurrent &&
+      (current === completed || (!current.revoked && now() < current.deadline))
+  }
+
+  func finishedWork(_ source: Source) {
+    precondition(Thread.isMainThread)
+    guard let current = pending, current.source == source, current.work > 0 else { return }
+    current.work -= 1
+    if current.work == 0 { current.cancelWork = nil }
+    finishDrain(current)
+  }
+
+  /// Revoke pixels synchronously; completion additionally joins native image work.
+  func clear(id: String, handle: String? = nil, retainAssociation: Bool = false,
+             completion: @escaping () -> Void) {
+    precondition(Thread.isMainThread)
+    if let old = completed, old.source.id == id,
+       handle == nil || old.selectedHandle == handle || old.source.admission.handle == handle {
+      if !retainAssociation { completed = nil }
+    }
+    guard let current = pending, current.source.id == id,
+          handle == nil || current.selectedHandle == handle || current.source.admission.handle == handle
+    else { completion(); return }
+    current.revoked = true
+    current.retainAssociation = retainAssociation
+    let cancel = current.cancelWork; current.cancelWork = nil
+    current.imageView?.image = nil
+    current.imageView?.removeFromSuperview()
+    current.imageView = nil
+    current.drain.append(completion)
+    cancel?()
+    finishDrain(current)
+  }
+
+  func clearAll(completion: @escaping () -> Void = {}) {
+    precondition(Thread.isMainThread)
+    completed = nil
+    guard let current = pending else { completion(); return }
+    clear(id: current.source.id, completion: completion)
+  }
+
+  func isAbsent(id: String) -> Bool { pending?.source.id != id && cameraWork?.id != id }
+
+  private func finishDrain(_ current: Pending) {
+    guard pending === current, current.revoked, current.work == 0,
+          current.imageView == nil else { return }
+    current.expiry?.cancel(); current.expiry = nil
+    pending = nil
+    if current.retainAssociation { completed = current }
+    current.use.close()
+    current.drain.forEach { $0() }
+    current.drain.removeAll()
+  }
+}

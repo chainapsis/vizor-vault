@@ -20,6 +20,7 @@ import 'review_presentation.dart';
 import 'review_route.dart';
 import 'scroll_affordance.dart';
 import 'shared_scan_layout.dart';
+import 'scan_presentation_commit.dart';
 import 'shared_request_controller.dart';
 import 'slide_to_approve.dart';
 import 'spend_review_body.dart';
@@ -390,7 +391,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                       ? 'Review payment'
                       : 'Review migration')
               : 'Scan request';
-      return ReviewMotion(
+      return ScanPresentationCommit(
+        binding: showingReview && controller.presentationPending ? frozen : null,
+        onRendered: () => controller.acknowledgeRenderedReview(frozen!),
+        child: ReviewMotion(
         progress: _approvalProgress,
         child: Scaffold(
           appBar:
@@ -401,7 +405,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                     title: Text(pageTitle),
                     trailing: _remainingRoundClose(controller),
                   ),
-          body: _ReviewPhaseSemantics(
+          body: AbsorbPointer(
+            absorbing: controller.presentationPending,
+            child: _ReviewPhaseSemantics(
             phase: controller.phase,
             child: SafeArea(
               child: LayoutBuilder(
@@ -692,6 +698,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
               ),
             ),
           ),
+          ),
           bottomNavigationBar:
               showingResponse
                   ? HazeActionDock(
@@ -733,6 +740,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                     ),
                   )
                   : null,
+        ),
         ),
       );
     },

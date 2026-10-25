@@ -471,16 +471,8 @@ final class IOSQrCameraViewFactory: NSObject, FlutterPlatformViewFactory {
   }
 }
 
-private final class IOSQrPreviewView: UIView {
-  override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-
-  var previewLayer: AVCaptureVideoPreviewLayer {
-    layer as! AVCaptureVideoPreviewLayer
-  }
-}
-
 final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
-  AVCaptureMetadataOutputObjectsDelegate
+  AVCaptureMetadataOutputObjectsDelegate, AVCaptureVideoDataOutputSampleBufferDelegate
 {
   private let previewView: IOSQrPreviewView
   private let handle: String?
@@ -492,6 +484,8 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   private let metadataQueue = DispatchQueue(label: "com.chainapsis.seal.qr-camera.metadata")
   private let captureSession = AVCaptureSession()
   private let metadataOutput = AVCaptureMetadataOutput()
+  private let videoOutput = AVCaptureVideoDataOutput()
+  private let videoQueue = DispatchQueue(label: "vault.qr.preview", qos: .userInitiated)
   private let frameAdmission = IOSQrFrameAdmission()
   private let captureLifecycle = IOSQrCaptureLifecycle()
   private var observers: [NSObjectProtocol] = []
@@ -571,13 +565,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       )
     },
     stopUnified: { [weak self] stopped in
-      guard let self, let admission = self.cameraAdmission else { return }
-      self.stopCapture(releaseAdmission: false) { [weak self] in
-        guard let self else { return }
-        if self.bridge.confirmUnifiedCameraStopped(admission) { stopped() }
-        else { self.bridge.releaseCamera(admission); self.coordinator.invalidate() }
-        self.cameraAdmission = nil
-      }
+      self?.freezeThenStopUnified(stopped)
     }
   )
 
@@ -610,12 +598,18 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     super.init()
 
     previewView.backgroundColor = .black
-    previewView.previewLayer.videoGravity = .resizeAspectFill
+    previewView.onPresented = { [weak self] in
+      guard let self, let admission = self.cameraAdmission else { return }
+      self.bridge.scanPreviewPresented(admission)
+    }
     if let cameraAdmission,
        !bridge.attachCamera(cameraAdmission, close: { [weak self] in self?.invalidateAndStop() }) {
       bridge.releaseCamera(cameraAdmission)
       cameraUse?.close(); cameraUse = nil
       self.cameraAdmission = nil
+    }
+    if let admission = cameraAdmission, !bridge.registerScanPreviewCameraWork(admission) {
+      bridge.releaseCamera(admission); cameraUse?.close(); cameraUse = nil; cameraAdmission = nil
     }
     installLifecycleObservers()
     channel.setMethodCallHandler { [weak self] call, result in
@@ -634,13 +628,62 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       else { DispatchQueue.main.async { owner.releaseCamera(cameraAdmission) } }
     }
     metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
-    let session = captureSession
-    let use = cameraUse
-    IOSCameraShutdown.stop(on: sessionQueue, use: use,
-      isRunning: { session.isRunning }, stopRunning: session.stopRunning)
+    videoOutput.setSampleBufferDelegate(nil, queue: nil)
+    let session = captureSession; let use = cameraUse
+    let preview = previewView; let videoQueue = videoQueue
+    let owner = bridge; let admission = cameraAdmission
+    if Thread.isMainThread { preview.revoke() }
+    else { DispatchQueue.main.async { preview.revoke() } }
+    IOSCameraShutdown.stop(on: sessionQueue, use: nil,
+      isRunning: { session.isRunning }, stopRunning: session.stopRunning) {
+        videoQueue.async {
+          DispatchQueue.main.async {
+            preview.drained()
+            if session.isRunning { use?.block() }
+            use?.close()
+            if let admission { owner.scanPreviewCameraDrained(admission) }
+          }
+        }
+      }
   }
 
   func view() -> UIView { previewView }
+
+  func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
+                     from connection: AVCaptureConnection) {
+    guard captureLifecycle.canReceive() else { return }
+    previewView.render(sampleBuffer)
+  }
+
+  private func freezeThenStopUnified(_ stopped: @escaping () -> Void) {
+    precondition(Thread.isMainThread)
+    guard let admission = cameraAdmission,
+          let source = bridge.beginScanPreviewFreeze(admission, preview: previewView, cancelWork: { [weak self] in
+            self?.invalidateAndStop()
+          }) else {
+      emitStartupError("camera_unavailable"); return
+    }
+    let owner = bridge
+    previewView.requestFreeze { [weak self] image in
+      // Drain the image lease even if Flutter disposed its source view.
+      guard let self else {
+        owner.finishScanPreviewWork(source)
+        owner.failScanPreviewFreeze(source)
+        return
+      }
+      let installed = image.map {
+        self.bridge.installScanPreviewFreeze($0, source: source, preview: self.previewView)
+      } ?? false
+      self.bridge.finishScanPreviewWork(source)
+      guard installed else { self.bridge.failScanPreviewFreeze(source); return }
+      self.stopCapture(releaseAdmission: false) { [weak self] in
+        guard let self else { return }
+        if self.bridge.confirmUnifiedCameraStopped(admission) { stopped() }
+        else { self.bridge.releaseCamera(admission); self.coordinator.invalidate() }
+        self.cameraAdmission = nil
+      }
+    }
+  }
 
   func metadataOutput(
     _ output: AVCaptureMetadataOutput,
@@ -780,16 +823,26 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
           self.captureSession.commitConfiguration()
         }
       }
-      guard self.captureSession.canAddInput(input),
-            self.captureSession.canAddOutput(self.metadataOutput)
+      guard self.captureSession.canSetSessionPreset(.hd1280x720),
+            self.captureSession.canAddInput(input),
+            self.captureSession.canAddOutput(self.metadataOutput),
+            self.captureSession.canAddOutput(self.videoOutput)
       else {
         DispatchQueue.main.async { [weak self] in
           self?.emitStartupError("camera_unavailable")
         }
         return
       }
+      self.captureSession.sessionPreset = .hd1280x720
       self.captureSession.addInput(input)
       self.captureSession.addOutput(self.metadataOutput)
+      self.videoOutput.alwaysDiscardsLateVideoFrames = true
+      self.videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+      self.captureSession.addOutput(self.videoOutput)
+      self.videoOutput.setSampleBufferDelegate(self, queue: self.videoQueue)
+      if let connection = self.videoOutput.connection(with: .video), connection.isVideoOrientationSupported {
+        connection.videoOrientation = .portrait
+      }
       guard self.metadataOutput.availableMetadataObjectTypes.contains(.qr) else {
         DispatchQueue.main.async { [weak self] in
           self?.emitStartupError("camera_unavailable")
@@ -800,9 +853,6 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
       self.metadataOutput.metadataObjectTypes = [.qr]
       self.captureSession.commitConfiguration()
       configurationCommitted = true
-      DispatchQueue.main.sync { [weak self] in
-        self?.previewView.previewLayer.session = self?.captureSession
-      }
       self.captureLifecycle.start(
         startRunning: self.captureSession.startRunning,
         isRunning: { self.captureSession.isRunning },
@@ -833,12 +883,28 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   private func stopCapture(releaseAdmission: Bool = true, completion: (() -> Void)? = nil) {
     dispatchPrecondition(condition: .onQueue(.main))
     frameAdmission.close()
+    previewView.revoke()
     if releaseAdmission, let cameraAdmission { bridge.releaseCamera(cameraAdmission) }
-    if captureLifecycle.close() { metadataOutput.setMetadataObjectsDelegate(nil, queue: nil) }
+    if captureLifecycle.close() {
+      metadataOutput.setMetadataObjectsDelegate(nil, queue: nil)
+      videoOutput.setSampleBufferDelegate(nil, queue: nil)
+    }
     let session = captureSession
     let use = cameraUse; cameraUse = nil
-    IOSCameraShutdown.stop(on: sessionQueue, use: use,
-      isRunning: { session.isRunning }, stopRunning: session.stopRunning, completion: completion)
+    let preview = previewView; let videoQueue = videoQueue
+    let owner = bridge; let admission = cameraAdmission
+    IOSCameraShutdown.stop(on: sessionQueue, use: nil,
+      isRunning: { session.isRunning }, stopRunning: session.stopRunning) {
+        videoQueue.async {
+          DispatchQueue.main.async {
+            preview.drained()
+            guard !session.isRunning else { use?.block(); use?.close(); return }
+            use?.close()
+            if let admission { owner.scanPreviewCameraDrained(admission) }
+            completion?()
+          }
+        }
+      }
   }
 
 }

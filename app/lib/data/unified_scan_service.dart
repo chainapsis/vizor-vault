@@ -222,6 +222,7 @@ sealed class UnifiedScanSelection {
             'selection',
             'session',
             'requestState',
+            'progress',
           }
           : const {
             'version',
@@ -245,7 +246,9 @@ sealed class UnifiedScanSelection {
           'scanReady' => UnifiedRequestState.scanReady,
           _ => throw const NativeFailure('invalid_unified_scan_selection'),
         };
-        selection = UnifiedRequestSelection._(selected, state);
+        selection = UnifiedRequestSelection._(
+          selected, state, UnifiedScanProgress.fromNative(map['progress']),
+        );
       case 'address':
         selection = UnifiedAddressSelection._(
           AddressScanSession.fromReply(
@@ -268,11 +271,30 @@ sealed class UnifiedScanSelection {
   }
 }
 
+/// Actual decoder counters from adoption, never inferred from a UR prefix.
+final class UnifiedScanProgress {
+  const UnifiedScanProgress._(this.uniqueFragments, this.expectedFragments);
+  final int uniqueFragments;
+  final int expectedFragments;
+
+  factory UnifiedScanProgress.fromNative(Object? value) {
+    final map = _exactMap(value, const {'uniqueFragments', 'expectedFragments'});
+    final unique = map['uniqueFragments'];
+    final expected = map['expectedFragments'];
+    if (unique is! int || expected is! int ||
+        unique < 1 || unique > 512 || expected < 1 || expected > 180) {
+      throw const NativeFailure('invalid_unified_scan_progress');
+    }
+    return UnifiedScanProgress._(unique, expected);
+  }
+}
+
 final class UnifiedRequestSelection extends UnifiedScanSelection {
-  UnifiedRequestSelection._(this.session, this.requestState)
+  UnifiedRequestSelection._(this.session, this.requestState, this.progress)
     : super(session.handle);
   final SharedSpendScanSession session;
   final UnifiedRequestState requestState;
+  final UnifiedScanProgress progress;
 }
 
 final class UnifiedAddressSelection extends UnifiedScanSelection {
@@ -292,6 +314,7 @@ abstract interface class UnifiedScanService {
     UnifiedScanSession session,
     UnifiedScanSelection selection,
   );
+  Future<void> acknowledgePresentation(UnifiedScanSelection selection);
   Future<void> cancel(UnifiedScanSession session);
   Future<void> acknowledgeCancelledHidden(UnifiedScanSession session);
 }
@@ -350,6 +373,27 @@ final class PlatformUnifiedScanService implements UnifiedScanService {
     session,
     const {'adopted'},
   );
+
+  @override
+  Future<void> acknowledgePresentation(UnifiedScanSelection selection) async {
+    final id = switch (selection) {
+      UnifiedRequestSelection(:final session) => session.id,
+      UnifiedAddressSelection(:final session) => session.id,
+    };
+    final kind = selection is UnifiedRequestSelection ? 'request' : 'address';
+    final arguments = <String, dynamic>{
+      'version': 1, 'id': id, 'handle': selection.selectedHandle, 'selection': kind,
+    };
+    final map = _exactMap(
+      await _invoke('acknowledgeScanPresentation', arguments),
+      const {'version', 'id', 'handle', 'selection', 'status'},
+    );
+    if (map['version'] is! int || map['version'] != 1 || map['id'] != id ||
+        map['handle'] != selection.selectedHandle || map['selection'] != kind ||
+        map['status'] != 'hidden') {
+      throw const NativeFailure('invalid_scan_presentation_receipt');
+    }
+  }
 
   @override
   Future<void> cancel(UnifiedScanSession session) => _expectStatus(

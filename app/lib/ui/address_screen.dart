@@ -4,6 +4,7 @@ import '../data/account_display_name.dart';
 import '../data/address_service.dart';
 import '../data/signer_network.dart';
 import 'address_controller.dart';
+import 'scan_presentation_commit.dart';
 import 'action_dock.dart';
 import 'app_theme.dart';
 import 'design_tokens.dart';
@@ -30,7 +31,10 @@ class AddressScreen extends StatelessWidget {
       }
       final result = controller.verification;
       final verifying = controller.phase == AddressPhase.verifying;
-      return Scaffold(
+      return ScanPresentationCommit(
+        binding: controller.presentationPending ? result : null,
+        onRendered: () => controller.acknowledgeRenderedResult(result!),
+        child: Scaffold(
         appBar: hazeAppBar(
           context,
           title: const Text('Check receive address'),
@@ -43,7 +47,9 @@ class AddressScreen extends StatelessWidget {
                     icon: const Icon(Icons.close),
                   ),
         ),
-        body: SafeArea(
+        body: AbsorbPointer(
+          absorbing: controller.presentationPending,
+          child: SafeArea(
           child: HazePage(
             child: LayoutBuilder(
               builder:
@@ -125,6 +131,7 @@ class AddressScreen extends StatelessWidget {
             ),
           ),
         ),
+        ),
         bottomNavigationBar: HazeActionDock(
           key: ValueKey(
             result != null
@@ -133,7 +140,8 @@ class AddressScreen extends StatelessWidget {
           ),
           child:
               result != null
-                  ? HazeButton(label: 'Hide and return home', onPressed: onExit)
+                  ? HazeButton(label: 'Hide and return home',
+                      onPressed: controller.presentationPending ? null : onExit)
                   : verifying || controller.busy
                   ? HazeButton(
                     label: 'Cancel',
@@ -141,6 +149,7 @@ class AddressScreen extends StatelessWidget {
                     onPressed: onExit,
                   )
                   : HazeButton(label: 'Close', onPressed: onExit),
+        ),
         ),
       );
     },

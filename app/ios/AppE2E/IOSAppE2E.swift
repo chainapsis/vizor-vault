@@ -4060,7 +4060,23 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       }
     )
   }, stopUnified: { [weak self] stopped in
-    guard let self else { return }
+    guard let self,
+          let size = IOSScanPreviewPresentation.boundedSize(self.surface.bounds.size, scale: 1),
+          let source = self.bridge.beginScanPreviewFreeze(self.admission, preview: self.surface, cancelWork: { [weak self] in
+            self?.stop()
+          })
+    else { return }
+    let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+    let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+      context.cgContext.scaleBy(x: size.width / self.surface.bounds.width,
+                                y: size.height / self.surface.bounds.height)
+      self.surface.layer.render(in: context.cgContext)
+    }
+    let installed = image.cgImage.map {
+      self.bridge.installScanPreviewFreeze($0, source: source, preview: self.surface)
+    } ?? false
+    self.bridge.finishScanPreviewWork(source)
+    guard installed else { self.bridge.failScanPreviewFreeze(source); return }
     self.cameraFixture.stop { wasRunning in
       precondition(wasRunning)
       let confirmed = self.bridge.confirmUnifiedCameraStopped(self.admission)
@@ -4070,7 +4086,8 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       if let index = self.addressCapture { IOSAppE2E.addressStopped(index) }
       if confirmed { stopped() } else { self.coordinator.invalidate() }
     }
-  })
+  }
+  )
 
   init(frame: CGRect, viewId: Int64, arguments: Any?, messenger: FlutterBinaryMessenger, bridge: NativeBridge) {
     let values = arguments as! [String: Any]
@@ -4176,6 +4193,13 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
         if !self.started && !self.closed {
           self.started = true
           self.cameraFixture.start()
+          if self.admission.purpose == .requestReview {
+            DispatchQueue.main.async { [weak self] in
+              guard let self, !self.closed, self.surface.window != nil else { return }
+              self.surface.layer.displayIfNeeded()
+              self.bridge.scanPreviewFixtureRasterRendered(self.admission)
+            }
+          }
           if IOSCanonicalPairedE2E.isEnabled {
             IOSCanonicalPairedE2E.loadRequest { [weak self] outcome in
               guard let self, !self.closed else { return }

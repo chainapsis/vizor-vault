@@ -106,6 +106,12 @@ EXPECTED_DEPENDENCIES = {
         "/usr/lib/libobjc.A.dylib",
         "/usr/lib/libSystem.B.dylib",
         "/System/Library/Frameworks/AVFoundation.framework/AVFoundation",
+        # Bounded camera output and actual native drawable presentation.
+        "/System/Library/Frameworks/CoreImage.framework/CoreImage",
+        "/System/Library/Frameworks/CoreMedia.framework/CoreMedia",
+        "/System/Library/Frameworks/CoreVideo.framework/CoreVideo",
+        "/System/Library/Frameworks/Metal.framework/Metal",
+        "/System/Library/Frameworks/QuartzCore.framework/QuartzCore",
         "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
         "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
         "/System/Library/Frameworks/CoreText.framework/CoreText",
@@ -756,7 +762,7 @@ def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectatio
             "setTestCapture", "testShieldVisible", "RecoveryTests", "testVault", "testPresentationSafe",
             "testCameraAuthorized", "NativeBridgeTestMessenger", "testInventory", "testCapabilities",
             "testProtection", "testDirectory", "testBeforeRemoval", "IOSVaultExpectationTestProtection",
-            "SyntheticVaultFileProtection", "IOSAppE2E", "IOSAppE2EQrFactory", "IOSAppE2EQrView",
+            "SyntheticVaultFileProtection", "IOSAppE2E", "IOSAppE2EQrFactory", "IOSAppE2EQrView", "scanPreviewFixtureRasterRendered",
             "testBeforeGenericDispatch", "testGenericResult", "testGenericReset", "testRetirements",
         ):
             require(test_symbol not in symbols, f"Release contains test symbol marker: {test_symbol}")
@@ -764,6 +770,7 @@ def _collect_snapshot_report(bundle: Path, signed_expectations: SignedExpectatio
         for marker in (
             b"IOSVaultExpectationTestProtection", b"SyntheticVaultFileProtection", b"IOSAppE2EFileProtection",
             b"testProtection", b"testBeforeRemoval", b"Return corrupt fixture", b"corruptFixtureReads",
+            b"scanPreviewFixtureRasterRendered",
         ):
             require(marker not in raw, f"Release contains test fixture marker: {marker!r}")
         counts = {

@@ -2,6 +2,36 @@
 
 The synthetic review prototype accepts a QR request for its **bundled public test account** and derives an immutable native review without granting signing authority. The separate vault signing route connects native request ownership, immutable review from the cold-entry viewing context, explicit approval, fresh protected signing and a transient response QR. Protected account reveal displays canonical account data derived from the local vault. Flutter/native setup and signing contracts are described in [G2_MOBILE.md](G2_MOBILE.md). Excluded Android/iOS app lanes exercise these routes with public fixture custody, substituted authentication and injected decoded camera input; they do not establish sensor acquisition, real OS key-access enforcement or physical phone-to-phone usability. The product name is Vizor Vault; Haze is the internal codename.
 
+## Native scan presentation handoff
+
+One neutral-to-selected scan may retain one bounded, native-only inert image
+of its already-visible preview. It is presentation state of the same logical
+operation; it grants no camera, decoder or signing authority, and its pixels
+are not described as hidden. Actual capture CLOSED, removal of the original
+live input surface, rendered-hidden adoption and the existing selection
+delivery acknowledgement before route commit remain required. Images, frames,
+fragments and textures never enter Dart, persistent storage or diagnostics.
+
+Native associates the image lease once with the exact selected owner, source
+admission, storage/viewing generation and presentation epoch. Multipart capture
+retires it only after the matching selected preview is actually presented.
+Ready requests and address results start no additional camera. Their selected
+widget reports its matching rendered content through the strict internal
+`acknowledgeScanPresentation` lifecycle method, after the existing delivery ACK
+and route commit. Native verifies the ready owner and removes/drains the image
+before confirming absence; approval and content actions remain disabled until
+that confirmation. This introduces no user action or QR acknowledgement.
+
+Request selection replies include actual native adoption counters in
+`progress:{uniqueFragments,expectedFragments}`; prefix recognition supplies no
+progress. Flutter validates the bounded counters and preserves them across
+selection. Privacy, exit, cancellation, capture, expiry, background and exchange
+replacement remove every image pixel and join pending image work before exact
+terminal hidden acknowledgement or root release, including lost-delivery-reply
+cleanup. Old view/copy/first-frame callbacks cannot affect a successor. The
+existing finite camera-start budget bounds presentation startup; it does not
+renew any QR lifetime. Physical no-blink acceptance remains separate.
+
 ## QR presentation lifetime
 
 **Close QR screens automatically** is one app-wide setting, OFF by default and
