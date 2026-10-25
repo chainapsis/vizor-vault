@@ -50,6 +50,7 @@ final class UnifiedScanTests: XCTestCase {
     var transferredCamera: (IOSCameraAdmission, String)?
     var captureClose: ((IOSCaptureCleanupRecord) -> Void)?
     var releaseCaptureSucceeds = true
+    var releaseCaptureCalls = 0
     var classifications: [IOSAddressClassification] = []
     let captureRegistry = IOSCaptureCleanupRegistry()
     let captureRoot = NSObject()
@@ -100,7 +101,8 @@ final class UnifiedScanTests: XCTestCase {
       },
       captureRegistry: captureRegistry,
       releaseCaptureRoot: { record in
-        self.releaseCaptureSucceeds && self.captureRecord === record
+        self.releaseCaptureCalls += 1
+        return self.releaseCaptureSucceeds && self.captureRecord === record
       },
       adoptAddress: { _, _, lifetime, owner, _, _, _, bindCapture in
         self.adoptedLifetime = lifetime
@@ -281,14 +283,20 @@ final class UnifiedScanTests: XCTestCase {
       ])!
     _ = try rig.coordinator.acknowledgeSelection(acknowledgement).get()
     XCTAssertEqual(rig.coordinator.readSelected(read)["status"] as? String, "snapshot")
-    var captureClosed = false
-    let cleanup = expectation(description: "selected capture cleanup completed")
+    var cleanupResults: [Bool] = []
+    let cleanup = expectation(description: "overlapping selected capture cleanup completed")
+    cleanup.expectedFulfillmentCount = 2
     rig.coordinator.finishSelectedCaptureCleanup(.request, id: id) {
-      captureClosed = $0
+      cleanupResults.append($0)
+      cleanup.fulfill()
+    }
+    rig.coordinator.finishSelectedCaptureCleanup(.request, id: id) {
+      cleanupResults.append($0)
       cleanup.fulfill()
     }
     wait(for: [cleanup], timeout: 1)
-    XCTAssertTrue(captureClosed)
+    XCTAssertEqual(cleanupResults, [true, true])
+    XCTAssertEqual(rig.releaseCaptureCalls, 1)
     XCTAssertEqual(rig.coordinator.readSelected(read)["status"] as? String, "retired")
   }
 
