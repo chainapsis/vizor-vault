@@ -140,7 +140,7 @@ internal class E2EUnifiedCaptures {
     }
 
     fun unsupported() {
-        check(field("unsupported") == true)
+        check(field("lastGuidance") == ("unsupported_qr" to null))
         records.last().put("unsupportedObserved", true)
     }
     fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
