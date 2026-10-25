@@ -322,3 +322,26 @@ final class IOSCameraAdmissionRegistry {
     return close
   }
 }
+
+/// Unified-selected capture debt outlives the selected controller's logical
+/// stage. Generic stage cleanup cannot retire its physical-camera authority;
+/// only the capture record's exact hidden/root-release path may do that.
+enum IOSUnifiedSelectedCameraAdmission {
+  static func clear(
+    _ handle: String,
+    ownsSelectedCapture: Bool,
+    registry: IOSCameraAdmissionRegistry
+  ) -> (() -> Void)? {
+    guard !ownsSelectedCapture else { return nil }
+    return registry.clearHandle(handle)
+  }
+
+  static func release(
+    _ admission: IOSCameraAdmission,
+    ownsSelectedCapture: Bool,
+    registry: IOSCameraAdmissionRegistry
+  ) -> Bool {
+    guard !ownsSelectedCapture else { return false }
+    return registry.release(admission)
+  }
+}

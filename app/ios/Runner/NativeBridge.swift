@@ -408,8 +408,7 @@ final class NativeBridge {
       self.rustAdmission.transition { vault_round_terminal_cancel(token) }
     },
     clearCamera: { [unowned self] alias in
-      let close = self.rustAdmission.transition { self.cameraAdmissions.clearHandle(alias) }
-      close?()
+      self.clearSigningRoundCamera(alias)
     },
     concealDisplay: { [unowned self] displayId in
       _ = self.qrPresentation?.end(id: displayId)
@@ -683,17 +682,28 @@ final class NativeBridge {
 
   private func completeUnifiedSelectedCleanup(
     _ selection: IOSUnifiedScanCommand.Selection, id: String,
-    completion: @escaping () -> Void
+    completion: @escaping (Bool) -> Void
   ) {
+    let hasUnifiedCleanup = unifiedScans.hasSelectedCleanup(selection, id: id)
     unifiedScans.beginSelectedCleanup(selection, id: id)
     scanPreviewPresentation.clearAndDrain(id: id) {
+      guard hasUnifiedCleanup else { completion(true); return }
       self.unifiedScans.finishSelectedCaptureCleanup(selection, id: id) { closed in
         #if DEBUG
         self.testUnifiedSelectedCleanupObserver?(selection, id, closed)
         #endif
-        completion()
+        completion(closed)
       }
     }
+  }
+
+  private func clearSigningRoundCamera(_ alias: String) {
+    let selected = unifiedScans.ownsSelectedCapture(handle: alias)
+    let close = rustAdmission.transition {
+      IOSUnifiedSelectedCameraAdmission.clear(
+        alias, ownsSelectedCapture: selected, registry: cameraAdmissions)
+    }
+    close?()
   }
 
   private func inspectVaultInventory() -> IOSVaultInventory {
@@ -1196,7 +1206,10 @@ final class NativeBridge {
 
   func releaseCamera(_ admission: IOSCameraAdmission) {
     precondition(Thread.isMainThread)
-    guard cameraAdmissions.release(admission) else { return }
+    let selected = unifiedScans.ownsSelectedCapture(handle: admission.handle)
+    guard IOSUnifiedSelectedCameraAdmission.release(
+      admission, ownsSelectedCapture: selected, registry: cameraAdmissions
+    ) else { return }
     if unifiedScans.ownsHandle(admission.handle) {
       unifiedScans.cancelHandle(admission.handle)
     } else if signingRounds.ownsHandle(admission.handle) {
@@ -1759,7 +1772,13 @@ final class NativeBridge {
       addressScans.acknowledgeHidden(id: id) { completion in
         switch completion {
         case .success(let closed):
-          self.completeUnifiedSelectedCleanup(.address, id: id) {
+          self.completeUnifiedSelectedCleanup(.address, id: id) { captureClosed in
+            guard captureClosed else {
+              result(Self.flutterError(
+                code: IOSVaultFailure.storage.channelCode,
+                message: "Private address closure was not confirmed."))
+              return
+            }
             if !self.requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
             result(["version": 1, "status": closed ? "closed" : "absent"])
           }
@@ -1911,9 +1930,15 @@ final class NativeBridge {
       let currentScan = signingRounds.id(for: request.handle) == request.id
       let ownsPresentation = scanPreviewPresentation.ownsRequestAssociation(
         id: request.id, selectedHandle: request.handle)
+      let ownsUnifiedCapture = unifiedScans.ownsSelectedCapture(handle: request.handle)
       switch signingRounds.cancelScan(id: request.id, handle: request.handle) {
       case .success(let value):
-        if currentScan || ownsPresentation {
+        if ownsUnifiedCapture {
+          self.completeUnifiedSelectedCleanup(.request, id: request.id) { closed in
+            if closed { result(value) }
+            else { result(Self.sharedSpendError(id: request.id, failure: .storage)) }
+          }
+        } else if currentScan || ownsPresentation {
           scanPreviewPresentation.clearAndDrain(id: request.id, handle: request.handle) { result(value) }
         } else { result(value) }
       case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
@@ -1958,7 +1983,10 @@ final class NativeBridge {
       signingRounds.terminate(id: id) { completion in
         switch completion {
         case .success(let value):
-          self.completeUnifiedSelectedCleanup(.request, id: id) { result(value) }
+          self.completeUnifiedSelectedCleanup(.request, id: id) { closed in
+            if closed { result(value) }
+            else { result(Self.sharedSpendError(id: id, failure: .storage)) }
+          }
         case .failure(let failure): result(Self.sharedSpendError(id: id, failure: failure))
         }
       }

@@ -8003,6 +8003,39 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(registry.hasOwner)
   }
 
+  func testUnifiedSelectedStageClearAndAbsentStageReleasePreserveExactCaptureDebt() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    let selected = String(repeating: "b", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .unified))
+    let original = registry.reserve(viewId: 9, handle: source)!
+    let root = NSObject(), session = NSObject(), preview = NSObject()
+    let identity = IOSStableCaptureIdentity(
+      root: ObjectIdentifier(root), session: ObjectIdentifier(session),
+      preview: ObjectIdentifier(preview), token: original.token,
+      viewId: original.viewId, generation: original.generation)
+    var closed = 0
+    XCTAssertTrue(registry.attach(
+      original,
+      close: { closed += 1 },
+      prepareTransfer: { _ in { true } },
+      releaseCaptureRoot: { $0 == identity }))
+    let transferred = registry.transfer(
+      original, to: selected, purpose: .requestReview)!
+
+    // Rollback removes the selected logical stage first. Its clear callback and
+    // the later absent-stage camera release still cannot retire capture debt.
+    XCTAssertNil(IOSUnifiedSelectedCameraAdmission.clear(
+      selected, ownsSelectedCapture: true, registry: registry))
+    XCTAssertFalse(IOSUnifiedSelectedCameraAdmission.release(
+      transferred, ownsSelectedCapture: true, registry: registry))
+    XCTAssertEqual(closed, 0)
+    XCTAssertTrue(registry.hasOwner)
+
+    XCTAssertTrue(registry.releaseCapture(identity))
+    XCTAssertFalse(registry.hasOwner)
+  }
+
   func testCameraRegistryUnifiedCloseEndpointRunsOutsideLockAndKeepsExactSlot() {
     let registry = IOSCameraAdmissionRegistry()
     let source = String(repeating: "a", count: 64)
