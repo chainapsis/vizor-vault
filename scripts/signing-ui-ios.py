@@ -40,7 +40,7 @@ IOS_CAPTURE_BASE_FIELDS = {
 }
 IOS_CAPTURE_CLOSED_FIELDS = {
     "captureFactsClosed", "wasRunning", "closedCount", "stopConfirmed", "stopEvidence",
-    "rootReleased", "releasedCaptureToken",
+    "rootReleased", "releasedCaptureToken", "captureConsumerAtRelease",
 }
 
 CASES = {
@@ -602,11 +602,12 @@ def validate_ios_request_handoff(record: object, frame_count: int) -> None:
             or not _exact_int(value["selectedTailCount"])
             or value["selectedTailCount"] != frame_count - 1
             or value["firstFragmentReinjected"] is not False
+            or value["captureConsumerAtRelease"] != "selected_request"
             or value["logicalLifecycleOrder"] != [
                 "captureInstalled", "sourceFenced", "nativePrefixConsumed",
                 "sameCaptureTransferred", "nativeSelectionAckAccepted", "selectedTailResumed",
                 "captureClosedAppDrained", "syntheticCameraClosed",
-                "renderedPresentationHidden", "captureRootReleased",
+                "transferredRequestRenderedHiddenAcknowledged", "captureRootReleased",
             ]):
         raise AdapterError("iOS partial request did not preserve one selected capture and tail")
 
@@ -627,10 +628,11 @@ def validate_ios_address_handoff(record: object) -> None:
             or HEX64_RE.fullmatch(value["selectedHandle"]) is None
             or value["selectedHandle"] == value["sourceHandle"]
             or value["firstFragmentReinjected"] is not False
+            or value["captureConsumerAtRelease"] != "source_terminal_address"
             or value["logicalLifecycleOrder"] != [
                 "captureInstalled", "sourceFenced", "captureClosedAppDrained",
                 "syntheticCameraClosed", "nativePrefixConsumed",
-                "nativeSelectionAckAccepted", "renderedPresentationHidden",
+                "nativeSelectionAckAccepted", "terminalAddressRenderedHiddenAcknowledged",
                 "captureRootReleased",
             ]):
         raise AdapterError("iOS address handoff did not close/drain before native adoption and rendered release")
@@ -639,7 +641,7 @@ def validate_ios_address_handoff(record: object) -> None:
 def validate_ios_unknown_handoff(record: object) -> None:
     fields = IOS_CAPTURE_BASE_FIELDS | {
         "unsupportedObserved", "captureFactsClosed", "wasRunning",
-        "rootReleased", "releasedCaptureToken",
+        "rootReleased", "releasedCaptureToken", "captureConsumerAtRelease",
     }
     value = _validate_ios_capture_base(record, fields)
     if (value["unsupportedObserved"] is not True
@@ -648,9 +650,10 @@ def validate_ios_unknown_handoff(record: object) -> None:
             or value["rootReleased"] is not True
             or value["releasedCaptureToken"] != value["captureToken"]
             or type(value["releasedCaptureToken"]) is not int
+            or value["captureConsumerAtRelease"] != "source_unselected"
             or value["logicalLifecycleOrder"] != [
                 "captureInstalled", "unsupportedObserved", "captureClosedAppDrained",
-                "renderedSourceHidden", "captureRootReleased",
+                "unselectedSourceRenderedHiddenAcknowledged", "captureRootReleased",
             ]):
         raise AdapterError("iOS rejected neutral capture did not drain and release exactly")
 

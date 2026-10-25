@@ -224,11 +224,27 @@ private enum IOSUnifiedScanE2E {
     precondition(record.renderedHiddenAcknowledged)
     precondition(records[records.count - 1]["captureFactsClosed"] as? Bool == true)
     precondition(records[records.count - 1]["rootReleased"] == nil)
-    switch record.currentConsumer.purpose {
-    case .requestReview, .receiveAddress:
-      appendLifecycle("renderedPresentationHidden")
-    case .unifiedRequestCandidate, .unifiedAddress:
-      appendLifecycle("renderedSourceHidden")
+    let current = record.currentConsumer
+    let terminal = record.terminalSource
+    let selection = records[records.count - 1]["selection"] as? String
+    let selectedAck = records[records.count - 1]["selectedAckObserved"] as? Bool == true
+    if current.purpose == .requestReview {
+      precondition(terminal == nil && selection == "request" && selectedAck)
+      records[records.count - 1]["captureConsumerAtRelease"] = "selected_request"
+      appendLifecycle("transferredRequestRenderedHiddenAcknowledged")
+    } else if current.purpose == .unifiedRequestCandidate,
+              terminal?.purpose == .unifiedAddress {
+      // A terminal address binds the selected hidden owner without transferring
+      // camera ingress. The immutable source remains the capture consumer.
+      precondition(selection == "address" && selectedAck)
+      records[records.count - 1]["captureConsumerAtRelease"] = "source_terminal_address"
+      appendLifecycle("terminalAddressRenderedHiddenAcknowledged")
+    } else {
+      precondition(current.purpose == .unifiedRequestCandidate && terminal == nil)
+      precondition(selection == nil && !selectedAck)
+      precondition(records[records.count - 1]["unsupportedObserved"] as? Bool == true)
+      records[records.count - 1]["captureConsumerAtRelease"] = "source_unselected"
+      appendLifecycle("unselectedSourceRenderedHiddenAcknowledged")
     }
     records[records.count - 1]["rootReleased"] = true
     records[records.count - 1]["releasedCaptureToken"] = record.identity.token

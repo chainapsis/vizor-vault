@@ -115,7 +115,7 @@ class UnifiedSupplementTests(unittest.TestCase):
             "logicalLifecycleOrder": [
                 "captureInstalled", "sourceFenced", "captureClosedAppDrained",
                 "syntheticCameraClosed", "nativePrefixConsumed",
-                "nativeSelectionAckAccepted", "renderedPresentationHidden",
+                "nativeSelectionAckAccepted", "terminalAddressRenderedHiddenAcknowledged",
                 "captureRootReleased",
             ],
             "sourceFenced": True,
@@ -132,6 +132,7 @@ class UnifiedSupplementTests(unittest.TestCase):
             "selectedHandle": f"{index + 101:064x}",
             "rootReleased": True,
             "releasedCaptureToken": value["captureToken"],
+            "captureConsumerAtRelease": "source_terminal_address",
         })
         return value
 
@@ -140,13 +141,14 @@ class UnifiedSupplementTests(unittest.TestCase):
         value.update({
             "logicalLifecycleOrder": [
                 "captureInstalled", "unsupportedObserved", "captureClosedAppDrained",
-                "renderedSourceHidden", "captureRootReleased",
+                "unselectedSourceRenderedHiddenAcknowledged", "captureRootReleased",
             ],
             "unsupportedObserved": True,
             "captureFactsClosed": True,
             "wasRunning": True,
             "rootReleased": True,
             "releasedCaptureToken": value["captureToken"],
+            "captureConsumerAtRelease": "source_unselected",
         })
         return value
 
@@ -174,6 +176,13 @@ class UnifiedSupplementTests(unittest.TestCase):
         writer = (Path(__file__).resolve().parents[1] / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
         captured = self.ios()
         self.assertIn('IOSUnifiedScanE2E.supplement ? "seal.ios-unified-scan-supplement.v2"', writer)
+        self.assertIn("let current = record.currentConsumer", writer)
+        self.assertIn("let terminal = record.terminalSource", writer)
+        self.assertIn("if current.purpose == .requestReview", writer)
+        self.assertIn("terminal?.purpose == .unifiedAddress", writer)
+        self.assertIn("current.purpose == .unifiedRequestCandidate && terminal == nil", writer)
+        self.assertIn('["captureConsumerAtRelease"] = "source_terminal_address"', writer)
+        self.assertIn('["captureConsumerAtRelease"] = "source_unselected"', writer)
         self.assertEqual(captured["schema"], "seal.ios-unified-scan-supplement.v2")
         M["validate_ios"](captured)
         for other in ["seal.ios-app-review.v1", "seal.ios-signing-round-app-e2e.v2", None]:
@@ -261,6 +270,8 @@ class UnifiedSupplementTests(unittest.TestCase):
                        lambda x: x["unifiedExits"][3].update(unifiedOwnerPresent=True),
                        lambda x: x["unifiedExits"][4].update(additionalProtectedReads=1),
                        lambda x: x["unifiedHandoffs"][0].update(selectedAckObserved=False),
+                       lambda x: x["unifiedHandoffs"][1].update(captureConsumerAtRelease="selected_request"),
+                       lambda x: x["unifiedHandoffs"][3].update(captureConsumerAtRelease="source_terminal_address"),
                        lambda x: x["unifiedHandoffs"][3].update(unsupportedObserved=False)):
             bad = copy.deepcopy(good); change(bad)
             with self.assertRaises(RuntimeError): M["validate_ios"](bad)

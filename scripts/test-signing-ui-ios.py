@@ -402,7 +402,7 @@ class SigningUiIosTest(unittest.TestCase):
                 "captureInstalled", "sourceFenced", "nativePrefixConsumed",
                 "sameCaptureTransferred", "nativeSelectionAckAccepted", "selectedTailResumed",
                 "captureClosedAppDrained", "syntheticCameraClosed",
-                "renderedPresentationHidden", "captureRootReleased",
+                "transferredRequestRenderedHiddenAcknowledged", "captureRootReleased",
             ],
             "captureInstalled": True,
             "captureToken": 7,
@@ -432,6 +432,7 @@ class SigningUiIosTest(unittest.TestCase):
             "stopEvidence": "CLOSED",
             "rootReleased": True,
             "releasedCaptureToken": 7,
+            "captureConsumerAtRelease": "selected_request",
         }
 
     def test_final_home_requires_fresh_canonical_zero_not_legacy_or_setup(self):
@@ -473,6 +474,7 @@ class SigningUiIosTest(unittest.TestCase):
             lambda value: value.update(selectedHandle=value["sourceHandle"]),
             lambda value: value.update(selectedHandle="not-a-capture-handle"),
             lambda value: value.update(selectedEpoch=value["sourceEpoch"]),
+            lambda value: value.update(captureConsumerAtRelease="source_terminal_address"),
             lambda value: value.update(firstFragmentReinjected=True),
             lambda value: value.update(selectedTailFirstOrdinal=1),
             lambda value: value.update(selectedTailCount=10),
