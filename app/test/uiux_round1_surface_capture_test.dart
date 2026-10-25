@@ -2367,7 +2367,7 @@ void main() {
     );
     final manifest = const JsonEncoder.withIndent('  ').convert({
       'schema': 'vizor-vault.screen-catalog.v1',
-      'generated': '2026-10-24',
+      'generated': '2026-10-25',
       'source_revision': const String.fromEnvironment(
         'VAULT_CAPTURE_SOURCE_REVISION',
         defaultValue: 'working-tree',

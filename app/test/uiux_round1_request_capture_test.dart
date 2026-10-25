@@ -23,6 +23,7 @@ import 'package:vault/ui/review_route.dart' show ReviewMotion;
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 
+import 'support/approval_caption_visibility.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart'
     show loadCaptureFonts, precacheVisibleImages;
@@ -635,12 +636,16 @@ class _Rig {
       );
       expect(ready.review.recipient, isNull);
       expect(find.text('Review shielding'), findsOneWidget);
-      expect(
-        tester
-            .widget<Text>(find.byKey(const ValueKey('slide-to-approve-label')))
-            .data,
-        'Slide to shield',
+      final approvalLabel = find.byKey(
+        const ValueKey('slide-to-approve-label'),
       );
+      final textScale = MediaQuery.of(tester.element(approvalLabel)).textScaler
+          .scale(1);
+      expect(
+        visibleApprovalCaption(tester.widget<Text>(approvalLabel)),
+        textScale >= 2 ? 'Shield' : 'Slide to shield',
+      );
+      expect(find.bySemanticsLabel('Slide to shield'), findsOneWidget);
       expect(find.text('Becomes private'), findsOneWidget);
     }
   }
@@ -1029,7 +1034,7 @@ void main() {
               : '${scene.shieldingInputs} transparent input(s), one transaction, own shielded output. The production contract exposes input counts, not individual source t-addresses; synthetic presentation evidence only.',
         );
         if (scene.shieldingInputs > 0) {
-          final details = find.text('Details for support');
+          final details = find.text('Transaction details');
           await tester.ensureVisible(details);
           await tester.tap(details);
           await tester.pumpAndSettle();
@@ -1049,7 +1054,7 @@ void main() {
           expect(find.byType(BottomSheet), findsNothing);
         }
         if (scene.voting) {
-          final details = find.text('Details for support');
+          final details = find.text('Delegation details');
           await tester.ensureVisible(details);
           await tester.tap(details);
           await tester.pumpAndSettle();
