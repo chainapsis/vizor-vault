@@ -173,6 +173,7 @@ final class IOSUnifiedScanCoordinator {
     let id: String
     let selection: IOSUnifiedScanCommand.Selection
     let record: IOSCaptureCleanupRecord
+    var hiddenConsumer: IOSCaptureConsumer?
     var result: Bool?
     var waiters: [(Bool) -> Void] = []
 
@@ -757,18 +758,53 @@ final class IOSUnifiedScanCoordinator {
     precondition(Thread.isMainThread)
     guard let selection = IOSUnifiedScanCommand.Selection(rawValue: command.selection),
           let binding = selectedCaptureBinding,
-          binding.selectionAcknowledged,
           binding.id == command.id,
           binding.selection == selection,
           binding.consumer.handle == command.handle,
           let record = captureRegistry.selectedRecord(
             binding.consumer, capture: binding.record.identity),
-          record === binding.record,
-          record.acknowledgeHidden(consumer: binding.consumer),
+          record === binding.record else { return false }
+    let hiddenConsumer: IOSCaptureConsumer
+    if let flight = selectedCleanupFlight,
+       flight.id == binding.id, flight.selection == binding.selection,
+       flight.record === record, flight.result == true,
+       let retainedConsumer = flight.hiddenConsumer {
+      hiddenConsumer = retainedConsumer
+    } else {
+      guard binding.selectionAcknowledged else { return false }
+      hiddenConsumer = binding.consumer
+    }
+    guard record.acknowledgeHidden(consumer: hiddenConsumer),
           releaseCaptureRoot(record),
           record.markRootReleased(capture: record.identity),
-          captureRegistry.retire(record) else { return false }
+          captureRegistry.retire(record) else {
+      _ = captureCleanupFailed(record)
+      return false
+    }
     selectedCaptureBinding = nil
+    selectedCleanupFlight = nil
+    if let operation, operation.id == command.id, operation.phase == .passive {
+      operation.timer?.cancel()
+      operation.stop = nil
+      self.operation = nil
+    }
+    if selection == .request, selectedMailbox?.id == command.id {
+      selectedMailbox?.retire()
+    }
+    return true
+  }
+
+  func hasRetainedPresentationCleanup(_ command: IOSScanPresentationCommand) -> Bool {
+    precondition(Thread.isMainThread)
+    guard let selection = IOSUnifiedScanCommand.Selection(rawValue: command.selection),
+          let binding = selectedCaptureBinding,
+          binding.id == command.id,
+          binding.selection == selection,
+          binding.consumer.handle == command.handle,
+          let flight = selectedCleanupFlight,
+          flight.id == binding.id, flight.selection == binding.selection,
+          flight.record === binding.record,
+          flight.result == true, flight.hiddenConsumer != nil else { return false }
     return true
   }
 
@@ -833,9 +869,10 @@ final class IOSUnifiedScanCoordinator {
     }
   }
 
-  /// The selected controller's ordinary terminal cleanup is also proof that a
-  /// passive handoff can no longer be acknowledged. This closes only the exact
-  /// wrapper; the selected controller already released the shared storage root.
+  /// When no unified capture record remains, the selected controller's
+  /// ordinary terminal cleanup is also proof that a passive handoff can no
+  /// longer be acknowledged. Retained records use the separate rendered-hidden
+  /// presentation acknowledgement before releasing their shared root.
   @discardableResult
   func selectedCleanupCompleted(
     _ selection: IOSUnifiedScanCommand.Selection, id: String
@@ -927,6 +964,7 @@ final class IOSUnifiedScanCoordinator {
       }
       hiddenConsumer = binding.record.source
     }
+    flight.hiddenConsumer = hiddenConsumer
     binding.record.closeAndJoin(consumer: hiddenConsumer) { [weak self] result in
       DispatchQueue.main.async {
         guard let self else { finish(false); return }
@@ -934,24 +972,10 @@ final class IOSUnifiedScanCoordinator {
               self.selectedCleanupFlight === flight,
               let current = self.selectedCaptureBinding,
               current.id == id, current.selection == selection,
-              current.record === binding.record,
-              binding.record.acknowledgeHidden(consumer: hiddenConsumer),
-              self.releaseCaptureRoot(binding.record),
-              binding.record.markRootReleased(capture: binding.record.identity),
-              self.captureRegistry.retire(binding.record) else {
+              current.record === binding.record else {
           _ = self.captureCleanupFailed(binding.record)
           finish(false)
           return
-        }
-        self.selectedCaptureBinding = nil
-        if let operation = self.operation, operation.id == id,
-           operation.phase == .passive {
-          operation.timer?.cancel()
-          operation.stop = nil
-          self.operation = nil
-        }
-        if selection == .request, self.selectedMailbox?.id == id {
-          self.selectedMailbox?.retire()
         }
         finish(true)
       }

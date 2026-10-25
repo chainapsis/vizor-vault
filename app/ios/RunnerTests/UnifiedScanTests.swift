@@ -244,7 +244,7 @@ final class UnifiedScanTests: XCTestCase {
     }
   }
 
-  func testRequestMailboxExistsBeforeReplyAndRetiresAfterSelectedCleanup() throws {
+  func testRequestMailboxAndCaptureRootRemainUntilPresentationHiddenAck() throws {
     let rig = Rig(begin: begin())
     rig.roundNative = roundScan(unique: 1, expected: 3)
     rig.roundSelected = (session: [
@@ -296,6 +296,25 @@ final class UnifiedScanTests: XCTestCase {
     }
     wait(for: [cleanup], timeout: 1)
     XCTAssertEqual(cleanupResults, [true, true])
+    XCTAssertEqual(rig.releaseCaptureCalls, 0)
+    XCTAssertTrue(rig.coordinator.ownsSelectedCapture(handle: selected))
+    XCTAssertEqual(rig.coordinator.readSelected(read)["status"] as? String, "snapshot")
+
+    let wrongPresentation = IOSScanPresentationCommand.parse([
+      "version": 1, "id": id, "handle": String(repeating: "f", count: 64),
+      "selection": "request",
+    ])!
+    XCTAssertFalse(rig.coordinator.hasRetainedPresentationCleanup(wrongPresentation))
+    XCTAssertFalse(rig.coordinator.acknowledgePresentation(wrongPresentation))
+    XCTAssertEqual(rig.releaseCaptureCalls, 0)
+
+    let presentation = IOSScanPresentationCommand.parse([
+      "version": 1, "id": id, "handle": selected, "selection": "request",
+    ])!
+    XCTAssertTrue(rig.coordinator.hasRetainedPresentationCleanup(presentation))
+    XCTAssertTrue(rig.coordinator.acknowledgePresentation(presentation))
+    XCTAssertFalse(rig.coordinator.hasRetainedPresentationCleanup(presentation))
+    XCTAssertFalse(rig.coordinator.acknowledgePresentation(presentation))
     XCTAssertEqual(rig.releaseCaptureCalls, 1)
     XCTAssertEqual(rig.coordinator.readSelected(read)["status"] as? String, "retired")
   }
@@ -327,14 +346,23 @@ final class UnifiedScanTests: XCTestCase {
       ])!
     _ = try rig.coordinator.acknowledgeSelection(acknowledgement).get()
 
-    var closed = true
-    let cleanup = expectation(description: "failed selected capture cleanup completed")
+    var closed = false
+    let cleanup = expectation(description: "selected capture cleanup completed")
     rig.coordinator.finishSelectedCaptureCleanup(.request, id: id) {
       closed = $0
       cleanup.fulfill()
     }
     wait(for: [cleanup], timeout: 1)
-    XCTAssertFalse(closed)
+    XCTAssertTrue(closed)
+    XCTAssertFalse(rig.coordinator.hasCleanupFault)
+    XCTAssertTrue(rig.coordinator.ownsSelectedCapture(handle: selected))
+    XCTAssertTrue(rig.gate.hasForeignOwner(nil))
+
+    let presentation = IOSScanPresentationCommand.parse([
+      "version": 1, "id": id, "handle": selected, "selection": "request",
+    ])!
+    XCTAssertTrue(rig.coordinator.hasRetainedPresentationCleanup(presentation))
+    XCTAssertFalse(rig.coordinator.acknowledgePresentation(presentation))
     XCTAssertTrue(rig.coordinator.hasCleanupFault)
     XCTAssertTrue(rig.coordinator.ownsSelectedCapture(handle: selected))
     XCTAssertTrue(rig.gate.hasForeignOwner(nil))
@@ -629,7 +657,9 @@ final class UnifiedScanTests: XCTestCase {
   func testPassiveCleanupUsesExactRecordWithoutLegacyPresentationAssociation() throws {
     let rig = Rig(begin: begin())
     let response = try rig.coordinator.start(id: id).get()
-    _ = try enterPassiveAddress(rig, response: response)
+    let selectedSession = try enterPassiveAddress(rig, response: response)
+    let selectedHandle = try XCTUnwrap(
+      (selectedSession["session"] as? [String: Any])?["handle"] as? String)
     rig.adoptedOwner?.close()
     var closed = false
     let cleanup = expectation(description: "passive exact record cleanup completed")
@@ -639,6 +669,13 @@ final class UnifiedScanTests: XCTestCase {
     }
     wait(for: [cleanup], timeout: 1)
     XCTAssertTrue(closed)
+    XCTAssertTrue(rig.coordinator.hasOwner)
+    XCTAssertTrue(rig.gate.hasForeignOwner(nil))
+    let presentation = IOSScanPresentationCommand.parse([
+      "version": 1, "id": id, "handle": selectedHandle, "selection": "address",
+    ])!
+    XCTAssertTrue(rig.coordinator.hasRetainedPresentationCleanup(presentation))
+    XCTAssertTrue(rig.coordinator.acknowledgePresentation(presentation))
     XCTAssertFalse(rig.coordinator.hasOwner)
   }
 
@@ -666,7 +703,9 @@ final class UnifiedScanTests: XCTestCase {
   func testSelectedCleanupClosesPassiveWrapperWhenSelectionAckNeverArrived() throws {
     let rig = Rig(begin: begin())
     let response = try rig.coordinator.start(id: id).get()
-    _ = try enterPassiveAddress(rig, response: response)
+    let selectedSession = try enterPassiveAddress(rig, response: response)
+    let selectedHandle = try XCTUnwrap(
+      (selectedSession["session"] as? [String: Any])?["handle"] as? String)
     XCTAssertTrue(rig.coordinator.hasOwner)
 
     // This is the selected controller's successful terminal cleanup, not a
@@ -680,6 +719,15 @@ final class UnifiedScanTests: XCTestCase {
     }
     wait(for: [cleanup], timeout: 1)
     XCTAssertTrue(closed)
+    XCTAssertTrue(rig.coordinator.hasOwner)
+
+    XCTAssertThrowsError(
+      try rig.coordinator.start(id: String(repeating: "4", count: 64)).get())
+    let presentation = IOSScanPresentationCommand.parse([
+      "version": 1, "id": id, "handle": selectedHandle, "selection": "address",
+    ])!
+    XCTAssertTrue(rig.coordinator.hasRetainedPresentationCleanup(presentation))
+    XCTAssertTrue(rig.coordinator.acknowledgePresentation(presentation))
     XCTAssertFalse(rig.coordinator.hasOwner)
 
     let replacement = try rig.coordinator.start(id: String(repeating: "4", count: 64)).get()
@@ -715,6 +763,12 @@ final class UnifiedScanTests: XCTestCase {
     }
     wait(for: [cleanup], timeout: 1)
     XCTAssertTrue(closed)
+    XCTAssertTrue(rig.coordinator.hasOwner)
+    let presentation = IOSScanPresentationCommand.parse([
+      "version": 1, "id": id, "handle": selectedHandle, "selection": "address",
+    ])!
+    XCTAssertTrue(rig.coordinator.hasRetainedPresentationCleanup(presentation))
+    XCTAssertTrue(rig.coordinator.acknowledgePresentation(presentation))
     XCTAssertFalse(rig.coordinator.hasOwner)
     let replacement = try rig.coordinator.start(id: String(repeating: "4", count: 64)).get()
     retireNewAdmission(rig, response: replacement)

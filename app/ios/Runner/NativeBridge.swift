@@ -1565,7 +1565,8 @@ final class NativeBridge {
       let ready = command.selection == "request"
         ? signingRounds.isPresentationReady(id: command.id, handle: command.handle)
         : addressScans.isPresentationReady(id: command.id, handle: command.handle)
-      guard ready, unifiedScans.acknowledgePresentation(command) else {
+      guard (ready || unifiedScans.hasRetainedPresentationCleanup(command)),
+            unifiedScans.acknowledgePresentation(command) else {
         result(Self.flutterError(code: "vault_cancelled", message: "Scan presentation is no longer current.")); return
       }
       result(["version": 1, "id": command.id, "handle": command.handle,
