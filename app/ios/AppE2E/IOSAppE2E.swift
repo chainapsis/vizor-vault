@@ -37,6 +37,7 @@ private enum IOSUnifiedScanE2E {
   private static var baselineReads: Int?
   private static var snapshot: (() -> IOSAppE2ERuntimeSnapshot)?
   private(set) static var exits: [[String: Any]] = []
+  static var hasPendingCapture: Bool { prefix != nil }
 
   static func configure(_ read: @escaping () -> IOSAppE2ERuntimeSnapshot) {
     guard supplement else { return }
@@ -4121,6 +4122,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private let surface: IOSAppE2EPreviewSurface
   private let channel: FlutterMethodChannel
   private let bridge: NativeBridge
+  private let unifiedCaptureOrigin: Bool
   private var admission: IOSCameraAdmission
   private let capture: Int
   private let addressCapture: Int?
@@ -4183,7 +4185,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     }
   }, stopSharedSpend: { [weak self] stopped in
     guard let self else { return }
-    if let record = self.captureRecord {
+    if self.unifiedCaptureOrigin {
+      guard let record = self.captureRecord else {
+        preconditionFailure("Unified-origin selected capture lost its cleanup record")
+      }
       self.terminalCloseRequested = true
       record.closeAndJoin(consumer: record.currentConsumer) { [weak self] result in
         DispatchQueue.main.async {
@@ -4259,7 +4264,11 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     let values = arguments as! [String: Any]
     precondition(Set(values.keys) == ["handle"])
     let handle = values["handle"] as! String
+    if IOSSigningRoundE2E.enabled && IOSUnifiedScanE2E.hasPendingCapture {
+      preconditionFailure("A partial unified request must retain its original platform view")
+    }
     admission = bridge.reserveCamera(viewId: viewId, handle: handle)!
+    unifiedCaptureOrigin = admission.purpose == .unified
     self.bridge = bridge
     let signingInput = admission.purpose == .requestReview
       ? IOSSigningFaultE2E.cameraInput(owner: admission.handle)
@@ -4526,7 +4535,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     closed = true
     coordinator.invalidate()
     if !unifiedStopConfirmed {
-      if let record = captureRecord {
+      if unifiedCaptureOrigin {
+        guard let record = captureRecord else {
+          preconditionFailure("Unified-origin capture lost its cleanup record")
+        }
         switch admission.purpose {
         case .unified:
           precondition(bridge.cancelUnifiedCapture(admission))
@@ -4553,7 +4565,9 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     closed = true
     transferFaulted = true
     coordinator.invalidate()
-    guard let record = captureRecord else { return }
+    guard unifiedCaptureOrigin, let record = captureRecord else {
+      preconditionFailure("Unified-origin transfer lost its cleanup record")
+    }
     if !record.isClosing {
       precondition(bridge.cancelUnifiedSelectedCapture(admission))
     }
@@ -4645,10 +4659,14 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   deinit {
     channel.setMethodCallHandler(nil)
     let owner = bridge, token = admission, record = captureRecord
+    let unifiedOrigin = unifiedCaptureOrigin
     let confirmed = unifiedStopConfirmed, faulted = transferFaulted
     DispatchQueue.main.async {
       guard !confirmed && !faulted else { return }
-      guard let record else { owner.releaseCamera(token); return }
+      guard unifiedOrigin else { owner.releaseCamera(token); return }
+      guard let record else {
+        preconditionFailure("Unified-origin capture lost its cleanup record")
+      }
       switch token.purpose {
       case .unified:
         _ = owner.cancelUnifiedCapture(token)
