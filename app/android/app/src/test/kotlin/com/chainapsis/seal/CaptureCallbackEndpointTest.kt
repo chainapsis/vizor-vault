@@ -2,6 +2,7 @@ package com.chainapsis.seal
 
 import androidx.camera.core.ImageProxy
 import java.lang.reflect.Proxy
+import java.lang.ref.WeakReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -73,6 +74,7 @@ class CaptureCallbackEndpointTest {
 
         eventually { image.closed.get() == 1 }
         eventually { fenced.get() }
+        assertFalse(record.hasCleanupFault)
         val selected = record.selectRequest(
             source,
             "3".repeat(64),
@@ -165,6 +167,28 @@ class CaptureCallbackEndpointTest {
         eventually { !manager.hasWorker }
     }
 
+    @Test fun admittedFailureAfterConcurrentRetireFaultsItsExactRecordBeforeDebtCloses() {
+        val record = record()
+        val manager = manager()
+        val actor = CountingActor()
+        val endpoint = CaptureCallbackEndpoint(6, record.consumerEpoch, record, actor, manager.acquire()!!)
+        val entered = CountDownLatch(1)
+        val fail = CountDownLatch(1)
+        endpoint.execute {
+            entered.countDown()
+            fail.await()
+            error("admitted callback failed")
+        }
+        assertTrue(entered.await(3, TimeUnit.SECONDS))
+        endpoint.retire()
+
+        fail.countDown()
+
+        eventually { record.hasCleanupFault && manager.hasAdmissionFault }
+        eventually { !manager.hasWorker }
+        assertEquals(0, actor.calls.get())
+    }
+
     @Test fun closeOnlyFailureIsVisibleAndPermanentlyBlocksManagerReuse() {
         val record = record()
         val manager = manager()
@@ -179,6 +203,103 @@ class CaptureCallbackEndpointTest {
         assertEquals("late CameraX failure", failure.message)
         assertTrue(manager.hasAdmissionFault)
         assertNull(manager.acquire())
+    }
+
+    @Test fun fencedCloseOnlyFailureFaultsTheExactLiveRecordAndRetiresEndpoint() {
+        val record = record()
+        val manager = manager()
+        val actor = CountingActor()
+        val endpoint = CaptureCallbackEndpoint(6, record.consumerEpoch, record, actor, manager.acquire()!!)
+        record.fence { }
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            endpoint.execute { error("fenced CameraX failure") }
+        }
+
+        assertEquals("fenced CameraX failure", failure.message)
+        assertTrue(record.hasCleanupFault)
+        assertTrue(manager.hasAdmissionFault)
+        val lateImage = TestImage()
+        endpoint.execute { endpoint.analyze(lateImage.proxy) }
+        assertEquals(1, lateImage.closed.get())
+        assertEquals(0, actor.calls.get())
+        eventually { !manager.hasWorker }
+    }
+
+    @Test fun missingActorDuringAdmittedDispatchFaultsExactRecordWithoutCallback() {
+        val record = record()
+        val manager = manager()
+        val actor = CountingActor()
+        val endpoint = CaptureCallbackEndpoint(6, record.consumerEpoch, record, actor, manager.acquire()!!)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        endpoint.execute { entered.countDown(); release.await() }
+        assertTrue(entered.await(3, TimeUnit.SECONDS))
+        val image = TestImage()
+        endpoint.execute { endpoint.analyze(image.proxy) }
+        clearEndpointWeakReference(endpoint, "actorRef")
+
+        release.countDown()
+
+        eventually {
+            image.closed.get() == 1 && record.hasCleanupFault && manager.hasAdmissionFault
+        }
+        assertEquals(0, actor.calls.get())
+        assertTrue(record.hasCleanupFault)
+        assertTrue(manager.hasAdmissionFault)
+        eventually { !manager.hasWorker }
+    }
+
+    @Test fun epochRevocationWinsActorLossRaceAndOnlyClosesTheImage() {
+        val record = record()
+        val manager = manager()
+        val actor = CountingActor()
+        val endpoint = CaptureCallbackEndpoint(6, record.consumerEpoch, record, actor, manager.acquire()!!)
+        val invocationEntered = CountDownLatch(1)
+        val analyze = CountDownLatch(1)
+        val image = TestImage()
+        endpoint.execute {
+            invocationEntered.countDown()
+            analyze.await()
+            endpoint.analyze(image.proxy)
+        }
+        assertTrue(invocationEntered.await(3, TimeUnit.SECONDS))
+        clearEndpointWeakReference(endpoint, "actorRef")
+        val fenced = AtomicBoolean()
+        record.fence { fenced.set(true) }
+
+        analyze.countDown()
+
+        eventually { image.closed.get() == 1 && fenced.get() }
+        assertEquals(0, actor.calls.get())
+        assertFalse(record.hasCleanupFault)
+        assertFalse(manager.hasAdmissionFault)
+        endpoint.retire()
+        eventually { !manager.hasWorker }
+    }
+
+    @Test fun missingRecordDuringAdmittedDispatchQuarantinesManagerWithoutRootLookup() {
+        val record = record()
+        val manager = manager()
+        val actor = CountingActor()
+        val endpoint = CaptureCallbackEndpoint(6, record.consumerEpoch, record, actor, manager.acquire()!!)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        endpoint.execute { entered.countDown(); release.await() }
+        assertTrue(entered.await(3, TimeUnit.SECONDS))
+        val image = TestImage()
+        endpoint.execute { endpoint.analyze(image.proxy) }
+        clearEndpointWeakReference(endpoint, "recordRef")
+
+        release.countDown()
+
+        eventually {
+            image.closed.get() == 1 && record.hasCleanupFault && manager.hasAdmissionFault
+        }
+        assertEquals(0, actor.calls.get())
+        assertTrue(record.hasCleanupFault)
+        assertTrue(manager.hasAdmissionFault)
+        eventually { !manager.hasWorker }
     }
 
     @Test fun retiringWorkerAllowsOneWeakWaiterAndNoReplacementUntilTermination() {
@@ -253,6 +374,12 @@ class CaptureCallbackEndpointTest {
                 }
             }
         } as ImageProxy
+    }
+
+    private fun clearEndpointWeakReference(endpoint: CaptureCallbackEndpoint, fieldName: String) {
+        val field = CaptureCallbackEndpoint::class.java.getDeclaredField(fieldName)
+        field.isAccessible = true
+        (field.get(endpoint) as WeakReference<*>).clear()
     }
 
     private fun eventually(predicate: () -> Boolean) {

@@ -10,7 +10,9 @@ class ScanCaptureAuthorityTest {
     private class Resources : ScanCaptureResources {
         var stops = 0; var releases = 0
         var releasing: (ScanCaptureRecord) -> Unit = {}
+        var finalizing: (ScanCaptureRecord) -> Unit = {}
         override fun stop(record: ScanCaptureRecord) { stops++ }
+        override fun appWorkDrained(record: ScanCaptureRecord) { finalizing(record) }
         override fun releasePresentation(record: ScanCaptureRecord) { releases++; releasing(record) }
     }
     private val resources = Resources()
@@ -28,6 +30,33 @@ class ScanCaptureAuthorityTest {
         record.observeCameraClosed(source)
         record.observeChannelRetired(source)
         record.observeCaptureUseClosed(source)
+    }
+
+    @Test fun finalizerWaitsForRealCameraAndEveryAppDebtThenClosesUseBeforeSuccess() {
+        val startup = record.admit(ScanCaptureDebt.STARTUP, 1)!!
+        val worker = record.admit(ScanCaptureDebt.WORKER, 1)!!
+        val main = worker.child(ScanCaptureDebt.MAIN)!!
+        var finalized = 0
+        var closed = false
+        resources.finalizing = { owner ->
+            finalized++
+            assertFalse(owner.closedAndDrained)
+            owner.observeChannelRetired(source)
+            assertFalse(closed)
+            owner.observeCaptureUseClosed(source)
+        }
+        record.close { closed = it.isSuccess }
+        record.observeConcealed(source); record.observeEndpointRetired(source); record.observeUnbound(source)
+        startup.close(); worker.close()
+        record.observeCameraClosed(source)
+        assertEquals(0, finalized)
+        assertFalse(closed)
+        main.close()
+        assertEquals(1, finalized)
+        assertTrue(closed)
+        assertFalse(record.presentationReleased)
+        record.observeCameraClosed(source)
+        assertEquals(1, finalized)
     }
 
     @Test fun fencingWaitsForEveryAdmittedOldEpochAndDoesNotStopTheCamera() {

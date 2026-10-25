@@ -142,4 +142,40 @@ class CameraAdmissionRegistryTest {
         assertFalse(registry.freezeUnified(source))
     }
 
+    @Test fun stableCaptureChangesOnlyConsumerAndRetainsItsSlotUntilHiddenRelease() {
+        val registry = CameraAdmissionRegistry()
+        assertTrue(registry.beginScan(firstHandle, CameraPurpose.UNIFIED))
+        val physical = registry.reserve(9, firstHandle)!!
+        assertTrue(physical.generation > 0)
+        val source = ScanCaptureSource(1, "3".repeat(64), firstHandle, 1, physical)
+        val resources = object : ScanCaptureResources {
+            override fun stop(record: ScanCaptureRecord) = Unit
+            override fun releasePresentation(record: ScanCaptureRecord) = Unit
+        }
+        val record = ScanCaptureRecord(source, resources)
+        assertTrue(registry.associateRecord(physical, record))
+        record.fence {}
+        record.selectRequest(source, secondHandle, 1, 2, AndroidQrLifetime.Untimed)
+        val selected = registry.transferConsumer(physical, secondHandle)!!
+        org.junit.Assert.assertEquals(physical.token, selected.token)
+        org.junit.Assert.assertEquals(physical.viewId, selected.viewId)
+        org.junit.Assert.assertEquals(physical.generation, selected.generation)
+        assertFalse(registry.isActive(physical))
+        assertTrue(registry.isActive(selected))
+        org.junit.Assert.assertEquals(selected, registry.currentConsumer(physical))
+        assertFalse(registry.complete(physical))
+        assertFalse(registry.beginScan("4".repeat(64), CameraPurpose.UNIFIED))
+        record.cancelSource(source) {}
+        record.observeConcealed(source); record.observeEndpointRetired(source)
+        record.observeUnbound(source); record.observeCameraClosed(source)
+        record.observeChannelRetired(source); record.observeCaptureUseClosed(source)
+        assertFalse(registry.complete(physical))
+        assertTrue(record.acknowledgeHidden(source.id, secondHandle, "request"))
+        assertTrue(registry.complete(physical))
+        assertTrue(registry.beginScan(firstHandle, CameraPurpose.UNIFIED))
+        val next = registry.reserve(9, firstHandle)!!
+        assertTrue(next.generation > physical.generation)
+        assertFalse(registry.complete(physical))
+    }
+
 }

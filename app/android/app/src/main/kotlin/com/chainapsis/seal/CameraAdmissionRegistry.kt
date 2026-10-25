@@ -15,6 +15,9 @@ internal enum class CameraStopEvidence { CLOSED, NEVER_STARTED }
 internal class CameraAdmissionRegistry {
     private data class Entry(
         val admission: CameraAdmission,
+        var consumer: CameraAdmission = admission,
+        var record: ScanCaptureRecord? = null,
+        var revoked: Boolean = false,
         var close: (() -> Unit)? = null,
         var stop: (((Result<CameraStopEvidence>) -> Unit) -> Unit)? = null,
         var freeze: (() -> Boolean)? = null,
@@ -47,6 +50,8 @@ internal class CameraAdmissionRegistry {
             if (scanHandle != handle || entry != null || !CameraFramePolicy.isValidHandle(handle)) {
                 return@synchronized null
             }
+            if (generation == Long.MAX_VALUE || nextToken == Long.MAX_VALUE) return@synchronized null
+            generation++
             val admission = CameraAdmission(nextToken++, viewId, handle, generation, purpose)
             entry = Entry(admission)
             admission
@@ -69,12 +74,40 @@ internal class CameraAdmissionRegistry {
 
     fun isActive(admission: CameraAdmission): Boolean =
         synchronized(lock) {
-            admission.generation == generation && entry?.admission == admission
+            admission.generation == generation && entry?.let { !it.revoked && it.consumer == admission } == true
         }
+
+    fun associateRecord(physical: CameraAdmission, record: ScanCaptureRecord): Boolean = synchronized(lock) {
+        val current = entry ?: return@synchronized false
+        if (current.admission != physical || record.source.admission != physical || current.record != null || current.revoked) return@synchronized false
+        current.record = record
+        true
+    }
+
+    fun currentConsumer(physical: CameraAdmission): CameraAdmission? = synchronized(lock) {
+        entry?.takeIf { it.admission == physical && !it.revoked }?.consumer
+    }
+
+    fun recordFor(physical: CameraAdmission): ScanCaptureRecord? = synchronized(lock) {
+        entry?.takeIf { it.admission == physical }?.record
+    }
+
+    /** Changes the logical sink, never the physical view, use cases or capture generation. */
+    fun transferConsumer(physical: CameraAdmission, selectedHandle: String): CameraAdmission? = synchronized(lock) {
+        val current = entry ?: return@synchronized null
+        if (current.admission != physical || current.revoked || current.consumer != physical ||
+            current.record?.selectedBinding?.handle != selectedHandle || physical.purpose != CameraPurpose.UNIFIED) return@synchronized null
+        physical.copy(handle = selectedHandle, purpose = CameraPurpose.SHARED_SPEND).also {
+            current.consumer = it; scanHandle = selectedHandle; purpose = it.purpose
+        }
+    }
 
     fun complete(admission: CameraAdmission): Boolean =
         synchronized(lock) {
-            if (entry?.admission != admission || admission.generation != generation) {
+            val current = entry
+            if (current == null || current.admission != admission && current.consumer != admission ||
+                current.record?.let { !it.presentationReleased } == true ||
+                current.record == null && admission.generation != generation) {
                 return@synchronized false
             }
             entry = null
@@ -84,10 +117,12 @@ internal class CameraAdmissionRegistry {
 
     fun release(admission: CameraAdmission): Boolean =
         synchronized(lock) {
-            if (entry?.admission != admission || admission.generation != generation) {
+            val current = entry
+            if (current == null || current.admission != admission && current.consumer != admission ||
+                current.record == null && admission.generation != generation) {
                 return@synchronized false
             }
-            if (admission.purpose != CameraPurpose.UNIFIED) entry = null
+            if (current.record == null && admission.purpose != CameraPurpose.UNIFIED) entry = null
             true
         }
 
@@ -137,6 +172,7 @@ internal class CameraAdmissionRegistry {
     }
 
     fun retireUnifiedStop(receipt: UnifiedCaptureStop): Boolean = synchronized(lock) {
+        if (entry?.record?.let { !it.presentationReleased } == true) return@synchronized false
         if (scanHandle == null && entry == null) return@synchronized true
         if (scanHandle != receipt.handle || purpose != CameraPurpose.UNIFIED) return@synchronized false
         val observed = receipt.admission
@@ -149,6 +185,10 @@ internal class CameraAdmissionRegistry {
     fun clearHandle(handle: String): (() -> Unit)? =
         synchronized(lock) {
             if (scanHandle != handle) return@synchronized null
+            entry?.takeIf { it.record != null }?.let {
+                it.revoked = true
+                return@synchronized it.close
+            }
             scanHandle = null
             val current = entry
             entry = null
@@ -157,7 +197,11 @@ internal class CameraAdmissionRegistry {
 
     fun invalidate(): (() -> Unit)? =
         synchronized(lock) {
-            generation++
+            if (generation < Long.MAX_VALUE) generation++
+            entry?.takeIf { it.record != null }?.let {
+                it.revoked = true
+                return@synchronized it.close
+            }
             scanHandle = null
             val current = entry
             entry = null

@@ -204,6 +204,7 @@ internal class CaptureCallbackEndpoint(
                     withInvocation(Invocation.Retired) { command.run() }
                 }
             } catch (failure: Throwable) {
+                admission.failCapture()
                 faultAndRetire()
                 throw failure
             } finally {
@@ -211,8 +212,9 @@ internal class CaptureCallbackEndpoint(
             }
         }
         if (!accepted) {
-            admission.close()
+            admission.failCapture()
             faultAndRetire()
+            admission.close()
             runRetired(command)
         }
     }
@@ -235,30 +237,47 @@ internal class CaptureCallbackEndpoint(
     override fun analyze(image: ImageProxy) {
         val invocation = invocationContext.get()
         if (invocation !is Invocation.Active || invocation.endpoint !== this ||
-            invocation.captureSerial != captureSerial || invocation.consumerEpoch != consumerEpoch ||
-            !invocation.workerDebt.canRun
+            invocation.captureSerial != captureSerial
         ) {
             image.close()
             return
         }
 
-        val dispatch = synchronized(gate) {
-            if (retired || consumerEpoch != invocation.consumerEpoch) null else {
-                val actor = actorRef?.get()
-                val record = recordRef?.get()
-                if (actor == null || record == null) null else actor to invocation.workerDebt.child(ScanCaptureDebt.IMAGE)
+        val resolution = synchronized(gate) {
+            if (retired || consumerEpoch != invocation.consumerEpoch) FrameResolution.CloseOnly else {
+                val actorReference = actorRef
+                val promoted = actorReference?.let { invocation.workerDebt.promoteImageActor(it) }
+                when {
+                    promoted == null && !invocation.workerDebt.canRun -> FrameResolution.CloseOnly
+                    promoted == null -> FrameResolution.BrokenOwner()
+                    recordRef?.get() == null -> FrameResolution.BrokenOwner(promoted.second)
+                    else -> FrameResolution.Ready(promoted.first, promoted.second)
+                }
             }
         }
-        val actor = dispatch?.first
-        val imageDebt = dispatch?.second
-        if (actor == null || imageDebt == null) {
-            image.close()
-            return
+        when (resolution) {
+            FrameResolution.CloseOnly -> {
+                image.close()
+                return
+            }
+            is FrameResolution.BrokenOwner -> {
+                try {
+                    image.close()
+                } finally {
+                    try {
+                        resolution.imageDebt?.close()
+                    } finally {
+                        faultBrokenOwner(invocation.workerDebt)
+                    }
+                }
+                return
+            }
+            is FrameResolution.Ready -> Unit
         }
 
         var failure: Throwable? = null
         try {
-            actor.onFrame(image, invocation.workerDebt)
+            resolution.actor.onFrame(image, invocation.workerDebt)
         } catch (caught: Throwable) {
             failure = caught
             faultAndRetire()
@@ -267,10 +286,11 @@ internal class CaptureCallbackEndpoint(
             try {
                 image.close()
             } catch (closeFailure: Throwable) {
+                invocation.workerDebt.failCapture()
                 workerLease.fault()
                 if (failure != null) failure.addSuppressed(closeFailure) else throw closeFailure
             } finally {
-                imageDebt.close()
+                resolution.imageDebt.close()
             }
         }
     }
@@ -296,7 +316,17 @@ internal class CaptureCallbackEndpoint(
 
     private fun faultAndRetire() {
         val record = synchronized(gate) { if (retired) null else recordRef?.get() }
+        faultBrokenOwner(record)
+    }
+
+    private fun faultBrokenOwner(record: ScanCaptureRecord?) {
         record?.failCleanup()
+        workerLease.fault()
+        retire()
+    }
+
+    private fun faultBrokenOwner(workerDebt: ScanCaptureRecord.Debt) {
+        workerDebt.failCapture()
         workerLease.fault()
         retire()
     }
@@ -305,9 +335,18 @@ internal class CaptureCallbackEndpoint(
         try {
             withInvocation(Invocation.Retired) { command.run() }
         } catch (failure: Throwable) {
-            workerLease.fault()
+            if (isRetired()) workerLease.fault() else faultAndRetire()
             throw failure
         }
+    }
+
+    private sealed interface FrameResolution {
+        data object CloseOnly : FrameResolution
+        data class BrokenOwner(val imageDebt: ScanCaptureRecord.Debt? = null) : FrameResolution
+        data class Ready(
+            val actor: CaptureFrameActor,
+            val imageDebt: ScanCaptureRecord.Debt,
+        ) : FrameResolution
     }
 
     private sealed interface Invocation {

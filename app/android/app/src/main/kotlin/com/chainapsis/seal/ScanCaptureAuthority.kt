@@ -1,5 +1,7 @@
 package com.chainapsis.seal
 
+import java.lang.ref.WeakReference
+
 /** Public source identity plus exact native physical admission, never a Dart capability. */
 internal data class ScanCaptureSource(
     val rootGeneration: Long, val id: String, val handle: String, val generation: Long,
@@ -14,6 +16,8 @@ internal data class ScanCaptureSource(
 internal enum class ScanCaptureDebt { STARTUP, WORKER, NATIVE, MAIN, IMAGE }
 internal interface ScanCaptureResources {
     fun stop(record: ScanCaptureRecord)
+    /** One finalizer after real camera closure and all admitted app work; never a timeout. */
+    fun appWorkDrained(record: ScanCaptureRecord) {}
     /** Capture/view/use only; implementations must not close the selected custody owner. */
     fun releasePresentation(record: ScanCaptureRecord)
 }
@@ -44,6 +48,7 @@ internal class ScanCaptureRecord(
     private var cameraClosed = false
     private var channelRetired = false
     private var captureUseClosed = false
+    private var appDrainNotified = false
     private var cleanupFault = false
     private var firstFailure: VaultFailureCode? = null
     override val closedAndDrained get() = synchronized(gate) { !cleanupFault && phase in setOf(Phase.CLOSED, Phase.RELEASING, Phase.RELEASED) }
@@ -54,33 +59,70 @@ internal class ScanCaptureRecord(
     val selectedBinding get() = synchronized(gate) { binding }
     val selectedMailbox get() = synchronized(gate) { mailbox }
 
-    inner class Debt internal constructor(private val kind: ScanCaptureDebt, private val admittedEpoch: Long) : AutoCloseable {
+    /** Queued stamps do not retain a capture actor, Activity or custody root. */
+    class Debt internal constructor(record: ScanCaptureRecord, private val kind: ScanCaptureDebt,
+        private val admittedEpoch: Long) : AutoCloseable {
+        private val recordRef = WeakReference(record)
         private var finished = false
-        val canRun get() = synchronized(gate) { !finished && authorized(admittedEpoch) }
-        fun child(kind: ScanCaptureDebt): Debt? = synchronized(gate) {
-            if (finished || cleanupFault || admittedEpoch != epoch || phase !in setOf(Phase.SOURCE_ACTIVE, Phase.SELECTED_ACTIVE, Phase.FENCING)) null
-            else acquire(kind, admittedEpoch)
+        val canRun get(): Boolean {
+            val record = recordRef.get() ?: return false
+            return synchronized(record.gate) { !finished && record.authorized(admittedEpoch) }
+        }
+        fun child(kind: ScanCaptureDebt): Debt? {
+            val record = recordRef.get() ?: throw VaultFailure(VaultFailureCode.STORAGE)
+            return synchronized(record.gate) {
+                if (finished || record.cleanupFault || admittedEpoch != record.epoch || record.phase !in
+                    setOf(Phase.SOURCE_ACTIVE, Phase.SELECTED_ACTIVE, Phase.FENCING)) null
+                else record.acquire(kind, admittedEpoch)
+            }
+        }
+        /** Promotion and IMAGE admission share the epoch-revocation gate. */
+        fun <T : Any> promoteImageActor(reference: WeakReference<T>): Pair<T, Debt>? {
+            val record = recordRef.get() ?: return null
+            return synchronized(record.gate) {
+                if (finished || !record.authorized(admittedEpoch)) return@synchronized null
+                val actor = reference.get() ?: return@synchronized null
+                actor to record.acquire(ScanCaptureDebt.IMAGE, admittedEpoch)
+            }
+        }
+        fun <T : Any> promoteActor(reference: WeakReference<T>): T? {
+            val record = recordRef.get() ?: return null
+            return synchronized(record.gate) {
+                if (finished || !record.authorized(admittedEpoch)) null else reference.get()
+            }
+        }
+        /** Resolve only the weak exact record, never a current root or successor. */
+        fun failCapture() {
+            val record = recordRef.get() ?: return
+            val live = synchronized(record.gate) { !finished }
+            if (live) record.failCleanup()
         }
         override fun close() {
-            synchronized(gate) {
+            val record = recordRef.get() ?: throw VaultFailure(VaultFailureCode.STORAGE)
+            synchronized(record.gate) {
                 if (finished) return
                 finished = true
-                check(debts[kind.ordinal] > 0)
-                debts[kind.ordinal]--
+                check(record.debts[kind.ordinal] > 0)
+                record.debts[kind.ordinal]--
             }
-            progress()
+            record.progress()
         }
     }
 
     fun admit(kind: ScanCaptureDebt, expectedEpoch: Long): Debt? = synchronized(gate) {
         if (!authorized(expectedEpoch)) null else acquire(kind, expectedEpoch)
     }
+
+    /** Cleanup/startup callbacks can promote only this record's retained resource owner. */
+    fun <T : ScanCaptureResources> promoteResources(reference: WeakReference<T>): T? = synchronized(gate) {
+        reference.get()?.takeIf { resources === it && phase != Phase.RELEASED }
+    }
     private fun authorized(expectedEpoch: Long) = !cleanupFault && epoch == expectedEpoch &&
         phase in setOf(Phase.SOURCE_ACTIVE, Phase.SELECTED_ACTIVE)
     private fun acquire(kind: ScanCaptureDebt, admittedEpoch: Long): Debt {
         if (debts[kind.ordinal] == Int.MAX_VALUE) throw VaultFailure(VaultFailureCode.STORAGE)
         debts[kind.ordinal]++
-        return Debt(kind, admittedEpoch)
+        return Debt(this, kind, admittedEpoch)
     }
 
     fun fence(completion: () -> Unit) {
@@ -168,7 +210,11 @@ internal class ScanCaptureRecord(
 
     fun noteFailure(code: VaultFailureCode) = synchronized(gate) { if (firstFailure == null) firstFailure = code }
     fun failCleanup() {
-        synchronized(gate) { cleanupFault = true; phase = Phase.CLOSING; fences.clear() }
+        val owner = synchronized(gate) {
+            cleanupFault = true; phase = Phase.CLOSING; fences.clear()
+            if (stopRequested) null else { stopRequested = true; resources }
+        }
+        stop(owner)
         progress()
     }
     fun observeConcealed(expected: ScanCaptureSource) = observe(expected) { concealed = true }
@@ -238,6 +284,12 @@ internal class ScanCaptureRecord(
                         try { continuation() } catch (_: Exception) { failCleanup() }
                     } }
                     fences.clear()
+                }
+                if (phase == Phase.CLOSING && debts.all { it == 0 } && concealed && endpointRetired && unbound && cameraClosed && !appDrainNotified) {
+                    appDrainNotified = true
+                    resources?.let { owner -> actions.add {
+                        try { owner.appWorkDrained(this) } catch (_: Exception) { failCleanup() }
+                    } }
                 }
                 if (phase == Phase.CLOSING && debts.all { it == 0 } && concealed && endpointRetired && unbound &&
                     cameraClosed && channelRetired && captureUseClosed) phase = Phase.CLOSED
