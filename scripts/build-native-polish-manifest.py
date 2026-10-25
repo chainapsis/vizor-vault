@@ -61,7 +61,12 @@ def main():
                     names = [str(p.relative_to(out)) for p in files]
                     e[key] = names[0] if len(names) == 1 else names
                     e['segments'][key] = names; referenced.update(names)
-                    if metric: e['actual_geometry'][key] = metric
+                    if metric:
+                        if platform == 'android':
+                            metric = dict(metric)
+                            metric['configured_font_scale'] = metric.pop('actual_body_text_scale', None)
+                            metric['rendered_scale_note'] = 'API36 nonlinear font scaling: configured scale is not a measured uniform glyph ratio; see header_geometry font_px.'
+                        e['actual_geometry'][key] = metric
                 else:
                     if platform == 'ios' and 'auth' in sid or platform == 'ios' and sid in {'remove-passcode', 'auto-close-disable-passcode'}:
                         reason = 'Actual devicePasscode access-control probes returned LocalAuthentication -1020 before any OS sheet appeared. No OS pending/denied/error prompt was fabricated.'
@@ -126,6 +131,24 @@ def main():
                           'Android body captures exclude the system IME. FLAG_SECURE was not disabled; OS redacted observations are not accepted prompt images.',
                           'Component fixtures and synthetic custody establish appearance only, not hardware authentication, real-secret accessibility, optical or physical acceptance.'],
                 'images':images,'image_count':len(images),'image_count_by_platform':dict(Counter(i['platform'] for i in images))}
+    supplement = []
+    for platform, platform_states in states.items():
+        for profile, metric in sorted(platform_states.get('dice-base-words', {}).items()):
+            files = sorted((out/platform).glob(f'polish-{platform}-dice-base-words-{profile}-s*.png'),
+                           key=lambda p: int(p.stem.rsplit('-s', 1)[1]))
+            if files:
+                supplement.append({'platform':platform, 'state':'dice-base-words', 'profile':profile,
+                                   'geometry':metric, 'images':[str(f.relative_to(out)) for f in files]})
+    mapping_path = out/'work/source-mapping.json'
+    metadata['source_mapping'] = json.loads(mapping_path.read_text()) if mapping_path.exists() else None
+    metadata['n12_long_header_supplement'] = {'inventory_entry':False,
+        'note':'Public synthetic recomputation-base state, not a wallet backup or new fixed16 inventory ID. Full scroll, actual typography; no automatic font shrinking.',
+        'profiles':supplement}
+    metadata['limits'].extend([
+        'Android configured_font_scale is a setting, not a uniform measured glyph ratio. API36 text roles scale nonlinearly; actual header pixels are retained.',
+        'iOS normal compositor keyboard captures retain actual1170x2532 pixels, separate from375x812/320x568 component profiles.',
+        'Current2031 iOS privacy cover is an actual opaque black native cover in both themes, not a missing capture or fabricated OS sheet.',
+    ])
     counts = {p:{'entries':16,'rendered':sum('missing' not in e for e in es),'missing':sum('missing' in e for e in es)} for p,es in variants.items()}
     merged=[]
     for base in entries:
@@ -142,7 +165,11 @@ def main():
                 if field in e:e[field]={k:[Path(f).name for f in fs] for k,fs in e[field].items()}
             if 'system_keyboard' in e:e['system_keyboard']={k:Path(f).name for k,f in e['system_keyboard'].items()}
         imgs=[{**i,'path':Path(i['path']).name} for i in images if i['platform']==p]
-        write(out/p/'manifest.json',{**metadata,'platform':p,'entries':local,'images':imgs,'image_count':len(imgs),'counts':counts[p]})
+        local_metadata = dict(metadata)
+        local_metadata['n12_long_header_supplement'] = {**metadata['n12_long_header_supplement'],
+            'profiles':[{**row,'images':[Path(name).name for name in row['images']]}
+                        for row in supplement if row['platform'] == p]}
+        write(out/p/'manifest.json',{**local_metadata,'platform':p,'entries':local,'images':imgs,'image_count':len(imgs),'counts':counts[p]})
     parts=['<!doctype html><meta charset="utf-8"><title>Vault native catalogue</title><style>body{font:16px system-ui;margin:32px;background:#eee;color:#182224}section{margin:36px 0}article{background:white;padding:18px;margin:12px 0}.grid{display:flex;gap:12px;flex-wrap:wrap}figure{margin:0;width:240px}img{width:240px;height:auto}figcaption{font-size:13px;margin:8px 0}code{font-size:13px}</style>',
            f'<h1>{html.escape(args.label)} — public fixtures only</h1><p>Product {html.escape(args.source)}. Exactly16 original flow/ID pairs. Click images for original DPR3/full scroll. Missing OS sheets are explicit. iOS dense is measured194.1%, requested200%.</p>']
     for e in merged:
@@ -162,6 +189,13 @@ def main():
                     parts.append('</div>')
             parts.append('</article>')
         parts.append('</section>')
+    parts.append('<section><h2>N12 public recomputation-base supplement</h2><p>Outside the fixed16 inventory. Actual long heading and full-scroll coverage; synthetic input only.</p>')
+    for row in supplement:
+        parts.append('<h3>'+html.escape(row['platform']+' · '+row['profile'])+'</h3><div class="grid">')
+        for name in row['images']:
+            parts.append(f'<figure><a href="{name}"><img loading="lazy" src="{name}"></a></figure>')
+        parts.append('</div>')
+    parts.append('</section>')
     (out/'index.html').write_text('\n'.join(parts))
     (out/'index.md').write_text('# '+args.label+'\n\nOpen [gallery](index.html) and [manifest](manifest.json). Public fixtures only. Product '+args.source+'.\n\n'+json.dumps(counts,indent=2)+'\n')
     print(json.dumps({'counts':counts,'referenced_images':len(images)}))
