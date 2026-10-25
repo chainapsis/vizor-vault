@@ -106,11 +106,6 @@ EXPECTED_DEPENDENCIES = {
         "/usr/lib/libobjc.A.dylib",
         "/usr/lib/libSystem.B.dylib",
         "/System/Library/Frameworks/AVFoundation.framework/AVFoundation",
-        # Bounded camera output and actual native drawable presentation.
-        "/System/Library/Frameworks/CoreImage.framework/CoreImage",
-        "/System/Library/Frameworks/CoreMedia.framework/CoreMedia",
-        "/System/Library/Frameworks/CoreVideo.framework/CoreVideo",
-        "/System/Library/Frameworks/Metal.framework/Metal",
         "/System/Library/Frameworks/QuartzCore.framework/QuartzCore",
         "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
         "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",

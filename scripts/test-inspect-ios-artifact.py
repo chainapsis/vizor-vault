@@ -683,6 +683,33 @@ class StableSnapshotPolicyTests(unittest.TestCase):
 
 
 class LinkagePolicyTests(unittest.TestCase):
+    def test_current_runner_framework_set_matches_native_preview_artifact(self) -> None:
+        runner = inspector.EXPECTED_DEPENDENCIES["Runner"]
+        direct_frameworks = {
+            dependency
+            for dependency in runner
+            if dependency.startswith("/System/Library/Frameworks/")
+        }
+        self.assertEqual(
+            direct_frameworks,
+            {
+                "/System/Library/Frameworks/AVFoundation.framework/AVFoundation",
+                "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+                "/System/Library/Frameworks/CoreText.framework/CoreText",
+                "/System/Library/Frameworks/CryptoKit.framework/CryptoKit",
+                "/System/Library/Frameworks/Foundation.framework/Foundation",
+                "/System/Library/Frameworks/LocalAuthentication.framework/LocalAuthentication",
+                "/System/Library/Frameworks/QuartzCore.framework/QuartzCore",
+                "/System/Library/Frameworks/Security.framework/Security",
+                "/System/Library/Frameworks/UIKit.framework/UIKit",
+            },
+        )
+        self.assertTrue({
+            "/usr/lib/swift/libswiftCoreImage.dylib",
+            "/usr/lib/swift/libswiftMetal.dylib",
+        }.issubset(runner))
+
     def test_exact_observed_linkage_passes_and_is_classified(self) -> None:
         result = inspector.validate_linkage(expected_linkage())
         self.assertEqual(set(result), inspector.EXPECTED_IMAGES)
