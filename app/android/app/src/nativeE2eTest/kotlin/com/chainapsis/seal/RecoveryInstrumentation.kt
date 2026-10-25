@@ -885,12 +885,12 @@ class RecoveryInstrumentation : Instrumentation() {
                     awaitSharedSpendHome()
                 }
                 AppFaultScenario.WRONG_ACCOUNT -> {
-                    awaitFlutter("The request could not be verified. Try scanning again.")
+                    awaitFlutter("Couldn't verify this request")
                     awaitAppFaultRetired(activity)
                 }
                 AppFaultScenario.WRONG_NETWORK,
                 AppFaultScenario.MALFORMED_INPUT -> {
-                    awaitFlutter("The request could not be verified. Try scanning again.")
+                    awaitFlutter("Couldn't verify this request")
                     awaitAppFaultRetired(activity)
                 }
             }
@@ -1035,8 +1035,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 awaitSharedSpendHome()
             } else {
                 awaitFlutter(if (input.expected.getString("expectedTerminal") == "resource_limit")
-                    "This request exceeds the supported limits. Return to your wallet app to prepare a new request."
-                    else "The request could not be verified. Try scanning again.")
+                    "Return to your wallet app to prepare a new request."
+                    else "Couldn't verify this request")
                 if (input.expected.getString("expectedTerminal") == "resource_limit") {
                     clickFlutter("Close request")
                     awaitSharedSpendHome()
@@ -1126,7 +1126,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                     awaitSharedSpendHome()
                 } else {
-                    awaitFlutter("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
+                    awaitFlutter("Return to your wallet app to prepare a new request.")
                     clickFlutter("Close request")
                     awaitSharedSpendHome()
                 }
@@ -1246,7 +1246,7 @@ class RecoveryInstrumentation : Instrumentation() {
             var reviewMatched = false
             if (scenario == SourcePartBoundaryScenario.OVER_SOURCE_LIMIT) {
                 awaitFlutter(
-                    "This request exceeds the supported limits. Return to your wallet app to prepare a new request.",
+                    "Return to your wallet app to prepare a new request.",
                 )
                 awaitAppFaultRetired(activity)
                 clickFlutter("Close request")

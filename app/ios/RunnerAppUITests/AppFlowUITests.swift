@@ -1075,7 +1075,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     if scenario == "review_auth_denied" {
       authenticate("Deny")
-      wait("Request closed. Start a new scan when you are ready.")
+      wait("Request closed")
       try proveSigningFaultReplacement()
       return
     }
@@ -1092,7 +1092,7 @@ final class AppFlowUITests: XCTestCase {
     slideToApprove(currentSharedSigningAction())
     if scenario == "sign_auth_denied" {
       authenticate("Deny")
-      wait("Request closed. Start a new scan when you are ready.")
+      wait("Request closed")
       try proveSigningFaultReplacement()
       return
     }
@@ -1210,7 +1210,7 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
 
     tap("Scan request")
-    wait("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
+    wait("Return to your wallet app to prepare a new request.")
     tap("Close request")
     waitForLockedHome()
     tap("Scan request")
@@ -1227,7 +1227,7 @@ final class AppFlowUITests: XCTestCase {
     for index in 0..<4 {
       tap("Scan request")
       if index == 0 { allowCameraIfPrompted() }
-      wait("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
+      wait("Return to your wallet app to prepare a new request.")
       tap("Close request")
       waitForLockedHome()
       tap("Scan request")
@@ -1250,14 +1250,14 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
 
     let failureMessages = [
-      "This request exceeds the supported limits. Return to your wallet app to prepare a new request.",
-      "The request could not be verified. Try scanning again.",
-      "This request exceeds the supported limits. Return to your wallet app to prepare a new request.",
+      "Return to your wallet app to prepare a new request.",
+      "Couldn't verify this request",
+      "Return to your wallet app to prepare a new request.",
     ]
     for message in failureMessages {
       tap("Scan request")
       wait(message)
-      if message.hasPrefix("This request exceeds the supported limits.") {
+      if message == "Return to your wallet app to prepare a new request." {
         tap("Close request")
         waitForLockedHome()
         tap("Scan request")
@@ -1287,7 +1287,7 @@ final class AppFlowUITests: XCTestCase {
       waitForLockedHome()
       tap("Scan request")
     } else {
-      wait("The request could not be verified. Try scanning again.")
+      wait("Couldn't verify this request")
       tap("Try again")
     }
 
