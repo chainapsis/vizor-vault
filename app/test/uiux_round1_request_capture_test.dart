@@ -36,6 +36,9 @@ import 'support/linked_tex_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 
 const _captureEnabled = bool.fromEnvironment('UIUX_ROUND2_CAPTURE');
+const _round4ShieldingDetailsOnly = bool.fromEnvironment(
+  'UIUX_ROUND4_SHIELDING_DETAILS_ONLY',
+);
 const _source = String.fromEnvironment(
   'VAULT_CAPTURE_SOURCE_REVISION',
   defaultValue: 'working-tree',
@@ -993,6 +996,44 @@ void main() {
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
+
+  if (_round4ShieldingDetailsOnly) {
+    for (final view in _views) {
+      for (final scene in _cases.where((scene) => scene.shieldingInputs > 0)) {
+        testWidgets('round 4 shielding details ${scene.id} ${view.field}', (
+          tester,
+        ) async {
+          _viewport(tester, view);
+          final rig = _Rig(scene);
+          await rig.mount(tester, view);
+          rig.service.emitScanReady(
+            rig.app.requests.operationId!,
+            remainingMs: 120000,
+          );
+          await _pump(tester);
+          await rig.review(tester);
+
+          final details = find.text('Transaction details');
+          await tester.ensureVisible(details);
+          await tester.tap(details);
+          await tester.pumpAndSettle();
+          expect(find.text('Transparent inputs'), findsOneWidget);
+          expect(find.text('${scene.shieldingInputs}'), findsOneWidget);
+          expect(find.text('Shielded output'), findsOneWidget);
+          await _capture(
+            tester,
+            rig,
+            view,
+            '${scene.id}-details',
+            '${scene.shieldingInputs} transparent input(s) in one transaction / support details',
+            note: 'Round 4 changed-label recapture of the production shielding support sheet. Both bottom-inset variants and the full sheet extent are included.',
+          );
+          await rig.dispose(tester);
+        });
+      }
+    }
+    return;
+  }
 
   for (final view in _views) {
     for (final scene in _cases) {
