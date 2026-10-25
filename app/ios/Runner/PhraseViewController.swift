@@ -1,7 +1,7 @@
 import UIKit
 
 let iosPhraseExpiryMessage =
-  "Do not photograph or share this screen. It closes automatically."
+  "This screen closes automatically."
 
 /// Native secret UI. No UITextInput, IME, clipboard, state restoration or
 /// complete-phrase String is used. Screen capture prevention is not promised.

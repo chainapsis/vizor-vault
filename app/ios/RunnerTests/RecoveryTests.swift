@@ -229,7 +229,7 @@ final class RecoveryTests: XCTestCase {
     onMain {
       let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
       let header = IOSSecretWordHeader(
-        title: "Write down the recomputation base",
+        title: "Words before mixing",
         closeLabel: "Close",
         close: {}
       )
@@ -249,12 +249,14 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
-  func testDisabledProtectVaultButtonUsesDedicatedSurfaceWithoutOpacityFade() throws {
+  func testDisabledConfirmBackupButtonUsesDedicatedSurfaceWithoutOpacityFade() throws {
     try IOSRecoveryStyle.registerFonts()
     onMain {
-      let button = IOSRecoveryButton(title: "Protect vault", filled: true)
+      let button = IOSRecoveryButton(title: "Confirm backup", filled: true)
       button.isEnabled = false
-      button.updateConfiguration()
+      // Exercise the handler UIKit installs for a state change; invoking the
+      // subclass override point directly does not call this handler.
+      button.configurationUpdateHandler?(button)
       XCTAssertEqual(button.alpha, 1)
       XCTAssertEqual(button.configuration?.baseForegroundColor?.resolvedColor(with: button.traitCollection),
                      IOSRecoveryStyle.secondary.resolvedColor(with: button.traitCollection))
@@ -265,7 +267,7 @@ final class RecoveryTests: XCTestCase {
 
   func testPhraseExpiryCopyPromisesOnlyAutomaticClosure() {
     XCTAssertEqual(iosPhraseExpiryMessage,
-                   "Do not photograph or share this screen. It closes automatically.")
+                   "This screen closes automatically.")
   }
 
   func testSensitiveAccessibilityFrozenWordCellPublishesItsIndividualValue() {
@@ -279,6 +281,68 @@ final class RecoveryTests: XCTestCase {
     }
   }
   #if VAULT_NATIVE_POLISH_CAPTURE
+  func testPolishRoundFourRecoveryCopyAndGridStatus() throws {
+    func assertStatusBeforeGrid(_ view: UIView) throws {
+      let descendants = NativeRecoveryTestUI.descendants(view)
+      let status = try XCTUnwrap(descendants.compactMap { $0 as? UILabel }.first { $0.text?.hasPrefix("Time remaining ") == true })
+      let column = try XCTUnwrap(status.superview as? UIStackView)
+      var gridContainer: UIView = try XCTUnwrap(descendants.first { $0 is IOSSecretWordGrid })
+      while gridContainer.superview !== column { gridContainer = try XCTUnwrap(gridContainer.superview) }
+      XCTAssertEqual(try XCTUnwrap(column.arrangedSubviews.firstIndex(of: gridContainer)),
+                     try XCTUnwrap(column.arrangedSubviews.firstIndex(of: status)) + 1)
+      XCTAssertTrue(status.accessibilityTraits.contains(.updatesFrequently))
+    }
+    for profile in NativePolishCapture.profiles {
+      for mode in [IOSRecoverySession.Mode.create, .createDice, .restore] {
+        let shown = expectation(description: "public changed recovery screen shown")
+        let done = expectation(description: "public changed recovery screen closed")
+        var ui: NativeRecoveryTestUI!
+        try onMain {
+          let native = RecoveryFaultNative(); native.publicDisplay = true
+          let controller = IOSRecoveryViewController(testMode: mode, native: native,
+            committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+          controller.overrideUserInterfaceStyle = profile.style
+          ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+        }
+        wait(for: [shown], timeout: 8)
+        try onMain {
+          NativePolishCapture.apply(profile, to: ui.controller)
+          try assertStatusBeforeGrid(ui.controller.view)
+          let texts = NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }
+          if mode != .restore {
+            XCTAssertEqual(texts.filter { $0 == iosPhraseExpiryMessage }.count, 1)
+            XCTAssertFalse(texts.contains("Do not photograph or share this screen."))
+          }
+          switch mode {
+          case .create:
+            XCTAssertEqual(texts.filter { $0.contains("Anyone with them can spend") }.count, 1)
+            try NativePolishCapture.record("create-words", profile: profile, controller: ui.controller, test: self)
+            try ui.click("I've written all 24 words")
+            let buttons = NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
+            XCTAssertTrue(buttons.contains { $0.configuration?.title == "Confirm backup" })
+            XCTAssertFalse(buttons.contains { $0.configuration?.title == "Protect vault" })
+            try NativePolishCapture.record("create-confirm", profile: profile, controller: ui.controller, test: self)
+          case .createDice:
+            XCTAssertTrue(texts.contains("Words before mixing"))
+            XCTAssertTrue(texts.contains { $0.contains("not your wallet backup") && $0.contains("ordered physical rolls") })
+            try NativePolishCapture.record("dice-base-words", profile: profile, controller: ui.controller, test: self)
+          case .restore:
+            try NativePolishCapture.record("restore-entry", profile: profile, controller: ui.controller, test: self)
+            try ui.typeAndSubmit("notaword")
+            try assertStatusBeforeGrid(ui.controller.view)
+            try NativePolishCapture.record("restore-invalid", profile: profile, controller: ui.controller, test: self)
+            for _ in 0..<23 { try ui.typeAndSubmit("abandon") }
+            try ui.typeAndSubmit("art")
+            try assertStatusBeforeGrid(ui.controller.view)
+            try NativePolishCapture.record("restore-review", profile: profile, controller: ui.controller, test: self)
+          }
+          ui.hide()
+        }
+        wait(for: [done], timeout: 8)
+      }
+    }
+  }
+
   func testPolishRoundThreeLongHeaderAt320Normal() throws {
     for profile in [
       NativePolishCapture.Profile(name: "compact-light", width: 320, height: 568, style: .light, category: .large),
@@ -1163,7 +1227,7 @@ final class RecoveryTests: XCTestCase {
         XCTAssertTrue(label?.accessibilityTraits.contains(.header) == true)
         XCTAssertNil(target.accessibilityValue)
         switch label?.text {
-        case "Write down the recomputation base" where !baseFocusSeen:
+        case "Words before mixing" where !baseFocusSeen:
           baseFocusSeen = true
           baseFocused.fulfill()
         case "Enter physical dice rolls": entryFocused.fulfill()
@@ -1178,7 +1242,7 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       let descendants = NativeRecoveryTestUI.descendants(ui!.controller.view)
       XCTAssertFalse(descendants.contains { $0 is UITextInput })
-      XCTAssertEqual(descendants.filter { $0.accessibilityLabel?.hasPrefix("Recomputation base word ") == true }.count, 24)
+      XCTAssertEqual(descendants.filter { $0.accessibilityLabel?.hasPrefix("Word before mixing ") == true }.count, 24)
       try ui!.click("I've written all 24 base words")
     }
     wait(for: [entryFocused], timeout: 2)

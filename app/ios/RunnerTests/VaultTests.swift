@@ -629,6 +629,55 @@ private final class RetirementTestPresenter: UIViewController {
 }
 
 final class VaultTests: XCTestCase {
+  func testApplicationSettingsRejectsMalformedArgumentsWithoutOpening() {
+    let invalid: [Any?] = [nil, NSNull(), [:], ["version": 2], ["version": true],
+      ["version": 1.0], ["version": "1"], ["version": 1, "url": "https://example.invalid"],
+      ["version": 1, "package": "another.app"], ["version": 1, "id": "unexpected"]]
+    for arguments in invalid {
+      var replies = 0
+      onMain {
+        XCTAssertTrue(IOSApplicationSettingsLauncher.route(
+          FlutterMethodCall(methodName: "openApplicationSettings", arguments: arguments),
+          open: { _, _ in XCTFail("Malformed input must not open a URL") }, result: { value in
+            replies += 1
+            XCTAssertEqual((value as? FlutterError)?.code, "application_settings_unavailable")
+          }))
+      }
+      XCTAssertEqual(replies, 1)
+    }
+  }
+
+  func testApplicationSettingsOpensOnlyOwnTargetAndCompletesWithNull() {
+    var completion: ((Bool) -> Void)?
+    var replies: [Any?] = []
+    onMain {
+      XCTAssertTrue(IOSApplicationSettingsLauncher.route(
+        FlutterMethodCall(methodName: "openApplicationSettings", arguments: ["version": 1]),
+        open: { url, done in
+          XCTAssertEqual(url.absoluteString, UIApplication.openSettingsURLString)
+          completion = done
+        }, result: { replies.append($0) }))
+      XCTAssertTrue(replies.isEmpty)
+      completion?(true)
+    }
+    XCTAssertEqual(replies.count, 1); XCTAssertNil(replies[0])
+  }
+
+  func testApplicationSettingsFailureIsLocalAndOtherMethodsAreUntouched() {
+    var replies: [Any?] = []
+    onMain {
+      XCTAssertTrue(IOSApplicationSettingsLauncher.route(
+        FlutterMethodCall(methodName: "openApplicationSettings", arguments: ["version": 1]),
+        open: { _, done in done(false) }, result: { replies.append($0) }))
+      XCTAssertFalse(IOSApplicationSettingsLauncher.route(
+        FlutterMethodCall(methodName: "nativeCall", arguments: ["version": 1]),
+        open: { _, _ in XCTFail("Other methods cannot open settings") },
+        result: { _ in XCTFail("Other methods must not be consumed") }))
+    }
+    XCTAssertEqual(replies.count, 1)
+    XCTAssertEqual((replies[0] as? FlutterError)?.code, "application_settings_unavailable")
+  }
+
   #if VAULT_NATIVE_POLISH_CAPTURE
   func testPolishRoundOneEmptyPassphraseKeyboard() throws {
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
@@ -697,6 +746,43 @@ final class VaultTests: XCTestCase {
       onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
     }
   }
+  func testPolishRoundFourPhraseCopy() throws {
+    for profile in NativePolishCapture.profiles {
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
+      onMain { coordinator.didBecomeActive() }; create(coordinator)
+      let shown = expectation(description: "public changed phrase screen shown")
+      let done = expectation(description: "public changed phrase screen closed")
+      var window: UIWindow!, previous: UIWindow?, phrase: IOSPhraseViewController!
+      try polishOnMain {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
+        previous = scene.windows.first { $0.isKeyWindow }
+        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
+        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
+        phrase = IOSPhraseViewController(id: "polish4-phrase", coordinator: coordinator,
+          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
+        phrase.setTestCapture { .safe }; phrase.testScreenFocus = { _ in shown.fulfill() }
+        presenter.present(phrase, animated: false)
+      }
+      wait(for: [shown], timeout: 8)
+      try polishOnMain {
+        let nodes = NativeRecoveryTestUI.descendants(phrase.view)
+        let cells = nodes.compactMap { $0 as? IOSSecretWordCell }
+        guard cells.count == 24, cells.enumerated().allSatisfy({ $0.element.accessibilityValue == ($0.offset == 23 ? "art" : "abandon") }) else {
+          phrase.close(); throw NSError(domain: "NonPublicPhraseCaptureRefused", code: 1)
+        }
+        let texts = nodes.compactMap { ($0 as? UILabel)?.text }
+        XCTAssertEqual(texts.filter { $0.contains("Anyone with these words can spend") }.count, 1)
+        XCTAssertEqual(texts.filter { $0 == iosPhraseExpiryMessage }.count, 1)
+        XCTAssertFalse(texts.contains("Do not photograph or share this screen. It closes automatically."))
+        try NativePolishCapture.record("recovery-words", profile: profile, controller: phrase, test: self)
+        phrase.close()
+      }
+      wait(for: [done], timeout: 8)
+      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    }
+  }
+
   func testPolishRoundOneNativePrivateSurfaces() throws {
     for profile in NativePolishCapture.profiles {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()

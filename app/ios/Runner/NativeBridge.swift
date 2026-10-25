@@ -5,6 +5,30 @@ import LocalAuthentication
 import Security
 import UIKit
 
+/// UI-only launcher. It accepts no caller URL, package, permission or custody command.
+enum IOSApplicationSettingsLauncher {
+  static let failureCode = "application_settings_unavailable"
+
+  @discardableResult
+  static func route(_ call: FlutterMethodCall,
+                    open: (URL, @escaping (Bool) -> Void) -> Void,
+                    result: @escaping FlutterResult) -> Bool {
+    guard call.method == "openApplicationSettings" else { return false }
+    precondition(Thread.isMainThread)
+    func unavailable() {
+      result(FlutterError(code: failureCode, message: "App settings could not be opened.", details: nil))
+    }
+    guard IOSPresentationRequest.read(call.arguments),
+          let url = URL(string: UIApplication.openSettingsURLString) else {
+      unavailable(); return true
+    }
+    open(url) { opened in
+      if opened { result(nil) } else { unavailable() }
+    }
+    return true
+  }
+}
+
 enum IOSSharedSpendResponseFrameRouter {
   typealias Reply = Result<[String: Any], IOSVaultFailure>
   typealias Completion = (String, Reply) -> Void
@@ -1346,6 +1370,9 @@ final class NativeBridge {
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if IOSApplicationSettingsLauncher.route(call, open: { url, completion in
+      UIApplication.shared.open(url, options: [:], completionHandler: completion)
+    }, result: result) { return }
     if !qrPreferencePolicyReady && [
       "startSigningScan", "startVaultReviewScan", "startVaultMultipleRecipientReviewScan",
       "startVaultIndependentTransactionBatchReviewScan", "startVaultAddressScan", "startUnifiedScan", "revealAccount", "nativeCall",

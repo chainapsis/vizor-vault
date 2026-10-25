@@ -3745,7 +3745,7 @@ final class AppFlowUITests: XCTestCase {
       enterRecoveryWord(generatedWords[position - 1])
     }
     XCTAssertEqual(Set(challenges).count, 3)
-    wait("Backup confirmed"); tap("Protect vault")
+    wait("Backup confirmed"); tap("Confirm backup")
     waitForLockedHome()
     XCTAssertFalse(element("Write down your recovery words").exists)
     let createdQrFrames = captureCreationModeAccount("created")
@@ -3795,7 +3795,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Other options"); reveal("Create with physical dice"); tap("Create with physical dice")
 
     var basePages: [Int] = []
-    wait("Write down the recomputation base")
+    wait("Words before mixing")
     let baseWords = readNativeWordGrid(labelPrefix: "Recomputation base word")
     basePages.append(baseWords.count)
     XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
@@ -3829,7 +3829,7 @@ final class AppFlowUITests: XCTestCase {
       enterRecoveryWord(diceWalletWords[position - 1])
     }
     XCTAssertEqual(Set(challenges).count, 3)
-    wait("Backup confirmed"); tap("Protect vault")
+    wait("Backup confirmed"); tap("Confirm backup")
     waitForLockedHome()
 
     tap("Connect a wallet app")
