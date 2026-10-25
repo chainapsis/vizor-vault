@@ -376,9 +376,9 @@ class VaultCoordinatorTest {
             native.activeScan = token.copyOf()
             addressBeginOverride?.copyOf() ?: ByteBuffer.allocate(44).putInt(0).put(token)
                 .putInt(AndroidQrLifetime.TIMED_TAG).putInt(120_000).array()
-        }, native::validateAddressCandidate,
+        }, native::classifyAddressCandidate,
             { cameras.beginScan(it, CameraPurpose.RECEIVE_ADDRESS) },
-            { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { revocations++ }, { "testnet" })
+            { cameras.clearHandle(it)?.invoke() }, native::cancelHandle, { revocations++ }, { 2 })
         val reviewScans = AndroidVaultReviewScan(coordinator, scheduler, { foreground }, { cameras.hasOwner }, { handle ->
             admission.transition {
                 if (registerThrows) throw IllegalStateException()
@@ -1179,6 +1179,7 @@ class VaultCoordinatorTest {
         f.coordinator.verifyAddress(
             ByteArray(32) { 8 },
             "u1test".encodeToByteArray(),
+            2,
             f.scheduler.now() + 120_001,
             addressResults::add,
         )
@@ -1577,7 +1578,7 @@ class VaultCoordinatorTest {
         val capture = CameraAdmission(1, 2, "cc".repeat(32), 0, CameraPurpose.UNIFIED)
         val stopped = UnifiedCaptureStop(capture.handle, capture).transfer(capture)
         val adopted = f.addressScans.adoptCandidate(addressId,
-            AndroidQrLifetimeLease(token, AndroidQrLifetime.Untimed), bytes, stopped).getOrThrow()
+            AndroidQrLifetimeLease(token, AndroidQrLifetime.Untimed), bytes, stopped, 2).getOrThrow()
         bytes.fill(0); token.fill(0)
         assertEquals(0, f.addressBegins)
         assertFalse(f.addressScans.allowsCamera(adopted.handle))
@@ -1599,18 +1600,20 @@ class VaultCoordinatorTest {
     }
 
     @Test fun `address check authenticates only a frozen candidate and distinguishes all ownership results`() {
-        for ((ownership, expected) in listOf(1 to "external", 2 to "internal", 3 to "notOwned")) {
-            val f = fixture(); f.existingVault(); f.native.addressOwnership = ownership
+        for ((verdict, expected) in listOf(1 to "ownedReceive", 2 to "ownedChange", 4 to "foreign")) {
+            val f = fixture(); f.existingVault(); f.native.addressVerdict = verdict
             val handle = addressCandidate(f)
             f.addressScans.verify(addressId) { f.addressResults.add(it) }
             f.scheduler.drain()
             assertEquals(1, f.native.addressVerifications)
             assertTrue(f.auth.reasons.isEmpty())
             val result = f.addressResults.single().getOrThrow()
-            assertEquals(setOf("handle", "network", "accountIndex", "ownership", "address"), result.keys)
+            assertEquals(setOf("handle", "accountIndex", "verdict", "addressKind", "activeNetwork",
+                "detectedNetwork", "receiverMask", "orchardState", "transparentState", "unsupportedMask",
+                "searchLimit", "address"), result.keys)
             assertEquals(handle, result["handle"])
-            assertEquals("testnet", result["network"])
-            assertEquals(expected, result["ownership"])
+            assertEquals("testnet", result["activeNetwork"])
+            assertEquals(expected, result["verdict"])
             assertEquals(syntheticReceiveAddress().decodeToString(), result["address"])
             assertEquals(1, f.native.addressVerifications)
             assertEquals(0, f.native.exports + f.native.signatures + f.native.scans)
@@ -1700,10 +1703,11 @@ class VaultCoordinatorTest {
 
     @Test fun `address result rejects substituted address invalid ownership nonzero tail and unknown status`() {
         val expected = syntheticReceiveAddress()
-        val valid = ByteBuffer.allocate(140).putInt(0).putInt(1).putInt(expected.size).put(expected).array()
-        val malformed = listOf(valid.copyOf().also { it[12] = 1 }, valid.copyOf().also { it[139] = 1 },
-            valid.copyOf().also { ByteBuffer.wrap(it).putInt(4, 4) }, valid.copyOf(139),
-            ByteBuffer.allocate(140).putInt(99).array(), ByteBuffer.allocate(140).putInt(5).putInt(1).array())
+        val valid = addressVerificationPacket(expected)
+        val malformed = listOf(valid.copyOf().also { it[44] = (it[44].toInt() xor 1).toByte() },
+            valid.copyOf().also { it[555] = 1 },
+            valid.copyOf().also { ByteBuffer.wrap(it).putInt(4, 11) }, valid.copyOf(555),
+            ByteBuffer.allocate(556).putInt(99).array(), ByteBuffer.allocate(556).putInt(5).putInt(1).array())
         for (packet in malformed) {
             val f = fixture(); f.existingVault(); addressCandidate(f); f.native.addressPacketOverride = packet
             f.addressScans.verify(addressId) { f.addressResults.add(it) }; f.scheduler.drain(); f.success()
@@ -1721,7 +1725,7 @@ class VaultCoordinatorTest {
                 f.existingVault()
                 f.native.viewingReady = true
                 addressCandidate(f)
-                f.native.addressPacketOverride = ByteBuffer.allocate(140).putInt(status).array()
+                f.native.addressPacketOverride = ByteBuffer.allocate(556).putInt(status).array()
                 f.addressScans.verify(addressId) { f.addressResults.add(it) }
                 f.scheduler.drain()
 

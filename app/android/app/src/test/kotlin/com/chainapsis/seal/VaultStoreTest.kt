@@ -172,6 +172,23 @@ internal class SyntheticVaultExpectations(
 
 internal fun syntheticReceiveAddress() = "utest1fvzgk52v3fykp5lxcm6vcwxwwy0saa2wmfx98y32jxh2rsflug44ehs99n25fupfh5h823w69epmzq52qjrg7g2yk4agf9dnxg3tnue6".encodeToByteArray()
 
+internal fun addressClassification(category: Int = 1, network: Int = 2, kind: Int = 1, mask: Int = 1,
+    status: Int = 0): ByteArray = ByteBuffer.allocate(20).putInt(status)
+    .putInt(if (status == 0) category else 0).putInt(if (status == 0 && category <= 2) network else 0)
+    .putInt(if (status == 0 && category <= 2) kind else 0).putInt(if (status == 0 && category <= 2) mask else 0).array()
+
+internal fun addressVerificationPacket(address: ByteArray = syntheticReceiveAddress(), verdict: Int = 1,
+    orchardState: Int = 1, receiverMask: Int = 1, unsupportedMask: Int = 0,
+    transparentState: Int = 0, searchLimit: Int = 0, activeNetwork: Int = 2,
+    detectedNetwork: Int = 2, kind: Int = 1, status: Int = 0): ByteArray = ByteBuffer.allocate(556).apply {
+    putInt(status)
+    if (status == 0) {
+        putInt(verdict).putInt(kind).putInt(activeNetwork).putInt(detectedNetwork).putInt(receiverMask)
+            .putInt(orchardState).putInt(transparentState).putInt(unsupportedMask).putInt(searchLimit)
+            .putInt(address.size).put(address)
+    }
+}.array()
+
 private fun canonicalSharedSpendResponse(kind: Int): ByteArray {
     require(kind == 3 || kind == 11)
     val fixedFields = if (kind == 3) 4 else 5
@@ -241,7 +258,7 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var spendBuffersWereDirect = true
     val spendBuffers = mutableListOf<ByteBuffer>()
     var addressVerifications = 0
-    var addressOwnership = 1
+    var addressVerdict = 1
     var addressPacketOverride: ByteArray? = null
     var afterAddress: (() -> Unit)? = null
     val addressReferences = mutableListOf<ByteArray>()
@@ -299,13 +316,14 @@ internal class SyntheticVaultNative : VaultNativeAccess {
             packet(if (exportStatus == 0) byteArrayOf(0xa1.toByte(), 0x01) else byteArrayOf(), exportStatus).also(exportPackets::add)
         }
     }
-    override fun validateAddressCandidate(address: ByteArray) = if (address.contentEquals(syntheticReceiveAddress())) 0 else 1
+    override fun classifyAddressCandidate(address: ByteArray) = if (address.contentEquals(syntheticReceiveAddress()))
+        addressClassification() else addressClassification(category = 4)
     override fun verifyAddress(handle: ByteArray, address: ByteArray): ByteArray {
         addressVerifications++
         addressReferences.add(handle); addressReferences.add(address)
         afterAddress?.invoke()
-        return addressPacketOverride?.copyOf() ?: java.nio.ByteBuffer.allocate(140)
-            .putInt(0).putInt(addressOwnership).putInt(address.size).put(address).array()
+        val state = when (addressVerdict) { 2 -> 2; 4 -> 3; else -> 1 }
+        return addressPacketOverride?.copyOf() ?: addressVerificationPacket(address, addressVerdict, state)
     }
     override fun beginReviewScan(): ByteArray {
         scans++

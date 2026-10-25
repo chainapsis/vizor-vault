@@ -58,12 +58,11 @@ const _harnessSourceRevision = String.fromEnvironment(
   defaultValue: 'working-tree',
 );
 
-final _captureFilter =
-    _captureFilterValue
-        .split(',')
-        .map((value) => value.trim())
-        .where((value) => value.isNotEmpty)
-        .toSet();
+final _captureFilter = _captureFilterValue
+    .split(',')
+    .map((value) => value.trim())
+    .where((value) => value.isNotEmpty)
+    .toSet();
 
 const _phoneViewports = <CaptureViewport>[
   (
@@ -129,7 +128,7 @@ Future<Object?> _catalogMetadataCall(MethodCall call) async {
   }
   if (call.method == 'qrAutoCloseRead') {
     return {
-      'version': 1,
+      'version': 2,
       'enabled': false,
       'revision': 1,
       'retryRequired': false,
@@ -202,13 +201,10 @@ AddressVerification _catalogAddressResult(
 ) {
   // Use the exact public Mainnet fixture; a rewritten Testnet prefix would
   // preserve neither the real address checksum nor meaningful review evidence.
-  final source =
-      jsonDecode(
-            File(
-              '../fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json',
-            ).readAsStringSync(),
-          )
-          as Map<String, dynamic>;
+  final source = jsonDecode(
+    File('../fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json')
+        .readAsStringSync(),
+  ) as Map<String, dynamic>;
   final item = (source['cases'] as List)
       .cast<Map<String, dynamic>>()
       .singleWhere((entry) => entry['name'] == name);
@@ -218,10 +214,24 @@ AddressVerification _catalogAddressResult(
       'id': id,
       'verification': {
         'handle': handle,
-        'network': source['network'],
         'accountIndex': 0,
-        'ownership':
-            item['ownership'] == 'not_owned' ? 'notOwned' : item['ownership'],
+        'verdict': item['ownership'] == 'internal'
+            ? 'ownedChange'
+            : item['ownership'] == 'not_owned'
+            ? 'foreign'
+            : 'ownedReceive',
+        'addressKind': 'UA',
+        'activeNetwork': source['network'],
+        'detectedNetwork': source['network'],
+        'receiverMask': 1,
+        'orchardState': item['ownership'] == 'internal'
+            ? 'ownedChange'
+            : item['ownership'] == 'not_owned'
+            ? 'foreign'
+            : 'ownedReceive',
+        'transparentState': 'absent',
+        'unsupportedMask': 0,
+        'searchLimit': 0,
         'address': item['address'],
       },
     },
@@ -260,15 +270,13 @@ Future<_Rig> _problemRig(VaultState state) async {
 
 Future<_Rig> _codedProblemRig(String inspectionCode) async {
   final signer = VaultController(CustodyObservationNative());
-  final vault =
-      MemoryVaultService()
-        ..onInventory =
-            () async => VaultInventory.fromNative({
-              'version': 1,
-              'state': 'unavailable',
-              'recoveryEligible': false,
-              'inspectionCode': inspectionCode,
-            });
+  final vault = MemoryVaultService()
+    ..onInventory = () async => VaultInventory.fromNative({
+      'version': 1,
+      'state': 'unavailable',
+      'recoveryEligible': false,
+      'inspectionCode': inspectionCode,
+    });
   final app = AppController(
     signer,
     passphraseService: PassphraseFake(),
@@ -298,12 +306,10 @@ Future<_Rig> _profileChangedRig() async {
 Future<_Rig> _setupProblemRig({required bool cleanup}) async {
   final signer = VaultController(CustodyObservationNative());
   final vault = MemoryVaultService();
-  final recovery =
-      RecordingRecoveryService()
-        ..onLaunch =
-            cleanup
-                ? () => Future.error(const NativeFailure('vault_storage'))
-                : () async => RecoveryOutcome.completed;
+  final recovery = RecordingRecoveryService()
+    ..onLaunch = cleanup
+        ? () => Future.error(const NativeFailure('vault_storage'))
+        : () async => RecoveryOutcome.completed;
   final app = AppController(
     signer,
     passphraseService: PassphraseFake(),
@@ -377,8 +383,11 @@ Map<String, Object?> _entry({
   return value;
 }
 
-typedef _ExpectedCatalogState =
-    ({String title, String reason, List<String> controls});
+typedef _ExpectedCatalogState = ({
+  String title,
+  String reason,
+  List<String> controls,
+});
 
 final _requestFailureStates = <String, _ExpectedCatalogState>{
   'request-error-expired': (
@@ -562,8 +571,8 @@ void main() {
         final renderedEntry = rendered.putIfAbsent(id, () => {});
         final detailsByViewport =
             renderedEntry['details_sheets'] is Map<String, Object>
-                ? renderedEntry['details_sheets']! as Map<String, Object>
-                : <String, Object>{};
+            ? renderedEntry['details_sheets']! as Map<String, Object>
+            : <String, Object>{};
         detailsByViewport[viewport.name] = details;
         renderedEntry['details_sheets'] = detailsByViewport;
       }
@@ -713,10 +722,9 @@ void main() {
             final signer = VaultController(CustodyObservationNative());
             final preference = _QrPreference(
               state != 'off',
-              outcome:
-                  state == 'refused'
-                      ? QrAutoCloseOutcome.denied
-                      : QrAutoCloseOutcome.committed,
+              outcome: state == 'refused'
+                  ? QrAutoCloseOutcome.denied
+                  : QrAutoCloseOutcome.committed,
             );
             final app = AppController(
               signer,
@@ -842,13 +850,11 @@ void main() {
           viewport,
           (boundary) async {
             final signer = VaultController(CustodyObservationNative());
-            final account =
-                RecordingAccountService()
-                  ..onReveal =
-                      () async => AccountDisplay.fromNative(
-                        fixture(),
-                        lifetime: const UntimedQrLifetime(),
-                      );
+            final account = RecordingAccountService()
+              ..onReveal = () async => AccountDisplay.fromNative(
+                fixture(),
+                lifetime: const UntimedQrLifetime(),
+              );
             final presentation = _CatalogPresentation();
             if (preparing) presentation.pending = Completer<void>();
             final app = AppController(
@@ -898,15 +904,13 @@ void main() {
         return _frame(viewport, boundary, ProductShell(controller: rig.app));
       });
       await capture('address-check-scan', viewport, (boundary) async {
-        final service =
-            RecordingAddressService()
-              ..onStart =
-                  (id) async => AddressScanSession.fromReply({
-                    'version': 1,
-                    'id': id,
-                    'handle': '2'.padLeft(64, '0'),
-                    'lifetime': {'kind': 'untimed'},
-                  }, id);
+        final service = RecordingAddressService()
+          ..onStart = (id) async => AddressScanSession.fromReply({
+            'version': 1,
+            'id': id,
+            'handle': '2'.padLeft(64, '0'),
+            'lifetime': {'kind': 'untimed'},
+          }, id);
         final controller = AddressController(
           service,
           camera: RequestCamera(),
@@ -951,15 +955,13 @@ void main() {
         );
       }, settle: false);
       await capture('address-wrong-network', viewport, (boundary) async {
-        final service =
-            RecordingAddressService()
-              ..onStart =
-                  (id) async => AddressScanSession.fromReply({
-                    'version': 1,
-                    'id': id,
-                    'handle': '3'.padLeft(64, '0'),
-                    'lifetime': {'kind': 'untimed'},
-                  }, id);
+        final service = RecordingAddressService()
+          ..onStart = (id) async => AddressScanSession.fromReply({
+            'version': 1,
+            'id': id,
+            'handle': '3'.padLeft(64, '0'),
+            'lifetime': {'kind': 'untimed'},
+          }, id);
         final controller = AddressController(
           service,
           camera: RequestCamera(),
@@ -987,26 +989,23 @@ void main() {
           ),
         );
       }, settle: false);
-      for (final result
-          in const {
-            'address-check-match': 'rotated_external',
-            'address-check-change': 'internal_change',
-            'address-check-mismatch': 'other_account',
-          }.entries) {
+      for (final result in const {
+        'address-check-match': 'rotated_external',
+        'address-check-change': 'internal_change',
+        'address-check-mismatch': 'other_account',
+      }.entries) {
         await capture(result.key, viewport, (boundary) async {
-          final service =
-              RecordingAddressService()
-                ..onStart = (id) async {
-                  return AddressScanSession.fromReply({
-                    'version': 1,
-                    'id': id,
-                    'handle': '1'.padLeft(64, '0'),
-                    'lifetime': {'kind': 'untimed'},
-                  }, id);
-                }
-                ..onVerify =
-                    (id, handle) async =>
-                        _catalogAddressResult(id, handle, result.value);
+          final service = RecordingAddressService()
+            ..onStart = (id) async {
+              return AddressScanSession.fromReply({
+                'version': 1,
+                'id': id,
+                'handle': '1'.padLeft(64, '0'),
+                'lifetime': {'kind': 'untimed'},
+              }, id);
+            }
+            ..onVerify = (id, handle) async =>
+                _catalogAddressResult(id, handle, result.value);
           final controller = AddressController(
             service,
             camera: RequestCamera(),
@@ -1050,15 +1049,13 @@ void main() {
         'unlock-ios',
       ]) {
         await capture('recovery-$variant', viewport, (boundary) async {
-          final rig =
-              variant == 'exposure'
-                  ? await _rig()
-                  : await _codedProblemRig('IOS-K03');
+          final rig = variant == 'exposure'
+              ? await _rig()
+              : await _codedProblemRig('IOS-K03');
           rig.app.openRecoveryGuide(
-            topic:
-                variant == 'exposure'
-                    ? RecoveryTopic.phraseExposure
-                    : RecoveryTopic.unlockHelp,
+            topic: variant == 'exposure'
+                ? RecoveryTopic.phraseExposure
+                : RecoveryTopic.unlockHelp,
           );
           addTearDown(() {
             rig.app.dispose();
@@ -1068,10 +1065,9 @@ void main() {
             viewport,
             boundary,
             ProductShell(controller: rig.app),
-            platform:
-                variant == 'unlock-ios'
-                    ? TargetPlatform.iOS
-                    : TargetPlatform.android,
+            platform: variant == 'unlock-ios'
+                ? TargetPlatform.iOS
+                : TargetPlatform.android,
           );
         });
       }
@@ -1110,10 +1106,8 @@ void main() {
       );
       await capture('recovery-expired', viewport, (boundary) async {
         final signer = VaultController(CustodyObservationNative());
-        final phrase =
-            RecordingPhraseService()
-              ..onLaunch =
-                  () async => throw const NativeFailure('vault_expired');
+        final phrase = RecordingPhraseService()
+          ..onLaunch = () async => throw const NativeFailure('vault_expired');
         final app = AppController(
           signer,
           phraseService: phrase,
@@ -1218,13 +1212,12 @@ void main() {
           },
         );
       }
-      for (final problem
-          in const {
-            'vault-problem-unavailable': VaultState.unavailable,
-            'vault-problem-missing': VaultState.missing,
-            'vault-problem-corrupt': VaultState.corrupt,
-            'vault-problem-inconsistent': VaultState.inconsistent,
-          }.entries) {
+      for (final problem in const {
+        'vault-problem-unavailable': VaultState.unavailable,
+        'vault-problem-missing': VaultState.missing,
+        'vault-problem-corrupt': VaultState.corrupt,
+        'vault-problem-inconsistent': VaultState.inconsistent,
+      }.entries) {
         await capture(problem.key, viewport, (boundary) async {
           final rig = await _problemRig(problem.value);
           addTearDown(() {
@@ -1234,11 +1227,10 @@ void main() {
           return _frame(viewport, boundary, ProductShell(controller: rig.app));
         });
       }
-      for (final problem
-          in const {
-            'vault-problem-authentication-required': 'IOS-K03',
-            'vault-problem-network-mismatch': 'APP-I09',
-          }.entries) {
+      for (final problem in const {
+        'vault-problem-authentication-required': 'IOS-K03',
+        'vault-problem-network-mismatch': 'APP-I09',
+      }.entries) {
         await capture(problem.key, viewport, (boundary) async {
           final rig = await _codedProblemRig(problem.value);
           addTearDown(() {
@@ -1258,11 +1250,10 @@ void main() {
         });
         return _frame(viewport, boundary, ProductShell(controller: rig.app));
       });
-      for (final problem
-          in const {
-            'vault-problem-setup-unverified': false,
-            'vault-problem-cleanup-uncertain': true,
-          }.entries) {
+      for (final problem in const {
+        'vault-problem-setup-unverified': false,
+        'vault-problem-cleanup-uncertain': true,
+      }.entries) {
         await capture(problem.key, viewport, (boundary) async {
           final rig = await _setupProblemRig(cleanup: problem.value);
           addTearDown(() {
@@ -1283,10 +1274,9 @@ void main() {
           (boundary) async => _reviewFrame(
             viewport,
             boundary,
-            title:
-                scenario.startsWith('migration')
-                    ? 'Review migration'
-                    : 'Review send',
+            title: scenario.startsWith('migration')
+                ? 'Review migration'
+                : 'Review send',
             body: SpendReviewBody(
               review: spendReviewFixture(scenario),
               accountName: AccountDisplayName.defaultAccount0,
@@ -1308,8 +1298,9 @@ void main() {
               canonicalRound: true,
               autoClose: false,
               roundReviewBuilder: switch (scenario) {
-                'batch' =>
-                  (id) => _duplicateMember(service.defaultRoundReview(id)),
+                'batch' => (id) => _duplicateMember(
+                  service.defaultRoundReview(id),
+                ),
                 'voting' => (id) => service.votingRoundReview(id),
                 _ => null,
               },
@@ -1338,16 +1329,15 @@ void main() {
           },
         );
       }
-      for (final failure
-          in const {
-            'request-error-expired': 'expired',
-            'request-error-cancelled': 'cancelled',
-            'request-error-camera-permission': 'camera_permission',
-            'request-error-wrong-network': 'network_mismatch',
-            'request-error-resource-limit': 'resource_limit',
-            'request-error-sapling': 'unsupported_address',
-            'request-error-verification': 'verification_failed',
-          }.entries) {
+      for (final failure in const {
+        'request-error-expired': 'expired',
+        'request-error-cancelled': 'cancelled',
+        'request-error-camera-permission': 'camera_permission',
+        'request-error-wrong-network': 'network_mismatch',
+        'request-error-resource-limit': 'resource_limit',
+        'request-error-sapling': 'unsupported_address',
+        'request-error-verification': 'verification_failed',
+      }.entries) {
         await capture(failure.key, viewport, (boundary) async {
           final service = RecordingSharedSpendService(autoClose: false)
             ..onStart = (_) async => throw NativeFailure(failure.value);
@@ -1973,7 +1963,7 @@ void main() {
         6,
         'address-check-mismatch',
         'mismatch',
-        'Not from this wallet',
+        'Not from Account 0',
         'Reject the address and retry.',
       ),
       shown(
@@ -2017,17 +2007,16 @@ void main() {
         'Scan request',
         'The complete request is being verified before review.',
       ),
-      for (final pair
-          in const [
-            ('slide', 'Review payment'),
-            ('signing', 'Signing'),
-            ('response', 'Response QR'),
-            ('done', 'Done'),
-            ('wrong-network', 'Wrong network'),
-            ('sapling-unsupported', 'Unsupported request'),
-            ('over-limit', 'Request too large'),
-            ('closed', 'Request closed'),
-          ].indexed)
+      for (final pair in const [
+        ('slide', 'Review payment'),
+        ('signing', 'Signing'),
+        ('response', 'Response QR'),
+        ('done', 'Done'),
+        ('wrong-network', 'Wrong network'),
+        ('sapling-unsupported', 'Unsupported request'),
+        ('over-limit', 'Request too large'),
+        ('closed', 'Request closed'),
+      ].indexed)
         absent(
           'Ordinary send',
           pair.$1 + 5,

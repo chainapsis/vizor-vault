@@ -41,6 +41,7 @@ class UnifiedScanCoordinatorTest {
         var input: ByteArray? = null
         var nullAdoption = false
         var validAddress = false
+        val classifications = mutableListOf<ByteArray>()
         var imagePresent = false
         var copyAllowed = true
         var imageClearAllowed = true
@@ -49,7 +50,10 @@ class UnifiedScanCoordinatorTest {
         var selectedKind = ""
         val native = object : UnifiedScanNative {
             override fun begin(): ByteArray = lease(1)
-            override fun validateAddress(address: ByteArray) = if (validAddress) 0 else 1
+            override fun classifyAddress(address: ByteArray) = if (classifications.isNotEmpty())
+                classifications.removeAt(0) else if (validAddress)
+                addressClassification() else addressClassification(category = 4)
+            override fun selectedNetwork() = 2
             override fun adoptAddress(neutral: ByteArray, address: ByteArray): ByteArray? {
                 adopted++; input = address; nativeAfterAdopt?.invoke()
                 return if (nullAdoption) null else lease(2)
@@ -69,7 +73,8 @@ class UnifiedScanCoordinatorTest {
                     "lifetime" to life.channelValue(scheduler.now())) + if (request)
                     mapOf("phase" to "scanning", "stagedFinalCandidate" to false) else emptyMap())
             }
-            override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray, stop: UnifiedStoppedTransfer) = adopt(id, stop, lease.lifetime, false)
+            override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray,
+                stop: UnifiedStoppedTransfer, network: Int) = adopt(id, stop, lease.lifetime, false)
             override fun request(id: String, round: UnifiedRoundAdoption, stop: UnifiedStoppedTransfer, activate: Boolean) = adopt(id, stop, round.lifetime, true)
             override fun current(id: String, selection: String, handle: String) = targetOwned && handle == selectedAlias
             override fun cancel(id: String, selection: String, completion: (Result<Unit>) -> Unit) {
@@ -117,9 +122,40 @@ class UnifiedScanCoordinatorTest {
         repeat(3) { assertFalse(f.freeze("zcash:unsupported")) }
         assertEquals(1, f.events.size)
         assertEquals("unsupported", f.events.single()["phase"])
-        assertEquals(mapOf("code" to "unsupported_qr"), f.events.single()["result"])
+        assertEquals(mapOf("code" to "unsupported_qr", "detectedNetwork" to null), f.events.single()["result"])
         assertEquals(0, f.stops); assertEquals(0, f.adopted)
         assertTrue(f.coordinator.allowsCamera(f.alias))
+    }
+
+    @Test fun guidanceReplacesOnlyDifferentConsecutiveKeysAndKeepsNetworkCause() {
+        val f = Fixture(); f.start()
+        assertFalse(f.freeze("unrelated"))
+        f.classifications += addressClassification(category = 3)
+        assertFalse(f.freeze(" malformed "))
+        f.classifications += addressClassification(category = 2, network = 1)
+        assertFalse(f.freeze("a".repeat(513)))
+        f.classifications += addressClassification(category = 2, network = 2)
+        assertFalse(f.freeze("b".repeat(513)))
+        f.classifications += addressClassification(category = 2, network = 2)
+        assertFalse(f.freeze("c".repeat(513)))
+        assertEquals(
+            listOf("unsupported_qr", "address_malformed", "address_too_long_wrong_network", "address_too_long"),
+            f.events.map { (it["result"] as Map<*, *>)["code"] },
+        )
+        assertEquals(listOf(null, null, "mainnet", "testnet"),
+            f.events.map { (it["result"] as Map<*, *>)["detectedNetwork"] })
+    }
+
+    @Test fun classifierCategoryMustMatchTheCandidateLength() {
+        val short = Fixture(); short.start()
+        short.classifications += addressClassification(category = 2)
+        assertTrue(short.freeze("too short"))
+        assertTrue(short.coordinator.hasCleanupFault)
+
+        val long = Fixture(); long.start()
+        long.classifications += addressClassification(category = 1)
+        assertTrue(long.freeze("a".repeat(513)))
+        assertTrue(long.coordinator.hasCleanupFault)
     }
 
     @Test fun physicalStopAndRenderedHiddenAreIndependentAndReplayOccursOnce() {

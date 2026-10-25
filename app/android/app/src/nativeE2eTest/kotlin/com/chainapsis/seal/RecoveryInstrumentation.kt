@@ -3217,7 +3217,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val title = when (name) {
                 "rotated_external" -> "Receive address verified"
                 "internal_change" -> "This is a change address"
-                else -> "Not from this wallet"
+                else -> "Not from Account 0"
             }
             awaitFlutter(title)
             val expectedAddress = mainNowResult {
@@ -6445,7 +6445,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val title = when (name) {
                 "rotated_external" -> "Receive address verified"
                 "internal_change" -> "This is a change address"
-                else -> "Not from this wallet"
+                else -> "Not from Account 0"
             }
             awaitFlutter(title)
             mainNow {
@@ -6456,7 +6456,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             val item = (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("name") == name }
             revealFlutter(item.getString("address"))
-            for (fact in listOf("Account 0", "Zcash testnet", "Shielded address")) revealFlutter(fact)
+            for (fact in listOf("Account 0", "Zcash testnet", "Unified address")) revealFlutter(fact)
             if (name != "rotated_external") check(flutterNode("Receive address verified") == null)
             if (index > 0) {
                 mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }

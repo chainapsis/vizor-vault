@@ -3207,7 +3207,7 @@ final class AppFlowUITests: XCTestCase {
       tap("Scan request")
       allowCameraIfPrompted()
       let title = name == "rotated_external" ? "Receive address verified" :
-        name == "internal_change" ? "This is a change address" : "Not from this wallet"
+        name == "internal_change" ? "This is a change address" : "Not from Account 0"
       wait(title)
       reveal(cases.first { $0["name"] == name }!["address"]!)
       tap("Hide and return home")
@@ -3613,10 +3613,10 @@ final class AppFlowUITests: XCTestCase {
       tap("Scan address")
       allowCameraIfPrompted()
       let title = name == "rotated_external" ? "Receive address verified" :
-        name == "internal_change" ? "This is a change address" : "Not from this wallet"
+        name == "internal_change" ? "This is a change address" : "Not from Account 0"
       wait(title)
       reveal(cases.first { $0["name"] == name }!["address"]!)
-      for fact in ["Account 0", "Zcash testnet", "Shielded address"] { reveal(fact) }
+      for fact in ["Account 0", "Zcash testnet", "Unified address"] { reveal(fact) }
       if name != "rotated_external" {
         XCTAssertFalse(element("Receive address verified").exists)
       }

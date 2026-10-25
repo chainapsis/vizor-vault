@@ -299,7 +299,7 @@ class CreationModeInstrumentation : Instrumentation() {
         val rotated = (0 until fixture.length()).map { fixture.getJSONObject(it) }
             .single { it.getString("name") == "rotated_external" }
         revealFlutter(rotated.getString("address"))
-        for (fact in listOf("Account 0", "Zcash testnet", "Shielded address")) {
+        for (fact in listOf("Account 0", "Zcash testnet", "Unified address")) {
             revealFlutter(fact)
         }
         clickFlutter("Hide and return home")

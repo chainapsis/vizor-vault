@@ -594,14 +594,14 @@ internal class AndroidVaultCoordinator(
         }, deadline = deadline)
     }
 
-    fun verifyAddress(handle: ByteArray, address: ByteArray, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {
+    fun verifyAddress(handle: ByteArray, address: ByteArray, expectedNetwork: Int, deadline: Long, completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
         val now = scheduler.now()
         val failure = when {
             cleanupFault -> VaultFailureCode.STORAGE
             isBusy -> VaultFailureCode.BUSY
             deadline <= now || deadline - now > 120_000 -> VaultFailureCode.EXPIRED
-            handle.size != 32 || handle.all { it == 0.toByte() } || address.size !in 1..128 -> VaultFailureCode.NATIVE
+            handle.size != 32 || handle.all { it == 0.toByte() } || address.size !in 1..512 || expectedNetwork !in 1..2 -> VaultFailureCode.NATIVE
             else -> null
         }
         if (failure != null) { completion(Result.failure(VaultFailure(failure))); return }
@@ -609,7 +609,7 @@ internal class AndroidVaultCoordinator(
         val ownedAddress = address.copyOf()
         startKeyless(deadline, 120_000, {
             val packet = nativeAccess.verifyAddress(ownedHandle, ownedAddress)
-            VaultAddressVerification.validate(packet, ownedAddress)
+            VaultAddressVerification.validate(packet, ownedAddress, expectedNetwork)
             packet
         }, { ownedHandle.fill(0); ownedAddress.fill(0) }, completion)
     }

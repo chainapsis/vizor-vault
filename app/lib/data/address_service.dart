@@ -35,12 +35,56 @@ class AddressScanSession {
   }
 }
 
-enum AddressOwnership { external, internal, notOwned }
+enum AddressVerdict {
+  ownedReceive,
+  ownedChange,
+  ownedMixed,
+  foreign,
+  inconclusive,
+  partial,
+  mixedMismatch,
+  unsupported,
+  wrongNetwork,
+  unavailableNetwork,
+}
+
+enum AddressKind { ua, p2pkh, p2sh, tex, sapling, sprout }
+
+enum AddressNetwork { mainnet, testnet, regtest }
+
+enum AddressComponentState {
+  absent,
+  ownedReceive,
+  ownedChange,
+  foreign,
+  notFoundInWindow,
+  notChecked,
+}
 
 class AddressVerification {
-  AddressVerification._(this.handle, this.ownership, this._address);
+  AddressVerification._({
+    required this.handle,
+    required this.verdict,
+    required this.kind,
+    required this.activeNetwork,
+    required this.detectedNetwork,
+    required this.receiverMask,
+    required this.orchardState,
+    required this.transparentState,
+    required this.unsupportedMask,
+    required this.searchLimit,
+    required this._address,
+  });
   final String handle;
-  final AddressOwnership ownership;
+  final AddressVerdict verdict;
+  final AddressKind kind;
+  final AddressNetwork activeNetwork;
+  final AddressNetwork detectedNetwork;
+  final int receiverMask;
+  final AddressComponentState orchardState;
+  final AddressComponentState transparentState;
+  final int unsupportedMask;
+  final int searchLimit;
   final Uint8List _address;
   var _closed = false;
   bool get isClosed => _closed;
@@ -62,52 +106,202 @@ class AddressVerification {
         value.length != 3 ||
         !value.keys.every(const {'version', 'id', 'verification'}.contains) ||
         value['version'] is! int ||
-        value['version'] != 1 ||
+        value['version'] != 2 ||
         value['id'] != id) {
       throw const NativeFailure('invalid_address_result');
     }
     final result = value['verification'];
     if (result is! Map ||
-        result.length != 5 ||
+        result.length != 12 ||
         !result.keys.every(
           const {
             'handle',
-            'network',
             'accountIndex',
-            'ownership',
+            'verdict',
+            'addressKind',
+            'activeNetwork',
+            'detectedNetwork',
+            'receiverMask',
+            'orchardState',
+            'transparentState',
+            'unsupportedMask',
+            'searchLimit',
             'address',
           }.contains,
         ) ||
         result['handle'] != handle ||
-        result['network'] != kSignerNetwork ||
         result['accountIndex'] is! int ||
         result['accountIndex'] != 0) {
       throw const NativeFailure('invalid_address_result');
     }
-    final ownership = switch (result['ownership']) {
-      'external' => AddressOwnership.external,
-      'internal' => AddressOwnership.internal,
-      'notOwned' => AddressOwnership.notOwned,
+    final verdict = _enumValue(AddressVerdict.values, result['verdict']);
+    final kind = switch (result['addressKind']) {
+      'UA' => AddressKind.ua,
+      'P2PKH' => AddressKind.p2pkh,
+      'P2SH' => AddressKind.p2sh,
+      'TEX' => AddressKind.tex,
+      'Sapling' => AddressKind.sapling,
+      'Sprout' => AddressKind.sprout,
       _ => null,
     };
+    final active = _enumValue(AddressNetwork.values, result['activeNetwork']);
+    final detected = _enumValue(
+      AddressNetwork.values,
+      result['detectedNetwork'],
+    );
+    final orchard = _enumValue(
+      AddressComponentState.values,
+      result['orchardState'],
+    );
+    final transparent = _enumValue(
+      AddressComponentState.values,
+      result['transparentState'],
+    );
+    final receivers = result['receiverMask'];
+    final unsupported = result['unsupportedMask'];
+    final limit = result['searchLimit'];
     final address = result['address'];
-    // Presentation sanity for the selected single-Orchard profile. Native
-    // canonical decoding and key derivation remain the ownership authority.
-    if (ownership == null ||
+    if (verdict == null ||
+        kind == null ||
+        active == null ||
+        detected == null ||
+        orchard == null ||
+        transparent == null ||
+        receivers is! int ||
+        receivers < 1 ||
+        receivers > 0x1f ||
+        unsupported is! int ||
+        unsupported != (receivers & 0x1c) ||
+        limit is! int ||
         address is! String ||
-        address.length != (kSignerNetwork == 'mainnet' ? 106 : 110) ||
-        !RegExp(
-          '^${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}'
-          r'[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{104}$',
-        ).hasMatch(address)) {
+        address.isEmpty ||
+        address.length > 512 ||
+        !address.codeUnits.every((byte) => byte >= 0x21 && byte <= 0x7e) ||
+        active.name != kSignerNetwork ||
+        !_legalKindMask(kind, receivers) ||
+        !_validStates(
+          verdict,
+          active,
+          detected,
+          receivers,
+          orchard,
+          transparent,
+          unsupported,
+          limit,
+        )) {
       throw const NativeFailure('invalid_address_result');
     }
     return AddressVerification._(
-      handle,
-      ownership,
-      Uint8List.fromList(ascii.encode(address)),
+      handle: handle,
+      verdict: verdict,
+      kind: kind,
+      activeNetwork: active,
+      detectedNetwork: detected,
+      receiverMask: receivers,
+      orchardState: orchard,
+      transparentState: transparent,
+      unsupportedMask: unsupported,
+      searchLimit: limit,
+      address: Uint8List.fromList(ascii.encode(address)),
     );
   }
+}
+
+T? _enumValue<T extends Enum>(List<T> values, Object? raw) {
+  if (raw is! String) return null;
+  for (final value in values) {
+    if (value.name == raw) return value;
+  }
+  return null;
+}
+
+bool _legalKindMask(AddressKind kind, int mask) => switch (kind) {
+  AddressKind.ua =>
+    mask >= 1 && mask <= 0x1f && mask & 0x15 != 0 && mask & 0x0a != 0x0a,
+  AddressKind.p2pkh || AddressKind.tex => mask == 2,
+  AddressKind.p2sh => mask == 8,
+  AddressKind.sapling => mask == 4,
+  AddressKind.sprout => mask == 16,
+};
+
+bool _validStates(
+  AddressVerdict verdict,
+  AddressNetwork active,
+  AddressNetwork detected,
+  int receivers,
+  AddressComponentState orchard,
+  AddressComponentState transparent,
+  int unsupported,
+  int limit,
+) {
+  final hasO = receivers & 1 != 0, hasT = receivers & 2 != 0;
+  if (hasO == (orchard == AddressComponentState.absent) ||
+      orchard == AddressComponentState.notFoundInWindow ||
+      hasT == (transparent == AddressComponentState.absent) ||
+      transparent == AddressComponentState.foreign) {
+    return false;
+  }
+  if (detected == AddressNetwork.regtest || detected != active) {
+    return verdict ==
+            (detected == AddressNetwork.regtest
+                ? AddressVerdict.unavailableNetwork
+                : AddressVerdict.wrongNetwork) &&
+        orchard ==
+            (hasO
+                ? AddressComponentState.notChecked
+                : AddressComponentState.absent) &&
+        transparent ==
+            (hasT
+                ? AddressComponentState.notChecked
+                : AddressComponentState.absent) &&
+        limit == 0;
+  }
+  if (hasO &&
+          !const {
+            AddressComponentState.ownedReceive,
+            AddressComponentState.ownedChange,
+            AddressComponentState.foreign,
+          }.contains(orchard) ||
+      hasT &&
+          !const {
+            AddressComponentState.ownedReceive,
+            AddressComponentState.ownedChange,
+            AddressComponentState.notFoundInWindow,
+          }.contains(transparent) ||
+      (hasT ? limit != 256 : limit != 0)) {
+    return false;
+  }
+  final states = [if (hasO) orchard, if (hasT) transparent];
+  final AddressVerdict reduced;
+  if (unsupported == 0 &&
+      states.every(
+        (state) =>
+            state == AddressComponentState.ownedReceive ||
+            state == AddressComponentState.ownedChange,
+      )) {
+    reduced =
+        states.every((state) => state == AddressComponentState.ownedReceive)
+        ? AddressVerdict.ownedReceive
+        : states.every((state) => state == AddressComponentState.ownedChange)
+        ? AddressVerdict.ownedChange
+        : AddressVerdict.ownedMixed;
+  } else if (hasO && orchard == AddressComponentState.foreign) {
+    reduced = receivers == 1
+        ? AddressVerdict.foreign
+        : AddressVerdict.mixedMismatch;
+  } else if (unsupported != 0 &&
+      states.any(
+        (state) =>
+            state == AddressComponentState.ownedReceive ||
+            state == AddressComponentState.ownedChange,
+      )) {
+    reduced = AddressVerdict.partial;
+  } else if (!hasO && !hasT) {
+    reduced = AddressVerdict.unsupported;
+  } else {
+    reduced = AddressVerdict.inconclusive;
+  }
+  return verdict == reduced;
 }
 
 abstract interface class AddressService {

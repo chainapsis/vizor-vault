@@ -440,15 +440,16 @@ final class NativeBridge {
     cancelNeutral: { [unowned self] token in
       self.rustAdmission.transition { vault_native_cancel_handle(token) }
     },
-    validateAddress: { [unowned self] bytes in
+    classifyAddress: { [unowned self] bytes in
       var owned = bytes
       defer { owned.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
       return self.rustAdmission.transition {
         owned.withUnsafeBufferPointer {
-          vault_address_validate_candidate($0.baseAddress, $0.count) == 0
+          IOSAddressClassification.classify($0)
         }
-      }
+      } ?? nil
     },
+    selectedNetwork: { IOSVaultNetwork.selected },
     registerCamera: { [unowned self] handle in
       self.rustAdmission.transition {
         self.cameraAdmissions.beginScan(handle, purpose: .unified)
@@ -461,10 +462,10 @@ final class NativeBridge {
     completeCamera: { [unowned self] admission in
       self.cameraAdmissions.complete(admission)
     },
-    adoptAddress: { [unowned self] id, native, lifetime, root, frame, stopped in
+    adoptAddress: { [unowned self] id, native, lifetime, root, frame, stopped, network in
       self.addressScans.adoptUnified(
         id: id, native: native, originalLifetime: lifetime,
-        storageOwner: root, candidate: frame, stopped: stopped)
+        storageOwner: root, candidate: frame, stopped: stopped, network: network)
     },
     adoptRound: { [unowned self] id, native, lifetime, root, stopped in
       let adopted = self.signingRounds.adoptUnified(
@@ -1611,7 +1612,7 @@ final class NativeBridge {
       }
       addressScans.verify(id: id) { completion in
         switch completion {
-        case .success(let verification): result(["version": 1, "id": id, "verification": verification])
+        case .success(let verification): result(["version": 2, "id": id, "verification": verification])
         case .failure(let failure): result(Self.flutterError(code: failure.channelCode, message: "Address verification did not complete."))
         }
       }

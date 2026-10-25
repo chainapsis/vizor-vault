@@ -1,4 +1,4 @@
-//! Bounded, viewing-only address checks. Not wired into the mobile ABI yet.
+//! Bounded, viewing-only address checks used by the mobile address ABI.
 //!
 //! Numeric values follow the reviewed address-result contract. Evidence validation
 //! checks consistency, not cryptographic authority; only `verify_address` derives

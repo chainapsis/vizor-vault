@@ -52,7 +52,8 @@ UnifiedScanSelection _selection(
         'lifetime': _lifetime(timed, remaining),
     },
     if (kind == 'request') 'requestState': requestState,
-      if (kind == 'request') 'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+    if (kind == 'request')
+      'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
   },
   session,
   session.lifetime,
@@ -67,18 +68,19 @@ UnifiedScanEvent _event(
   String? handle,
   int? generation,
   String errorCode = 'native',
+  String guidanceCode = 'unsupported_qr',
+  String? detectedNetwork,
 }) => UnifiedScanEvent.fromNative({
   'version': 1,
   'id': id ?? session.id,
   'handle': handle ?? session.handle,
   'generation': generation ?? session.generation,
   'phase': phase,
-  'result':
-      phase == 'unsupported'
-          ? {'code': 'unsupported_qr'}
-          : phase == 'error'
-          ? {'code': errorCode}
-          : {'lifetime': _lifetime(timed, remaining)},
+  'result': phase == 'unsupported'
+      ? {'code': guidanceCode, 'detectedNetwork': detectedNetwork}
+      : phase == 'error'
+      ? {'code': errorCode}
+      : {'lifetime': _lifetime(timed, remaining)},
 });
 
 final class _Camera implements CameraService {
@@ -353,16 +355,48 @@ void main() {
   );
 
   test(
+    'inactive scanning keeps only the newest guidance before resume',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      value.controller.onLifecycle(AppLifecycleState.inactive);
+      value.service.eventsController.add(
+        _event(value.service.session, 'unsupported'),
+      );
+      value.service.eventsController.add(
+        _event(
+          value.service.session,
+          'unsupported',
+          guidanceCode: 'address_malformed',
+        ),
+      );
+      value.service.eventsController.add(
+        _event(
+          value.service.session,
+          'unsupported',
+          guidanceCode: 'address_too_long_wrong_network',
+          detectedNetwork: 'mainnet',
+        ),
+      );
+
+      expect(value.controller.message, isNull);
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+      expect(
+        value.controller.message,
+        'This address is for Mainnet and is too long to check. '
+        'Switch to Mainnet in Settings and ask your wallet app for a shorter address before scanning again.',
+      );
+      await value.controller.close();
+    },
+  );
+
+  test(
     'terminal error retains fixed message and support code after cleanup',
     () async {
       final value = rig();
       await value.controller.start();
       value.service.eventsController.add(
-        _event(
-          value.service.session,
-          'error',
-          errorCode: 'network_mismatch',
-        ),
+        _event(value.service.session, 'error', errorCode: 'network_mismatch'),
       );
       await _flush();
 
@@ -402,11 +436,7 @@ void main() {
   });
 
   test('camera failures retain the producer finite code set', () async {
-    for (final testCase in <({
-      String source,
-      String support,
-      String message,
-    })>[
+    for (final testCase in <({String source, String support, String message})>[
       (
         source: 'camera_inactive',
         support: 'camera_inactive',
@@ -475,42 +505,44 @@ void main() {
     }
   });
 
-  test('unknown camera values and payloads retain only protocol failure', (
-    ) async {
-    for (final result in <Map<String, dynamic>>[
-      {'ok': false, 'error': 'vendor_camera_payload'},
-      {
-        'ok': false,
-        'error': 'camera_unavailable',
-        'payload': 'secret camera details',
-      },
-    ]) {
-      final value = rig();
-      await value.controller.start();
-      value.controller.acceptCameraResult(
-        value.service.session.id,
-        value.service.session.handle,
-        result,
-      );
-      await _flush();
-      expect(
-        value.controller.terminalFailure?.supportCode,
-        'invalid_camera_result',
-      );
-      expect(
-        value.controller.terminalFailure?.message,
-        UnifiedScanController.invalidCameraResultMessage,
-      );
-      expect(
-        value.controller.terminalFailure?.message,
-        isNot(contains('secret camera details')),
-      );
-      expect(
-        value.controller.terminalFailure?.supportCode,
-        isNot(contains('vendor_camera_payload')),
-      );
-    }
-  });
+  test(
+    'unknown camera values and payloads retain only protocol failure',
+    () async {
+      for (final result in <Map<String, dynamic>>[
+        {'ok': false, 'error': 'vendor_camera_payload'},
+        {
+          'ok': false,
+          'error': 'camera_unavailable',
+          'payload': 'secret camera details',
+        },
+      ]) {
+        final value = rig();
+        await value.controller.start();
+        value.controller.acceptCameraResult(
+          value.service.session.id,
+          value.service.session.handle,
+          result,
+        );
+        await _flush();
+        expect(
+          value.controller.terminalFailure?.supportCode,
+          'invalid_camera_result',
+        );
+        expect(
+          value.controller.terminalFailure?.message,
+          UnifiedScanController.invalidCameraResultMessage,
+        );
+        expect(
+          value.controller.terminalFailure?.message,
+          isNot(contains('secret camera details')),
+        );
+        expect(
+          value.controller.terminalFailure?.supportCode,
+          isNot(contains('vendor_camera_payload')),
+        );
+      }
+    },
+  );
 
   test(
     'explicit and lifecycle closes stay notice-free and ignore late error',

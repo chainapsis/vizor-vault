@@ -5,14 +5,16 @@ import java.util.Locale
 
 internal interface UnifiedScanNative {
     fun begin(): ByteArray?
-    fun validateAddress(address: ByteArray): Int
+    fun classifyAddress(address: ByteArray): ByteArray
+    fun selectedNetwork(): Int
     fun adoptAddress(neutral: ByteArray, address: ByteArray): ByteArray?
     fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray?
     fun cancel(neutral: ByteArray): Int
 }
 
 internal interface UnifiedScanTarget {
-    fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray, stop: UnifiedStoppedTransfer): Result<Map<String, Any?>>
+    fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray, stop: UnifiedStoppedTransfer,
+        network: Int): Result<Map<String, Any?>>
     fun request(id: String, round: UnifiedRoundAdoption, stop: UnifiedStoppedTransfer, activate: Boolean): Result<Map<String, Any?>>
     fun current(id: String, selection: String, handle: String): Boolean
     fun cancel(id: String, selection: String, completion: (Result<Unit>) -> Unit)
@@ -47,7 +49,7 @@ internal class AndroidUnifiedScanCoordinator(
     private data class Key(val id: String, val handle: String, val generation: Long) {
         fun base(): Map<String, Any?> = mapOf("version" to 1, "id" to id, "handle" to handle, "generation" to generation)
     }
-    private class Operation(val key: Key, val token: ByteArray, val lifetime: AndroidQrLifetime) {
+    private class Operation(val key: Key, val token: ByteArray, val lifetime: AndroidQrLifetime, val network: Int) {
         var phase = Phase.SCANNING
         var frame: ByteArray? = null
         var frameAdmission: CameraAdmission? = null
@@ -55,7 +57,7 @@ internal class AndroidUnifiedScanCoordinator(
         var stopped: Result<UnifiedCaptureStop>? = null
         var stopping = false
         var cameraRetired = false
-        var unsupported = false
+        var lastGuidance: Pair<String, String?>? = null
         var transferRunning = false
         var selection: String? = null
         var selectedHandle: String? = null
@@ -95,7 +97,12 @@ internal class AndroidUnifiedScanCoordinator(
             if (failure !is VaultBeginRejection) fault = true
             throw failure
         }
-        val current = Operation(key, begun.lease, begun.lifetime).also { operation = it }
+        val network = native.selectedNetwork()
+        if (network !in 1..2) {
+            native.cancel(begun.lease)
+            fail(VaultFailureCode.NATIVE)
+        }
+        val current = Operation(key, begun.lease, begun.lifetime, network).also { operation = it }
         try {
             if (!registerCamera(alias)) fail(VaultFailureCode.BUSY)
             if (!beginKeepAwake(id)) fail(VaultFailureCode.BUSY)
@@ -124,17 +131,29 @@ internal class AndroidUnifiedScanCoordinator(
             if (bytes.size > CameraFramePolicy.MAX_FRAGMENT_BYTES) { retire(current, VaultFailureCode.RESOURCE_LIMIT); return true }
             val request = bytes.size >= 9 && bytes.all { it.toInt() in 0..127 } &&
                 bytes.toString(Charsets.US_ASCII).startsWith("ur:bytes/") && bytes.none { it.toInt() in 65..90 }
-            val address = if (!request && bytes.size in 1..128 && bytes.all { it.toInt() in 0..127 }) {
-                when (val status = native.validateAddress(bytes)) {
-                    0 -> true
-                    1, 11 -> false
-                    else -> { retire(current, unifiedFailure(status)); return true }
+            var classifiedInput = false
+            val address = if (!request && bytes.size in 1..4096 && bytes.all { it.toInt() in 0..0x7f }) {
+                classifiedInput = true
+                val classified = VaultAddressClassification.parse(native.classifyAddress(bytes), bytes.size)
+                if (classified.status != 0) {
+                    if (classified.status == 1) false
+                    else { retire(current, unifiedFailure(classified.status)); return true }
+                } else when (classified.category) {
+                    1 -> true
+                    2 -> { guidance(current, sizeGuidance(classified.detectedNetwork, current.network)); false }
+                    3 -> { guidance(current, "address_malformed" to null); false }
+                    4 -> { guidance(current, "unsupported_qr" to null); false }
+                    else -> fail(VaultFailureCode.STORAGE)
                 }
             } else false
             if (!request && !address) {
-                if (!current.unsupported) { current.unsupported = true; emit(current, "unsupported", mapOf("code" to "unsupported_qr")) }
+                if (!classifiedInput && bytes.size <= 4096 && bytes.any { it.toInt() !in 0x21..0x7e }) {
+                    guidance(current, "unsupported_qr" to null)
+                }
                 return false
             }
+            if (address && bytes.size > 512) fail(VaultFailureCode.STORAGE)
+            current.lastGuidance = null
             current.frame = bytes; retained = true
             current.frameAdmission = admission
             current.inputSelection = if (request) "request" else "address"
@@ -203,7 +222,9 @@ internal class AndroidUnifiedScanCoordinator(
                     if (lease.lease.contentEquals(current.token)) fail(VaultFailureCode.STORAGE)
                     current.selection = selection
                     val tightened = tighten(current.lifetime, lease.lifetime)
-                    AndroidQrLifetimeLease(lease.lease, tightened).let { target.address(current.key.id, it, bytes, stopped).getOrThrow() } to null
+                    AndroidQrLifetimeLease(lease.lease, tightened).let {
+                        target.address(current.key.id, it, bytes, stopped, current.network).getOrThrow()
+                    } to null
                 }
             }
             val handle = unifiedIdentity(session.first["handle"])?.takeIf { it != current.key.handle } ?: fail(VaultFailureCode.STORAGE)
@@ -298,10 +319,24 @@ internal class AndroidUnifiedScanCoordinator(
     }
     fun unsupported(handle: String) {
         scheduler.requireMain()
-        operation?.takeIf { it.key.handle == handle && it.phase == Phase.SCANNING && !it.unsupported }?.let {
-            it.unsupported = true
-            emit(it, "unsupported", mapOf("code" to "unsupported_qr"))
+        operation?.takeIf { it.key.handle == handle && it.phase == Phase.SCANNING }?.let {
+            guidance(it, "unsupported_qr" to null)
         }
+    }
+
+    private fun sizeGuidance(detected: Int, selected: Int): Pair<String, String?> = when {
+        detected == 3 -> "address_too_long_unavailable_network" to "regtest"
+        detected == selected -> "address_too_long" to if (detected == 1) "mainnet" else "testnet"
+        detected in 1..2 -> "address_too_long_wrong_network" to if (detected == 1) "mainnet" else "testnet"
+        else -> fail(VaultFailureCode.STORAGE)
+    }
+
+    private fun guidance(current: Operation, value: Pair<String, String?>) {
+        live(current)
+        if (native.selectedNetwork() != current.network) fail(VaultFailureCode.STORAGE)
+        if (current.lastGuidance == value) return
+        current.lastGuidance = value
+        emit(current, "unsupported", mapOf("code" to value.first, "detectedNetwork" to value.second))
     }
     fun unpublished(id: String) { scheduler.requireMain(); operation?.takeIf { it.key.id == id }?.let {
         it.unpublished = true; retire(it, VaultFailureCode.CANCELLED)

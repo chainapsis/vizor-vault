@@ -22,8 +22,9 @@ final class IOSAddressVerificationInput {
   private var handle: VaultNativeToken
   private var closed = false
   private let candidate: IOSAddressBytes
-  init(_ handle: VaultNativeToken, _ candidate: UnsafeBufferPointer<UInt8>) {
-    self.handle = handle; self.candidate = IOSAddressBytes(candidate)
+  let expectedNetwork: UInt32
+  init(_ handle: VaultNativeToken, _ candidate: UnsafeBufferPointer<UInt8>, expectedNetwork: UInt32) {
+    self.handle = handle; self.candidate = IOSAddressBytes(candidate); self.expectedNetwork = expectedNetwork
   }
   func withToken<T>(_ body: (VaultNativeToken) -> T) -> T? {
     lock.lock()
@@ -46,44 +47,155 @@ final class IOSAddressVerificationInput {
   deinit { close() }
 }
 
-final class IOSAddressVerificationResult {
-  private let ownership: UInt32
-  private let address: IOSAddressBytes
-  private init(_ ownership: UInt32, _ address: UnsafeBufferPointer<UInt8>) {
-    self.ownership = ownership; self.address = IOSAddressBytes(address)
+struct IOSAddressClassification: Equatable {
+  let status: UInt32
+  let category: UInt32
+  let detectedNetwork: UInt32
+  let addressKind: UInt32
+  let receiverMask: UInt32
+
+  static func classify(_ bytes: UnsafeBufferPointer<UInt8>) -> IOSAddressClassification? {
+    var native = vault_address_classify_candidate(bytes.baseAddress, bytes.count)
+    defer { withUnsafeMutableBytes(of: &native) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    guard let result = accept(status: native.status, category: native.category,
+                              detectedNetwork: native.detected_network, addressKind: native.address_kind,
+                              receiverMask: native.receiver_mask),
+          result.accepts(candidateLength: bytes.count) else { return nil }
+    return result
   }
-  static func accept(_ result: inout VaultAddressVerificationResult, expected: UnsafeBufferPointer<UInt8>) -> Result<IOSAddressVerificationResult, IOSVaultFailure> {
-    let status = result.status, ownership = result.ownership, count = result.address_len
-    return withUnsafeBytes(of: &result.canonical_address) { bytes in
+
+  static func accept(status: UInt32, category: UInt32, detectedNetwork: UInt32,
+                     addressKind: UInt32, receiverMask: UInt32) -> IOSAddressClassification? {
+    if status != 0 {
+      guard [UInt32(1), 7, 9, 13].contains(status), category == 0,
+            detectedNetwork == 0, addressKind == 0, receiverMask == 0 else { return nil }
+      return IOSAddressClassification(status: status, category: 0, detectedNetwork: 0,
+                                      addressKind: 0, receiverMask: 0)
+    }
+    guard (1...4).contains(category) else { return nil }
+    if category >= 3 {
+      guard detectedNetwork == 0, addressKind == 0, receiverMask == 0 else { return nil }
+    } else {
+      guard (1...3).contains(detectedNetwork), legalAddressKindMask(addressKind, receiverMask),
+            category != 2 || addressKind == 1 else { return nil }
+    }
+    return IOSAddressClassification(status: status, category: category,
+                                    detectedNetwork: detectedNetwork, addressKind: addressKind,
+                                    receiverMask: receiverMask)
+  }
+
+  func accepts(candidateLength: Int) -> Bool {
+    if status != 0 { return true }
+    guard (1...4096).contains(candidateLength) else { return false }
+    return category == 1 ? candidateLength <= 512 : category != 2 || candidateLength > 512
+  }
+}
+
+final class IOSAddressVerificationResult {
+  private let verdict: UInt32
+  private let addressKind: UInt32
+  private let activeNetwork: UInt32
+  private let detectedNetwork: UInt32
+  private let receiverMask: UInt32
+  private let orchardState: UInt32
+  private let transparentState: UInt32
+  private let unsupportedMask: UInt32
+  private let searchLimit: UInt32
+  private let address: IOSAddressBytes
+  private init(_ values: [UInt32], _ address: UnsafeBufferPointer<UInt8>) {
+    verdict = values[0]; addressKind = values[1]; activeNetwork = values[2]
+    detectedNetwork = values[3]; receiverMask = values[4]; orchardState = values[5]
+    transparentState = values[6]; unsupportedMask = values[7]; searchLimit = values[8]
+    self.address = IOSAddressBytes(address)
+  }
+  static func accept(_ result: inout VaultAddressVerificationResult,
+                     expected: UnsafeBufferPointer<UInt8>, expectedNetwork: UInt32) -> Result<IOSAddressVerificationResult, IOSVaultFailure> {
+    let values = [result.verdict, result.address_kind, result.active_network, result.detected_network,
+                  result.receiver_mask, result.orchard_state, result.transparent_state,
+                  result.unsupported_mask, result.search_limit]
+    let status = result.status, count = result.address_len
+    return withUnsafeBytes(of: &result.original_address) { bytes in
       guard status == 0 else {
-        guard [UInt32(1), 2, 4, 5, 9, 14, 15].contains(status), ownership == 0,
-              count == 0, bytes.allSatisfy({ $0 == 0 }) else { return .failure(.storage) }
-        if status == 14 || status == 15 { return .failure(.unavailable) }
+        guard [UInt32(1), 2, 4, 5, 7, 9, 14, 15].contains(status),
+              values.allSatisfy({ $0 == 0 }), count == 0,
+              bytes.allSatisfy({ $0 == 0 }) else { return .failure(.storage) }
+        if [UInt32(7), 14, 15].contains(status) { return .failure(.unavailable) }
         return .failure(status == 5 ? .expired : (status == 4 ? .busy : .native))
       }
-      guard [UInt32(1), 2, 3].contains(ownership), (1...128).contains(count),
+      guard validateVerification(values, expectedNetwork: expectedNetwork), (1...512).contains(count),
             Int(count) == expected.count,
+            expected.allSatisfy({ (0x21...0x7e).contains($0) }),
             bytes.prefix(expected.count).elementsEqual(expected),
             bytes.dropFirst(expected.count).allSatisfy({ $0 == 0 }) else { return .failure(.storage) }
-      return .success(IOSAddressVerificationResult(ownership, expected))
+      return .success(IOSAddressVerificationResult(values, expected))
     }
   }
-  func copy() -> IOSAddressVerificationResult? { address.withBytes { IOSAddressVerificationResult(ownership, $0) } }
+  func copy() -> IOSAddressVerificationResult? {
+    let values = [verdict, addressKind, activeNetwork, detectedNetwork, receiverMask,
+                  orchardState, transparentState, unsupportedMask, searchLimit]
+    return address.withBytes { IOSAddressVerificationResult(values, $0) }
+  }
   func presentation(handle: String) -> [String: Any]? {
-    let network: String
-    switch vault_signer_network() {
-    case 1: network = "mainnet"
-    case 2: network = "testnet"
-    default: return nil
-    }
+    let verdicts = [1: "ownedReceive", 2: "ownedChange", 3: "ownedMixed", 4: "foreign",
+                    5: "inconclusive", 6: "partial", 7: "mixedMismatch", 8: "unsupported",
+                    9: "wrongNetwork", 10: "unavailableNetwork"]
+    let kinds = [1: "UA", 2: "P2PKH", 3: "P2SH", 4: "TEX", 5: "Sapling", 6: "Sprout"]
+    let networks = [1: "mainnet", 2: "testnet", 3: "regtest"]
+    let states = [0: "absent", 1: "ownedReceive", 2: "ownedChange", 3: "foreign",
+                  4: "notFoundInWindow", 5: "notChecked"]
+    guard let verdictName = verdicts[Int(verdict)], let kind = kinds[Int(addressKind)],
+          let active = networks[Int(activeNetwork)], let detected = networks[Int(detectedNetwork)],
+          let orchard = states[Int(orchardState)], let transparent = states[Int(transparentState)] else { return nil }
     return address.withBytes { bytes in
-      ["handle": handle, "network": network, "accountIndex": 0,
-       "ownership": ownership == 1 ? "external" : (ownership == 2 ? "internal" : "notOwned"),
+      ["handle": handle, "accountIndex": 0, "verdict": verdictName,
+       "addressKind": kind, "activeNetwork": active, "detectedNetwork": detected,
+       "receiverMask": Int(receiverMask), "orchardState": orchard,
+       "transparentState": transparent, "unsupportedMask": Int(unsupportedMask),
+       "searchLimit": Int(searchLimit),
        "address": String(decoding: bytes, as: UTF8.self)]
     }
   }
   func close() { address.close() }
   deinit { close() }
+}
+
+private func legalAddressKindMask(_ kind: UInt32, _ mask: UInt32) -> Bool {
+  switch kind {
+  case 1: return (1...0x1f).contains(mask) && mask & 0x15 != 0 && mask & 0x0a != 0x0a
+  case 2, 4: return mask == 2
+  case 3: return mask == 8
+  case 5: return mask == 4
+  case 6: return mask == 16
+  default: return false
+  }
+}
+
+private func validateVerification(_ values: [UInt32], expectedNetwork: UInt32) -> Bool {
+  guard values.count == 9 else { return false }
+  let verdict = values[0], kind = values[1], active = values[2], detected = values[3]
+  let receivers = values[4], orchard = values[5], transparent = values[6]
+  let unsupported = values[7], limit = values[8]
+  guard (1...10).contains(verdict), (1...6).contains(kind), (1...2).contains(active),
+        (1...3).contains(detected), active == expectedNetwork, (1...0x1f).contains(receivers),
+        unsupported == receivers & 0x1c, orchard <= 5, transparent <= 5,
+        legalAddressKindMask(kind, receivers) else { return false }
+  let hasO = receivers & 1 != 0, hasT = receivers & 2 != 0
+  guard hasO != (orchard == 0), orchard != 4, hasT != (transparent == 0), transparent != 3 else { return false }
+  if detected == 3 || detected != active {
+    return verdict == (detected == 3 ? 10 : 9) && orchard == (hasO ? 5 : 0) &&
+      transparent == (hasT ? 5 : 0) && limit == 0
+  }
+  guard (!hasO || (1...3).contains(orchard)), (!hasT || [UInt32(1), 2, 4].contains(transparent)),
+        hasT ? limit == 256 : limit == 0 else { return false }
+  let states = [hasO ? orchard : nil, hasT ? transparent : nil].compactMap { $0 }
+  let reduced: UInt32
+  if unsupported == 0 && states.allSatisfy({ $0 == 1 || $0 == 2 }) {
+    reduced = states.allSatisfy({ $0 == 1 }) ? 1 : (states.allSatisfy({ $0 == 2 }) ? 2 : 3)
+  } else if hasO && orchard == 3 { reduced = receivers == 1 ? 4 : 7 }
+  else if unsupported != 0 && states.contains(where: { $0 == 1 || $0 == 2 }) { reduced = 6 }
+  else if !hasO && !hasT { reduced = 8 }
+  else { reduced = 5 }
+  return verdict == reduced
 }
 
 final class IOSVaultAddressScan {
@@ -93,6 +205,7 @@ final class IOSVaultAddressScan {
     let id: String
     let lifetime: IOSQrLifetime
     let storageOwner: IOSVaultStorageGate.Owner
+    let network: IOSVaultNetwork
     var phase = Phase.preparing
     var handle: VaultNativeToken?
     var hex: String?
@@ -102,8 +215,9 @@ final class IOSVaultAddressScan {
     var completion: ((Result<[String: Any], IOSVaultFailure>) -> Void)?
     var cleanup: Result<Void, IOSVaultFailure>?
     var waiters: [(Result<Bool, IOSVaultFailure>) -> Void] = []
-    init(id: String, lifetime: IOSQrLifetime, storageOwner: IOSVaultStorageGate.Owner) {
-      self.id = id; self.lifetime = lifetime; self.storageOwner = storageOwner
+    init(id: String, lifetime: IOSQrLifetime, storageOwner: IOSVaultStorageGate.Owner,
+         network: IOSVaultNetwork) {
+      self.id = id; self.lifetime = lifetime; self.storageOwner = storageOwner; self.network = network
     }
     func clearHandle() {
       withUnsafeMutableBytes(of: &handle) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
@@ -153,7 +267,7 @@ final class IOSVaultAddressScan {
       let failure: IOSVaultFailure = hasCleanupFault ? .storage : (begin.status == 4 ? .busy : .unavailable)
       root.close(); completion(.failure(failure)); return
     }
-    let current = Operation(id: id, lifetime: qrLifetime, storageOwner: root)
+    let current = Operation(id: id, lifetime: qrLifetime, storageOwner: root, network: .selected)
     operation = current
     scheduleExpiry(current)
     current.handle = begin.lease
@@ -172,7 +286,8 @@ final class IOSVaultAddressScan {
     originalLifetime: IOSQrLifetime,
     storageOwner: IOSVaultStorageGate.Owner,
     candidate: IOSUnifiedFrozenFrame,
-    stopped: IOSUnifiedCaptureStop
+    stopped: IOSUnifiedCaptureStop,
+    network: IOSVaultNetwork
   ) -> Result<[String: Any], IOSVaultFailure> {
     precondition(Thread.isMainThread)
     let nonzero = withUnsafeBytes(of: native.lease) { $0.contains { $0 != 0 } }
@@ -180,8 +295,8 @@ final class IOSVaultAddressScan {
           let observed = IOSQrLifetime.capture(
             kind: native.lifetime_kind, remainingMs: native.remaining_ms, now: now()),
           let lifetime = originalLifetime.tightened(with: observed),
-          var bytes = candidate.copy(), (1...128).contains(bytes.count),
-          bytes.allSatisfy({ $0 < 128 }) else {
+          var bytes = candidate.copy(), (1...512).contains(bytes.count),
+          bytes.allSatisfy({ (0x21...0x7e).contains($0) }), network == .selected else {
       if native.status == 9 { cleanupFault = true; storageOwner.block() }
       if nonzero, ![UInt32(0), 2, 5].contains(cancelNative(native.lease)) {
         cleanupFault = true; storageOwner.block()
@@ -207,7 +322,7 @@ final class IOSVaultAddressScan {
       return .failure(cleanupFault ? .storage : .cancelled)
     }
     let current = Operation(
-      id: id, lifetime: lifetime, storageOwner: storageOwner)
+      id: id, lifetime: lifetime, storageOwner: storageOwner, network: network)
     current.handle = native.lease
     current.hex = alias
     current.candidate = bytes.withUnsafeBufferPointer { IOSAddressBytes($0) }
@@ -242,11 +357,16 @@ final class IOSVaultAddressScan {
     precondition(Thread.isMainThread)
     guard let current = operation, current.hex == handle, current.phase == .scanning else { return false }
     if let failure = activeFailure(current) { retire(current, reason: failure); return false }
-    guard (1...128).contains(text.utf8.count), text.utf8.allSatisfy({ $0 < 128 }) else { return false }
+    guard (1...512).contains(text.utf8.count), text.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else { return false }
     var bytes = Array(text.utf8)
     defer { bytes.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-    let status = bytes.withUnsafeBufferPointer { vault_address_validate_candidate($0.baseAddress, $0.count) }
-    guard status == 0 else { if status != 1 { retire(current, reason: .native) }; return false }
+    guard let classified = bytes.withUnsafeBufferPointer({ IOSAddressClassification.classify($0) }) else {
+      retire(current, reason: .storage); return false
+    }
+    guard classified.status == 0, classified.category == 1 else {
+      if ![UInt32(0), 1].contains(classified.status) { retire(current, reason: .native) }
+      return false
+    }
     current.candidate = bytes.withUnsafeBufferPointer { IOSAddressBytes($0) }
     current.phase = .completing
     guard completeCamera() else { retire(current, reason: .native); return false }
@@ -272,7 +392,8 @@ final class IOSVaultAddressScan {
     guard let actionDeadline = current.lifetime.protectedActionDeadline(now: now()) else {
       retire(current, reason: .expired); return
     }
-    coordinator.withStorageOwner(current.storageOwner) { coordinator.verifyAddress(handle: handle, candidate: candidate, deadline: actionDeadline) { verified in
+    coordinator.withStorageOwner(current.storageOwner) {
+      coordinator.verifyAddress(handle: handle, candidate: candidate, network: current.network, deadline: actionDeadline) { verified in
       guard self.operation === current, current.phase == .authorizing else { return }
       switch verified {
       case .failure(let failure): self.retire(current, reason: failure)

@@ -374,13 +374,20 @@ Future<void> _captureAddressNames(
   final service = RecordingAddressService()
     ..onVerify = (id, handle) async => AddressVerification.fromReply(
       {
-        'version': 1,
+        'version': 2,
         'id': id,
         'verification': {
           'handle': handle,
-          'network': 'mainnet',
           'accountIndex': 0,
-          'ownership': rotated['ownership'],
+          'verdict': 'ownedReceive',
+          'addressKind': 'UA',
+          'activeNetwork': 'mainnet',
+          'detectedNetwork': 'mainnet',
+          'receiverMask': 1,
+          'orchardState': 'ownedReceive',
+          'transparentState': 'absent',
+          'unsupportedMask': 0,
+          'searchLimit': 0,
           'address': rotated['address'],
         },
       },
@@ -455,13 +462,20 @@ Future<void> _captureUnifiedSurfaces(
   final addressService = RecordingAddressService()
     ..onVerify = (id, handle) async => AddressVerification.fromReply(
       {
-        'version': 1,
+        'version': 2,
         'id': id,
         'verification': {
           'handle': handle,
-          'network': 'mainnet',
           'accountIndex': 0,
-          'ownership': rotated['ownership'],
+          'verdict': 'ownedReceive',
+          'addressKind': 'UA',
+          'activeNetwork': 'mainnet',
+          'detectedNetwork': 'mainnet',
+          'receiverMask': 1,
+          'orchardState': 'ownedReceive',
+          'transparentState': 'absent',
+          'unsupportedMask': 0,
+          'searchLimit': 0,
           'address': rotated['address'],
         },
       },
@@ -543,7 +557,7 @@ Future<void> _captureUnifiedSurfaces(
       'handle': session.handle,
       'generation': session.generation,
       'phase': 'unsupported',
-      'result': {'code': 'unsupported_qr'},
+      'result': {'code': 'unsupported_qr', 'detectedNetwork': null},
     }),
   );
   await tester.pump();
@@ -571,7 +585,7 @@ Future<void> _captureUnifiedSurfaces(
   await tester.pumpAndSettle();
   expect(app.stage, AppStage.addressCheck);
   expect(app.addresses.verification, isNotNull);
-  expect(find.text('Shielded address'), findsOneWidget);
+  expect(find.text('Unified address'), findsOneWidget);
   await _captureFullRange(
     tester,
     boundary: boundary,
