@@ -39,14 +39,25 @@ import 'unified_scan_controller.dart';
 final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
   const _PreparedAppUnifiedSelection({
     required this.selectedHandle,
+    required this._acceptsSelectedState,
+    required this._applySelectedState,
     required this._commit,
     required this._cleanup,
   });
 
   @override
   final String selectedHandle;
+  final bool Function() _acceptsSelectedState;
+  final String? Function(SelectedScanSnapshot state) _applySelectedState;
   final void Function(QrLifetime maximumLifetime) _commit;
   final Future<PrivateCloseOutcome> Function() _cleanup;
+
+  @override
+  bool get acceptsSelectedState => _acceptsSelectedState();
+
+  @override
+  String? applySelectedState(SelectedScanSnapshot state) =>
+      _applySelectedState(state);
 
   @override
   void commit(QrLifetime maximumLifetime) => _commit(maximumLifetime);
@@ -2003,6 +2014,10 @@ class AppController extends ChangeNotifier {
         );
         return _PreparedAppUnifiedSelection(
           selectedHandle: session.handle,
+          acceptsSelectedState: () =>
+              requests.acceptsUnifiedSelectedState(adoption),
+          applySelectedState: (state) =>
+              requests.applyUnifiedSelectedState(adoption, state),
           commit: (maximumLifetime) {
             final preparedCommit = requests.prepareUnifiedSelectionCommit(
               adoption,
@@ -2015,7 +2030,7 @@ class AppController extends ChangeNotifier {
             requests.commitUnifiedSelection(preparedCommit);
             notifyListeners();
           },
-          cleanup: () => requests.closePresentation(terminal: true),
+          cleanup: () => requests.closeUnifiedSelection(adoption),
         );
       }(),
       UnifiedAddressSelection(:final session) => () {
@@ -2024,6 +2039,9 @@ class AppController extends ChangeNotifier {
         );
         return _PreparedAppUnifiedSelection(
           selectedHandle: session.handle,
+          acceptsSelectedState: () => false,
+          applySelectedState: (_) =>
+              throw const NativeFailure('invalid_unified_scan_selection'),
           commit: (maximumLifetime) {
             final preparedCommit = addresses.prepareUnifiedSelectionCommit(
               adoption,
@@ -2960,6 +2978,7 @@ class AppController extends ChangeNotifier {
       _ => null,
     };
     if (outcome != null) _settleOperation(lease, outcome);
+    if (outcome != null) unified.selectedOperationSettled();
     if (requests.hasOwner || addresses.hasOwner) {
       _consumeSetupCompletedMessage();
     }

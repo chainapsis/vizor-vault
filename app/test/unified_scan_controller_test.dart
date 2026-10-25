@@ -103,6 +103,21 @@ final class _Prepared implements PreparedUnifiedSelection {
   int commits = 0;
   int cleanups = 0;
   QrLifetime? committedLifetime;
+  Object? cleanupFailure;
+  String? terminalCode;
+  bool active = true;
+  @override
+  bool get acceptsSelectedState => active;
+  @override
+  String? applySelectedState(SelectedScanSnapshot state) {
+    log.add('apply-${state.phase.name}');
+    if (state.phase == SelectedScanPhase.error ||
+        state.phase == SelectedScanPhase.revoked) {
+      terminalCode ??= state.code;
+    }
+    return terminalCode;
+  }
+
   @override
   void commit(QrLifetime maximumLifetime) {
     commits++;
@@ -113,24 +128,41 @@ final class _Prepared implements PreparedUnifiedSelection {
   @override
   Future<PrivateCloseOutcome> cleanup() async {
     cleanups++;
+    active = false;
     log.add('selected-cleanup');
+    if (cleanupFailure case final failure?) throw failure;
     if (outcome != PrivateCloseOutcome.failed) onCleanup(selectedHandle);
     return outcome;
   }
 }
 
 final class _Service implements UnifiedScanService {
-  _Service({this.timed = true});
+  _Service({this.timed = true, this.requestState = 'scanning'})
+    : selectedPhase = requestState;
   final bool timed;
+  final String requestState;
+  String selectedPhase;
+  int selectedRevision = 1;
+  String selectedCode = 'native';
   final eventsController = StreamController<UnifiedScanEvent>.broadcast(
     sync: true,
   );
   final privacyController = StreamController<String>.broadcast(sync: true);
+  final selectedHintsController =
+      StreamController<SelectedScanStateHint>.broadcast(sync: true);
   final log = <String>[];
   final starts = <String>[];
   final cancels = <String>[];
   final cancelledHidden = <String>[];
   final selectionAcks = <String>[];
+  final consumedRevisions = <int>[];
+  final selectedConsumeResults = <SelectedScanConsumeStatus>[];
+  void Function(int, SelectedScanConsumeStatus)? onSelectedConsume;
+  int selectedReads = 0;
+  bool selectedConsumed = false;
+  int selectedReadsInFlight = 0;
+  int maxSelectedReadsInFlight = 0;
+  Completer<void>? selectedReadGate;
   bool passiveOwner = false;
   bool selectionAckProcessed = false;
   Completer<void>? selectionReceipt;
@@ -142,6 +174,9 @@ final class _Service implements UnifiedScanService {
   @override
   Stream<UnifiedScanEvent> get events => eventsController.stream;
   @override
+  Stream<SelectedScanStateHint> get selectedStateHints =>
+      selectedHintsController.stream;
+  @override
   Stream<String> get privacyRevocations => privacyController.stream;
   @override
   Future<UnifiedScanSession> start(String id) async {
@@ -149,16 +184,20 @@ final class _Service implements UnifiedScanService {
     passiveOwner = true;
     selectionAckProcessed = false;
     session = _session(id, timed: timed);
-    selection = _selection(session, timed: timed);
+    selection = _selection(
+      session,
+      timed: timed,
+      requestState: requestState,
+    );
     return session;
   }
 
   @override
-  Future<UnifiedScanSelection> acknowledgeHidden(
+  Future<UnifiedScanSelection> adopt(
     UnifiedScanSession session,
     QrLifetime maximumLifetime,
   ) async {
-    log.add('neutral-hidden-ack');
+    log.add('adopt');
     if (hiddenFailure case final failure?) throw failure;
     return hiddenReply?.future ?? selection!;
   }
@@ -178,6 +217,54 @@ final class _Service implements UnifiedScanService {
   Future<void> acknowledgePresentation(UnifiedScanSelection selection) async {}
 
   @override
+  Future<SelectedScanState> readSelectedState(
+    UnifiedRequestSelection selection,
+  ) async {
+    selectedReads++;
+    selectedReadsInFlight++;
+    if (selectedReadsInFlight > maxSelectedReadsInFlight) {
+      maxSelectedReadsInFlight = selectedReadsInFlight;
+    }
+    log.add('selected-read');
+    try {
+      await selectedReadGate?.future;
+      return SelectedScanState.fromReply({
+        'version': 1,
+        'id': selection.session.id,
+        'handle': selection.selectedHandle,
+        'status': 'snapshot',
+        'revision': selectedRevision,
+        'phase': selectedPhase,
+        'consumed': selectedConsumed,
+        if (selectedPhase == 'scanning' || selectedPhase == 'scanReady') ...{
+          'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+          'lifetime': _lifetime(timed, 250000),
+        } else
+          'code': selectedCode,
+      }, selection);
+    } finally {
+      selectedReadsInFlight--;
+    }
+  }
+
+  @override
+  Future<SelectedScanConsumeStatus> consumeSelectedState(
+    UnifiedRequestSelection selection,
+    int revision,
+  ) async {
+    consumedRevisions.add(revision);
+    log.add('selected-consume');
+    final status = selectedConsumeResults.isEmpty
+        ? SelectedScanConsumeStatus.consumed
+        : selectedConsumeResults.removeAt(0);
+    if (status == SelectedScanConsumeStatus.consumed) {
+      selectedConsumed = true;
+    }
+    onSelectedConsume?.call(revision, status);
+    return status;
+  }
+
+  @override
   Future<void> cancel(UnifiedScanSession session) async {
     cancels.add(session.id);
     log.add('unified-cancel');
@@ -195,8 +282,20 @@ final class _Service implements UnifiedScanService {
     passiveOwner = false;
   }
 
+  void emitSelectedHint([int? revision]) {
+    selectedHintsController.add(
+      SelectedScanStateHint.fromPlatform({
+        'version': 1,
+        'id': session.id,
+        'handle': selection!.selectedHandle,
+        'revision': revision ?? selectedRevision,
+      })!,
+    );
+  }
+
   Future<void> dispose() async {
     await eventsController.close();
+    await selectedHintsController.close();
     await privacyController.close();
   }
 }
@@ -238,8 +337,12 @@ void main() {
     List<_Prepared> prepared,
     List<String> log,
   })
-  rig({bool timed = true, Duration Function()? now}) {
-    final service = _Service(timed: timed);
+  rig({
+    bool timed = true,
+    String requestState = 'scanning',
+    Duration Function()? now,
+  }) {
+    final service = _Service(timed: timed, requestState: requestState);
     final camera = _Camera();
     final prepared = <_Prepared>[];
     final log = service.log;
@@ -290,17 +393,258 @@ void main() {
       expect(value.prepared.single.commits, 0);
       expect(value.controller.phase, UnifiedScanPhase.adopting);
       expect(value.log, [
-        'hidden-frame',
-        'neutral-hidden-ack',
+        'adopt',
         'prepare',
+        'selected-read',
+        'apply-scanning',
         'selection-ack',
       ]);
       value.service.selectionReceipt!.complete();
       await _flush();
       expect(value.prepared.single.commits, 1);
+      expect(value.service.selectedReads, 2);
+      expect(value.log, [
+        'adopt',
+        'prepare',
+        'selected-read',
+        'apply-scanning',
+        'selection-ack',
+        'commit',
+        'selected-read',
+        'apply-scanning',
+      ]);
       expect(value.controller.hasOwner, isFalse);
     },
   );
+
+  test('ready mailbox revision is consumed before selection ACK', () async {
+    final value = rig(requestState: 'scanReady');
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+
+    expect(value.service.consumedRevisions, [1]);
+    expect(value.log, [
+      'adopt',
+      'prepare',
+      'selected-read',
+      'selected-consume',
+      'apply-scanReady',
+      'selection-ack',
+      'commit',
+      'selected-read',
+      'apply-scanReady',
+    ]);
+    expect(value.controller.hasOwner, isFalse);
+  });
+
+  test(
+    'changed ready consume rereads expiry without applying stale ready',
+    () async {
+      final value = rig(requestState: 'scanReady');
+      value.service.selectedConsumeResults.addAll([
+        SelectedScanConsumeStatus.changed,
+        SelectedScanConsumeStatus.consumed,
+      ]);
+      value.service.onSelectedConsume = (revision, status) {
+        if (revision == 1 && status == SelectedScanConsumeStatus.changed) {
+          value.service
+            ..selectedPhase = 'error'
+            ..selectedCode = 'expired'
+            ..selectedRevision = 2
+            ..selectedConsumed = false;
+        }
+      };
+
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush(8);
+
+      expect(value.service.selectedReads, 2);
+      expect(value.service.consumedRevisions, [1, 2]);
+      expect(value.service.selectionAcks, isEmpty);
+      expect(value.prepared, hasLength(1));
+      expect(value.prepared.single.commits, 0);
+      expect(value.prepared.single.terminalCode, 'expired');
+      expect(value.prepared.single.cleanups, 1);
+      expect(value.service.passiveOwner, isFalse);
+      expect(value.controller.hasOwner, isFalse);
+      expect(value.controller.terminalFailure?.supportCode, 'expired');
+      expect(value.log, [
+        'adopt',
+        'prepare',
+        'selected-read',
+        'selected-consume',
+        'selected-read',
+        'apply-error',
+        'selected-consume',
+        'selected-cleanup',
+      ]);
+
+      await _flush(8);
+      expect(value.service.selectedReads, 2);
+      expect(value.prepared.single.cleanups, 1);
+    },
+  );
+
+  test('selected hints coalesce behind one mailbox read', () async {
+    final value = rig();
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+    expect(value.service.selectedReads, 2);
+
+    value.service.selectedReadGate = Completer<void>();
+    value.service.selectedRevision = 2;
+    value.service.emitSelectedHint();
+    value.service.emitSelectedHint();
+    value.service.emitSelectedHint();
+    await _flush();
+    expect(value.service.selectedReads, 3);
+    expect(value.service.selectedReadsInFlight, 1);
+    expect(value.service.maxSelectedReadsInFlight, 1);
+
+    value.service.selectedRevision = 3;
+    value.service.emitSelectedHint();
+    await _flush();
+    expect(value.service.selectedReads, 3);
+    value.service.selectedReadGate!.complete();
+    await _flush(8);
+    expect(value.service.selectedReads, 4);
+    expect(value.service.maxSelectedReadsInFlight, 1);
+  });
+
+  test('selected mailbox rereads on resume and cleans up on background', () async {
+    final value = rig();
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+    expect(value.service.selectedReads, 2);
+
+    value.controller.onLifecycle(AppLifecycleState.inactive);
+    await _flush();
+    expect(value.service.selectedReads, 2);
+    expect(value.prepared.single.cleanups, 0);
+
+    value.service.selectedRevision = 2;
+    value.controller.onLifecycle(AppLifecycleState.resumed);
+    await _flush();
+    expect(value.service.selectedReads, 3);
+    expect(value.prepared.single.cleanups, 0);
+
+    value.controller.onLifecycle(AppLifecycleState.paused);
+    await _flush();
+    expect(value.prepared.single.cleanups, 1);
+    expect(value.service.cancels, isEmpty);
+  });
+
+  test('late selected read cannot clean up a settled successor', () async {
+    final value = rig();
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+
+    value.service.selectedReadGate = Completer<void>();
+    value.service.selectedRevision = 2;
+    value.service.emitSelectedHint();
+    await _flush();
+    expect(value.service.selectedReadsInFlight, 1);
+
+    value.prepared.single.active = false;
+    value.controller.selectedOperationSettled();
+    value.service.selectedReadGate!.complete();
+    await _flush(8);
+
+    expect(value.prepared.single.cleanups, 0);
+    expect(value.log.where((entry) => entry == 'apply-scanning'), hasLength(2));
+    expect(value.controller.canStart, isTrue);
+  });
+
+  test('settled request during post-commit read retires only the wrapper', () async {
+    final value = rig();
+    value.service.selectionReceipt = Completer<void>();
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+    expect(value.service.selectedReads, 1);
+
+    value.service.selectedReadGate = Completer<void>();
+    value.service.selectionReceipt!.complete();
+    await _flush();
+    expect(value.service.selectedReads, 2);
+    expect(value.service.selectedReadsInFlight, 1);
+
+    value.prepared.single.active = false;
+    value.service.selectedReadGate!.complete();
+    await _flush(8);
+
+    expect(value.prepared.single.cleanups, 0);
+    expect(value.controller.hasOwner, isFalse);
+    expect(value.controller.canStart, isTrue);
+  });
+
+  test('selected terminal preserves its first code and cleans up once', () async {
+    final value = rig();
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+
+    value.service
+      ..selectedPhase = 'error'
+      ..selectedCode = 'denied'
+      ..selectedRevision = 2;
+    value.service.emitSelectedHint();
+    await _flush(8);
+    expect(value.prepared.single.terminalCode, 'denied');
+    expect(value.service.consumedRevisions, [2]);
+    expect(value.prepared.single.cleanups, 1);
+
+    final reads = value.service.selectedReads;
+    value.service
+      ..selectedPhase = 'revoked'
+      ..selectedCode = 'cancelled'
+      ..selectedRevision = 3;
+    value.service.emitSelectedHint();
+    await _flush();
+    expect(value.service.selectedReads, reads);
+    expect(value.prepared.single.terminalCode, 'denied');
+    expect(value.prepared.single.cleanups, 1);
+  });
+
+  test('selected cleanup exception keeps private admission blocked', () async {
+    final value = rig();
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+    value.prepared.single.cleanupFailure = StateError('cleanup failed');
+
+    value.service
+      ..selectedPhase = 'error'
+      ..selectedCode = 'denied'
+      ..selectedRevision = 2;
+    value.service.emitSelectedHint();
+    await _flush(8);
+
+    expect(value.prepared.single.cleanups, 1);
+    expect(value.controller.canStart, isFalse);
+    expect(value.controller.message, UnifiedScanController.cleanupMessage);
+  });
 
   test(
     'unsupported feedback deduplicates and stale identity is ignored',

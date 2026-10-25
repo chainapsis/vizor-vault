@@ -25,7 +25,7 @@ class QrCameraSurface extends StatelessWidget {
   Widget build(BuildContext context) => QrCameraPreviewSemantics(
     child:
         builder?.call(handle, onResult) ??
-        QrCamera(key: ValueKey(handle), handle: handle, onResult: onResult),
+        QrCamera(handle: handle, onResult: onResult),
   );
 }
 

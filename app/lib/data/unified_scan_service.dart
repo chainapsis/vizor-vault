@@ -358,17 +358,202 @@ final class UnifiedAddressSelection extends UnifiedScanSelection {
   final AddressScanSession session;
 }
 
+enum SelectedScanPhase { scanning, scanReady, error, revoked }
+
+sealed class SelectedScanState {
+  const SelectedScanState(this.id, this.handle);
+
+  final String id;
+  final String handle;
+
+  factory SelectedScanState.fromReply(
+    Object? value,
+    UnifiedRequestSelection selection,
+  ) {
+    try {
+      if (value is! Map || value['status'] is! String) {
+        throw const FormatException();
+      }
+      final status = value['status'] as String;
+      if (status == 'retired' || status == 'absent') {
+        final map = _exactMap(value, const {
+          'version',
+          'id',
+          'handle',
+          'status',
+        });
+        _requireSelectedIdentity(map, selection);
+        return SelectedScanUnavailable._(
+          selection.session.id,
+          selection.selectedHandle,
+          status == 'retired'
+              ? SelectedScanUnavailableStatus.retired
+              : SelectedScanUnavailableStatus.absent,
+        );
+      }
+      if (status != 'snapshot') throw const FormatException();
+      final phase = switch (value['phase']) {
+        'scanning' => SelectedScanPhase.scanning,
+        'scanReady' => SelectedScanPhase.scanReady,
+        'error' => SelectedScanPhase.error,
+        'revoked' => SelectedScanPhase.revoked,
+        _ => throw const FormatException(),
+      };
+      final hasProgress =
+          phase == SelectedScanPhase.scanning ||
+          phase == SelectedScanPhase.scanReady;
+      final map = _exactMap(
+        value,
+        hasProgress
+            ? const {
+                'version',
+                'id',
+                'handle',
+                'status',
+                'revision',
+                'phase',
+                'consumed',
+                'progress',
+                'lifetime',
+              }
+            : const {
+                'version',
+                'id',
+                'handle',
+                'status',
+                'revision',
+                'phase',
+                'consumed',
+                'code',
+              },
+      );
+      _requireSelectedIdentity(map, selection);
+      final revision = map['revision'];
+      final consumed = map['consumed'];
+      if (revision is! int ||
+          revision < 1 ||
+          revision > 0x7fffffffffffffff ||
+          consumed is! bool) {
+        throw const FormatException();
+      }
+      if (hasProgress) {
+        final lifetime = _lifetime(map['lifetime']);
+        if (!_lifetimeDoesNotExtend(selection.session.lifetime, lifetime)) {
+          throw const FormatException();
+        }
+        return SelectedScanSnapshot._(
+          selection.session.id,
+          selection.selectedHandle,
+          revision,
+          phase,
+          consumed,
+          progress: UnifiedScanProgress.fromNative(map['progress']),
+          lifetime: lifetime,
+        );
+      }
+      final code = map['code'];
+      if (code is! String || !_stableUnifiedFailureCodes.contains(code)) {
+        throw const FormatException();
+      }
+      return SelectedScanSnapshot._(
+        selection.session.id,
+        selection.selectedHandle,
+        revision,
+        phase,
+        consumed,
+        code: code,
+      );
+    } catch (failure) {
+      if (failure is NativeFailure &&
+          failure.code == 'invalid_selected_scan_state') {
+        rethrow;
+      }
+      throw const NativeFailure('invalid_selected_scan_state');
+    }
+  }
+}
+
+final class SelectedScanSnapshot extends SelectedScanState {
+  const SelectedScanSnapshot._(
+    super.id,
+    super.handle,
+    this.revision,
+    this.phase,
+    this.consumed, {
+    this.progress,
+    this.lifetime,
+    this.code,
+  });
+
+  final int revision;
+  final SelectedScanPhase phase;
+  final bool consumed;
+  final UnifiedScanProgress? progress;
+  final QrLifetime? lifetime;
+  final String? code;
+}
+
+enum SelectedScanUnavailableStatus { retired, absent }
+
+final class SelectedScanUnavailable extends SelectedScanState {
+  const SelectedScanUnavailable._(super.id, super.handle, this.status);
+
+  final SelectedScanUnavailableStatus status;
+}
+
+final class SelectedScanStateHint {
+  const SelectedScanStateHint._(this.id, this.handle, this.revision);
+
+  final String id;
+  final String handle;
+  final int revision;
+
+  static SelectedScanStateHint? fromPlatform(Object? value) {
+    if (value is! Map ||
+        value.length != 4 ||
+        !value.keys.every(
+          const {'version', 'id', 'handle', 'revision'}.contains,
+        ) ||
+        value['version'] is! int ||
+        value['version'] != 1 ||
+        !isPrivateOperationId(value['id']) ||
+        value['id'] == '0' * 64 ||
+        !isPrivateOperationId(value['handle']) ||
+        value['handle'] == '0' * 64 ||
+        value['revision'] is! int ||
+        (value['revision'] as int) < 1 ||
+        (value['revision'] as int) > 0x7fffffffffffffff) {
+      return null;
+    }
+    return SelectedScanStateHint._(
+      value['id'] as String,
+      value['handle'] as String,
+      value['revision'] as int,
+    );
+  }
+}
+
+enum SelectedScanConsumeStatus { consumed, changed }
+
 abstract interface class UnifiedScanService {
   Stream<UnifiedScanEvent> get events;
+  Stream<SelectedScanStateHint> get selectedStateHints;
   Stream<String> get privacyRevocations;
   Future<UnifiedScanSession> start(String id);
-  Future<UnifiedScanSelection> acknowledgeHidden(
+  Future<UnifiedScanSelection> adopt(
     UnifiedScanSession session,
     QrLifetime maximumLifetime,
   );
   Future<void> acknowledgeSelection(
     UnifiedScanSession session,
     UnifiedScanSelection selection,
+  );
+  Future<SelectedScanState> readSelectedState(
+    UnifiedRequestSelection selection,
+  );
+  Future<SelectedScanConsumeStatus> consumeSelectedState(
+    UnifiedRequestSelection selection,
+    int revision,
   );
   Future<void> acknowledgePresentation(UnifiedScanSelection selection);
   Future<void> cancel(UnifiedScanSession session);
@@ -388,6 +573,12 @@ final class PlatformUnifiedScanService implements UnifiedScanService {
       .map(UnifiedScanEvent.fromPlatform)
       .where((event) => event != null)
       .cast<UnifiedScanEvent>();
+  @override
+  Stream<SelectedScanStateHint> get selectedStateHints => _privacy
+      .selectedScanStateChanges
+      .map(SelectedScanStateHint.fromPlatform)
+      .where((hint) => hint != null)
+      .cast<SelectedScanStateHint>();
 
   @override
   Stream<String> get privacyRevocations =>
@@ -403,12 +594,12 @@ final class PlatformUnifiedScanService implements UnifiedScanService {
   }
 
   @override
-  Future<UnifiedScanSelection> acknowledgeHidden(
+  Future<UnifiedScanSelection> adopt(
     UnifiedScanSession session,
     QrLifetime maximumLifetime,
   ) async {
     return UnifiedScanSelection.fromReply(
-      await _invoke('acknowledgeUnifiedScanHidden', _identity(session)),
+      await _invoke('adoptUnifiedScan', _identity(session)),
       session,
       maximumLifetime,
     );
@@ -428,6 +619,41 @@ final class PlatformUnifiedScanService implements UnifiedScanService {
     session,
     const {'adopted'},
   );
+
+  @override
+  Future<SelectedScanState> readSelectedState(
+    UnifiedRequestSelection selection,
+  ) async => SelectedScanState.fromReply(
+    await _invoke('readSelectedScanState', _selectedIdentity(selection)),
+    selection,
+  );
+
+  @override
+  Future<SelectedScanConsumeStatus> consumeSelectedState(
+    UnifiedRequestSelection selection,
+    int revision,
+  ) async {
+    if (revision < 1 || revision > 0x7fffffffffffffff) {
+      throw const NativeFailure('invalid_selected_scan_consume');
+    }
+    final arguments = <String, dynamic>{
+      ..._selectedIdentity(selection),
+      'revision': revision,
+    };
+    final map = _exactMap(
+      await _invoke('consumeSelectedScanState', arguments),
+      const {'version', 'id', 'handle', 'revision', 'status'},
+    );
+    _requireSelectedIdentity(map, selection);
+    if (map['revision'] is! int || map['revision'] != revision) {
+      throw const NativeFailure('invalid_selected_scan_consume');
+    }
+    return switch (map['status']) {
+      'consumed' => SelectedScanConsumeStatus.consumed,
+      'changed' => SelectedScanConsumeStatus.changed,
+      _ => throw const NativeFailure('invalid_selected_scan_consume'),
+    };
+  }
 
   @override
   Future<void> acknowledgePresentation(UnifiedScanSelection selection) async {
@@ -478,6 +704,12 @@ final class PlatformUnifiedScanService implements UnifiedScanService {
     'id': session.id,
     'handle': session.handle,
     'generation': session.generation,
+  };
+
+  Map<String, dynamic> _selectedIdentity(UnifiedRequestSelection selection) => {
+    'version': 1,
+    'id': selection.session.id,
+    'handle': selection.selectedHandle,
   };
 
   Future<void> _expectStatus(
@@ -540,6 +772,18 @@ void _requireIdentity(Map<String, dynamic> value, UnifiedScanSession session) {
       value['generation'] is! int ||
       value['generation'] != session.generation) {
     throw const NativeFailure('invalid_unified_scan_reply');
+  }
+}
+
+void _requireSelectedIdentity(
+  Map<String, dynamic> value,
+  UnifiedRequestSelection selection,
+) {
+  if (value['version'] is! int ||
+      value['version'] != 1 ||
+      value['id'] != selection.session.id ||
+      value['handle'] != selection.selectedHandle) {
+    throw const NativeFailure('invalid_selected_scan_state');
   }
 }
 

@@ -130,12 +130,20 @@ final class RemainingRoundExitFence {
 }
 
 final class SharedRequestAdoption {
-  const SharedRequestAdoption._(this._operation, this._state, this._deadline, this._progress);
+  SharedRequestAdoption._(
+    this._operation,
+    this._state,
+    this._deadline,
+    this._progress,
+  );
 
   final _SharedRequestOperation _operation;
-  final UnifiedRequestState _state;
-  final UnifiedScanProgress _progress;
-  final Duration? _deadline;
+  UnifiedRequestState _state;
+  UnifiedScanProgress _progress;
+  Duration? _deadline;
+  int _revision = 0;
+  SelectedScanPhase? _terminalPhase;
+  String? _terminalCode;
 }
 
 final class SharedRequestAdoptionCommit {
@@ -362,6 +370,13 @@ final class SharedRequestController extends ChangeNotifier {
       phase == RequestPhase.verifying && _operation?.session != null;
   String? get scanHandle =>
       phase == RequestPhase.scanning ? _operation?.session?.handle : null;
+  String? get stableScanHandle =>
+      const {RequestPhase.scanning, RequestPhase.verifying}.contains(phase)
+          ? _operation?.session?.handle
+          : null;
+  bool get showsUnifiedScanPresentation =>
+      stableScanHandle != null &&
+      const {RequestPhase.scanning, RequestPhase.verifying}.contains(phase);
   SharedReviewReady? get review => _review;
   SharedSpendResponse? get response => _response;
   SharedResponseFrameSource? get responseSource => _responseSource;
@@ -537,6 +552,127 @@ final class SharedRequestController extends ChangeNotifier {
       adoption,
       _adoptionDeadline(adoption, maximumLifetime),
     );
+  }
+
+  String? applyUnifiedSelectedState(
+    SharedRequestAdoption adoption,
+    SelectedScanSnapshot state,
+  ) {
+    final current = adoption._operation;
+    if (_disposed ||
+        !identical(_operation, current) ||
+        current.cleanup != null ||
+        current.session?.id != state.id ||
+        current.session?.handle != state.handle ||
+        state.revision < adoption._revision) {
+      throw const NativeFailure('invalid_selected_scan_state');
+    }
+    if (state.revision == adoption._revision) {
+      final terminalPhase = adoption._terminalPhase;
+      if (terminalPhase != null &&
+          (state.phase != terminalPhase ||
+              state.code != adoption._terminalCode)) {
+        throw const NativeFailure('invalid_selected_scan_state');
+      }
+      return adoption._terminalCode;
+    }
+    adoption._revision = state.revision;
+    final terminal = adoption._terminalCode;
+    if (terminal != null) {
+      if (state.phase != adoption._terminalPhase || state.code != terminal) {
+        throw const NativeFailure('invalid_selected_scan_state');
+      }
+      return terminal;
+    }
+
+    switch (state.phase) {
+      case SelectedScanPhase.scanning:
+        if (adoption._state == UnifiedRequestState.scanReady) {
+          throw const NativeFailure('invalid_selected_scan_state');
+        }
+        _replaceAdoptionProgress(adoption, state.progress!);
+        _tightenAdoptionLifetime(adoption, state.lifetime!);
+        if (phase == RequestPhase.scanning) {
+          _applyAdoptedProgress(adoption, state.lifetime!);
+        }
+      case SelectedScanPhase.scanReady:
+        adoption._state = UnifiedRequestState.scanReady;
+        _replaceAdoptionProgress(adoption, state.progress!);
+        _tightenAdoptionLifetime(adoption, state.lifetime!);
+        if (phase == RequestPhase.scanning) {
+          _applyAdoptedProgress(adoption, state.lifetime!);
+          phase = RequestPhase.verifying;
+          _notify();
+          unawaited(
+            _completeScanReady(current, handle: current.session!.handle),
+          );
+        }
+      case SelectedScanPhase.error || SelectedScanPhase.revoked:
+        adoption._terminalPhase = state.phase;
+        adoption._terminalCode ??= state.code!;
+        _recordFailure(NativeFailure(adoption._terminalCode!));
+    }
+    return adoption._terminalCode;
+  }
+
+  bool acceptsUnifiedSelectedState(SharedRequestAdoption adoption) =>
+      !_disposed &&
+      identical(_operation, adoption._operation) &&
+      adoption._operation.cleanup == null &&
+      phase == RequestPhase.scanning;
+
+  void _replaceAdoptionProgress(
+    SharedRequestAdoption adoption,
+    UnifiedScanProgress progress,
+  ) {
+    final current = adoption._progress;
+    if (progress.uniqueFragments < current.uniqueFragments ||
+        progress.expectedFragments != current.expectedFragments) {
+      throw const NativeFailure('invalid_selected_scan_state');
+    }
+    adoption._progress = progress;
+  }
+
+  void _tightenAdoptionLifetime(
+    SharedRequestAdoption adoption,
+    QrLifetime lifetime,
+  ) {
+    _observeLifetime(adoption._operation, lifetime);
+    if (lifetime case TimedQrLifetime(:final remaining)) {
+      final candidate = _now() + remaining;
+      final deadline = adoption._deadline;
+      adoption._deadline = deadline == null || candidate < deadline
+          ? candidate
+          : deadline;
+    }
+  }
+
+  void _applyAdoptedProgress(
+    SharedRequestAdoption adoption,
+    QrLifetime lifetime,
+  ) {
+    if (adoption._progress.uniqueFragments < uniqueFragments ||
+        (expectedFragments != 0 &&
+            adoption._progress.expectedFragments != expectedFragments)) {
+      throw const NativeFailure('invalid_selected_scan_state');
+    }
+    uniqueFragments = adoption._progress.uniqueFragments;
+    expectedFragments = adoption._progress.expectedFragments;
+    _tightenPhaseBudget(lifetime);
+    _notify();
+  }
+
+  Future<PrivateCloseOutcome> closeUnifiedSelection(
+    SharedRequestAdoption adoption,
+  ) async {
+    if (identical(_operation, adoption._operation)) {
+      final code = adoption._terminalCode;
+      await close(
+        message: code == null ? null : _failureMessage(NativeFailure(code)),
+        terminal: true,
+      );
+    }
+    return _settledOutcome ?? PrivateCloseOutcome.failed;
   }
 
   void commitUnifiedSelection(SharedRequestAdoptionCommit prepared) {

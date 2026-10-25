@@ -13,6 +13,7 @@ import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/data/unified_scan_service.dart';
+import 'package:vault/ui/private_operation.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 
@@ -314,6 +315,66 @@ void main() {
         'stagedFinalCandidate': false,
       }, id);
 
+  UnifiedRequestSelection selectedRequest(String id) {
+    final source = UnifiedScanSession.fromReply({
+      'version': 1,
+      'id': id,
+      'handle': 'a' * 64,
+      'generation': 1,
+      'phase': 'scanning',
+      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+    }, id);
+    return UnifiedScanSelection.fromReply(
+          {
+            'version': 1,
+            'id': id,
+            'handle': source.handle,
+            'generation': source.generation,
+            'selection': 'request',
+            'session': {
+              'version': 1,
+              'id': id,
+              'handle': _handle,
+              'phase': 'scanning',
+              'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+              'stagedFinalCandidate': false,
+            },
+            'requestState': 'scanning',
+            'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+          },
+          source,
+          source.lifetime,
+        )
+        as UnifiedRequestSelection;
+  }
+
+  SelectedScanSnapshot selectedSnapshot(
+    UnifiedRequestSelection selection, {
+    required int revision,
+    required String phase,
+    int uniqueFragments = 1,
+    int expectedFragments = 9,
+    int remainingMs = 100000,
+    String code = 'denied',
+  }) => SelectedScanState.fromReply({
+        'version': 1,
+        'id': selection.session.id,
+        'handle': selection.selectedHandle,
+        'status': 'snapshot',
+        'revision': revision,
+        'phase': phase,
+        'consumed': false,
+        if (phase == 'scanning' || phase == 'scanReady') ...{
+          'progress': {
+            'uniqueFragments': uniqueFragments,
+            'expectedFragments': expectedFragments,
+          },
+          'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
+        } else
+          'code': code,
+      }, selection)
+      as SelectedScanSnapshot;
+
   test(
     'unified request preparation is silent and starts no selected work',
     () async {
@@ -345,6 +406,171 @@ void main() {
       expect(service.roundScanAcknowledgements, isEmpty);
     },
   );
+
+  test('selected mailbox progress is retained before local commit', () {
+    final (service, controller) = fixtureController();
+    final selection = selectedRequest('4' * 64);
+    final adoption = controller.prepareUnifiedSelection(
+      selection.session,
+      selection.requestState,
+      selection.progress,
+      confirmPresentation: () async {},
+    );
+
+    expect(
+      controller.applyUnifiedSelectedState(
+        adoption,
+        selectedSnapshot(
+          selection,
+          revision: 1,
+          phase: 'scanning',
+          uniqueFragments: 2,
+        ),
+      ),
+      isNull,
+    );
+    expect(controller.phase, RequestPhase.idle);
+
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      ),
+    );
+    expect(controller.phase, RequestPhase.scanning);
+    expect(controller.uniqueFragments, 2);
+    expect(controller.expectedFragments, 9);
+    expect(
+      controller.remaining,
+      allOf(
+        lessThanOrEqualTo(const Duration(seconds: 100)),
+        greaterThan(const Duration(seconds: 99)),
+      ),
+    );
+    expect(service.starts, isEmpty);
+  });
+
+  test('selected mailbox rejects progress regression before commit', () {
+    final (_, controller) = fixtureController();
+    final selection = selectedRequest('7' * 64);
+    final adoption = controller.prepareUnifiedSelection(
+      selection.session,
+      selection.requestState,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 2,
+        'expectedFragments': 9,
+      }),
+      confirmPresentation: () async {},
+    );
+
+    expect(
+      () => controller.applyUnifiedSelectedState(
+        adoption,
+        selectedSnapshot(selection, revision: 1, phase: 'scanning'),
+      ),
+      throwsA(
+        isA<NativeFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'invalid_selected_scan_state',
+        ),
+      ),
+    );
+  });
+
+  test(
+    'selected mailbox ready advances the committed request in place',
+    () async {
+      final (service, controller) = fixtureController();
+      final selection = selectedRequest('5' * 64);
+      final adoption = controller.prepareUnifiedSelection(
+        selection.session,
+        selection.requestState,
+        selection.progress,
+        confirmPresentation: () async {},
+      );
+      controller.commitUnifiedSelection(
+        controller.prepareUnifiedSelectionCommit(
+          adoption,
+          const TimedQrLifetime(Duration(seconds: 120)),
+        ),
+      );
+
+      expect(
+        controller.applyUnifiedSelectedState(
+          adoption,
+          selectedSnapshot(
+            selection,
+            revision: 1,
+            phase: 'scanReady',
+            uniqueFragments: 9,
+          ),
+        ),
+        isNull,
+      );
+      expect(controller.phase, RequestPhase.verifying);
+      await flush();
+      expect(service.roundScanAcknowledgements, ['5' * 64]);
+    },
+  );
+
+  test('selected mailbox preserves the first terminal during cleanup', () async {
+    final (service, controller) = fixtureController();
+    final selection = selectedRequest('6' * 64);
+    final adoption = controller.prepareUnifiedSelection(
+      selection.session,
+      selection.requestState,
+      selection.progress,
+      confirmPresentation: () async {},
+    );
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      ),
+    );
+
+    expect(
+      controller.applyUnifiedSelectedState(
+        adoption,
+        selectedSnapshot(
+          selection,
+          revision: 1,
+          phase: 'error',
+          code: 'denied',
+        ),
+      ),
+      'denied',
+    );
+    expect(
+      () => controller.applyUnifiedSelectedState(
+        adoption,
+        selectedSnapshot(
+          selection,
+          revision: 2,
+          phase: 'revoked',
+          code: 'cancelled',
+        ),
+      ),
+      throwsA(
+        isA<NativeFailure>().having(
+          (failure) => failure.code,
+          'code',
+          'invalid_selected_scan_state',
+        ),
+      ),
+    );
+
+    expect(
+      await controller.closeUnifiedSelection(adoption),
+      PrivateCloseOutcome.released,
+    );
+    expect(
+      controller.message,
+      'This request was not approved. Scan a new request when you are ready.',
+    );
+    expect(service.starts, isEmpty);
+  });
 
   test('adopted review cannot approve before exact native pixels are absent', () async {
     final (service, controller) = fixtureController();

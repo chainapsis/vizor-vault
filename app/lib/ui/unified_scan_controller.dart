@@ -32,6 +32,8 @@ final class UnifiedScanFailureNotice {
 
 abstract interface class PreparedUnifiedSelection {
   String get selectedHandle;
+  bool get acceptsSelectedState;
+  String? applySelectedState(SelectedScanSnapshot state);
   void commit(QrLifetime maximumLifetime);
   Future<PrivateCloseOutcome> cleanup();
 }
@@ -52,6 +54,18 @@ final class _UnifiedOperation {
   Future<void>? cleanup;
 }
 
+final class _SelectedReconciliation {
+  _SelectedReconciliation(this.selection, this.prepared, this.lastRevision);
+
+  final UnifiedRequestSelection selection;
+  final PreparedUnifiedSelection prepared;
+  int lastRevision;
+  Future<void>? inFlight;
+  bool queued = false;
+  bool closed = false;
+  Timer? periodic;
+}
+
 Duration Function() _unifiedClock() {
   final watch = Stopwatch()..start();
   return () => watch.elapsed;
@@ -68,6 +82,7 @@ final class UnifiedScanController extends ChangeNotifier {
        _camera = camera ?? PlatformCameraService(),
        _now = now ?? _unifiedClock() {
     _events = _service.events.listen(_acceptEvent, onError: _acceptEventError);
+    _selectedHints = _service.selectedStateHints.listen(_acceptSelectedHint);
     _privacy = _service.privacyRevocations.listen((id) {
       if (_operation?.id == id) unawaited(close());
     });
@@ -137,6 +152,7 @@ final class UnifiedScanController extends ChangeNotifier {
   final CameraService _camera;
   final Duration Function() _now;
   late final StreamSubscription<UnifiedScanEvent> _events;
+  late final StreamSubscription<SelectedScanStateHint> _selectedHints;
   late final StreamSubscription<String> _privacy;
 
   _UnifiedOperation? _operation;
@@ -150,6 +166,7 @@ final class UnifiedScanController extends ChangeNotifier {
   UnifiedScanFailureNotice? _terminalFailure;
   UnifiedScanEvent? _inactiveEvent;
   bool _inactiveCandidateObserved = false;
+  _SelectedReconciliation? _selectedReconciliation;
 
   UnifiedScanPhase phase = UnifiedScanPhase.idle;
   String? message;
@@ -161,7 +178,13 @@ final class UnifiedScanController extends ChangeNotifier {
   UnifiedScanFailureNotice? get terminalFailure => _terminalFailure;
   String? get operationId => _operation?.id;
   String? get scanHandle =>
-      phase == UnifiedScanPhase.scanning ? _operation?.session?.handle : null;
+      const {
+        UnifiedScanPhase.scanning,
+        UnifiedScanPhase.candidate,
+        UnifiedScanPhase.adopting,
+      }.contains(phase)
+      ? _operation?.session?.handle
+      : null;
   bool get busy =>
       !_active ||
       const {
@@ -415,14 +438,7 @@ final class UnifiedScanController extends ChangeNotifier {
 
   Future<void> _adopt(_UnifiedOperation current, int generation) async {
     try {
-      await _hiddenFrame();
-      if (!_current(current, generation) || !_active || _expired(current)) {
-        if (_current(current, generation) && _expired(current)) {
-          await _closeForFailure(current, const NativeFailure('expired'));
-        }
-        return;
-      }
-      final selection = await _service.acknowledgeHidden(
+      final selection = await _service.adopt(
         current.session!,
         _remainingLifetime(current),
       );
@@ -437,6 +453,14 @@ final class UnifiedScanController extends ChangeNotifier {
         throw const NativeFailure('invalid_unified_scan_selection');
       }
       current.prepared = prepared;
+      if (selection case final UnifiedRequestSelection request) {
+        final reconciled = await _reconcileSelectedRequest(
+          request,
+          prepared,
+          isCurrent: () => _current(current, generation),
+        );
+        if (reconciled == null) return;
+      }
       phase = UnifiedScanPhase.adopting;
       _notify();
       if (!_current(current, generation) || !_active || _expired(current)) {
@@ -453,6 +477,23 @@ final class UnifiedScanController extends ChangeNotifier {
         return;
       }
       prepared.commit(_remainingLifetime(current));
+      if (selection case final UnifiedRequestSelection request) {
+        final reconciled = await _reconcileSelectedRequest(
+          request,
+          prepared,
+          isCurrent: () =>
+              _current(current, generation) && prepared.acceptsSelectedState,
+        );
+        if (reconciled == null && !_current(current, generation)) return;
+        if (reconciled != null &&
+            reconciled.phase == SelectedScanPhase.scanning) {
+          _activateSelectedReconciliation(
+            request,
+            prepared,
+            reconciled.revision,
+          );
+        }
+      }
       _timeout?.cancel();
       _timeout = null;
       if (identical(_operation, current)) _operation = null;
@@ -463,6 +504,154 @@ final class UnifiedScanController extends ChangeNotifier {
       if (_current(current, generation)) {
         await _closeForFailure(current, failure);
       }
+    }
+  }
+
+  Future<({SelectedScanPhase phase, int revision})?> _reconcileSelectedRequest(
+    UnifiedRequestSelection selection,
+    PreparedUnifiedSelection prepared, {
+    bool Function()? isCurrent,
+  }) async {
+    for (var changed = 0; changed < 4; changed++) {
+      final state = await _service.readSelectedState(selection);
+      if (isCurrent != null && !isCurrent()) return null;
+      if (state is! SelectedScanSnapshot) {
+        throw const NativeFailure('invalid_selected_scan_state');
+      }
+      if (state.phase == SelectedScanPhase.scanReady && !state.consumed) {
+        final receipt = await _service.consumeSelectedState(
+          selection,
+          state.revision,
+        );
+        if (isCurrent != null && !isCurrent()) return null;
+        if (receipt == SelectedScanConsumeStatus.changed) continue;
+      }
+      final terminal = prepared.applySelectedState(state);
+      if ((state.phase == SelectedScanPhase.error ||
+              state.phase == SelectedScanPhase.revoked) &&
+          !state.consumed) {
+        final receipt = await _service.consumeSelectedState(
+          selection,
+          state.revision,
+        );
+        if (isCurrent != null && !isCurrent()) return null;
+        if (receipt == SelectedScanConsumeStatus.changed) continue;
+      }
+      if (terminal != null) throw NativeFailure(terminal);
+      return (phase: state.phase, revision: state.revision);
+    }
+    throw const NativeFailure('invalid_selected_scan_state');
+  }
+
+  void _activateSelectedReconciliation(
+    UnifiedRequestSelection selection,
+    PreparedUnifiedSelection prepared,
+    int revision,
+  ) {
+    final previous = _selectedReconciliation;
+    if (previous != null && !previous.closed) {
+      throw const NativeFailure('invalid_selected_scan_state');
+    }
+    final binding = _SelectedReconciliation(selection, prepared, revision);
+    _selectedReconciliation = binding;
+    binding.periodic = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (_active) unawaited(_queueSelectedRead(binding));
+    });
+  }
+
+  void _acceptSelectedHint(SelectedScanStateHint hint) {
+    final binding = _selectedReconciliation;
+    if (binding == null ||
+        binding.closed ||
+        hint.id != binding.selection.session.id ||
+        hint.handle != binding.selection.selectedHandle ||
+        hint.revision <= binding.lastRevision) {
+      return;
+    }
+    unawaited(_queueSelectedRead(binding));
+  }
+
+  Future<void> _queueSelectedRead(_SelectedReconciliation binding) {
+    if (binding.closed || !identical(_selectedReconciliation, binding)) {
+      return Future<void>.value();
+    }
+    final pending = binding.inFlight;
+    if (pending != null) {
+      binding.queued = true;
+      return pending;
+    }
+    final done = _performSelectedRead(binding);
+    binding.inFlight = done;
+    return done.whenComplete(() {
+      if (identical(binding.inFlight, done)) binding.inFlight = null;
+      if (binding.queued && !binding.closed) {
+        binding.queued = false;
+        scheduleMicrotask(() => unawaited(_queueSelectedRead(binding)));
+      }
+    });
+  }
+
+  Future<void> _performSelectedRead(_SelectedReconciliation binding) async {
+    if (!binding.prepared.acceptsSelectedState) {
+      _retireSelectedReconciliation(binding);
+      return;
+    }
+    try {
+      final reconciled = await _reconcileSelectedRequest(
+        binding.selection,
+        binding.prepared,
+        isCurrent: () =>
+            !binding.closed && identical(_selectedReconciliation, binding),
+      );
+      if (reconciled == null) return;
+      if (reconciled.revision > binding.lastRevision) {
+        binding.lastRevision = reconciled.revision;
+      }
+      if (reconciled.phase != SelectedScanPhase.scanning) {
+        _retireSelectedReconciliation(binding);
+      }
+    } catch (_) {
+      _retireSelectedReconciliation(binding);
+      await _cleanupPreparedSelection(binding.prepared);
+      _notify();
+    }
+  }
+
+  void _retireSelectedReconciliation(_SelectedReconciliation binding) {
+    if (binding.closed) return;
+    binding.closed = true;
+    binding.periodic?.cancel();
+    binding.periodic = null;
+    binding.queued = false;
+    if (identical(_selectedReconciliation, binding)) {
+      _selectedReconciliation = null;
+    }
+  }
+
+  Future<void> _cleanupSelectedReconciliation() async {
+    final binding = _selectedReconciliation;
+    if (binding == null || binding.closed) return;
+    _retireSelectedReconciliation(binding);
+    await _cleanupPreparedSelection(binding.prepared);
+    _notify();
+  }
+
+  Future<void> _cleanupPreparedSelection(
+    PreparedUnifiedSelection prepared,
+  ) async {
+    try {
+      if (await prepared.cleanup() != PrivateCloseOutcome.failed) return;
+    } catch (_) {
+      // Cleanup failures are sticky and block the next private operation.
+    }
+    _cleanupFault = true;
+    message = cleanupMessage;
+  }
+
+  void selectedOperationSettled() {
+    final binding = _selectedReconciliation;
+    if (binding != null && !binding.prepared.acceptsSelectedState) {
+      _retireSelectedReconciliation(binding);
     }
   }
 
@@ -646,6 +835,10 @@ final class UnifiedScanController extends ChangeNotifier {
     _active = state == AppLifecycleState.resumed;
     if (_active) {
       _wake();
+      final selected = _selectedReconciliation;
+      if (selected != null) {
+        scheduleMicrotask(() => unawaited(_queueSelectedRead(selected)));
+      }
       if (_operation case final current? when _expired(current)) {
         unawaited(_closeForFailure(current, const NativeFailure('expired')));
         return;
@@ -668,6 +861,9 @@ final class UnifiedScanController extends ChangeNotifier {
       }
     } else if (state == AppLifecycleState.inactive) {
       _notify();
+    } else if (state != AppLifecycleState.inactive &&
+        _selectedReconciliation != null) {
+      unawaited(_cleanupSelectedReconciliation());
     } else if (hasOwner || phase == UnifiedScanPhase.permission) {
       unawaited(close());
     } else {
@@ -680,7 +876,9 @@ final class UnifiedScanController extends ChangeNotifier {
     _disposed = true;
     _timeout?.cancel();
     unawaited(_events.cancel());
+    unawaited(_selectedHints.cancel());
     unawaited(_privacy.cancel());
+    unawaited(_cleanupSelectedReconciliation());
     unawaited(close());
     super.dispose();
   }
