@@ -25,6 +25,8 @@ import org.json.JSONArray
 class RecoveryInstrumentation : Instrumentation() {
     private var requestedFixtureNetwork: String? = null
     private var realKeystoreProbe = false
+    private var polishProfile: String? = null
+    private var polishCredential = false
     private var retirementAuthPath = false
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
@@ -80,6 +82,11 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
+        if (lane == "polish-catalog" || lane == "polish-credential") {
+            polishCredential = lane == "polish-credential"
+            polishProfile = checkNotNull(arguments.getString("polishProfile"))
+            check(polishProfile in setOf("light", "dark", "dense-light", "dense-dark"))
+        }
         requestedFixtureNetwork = arguments?.getString("fixtureNetwork")
         check(requestedFixtureNetwork == null || requestedFixtureNetwork in setOf("mainnet", "testnet"))
         realKeystoreProbe = lane == "real-keystore-probe"
@@ -250,6 +257,10 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onStart() {
         val report = Bundle()
         try {
+            polishProfile?.let {
+                if (polishCredential) runPolishCredentialCatalog(it, report) else runPolishCatalog(it, report)
+                return
+            }
             if (realKeystoreProbe) {
                 check(targetContext.packageName == "com.chainapsis.seal.e2e")
                 val observation = JSONObject(CapabilityProbe(targetContext).probe())
@@ -2053,7 +2064,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         companion object {
             const val PUBLIC_DICE_ROLLS = "12345612345612345612345612345612345612345612345612"
-            private const val BASE_WORDS = "abandon amount liar amount expire adjust cage candy arch gather drum bullet absurd math era live bid rhythm alien crouch range attend journey unaware"
+            const val BASE_WORDS = "abandon amount liar amount expire adjust cage candy arch gather drum bullet absurd math era live bid rhythm alien crouch range attend journey unaware"
             const val RESULT_WORDS = "satisfy disorder absent crisp grunt hawk update motion large pair require sea property sustain skate trigger pelican roof volcano burst mix style sheriff elegant"
             private fun dictionaryWords(): List<String> {
                 val packet = NativeBridge.vaultDictionary()
@@ -7519,6 +7530,192 @@ class RecoveryInstrumentation : Instrumentation() {
                 bitmap.recycle()
             }
         }
+    }
+
+    private fun runPolishCatalog(profile: String, report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        val directory = java.io.File(activity.filesDir, "polish-catalog").apply { mkdirs() }
+        val metrics = JSONArray()
+        fun record(id: String) {
+            stage = "native catalog $profile $id"
+            waitForIdleSync()
+            Thread.sleep(100)
+            mainNow {
+                val view = activity.window.decorView
+                val words = descendants(view).filterIsInstance<NativeSecretWordCell>().map {
+                    it.createAccessibilityNodeInfo().text?.toString()
+                }.toList()
+                val publicPhrases = listOf(List(23) { "abandon" } + "art", PublicDiceRecoveryNative.BASE_WORDS.split(' '), PublicDiceRecoveryNative.RESULT_WORDS.split(' ')) +
+                    (if (id == "restore-checksum-error") listOf(List(24) { "abandon" }) else emptyList())
+                check(words.isEmpty() || publicPhrases.any { phrase -> words.withIndex().all {
+                    it.value.isNullOrEmpty() || it.index < phrase.size && it.value == phrase[it.index]
+                } }) { "Non-public recovery-word screenshot refused" }
+                val scroll = descendants(view).filterIsInstance<android.widget.ScrollView>().firstOrNull()
+                val original = scroll?.scrollY ?: 0
+                val bottom = maxOf(0, (scroll?.getChildAt(0)?.height ?: 0) - (scroll?.height ?: 0))
+                val step = maxOf(1, (scroll?.height ?: view.height) - 96)
+                val pages = (1 + (bottom + step - 1) / step).coerceIn(1, 32)
+                try {
+                    repeat(pages) { page ->
+                        scroll?.scrollTo(0, minOf(bottom, page * step))
+                        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                        try {
+                            view.draw(android.graphics.Canvas(bitmap))
+                            java.io.FileOutputStream(java.io.File(directory, "polish-android-$id-$profile-s${page + 1}.png")).use {
+                                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                            }
+                        } finally { bitmap.recycle() }
+                    }
+                } finally { scroll?.scrollTo(0, original) }
+                val density = activity.resources.displayMetrics.density.toDouble()
+                val insets = view.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.systemBars())
+                val headers = JSONArray()
+                descendants(view).filterIsInstance<TextView>().filter { it.isAccessibilityHeading }.forEach { title ->
+                    check(title.autoSizeTextType == TextView.AUTO_SIZE_TEXT_TYPE_NONE)
+                    val layout = title.layout
+                    if (layout != null) repeat(layout.lineCount) { line -> check(layout.getEllipsisCount(line) == 0) }
+                    headers.put(JSONObject().put("title", title.text.toString())
+                        .put("font_px", title.textSize.toDouble()).put("max_lines", title.maxLines)
+                        .put("line_count", title.lineCount).put("auto_size", title.autoSizeTextType)
+                        .put("available_width_px", title.width).put("visible_height_px", title.height))
+                }
+                metrics.put(JSONObject().put("screen_id", id).put("profile", profile)
+                    .put("width", view.width / density).put("height", view.height / density)
+                    .put("pixel_width", view.width).put("pixel_height", view.height)
+                    .put("safe_area_top", (insets?.top ?: 0) / density)
+                    .put("safe_area_bottom", (insets?.bottom ?: 0) / density)
+                    .put("pixel_ratio", density).put("actual_body_text_scale", activity.resources.configuration.fontScale.toDouble())
+                    .put("scroll_content_height", (scroll?.getChildAt(0)?.height ?: 0) / density)
+                    .put("scroll_viewport_height", (scroll?.height ?: 0) / density)
+                    .put("segments", pages).put("keyboard_included", false).put("public_fixture_only", true)
+                    .put("header_geometry", headers))
+            }
+        }
+        fun recovery() = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().singleOrNull()
+        fun closeRecovery() {
+            mainNow { recovery()?.close() }
+            await { recovery() == null && !activity.nativeVault.isBusy }
+        }
+        stage = "public native create screenshots"
+        mainNow {
+            val direct = DirectRecoveryNative { false }
+            activity.recoveryNativeOverride = object : RecoveryNative by direct {
+                // Keep the native creation phase; replace only the display
+                // packet before any generated word can reach a screenshot.
+                override fun words(token: ByteArray) = ByteArray(52).also { it[51] = 102 }
+            }
+            activity.beginCreate()
+        }
+        await { recovery() != null }
+        record("create-words")
+        click(activity, "I've written all 24 words")
+        await { recovery() != null && descendants(recovery()!!).filterIsInstance<TextView>()
+            .any { it.text.toString().startsWith("Enter word ") } }
+        record("create-confirm")
+        closeRecovery()
+        mainNow { activity.recoveryNativeOverride = null; activity.beginRestore() }
+        await { recovery() != null }
+        record("restore-entry")
+        mainNow {
+            descendants(recovery()!!).filterIsInstance<EditText>().single().apply {
+                setText("notaword"); onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
+            }
+        }
+        record("restore-invalid")
+        repeat(3) { enterWord(activity, "abandon") }; record("restore-partial")
+        repeat(21) { enterWord(activity, "abandon") }
+        click(activity, "Restore wallet"); record("restore-checksum-error")
+        mainNow { descendants(recovery()!!).filterIsInstance<NativeSecretWordCell>().last().performClick() }
+        enterWord(activity, "art"); record("restore-review")
+        click(activity, "Restore wallet"); record("restore-protecting")
+        allow(activity)
+        await { activity.recoveryResult != null && recovery() == null && !activity.nativeVault.isBusy }
+        activity.recoveryResult!!.getOrThrow()
+        var phraseDone: Result<Unit>? = null
+        mainNow { activity.presentPhrase("98".repeat(32)) { phraseDone = it } }
+        allow(activity)
+        await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
+        record("recovery-words")
+        click(activity, "Done viewing"); await { phraseDone != null }
+        phraseDone!!.getOrThrow()
+        var passDone: Result<Unit>? = null
+        mainNow { activity.presentPassphrase("97".repeat(32)) { passDone = it } }
+        await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
+        record("passphrase-entry")
+        var masked = false
+        mainNow {
+            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
+            val fields = descendants(overlay).filterIsInstance<EditText>().toList()
+            masked = fields.size == 2 && fields.all { it.transformationMethod is android.text.method.PasswordTransformationMethod }
+            if (masked) fields.forEach { it.setText("public capture fixture") }
+            else metrics.put(JSONObject().put("screen_id", "passphrase-masked").put("profile", profile)
+                .put("missing", "Capture refused: native passphrase fields did not expose the expected password transformation")
+                .put("field_count", fields.size).put("transformation_classes", JSONArray(fields.map {
+                    it.transformationMethod?.javaClass?.simpleName ?: "none"
+                })).put("fixed_public_probe_unchanged", JSONArray(fields.map { field ->
+                    val publicProbe = "public-capture-probe"
+                    field.transformationMethod?.getTransformation(publicProbe, field)?.toString() == publicProbe
+                })))
+        }
+        if (masked) record("passphrase-masked")
+        mainNow { descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single().close() }
+        await { passDone != null }
+        java.io.File(directory, "metrics-$profile.json").writeText(metrics.toString(2))
+        report.putString("polishCatalogDirectory", directory.absolutePath)
+        report.putBoolean("publicFixtureOnly", true)
+        report.putBoolean("osAuthenticationEstablished", false)
+        finish(Activity.RESULT_OK, report)
+    }
+
+    private fun runPolishCredentialCatalog(profile: String, report: Bundle) {
+        check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        val directory = java.io.File(activity.filesDir, "polish-credentials").apply { mkdirs() }
+        val rows = JSONArray()
+        for ((id, title, subtitle) in listOf(
+            Triple("auto-close-disable-passcode", QR_AUTO_CLOSE_PROMPT_TITLE,
+                "Confirm your device credential to keep QR screens open"),
+            Triple("remove-passcode", "Remove wallet", "Confirm your device credential to remove this wallet"),
+        )) {
+            val result = java.util.concurrent.atomic.AtomicReference<QrAutoCloseCredentialResult?>()
+            lateinit var prompt: AutoCloseable
+            mainNow { prompt = AndroidDeviceCredentialPrompt.authenticate(activity, title, subtitle) { result.set(it) } }
+            Thread.sleep(1000)
+            val activePackage = uiAutomation.rootInActiveWindow?.packageName?.toString().orEmpty()
+            val pending = result.get() == null
+            val row = JSONObject().put("screen_id", id).put("profile", profile)
+                .put("pending_after_one_second", pending).put("active_package", activePackage)
+                .put("source", "current production AndroidDeviceCredentialPrompt; no seed or custody operation")
+            if (pending && activePackage == "com.android.systemui") {
+                val bitmap = checkNotNull(uiAutomation.takeScreenshot())
+                try {
+                    val file = java.io.File(directory, "polish-android-$id-$profile.png")
+                    java.io.FileOutputStream(file).use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                    row.put("image", file.name).put("pixel_width", bitmap.width).put("pixel_height", bitmap.height)
+                } finally { bitmap.recycle() }
+            } else row.put("missing", "No system credential sheet: ${result.get()?.name ?: activePackage}")
+            mainNow { prompt.close() }
+            await { result.get() != null }
+            row.put("terminal_result", result.get()!!.name)
+            rows.put(row)
+        }
+        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS))
+        Thread.sleep(700)
+        val cover = checkNotNull(uiAutomation.takeScreenshot())
+        try {
+            val file = java.io.File(directory, "polish-android-privacy-cover-$profile.png")
+            java.io.FileOutputStream(file).use { check(cover.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            rows.put(JSONObject().put("screen_id", "privacy-cover").put("profile", profile)
+                .put("image", file.name).put("pixel_width", cover.width).put("pixel_height", cover.height)
+                .put("source", "actual owned emulator Recents; FLAG_SECURE remains enabled"))
+        } finally { cover.recycle() }
+        java.io.File(directory, "metrics-$profile.json").writeText(rows.toString(2))
+        finish(Activity.RESULT_OK, report)
     }
 
     private fun openFlutterSettings() {

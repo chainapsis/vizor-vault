@@ -1,6 +1,96 @@
 import XCTest
 import UIKit
+import LocalAuthentication
 @testable import Runner
+
+#if VAULT_NATIVE_POLISH_CAPTURE
+/// Excluded screenshot harness. Only the fixed public BIP39 vector is admitted.
+enum NativePolishCapture {
+  struct Profile {
+    let name: String, width: CGFloat, height: CGFloat
+    let style: UIUserInterfaceStyle
+    let category: UIContentSizeCategory
+  }
+  static let profiles = [
+    Profile(name: "light", width: 375, height: 812, style: .light, category: .large),
+    Profile(name: "dark", width: 375, height: 812, style: .dark, category: .large),
+    Profile(name: "dense-light", width: 320, height: 568, style: .light, category: .accessibilityLarge),
+    Profile(name: "dense-dark", width: 320, height: 568, style: .dark, category: .accessibilityLarge),
+  ]
+  static func apply(_ profile: Profile, to controller: UIViewController) {
+    controller.overrideUserInterfaceStyle = profile.style
+    if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
+    controller.view.frame = CGRect(x: 0, y: 0, width: profile.width, height: profile.height)
+    controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
+  }
+  static func record(_ id: String, profile: Profile, controller: UIViewController, test: XCTestCase) throws {
+    apply(profile, to: controller)
+    let view = controller.view!
+    let descendants = NativeRecoveryTestUI.descendants(view)
+    for (index, cell) in descendants.compactMap({ $0 as? IOSSecretWordCell }).enumerated() {
+      if let value = cell.accessibilityValue {
+        guard value == (index == 23 && id != "restore-checksum-error" ? "art" : "abandon") else {
+          throw NSError(domain: "NonPublicWordCaptureRefused", code: 1)
+        }
+      }
+    }
+    let scroll = descendants.compactMap { $0 as? UIScrollView }.first
+    let original = scroll?.contentOffset ?? .zero
+    defer { scroll?.setContentOffset(original, animated: false) }
+    let bottom = max(0, (scroll?.contentSize.height ?? 0) - (scroll?.bounds.height ?? 0))
+    let headers = descendants.compactMap { $0 as? IOSSecretWordHeader }.map { header -> [String: Any] in
+      let title = header.titleLabel
+      let fitting = title.sizeThatFits(CGSize(width: title.bounds.width, height: .greatestFiniteMagnitude))
+      XCTAssertEqual(title.numberOfLines, 0)
+      XCTAssertFalse(title.adjustsFontSizeToFitWidth)
+      XCTAssertGreaterThanOrEqual(title.font.pointSize, 28)
+      XCTAssertGreaterThanOrEqual(title.bounds.height + 1, fitting.height)
+      return ["title": title.text ?? "", "number_of_lines": title.numberOfLines,
+              "adjusts_font_size_to_fit_width": title.adjustsFontSizeToFitWidth,
+              "font_point_size": title.font.pointSize, "available_width": title.bounds.width,
+              "visible_height": title.bounds.height, "fitting_height": fitting.height]
+    }
+    let stride = max(1, (scroll?.bounds.height ?? profile.height) - 32)
+    let pages = min(32, max(1, Int(ceil(bottom / stride)) + 1))
+    for page in 0..<pages {
+      scroll?.setContentOffset(CGPoint(x: 0, y: min(bottom, CGFloat(page) * stride)), animated: false)
+      view.layoutIfNeeded()
+      let format = UIGraphicsImageRendererFormat(); format.scale = 3
+      let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
+        view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+      }
+      let attachment = XCTAttachment(image: image)
+      attachment.name = "polish-ios-\(id)-\(profile.name)-s\(page + 1).png"
+      attachment.lifetime = .keepAlways; test.add(attachment)
+    }
+    let metadata: [String: Any] = [
+      "screen_id": id, "profile": profile.name, "width": view.bounds.width, "height": view.bounds.height,
+      "pixel_ratio": 3, "safe_area_top": view.safeAreaInsets.top, "safe_area_bottom": view.safeAreaInsets.bottom,
+      "actual_body_text_scale": UIFont.preferredFont(forTextStyle: .body, compatibleWith: controller.traitCollection).pointSize / 17,
+      "content_size_category": controller.traitCollection.preferredContentSizeCategory.rawValue,
+      "scroll_content_height": scroll?.contentSize.height ?? 0, "scroll_viewport_height": scroll?.bounds.height ?? 0,
+      "segments": pages, "keyboard_included": false, "public_fixture_only": true,
+      "header_geometry": headers,
+    ]
+    let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
+    attachment.name = "polish-ios-\(id)-\(profile.name).json"; attachment.lifetime = .keepAlways; test.add(attachment)
+  }
+  static func keyboardCheckpoint(_ name: String, test: XCTestCase) throws {
+    let run = ProcessInfo.processInfo.environment["VAULT_POLISH_CAPTURE_RUN"] ?? ""
+    guard !run.isEmpty else { throw NSError(domain: "MissingPolishCaptureRun", code: 1) }
+    let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("native-polish-keyboard")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try JSONSerialization.data(withJSONObject: ["name": name, "run": run], options: [.sortedKeys])
+      .write(to: directory.appendingPathComponent("checkpoint.json"), options: .atomic)
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent(name + "-" + run + ".ack").path)
+    }, object: nil)
+    test.wait(for: [ready], timeout: 45)
+  }
+}
+
+#endif
 
 final class NativeRecoveryTestUI {
   let window: UIWindow
@@ -188,6 +278,150 @@ final class RecoveryTests: XCTestCase {
       XCTAssertNil(cell.accessibilityHint)
     }
   }
+  #if VAULT_NATIVE_POLISH_CAPTURE
+  func testPolishRoundThreeLongHeaderAt320Normal() throws {
+    for profile in [
+      NativePolishCapture.Profile(name: "compact-light", width: 320, height: 568, style: .light, category: .large),
+      NativePolishCapture.Profile(name: "compact-dark", width: 320, height: 568, style: .dark, category: .large),
+    ] {
+      let shown = expectation(description: "public compact recomputation base shown")
+      let done = expectation(description: "public compact recomputation base closed")
+      var ui: NativeRecoveryTestUI!
+      try onMain {
+        let native = RecoveryFaultNative(); native.publicDisplay = true
+        let controller = IOSRecoveryViewController(testMode: .createDice, native: native,
+          committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+        controller.overrideUserInterfaceStyle = profile.style
+        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      }
+      wait(for: [shown], timeout: 8)
+      try onMain {
+        try NativePolishCapture.record("dice-base-words", profile: profile, controller: ui.controller, test: self)
+        ui.hide()
+      }
+      wait(for: [done], timeout: 8)
+    }
+  }
+
+  func testPolishRoundTwoPrivacyCoverCatalog() throws {
+    let scene = try waitForForegroundScene()
+    for profile in NativePolishCapture.profiles {
+      try onMain {
+        let delegate = try XCTUnwrap(scene.delegate as? SceneDelegate)
+        delegate.sceneWillResignActive(scene)
+        let cover = try XCTUnwrap(delegate.window?.viewWithTag(0x5345414C))
+        // Render the actual installed native cover at each requested component
+        // viewport. Compositor screenshots remain separate, native-size evidence.
+        let controller = UIViewController()
+        controller.view = cover
+        try NativePolishCapture.record("privacy-cover", profile: profile, controller: controller, test: self)
+        cover.removeFromSuperview()
+        delegate.sceneDidBecomeActive(scene)
+      }
+    }
+  }
+
+  func testPolishRoundOneRecoveryKeyboardAndCover() throws {
+    let scene = try waitForForegroundScene()
+    for profile in NativePolishCapture.profiles.prefix(2) {
+      let shown = expectation(description: "public empty restore keyboard shown")
+      let done = expectation(description: "restore keyboard closed")
+      var ui: NativeRecoveryTestUI!
+      try onMain {
+        let controller = IOSRecoveryViewController(testMode: .restore,
+          committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+        controller.overrideUserInterfaceStyle = profile.style
+        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      }
+      wait(for: [shown], timeout: 8)
+      try onMain {
+        let fields = NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UITextField }
+        fields.first?.becomeFirstResponder()
+        XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? IOSSecretWordCell }.allSatisfy { $0.accessibilityValue == nil })
+      }
+      try NativePolishCapture.keyboardCheckpoint("restore-entry-" + profile.name, test: self)
+      try onMain { try ui.typeAndSubmit("notaword") }
+      try NativePolishCapture.keyboardCheckpoint("restore-invalid-" + profile.name, test: self)
+      onMain { ui.hide() }; wait(for: [done], timeout: 8)
+      try onMain {
+        let delegate = try XCTUnwrap(scene.delegate as? SceneDelegate)
+        delegate.window?.overrideUserInterfaceStyle = profile.style
+        delegate.sceneWillResignActive(scene)
+        XCTAssertNotNil(delegate.window?.viewWithTag(0x5345414C))
+      }
+      try NativePolishCapture.keyboardCheckpoint("privacy-cover-" + profile.name, test: self)
+      onMain { (scene.delegate as? SceneDelegate)?.sceneDidBecomeActive(scene) }
+    }
+  }
+  func testPolishRoundOneRecoveryCatalog() throws {
+    for profile in NativePolishCapture.profiles {
+      for mode in [IOSRecoverySession.Mode.restore, .create, .createDice] {
+        let shown = expectation(description: "polish native recovery shown")
+        let done = expectation(description: "polish native recovery closed")
+        var ui: NativeRecoveryTestUI!
+        let committer = ManualRecoveryCommitter()
+        try onMain {
+          let native = RecoveryFaultNative(); native.publicDisplay = true
+          let controller = IOSRecoveryViewController(testMode: mode, native: native,
+            committer: committer, capture: { .safe }) { _ in done.fulfill() }
+          controller.overrideUserInterfaceStyle = profile.style
+          ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+        }
+        wait(for: [shown], timeout: 8)
+        try onMain {
+          func record(_ id: String) throws { try NativePolishCapture.record(id, profile: profile, controller: ui.controller, test: self) }
+          if mode == .restore {
+            try record("restore-entry")
+            try ui.typeAndSubmit("notaword")
+            try record("restore-invalid")
+            for _ in 0..<3 { try ui.typeAndSubmit("abandon") }
+            try record("restore-partial")
+            for _ in 0..<21 { try ui.typeAndSubmit("abandon") }
+            try ui.click("Restore wallet")
+            try record("restore-checksum-error")
+            try ui.activate("Recovery word 24"); try ui.typeAndSubmit("art")
+            try record("restore-review")
+            try ui.click("Restore wallet")
+            try record("restore-protecting")
+          } else if mode == .create {
+            try record("create-words")
+            try ui.click("I've written all 24 words")
+            try record("create-confirm")
+          } else {
+            try record("dice-base-words")
+            try ui.click("I've written all 24 base words")
+            try record("dice-entry")
+          }
+          ui.hide()
+          committer.cleanup?(.success(()))
+        }
+        wait(for: [done], timeout: 8)
+      }
+    }
+  }
+
+  func testPolishRoundOneCredentialAvailability() throws {
+    var observations: [[String: Any]] = []
+    for reason in ["Unlock Vizor Vault.", "Authenticate to sign the reviewed transaction.",
+                   "Unlock your wallet.", "Confirm your device passcode to keep QR screens open",
+                   "Authenticate to view your recovery words.", "Confirm your device passcode to remove this wallet"] {
+      let done = expectation(description: "actual passcode-only API completion")
+      let context = LAContext()
+      let control = try XCTUnwrap(SecAccessControlCreateWithFlags(nil,
+        kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .devicePasscode, nil))
+      context.evaluateAccessControl(control, operation: .useItem, localizedReason: reason) { accepted, error in
+        let error = error as NSError?
+        observations.append(["reason": reason, "accepted": accepted, "domain": error?.domain ?? "",
+                             "code": error?.code ?? 0, "description": error?.localizedDescription ?? ""])
+        done.fulfill()
+      }
+      wait(for: [done], timeout: 10)
+      context.invalidate()
+    }
+    let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: observations, options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
+    attachment.name = "polish-ios-credential-availability.json"; attachment.lifetime = .keepAlways; add(attachment)
+  }
+  #endif
 
   func testRecoveryButtonRecalculatesConfigurationTypographyAndHeightForDynamicType() throws {
     try IOSRecoveryStyle.registerFonts()
