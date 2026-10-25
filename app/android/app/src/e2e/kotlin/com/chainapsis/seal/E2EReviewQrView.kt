@@ -115,6 +115,7 @@ internal class E2EUnifiedCaptures {
         check(authorized)
         activeEvidence = JSONObject()
             .put("cameraAuthorized", authorized)
+            .put("evidenceScope", "synthetic_logical_capture")
             .put("origin", "unified")
             .put("neutralFragments", 0)
             .put("physicalToken", record.source.admission.token)
@@ -157,22 +158,27 @@ internal class E2EUnifiedCaptures {
             .put("immutableOrigin", record.source.handle == evidence.getString("sourceHandle") &&
                 consumer.handle != record.source.handle)
             .put("selectedHandle", consumer.handle)
+            .put("selectedPurpose", consumer.purpose.name)
+            .put("selectedToken", consumer.token)
+            .put("selectedViewId", consumer.viewId)
+            .put("selectedGeneration", consumer.generation)
             .put("selectedTailFirstOrdinal", 2)
             .put("selectedTailCount", frames.size - 1)
             .put("selectedPlatformResultCount", 0)
             .put("firstFragmentReinjected", false)
     }
 
-    fun stopped(record: ScanCaptureRecord, wasRunning: Boolean, evidence: CameraStopEvidence) {
+    fun stopped(record: ScanCaptureRecord, syntheticPumpWasRunning: Boolean,
+        coordinatorStopResult: CameraStopEvidence) {
         check(record === activeRecord)
         val item = checkNotNull(activeEvidence)
         check(!item.has("closedCount"))
         item.put("closedCount", 1)
-            .put("wasRunning", wasRunning)
-            .put("stopEvidence", evidence.name)
+            .put("syntheticPumpWasRunning", syntheticPumpWasRunning)
+            .put("syntheticCoordinatorStopResult", coordinatorStopResult.name)
             .put("captureCloseRequested", true)
-            .put("closureOrder", JSONArray(listOf(
-                "concealed", "endpointRetired", "unbound", "cameraClosed",
+            .put("syntheticLogicalClosureOrder", JSONArray(listOf(
+                "fixtureConcealed", "fixtureEndpointRetired", "fixtureUnbound", "fixtureCameraClosedEvent",
             )))
     }
 
@@ -183,7 +189,8 @@ internal class E2EUnifiedCaptures {
     fun appWorkDrained(record: ScanCaptureRecord) {
         check(record === activeRecord)
         val item = checkNotNull(activeEvidence)
-        item.getJSONArray("closureOrder").put("channelRetired").put("captureUseClosed")
+        item.getJSONArray("syntheticLogicalClosureOrder")
+            .put("fixtureChannelRetired").put("fixtureCaptureUseClosed")
         item.put("appWorkDrained", true)
     }
 
@@ -204,7 +211,8 @@ internal class E2EUnifiedCaptures {
             .put("presentationAckExact", true)
             .put("presentationReleased", true)
             .put("hostReleasedAfterAck", true)
-        item.getJSONArray("closureOrder").put("hiddenAck").put("hostReleased")
+        item.getJSONArray("syntheticLogicalClosureOrder")
+            .put("fixtureHiddenAck").put("fixtureHostReleased")
         activeRecord = null
         activeEvidence = null
         firstFragment = null
@@ -217,6 +225,11 @@ internal class E2EUnifiedCaptures {
         checkNotNull(activeEvidence).put("selection", "address")
             .put("firstFragmentReinjected", false)
             .put("samePhysicalAdmission", true)
+            .put("selectedHandle", field("selectedHandle"))
+            .put("selectedPurpose", CameraPurpose.RECEIVE_ADDRESS.name)
+            .put("selectedToken", checkNotNull(activeRecord).source.admission.token)
+            .put("selectedViewId", checkNotNull(activeRecord).source.admission.viewId)
+            .put("selectedGeneration", checkNotNull(activeRecord).source.admission.generation)
     }
 
     fun completeRejected(activity: E2EMainActivity) {
@@ -240,11 +253,12 @@ internal class E2EUnifiedCaptures {
     fun allReleased(): Boolean = activeRecord == null && records.all { it.optBoolean("presentationReleased") }
 
     fun runtimeSnapshot(): JSONObject = JSONObject()
-        .put("schema", "vizor.sm25.synthetic-single-capture.v1")
+        .put("schema", "vizor.sm25.synthetic-logical-capture.v2")
+        .put("physicalCameraEvidence", false)
         .put("activeCapture", activeRecord != null)
         .put("captureCount", records.size)
         .put("allReleased", allReleased())
-        .put("nativeImageLeaseAbsent", activeRecord == null)
+        .put("syntheticCaptureResourcesReleased", activeRecord == null)
         .put("records", snapshot())
 
     fun snapshot() = JSONArray(records.map { JSONObject(it.toString()) })
@@ -381,8 +395,8 @@ internal class E2EReviewQrView(
             } }
         }
     private var started = false
-    private var cameraEverRan = false
-    private var syntheticCameraRunning = false
+    private var syntheticPumpEverStarted = false
+    private var syntheticPumpRunning = false
     private var selectedTailPending = false
     @Volatile private var closed = false
     private val stopCounted = AtomicBoolean()
@@ -411,8 +425,8 @@ internal class E2EReviewQrView(
                         if (activity.hasBoundaryDiagnostics) {
                             activity.appFaultCounters.cameraStarts.incrementAndGet()
                         }
-                        cameraEverRan = true
-                        syntheticCameraRunning = true
+                        syntheticPumpEverStarted = true
+                        syntheticPumpRunning = true
                         if (admission.purpose == CameraPurpose.UNIFIED) activity.unifiedCaptures.started(captureRecord)
                         surface.whenSyntheticPresented {
                             startupDebt?.close(); startupDebt = null
@@ -533,12 +547,12 @@ internal class E2EReviewQrView(
             check(index == sourceFrames.lastIndex)
             activity.vaultBusyAtSharedPreflight = activity.nativeVault.isBusy
             check(activity.acceptSharedSpendPreflight(consumer))
-            val wasRunning = syntheticCameraRunning
+            val syntheticPumpWasRunning = syntheticPumpRunning
             captureRecord.close { outcome ->
                 check(outcome.isSuccess)
                 val confirmed = activity.confirmSharedSpendCameraStopped(consumer)
                 activity.vaultBusyAfterSharedCameraStop = activity.nativeVault.isBusy
-                activity.sharedSpendStops.stopped(consumer.handle, wasRunning, confirmed)
+                activity.sharedSpendStops.stopped(consumer.handle, syntheticPumpWasRunning, confirmed)
                 check(confirmed)
                 if (admission.purpose != CameraPurpose.UNIFIED) {
                     val accepted = JSONObject(parsed.toString()).put("status", "sharedSpendAccepted")
@@ -622,7 +636,7 @@ internal class E2EReviewQrView(
     fun stopForUnifiedTransfer(completion: (Result<CameraStopEvidence>) -> Unit) {
         check(Looper.myLooper() == Looper.getMainLooper())
         captureRecord.close { outcome -> completion(outcome.map {
-            if (cameraEverRan) CameraStopEvidence.CLOSED else CameraStopEvidence.NEVER_STARTED
+            if (syntheticPumpEverStarted) CameraStopEvidence.CLOSED else CameraStopEvidence.NEVER_STARTED
         }) }
     }
 
@@ -642,12 +656,12 @@ internal class E2EReviewQrView(
 
     private fun stopOnMain(record: ScanCaptureRecord) {
         if (record !== captureRecord || !cleanupStarted.compareAndSet(false, true)) return
-        val wasRunning = syntheticCameraRunning
+        val syntheticPumpWasRunning = syntheticPumpRunning
         closed = true
         selectedTailPending = false
         main.removeCallbacks(selectedTailPump)
         startupDebt?.close(); startupDebt = null
-        syntheticCameraRunning = false
+        syntheticPumpRunning = false
         markStopped()
         surface.view.visibility = View.INVISIBLE
         surface.closeSynthetic()
@@ -658,8 +672,8 @@ internal class E2EReviewQrView(
         record.observeCameraClosed(record.source)
         addressInput?.let { activity.addressCaptures.stopped(it.first) }
         if (admission.purpose == CameraPurpose.UNIFIED) {
-            activity.unifiedCaptures.stopped(record, wasRunning,
-                if (cameraEverRan) CameraStopEvidence.CLOSED else CameraStopEvidence.NEVER_STARTED)
+            activity.unifiedCaptures.stopped(record, syntheticPumpWasRunning,
+                if (syntheticPumpEverStarted) CameraStopEvidence.CLOSED else CameraStopEvidence.NEVER_STARTED)
         }
     }
 

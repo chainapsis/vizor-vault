@@ -2792,6 +2792,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 mainNow {
                     val handoffs = activity.unifiedCaptures.snapshot()
                     val handoff = handoffs.getJSONObject(handoffs.length() - 1)
+                    check(handoff.getString("evidenceScope") == "synthetic_logical_capture")
                     check(handoff.getString("origin") == "unified")
                     check(handoff.getInt("neutralFragments") == 1)
                     check(handoff.getInt("viewCount") == 1)
@@ -2799,6 +2800,10 @@ class RecoveryInstrumentation : Instrumentation() {
                         handoff.getInt("closedCount") == 1)
                     check(handoff.getBoolean("samePhysicalAdmission"))
                     check(handoff.getBoolean("immutableOrigin"))
+                    check(handoff.getString("selectedPurpose") == "SHARED_SPEND")
+                    check(handoff.getLong("selectedToken") == handoff.getLong("physicalToken"))
+                    check(handoff.getInt("selectedViewId") == handoff.getInt("physicalViewId"))
+                    check(handoff.getLong("selectedGeneration") == handoff.getLong("physicalGeneration"))
                     check(!handoff.getBoolean("replacementViewAttempted"))
                     check(!handoff.getBoolean("firstFragmentReinjected"))
                     check(handoff.getInt("selectedTailCount") == fixture.frames.size - 1)
@@ -2808,10 +2813,10 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(handoff.getBoolean("selectedMailboxConsumed"))
                     check(handoff.getBoolean("presentationAckExact"))
                     check(handoff.getBoolean("hostReleasedAfterAck"))
-                    check(handoff.getString("stopEvidence") == "CLOSED")
-                    check(handoff.getBoolean("wasRunning"))
-                    check(handoff.getJSONArray("closureOrder").toString() ==
-                        "[\"concealed\",\"endpointRetired\",\"unbound\",\"cameraClosed\",\"channelRetired\",\"captureUseClosed\",\"hiddenAck\",\"hostReleased\"]")
+                    check(handoff.getString("syntheticCoordinatorStopResult") == "CLOSED")
+                    check(handoff.getBoolean("syntheticPumpWasRunning"))
+                    check(handoff.getJSONArray("syntheticLogicalClosureOrder").toString() ==
+                        "[\"fixtureConcealed\",\"fixtureEndpointRetired\",\"fixtureUnbound\",\"fixtureCameraClosedEvent\",\"fixtureChannelRetired\",\"fixtureCaptureUseClosed\",\"fixtureHiddenAck\",\"fixtureHostReleased\"]")
                 }
             } else {
                 mainNow {
@@ -3277,6 +3282,7 @@ class RecoveryInstrumentation : Instrumentation() {
             await { mainNowResult { activity.allUnifiedCapturesReleased() } }
             mainNow {
                 val capture = activity.unifiedCaptures.snapshot().getJSONObject(results.length())
+                check(capture.getString("evidenceScope") == "synthetic_logical_capture")
                 check(capture.getString("origin") == "unified")
                 check(capture.getInt("neutralFragments") == 1)
                 check(capture.getString("selection") == "address")
@@ -3284,14 +3290,18 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(capture.getInt("bindCount") == 1 && capture.getInt("startCount") == 1 &&
                     capture.getInt("closedCount") == 1)
                 check(capture.getBoolean("samePhysicalAdmission"))
+                check(capture.getString("selectedPurpose") == "RECEIVE_ADDRESS")
+                check(capture.getLong("selectedToken") == capture.getLong("physicalToken"))
+                check(capture.getInt("selectedViewId") == capture.getInt("physicalViewId"))
+                check(capture.getLong("selectedGeneration") == capture.getLong("physicalGeneration"))
                 check(!capture.getBoolean("replacementViewAttempted"))
                 check(!capture.getBoolean("firstFragmentReinjected"))
-                check(capture.getString("stopEvidence") == "CLOSED")
-                check(capture.getBoolean("wasRunning"))
+                check(capture.getString("syntheticCoordinatorStopResult") == "CLOSED")
+                check(capture.getBoolean("syntheticPumpWasRunning"))
                 check(capture.getBoolean("presentationAckExact"))
                 check(capture.getBoolean("hostReleasedAfterAck"))
-                check(capture.getJSONArray("closureOrder").toString() ==
-                    "[\"concealed\",\"endpointRetired\",\"unbound\",\"cameraClosed\",\"channelRetired\",\"captureUseClosed\",\"hiddenAck\",\"hostReleased\"]")
+                check(capture.getJSONArray("syntheticLogicalClosureOrder").toString() ==
+                    "[\"fixtureConcealed\",\"fixtureEndpointRetired\",\"fixtureUnbound\",\"fixtureCameraClosedEvent\",\"fixtureChannelRetired\",\"fixtureCaptureUseClosed\",\"fixtureHiddenAck\",\"fixtureHostReleased\"]")
             }
             results.put(JSONObject().put("case", name).put("visibleTitle", title)
                 .put("native", mainNowResult { activity.unifiedRuntimeDiagnostic() }))
@@ -3322,8 +3332,12 @@ class RecoveryInstrumentation : Instrumentation() {
         check(E2EVaultKeys.protectedReads.get() == reads)
         check(activity.testAuth.snapshot().length() == authentication)
         report.putString("unifiedScanEvidence", JSONObject()
-            .put("schema", "vizor.android-unified-scan-supplement.v1")
-            .put("cases", results).put("handoffs", mainNowResult { activity.unifiedCaptures.snapshot() })
+            .put("schema", "vizor.android-unified-scan-supplement.v2")
+            .put("provenance", "synthetic-logical-capture")
+            .put("cameraXCoverage", "none")
+            .put("addressCameraXCoverage", false)
+            .put("cases", results)
+            .put("syntheticLogicalHandoffs", mainNowResult { activity.unifiedCaptures.snapshot() })
             .put("unknownCancelled", true).put("settingsAndNetworkEnabled", true)
             .put("additionalProtectedReads", E2EVaultKeys.protectedReads.get() - reads)
             .put("finalNative", mainNowResult { activity.unifiedRuntimeDiagnostic() }).toString())
@@ -3472,9 +3486,10 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString(
             "signingRoundEvidence",
             JSONObject()
-                .put("schema", "seal.android-signing-round-app-e2e.v1")
+                .put("schema", "seal.android-signing-round-app-e2e.v2")
                 .put("syntheticOnly", org.json.JSONArray(listOf(
                     "vault custody", "authentication", "decoded camera frames",
+                    "logical camera lifecycle events",
                 )))
                 .put("network", "testnet")
                 .put("profile", signingRoundProfile ?: "all")
@@ -3485,7 +3500,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("cases", cases)
                 .put("badStageRejectedBeforeProtectedRead", !continuationOnly && !hiddenOnly && !votingOnly)
                 .put("doneTerminallyRetiresOwner", true)
-                .put("unifiedHandoffs", mainNowResult { activity.unifiedCaptures.snapshot() })
+                .put("syntheticLogicalHandoffs", mainNowResult { activity.unifiedCaptures.snapshot() })
                 .put("finalNative", mainNowResult {
                     activity.unifiedRuntimeDiagnostic().put("selectedOwnerCount",
                         activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount"))
@@ -5236,9 +5251,78 @@ class RecoveryInstrumentation : Instrumentation() {
         val expectedRequestDigest = "27d126596f56969271be0ac200d82fa5b8910f3b89f2c7109bccfef39e240ef7"
         val expectedReviewHash = "e223c216336af69b69f1b73f1de4f9fec7ae2bda99aaac207178579fd568930a"
         val expectedEffectHash = "39a4ff422ce3923269901f4e65b2d3717ac924acc55d84c9ba0a0d466d92b130"
+        var cameraXRuntimeEvidence: JSONObject? = null
         try {
             sendStatus(2, Bundle().apply { putString("cameraStage", "native_review_observed") })
             awaitFlutter("Review payment")
+            await {
+                mainNowResult { activity.productionCameraTransferEvidence() }.let { evidence ->
+                    cameraXRuntimeEvidence = evidence
+                    evidence.optBoolean("presentationReleased") &&
+                        evidence.optInt("hostChildCount", -1) == 0 &&
+                        evidence.optJSONArray("cameraXEvents")?.let { events ->
+                            (0 until events.length()).map { events.getJSONObject(it).getString("name") }.containsAll(
+                                listOf(
+                                    "cameraXOpen", "cameraXPreviewStreaming", "cameraXClosing",
+                                    "captureRecordUnbound", "cameraXClosed", "captureRecordCameraClosed",
+                                    "captureRecordAppWorkDrained", "presentationHostReleased",
+                                    "captureRecordPresentationReleased",
+                                ),
+                            )
+                        } == true
+                }
+            }
+            val cameraXEvidence = checkNotNull(cameraXRuntimeEvidence)
+            check(cameraXEvidence.getString("schema") == "vizor.sm25.production-camera-x-transfer.v1")
+            check(cameraXEvidence.getString("provenance") == "production-camera-x")
+            check(!cameraXEvidence.getBoolean("syntheticCameraEvidence"))
+            check(cameraXEvidence.getString("productionViewClass") == "com.chainapsis.seal.QrCameraView")
+            check(cameraXEvidence.getInt("viewCount") == 1)
+            check(cameraXEvidence.getString("sourcePurpose") == "UNIFIED")
+            check(cameraXEvidence.getString("sourceHandle") == activity.productionCameraHandle())
+            check(cameraXEvidence.getString("selectedPurpose") == "SHARED_SPEND")
+            check(cameraXEvidence.getString("selectedHandle") != cameraXEvidence.getString("sourceHandle"))
+            check(cameraXEvidence.getBoolean("samePhysicalCapture"))
+            check(cameraXEvidence.getLong("consumerEpoch") == 2L)
+            val eventOrdinals = cameraXEvidence.getJSONArray("cameraXEvents").let { events ->
+                (0 until events.length()).associate { index ->
+                    events.getJSONObject(index).let { it.getString("name") to it.getInt("ordinal") }
+                }
+            }
+            check(checkNotNull(eventOrdinals["cameraXOpen"]) < checkNotNull(eventOrdinals["cameraXClosing"]))
+            check(checkNotNull(eventOrdinals["cameraXPreviewStreaming"]) < checkNotNull(eventOrdinals["cameraXClosing"]))
+            check(checkNotNull(eventOrdinals["cameraXClosing"]) < checkNotNull(eventOrdinals["captureRecordUnbound"]))
+            check(checkNotNull(eventOrdinals["captureRecordUnbound"]) < checkNotNull(eventOrdinals["cameraXClosed"]))
+            check(checkNotNull(eventOrdinals["cameraXClosed"]) < checkNotNull(eventOrdinals["captureRecordCameraClosed"]))
+            check(checkNotNull(eventOrdinals["captureRecordCameraClosed"]) <
+                checkNotNull(eventOrdinals["captureRecordAppWorkDrained"]))
+            check(checkNotNull(eventOrdinals["captureRecordAppWorkDrained"]) <
+                checkNotNull(eventOrdinals["presentationHostReleased"]))
+            check(checkNotNull(eventOrdinals["presentationHostReleased"]) <
+                checkNotNull(eventOrdinals["captureRecordPresentationReleased"]))
+            check(cameraXEvidence.getJSONObject("captureDebts").let { debts ->
+                ScanCaptureDebt.entries.all { debts.getInt(it.name) == 0 }
+            })
+            check(cameraXEvidence.getString("selectedMailboxStatus") == "retired")
+            val cameraRequestFrameCount = targetContext.assets.open("native-vault/request-frames.json").use {
+                JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames").length()
+            }
+            check(cameraXEvidence.getInt("selectedMailboxRevision") == cameraRequestFrameCount)
+            check(cameraXEvidence.getString("selectedMailboxPhase") == "scanReady")
+            check(cameraXEvidence.getBoolean("selectedMailboxConsumed"))
+            check(cameraXEvidence.getBoolean("selectedMailboxRetired"))
+            check(!cameraXEvidence.getBoolean("admissionActive"))
+            check(cameraXEvidence.getBoolean("unboundObserved"))
+            check(cameraXEvidence.getBoolean("cameraClosedObserved"))
+            check(cameraXEvidence.getBoolean("channelRetired"))
+            check(cameraXEvidence.getBoolean("captureUseClosed"))
+            check(cameraXEvidence.getBoolean("appWorkDrained"))
+            check(cameraXEvidence.getBoolean("closedAndDrained"))
+            check(cameraXEvidence.getBoolean("presentationReleased"))
+            check(!cameraXEvidence.getBoolean("providerBound"))
+            check(!cameraXEvidence.getBoolean("previewBound"))
+            check(!cameraXEvidence.getBoolean("analysisBound"))
+            check(cameraXEvidence.getInt("hostChildCount") == 0)
             val expectedReview = targetContext.assets.open("native-vault/review.json").use {
                 JSONObject(it.readBytes().toString(Charsets.UTF_8))
             }
@@ -5283,17 +5367,22 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putString(
             "cameraPathReport",
             JSONObject()
-                .put("schema", "seal.android-camera-path.v1")
-                .put("syntheticOnly", true)
+                .put("schema", "seal.android-camera-path.v2")
+                .put("syntheticOnly", JSONArray(listOf(
+                    "vault custody", "authentication", "presented QR fixture pixels",
+                )))
                 .put("productionFactorySelected", true)
                 .put("productionViewCount", 1)
                 .put("injectedRequestCaptures", 0)
+                .put("cameraXRuntime", checkNotNull(cameraXRuntimeEvidence))
+                .put("addressCameraXCoverage", false)
                 .put("requestDigest", expectedRequestDigest)
                 .put("reviewHash", expectedReviewHash)
                 .put("effectHash", expectedEffectHash)
                 .put("reviewFixtureSha256", sha256(targetContext.assets.open("native-vault/review.json").use { it.readBytes() }))
                 .put("frozenAfterLateFrames", true)
                 .put("discardedToLockedHome", true)
+                .put("reviewOwnerAbsent", true)
                 .put("nativeIdle", true)
                 .toString(),
         )
@@ -7460,7 +7549,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!activity.unifiedRuntimeDiagnostic().getBoolean("passivePresent"))
             check(!activity.unifiedRuntimeDiagnostic().getBoolean("addressOwnerPresent"))
             val capture = activity.previewHandoffRuntimeDiagnostic()
-            check(capture.getBoolean("nativeImageLeaseAbsent"))
+            check(capture.getBoolean("syntheticCaptureResourcesReleased"))
             check(!capture.getBoolean("activeCapture"))
             check(capture.getBoolean("allReleased"))
         }
