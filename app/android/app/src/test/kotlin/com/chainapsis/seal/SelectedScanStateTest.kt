@@ -1,5 +1,6 @@
 package com.chainapsis.seal
 
+import io.flutter.plugin.common.StandardMessageCodec
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -58,6 +59,32 @@ class SelectedScanStateTest {
         assertEquals("network_mismatch", box.read(key, 2)["code"])
         box.progress(key, 3, 3, AndroidQrLifetime.Untimed)
         assertEquals(failure["revision"], box.read(key, 2)["revision"])
+    }
+
+    @Test fun staleConsumeEchoesRequestedRevisionAfterCodecDeliveryWithoutChangingLatestState() {
+        val box = mailbox()
+        val requested = box.read(key, 0)["revision"] as Int
+        box.progress(key, 2, 3, AndroidQrLifetime.Untimed)
+        val updated = box.read(key, 0)
+        assertEquals(requested + 1, updated["revision"])
+        assertEquals(false, updated["consumed"])
+        fun assertStaleReplyPreserves(snapshot: Map<String, Any?>) {
+            val encoded = StandardMessageCodec.INSTANCE.encodeMessage(box.consume(key, requested, 0))!!
+            encoded.flip()
+            val delivered = StandardMessageCodec.INSTANCE.decodeMessage(encoded)
+            // Dart matches the requested revision even when status is changed.
+            assertEquals(mapOf("version" to 1, "id" to key.id, "handle" to key.handle,
+                "revision" to requested, "status" to "changed"), delivered)
+            assertEquals(snapshot, box.read(key, 0))
+        }
+        assertStaleReplyPreserves(updated)
+        closure.closedAndDrained = true
+        box.ready(key, 3, 3, AndroidQrLifetime.Untimed)
+        val readyRevision = box.read(key, 0)["revision"] as Int
+        box.consume(key, readyRevision, 0)
+        val consumed = box.read(key, 0)
+        assertEquals(true, consumed["consumed"])
+        assertStaleReplyPreserves(consumed)
     }
 
     @Test fun oldBindingAndImpossibleSnapshotsCannotAffectTheCurrentStage() {

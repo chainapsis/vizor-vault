@@ -118,7 +118,7 @@ internal class SelectedScanMailbox(
         exact(key)
         reconcileExpiry(now)
         if (requested !in 1..revision) throw VaultFailure(VaultFailureCode.CANCELLED)
-        if (requested != revision) return base() + mapOf("revision" to revision, "status" to "changed")
+        if (requested != revision) return base() + mapOf("revision" to requested, "status" to "changed")
         if (phase == "scanning") throw VaultFailure(VaultFailureCode.BUSY)
         consumed = true
         return base() + mapOf("revision" to revision, "status" to "consumed")
