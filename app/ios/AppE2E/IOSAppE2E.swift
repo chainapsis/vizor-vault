@@ -94,7 +94,8 @@ private enum IOSUnifiedScanE2E {
         frames = [input.1]; address = input.0
       }
     } else {
-      frames = IOSSigningRoundE2E.nextFrames(advance: false); address = nil
+      IOSAppE2E.recordUnifiedSigningScanStartForE2E()
+      frames = IOSSigningRoundE2E.nextFrames(); address = nil
     }
     if baselineReads == nil { baselineReads = IOSAppE2E.keychain.reads }
     prefix = frames.first!
@@ -2457,6 +2458,17 @@ enum IOSAppE2E {
   }
   static func recordUnifiedSelectionForE2E() {
     if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement { IOSUnifiedScanE2E.selected() }
+  }
+  static func recordUnifiedSigningScanStartForE2E() {
+    guard IOSSigningRoundE2E.enabled else { return }
+    IOSSigningRoundE2E.recordScanStart(
+      protectedReads: keychain.reads,
+      authenticationPresented: authenticationEvents.filter {
+        $0["event"] as? String == "presented"
+      }.count,
+      authenticationResolved: authenticationEvents.filter {
+        $0["event"] as? String == "resolved"
+      }.count)
   }
 
   static func recoveryNative(_ direct: IOSDirectRecoveryNative) -> IOSRecoveryNative {
