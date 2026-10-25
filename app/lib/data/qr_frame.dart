@@ -9,6 +9,7 @@ class QrFrame {
   final int size;
   final Uint8List _modules;
   bool _closed = false;
+  bool get isClosed => _closed;
   bool isDark(int x, int y) => !_closed && _modules[y * size + x] == 1;
 
   factory QrFrame.fromNative(Object? value) {

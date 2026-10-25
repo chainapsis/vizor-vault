@@ -3,10 +3,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/qr_frame.dart';
 import 'package:vault/data/qr_frame_source.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/shared_response_frame_source.dart';
+import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
 import 'package:vault/ui/qr_frame_player.dart';
@@ -338,6 +341,128 @@ void main() {
     expect(source.calls.length, 2);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'pause keeps the displayed shared response frame while a stale reply closes',
+    (tester) async {
+      const channel = MethodChannel('com.chainapsis.seal/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final id = '11' * 32;
+      final displayId = '22' * 32;
+      final binding = SharedSpendBinding.fromNative({
+        'handle': '33' * 32,
+        'requestId': '44' * 32,
+        'requestDigest': '55' * 32,
+        'accountCommitment': '66' * 32,
+        'reviewHash': '77' * 32,
+        'effectHash': '88' * 32,
+        'shieldedSighash': '99' * 32,
+      });
+      final pendingSecond = Completer<Object?>();
+      final requested = <int>[];
+
+      Map<String, Object> nativeFrame(int index) {
+        const size = 21;
+        final modules = List.filled(size * size, '0');
+        modules[index] = '1';
+        return {
+          'version': 1,
+          'id': id,
+          'displayId': displayId,
+          'index': index,
+          'count': 3,
+          'size': size,
+          'modules': modules.join(),
+        };
+      }
+
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'finishSharedSpend') {
+          return {
+            'version': 1,
+            'id': id,
+            'phase': 'response',
+            'displayId': displayId,
+            'frameCount': 3,
+            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+          };
+        }
+        if (call.method == 'sharedSpendResponseFrame') {
+          final index = (call.arguments as Map)['index'] as int;
+          requested.add(index);
+          if (index == 0) return nativeFrame(0);
+          if (index == 1 && requested.length == 2) {
+            return await pendingSecond.future;
+          }
+          return nativeFrame(index);
+        }
+        throw PlatformException(code: 'unavailable');
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final service = PlatformSharedSpendService();
+      final response = await service.finish(id, binding);
+      final source = SharedResponseFrameSource(
+        service: service,
+        response: response,
+      );
+      final boundaryKey = GlobalKey();
+      await tester.pumpWidget(
+        _host(source, boundaryKey: boundaryKey, onUnavailable: (_) {}),
+      );
+      await tester.pump();
+      final first = _paintedFrame(tester);
+      expect(first.isDark(0, 0), isTrue);
+      expect(requested, [0]);
+
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(requested, [0, 1]);
+      expect(source.isClosed, isFalse);
+      expect(_plate, findsOneWidget);
+      expect(_controls, findsOneWidget);
+      await tester.tap(_playPause);
+      await tester.pump();
+      pendingSecond.complete(nativeFrame(1));
+      await tester.pump();
+
+      expect(_paintedFrame(tester), same(first));
+      expect(first.isDark(0, 0), isTrue);
+      tester.renderObject<RenderCustomPaint>(_plate).markNeedsPaint();
+      await tester.pump();
+      await tester.runAsync(() async {
+        final boundary =
+            boundaryKey.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary;
+        final image = await boundary.toImage(pixelRatio: 1);
+        final bytes = await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        );
+        int pixel(int x, int y, int channel) =>
+            bytes!.getUint8((y * image.width + x) * 4 + channel);
+        expect(pixel(49, 49, 0), 0);
+        expect(pixel(49, 49, 1), 0);
+        image.dispose();
+      });
+
+      await tester.tap(_playPause);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(requested, [0, 1, 1]);
+      expect(_paintedFrame(tester).isDark(1, 0), isTrue);
+
+      await tester.tap(_playPause);
+      await tester.tap(_next);
+      await tester.pump();
+      await tester.pump();
+      expect(requested, [0, 1, 1, 2]);
+      final manual = _paintedFrame(tester);
+      expect(manual.isDark(2, 0), isTrue);
+      source.close();
+      expect(manual.isClosed, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('Next serializes behind auto load and coalesces repeated taps', (
     tester,

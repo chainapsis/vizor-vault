@@ -6,13 +6,14 @@ import 'shared_spend_service.dart';
 /// Reads one matrix from an already admitted native response display.
 ///
 /// The request controller owns native cancellation and hidden acknowledgement.
-/// This source owns only its latest issued module buffer, never a response list.
+/// This source tracks at most two issued module buffers while callers own and
+/// close each returned frame, never a response list.
 final class SharedResponseFrameSource implements QrFrameSource {
   SharedResponseFrameSource({required this.service, required this.response});
 
   final SharedSpendService service;
   final SharedSpendResponse response;
-  QrFrame? _issued;
+  final List<QrFrame> _issued = [];
   bool _closed = false;
   bool _loading = false;
 
@@ -27,6 +28,10 @@ final class SharedResponseFrameSource implements QrFrameSource {
     if (_closed) throw const NativeFailure('response_closed');
     if (index < 0 || index >= frameCount) {
       throw const NativeFailure('invalid_qr_frame_index');
+    }
+    _issued.removeWhere((frame) => frame.isClosed);
+    if (_issued.length >= 2) {
+      throw const NativeFailure('response_frame_busy');
     }
     if (_loading) throw const NativeFailure('response_frame_busy');
     _loading = true;
@@ -43,8 +48,8 @@ final class SharedResponseFrameSource implements QrFrameSource {
         result.close();
         throw const NativeFailure('invalid_shared_spend_frame');
       }
-      _issued?.close();
-      _issued = result.frame;
+      _issued.removeWhere((frame) => frame.isClosed);
+      _issued.add(result.frame);
       return result.frame;
     } on NativeFailure {
       close();
@@ -61,7 +66,9 @@ final class SharedResponseFrameSource implements QrFrameSource {
   /// controller. A frame returned after this point is erased without exposure.
   void close() {
     _closed = true;
-    _issued?.close();
-    _issued = null;
+    for (final frame in _issued) {
+      frame.close();
+    }
+    _issued.clear();
   }
 }

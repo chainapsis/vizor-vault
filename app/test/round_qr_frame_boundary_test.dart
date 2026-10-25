@@ -295,7 +295,7 @@ void main() {
   );
 
   test(
-    'lazy round source erases the previous frame and closed late reply',
+    'lazy round source keeps caller-owned frames and erases a closed late reply',
     () async {
       service.presentationFrame = {'size': 21, 'modules': '1' * 441};
       final descriptor = await response();
@@ -305,8 +305,9 @@ void main() {
       );
       final first = await source.load(0);
       final second = await source.load(1);
-      expect(first.isDark(0, 0), isFalse);
+      expect(first.isDark(0, 0), isTrue);
       expect(second.isDark(0, 0), isTrue);
+      first.close();
       final late = await service.responseFrame(id, descriptor, 0);
       final held = Completer<SharedSpendResponseFrame>();
       service.onResponseFrame = (_, _, _) => held.future;
@@ -459,7 +460,7 @@ void main() {
         response: descriptor,
       );
       for (final index in [0, 16, 31]) {
-        await source.load(index);
+        (await source.load(index)).close();
       }
       await expectLater(source.load(32), throwsA(isA<NativeFailure>()));
       expect(service.frameRequests.map((call) => call.index), [0, 16, 31]);
