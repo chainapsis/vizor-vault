@@ -86,17 +86,61 @@ void main() {
   });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  test('retains only the latest owned frame and erases on close', () async {
+  test('keeps issued frames caller-owned and erases all on close', () async {
     final response = await source();
     final first = await response.load(0);
     expect(first.isDark(0, 0), isTrue);
     final second = await response.load(1);
-    expect(first.isDark(0, 0), isFalse);
+    expect(first.isDark(0, 0), isTrue);
     expect(second.isDark(0, 0), isTrue);
     response.close();
+    expect(first.isDark(0, 0), isFalse);
     expect(second.isDark(0, 0), isFalse);
     expect(response.isClosed, isTrue);
     expect(frameCalls, 2);
+  });
+
+  test(
+    'rejects a third outstanding frame before another native call',
+    () async {
+      final response = await source();
+      final first = await response.load(0);
+      final second = await response.load(1);
+
+      await expectLater(
+        response.load(0),
+        throwsA(
+          isA<NativeFailure>().having(
+            (failure) => failure.code,
+            'code',
+            'response_frame_busy',
+          ),
+        ),
+      );
+      expect(frameCalls, 2);
+      expect(first.isClosed, isFalse);
+      expect(second.isClosed, isFalse);
+
+      response.close();
+      expect(first.isClosed, isTrue);
+      expect(second.isClosed, isTrue);
+    },
+  );
+
+  test('prunes caller-closed frames without accumulating references', () async {
+    final response = await source();
+    final first = await response.load(0);
+    final second = await response.load(1);
+    first.close();
+
+    final replacement = await response.load(0);
+    expect(frameCalls, 3);
+    expect(second.isClosed, isFalse);
+    expect(replacement.isClosed, isFalse);
+
+    response.close();
+    expect(second.isClosed, isTrue);
+    expect(replacement.isClosed, isTrue);
   });
 
   test(
