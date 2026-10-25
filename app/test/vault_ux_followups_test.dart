@@ -39,6 +39,16 @@ final class _Camera implements CameraService {
   Future<bool> requestPermission() async => true;
 }
 
+final class _FailingApplicationSettings implements ApplicationSettingsService {
+  var calls = 0;
+
+  @override
+  Future<void> open() async {
+    calls++;
+    throw const NativeFailure('application_settings_unavailable');
+  }
+}
+
 Map<String, dynamic> _migrationReview() {
   Object? nativeValue(Object? value) {
     if (value is List && value.every((item) => item is int)) {
@@ -75,6 +85,110 @@ void main() {
   setUpAll(loadCaptureFonts);
 
   for (final viewport in captureViewports) {
+    testWidgets('request recovery follow-ups ${viewport.name}', (tester) async {
+      configureCaptureViewport(tester, viewport);
+      final boundary = GlobalKey();
+      final native = CustodyObservationNative();
+      final signer = VaultController(native);
+      final shared = RecordingSharedSpendService();
+      shared.onStart = (_) async =>
+          throw const NativeFailure('network_mismatch');
+      shared.installChannel();
+      final applicationSettings = _FailingApplicationSettings();
+      final app = AppController(
+        signer,
+        passphraseService: PassphraseFake(),
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+        sharedSpendService: shared,
+        requestCameraService: _Camera(),
+      );
+      addTearDown(() async {
+        app.dispose();
+        signer.dispose();
+        await shared.dispose();
+      });
+      await app.refreshInventory();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: buildAppTheme(viewport.brightness),
+            home: ProductShell(
+              controller: app,
+              applicationSettingsService: applicationSettings,
+              cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> capture(String scenario, List<String> controls) =>
+          captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'ux-followup-$scenario',
+            viewport: viewport,
+            primaryControls: controls,
+            evidence: const {
+              'renderPath': 'ProductShell request recovery and Home feedback',
+              'nativeUiClaimed': false,
+            },
+          );
+
+      await app.openRequestReview();
+      await tester.pumpAndSettle();
+      expect(find.text('Wrong network'), findsOneWidget);
+      expect(
+        tester
+            .widget<HazeButton>(
+              find.widgetWithText(HazeButton, 'Open Vault Settings'),
+            )
+            .kind,
+        HazeButtonKind.primary,
+      );
+      expect(
+        tester
+            .widget<HazeButton>(
+              find.widgetWithText(HazeButton, 'Close request'),
+            )
+            .kind,
+        HazeButtonKind.secondary,
+      );
+      await capture('request-wrong-network', [
+        'Open Vault Settings',
+        'Close request',
+      ]);
+      await tester.tap(find.text('Close request'));
+      await tester.pumpAndSettle();
+
+      shared.onStart = (_) async =>
+          throw const NativeFailure('camera_permission');
+      await app.openRequestReview();
+      await tester.pumpAndSettle();
+      expect(find.text('Camera access needed'), findsOneWidget);
+      await capture('request-camera-permission', [
+        'Open Settings',
+        'Close request',
+      ]);
+      await tester.tap(find.text('Open Settings'));
+      await tester.pumpAndSettle();
+
+      expect(applicationSettings.calls, 1);
+      expect(app.stage, AppStage.shell);
+      expect(find.text('Ready to sign'), findsOneWidget);
+      expect(
+        find.text(AppController.applicationSettingsFailureMessage),
+        findsOneWidget,
+      );
+      await capture('application-settings-failed-home', ['Scan request']);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('Vault UX follow-ups ${viewport.name}', (tester) async {
       configureCaptureViewport(tester, viewport);
       final boundary = GlobalKey();

@@ -36,6 +36,19 @@ Future<void> _sign(
   expect(controller.phase, RequestPhase.responded);
 }
 
+final class _ApplicationSettingsRecorder implements ApplicationSettingsService {
+  _ApplicationSettingsRecorder({this.failure});
+
+  final Object? failure;
+  var calls = 0;
+
+  @override
+  Future<void> open() async {
+    calls++;
+    if (failure case final failure?) throw failure;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
@@ -485,6 +498,157 @@ void main() {
       expect(app.stage, AppStage.shell);
       expect(app.requests.hasOwner, isFalse);
       expect(service.terminated, [id]);
+    },
+  );
+
+  for (final recovery in const [
+    (
+      code: 'network_mismatch',
+      action: 'Open Vault Settings',
+      opensVaultSettings: true,
+    ),
+    (
+      code: 'camera_permission',
+      action: 'Open Settings',
+      opensVaultSettings: false,
+    ),
+  ]) {
+    testWidgets(
+      '${recovery.action} waits for retained-owner cleanup before leaving',
+      (tester) async {
+        late RecordingSharedSpendService service;
+        service = RecordingSharedSpendService(
+          canonicalRound: true,
+          autoClose: false,
+          roundReviewBuilder: (id) => {
+            ...service.defaultRoundReview(id),
+            'roundCount': 2,
+            'final_round': false,
+          },
+        )..installChannel();
+        final applicationSettings = _ApplicationSettingsRecorder();
+        final signer = VaultController(CustodyObservationNative());
+        final app = AppController(
+          signer,
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: 'android-strongbox',
+          ),
+          passphraseService: PassphraseFake(),
+          sharedSpendService: service,
+          requestCameraService: RequestCamera(),
+          waitForHiddenFrame: () async {},
+        );
+        addTearDown(() async {
+          if (app.requests.hasOwner) {
+            await app.requests.close(terminal: true);
+          }
+          app.dispose();
+          signer.dispose();
+          await service.dispose();
+        });
+        await app.refreshInventory();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ProductShell(
+              controller: app,
+              applicationSettingsService: applicationSettings,
+              cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
+            ),
+          ),
+        );
+        await app.openRequestReview();
+        final id = app.requests.operationId!;
+        service.emitScanReady(id);
+        await tester.runAsync(_flush);
+        await app.requests.approve();
+        await tester.pump();
+        await tester.tap(find.text('Scan next request'));
+        await tester.pump();
+        service.emitError(id, recovery.code);
+        await tester.runAsync(_flush);
+        await tester.pumpAndSettle();
+
+        expect(find.text(recovery.action), findsOneWidget);
+        expect(app.requests.hasOwner, isTrue);
+        final terminate = Completer<void>();
+        service.onTerminate = (_) => terminate.future;
+        await tester.tap(find.text(recovery.action));
+        await tester.pump();
+
+        expect(app.stage, AppStage.requestReview);
+        expect(app.section, AppSection.home);
+        expect(applicationSettings.calls, 0);
+        expect(service.terminated, [id]);
+
+        terminate.complete();
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.shell);
+        expect(
+          app.section,
+          recovery.opensVaultSettings ? AppSection.settings : AppSection.home,
+        );
+        expect(applicationSettings.calls, recovery.opensVaultSettings ? 0 : 1);
+        expect(app.requests.hasOwner, isFalse);
+      },
+    );
+  }
+
+  testWidgets(
+    'failed app-settings launch returns Home with bounded recovery copy',
+    (tester) async {
+      final service = RecordingSharedSpendService();
+      service.onStart = (_) async =>
+          throw const NativeFailure('camera_permission');
+      service.installChannel();
+      final applicationSettings = _ApplicationSettingsRecorder(
+        failure: const NativeFailure('application_settings_unavailable'),
+      );
+      final signer = VaultController(CustodyObservationNative());
+      final app = AppController(
+        signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+        passphraseService: PassphraseFake(),
+        sharedSpendService: service,
+        requestCameraService: RequestCamera(),
+      );
+      addTearDown(() async {
+        app.dispose();
+        signer.dispose();
+        await service.dispose();
+      });
+      await app.refreshInventory();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(
+            controller: app,
+            applicationSettingsService: applicationSettings,
+            cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
+          ),
+        ),
+      );
+      await app.openRequestReview();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open Settings'));
+      await tester.pumpAndSettle();
+
+      expect(applicationSettings.calls, 1);
+      expect(app.stage, AppStage.shell);
+      expect(app.section, AppSection.home);
+      expect(
+        find.text(AppController.applicationSettingsFailureMessage),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('application_settings_unavailable'),
+        findsNothing,
+      );
+      expect(find.textContaining('camera_permission'), findsNothing);
     },
   );
 

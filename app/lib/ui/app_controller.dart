@@ -291,6 +291,8 @@ class AppController extends ChangeNotifier {
       'Account QR expired. Slide again to show a new QR.';
   static const _setupCompletedMessage =
       'Vault setup completed. Keep your recovery backup safe.';
+  static const applicationSettingsFailureMessage =
+      "Couldn't open app settings. Open this app's settings manually.";
   StreamSubscription<String>? _privacySubscription;
   StreamSubscription<CredentialHandoffEvent>? _credentialSubscription;
   String? _entryCredentialToken;
@@ -2835,6 +2837,12 @@ class AppController extends ChangeNotifier {
   void selectSection(AppSection value) {
     if (busy) return;
     section = value;
+    notifyListeners();
+  }
+
+  void reportApplicationSettingsFailure() {
+    if (_disposed || stage != AppStage.shell) return;
+    recoveryMessage = applicationSettingsFailureMessage;
     notifyListeners();
   }
 

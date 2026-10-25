@@ -30,6 +30,7 @@ import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/spend_review_body.dart';
+import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_problem.dart' show RecoveryTopic;
 import 'package:vault/ui/welcome_screen.dart';
 
@@ -414,7 +415,7 @@ final _requestFailureStates = <String, _ExpectedCatalogState>{
   ),
 };
 
-void _assertExpectedCatalogState(String id) {
+void _assertExpectedCatalogState(WidgetTester tester, String id) {
   final expected = _requestFailureStates[id];
   if (expected != null) {
     expect(find.text(expected.title), findsOneWidget, reason: id);
@@ -432,6 +433,24 @@ void _assertExpectedCatalogState(String id) {
     );
     for (final control in expected.controls) {
       expect(find.text(control), findsOneWidget, reason: id);
+    }
+    if (id == 'request-error-wrong-network') {
+      expect(
+        tester
+            .widget<HazeButton>(
+              find.widgetWithText(HazeButton, 'Open Vault Settings'),
+            )
+            .kind,
+        HazeButtonKind.primary,
+      );
+      expect(
+        tester
+            .widget<HazeButton>(
+              find.widgetWithText(HazeButton, 'Close request'),
+            )
+            .kind,
+        HazeButtonKind.secondary,
+      );
     }
     expect(find.text('Restart Vizor Vault'), findsNothing, reason: id);
     return;
@@ -500,7 +519,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 200));
       }
       await afterPump?.call();
-      _assertExpectedCatalogState(id);
+      _assertExpectedCatalogState(tester, id);
       Future<String> snapshot(String scenario) async {
         await captureDesignSurface(
           tester,

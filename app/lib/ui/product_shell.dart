@@ -135,13 +135,13 @@ class _ProductShellState extends State<ProductShell> {
     await controller.goBack();
   }
 
-  Future<void> _requestRequestExit(Future<void> Function() directExit) async {
+  Future<bool> _requestRequestExit(Future<void> Function() directExit) async {
     final fence = controller.requests.remainingRoundExitFence;
     if (fence == null) {
       await directExit();
-      return;
+      return true;
     }
-    if (_remainingRoundExitFence != null) return;
+    if (_remainingRoundExitFence != null) return false;
     _remainingRoundExitFence = fence;
     bool? confirmed;
     try {
@@ -184,23 +184,28 @@ class _ProductShellState extends State<ProductShell> {
         controller.stage == AppStage.requestReview &&
         controller.requests.acceptsRemainingRoundExitFence(fence)) {
       await controller.closeRequestReview();
+      return true;
     }
+    return false;
   }
 
   Future<void> _openRequestVaultSettings() async {
-    await controller.closeRequestReview();
-    if (!mounted || controller.stage != AppStage.shell) return;
+    final exitAccepted = await _requestRequestExit(
+      controller.closeRequestReview,
+    );
+    if (!exitAccepted || !mounted || controller.stage != AppStage.shell) return;
     controller.selectSection(AppSection.settings);
   }
 
   Future<void> _openRequestApplicationSettings() async {
-    await controller.closeRequestReview();
-    if (!mounted || controller.stage != AppStage.shell) return;
+    final exitAccepted = await _requestRequestExit(
+      controller.closeRequestReview,
+    );
+    if (!exitAccepted || !mounted || controller.stage != AppStage.shell) return;
     try {
       await widget.applicationSettingsService.open();
     } on NativeFailure {
-      // The private request is already closed; stay on Home if the OS cannot
-      // open this app's settings instead of reviving or resetting the request.
+      controller.reportApplicationSettingsFailure();
     }
   }
 

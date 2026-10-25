@@ -103,6 +103,8 @@ Map<String, dynamic> _round(
   final fields = spendReviewFields(
     scenario == 'multiple-recipient-review'
         ? 'many-recipients'
+        : scenario == 'migration-immediate-single-review'
+        ? 'migration-full-precision'
         : 'migration-ironwood-input',
   );
   if (scenario == 'multiple-recipient-review') {
@@ -147,6 +149,11 @@ Map<String, dynamic> _round(
   if (scenario == 'migration-private-round-1-review') {
     value['roundCount'] = 2;
     value['final_round'] = false;
+  } else if (scenario == 'migration-private-round-2-review') {
+    value['round_index'] = 1;
+    value['roundCount'] = 2;
+    value['expected_prefix_digest'] = '56' * 32;
+    value['final_round'] = true;
   }
   return value;
 }
@@ -270,7 +277,9 @@ void main() {
   for (final viewport in _viewports) {
     for (final (scenario, flow) in const [
       ('multiple-recipient-review', 'Batch and multiple recipients'),
+      ('migration-immediate-single-review', 'Migration, Immediate and Private'),
       ('migration-private-round-1-review', 'Migration, Immediate and Private'),
+      ('migration-private-round-2-review', 'Migration, Immediate and Private'),
       ('voting-round-2-review', 'Voting'),
       ('ordinary-response', 'Ordinary send'),
     ]) {
@@ -324,7 +333,12 @@ void main() {
             'Slide to send 0.0004 ZEC',
             'Slide to send 0.0004 ZEC',
           ),
-          'migration-private-round-1-review' => (
+          'migration-immediate-single-review' => (
+            'Slide to move funds',
+            'Move funds',
+          ),
+          'migration-private-round-1-review' ||
+          'migration-private-round-2-review' => (
             'Slide to move funds',
             'Move funds',
           ),
@@ -379,8 +393,20 @@ void main() {
               lessThan(dock.top),
             );
           }
-        } else if (scenario == 'migration-private-round-1-review') {
+        } else if (scenario == 'migration-immediate-single-review') {
+          expect(find.text('Review migration'), findsOneWidget);
+          expect(find.text('Review transfer'), findsNothing);
+        } else if (scenario == 'migration-private-round-1-review' ||
+            scenario == 'migration-private-round-2-review') {
           expect(find.text('Review transfer'), findsOneWidget);
+          expect(
+            find.text(
+              scenario == 'migration-private-round-1-review'
+                  ? 'Request 1 of 2'
+                  : 'Request 2 of 2',
+            ),
+            findsOneWidget,
+          );
           expect(find.byIcon(Icons.arrow_outward_rounded), findsNothing);
           expect(find.text('Back to you'), findsNothing);
           expect(
@@ -405,9 +431,11 @@ void main() {
           expect(find.text('Transaction details'), findsOneWidget);
         }
         await _captureAll(tester, key, viewport, scenario, flow);
-        if (scenario == 'migration-private-round-1-review' ||
+        if (scenario == 'migration-immediate-single-review' ||
+            scenario == 'migration-private-round-1-review' ||
+            scenario == 'migration-private-round-2-review' ||
             scenario == 'voting-round-2-review') {
-          if (scenario == 'migration-private-round-1-review') {
+          if (scenario != 'voting-round-2-review') {
             final gate = Completer<void>();
             service.onFinish = (id, binding) async {
               await gate.future;
@@ -418,7 +446,17 @@ void main() {
             await tester.pump();
             await tester.pump();
             expect(controller.phase, RequestPhase.authorizing);
-            expect(find.text('Approve transfer'), findsOneWidget);
+            expect(
+              find.text(
+                scenario == 'migration-immediate-single-review'
+                    ? 'Approve migration'
+                    : 'Approve transfer',
+              ),
+              findsOneWidget,
+            );
+            if (scenario == 'migration-immediate-single-review') {
+              expect(find.text('Approve transfer'), findsNothing);
+            }
             expect(find.text('Approve payment'), findsNothing);
             final scroll = tester
                 .widget<SingleChildScrollView>(
@@ -441,11 +479,19 @@ void main() {
           }
           await tester.pumpAndSettle();
           expect(controller.phase, RequestPhase.responded);
-          expect(find.text('Signing request'), findsOneWidget);
+          expect(
+            find.text('Signing request'),
+            scenario == 'migration-immediate-single-review'
+                ? findsNothing
+                : findsOneWidget,
+          );
           expect(find.text('Part 1 of 2'), findsOneWidget);
-          final expected = scenario.startsWith('voting')
-              ? 'Request 2 of 2'
-              : 'Request 1 of 2';
+          final expected = switch (scenario) {
+            'migration-immediate-single-review' => 'Step 2 of 2',
+            'migration-private-round-2-review' ||
+            'voting-round-2-review' => 'Request 2 of 2',
+            _ => 'Request 1 of 2',
+          };
           expect(find.text(expected), findsOneWidget);
           final scroll = tester
               .widget<SingleChildScrollView>(

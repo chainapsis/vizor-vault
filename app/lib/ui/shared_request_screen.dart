@@ -203,7 +203,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                 ),
               HazeButton(
                 label: 'Close request',
-                kind: _needsNewPreparation(controller)
+                kind:
+                    _needsNewPreparation(controller) &&
+                        !(wrongNetwork && widget.onOpenVaultSettings != null)
                     ? HazeButtonKind.primary
                     : HazeButtonKind.secondary,
                 onPressed: widget.onExit,
@@ -289,7 +291,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           presentationReview.payments.isEmpty &&
           presentationReview.internalOutputs.isNotEmpty;
       final privateRoundTransfer =
-          roundReady != null && (migrationOutput != null || internalMove);
+          roundReview != null &&
+          roundReview.roundCount > 1 &&
+          (migrationOutput != null || internalMove);
       final authorizing = controller.phase == RequestPhase.authorizing;
       final signingInstruction = votingRound != null
           ? 'Approve voting delegation'
