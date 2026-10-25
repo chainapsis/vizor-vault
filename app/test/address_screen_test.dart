@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -367,7 +366,7 @@ void main() {
   }
 
   testWidgets(
-    'locked Home waits for address hidden ACK without a storage recheck',
+    'locked Home reuses the selected presentation ACK without a storage recheck',
     (tester) async {
       final native = CustodyObservationNative();
       final signer = VaultController(native);
@@ -416,8 +415,7 @@ void main() {
       expect(find.text('Address check unavailable'), findsNothing);
       expect(find.text(_externalTitle), findsOneWidget);
       final result = app.addresses.verification!;
-      final hidden = Completer<void>();
-      service.onAcknowledge = (_) => hidden.future;
+      expect(unified.presentationAcknowledgements, hasLength(1));
       vault.onInventory = () => Future.error(const NativeFailure('vault_busy'));
       await tester.scrollUntilVisible(
         find.text('Hide and return home'),
@@ -426,17 +424,22 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Hide and return home'));
-      await tester.pump();
-      expect(app.stage, AppStage.addressCheck);
-      expect(find.byType(AddressScreen), findsOneWidget);
-      expect(find.byType(StorageScreen), findsNothing);
-      hidden.complete();
       await tester.pumpAndSettle();
       expect(app.stage, AppStage.shell);
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.byType(StorageScreen), findsNothing);
       expect(result.isClosed, isTrue);
-      expect(service.acknowledgements, hasLength(1));
+      expect(service.acknowledgements, isEmpty);
+      expect(
+        unified.presentationAcknowledgements,
+        [
+          (
+            id: unified.session.id,
+            handle: unified.selected.selectedHandle,
+            selection: 'address',
+          ),
+        ],
+      );
       expect(vault.inspections, 1);
       expect(native.calls, isEmpty);
     },

@@ -356,6 +356,9 @@ void main() {
       await _flush(10);
       expect(rig.unified.selections, isEmpty);
       expect(rig.request.terminated, [id]);
+      expect(rig.unified.presentationAcknowledgements, [
+        (id: id, handle: 'ef' * 32, selection: 'request'),
+      ]);
       expect(rig.unified.cancellations, isEmpty);
       expect(rig.app.stage, AppStage.shell);
       await rig.app.openUnifiedScan();
@@ -378,6 +381,9 @@ void main() {
 
       await rig.app.closeUnifiedScan();
       expect(rig.request.terminated, [id]);
+      expect(rig.unified.presentationAcknowledgements, [
+        (id: id, handle: 'ef' * 32, selection: 'request'),
+      ]);
       expect(rig.unified.cancellations, isEmpty);
       expect(rig.app.stage, AppStage.shell);
       await rig.app.openUnifiedScan();
@@ -400,7 +406,10 @@ void main() {
 
       await rig.app.closeUnifiedScan();
       expect(rig.address.cancellations, [id]);
-      expect(rig.address.acknowledgements, [id]);
+      expect(rig.address.acknowledgements, isEmpty);
+      expect(rig.unified.presentationAcknowledgements, [
+        (id: id, handle: 'b' * 64, selection: 'address'),
+      ]);
       expect(rig.unified.cancellations, isEmpty);
       expect(rig.app.stage, AppStage.shell);
       await rig.app.openUnifiedScan();

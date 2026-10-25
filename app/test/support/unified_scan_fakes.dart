@@ -21,6 +21,8 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   final privacyController = StreamController<String>.broadcast(sync: true);
   final starts = <String>[];
   final selections = <String>[];
+  final presentationAcknowledgements =
+      <({String id, String handle, String selection})>[];
   final cancellations = <String>[];
   final cancelledHidden = <String>[];
   Object? cancelFailure;
@@ -108,7 +110,20 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   }
 
   @override
-  Future<void> acknowledgePresentation(UnifiedScanSelection selection) async {}
+  Future<void> acknowledgePresentation(UnifiedScanSelection selection) async {
+    presentationAcknowledgements.add(switch (selection) {
+      UnifiedRequestSelection(:final session) => (
+        id: session.id,
+        handle: selection.selectedHandle,
+        selection: 'request',
+      ),
+      UnifiedAddressSelection(:final session) => (
+        id: session.id,
+        handle: selection.selectedHandle,
+        selection: 'address',
+      ),
+    });
+  }
 
   @override
   Future<SelectedScanState> readSelectedState(
