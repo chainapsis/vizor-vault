@@ -8020,9 +8020,10 @@ final class VaultTests: XCTestCase {
         finish = completion
       }))
     XCTAssertTrue(registry.closeUnified(admission) { results.append($0) })
-    let cancellation = registry.clearHandle(source)
+    var cancellation = registry.clearHandle(source)
     XCTAssertNotNil(cancellation)
     cancellation?()
+    cancellation = nil
     XCTAssertEqual(starts, 1)
     XCTAssertTrue(results.isEmpty)
     finish?(true)

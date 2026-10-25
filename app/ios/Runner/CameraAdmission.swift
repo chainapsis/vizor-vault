@@ -61,7 +61,7 @@ private final class IOSCameraTerminalClose {
     let begin = !started
     started = true
     lock.unlock()
-    if begin { start { [weak self] in self?.finish($0) } }
+    if begin { start { [self] in finish($0) } }
   }
 
   private func finish(_ value: Bool) {
