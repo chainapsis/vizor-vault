@@ -78,7 +78,8 @@ internal class QrCameraView(
     private val frameDebt = ThreadLocal<ScanCaptureRecord.Debt>()
     private var providerPending = false
     private var finalStopObserver: AutoCloseable? = null
-    private val decoder = QrFrameDecoder()
+    // Only the admitted serial image worker initializes or uses the decoder.
+    private val decoder by lazy(LazyThreadSafetyMode.NONE) { QrFrameDecoder() }
     private val analyzing = AtomicBoolean(false)
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
@@ -139,6 +140,7 @@ internal class QrCameraView(
         val admission = admission ?: return
         val record = captureRecord ?: return
         if (closed || startupDebt?.canRun != true) { startupDebt?.close(); startupDebt = null; return }
+        if (callbackManager.hasAdmissionFault) { record.failCleanup(); return }
         val lease = callbackManager.acquire(this) ?: return
         workerLease = lease
         endpoint = CaptureCallbackEndpoint(record.source.admission.token, record.consumerEpoch, record, this, lease)
@@ -154,10 +156,13 @@ internal class QrCameraView(
             if (remaining <= 0) { fatal("camera_timeout"); return }
             mainHandler.postDelayed(timeout, remaining.toLong())
         }
+        val providerFuture = try { ProcessCameraProvider.getInstance(activity) }
+        catch (_: Throwable) { startupDebt?.close(); startupDebt = null; fatal("camera_unavailable"); return }
         providerPending = true
-        val providerFuture = ProcessCameraProvider.getInstance(activity)
-        providerFuture.addListener(CaptureProviderDelivery(this, record, startupDebt!!, providerFuture),
-            ContextCompat.getMainExecutor(activity))
+        try {
+            providerFuture.addListener(CaptureProviderDelivery(this, record, startupDebt!!, providerFuture),
+                ContextCompat.getMainExecutor(activity))
+        } catch (_: Throwable) { record.failCleanup() }
     }
 
     internal fun providerAvailable(providerFuture: ListenableFuture<ProcessCameraProvider>) {
@@ -187,14 +192,21 @@ internal class QrCameraView(
         } catch (_: Throwable) { fatal("camera_unavailable") }
         finally {
             providerPending = false; startupDebt = null
-            if (closed && camera == null && !unifiedBindingAttempted) record.observeCameraClosed(record.source)
+            if (closed && camera == null) {
+                if (!unifiedBindingAttempted) record.observeCameraClosed(record.source) else record.failCleanup()
+            }
         }
     }
 
     internal fun cameraOpened() { addressCameraOpened = true }
 
-    override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean =
-        record === captureRecord && !closed && endpoint?.rebindConsumerEpoch(previous, next) == true
+    override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
+        if (record !== captureRecord || closed || endpoint?.rebindConsumerEpoch(previous, next) != true) return false
+        // The neutral first-frame delivery has drained; the same actor can now
+        // decode selected fragments after the ACK opens its new epoch.
+        analyzing.set(false)
+        return true
+    }
 
     override fun cleanupFailed(record: ScanCaptureRecord) { activity.captureCleanupFailed(record) }
 
@@ -321,9 +333,9 @@ internal class QrCameraView(
     private fun postFrame(kind: CameraDeliveryKind, admission: CameraAdmission,
         bytes: ByteArray? = null, text: String? = null, error: String? = null) {
         val record = captureRecord ?: run { bytes?.fill(0); return }
-        val debt = frameDebt.get()?.child(ScanCaptureDebt.MAIN)
-            ?: record.admit(ScanCaptureDebt.MAIN, record.consumerEpoch)
-            ?: run { bytes?.fill(0); return }
+        val parent = frameDebt.get()
+        val debt = (if (parent != null) parent.child(ScanCaptureDebt.MAIN)
+            else record.admit(ScanCaptureDebt.MAIN, record.consumerEpoch)) ?: run { bytes?.fill(0); return }
         val delivery = CameraFrameDelivery(this, record, debt, CameraDelivery(kind, admission, bytes, text, error))
         if (!mainHandler.post(delivery)) { debt.failCapture(); bytes?.fill(0); debt.close() }
     }
@@ -450,6 +462,7 @@ internal class QrCameraView(
     internal fun stopCaptureOnMain(record: ScanCaptureRecord) {
         if (record !== captureRecord || closed) return
         closed = true
+        callbackManager.withdrawWaiter(this)
         previewView.visibility = View.INVISIBLE
         record.observeConcealed(record.source)
         endpoint?.retire()

@@ -334,6 +334,81 @@ class CaptureCallbackEndpointTest {
         eventually { !manager.hasWorker }
     }
 
+    @Test fun withdrawnRetiringWaiterCannotBlockOrRemoveItsSuccessor() {
+        val manager = manager()
+        val record = record()
+        val endpoint = CaptureCallbackEndpoint(
+            6,
+            record.consumerEpoch,
+            record,
+            CountingActor(),
+            manager.acquire()!!,
+        )
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        endpoint.execute { entered.countDown(); release.await() }
+        assertTrue(entered.await(3, TimeUnit.SECONDS))
+        endpoint.retire()
+        val notifiedA = AtomicInteger()
+        val notifiedB = CountDownLatch(1)
+        val waiterA = CaptureWorkerWaiter { notifiedA.incrementAndGet() }
+        val waiterB = CaptureWorkerWaiter { notifiedB.countDown() }
+
+        assertNull(manager.acquire(waiterA))
+        assertTrue(manager.withdrawWaiter(waiterA))
+        assertNull(manager.acquire(waiterB))
+        assertFalse(manager.withdrawWaiter(waiterA))
+        release.countDown()
+
+        assertTrue(notifiedB.await(3, TimeUnit.SECONDS))
+        assertEquals(0, notifiedA.get())
+        eventually { !manager.hasWorker }
+        val replacement = manager.acquire()
+        assertNotNull(replacement)
+        assertEquals(2, manager.workerCreations)
+        replacement!!.retire()
+        eventually { !manager.hasWorker }
+    }
+
+    @Test fun deferredRetirementNotificationRevalidatesCancellationWithoutWorkerResurrection() {
+        val notifications = DeferredExecutor()
+        val manager = CallbackDispatchManager(
+            waiterExecutor = notifications,
+            threadFactory = { runnable ->
+                Thread(runnable, "capture-callback-test").apply { isDaemon = true }
+            },
+        )
+        val record = record()
+        val endpoint = CaptureCallbackEndpoint(
+            6,
+            record.consumerEpoch,
+            record,
+            CountingActor(),
+            manager.acquire()!!,
+        )
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        endpoint.execute { entered.countDown(); release.await() }
+        assertTrue(entered.await(3, TimeUnit.SECONDS))
+        endpoint.retire()
+        val cancelled = AtomicBoolean()
+        val callbacks = AtomicInteger()
+        val waiter = CaptureWorkerWaiter {
+            callbacks.incrementAndGet()
+            if (!cancelled.get()) manager.acquire()
+        }
+        assertNull(manager.acquire(waiter))
+        release.countDown()
+        eventually { !manager.hasWorker && notifications.size == 1 }
+
+        cancelled.set(true)
+        notifications.runNext()
+
+        assertEquals(1, callbacks.get())
+        assertFalse(manager.hasWorker)
+        assertEquals(1, manager.workerCreations)
+    }
+
     private fun record() = ScanCaptureRecord(source, object : ScanCaptureResources {
         override fun stop(record: ScanCaptureRecord) = Unit
         override fun releasePresentation(record: ScanCaptureRecord) = Unit
@@ -351,6 +426,15 @@ class CaptureCallbackEndpointTest {
         override fun onFrame(image: ImageProxy, workerDebt: ScanCaptureRecord.Debt) {
             calls.incrementAndGet()
         }
+    }
+
+    private class DeferredExecutor : Executor {
+        private val tasks = ArrayDeque<Runnable>()
+        val size get() = synchronized(tasks) { tasks.size }
+        override fun execute(command: Runnable) {
+            synchronized(tasks) { tasks.addLast(command) }
+        }
+        fun runNext() = synchronized(tasks) { tasks.removeFirst() }.run()
     }
 
     private class TestImage {

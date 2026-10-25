@@ -65,6 +65,13 @@ internal class CallbackDispatchManager(
         null
     }
 
+    /** Removes only the exact pending start waiter; a stale capture cannot withdraw its successor. */
+    fun withdrawWaiter(waiter: CaptureWorkerWaiter): Boolean = synchronized(gate) {
+        if (pendingWaiter?.get() !== waiter) return@synchronized false
+        pendingWaiter = null
+        true
+    }
+
     internal inner class Lease internal constructor(
         private val ownedDelegate: Delegate,
     ) {
@@ -125,14 +132,14 @@ internal class CallbackDispatchManager(
     }
 
     private fun terminated(terminated: Delegate) {
-        val waiter = synchronized(gate) {
+        val waiterReference = synchronized(gate) {
             if (delegate !== terminated) return
             check(!activeLease && terminated.tasks == 0)
             delegate = null
-            pendingWaiter?.get().also { pendingWaiter = null }
+            pendingWaiter.also { pendingWaiter = null }
         }
-        if (waiter != null && !hasAdmissionFault) {
-            waiterExecutor.execute { waiter.onWorkerAvailable() }
+        if (waiterReference != null && !hasAdmissionFault) {
+            waiterExecutor.execute { waiterReference.get()?.onWorkerAvailable() }
         }
     }
 

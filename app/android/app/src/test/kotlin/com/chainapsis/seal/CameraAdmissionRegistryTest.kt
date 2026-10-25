@@ -10,6 +10,26 @@ class CameraAdmissionRegistryTest {
     private val firstHandle = "1".repeat(64)
     private val secondHandle = "2".repeat(64)
 
+    @Test fun stoppingPhysicalCaptureCannotGainARecordOrTransferItsConsumer() {
+        for (associateBeforeStop in listOf(true, false)) {
+            val registry = CameraAdmissionRegistry()
+            assertTrue(registry.beginScan(firstHandle, CameraPurpose.UNIFIED))
+            val physical = registry.reserve(3, firstHandle)!!
+            val record = ScanCaptureRecord(ScanCaptureSource(1, "3".repeat(64), firstHandle, 1, physical), object : ScanCaptureResources {
+                override fun stop(record: ScanCaptureRecord) {}
+                override fun releasePresentation(record: ScanCaptureRecord) {}
+            })
+            if (associateBeforeStop) assertTrue(registry.associateRecord(physical, record))
+            registry.attach(physical, {}, { _ -> })
+            registry.stopUnified(firstHandle) {}
+            if (!associateBeforeStop) assertFalse(registry.associateRecord(physical, record))
+            record.fence {}
+            record.selectRequest(record.source, secondHandle, 1, 3, AndroidQrLifetime.Untimed)
+            assertNull(registry.transferConsumer(physical, secondHandle))
+            assertTrue(registry.isActive(physical))
+        }
+    }
+
     @Test fun unifiedStopJoinsTheRealCaptureAndStaleReceiptCannotRetireItsSuccessor() {
         val registry = CameraAdmissionRegistry()
         assertTrue(registry.beginScan(firstHandle, CameraPurpose.UNIFIED))

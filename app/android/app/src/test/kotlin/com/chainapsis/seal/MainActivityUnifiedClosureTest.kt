@@ -25,8 +25,10 @@ class MainActivityUnifiedClosureTest {
         override fun error(code: String, message: String?, details: Any?) { error = code }
         override fun notImplemented() = fail("Unexpected method")
     }
-    private class Fixture(val lifetime: AndroidQrLifetime = AndroidQrLifetime.Untimed) {
-        val id = "ab".repeat(32); val source = "cd".repeat(32); val selected = "ef".repeat(32)
+    private class Fixture(val lifetime: AndroidQrLifetime = AndroidQrLifetime.Untimed, withSdk: Boolean = false) {
+        val id = "ab".repeat(32); val source = "cd".repeat(32); val selected: String
+        val scheduler = RoundScheduler()
+        var rounds: AndroidSigningRoundAdapter? = null
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         val gate = AndroidVaultStorageGate(); val owner = gate.reserveOwner(); val captureUse = owner.acquireUse()
         val cameras = MainActivity::class.java.getDeclaredField("cameraAdmissions").apply { isAccessible = true }.get(activity) as CameraAdmissionRegistry
@@ -44,7 +46,25 @@ class MainActivityUnifiedClosureTest {
                 override fun releasePresentation(record: ScanCaptureRecord) { viewReleases++ }
             })
             check(cameras.associateRecord(physical, record)); record.fence {}
-            binding = record.selectRequest(record.source, selected, 1, 3, lifetime)
+            if (withSdk) {
+                val native = RoundNativeFake().apply { lifetimeKind = 2; remaining = 0 }
+                val adapter = AndroidSigningRoundAdapter(scheduler, native, RoundProtectedFake(native), { true },
+                    { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {}, native::decode)
+                rounds = adapter
+                val packet = java.nio.ByteBuffer.allocate(56).putInt(0).put(native.scan).putInt(1).putInt(1)
+                    .putInt(2).putInt(0).putInt(3).array()
+                selected = UnifiedRoundAdoption.consume(packet, lifetime, scheduler.now()).use {
+                    adapter.adoptInitial(id, it, record, true).getOrThrow().handle
+                }
+                val shared = AndroidSharedSpendCoordinator(scheduler, DirectSharedSpendNative, RoundProtectedFake(native), { true },
+                    { cameras.beginScan(it, CameraPurpose.SHARED_SPEND) }, { cameras.clearHandle(it)?.invoke() }, {})
+                AndroidSharedSpendCoordinator::class.java.getDeclaredField("rounds").apply { isAccessible = true }.set(shared, adapter)
+                field("sharedSpends\$delegate", lazyOf(shared))
+                binding = record.selectedBinding!!
+            } else {
+                selected = "ef".repeat(32)
+                binding = record.selectRequest(record.source, selected, 1, 3, lifetime)
+            }
             check(cameras.transferConsumer(physical, selected) != null)
             check(record.acknowledgeSelection(record.source, selected))
             val scopeKind = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
@@ -67,7 +87,9 @@ class MainActivityUnifiedClosureTest {
         }
         fun ready() {
             record.close {}; stopped()
-            assertTrue(record.selectedMailbox!!.ready(binding, 3, 3, lifetime))
+            val adapter = rounds
+            if (adapter != null) assertTrue(adapter.cameraStopped(selected))
+            else assertTrue(record.selectedMailbox!!.ready(binding, 3, 3, lifetime))
         }
     }
 
@@ -84,6 +106,55 @@ class MainActivityUnifiedClosureTest {
         assertEquals(1, f.viewReleases); assertFalse(f.cameras.hasOwner); assertFalse(f.owner.isCurrent)
         assertNotNull(f.gate.observationTicket())
     }
+    @Test fun sdkPrepareStillRejectsBeforeActualCameraAndAppWorkDrain() {
+        val f = Fixture(withSdk = true)
+        val reply = f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())
+        assertEquals("vault_storage", reply.error); assertNull(reply.value)
+        assertTrue(f.scheduler.workers.isEmpty()); assertTrue(f.owner.isCurrent)
+        assertFalse(f.record.closedAndDrained); assertEquals(0, f.viewReleases)
+    }
+
+    @Test fun consumeOfScanningStateReturnsATypedErrorInsteadOfThrowingOnThePlatformThread() {
+        val f = Fixture()
+        val reply = f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to 1))
+        assertEquals("vault_busy", reply.error); assertNull(reply.value)
+        assertTrue(f.owner.isCurrent); assertEquals(0, f.stops)
+    }
+
+    @Test fun actualDartOrderPreparesReviewAfterClosedAndOnlyThenAcknowledgesRenderedPresentation() {
+        val f = Fixture(withSdk = true); f.ready()
+        assertFalse(f.record.presentationReleased)
+        val ready = f.call("handleUnifiedCall", "readSelectedScanState", f.selectedArgs()).value as Map<*, *>
+        f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to ready["revision"]))
+        val review = f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())
+        assertNull(review.value); f.scheduler.drain()
+        assertNull(review.error)
+        assertEquals("reviewing", (review.value as Map<*, *>)["phase"])
+        assertFalse("Preparing metadata must not invent the later rendered-hidden ACK", f.record.presentationReleased)
+        assertTrue(f.owner.isCurrent); assertEquals(0, f.viewReleases)
+        val hidden = f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
+        assertEquals("hidden", (hidden.value as Map<*, *>)["status"])
+        assertEquals(1, f.viewReleases); assertTrue(f.owner.isCurrent)
+    }
+
+    @Test fun lostReviewReplyCancellationClosesTheCapturedSdkOwnerAfterItsScanStageIsGone() {
+        val f = Fixture(withSdk = true); f.ready()
+        val ready = f.call("handleUnifiedCall", "readSelectedScanState", f.selectedArgs()).value as Map<*, *>
+        f.call("handleUnifiedCall", "consumeSelectedScanState", f.selectedArgs() + ("revision" to ready["revision"]))
+        f.call("handleRoundCall", "acknowledgeSigningScanHidden", f.selectedArgs())
+        f.scheduler.drain() // The native reply may be lost before the caller receives this review.
+        assertTrue(f.rounds!!.hasOwner); assertFalse(f.rounds!!.ownsCamera(f.selected))
+        val cancelled = f.call("handleRoundCall", "cancelSigningScan", f.selectedArgs())
+        f.scheduler.drain()
+        assertNull(cancelled.error); assertNotNull(cancelled.value)
+        assertFalse(f.rounds!!.hasOwner)
+        assertTrue("SDK retirement is not the rendered capture hidden ACK", f.owner.isCurrent)
+        assertFalse(f.record.presentationReleased)
+        assertFalse(f.record.selectedMailbox!!.hasContractFault)
+        f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
+        assertFalse(f.owner.isCurrent); assertNotNull(f.gate.observationTicket())
+    }
+
     @Test fun normalReadyPresentationReleasesCaptureWithoutClosingTheSelectedCustodyOwner() {
         val f = Fixture(); f.ready()
         val hidden = f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
@@ -132,5 +203,8 @@ class MainActivityUnifiedClosureTest {
         assertEquals("absent", read["status"])
         f.call("handleRoundCall", "cancelSigningScan", wrong)
         assertEquals(0, f.stops + f.viewReleases); assertTrue(f.owner.isCurrent)
+        f.ready()
+        f.call("handleScanPresentationCall", "acknowledgeScanPresentation", f.presentationArgs())
+        assertTrue("A foreign cancel must not leave a deferred parent close", f.owner.isCurrent)
     }
 }

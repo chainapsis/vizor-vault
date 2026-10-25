@@ -290,7 +290,7 @@ internal class AndroidSigningRoundAdapter(
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id } ?: return completion(failure(VaultFailureCode.CANCELLED))
         val stage = current.stage?.takeIf { it.alias == alias && it.phase == Phase.STOPPED } ?: return completion(failure(VaultFailureCode.CANCELLED))
-        if (stage.capture?.presentationReleased == false) return completion(failure(VaultFailureCode.STORAGE))
+        if (stage.capture?.closedAndDrained == false) return completion(failure(VaultFailureCode.STORAGE))
         if (!live(current, stage.lifetime)) return completion(failure(VaultFailureCode.EXPIRED))
         stage.phase = Phase.PREPARING
         stage.workerRunning = true
