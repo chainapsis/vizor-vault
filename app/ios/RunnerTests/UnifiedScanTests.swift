@@ -632,7 +632,12 @@ final class UnifiedScanTests: XCTestCase {
     _ = try enterPassiveAddress(rig, response: response)
     rig.adoptedOwner?.close()
     var closed = false
-    rig.coordinator.finishSelectedCaptureCleanup(.address, id: id) { closed = $0 }
+    let cleanup = expectation(description: "passive exact record cleanup completed")
+    rig.coordinator.finishSelectedCaptureCleanup(.address, id: id) {
+      closed = $0
+      cleanup.fulfill()
+    }
+    wait(for: [cleanup], timeout: 1)
     XCTAssertTrue(closed)
     XCTAssertFalse(rig.coordinator.hasOwner)
   }
@@ -668,7 +673,12 @@ final class UnifiedScanTests: XCTestCase {
     // synthetic unified hidden acknowledgement.
     rig.adoptedOwner?.close()
     var closed = false
-    rig.coordinator.finishSelectedCaptureCleanup(.address, id: id) { closed = $0 }
+    let cleanup = expectation(description: "unacknowledged selection cleanup completed")
+    rig.coordinator.finishSelectedCaptureCleanup(.address, id: id) {
+      closed = $0
+      cleanup.fulfill()
+    }
+    wait(for: [cleanup], timeout: 1)
     XCTAssertTrue(closed)
     XCTAssertFalse(rig.coordinator.hasOwner)
 
@@ -698,7 +708,12 @@ final class UnifiedScanTests: XCTestCase {
     // Dart did not receive the reply and executes only selected cleanup.
     rig.adoptedOwner?.close()
     var closed = false
-    rig.coordinator.finishSelectedCaptureCleanup(.address, id: id) { closed = $0 }
+    let cleanup = expectation(description: "lost selection reply cleanup completed")
+    rig.coordinator.finishSelectedCaptureCleanup(.address, id: id) {
+      closed = $0
+      cleanup.fulfill()
+    }
+    wait(for: [cleanup], timeout: 1)
     XCTAssertTrue(closed)
     XCTAssertFalse(rig.coordinator.hasOwner)
     let replacement = try rig.coordinator.start(id: String(repeating: "4", count: 64)).get()
