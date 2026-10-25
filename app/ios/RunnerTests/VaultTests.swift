@@ -4533,7 +4533,9 @@ final class VaultTests: XCTestCase {
     presentation.finishedWork(source)
     XCTAssertTrue(presentation.associate(id: id, sourceHandle: neutral.handle,
       selectedHandle: selected, selection: "request"))
-    if firstFramePresented { bridge.scanPreviewPresented(camera) }
+    if firstFramePresented {
+      presentation.clear(id: id, handle: selected, retainAssociation: true) {}
+    }
     XCTAssertEqual(presentation.hasPresentation, !firstFramePresented)
     XCTAssertTrue(presentation.matches(id: id, handle: selected, selection: "request"))
 

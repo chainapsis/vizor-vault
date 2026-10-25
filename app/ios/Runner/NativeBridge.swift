@@ -527,8 +527,8 @@ final class NativeBridge {
       }
     },
     associatePresentation: { [unowned self] id, source, selected, kind in
-      self.scanPreviewPresentation.associate(id: id, sourceHandle: source,
-                                            selectedHandle: selected, selection: kind)
+      self.scanPreviewPresentation.associateCameraWork(
+        id: id, sourceHandle: source, selectedHandle: selected, selection: kind)
     },
     retirePresentation: { [unowned self] id, completion in
       self.scanPreviewPresentation.clearAndDrain(id: id, completion: completion)
@@ -1047,71 +1047,15 @@ final class NativeBridge {
     scanPreviewPresentation.cameraClosing(admission)
   }
 
+  func retainScanPreviewCameraForSelection(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    return scanPreviewPresentation.retainCameraWorkForSelection(admission)
+  }
+
   func scanPreviewCameraDrained(_ admission: IOSCameraAdmission) {
     scanPreviewPresentation.cameraDrained(admission)
     if !requiresPrivacyCover { NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil) }
   }
-
-  func beginScanPreviewFreeze(
-    _ admission: IOSCameraAdmission, preview: UIView, cancelWork: @escaping () -> Void
-  ) -> IOSScanPreviewPresentation.Source? {
-    precondition(Thread.isMainThread)
-    guard admission.purpose == .unified, cameraAdmissions.isActive(admission),
-          lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
-          let id = unifiedScans.currentId,
-          let root = unifiedScans.storageOwner(for: admission.handle) else { return nil }
-    return scanPreviewPresentation.begin(id: id, admission: admission, view: preview, root: root,
-      cancelWork: cancelWork, expired: { [weak self] source, selected in
-        guard let self else { return }
-        if let selected, self.signingRounds.id(for: selected) == source.id {
-          self.signingRounds.previewFailed(id: source.id, handle: selected)
-        } else if let selected, self.addressScans.ownsHandle(selected) {
-          _ = self.addressScans.cancel(id: source.id)
-          self.channel?.invokeMethod("privacyRevoked", arguments: [
-            "version": 1, "kind": "addressScan", "id": source.id])
-        } else if self.unifiedScans.currentId == source.id {
-          self.unifiedScans.previewFailed(source.admission.handle)
-        }
-      })
-  }
-
-  func installScanPreviewFreeze(_ image: CGImage, source: IOSScanPreviewPresentation.Source,
-                                preview: UIView) -> Bool {
-    guard cameraAdmissions.isActive(source.admission), accountDisplayIsSafe,
-          unifiedScans.currentId == source.id else { return false }
-    return scanPreviewPresentation.install(image, source: source, preview: preview)
-  }
-
-  func finishScanPreviewWork(_ source: IOSScanPreviewPresentation.Source) {
-    scanPreviewPresentation.finishedWork(source)
-  }
-
-  func failScanPreviewFreeze(_ source: IOSScanPreviewPresentation.Source) {
-    guard scanPreviewPresentation.owns(source) else { return }
-    scanPreviewPresentation.clear(id: source.id) {
-      if self.unifiedScans.currentId == source.id {
-        self.unifiedScans.previewFailed(source.admission.handle)
-      }
-    }
-  }
-
-  func scanPreviewPresented(_ admission: IOSCameraAdmission) {
-    precondition(Thread.isMainThread)
-    guard cameraAdmissions.isActive(admission), accountDisplayIsSafe,
-          let id = signingRounds.id(for: admission.handle),
-          scanPreviewPresentation.matches(id: id, handle: admission.handle, selection: "request") else { return }
-    scanPreviewPresentation.clear(id: id, handle: admission.handle, retainAssociation: true) {}
-  }
-
-  #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-  // Excluded public-raster lifecycle witness. Never a sensor/Metal presentation claim.
-  func scanPreviewFixtureRasterRendered(_ admission: IOSCameraAdmission) {
-    guard cameraAdmissions.isActive(admission), accountDisplayIsSafe,
-          let id = signingRounds.id(for: admission.handle),
-          scanPreviewPresentation.matches(id: id, handle: admission.handle, selection: "request") else { return }
-    scanPreviewPresentation.clear(id: id, handle: admission.handle, retainAssociation: true) {}
-  }
-  #endif
 
   func confirmUnifiedCameraStopped(_ admission: IOSCameraAdmission) -> Bool {
     precondition(Thread.isMainThread)

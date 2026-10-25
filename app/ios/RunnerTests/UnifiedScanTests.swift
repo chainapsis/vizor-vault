@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import UIKit
 import XCTest
@@ -619,6 +620,24 @@ final class ScanPreviewPresentationTests: XCTestCase {
     XCTAssertTrue(lease.isAbsent(id: id))
   }
 
+  func testUnifiedMetadataPreviewRetainsDrainedSourceForExactSelectionAssociation() {
+    let lease = IOSScanPreviewPresentation()
+    let camera = IOSCameraAdmission(
+      token: 1, viewId: 4, handle: handle, generation: 2, purpose: .unified)
+    XCTAssertTrue(lease.registerCameraWork(id: id, admission: camera))
+    XCTAssertTrue(lease.retainCameraWorkForSelection(camera))
+    lease.cameraClosing(camera)
+    lease.cameraDrained(camera)
+    XCTAssertTrue(lease.hasWork)
+    XCTAssertTrue(lease.associateCameraWork(
+      id: id, sourceHandle: handle, selectedHandle: selected, selection: "request"))
+    XCTAssertTrue(lease.matches(id: id, handle: selected, selection: "request"))
+    var hidden = false
+    lease.clearAndDrain(id: id, handle: selected) { hidden = true }
+    XCTAssertTrue(hidden)
+    XCTAssertTrue(lease.isAbsent(id: id))
+  }
+
   func testPrivacyCoverUsesDynamicGroundAndIsImmediatelyOpaque() throws {
     for style in [UIUserInterfaceStyle.light, .dark] {
       let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
@@ -730,12 +749,19 @@ final class ScanPreviewPresentationTests: XCTestCase {
     XCTAssertFalse(gate.hasForeignOwner(nil))
   }
 
-  func testRendererRevocationDrainsAnOutstandingCopyExactlyOnce() {
+  func testPreviewUsesOneSessionAndConcealsBeforeDetach() {
     let preview = IOSQrPreviewView(frame: CGRect(x: 0, y: 0, width: 32, height: 32))
-    var completions = 0
-    preview.requestFreeze { image in XCTAssertNil(image); completions += 1 }
-    preview.revoke(); preview.drained(); preview.drained()
-    XCTAssertEqual(completions, 1)
+    let session = AVCaptureSession()
+    XCTAssertTrue(preview.attach(session))
+    XCTAssertTrue(preview.testSession === session)
+    XCTAssertFalse(preview.testPreviewHidden)
+    XCTAssertFalse(preview.attach(AVCaptureSession()))
+    preview.conceal()
+    XCTAssertTrue(preview.testPreviewHidden)
+    XCTAssertTrue(preview.detach(session))
+    XCTAssertNil(preview.testSession)
+    XCTAssertTrue(preview.testPreviewHidden)
+    XCTAssertTrue(preview.detach(session))
   }
 
   func testNoAssociationBeforeAnImageExistsOrAfterCancellation() throws {

@@ -4138,30 +4138,11 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     )
   }, stopUnified: { [weak self] stopped in
     guard let self else { return }
-    guard let size = IOSScanPreviewPresentation.boundedSize(self.surface.bounds.size, scale: 1) else {
-      IOSAppE2E.recordPreviewFixture("freeze-size-rejected", purpose: String(describing: self.admission.purpose))
+    guard self.bridge.retainScanPreviewCameraForSelection(self.admission) else {
+      IOSAppE2E.recordPreviewFixture("metadata-close-rejected", purpose: String(describing: self.admission.purpose))
       self.previewUnavailable(); return
     }
-    guard let source = self.bridge.beginScanPreviewFreeze(self.admission, preview: self.surface, cancelWork: { [weak self] in
-      self?.stop()
-    }) else {
-      IOSAppE2E.recordPreviewFixture("freeze-begin-rejected", purpose: String(describing: self.admission.purpose))
-      self.previewUnavailable(); return
-    }
-    IOSAppE2E.recordPreviewFixture("freeze-began", purpose: String(describing: self.admission.purpose))
-    let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
-    let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
-      context.cgContext.scaleBy(x: size.width / self.surface.bounds.width,
-                                y: size.height / self.surface.bounds.height)
-      self.surface.layer.render(in: context.cgContext)
-    }
-    let installed = image.cgImage.map {
-      self.bridge.installScanPreviewFreeze($0, source: source, preview: self.surface)
-    } ?? false
-    self.bridge.finishScanPreviewWork(source)
-    IOSAppE2E.recordPreviewFixture(installed ? "freeze-installed" : "freeze-install-rejected",
-                                  purpose: String(describing: self.admission.purpose))
-    guard installed else { self.bridge.failScanPreviewFreeze(source); return }
+    IOSAppE2E.recordPreviewFixture("metadata-close-retained", purpose: String(describing: self.admission.purpose))
     self.cameraFixture.stop { wasRunning in
       precondition(wasRunning)
       let confirmed = self.bridge.confirmUnifiedCameraStopped(self.admission)
@@ -4298,9 +4279,6 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     guard !closed else { return }
     IOSAppE2E.recordPreviewFixture("readiness-confirmed", purpose: String(describing: admission.purpose))
     self.cameraFixture.start()
-    if self.admission.purpose == .requestReview {
-      self.bridge.scanPreviewFixtureRasterRendered(self.admission)
-    }
     if IOSCanonicalPairedE2E.isEnabled {
       IOSCanonicalPairedE2E.loadRequest { [weak self] outcome in
         guard let self, !self.closed else { return }
