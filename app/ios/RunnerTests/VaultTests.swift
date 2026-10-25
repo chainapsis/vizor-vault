@@ -7886,6 +7886,39 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(registry.hasOwner)
   }
 
+  func testCameraRegistryTransferPreservesPhysicalViewAndRejectsSourceAdmission() {
+    let registry = IOSCameraAdmissionRegistry()
+    let source = String(repeating: "a", count: 64)
+    let selected = String(repeating: "b", count: 64)
+    XCTAssertTrue(registry.beginScan(source, purpose: .unified))
+    let original = registry.reserve(viewId: 7, handle: source)!
+    var closed = 0
+    XCTAssertTrue(registry.attach(original) { closed += 1 })
+
+    let transferred = registry.transfer(
+      original, to: selected, purpose: .requestReview
+    )!
+    XCTAssertEqual(transferred.token, original.token)
+    XCTAssertEqual(transferred.viewId, original.viewId)
+    XCTAssertEqual(transferred.generation, original.generation)
+    XCTAssertEqual(transferred.handle, selected)
+    XCTAssertEqual(transferred.purpose, .requestReview)
+    XCTAssertEqual(registry.ownedHandle, selected)
+    XCTAssertTrue(registry.hasOwner)
+    XCTAssertTrue(registry.isActive(transferred))
+    XCTAssertFalse(registry.isActive(original))
+    XCTAssertFalse(registry.release(original))
+    XCTAssertFalse(registry.complete(original))
+    XCTAssertNil(registry.clearHandle(source))
+    XCTAssertNil(registry.transfer(original, to: String(repeating: "c", count: 64), purpose: .receiveAddress))
+    XCTAssertEqual(closed, 0)
+
+    registry.invalidate()?()
+    XCTAssertEqual(closed, 1)
+    XCTAssertFalse(registry.isActive(transferred))
+    XCTAssertFalse(registry.hasOwner)
+  }
+
   func testReviewOwnerRequiresRevocationThenExactHiddenAcknowledgement() {
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(), sessions: sessions)

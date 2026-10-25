@@ -404,7 +404,7 @@ final class IOSUnifiedScanCoordinator {
       if let state = selected.requestState { reply["requestState"] = state }
       if let progress = selected.progress { reply["progress"] = progress }
       if selected.selection == .request {
-        guard selectedMailbox == nil || selectedMailbox?.isRetired == true,
+        guard self.selectedMailbox == nil || self.selectedMailbox?.isRetired == true,
               let progress = selected.progress,
               let unique = progress["uniqueFragments"],
               let expected = progress["expectedFragments"],

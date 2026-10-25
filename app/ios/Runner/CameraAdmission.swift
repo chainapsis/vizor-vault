@@ -87,6 +87,31 @@ final class IOSCameraAdmissionRegistry {
     return admission.generation == generation && entry?.admission == admission
   }
 
+  /// Rebinds one physical camera view to the selected scan consumer without
+  /// releasing its process-wide ownership or close callback.
+  func transfer(
+    _ admission: IOSCameraAdmission,
+    to handle: String,
+    purpose: IOSCameraPurpose
+  ) -> IOSCameraAdmission? {
+    lock.lock(); defer { lock.unlock() }
+    guard IOSQrFrameValidator.isValidHandle(handle), handle != admission.handle,
+          admission.generation == generation, scanHandle == admission.handle,
+          let current = entry, current.admission == admission
+    else { return nil }
+    let transferred = IOSCameraAdmission(
+      token: admission.token,
+      viewId: admission.viewId,
+      handle: handle,
+      generation: admission.generation,
+      purpose: purpose
+    )
+    scanHandle = handle
+    self.purpose = purpose
+    entry = Entry(admission: transferred, close: current.close)
+    return transferred
+  }
+
   func complete(_ admission: IOSCameraAdmission) -> Bool {
     lock.lock(); defer { lock.unlock() }
     guard admission.generation == generation, entry?.admission == admission else { return false }
