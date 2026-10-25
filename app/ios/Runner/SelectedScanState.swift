@@ -34,7 +34,9 @@ final class IOSSelectedScanMailbox {
   struct Progress: Equatable {
     let unique: UInt32
     let expected: UInt32
-    var valid: Bool { unique <= expected }
+    var valid: Bool {
+      (1...512).contains(unique) && (1...180).contains(expected)
+    }
     var wire: [String: Any] { ["uniqueFragments": unique, "expectedFragments": expected] }
   }
   enum Phase: String { case scanning, scanReady, error, revoked }
@@ -69,7 +71,7 @@ final class IOSSelectedScanMailbox {
     precondition(Thread.isMainThread)
     if reconcileExpiredLifetime() { return true }
     guard !retired, phase == .scanning, value.valid, value.unique >= progress.unique,
-          progress.expected == 0 || value.expected == progress.expected else { return false }
+          value.expected == progress.expected else { return false }
     let tightened: IOSQrLifetime
     if let observed {
       guard let value = lifetime.tightened(with: observed) else { return false }
@@ -94,7 +96,7 @@ final class IOSSelectedScanMailbox {
     guard phase == .scanning else { return false }
     guard captureClosed() else { return false }
     guard value.unique >= progress.unique,
-          progress.expected == 0 || value.expected == progress.expected, advance() else { return false }
+          value.expected == progress.expected, advance() else { return false }
     progress = value; phase = .scanReady; notify(); return true
   }
 
