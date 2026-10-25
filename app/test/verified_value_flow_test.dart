@@ -328,11 +328,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(
-        find.bySemanticsLabel('Raw memo bytes, ${memoCase.rawHex}'),
-        findsOneWidget,
-      );
       if (memoCase.trailingZeros == 0) {
+        expect(
+          find.bySemanticsLabel('Raw memo bytes, ${memoCase.rawHex}'),
+          findsOneWidget,
+        );
         expect(find.textContaining('zero bytes'), findsNothing);
         expect(
           find.byWidgetPredicate(
@@ -342,6 +342,14 @@ void main() {
           findsOneWidget,
         );
       } else {
+        final collapsedSemantics = memoCase.prefix == null
+            ? 'Raw memo bytes, ${memoCase.trailingZeros} zero bytes'
+            : 'Raw memo bytes, ${memoCase.prefix}, plus ${memoCase.trailingZeros} zero bytes';
+        expect(find.bySemanticsLabel(collapsedSemantics), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('Raw memo bytes, ${memoCase.rawHex}'),
+          findsNothing,
+        );
         expect(
           find.text('+ ${memoCase.trailingZeros} zero bytes'),
           findsOneWidget,
@@ -358,7 +366,9 @@ void main() {
           find.byKey(const ValueKey('review-memo-bytes-full')),
           findsNothing,
         );
-        await tester.tap(find.text('Show all 512 memo bytes'));
+        await tester.tap(
+          find.text('Show all ${memoCase.rawHex.length ~/ 2} memo bytes'),
+        );
         await tester.pumpAndSettle();
         expect(
           tester
@@ -368,10 +378,31 @@ void main() {
               .value,
           memoCase.rawHex,
         );
+        expect(
+          find.bySemanticsLabel('Raw memo bytes, ${memoCase.rawHex}'),
+          findsOneWidget,
+        );
       }
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('memo disclosure reports the actual byte count', (tester) async {
+    const rawHex = '00a10000';
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: ReviewMemoBytes(rawHex: rawHex)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Show all 4 memo bytes'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Raw memo bytes, 00a1, plus 2 zero bytes'),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('Raw memo bytes, $rawHex'), findsNothing);
+  });
 }
 
 Future<void> pump(

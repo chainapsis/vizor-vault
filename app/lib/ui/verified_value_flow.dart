@@ -431,11 +431,15 @@ class ReviewMemoBytes extends StatelessWidget {
     }
 
     final prefix = rawHex.substring(0, visibleEnd);
+    final byteCount = rawHex.length ~/ 2;
+    final summarySemantics = prefix.isEmpty
+        ? 'Raw memo bytes, $trailingZeroBytes zero bytes'
+        : 'Raw memo bytes, $prefix, plus $trailingZeroBytes zero bytes';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Semantics(
-          label: 'Raw memo bytes, $rawHex',
+          label: summarySemantics,
           excludeSemantics: true,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -447,7 +451,7 @@ class ReviewMemoBytes extends StatelessWidget {
         ),
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
-          title: const Text('Show all 512 memo bytes'),
+          title: Text('Show all $byteCount memo bytes'),
           children: [
             HazeChunkedValue(
               rawHex,

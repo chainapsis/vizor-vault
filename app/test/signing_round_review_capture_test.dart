@@ -107,7 +107,8 @@ void main() {
           final scope = tester.widget<HazeScopeLine>(
             find.byType(HazeScopeLine).first,
           );
-          expect(scope.labels, containsAll(['Account 0', 'Zcash testnet']));
+          expect(scope.labels, ['Zcash testnet']);
+          expect(find.text('Account 0'), findsOneWidget);
         }
 
         await captureDesignSurface(
