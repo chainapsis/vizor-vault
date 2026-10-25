@@ -283,7 +283,7 @@ final class IOSPhraseViewController: UIViewController {
     }
     column.addArrangedSubview(header)
     let heading = header.titleLabel
-    addText("Anyone with these words can spend your funds. Keep them private and in order.")
+    addText("Anyone with these words can spend your funds. Keep them private and in order. Do not photograph or share this screen.")
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSPhraseWordView(words, dictionary, $0) }))
     addButton("Done viewing", filled: true) { self.finish(.success(())) }
     addText(iosPhraseExpiryMessage, size: 14)

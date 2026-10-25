@@ -927,13 +927,13 @@ final class AppFlowUITests: XCTestCase {
 
     tap("Scan request")
     allowCameraIfPrompted()
-    wait("Review internal move")
+    wait("Review transfer")
     wait("Request 1 of 2")
     XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
-      profile: "signing-round-two-round", suffix: "round-0-response")
+      profile: "signing-round-two-round", suffix: "round-0-response", multiRound: true)
 
     // Keep the request flow open while retaining the accepted prefix, then
     // admit the exact child with the response-specific continuation action.
@@ -944,7 +944,7 @@ final class AppFlowUITests: XCTestCase {
     slideToApprove(currentSharedSigningAction())
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
-      profile: "signing-round-two-round", suffix: "round-1-response")
+      profile: "signing-round-two-round", suffix: "round-1-response", multiRound: true)
     // Final-round Done retires the exact owner before returning Home.
     tap("Done")
     waitForLockedHome()
@@ -983,12 +983,12 @@ final class AppFlowUITests: XCTestCase {
     tap("Scan request")
     allowCameraIfPrompted()
     for round in 0..<2 {
-      wait(round == 0 ? "Review internal move" : "Review payment")
+      wait(round == 0 ? "Review transfer" : "Review payment")
       XCTAssertFalse(app.alerts["Synthetic key access"].exists)
       slideToApprove(currentSharedSigningAction())
       authenticate("Allow")
       captureCanonicalSigningRoundResponse(
-        profile: "signing-round-hidden", suffix: "round-\(round)-response")
+        profile: "signing-round-hidden", suffix: "round-\(round)-response", multiRound: true)
       if round == 0 {
         tap("Scan next request")
       } else {
@@ -1027,8 +1027,8 @@ final class AppFlowUITests: XCTestCase {
   }
 
   @discardableResult
-  private func captureCanonicalSigningRoundResponse(profile: String, suffix: String) -> Int {
-    wait("Step 2 of 2")
+  private func captureCanonicalSigningRoundResponse(profile: String, suffix: String, multiRound: Bool = false) -> Int {
+    wait(multiRound ? "Show response" : "Step 2 of 2")
     return captureNativeProducerQr(
       profile: profile, label: "Signed response QR", suffix: suffix)
   }
@@ -3745,7 +3745,7 @@ final class AppFlowUITests: XCTestCase {
       enterRecoveryWord(generatedWords[position - 1])
     }
     XCTAssertEqual(Set(challenges).count, 3)
-    wait("Backup confirmed"); tap("Confirm backup")
+    wait("Backup confirmed"); tap("Save wallet")
     waitForLockedHome()
     XCTAssertFalse(element("Write down your recovery words").exists)
     let createdQrFrames = captureCreationModeAccount("created")
@@ -3829,7 +3829,7 @@ final class AppFlowUITests: XCTestCase {
       enterRecoveryWord(diceWalletWords[position - 1])
     }
     XCTAssertEqual(Set(challenges).count, 3)
-    wait("Backup confirmed"); tap("Confirm backup")
+    wait("Backup confirmed"); tap("Save wallet")
     waitForLockedHome()
 
     tap("Connect a wallet app")

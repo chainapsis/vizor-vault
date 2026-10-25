@@ -261,7 +261,7 @@ final class IOSRecoveryViewController: UIViewController {
     case .diceEntry: focusTarget = renderDiceEntry(session)
     case .revealing:
       focusTarget = addTaskHeading("Write down your recovery words")
-      addText("Keep all 24 words in order on paper. Anyone with them can spend your funds.")
+      addText("Keep all 24 words in order on paper. Anyone with them can spend your funds. Do not photograph or share this screen.")
       column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSRecoveryWordView(session, $0) }))
       addButton("I've written all 24 words", filled: true) {
         self.mutate {
@@ -315,7 +315,7 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func renderDiceBase(_ session: IOSRecoverySession) throws -> UIView {
     let heading = addTaskHeading("Words before mixing")
-    addText("These 24 words are input for independently recomputing the dice mix. They are not your wallet backup. Keep the base and the ordered physical rolls on paper until you have independently checked the final wallet words.")
+    addText("These 24 words are input for independently recomputing the dice mix. They are not your wallet backup. Keep the base and the ordered physical rolls on paper until you have independently checked the final wallet words. Do not photograph or share this screen.")
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSRecoveryWordView(session, $0) }))
     addButton("I've written all 24 base words", filled: true) {
       self.mutate {
@@ -404,7 +404,7 @@ final class IOSRecoveryViewController: UIViewController {
     if !restoring, session.answerCount == 3 {
       let heading = addTaskHeading("Backup confirmed")
       addText("Protect your vault on this device to finish setup. Keep your written backup somewhere safe.")
-      addButton("Confirm backup", filled: true) { self.mutate { try self.submitRecovery() } }
+      addButton("Save wallet", filled: true) { self.mutate { try self.submitRecovery() } }
       addShowWordsAgain(session)
       return heading
     }

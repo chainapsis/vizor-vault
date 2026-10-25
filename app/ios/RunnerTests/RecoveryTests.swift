@@ -312,6 +312,7 @@ final class RecoveryTests: XCTestCase {
           if mode != .restore {
             XCTAssertEqual(texts.filter { $0 == iosPhraseExpiryMessage }.count, 1)
             XCTAssertFalse(texts.contains("Do not photograph or share this screen."))
+            XCTAssertEqual(texts.filter { $0.contains("Do not photograph or share this screen.") }.count, 1)
           }
           switch mode {
           case .create:
@@ -322,6 +323,13 @@ final class RecoveryTests: XCTestCase {
             XCTAssertTrue(buttons.contains { $0.configuration?.title == "Confirm backup" })
             XCTAssertFalse(buttons.contains { $0.configuration?.title == "Protect vault" })
             try NativePolishCapture.record("create-confirm", profile: profile, controller: ui.controller, test: self)
+            for _ in 0..<3 { try ui.typeAndSubmit("abandon") }
+            let completed = NativeRecoveryTestUI.descendants(ui.controller.view)
+            XCTAssertTrue(completed.contains { ($0 as? UILabel)?.text == "Backup confirmed" })
+            XCTAssertTrue(completed.contains { ($0 as? UILabel)?.text?.contains("Protect your vault on this device to finish setup.") == true })
+            XCTAssertTrue(completed.contains { ($0 as? UIButton)?.configuration?.title == "Save wallet" })
+            XCTAssertFalse(completed.contains { ($0 as? UIButton)?.configuration?.title == "Confirm backup" })
+            try NativePolishCapture.record("create-save", profile: profile, controller: ui.controller, test: self)
           case .createDice:
             XCTAssertTrue(texts.contains("Words before mixing"))
             XCTAssertTrue(texts.contains { $0.contains("not your wallet backup") && $0.contains("ordered physical rolls") })

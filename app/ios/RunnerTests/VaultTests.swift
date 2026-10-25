@@ -773,6 +773,7 @@ final class VaultTests: XCTestCase {
         }
         let texts = nodes.compactMap { ($0 as? UILabel)?.text }
         XCTAssertEqual(texts.filter { $0.contains("Anyone with these words can spend") }.count, 1)
+        XCTAssertEqual(texts.filter { $0.contains("Do not photograph or share this screen.") }.count, 1)
         XCTAssertEqual(texts.filter { $0 == iosPhraseExpiryMessage }.count, 1)
         XCTAssertFalse(texts.contains("Do not photograph or share this screen. It closes automatically."))
         try NativePolishCapture.record("recovery-words", profile: profile, controller: phrase, test: self)
