@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/connection_state_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
@@ -18,6 +19,7 @@ import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_problem.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/connection_state_fake.dart';
 import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -153,6 +155,7 @@ void main() {
 
     await tester.pumpWidget(
       VaultApp(
+        connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: controller,
         vaultService: MemoryVaultService(),
@@ -214,6 +217,7 @@ void main() {
 
       await tester.pumpWidget(
         VaultApp(
+          connectionStateService: ConnectionFake(),
           passphraseService: PassphraseFake(),
           controller: controller,
           vaultService: MemoryVaultService(),
@@ -273,6 +277,7 @@ void main() {
     });
     await tester.pumpWidget(
       VaultApp(
+        connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: controller,
         vaultService: MemoryVaultService(),
@@ -312,6 +317,7 @@ void main() {
       });
       await tester.pumpWidget(
         VaultApp(
+          connectionStateService: ConnectionFake(),
           passphraseService: PassphraseFake(),
           controller: controller,
           vaultService: MemoryVaultService(),
@@ -342,6 +348,7 @@ void main() {
         addTearDown(signer.dispose);
         await tester.pumpWidget(
           VaultApp(
+            connectionStateService: ConnectionFake(),
             passphraseService: PassphraseFake(),
             controller: signer,
             vaultService: MemoryVaultService(),
@@ -391,6 +398,7 @@ void main() {
     });
     await tester.pumpWidget(
       VaultApp(
+        connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: controller,
         vaultService: MemoryVaultService(),
@@ -440,6 +448,7 @@ void main() {
 
     await tester.pumpWidget(
       VaultApp(
+        connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: controller,
         startInSyntheticReview: true,
@@ -481,6 +490,7 @@ void main() {
         addTearDown(signer.dispose);
         await tester.pumpWidget(
           VaultApp(
+            connectionStateService: ConnectionFake(),
             passphraseService: PassphraseFake(),
             controller: signer,
             vaultService: vault,
@@ -517,6 +527,7 @@ void main() {
     );
     await tester.pumpWidget(
       VaultApp(
+        connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         key: const ValueKey('locked'),
         controller: signer,
@@ -568,6 +579,7 @@ void main() {
     vault.state = VaultState.inconsistent;
     await tester.pumpWidget(
       VaultApp(
+        connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         key: const ValueKey('inconsistent'),
         controller: signer,
@@ -581,6 +593,7 @@ void main() {
     vault.state = VaultState.missing;
     await tester.pumpWidget(
       VaultApp(
+        connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         key: const ValueKey('missing'),
         controller: signer,
@@ -667,6 +680,7 @@ void main() {
       });
     await tester.pumpWidget(
       VaultApp(
+        connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: signer,
         vaultService: vault,
@@ -758,6 +772,7 @@ void main() {
           RepaintBoundary(
             key: boundary,
             child: VaultApp(
+              connectionStateService: ConnectionFake(),
               passphraseService: PassphraseFake(),
               controller: signer,
               vaultService: MemoryVaultService(),
@@ -815,6 +830,7 @@ void main() {
           RepaintBoundary(
             key: boundary,
             child: VaultApp(
+              connectionStateService: ConnectionFake(),
               passphraseService: PassphraseFake(),
               controller: signer,
               vaultService: vault,
@@ -881,6 +897,7 @@ void main() {
       });
       await tester.pumpWidget(
         VaultApp(
+          connectionStateService: ConnectionFake(),
           passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: vault,
@@ -912,6 +929,7 @@ void main() {
     addTearDown(signer.dispose);
     await tester.pumpWidget(
       VaultApp(
+        connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: signer,
         vaultService: MemoryVaultService(
@@ -957,6 +975,7 @@ void main() {
     addTearDown(signer.dispose);
     await tester.pumpWidget(
       VaultApp(
+        connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: signer,
         vaultService: MemoryVaultService(
@@ -1010,6 +1029,7 @@ void main() {
       addTearDown(signer.dispose);
       await tester.pumpWidget(
         VaultApp(
+          connectionStateService: ConnectionFake(),
           passphraseService: PassphraseFake(),
           controller: signer,
           vaultService: MemoryVaultService(
@@ -1186,5 +1206,286 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+  });
+  group('connection-state advisory', () {
+    setUpAll(loadCaptureFonts);
+
+    Future<MemoryVaultService> mount(
+      WidgetTester tester,
+      ConnectionFake service, {
+      bool locked = true,
+      double scale = 1,
+      Size size = const Size(390, 844),
+      Brightness brightness = Brightness.light,
+      GlobalKey? boundaryKey,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      tester.platformDispatcher.platformBrightnessTestValue = brightness;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final signer = _controller(ProductNative());
+      addTearDown(signer.dispose);
+      final vault = MemoryVaultService(
+        state: locked ? VaultState.locked : VaultState.empty,
+        profile: locked ? RecoveryProfile.androidStrongBox.wireId : null,
+      );
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundaryKey,
+          child: VaultApp(
+            controller: signer,
+            connectionStateService: service,
+            vaultService: vault,
+            passphraseService: PassphraseFake(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return vault;
+    }
+
+    for (final observation in [
+      quietConnections,
+      const ConnectionObservation.unknown(ConnectionSupport.observed),
+      ConnectionObservation.fromNative({
+        'version': 1,
+        'support': 'observed',
+        'airplaneMode': 'off',
+        'wifi': 'on',
+        'bluetooth': 'on',
+        'usbDebugging': 'on',
+      }),
+      const ConnectionObservation.unknown(ConnectionSupport.staticOnly),
+    ]) {
+      testWidgets(
+        'Home stays usable for ${observation.support.name}/${observation.warning}',
+        (tester) async {
+          final service = ConnectionFake()
+            ..support = observation.support
+            ..result = observation;
+          await mount(tester, service);
+          final expected = observation.warning;
+          if (expected == null) {
+            expect(find.text('Open connection settings'), findsNothing);
+            expect(
+              find.text('Some connection settings could not be checked.'),
+              findsNothing,
+            );
+          } else {
+            expect(find.text(expected), findsOneWidget);
+            expect(find.text('Open connection settings'), findsOneWidget);
+            await tester.tap(find.text('Open connection settings'));
+            await tester.pump();
+            expect(service.opens, 1);
+          }
+          final scan = tester.widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Scan request'),
+          );
+          expect(scan.onPressed, isNotNull);
+          expect(
+            service.reads,
+            observation.support == ConnectionSupport.observed ? 1 : 0,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
+    testWidgets(
+      'Android preparation shows individual rows; setup is never gated',
+      (tester) async {
+        final service = ConnectionFake()
+          ..result = ConnectionObservation.fromNative({
+            'version': 1,
+            'support': 'observed',
+            'airplaneMode': 'off',
+            'wifi': 'on',
+            'bluetooth': 'unknown',
+            'usbDebugging': 'unknown',
+          });
+        await mount(tester, service, locked: false, scale: 2);
+        await tester.ensureVisible(find.text('Create wallet'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Create wallet'));
+        await tester.pumpAndSettle();
+        for (final (name, value) in [
+          ('Airplane Mode', 'Off'),
+          ('Wi-Fi', 'On'),
+          ('Bluetooth', 'Check manually'),
+          ('USB debugging', 'Check manually'),
+        ]) {
+          await tester.scrollUntilVisible(find.text(name), 160);
+          final row = find.widgetWithText(HazeFactRow, name);
+          expect(
+            find.descendant(of: row, matching: find.text(value)),
+            findsOneWidget,
+          );
+        }
+        expect(
+          find.text(
+            'Cellular, NFC, and USB connections are not fully checked. Confirm them in system settings.',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'Check device protection'),
+              )
+              .onPressed,
+          isNotNull,
+        );
+        await tester.tap(find.text('Check device protection'));
+        await tester.pumpAndSettle();
+        expect(find.text('Device protection'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('iOS preparation is static and adds no Settings action', (
+      tester,
+    ) async {
+      final service = ConnectionFake()..support = ConnectionSupport.staticOnly;
+      await mount(tester, service, locked: false);
+      await tester.ensureVisible(find.text('Create wallet'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create wallet'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Check Airplane Mode, Wi-Fi, Bluetooth, cellular, and NFC in Settings before signing.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(HazeFactRow), findsNothing);
+      expect(find.text('Open connection settings'), findsNothing);
+      expect(service.reads, 0);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Check device protection'),
+            )
+            .onPressed,
+        isNotNull,
+      );
+    });
+
+    testWidgets(
+      'late settings result updates Home without D22 inventory or owner replacement',
+      (tester) async {
+        final pending = Completer<ConnectionObservation>();
+        final service = ConnectionFake()..onRead = () => pending.future;
+        final vault = await mount(tester, service);
+        final inspections = vault.inspections;
+        final app = tester
+            .widget<HomeScreen>(find.byType(HomeScreen))
+            .controller;
+        final requests = app.requests;
+        expect(
+          find.text('Some connection settings could not be checked.'),
+          findsOneWidget,
+        );
+        pending.complete(quietConnections);
+        await tester.pumpAndSettle();
+        expect(find.text('Open connection settings'), findsNothing);
+        expect(vault.inspections, inspections);
+        expect(vault.authenticatedInspections, 0);
+        expect(app.requests, same(requests));
+        expect(service.reads, 1);
+        expect(app.stage, AppStage.shell);
+      },
+    );
+
+    testWidgets(
+      'Protection details keep ADB manual and remove duplicate claims',
+      (tester) async {
+        await mount(tester, ConnectionFake());
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Protected by'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Protected by'));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('USB debugging'),
+          160,
+          scrollable: find.byType(Scrollable).last,
+        );
+        expect(
+          find.descendant(
+            of: find.widgetWithText(HazeFactRow, 'USB debugging'),
+            matching: find.text('Check manually'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('This app cannot verify either condition'),
+          findsNothing,
+        );
+        expect(
+          find.textContaining('this app cannot verify their state'),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+    for (final viewport in captureViewports) {
+      for (final scenario in [
+        'connection-home',
+        'connection-prepare-android',
+        'connection-prepare-ios',
+      ]) {
+        testWidgets('$scenario fits ${viewport.name}', (tester) async {
+          final service = ConnectionFake()
+            ..result = ConnectionObservation.fromNative({
+              'version': 1,
+              'support': 'observed',
+              'airplaneMode': 'off',
+              'wifi': 'on',
+              'bluetooth': 'on',
+              'usbDebugging': 'on',
+            });
+          if (scenario.endsWith('ios')) {
+            service.support = ConnectionSupport.staticOnly;
+          }
+          final boundary = GlobalKey();
+          final home = scenario == 'connection-home';
+          await mount(
+            tester,
+            service,
+            locked: home,
+            size: viewport.size,
+            scale: viewport.textScale,
+            brightness: viewport.brightness,
+            boundaryKey: boundary,
+          );
+          if (!home) {
+            await tester.scrollUntilVisible(
+              find.text('Create wallet').hitTestable(),
+              160,
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Create wallet'));
+            await tester.pumpAndSettle();
+          }
+          final action = home ? 'Scan request' : 'Check device protection';
+          expect(find.text(action).hitTestable(), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          if (const bool.fromEnvironment('VAULT_CONNECTION_CAPTURES')) {
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: scenario,
+              viewport: viewport,
+              primaryControls: [action],
+            );
+          }
+        });
+      }
+    }
   });
 }

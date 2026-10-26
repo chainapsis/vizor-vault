@@ -1,0 +1,75 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../data/connection_state_service.dart';
+
+/// Advisory settings only; never enters inventory, custody or signing state.
+final class ConnectionStateController extends ChangeNotifier {
+  ConnectionStateController(this.service)
+    : _observation = ConnectionObservation.unknown(service.support);
+
+  final ConnectionStateService service;
+  ConnectionObservation _observation;
+  ConnectionObservation get observation => _observation;
+  String? get settingsFailure => _settingsFailure;
+  String? _settingsFailure;
+  int _generation = 0;
+  bool _foreground = false;
+  bool _disposed = false;
+  bool _openingSettings = false;
+
+  void onLifecycle(AppLifecycleState state) {
+    if (_disposed) return;
+    _foreground = state == AppLifecycleState.resumed;
+    final generation = ++_generation;
+    if (_foreground && service.support == ConnectionSupport.observed) {
+      unawaited(_read(generation));
+    }
+  }
+
+  Future<void> _read(int generation) async {
+    ConnectionObservation result;
+    try {
+      result = await service.read();
+      if (result.support != service.support) {
+        result = ConnectionObservation.unknown(service.support);
+      }
+    } catch (_) {
+      result = ConnectionObservation.unknown(service.support);
+    }
+    if (_disposed || !_foreground || generation != _generation) return;
+    _observation = result;
+    _settingsFailure = null;
+    notifyListeners();
+  }
+
+  Future<void> openSettings() async {
+    if (_disposed ||
+        !_foreground ||
+        _openingSettings ||
+        service.support != ConnectionSupport.observed) {
+      return;
+    }
+    _openingSettings = true;
+    _settingsFailure = null;
+    final generation = _generation;
+    try {
+      await service.openSettings();
+    } catch (_) {
+      if (!_disposed && _foreground && generation == _generation) {
+        _settingsFailure = 'Connection settings could not be opened. Open system settings manually and check again.';
+      }
+    } finally {
+      _openingSettings = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    ++_generation;
+    super.dispose();
+  }
+}
