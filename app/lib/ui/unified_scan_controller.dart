@@ -35,7 +35,7 @@ abstract interface class PreparedUnifiedSelection {
   bool get acceptsSelectedState;
   String? applySelectedState(SelectedScanSnapshot state);
   void commit(QrLifetime maximumLifetime);
-  Future<PrivateCloseOutcome> cleanup();
+  Future<PrivateCloseOutcome> cleanup({NativeFailure? failure});
 }
 
 typedef UnifiedSelectionPreparer = PreparedUnifiedSelection Function(
@@ -51,6 +51,8 @@ final class _UnifiedOperation {
   QrLifetime? lifetime;
   Duration? deadline;
   PreparedUnifiedSelection? prepared;
+  bool preparedCommitted = false;
+  NativeFailure? preparedCleanupFailure;
   Future<void>? cleanup;
 }
 
@@ -477,6 +479,7 @@ final class UnifiedScanController extends ChangeNotifier {
         return;
       }
       prepared.commit(_remainingLifetime(current));
+      current.preparedCommitted = true;
       if (selection case final UnifiedRequestSelection request) {
         final reconciled = await _reconcileSelectedRequest(
           request,
@@ -610,9 +613,14 @@ final class UnifiedScanController extends ChangeNotifier {
       if (reconciled.phase != SelectedScanPhase.scanning) {
         _retireSelectedReconciliation(binding);
       }
-    } catch (_) {
+    } catch (failure) {
       _retireSelectedReconciliation(binding);
-      await _cleanupPreparedSelection(binding.prepared);
+      await _cleanupPreparedSelection(
+        binding.prepared,
+        failure: failure is NativeFailure
+            ? failure
+            : const NativeFailure('unified_scan_unavailable'),
+      );
       _notify();
     }
   }
@@ -637,10 +645,14 @@ final class UnifiedScanController extends ChangeNotifier {
   }
 
   Future<void> _cleanupPreparedSelection(
-    PreparedUnifiedSelection prepared,
-  ) async {
+    PreparedUnifiedSelection prepared, {
+    NativeFailure? failure,
+  }) async {
     try {
-      if (await prepared.cleanup() != PrivateCloseOutcome.failed) return;
+      if (await prepared.cleanup(failure: failure) !=
+          PrivateCloseOutcome.failed) {
+        return;
+      }
     } catch (_) {
       // Cleanup failures are sticky and block the next private operation.
     }
@@ -697,7 +709,9 @@ final class UnifiedScanController extends ChangeNotifier {
     final prepared = current.prepared;
     if (prepared != null) {
       try {
-        failed = await prepared.cleanup() == PrivateCloseOutcome.failed;
+        failed =
+            await prepared.cleanup(failure: current.preparedCleanupFailure) ==
+            PrivateCloseOutcome.failed;
       } catch (_) {
         failed = true;
       }
@@ -803,6 +817,11 @@ final class UnifiedScanController extends ChangeNotifier {
       message: message ?? _failureMessage(code),
       supportCode: code,
     );
+    if (operation.preparedCommitted) {
+      operation.preparedCleanupFailure = failure is NativeFailure
+          ? failure
+          : const NativeFailure(_genericSupportCode);
+    }
     _terminalFailure = notice;
     return _close(message: notice.message);
   }

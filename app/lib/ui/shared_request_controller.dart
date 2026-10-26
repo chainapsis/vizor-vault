@@ -23,6 +23,10 @@ Duration Function() _sharedRequestClock() {
 }
 
 const _responseFailureCodes = {
+  'unified_scan_unavailable',
+  'invalid_selected_scan_state',
+  'invalid_selected_scan_consume',
+  'invalid_shared_spend_event',
   'invalid_qr_presentation_id',
   'invalid_qr_presentation_response',
   'vault_storage',
@@ -133,12 +137,14 @@ final class RemainingRoundExitFence {
 final class SharedRequestAdoption {
   SharedRequestAdoption._(
     this._operation,
+    this._generation,
     this._state,
     this._deadline,
     this._progress,
   );
 
   final _SharedRequestOperation _operation;
+  final int _generation;
   UnifiedRequestState _state;
   UnifiedScanProgress _progress;
   Duration? _deadline;
@@ -535,7 +541,13 @@ final class SharedRequestController extends ChangeNotifier {
       TimedQrLifetime(:final remaining) => _now() + remaining,
       UntimedQrLifetime() => null,
     };
-    return SharedRequestAdoption._(current, state, deadline, progress);
+    return SharedRequestAdoption._(
+      current,
+      _generation,
+      state,
+      deadline,
+      progress,
+    );
   }
 
   SharedRequestAdoptionCommit prepareUnifiedSelectionCommit(
@@ -665,12 +677,24 @@ final class SharedRequestController extends ChangeNotifier {
   }
 
   Future<PrivateCloseOutcome> closeUnifiedSelection(
-    SharedRequestAdoption adoption,
-  ) async {
-    if (identical(_operation, adoption._operation)) {
-      final code = adoption._terminalCode;
+    SharedRequestAdoption adoption, {
+    NativeFailure? failure,
+  }) async {
+    final current = adoption._operation;
+    if (!_disposed &&
+        identical(_operation, current) &&
+        current.cleanup != null) {
+      await current.cleanup;
+    } else if (!_disposed &&
+        identical(_operation, current) &&
+        _generation == adoption._generation) {
+      final terminalCode = adoption._terminalCode;
+      final visibleFailure =
+          terminalCode == null ? failure : NativeFailure(terminalCode);
+      if (visibleFailure != null) _recordVisibleFailure(visibleFailure);
       await close(
-        message: code == null ? null : _failureMessage(NativeFailure(code)),
+        message:
+            visibleFailure == null ? null : _failureMessage(visibleFailure),
         terminal: true,
       );
     }
@@ -1727,6 +1751,12 @@ final class SharedRequestController extends ChangeNotifier {
     }
   }
 
+  void _recordVisibleFailure(NativeFailure failure) {
+    _recordFailure(failure);
+    _supportDiagnostic = failure.diagnostic;
+    _responseFailureCode = _boundedResponseFailureCode(failure.code);
+  }
+
   String _boundedResponseFailureCode(String code) =>
       _responseFailureCodes.contains(code) ? code : 'response_unavailable';
 
@@ -1899,6 +1929,7 @@ final class SharedRequestController extends ChangeNotifier {
   }
 
   void onLifecycle(AppLifecycleState state) {
+    final current = _operation;
     _active = state == AppLifecycleState.resumed;
     if (_active) {
       _wake();
@@ -1912,10 +1943,17 @@ final class SharedRequestController extends ChangeNotifier {
         scheduleMicrotask(() => _acceptEvent(deferred));
       }
       _notify();
-    } else if (state == AppLifecycleState.inactive && presentationPending) {
+    } else if (state == AppLifecycleState.inactive &&
+        current?.presentationPending == true &&
+        current!.cleanup == null) {
       // Native concealment discards the incomplete handoff association.
       // Retire this presentation; never leave an untimed, disabled review.
-      unawaited(close());
+      _recordVisibleFailure(const NativeFailure('inactive'));
+      unawaited(
+        close(
+          message: 'Request closed. Start a new scan when you are ready.',
+        ),
+      );
     } else if (state == AppLifecycleState.inactive) {
       // A transient system interruption keeps the exact native owner and its
       // original lifetime. The app-level privacy cover hides its contents;

@@ -50,7 +50,7 @@ final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
   final bool Function() _acceptsSelectedState;
   final String? Function(SelectedScanSnapshot state) _applySelectedState;
   final void Function(QrLifetime maximumLifetime) _commit;
-  final Future<PrivateCloseOutcome> Function() _cleanup;
+  final Future<PrivateCloseOutcome> Function(NativeFailure? failure) _cleanup;
 
   @override
   bool get acceptsSelectedState => _acceptsSelectedState();
@@ -63,7 +63,8 @@ final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
   void commit(QrLifetime maximumLifetime) => _commit(maximumLifetime);
 
   @override
-  Future<PrivateCloseOutcome> cleanup() => _cleanup();
+  Future<PrivateCloseOutcome> cleanup({NativeFailure? failure}) =>
+      _cleanup(failure);
 }
 
 class _PrivateRead {
@@ -2030,7 +2031,10 @@ class AppController extends ChangeNotifier {
             requests.commitUnifiedSelection(preparedCommit);
             notifyListeners();
           },
-          cleanup: () => requests.closeUnifiedSelection(adoption),
+          cleanup: (failure) => requests.closeUnifiedSelection(
+            adoption,
+            failure: failure,
+          ),
         );
       }(),
       UnifiedAddressSelection(:final session) => () {
@@ -2054,7 +2058,7 @@ class AppController extends ChangeNotifier {
             addresses.commitUnifiedSelection(preparedCommit);
             notifyListeners();
           },
-          cleanup: addresses.closePresentation,
+          cleanup: (_) => addresses.closePresentation(),
         );
       }(),
     };

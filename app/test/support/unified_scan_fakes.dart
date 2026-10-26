@@ -26,6 +26,7 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   final cancellations = <String>[];
   final cancelledHidden = <String>[];
   Object? cancelFailure;
+  Object? selectedReadFailure;
   Completer<void>? selectionReceipt;
   late UnifiedScanSession session;
 
@@ -128,17 +129,31 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   @override
   Future<SelectedScanState> readSelectedState(
     UnifiedRequestSelection selection,
-  ) async => SelectedScanState.fromReply({
-    'version': 1,
-    'id': selection.session.id,
-    'handle': selection.selectedHandle,
-    'status': 'snapshot',
-    'revision': 1,
-    'phase': requestState,
-    'consumed': false,
-    'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
-    'lifetime': _lifetime(100000),
-  }, selection);
+  ) async {
+    if (selectedReadFailure case final failure?) throw failure;
+    return SelectedScanState.fromReply({
+      'version': 1,
+      'id': selection.session.id,
+      'handle': selection.selectedHandle,
+      'status': 'snapshot',
+      'revision': 1,
+      'phase': requestState,
+      'consumed': false,
+      'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+      'lifetime': _lifetime(100000),
+    }, selection);
+  }
+
+  void emitSelectedHint([int revision = 2]) {
+    selectedHintsController.add(
+      SelectedScanStateHint.fromPlatform({
+        'version': 1,
+        'id': session.id,
+        'handle': selected.selectedHandle,
+        'revision': revision,
+      })!,
+    );
+  }
 
   @override
   Future<SelectedScanConsumeStatus> consumeSelectedState(

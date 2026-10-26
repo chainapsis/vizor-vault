@@ -561,16 +561,63 @@ void main() {
       ),
     );
 
+    final forwardedDiagnostic = NativeSupportDiagnostic.fromNative({
+      'version': 1,
+      'phase': 'signing-admission',
+      'reason': 'inactive',
+      'nativeStatus': 5,
+    });
     expect(
-      await controller.closeUnifiedSelection(adoption),
+      await controller.closeUnifiedSelection(
+        adoption,
+        failure: NativeFailure(
+          'invalid_selected_scan_state',
+          diagnostic: forwardedDiagnostic,
+        ),
+      ),
       PrivateCloseOutcome.released,
     );
     expect(
       controller.message,
       'This request was not approved. Scan a new request when you are ready.',
     );
+    expect(controller.responseFailureCode, 'denied');
+    expect(controller.supportDiagnostic, isNull);
     expect(service.starts, isEmpty);
   });
+
+  test(
+    'unknown selected cleanup failure keeps only the bounded code',
+    () async {
+      final (_, controller) = fixtureController();
+      final selection = selectedRequest('4' * 64);
+      final adoption = controller.prepareUnifiedSelection(
+        selection.session,
+        selection.requestState,
+        selection.progress,
+        confirmPresentation: () async {},
+      );
+      controller.commitUnifiedSelection(
+        controller.prepareUnifiedSelectionCommit(
+          adoption,
+          const TimedQrLifetime(Duration(seconds: 120)),
+        ),
+      );
+
+      expect(
+        await controller.closeUnifiedSelection(
+          adoption,
+          failure: const NativeFailure('vendor-private-failure'),
+        ),
+        PrivateCloseOutcome.released,
+      );
+      expect(
+        controller.message,
+        'The request could not be verified. Try scanning again.',
+      );
+      expect(controller.responseFailureCode, 'response_unavailable');
+    },
+  );
 
   test('adopted review cannot approve before exact native pixels are absent', () async {
     final (service, controller) = fixtureController();
@@ -748,6 +795,78 @@ void main() {
   );
 
   test(
+    'late selected failure and inactive cannot repaint pending cleanup or successor',
+    () async {
+      final hidden = Completer<void>();
+      final (service, controller) = fixtureController(
+        waitForHiddenFrame: () => hidden.future,
+      );
+      final original = controller.prepareUnifiedSelection(
+        adoptedSession('7' * 64),
+        UnifiedRequestState.scanning,
+        UnifiedScanProgress.fromNative({
+          'uniqueFragments': 1,
+          'expectedFragments': 2,
+        }),
+        confirmPresentation: () async {},
+      );
+      controller.commitUnifiedSelection(
+        controller.prepareUnifiedSelectionCommit(
+          original,
+          const TimedQrLifetime(Duration(seconds: 120)),
+        ),
+      );
+
+      final explicitClose = controller.close(terminal: true);
+      await flush();
+      expect(controller.phase, RequestPhase.closing);
+      expect(service.terminated, ['7' * 64]);
+      expect(controller.message, isNull);
+
+      final lateFailure = controller.closeUnifiedSelection(
+        original,
+        failure: const NativeFailure('invalid_selected_scan_state'),
+      );
+      controller.onLifecycle(AppLifecycleState.inactive);
+      expect(controller.message, isNull);
+      expect(controller.responseFailureCode, isNull);
+      expect(controller.supportDiagnostic, isNull);
+      expect(service.terminated, ['7' * 64]);
+
+      hidden.complete();
+      await explicitClose;
+      expect(await lateFailure, PrivateCloseOutcome.released);
+      controller.onLifecycle(AppLifecycleState.resumed);
+      final successor = controller.prepareUnifiedSelection(
+        adoptedSession('8' * 64),
+        UnifiedRequestState.scanning,
+        UnifiedScanProgress.fromNative({
+          'uniqueFragments': 1,
+          'expectedFragments': 2,
+        }),
+        confirmPresentation: () async {},
+      );
+      expect(
+        await controller.closeUnifiedSelection(
+          original,
+          failure: const NativeFailure('invalid_selected_scan_consume'),
+        ),
+        PrivateCloseOutcome.released,
+      );
+      expect(controller.hasOwner, isTrue);
+      expect(controller.message, isNull);
+      expect(controller.responseFailureCode, isNull);
+      expect(controller.supportDiagnostic, isNull);
+      expect(service.terminated, ['7' * 64]);
+
+      expect(
+        await controller.closeUnifiedSelection(successor),
+        PrivateCloseOutcome.released,
+      );
+    },
+  );
+
+  test(
     'cleanup owns the ACK when a rendered attempt returns before starting it',
     () async {
       final hiddenFrames = <Completer<void>>[];
@@ -833,12 +952,19 @@ void main() {
       );
 
       expect(
-        await controller.closeUnifiedSelection(adoption),
+        await controller.closeUnifiedSelection(
+          adoption,
+          failure: const NativeFailure('invalid_selected_scan_state'),
+        ),
         PrivateCloseOutcome.failed,
       );
       expect(controller.hasCleanupFault, isTrue);
       expect(controller.phase, RequestPhase.blocked);
       expect(controller.message, SharedRequestController.cleanupMessage);
+      expect(
+        controller.responseFailureCode,
+        'invalid_selected_scan_state',
+      );
       expect(
         () => controller.prepareUnifiedSelection(
           adoptedSession('2' * 64),

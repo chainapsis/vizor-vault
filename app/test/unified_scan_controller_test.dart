@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/ui/private_operation.dart';
@@ -104,6 +105,7 @@ final class _Prepared implements PreparedUnifiedSelection {
   int cleanups = 0;
   QrLifetime? committedLifetime;
   Object? cleanupFailure;
+  final cleanupArguments = <NativeFailure?>[];
   String? terminalCode;
   bool active = true;
   @override
@@ -126,8 +128,9 @@ final class _Prepared implements PreparedUnifiedSelection {
   }
 
   @override
-  Future<PrivateCloseOutcome> cleanup() async {
+  Future<PrivateCloseOutcome> cleanup({NativeFailure? failure}) async {
     cleanups++;
+    cleanupArguments.add(failure);
     active = false;
     log.add('selected-cleanup');
     if (cleanupFailure case final failure?) throw failure;
@@ -163,6 +166,7 @@ final class _Service implements UnifiedScanService {
   int selectedReadsInFlight = 0;
   int maxSelectedReadsInFlight = 0;
   Completer<void>? selectedReadGate;
+  Object? selectedReadFailure;
   bool passiveOwner = false;
   bool selectionAckProcessed = false;
   Completer<void>? selectionReceipt;
@@ -228,6 +232,7 @@ final class _Service implements UnifiedScanService {
     log.add('selected-read');
     try {
       await selectedReadGate?.future;
+      if (selectedReadFailure case final failure?) throw failure;
       return SelectedScanState.fromReply({
         'version': 1,
         'id': selection.session.id,
@@ -543,8 +548,39 @@ void main() {
     value.controller.onLifecycle(AppLifecycleState.paused);
     await _flush();
     expect(value.prepared.single.cleanups, 1);
+    expect(value.prepared.single.cleanupArguments, [isNull]);
     expect(value.service.cancels, isEmpty);
   });
+
+  test(
+    'selected read forwards only the exact typed failure to cleanup',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+      final diagnostic = NativeSupportDiagnostic.fromNative({
+        'version': 1,
+        'phase': 'signing-admission',
+        'reason': 'inactive',
+        'nativeStatus': 5,
+      });
+      final failure = NativeFailure(
+        'invalid_selected_scan_state',
+        diagnostic: diagnostic,
+      );
+      value.service
+        ..selectedReadFailure = failure
+        ..selectedRevision = 2
+        ..emitSelectedHint();
+      await _flush(8);
+
+      expect(value.prepared.single.cleanups, 1);
+      expect(value.prepared.single.cleanupArguments, [same(failure)]);
+    },
+  );
 
   test('late selected read cannot clean up a settled successor', () async {
     final value = rig();

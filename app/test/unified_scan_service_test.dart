@@ -463,12 +463,18 @@ void main() {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       var platformCode = 'network_mismatch';
+      Object? platformDetails = {
+        'version': 1,
+        'phase': 'signing-admission',
+        'reason': 'inactive',
+        'nativeStatus': 5,
+      };
       messenger.setMockMethodCallHandler(
         channel,
         (_) => throw PlatformException(
           code: platformCode,
           message: 'must not cross the boundary',
-          details: {'qr': 'must not cross the boundary'},
+          details: platformDetails,
         ),
       );
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -477,11 +483,23 @@ void main() {
       await expectLater(
         service.start(_id),
         throwsA(
-          isA<NativeFailure>().having(
-            (failure) => failure.code,
-            'code',
-            'network_mismatch',
-          ),
+          isA<NativeFailure>()
+              .having((failure) => failure.code, 'code', 'network_mismatch')
+              .having(
+                (failure) => failure.diagnostic?.phase,
+                'diagnostic phase',
+                'signing-admission',
+              )
+              .having(
+                (failure) => failure.diagnostic?.reason,
+                'diagnostic reason',
+                'inactive',
+              )
+              .having(
+                (failure) => failure.diagnostic?.nativeStatus,
+                'native status',
+                5,
+              ),
         ),
       );
 
@@ -489,11 +507,36 @@ void main() {
       await expectLater(
         service.start(_id),
         throwsA(
-          isA<NativeFailure>().having(
-            (failure) => failure.code,
-            'code',
-            'unified_scan_unavailable',
-          ),
+          isA<NativeFailure>()
+              .having(
+                (failure) => failure.code,
+                'code',
+                'unified_scan_unavailable',
+              )
+              .having(
+                (failure) => failure.diagnostic?.phase,
+                'diagnostic phase',
+                'signing-admission',
+              )
+              .having(
+                (failure) => failure.diagnostic?.nativeStatus,
+                'native status',
+                5,
+              ),
+        ),
+      );
+
+      platformDetails = {'qr': 'must not cross the boundary'};
+      await expectLater(
+        service.start(_id),
+        throwsA(
+          isA<NativeFailure>()
+              .having(
+                (failure) => failure.code,
+                'code',
+                'unified_scan_unavailable',
+              )
+              .having((failure) => failure.diagnostic, 'diagnostic', isNull),
         ),
       );
     },

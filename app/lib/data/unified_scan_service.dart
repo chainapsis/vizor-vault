@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 
 import 'address_service.dart';
 import 'native_service.dart';
+import 'native_support_diagnostic.dart';
 import 'privacy_events.dart';
 import 'qr_lifetime.dart';
 import 'shared_spend_service.dart';
@@ -739,6 +740,7 @@ final class PlatformUnifiedScanService implements UnifiedScanService {
         _stableUnifiedFailureCodes.contains(failure.code)
             ? failure.code
             : 'unified_scan_unavailable',
+        diagnostic: NativeSupportDiagnostic.tryParse(failure.details),
       );
     } catch (_) {
       throw const NativeFailure('unified_scan_unavailable');
