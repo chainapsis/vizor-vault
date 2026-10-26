@@ -4,6 +4,7 @@ import 'data/account_service.dart';
 import 'data/account_display_name.dart';
 import 'data/address_service.dart';
 import 'data/camera_service.dart';
+import 'data/connection_state_service.dart';
 import 'data/native_service.dart';
 import 'data/recovery_service.dart';
 import 'data/retirement_service.dart';
@@ -16,6 +17,7 @@ import 'data/signer_network.dart';
 import 'data/presentation_preferences_service.dart';
 import 'data/setup_metadata_service.dart';
 import 'ui/app_controller.dart';
+import 'ui/connection_state_controller.dart';
 import 'ui/app_theme.dart';
 import 'ui/product_shell.dart';
 import 'ui/qr_camera.dart';
@@ -53,6 +55,7 @@ class VaultApp extends StatefulWidget {
     this.addressCameraService,
     this.unifiedScanService,
     this.unifiedCameraService,
+    this.connectionStateService,
   });
 
   final VaultController controller;
@@ -73,12 +76,16 @@ class VaultApp extends StatefulWidget {
   final CameraService? addressCameraService;
   final UnifiedScanService? unifiedScanService;
   final CameraService? unifiedCameraService;
+  final ConnectionStateService? connectionStateService;
 
   @override
   State<VaultApp> createState() => _VaultAppState();
 }
 
 class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
+  late final _connectionState = ConnectionStateController(
+    widget.connectionStateService ?? const PlatformConnectionStateService(),
+  );
   late final AppController _appController = AppController(
     widget.controller,
     vaultService: widget.vaultService,
@@ -97,16 +104,18 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     unifiedScanService: widget.unifiedScanService,
     unifiedCameraService: widget.unifiedCameraService,
     waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
-    initialStage:
-        widget.startInSyntheticReview
-            ? AppStage.syntheticReview
-            : AppStage.loading,
+    initialStage: widget.startInSyntheticReview
+        ? AppStage.syntheticReview
+        : AppStage.loading,
   );
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _connectionState.onLifecycle(
+      WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.detached,
+    );
     if (!widget.startInSyntheticReview) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -121,6 +130,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _connectionState.onLifecycle(state);
     if (!widget.startInSyntheticReview) {
       _appController.onLifecycle(state);
     }
@@ -129,6 +139,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _connectionState.dispose();
     _appController.dispose();
     super.dispose();
   }
@@ -143,6 +154,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       themeMode: ThemeMode.system,
       home: ProductShell(
         controller: _appController,
+        connectionState: _connectionState,
         cameraBuilder: widget.cameraBuilder,
       ),
     );

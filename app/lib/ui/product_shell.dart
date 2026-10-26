@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../data/capability.dart';
+import '../data/connection_state_service.dart';
 import '../data/app_version_service.dart';
 import '../data/native_service.dart';
 import '../data/recovery_service.dart';
@@ -13,6 +14,7 @@ import 'account_name_editor.dart';
 import 'action_dock.dart';
 import 'address_screen.dart';
 import 'app_controller.dart';
+import 'connection_state_controller.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
 import 'shared_request_controller.dart';
@@ -36,12 +38,14 @@ class ProductShell extends StatefulWidget {
     super.key,
     required this.controller,
     this.cameraBuilder,
+    this.connectionState,
     this.applicationSettingsService =
         const PlatformApplicationSettingsService(),
   });
 
   final AppController controller;
   final CameraBuilder? cameraBuilder;
+  final ConnectionStateController? connectionState;
   final ApplicationSettingsService applicationSettingsService;
 
   @override
@@ -230,7 +234,10 @@ class _ProductShellState extends State<ProductShell> {
                 icon: const Icon(Icons.arrow_back),
               ),
             ),
-            body: SettingsScreen(controller: controller),
+            body: SettingsScreen(
+              controller: controller,
+              connectionState: widget.connectionState,
+            ),
           ),
         AppStage.loading ||
         AppStage.storageBlocked => StorageScreen(controller: controller),
@@ -240,7 +247,10 @@ class _ProductShellState extends State<ProductShell> {
           notice: controller.retirementMessage,
           onSettings: () => controller.selectSection(AppSection.settings),
         ),
-        AppStage.checklist => PreparationScreen(controller: controller),
+        AppStage.checklist => PreparationScreen(
+          controller: controller,
+          connectionState: widget.connectionState,
+        ),
         AppStage.protection => ProtectionScreen(
           controller: controller,
           setupMode: _setupMode,
@@ -257,7 +267,10 @@ class _ProductShellState extends State<ProductShell> {
         ),
         AppStage.shell => VaultEntryTransition(
           completionSerial: _entrySerial,
-          child: MainShell(controller: controller),
+          child: MainShell(
+            controller: controller,
+            connectionState: widget.connectionState,
+          ),
         ),
         AppStage.unifiedScan => UnifiedScanScreen(
           controller: controller.unified,
@@ -391,8 +404,13 @@ class StorageScreen extends StatelessWidget {
 }
 
 class PreparationScreen extends StatelessWidget {
-  const PreparationScreen({super.key, required this.controller});
+  const PreparationScreen({
+    super.key,
+    required this.controller,
+    this.connectionState,
+  });
   final AppController controller;
+  final ConnectionStateController? connectionState;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -412,21 +430,25 @@ class PreparationScreen extends StatelessWidget {
             controller: scroll,
             padding: const EdgeInsets.only(bottom: 32),
             children: [
-              for (final (title, detail) in const [
-                (
-                  'Set a screen lock',
-                  'Use this phone’s passcode, PIN, pattern or password.',
-                ),
-                (
-                  'Keep this phone offline',
-                  'Disable Wi-Fi, Bluetooth, cellular service, and NFC in system settings.',
-                ),
-              ]) ...[
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 8),
-                Text(detail),
-                const SizedBox(height: 24),
-              ],
+              Text(
+                'Set a screen lock',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Use this phone’s passcode, PIN, pattern or password.',
+              ),
+              const SizedBox(height: 24),
+              Text(
+                'Keep this phone offline',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              _ConnectionChecklist(
+                state: connectionState,
+                showSettingsAction: true,
+              ),
+              const SizedBox(height: 24),
               const HazeDetailsRow(
                 label: 'Details',
                 child: Column(
@@ -614,15 +636,16 @@ class ProtectionScreen extends StatelessWidget {
 }
 
 class MainShell extends StatelessWidget {
-  const MainShell({super.key, required this.controller});
+  const MainShell({super.key, required this.controller, this.connectionState});
 
   final AppController controller;
+  final ConnectionStateController? connectionState;
 
   @override
   Widget build(BuildContext context) {
     final sections = <Widget>[
-      HomeScreen(controller: controller),
-      SettingsScreen(controller: controller),
+      HomeScreen(controller: controller, connectionState: connectionState),
+      SettingsScreen(controller: controller, connectionState: connectionState),
     ];
     return Scaffold(
       appBar: controller.section == AppSection.home
@@ -649,8 +672,9 @@ class MainShell extends StatelessWidget {
 }
 
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key, required this.controller});
+  const HomeScreen({super.key, required this.controller, this.connectionState});
   final AppController controller;
+  final ConnectionStateController? connectionState;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -733,6 +757,7 @@ class HomeScreen extends StatelessWidget {
       },
     ),
     const SizedBox(height: 16),
+    _ConnectionWarning(state: connectionState),
     if ((controller.unifiedScanFailureNotice?.message ??
             controller.recoveryMessage)
         case final message?) ...[
@@ -856,23 +881,127 @@ class _HomeHorizon extends StatelessWidget {
   );
 }
 
-class _DeviceChecklist extends StatelessWidget {
-  const _DeviceChecklist();
+class _ConnectionChecklist extends StatelessWidget {
+  const _ConnectionChecklist({
+    required this.state,
+    this.showSettingsAction = false,
+  });
+  final ConnectionStateController? state;
+  final bool showSettingsAction;
 
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Icon(Icons.check_circle_outline, size: 18, color: context.secondaryText),
-      const SizedBox(width: 9),
-      Expanded(
-        child: Text(
-          'Keep the OS current and confirm the phone stays offline in system settings. This app cannot verify either condition.',
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: context.secondaryText),
-        ),
-      ),
-    ],
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([state]),
+    builder: (context, _) {
+      final observation =
+          state?.observation ??
+          const ConnectionObservation.unknown(ConnectionSupport.staticOnly);
+      if (observation.support != ConnectionSupport.observed) {
+        return const Text(
+          'Check Airplane Mode, Wi-Fi, Bluetooth, cellular, and NFC in Settings before signing.',
+        );
+      }
+      String label(ConnectionSetting setting) => switch (setting) {
+        ConnectionSetting.on => 'On',
+        ConnectionSetting.off => 'Off',
+        ConnectionSetting.unknown => 'Check manually',
+      };
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final row in [
+            (
+              'Airplane Mode',
+              label(observation.airplaneMode),
+              observation.airplaneMode == ConnectionSetting.off,
+            ),
+            (
+              'Wi-Fi',
+              label(observation.wifi),
+              observation.wifi == ConnectionSetting.on,
+            ),
+            (
+              'Bluetooth',
+              label(observation.bluetooth),
+              observation.bluetooth == ConnectionSetting.on,
+            ),
+            (
+              'USB debugging',
+              observation.usbDebugging == UsbDebuggingSetting.on
+                  ? 'On'
+                  : 'Check manually',
+              observation.usbDebugging == UsbDebuggingSetting.on,
+            ),
+          ])
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: HazeFactRow(
+                label: row.$1,
+                value: row.$2,
+                valueStyle: Theme.of(context).textTheme.bodyMedium,
+                valueChild: row.$3
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.warning_amber_outlined,
+                            size: 18,
+                            color: context.warningMark,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            row.$2,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(color: context.warningMark),
+                          ),
+                        ],
+                      )
+                    : null,
+              ),
+            ),
+          const SizedBox(height: 8),
+          const Text(
+            'Cellular, NFC, and USB connections are not fully checked. Confirm them in system settings.',
+          ),
+          if (showSettingsAction && state != null) ...[
+            HazeSettingsRow(
+              label: 'Open connection settings',
+              onTap: state!.openSettings,
+            ),
+            if (state?.settingsFailure case final failure?) Text(failure),
+          ],
+        ],
+      );
+    },
+  );
+}
+
+class _ConnectionWarning extends StatelessWidget {
+  const _ConnectionWarning({required this.state});
+  final ConnectionStateController? state;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([state]),
+    builder: (context, _) {
+      final warning = state?.observation.warning;
+      if (warning == null) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: HazeNotice(tone: HazeNoticeTone.caution, title: warning),
+          ),
+          HazeSettingsRow(
+            label: 'Open connection settings',
+            onTap: state!.openSettings,
+          ),
+          if (state?.settingsFailure case final failure?) Text(failure),
+          const SizedBox(height: 16),
+        ],
+      );
+    },
   );
 }
 
@@ -884,8 +1013,13 @@ String _profileLabel(String? id) => switch (id) {
 };
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.controller});
+  const SettingsScreen({
+    super.key,
+    required this.controller,
+    this.connectionState,
+  });
   final AppController controller;
+  final ConnectionStateController? connectionState;
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
@@ -1028,11 +1162,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   'Protected by ${_profileLabel(profile)}. Every protected action uses this phone’s screen lock.',
                 ),
               const SizedBox(height: 16),
-              const _DeviceChecklist(),
-              const SizedBox(height: 16),
-              const Text(
-                'This app exchanges wallet data through QR codes. Check Wi-Fi, Bluetooth and mobile data in system settings; this app cannot verify their state.',
-              ),
+              const Text('Keep this phone’s OS current.'),
+              if (widget.connectionState?.observation.support ==
+                  ConnectionSupport.observed) ...[
+                const SizedBox(height: 16),
+                _ConnectionChecklist(state: widget.connectionState),
+              ],
               if (controller.signer.capability case final assessment?) ...[
                 const SizedBox(height: 16),
                 _CapabilityReport(assessment: assessment, framed: false),
