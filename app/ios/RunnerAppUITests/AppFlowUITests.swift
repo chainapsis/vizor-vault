@@ -4070,6 +4070,24 @@ final class AppFlowUITests: XCTestCase {
       hierarchy.name = "missing-public-ui-label.txt"
       hierarchy.lifetime = .keepAlways
       add(hierarchy)
+      if signingRoundProfile == "voting-multi",
+         label == "Delegate voting power",
+         app.state == .runningForeground {
+        let failure = element("Couldn't verify this request")
+        let supportDetails = element("Details for support")
+        if failure.exists, supportDetails.exists, supportDetails.isHittable {
+          supportDetails.tap()
+          RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+          let supportScreenshot = XCTAttachment(screenshot: app.screenshot())
+          supportScreenshot.name = "missing-delegate-voting-power-support.png"
+          supportScreenshot.lifetime = .keepAlways
+          add(supportScreenshot)
+          let supportHierarchy = XCTAttachment(string: app.debugDescription)
+          supportHierarchy.name = "missing-delegate-voting-power-support.txt"
+          supportHierarchy.lifetime = .keepAlways
+          add(supportHierarchy)
+        }
+      }
       XCTFail("Missing public UI label: \(label)")
       return
     }
