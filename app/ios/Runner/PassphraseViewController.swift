@@ -27,6 +27,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private let confirmation = IOSPrivateTextField()
   private lazy var firstLabel = inputLabel("Passphrase")
   private lazy var confirmationLabel = inputLabel("Confirm passphrase")
+  private lazy var firstGroup = inputGroup(label: firstLabel, field: first)
+  private lazy var confirmationGroup = inputGroup(label: confirmationLabel, field: confirmation)
   private let errorLabel = UILabel()
   private lazy var submitButton = IOSRecoveryButton(title: "Open wallet", filled: true)
   private lazy var cancelButton = IOSRecoveryButton(title: "Cancel", filled: false)
@@ -107,8 +109,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     column.addArrangedSubview(label("A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your recovery words and this exact passphrase, which is not saved."))
     configure(first, label: "Passphrase", placeholder: "Enter passphrase")
     configure(confirmation, label: "Confirm passphrase", placeholder: "Enter it again")
-    column.addArrangedSubview(inputGroup(label: firstLabel, field: first))
-    column.addArrangedSubview(inputGroup(label: confirmationLabel, field: confirmation))
+    column.addArrangedSubview(firstGroup)
+    column.addArrangedSubview(confirmationGroup)
     errorLabel.numberOfLines = 0
     errorLabel.textColor = IOSRecoveryStyle.role(0x963E49, 0xED9FA7)
     errorLabel.font = IOSRecoveryStyle.font(14, "Medium")
@@ -260,10 +262,18 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       return
     }
     autoreleasepool {
-      guard let firstValue = first.text, let confirmationValue = confirmation.text,
-            let firstBytes = IOSPassphraseUTF8(firstValue),
+      guard let firstValue = first.text, let confirmationValue = confirmation.text else {
+        clearFields(); showInputError("The passphrase could not be read."); return
+      }
+      guard CFStringGetLength(firstValue as CFString) <= IOSPassphraseUTF8.maximumUTF16Units,
+            CFStringGetLength(confirmationValue as CFString) <= IOSPassphraseUTF8.maximumUTF16Units else {
+        clearFields()
+        showInputError("This passphrase is too long. Enter a shorter passphrase.")
+        return
+      }
+      guard let firstBytes = IOSPassphraseUTF8(firstValue),
             let confirmationBytes = IOSPassphraseUTF8(confirmationValue) else {
-        clearFields(); showError("The passphrase could not be read."); return
+        clearFields(); showInputError("The passphrase could not be read."); return
       }
       defer {
         firstBytes.close(); confirmationBytes.close(); clearFields()
@@ -300,12 +310,13 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     case .failure(.invalidInput):
       showInputError("Enter a valid passphrase.")
     case .failure(.resourceLimit):
-      showInputError("The passphrase is too long.")
-    case .failure(.cancelled), .failure(.denied), .failure(.unavailable):
-      revealInput()
-      retryOnly = true
-      setSubmitTitle("Try passcode again")
-      showError("Unlock was cancelled. Try again to open this wallet.")
+      showInputError("This passphrase is too long. Enter a shorter passphrase.")
+    case .failure(.cancelled):
+      showAuthenticationOutcome("Unlock was cancelled. Try again to open this wallet.", retryAllowed: true)
+    case .failure(.denied):
+      showAuthenticationOutcome("Your phone did not unlock this wallet. Try your passcode again.", retryAllowed: true)
+    case .failure(.unavailable):
+      showAuthenticationOutcome("Passcode access is unavailable. Close this screen and try again.", retryAllowed: false)
     case .failure(let failure):
       complete(.failure(failure))
     }
@@ -313,9 +324,35 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
 
   private func showInputError(_ message: String) {
     retryOnly = false
+    setInputFieldsHidden(false)
+    submitButton.isHidden = false
+    setCancelTitle("Cancel")
     setSubmitTitle("Open wallet")
     revealInput()
     showError(message)
+  }
+
+  private func showAuthenticationOutcome(_ message: String, retryAllowed: Bool) {
+    retryOnly = true
+    setInputFieldsHidden(true)
+    submitButton.isHidden = !retryAllowed
+    setSubmitTitle("Try passcode again")
+    setCancelTitle(retryAllowed ? "Cancel" : "Close")
+    revealInput(focus: retryAllowed ? submitButton : cancelButton)
+    showError(message)
+  }
+
+  private func setInputFieldsHidden(_ hidden: Bool) {
+    let fields: [UIView] = [firstLabel, first, confirmationLabel, confirmation]
+    fields.forEach { $0.isHidden = hidden }
+    firstGroup.isHidden = hidden
+    confirmationGroup.isHidden = hidden
+  }
+
+  private func setCancelTitle(_ title: String) {
+    guard var configuration = cancelButton.configuration else { return }
+    configuration.title = title
+    cancelButton.configuration = configuration
   }
 
   private func setSubmitTitle(_ title: String) {
@@ -324,16 +361,16 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     submitButton.configuration = configuration
   }
 
-  private func revealInput() {
+  private func revealInput(focus: UIView? = nil) {
     guard !closed, displayIsSafe() else { cancel(); return }
     column.accessibilityElementsHidden = false
     shield.isHidden = true
     DispatchQueue.main.async { [weak self] in
       guard let self, !self.closed, self.displayIsSafe() else { return }
       #if DEBUG
-      if let testFocus { testFocus(first); return }
+      if let testFocus { testFocus(focus ?? first); return }
       #endif
-      UIAccessibility.post(notification: .screenChanged, argument: first)
+      UIAccessibility.post(notification: .screenChanged, argument: focus ?? first)
     }
   }
 
