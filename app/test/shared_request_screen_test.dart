@@ -13,6 +13,8 @@ import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
+import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
 import 'package:vault/ui/qr_frame_player.dart';
@@ -887,7 +889,9 @@ void main() {
     }
   }
 
-  for (final (message, title, icon, body) in [
+  for (final (message, title, icon, body) in <
+    (ControllerMessage, String, IconData, String?)
+  >[
     (
       SharedRequestController.expiredMessage,
       'Review expired',
@@ -901,19 +905,23 @@ void main() {
       null,
     ),
     (
-      'Camera permission is required. Allow it in settings and retry.',
+      const ControllerMessage(ControllerMessageCode.cameraPermissionRequired),
       'Camera access needed',
       Icons.no_photography_outlined,
       null,
     ),
     (
-      'The request could not be verified. Try scanning again.',
+      const ControllerMessage(
+        ControllerMessageCode.requestVerificationRetry,
+      ),
       "Couldn't verify this request",
       Icons.gpp_maybe_outlined,
       null,
     ),
     (
-      'Signed response unavailable. Check your wallet app before signing again.',
+      const ControllerMessage(
+        ControllerMessageCode.signedResponseUnavailable,
+      ),
       'Signed response unavailable',
       Icons.qr_code_2_outlined,
       'Check your wallet app before signing again.',
@@ -922,13 +930,13 @@ void main() {
       SharedRequestController.cleanupMessage,
       'Restart Vizor Vault',
       Icons.restart_alt_rounded,
-      SharedRequestController.cleanupMessage,
+      controllerMessageText(SharedRequestController.cleanupMessage),
     ),
     (
       SharedRequestController.walletAccessMessage,
       'Wallet access unavailable',
       Icons.wallet_outlined,
-      SharedRequestController.walletAccessMessage,
+      controllerMessageText(SharedRequestController.walletAccessMessage),
     ),
     (
       SharedRequestController.resourceLimitMessage,
@@ -937,31 +945,31 @@ void main() {
       'Return to your wallet app to prepare a new request.',
     ),
     (
-      'Request closed. Start a new scan when you are ready.',
+      const ControllerMessage(ControllerMessageCode.requestClosed),
       'Request closed',
       Icons.close_rounded,
       null,
     ),
     (
-      'This request was stopped. Start a new scan when you are ready.',
+      const ControllerMessage(ControllerMessageCode.requestStopped),
       'Request cancelled',
       Icons.close_rounded,
       null,
     ),
     (
-      'This request was not approved. Scan a new request when you are ready.',
+      const ControllerMessage(ControllerMessageCode.requestNotApproved),
       'Request not approved',
       Icons.lock_outline,
       null,
     ),
     (
-      'Signing was not approved. Scan a new request when you are ready.',
+      const ControllerMessage(ControllerMessageCode.signingNotApproved),
       'Signing not approved',
       Icons.lock_outline,
       null,
     ),
     (
-      'Signing stopped. Scan a new request when you are ready.',
+      const ControllerMessage(ControllerMessageCode.signingStopped),
       'Signing stopped',
       Icons.stop_circle_outlined,
       'Signing stopped. Scan a new request when you are ready.',
@@ -970,13 +978,15 @@ void main() {
       SharedRequestController.unsupportedAddressMessage,
       "This payment can't be signed here",
       Icons.block_outlined,
-      SharedRequestController.unsupportedAddressMessage,
+      controllerMessageText(SharedRequestController.unsupportedAddressMessage),
     ),
     (
       SharedRequestController.consensusBranchExpiryMessage,
       'Expiry height is too early',
       Icons.event_busy_outlined,
-      SharedRequestController.consensusBranchExpiryMessage,
+      controllerMessageText(
+        SharedRequestController.consensusBranchExpiryMessage,
+      ),
     ),
   ]) {
     testWidgets('failure status presents $title for its visible cause', (
@@ -990,8 +1000,8 @@ void main() {
       expect(find.text(title), findsOneWidget);
       expect(find.byIcon(icon), findsOneWidget);
       expect(
-        find.text(message),
-        body == message ? findsOneWidget : findsNothing,
+        find.text(controllerMessageText(message)),
+        body == controllerMessageText(message) ? findsOneWidget : findsNothing,
       );
       if (body case final body?) expect(find.text(body), findsOneWidget);
       expect(find.text('Could not open this request'), findsNothing);
@@ -1996,7 +2006,9 @@ void main() {
     },
   );
 
-  for (final testCase in <({String source, String support, String message})>[
+  for (final testCase in <
+    ({String source, String support, ControllerMessage message})
+  >[
     (
       source: 'camera_inactive',
       support: 'camera_inactive',
@@ -2059,7 +2071,10 @@ void main() {
         expect(find.byType(ReviewApprovalDock), findsNothing);
         expect(value.controller.message, testCase.message);
         expect(value.controller.responseFailureCode, testCase.support);
-        expect(find.text(value.controller.message!), findsOneWidget);
+        expect(
+          find.text(controllerMessageText(value.controller.message!)),
+          findsOneWidget,
+        );
         expect(find.text('Details for support'), findsOneWidget);
         expect(find.text('Failure code: ${testCase.support}'), findsNothing);
         await tester.tap(find.text('Details for support'));
@@ -2635,7 +2650,11 @@ void main() {
       await _pumpFrames(tester, count: 6);
 
       expect(
-        find.text(SharedRequestController.unsupportedAddressMessage),
+        find.text(
+          controllerMessageText(
+            SharedRequestController.unsupportedAddressMessage,
+          ),
+        ),
         findsOneWidget,
       );
       expect(find.textContaining('unsupported_address'), findsNothing);
@@ -2655,7 +2674,9 @@ void main() {
           'physicalDeviceTested': false,
           'failureCode': 'unsupported_address',
           'failureCodeVisible': false,
-          'nextAction': SharedRequestController.unsupportedAddressMessage,
+          'nextAction': controllerMessageText(
+            SharedRequestController.unsupportedAddressMessage,
+          ),
         },
       );
       await _closeController(tester, value.controller);

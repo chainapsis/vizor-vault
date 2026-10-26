@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../data/privacy_events.dart';
 import '../data/qr_auto_close_service.dart';
+import 'copy/controller_messages.dart';
 
 /// Presentation state only; native code owns the commit and credential intent.
 final class QrAutoCloseController extends ChangeNotifier {
@@ -11,7 +12,7 @@ final class QrAutoCloseController extends ChangeNotifier {
 
   final QrAutoCloseService _service;
   QrAutoClosePreference? preference;
-  String? message;
+  ControllerMessage? message;
   bool get enabled => preference?.enabled ?? true;
   bool get available => preference != null;
   bool get retryRequired => preference?.retryRequired ?? true;
@@ -43,13 +44,18 @@ final class QrAutoCloseController extends ChangeNotifier {
       final observed = await _service.read();
       if (_disposed || epoch != _epoch) return;
       preference = observed;
-      message = observed.retryRequired
-          ? 'The setting could not be confirmed. Check it again.'
-          : null;
+      message =
+          observed.retryRequired
+              ? const ControllerMessage(
+                ControllerMessageCode.qrSettingUnconfirmed,
+              )
+              : null;
     } catch (_) {
       if (!_disposed && epoch == _epoch) {
         preference = null;
-        message = 'The setting could not be checked. Try again.';
+        message = const ControllerMessage(
+          ControllerMessageCode.qrSettingUnchecked,
+        );
       }
     } finally {
       if (!_disposed && epoch == _epoch) {
@@ -86,9 +92,13 @@ final class QrAutoCloseController extends ChangeNotifier {
         QrAutoCloseOutcome.committed when !result.preference.retryRequired =>
           null,
         QrAutoCloseOutcome.cancelled => null,
-        QrAutoCloseOutcome.denied || QrAutoCloseOutcome.unavailable =>
-          'Unlock your phone to turn automatic closing off.',
-        _ => 'The setting could not be confirmed. Check it again.',
+        QrAutoCloseOutcome.denied ||
+        QrAutoCloseOutcome.unavailable => const ControllerMessage(
+          ControllerMessageCode.qrSettingUnlockRequired,
+        ),
+        _ => const ControllerMessage(
+          ControllerMessageCode.qrSettingUnconfirmed,
+        ),
       };
     } catch (_) {
       if (!_disposed && epoch == _epoch && _id == id) {
@@ -101,7 +111,9 @@ final class QrAutoCloseController extends ChangeNotifier {
           if (!_disposed && epoch == _epoch && _id == id) preference = null;
         }
         if (!_disposed && epoch == _epoch && _id == id) {
-          message = 'Check the setting before continuing.';
+          message = const ControllerMessage(
+            ControllerMessageCode.qrSettingCheckBeforeContinuing,
+          );
         }
       }
     } finally {
@@ -158,7 +170,9 @@ final class QrAutoCloseController extends ChangeNotifier {
       // Keep the visible value conservative until a new authoritative read.
       if (!_disposed && epoch == _epoch) {
         preference = null;
-        message = 'The setting could not be confirmed. Check it again.';
+        message = const ControllerMessage(
+          ControllerMessageCode.qrSettingUnconfirmed,
+        );
       }
     } finally {
       if (epoch == _epoch) _closing = false;

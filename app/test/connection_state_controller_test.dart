@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/connection_state_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/ui/connection_state_controller.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
+import 'package:vault/ui/copy/model_copy.dart';
 
 import 'support/connection_state_fake.dart';
 
@@ -103,8 +105,10 @@ void main() {
       'Airplane Mode is off. Wi-Fi is on. Bluetooth is on. USB debugging is on.',
     );
     expect(
-      ConnectionObservation.fromNative({...payload(), 'wifi': 'unknown'})
-          .warning,
+      ConnectionObservation.fromNative({
+        ...payload(),
+        'wifi': 'unknown',
+      }).warning,
       'Some connection settings could not be checked.',
     );
     expect(
@@ -122,32 +126,35 @@ void main() {
     );
   });
 
-  test('one initial foreground read and one per resumed; no inactive query or polling', () async {
-    final fake = ConnectionFake();
-    final controller = ConnectionStateController(fake);
-    addTearDown(controller.dispose);
-    for (final state in [
-      AppLifecycleState.detached,
-      AppLifecycleState.inactive,
-      AppLifecycleState.hidden,
-      AppLifecycleState.paused,
-    ]) {
-      controller.onLifecycle(state);
-    }
-    await Future<void>.delayed(Duration.zero);
-    expect(fake.reads, 0);
-    controller.onLifecycle(AppLifecycleState.resumed);
-    await Future<void>.delayed(Duration.zero);
-    expect(fake.reads, 1);
-    expect(controller.observation.warning, isNull);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(fake.reads, 1);
-    controller.onLifecycle(AppLifecycleState.inactive);
-    controller.onLifecycle(AppLifecycleState.resumed);
-    controller.onLifecycle(AppLifecycleState.resumed);
-    await Future<void>.delayed(Duration.zero);
-    expect(fake.reads, 3);
-  });
+  test(
+    'one initial foreground read and one per resumed; no inactive query or polling',
+    () async {
+      final fake = ConnectionFake();
+      final controller = ConnectionStateController(fake);
+      addTearDown(controller.dispose);
+      for (final state in [
+        AppLifecycleState.detached,
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        controller.onLifecycle(state);
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.reads, 0);
+      controller.onLifecycle(AppLifecycleState.resumed);
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.reads, 1);
+      expect(controller.observation.warning, isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(fake.reads, 1);
+      controller.onLifecycle(AppLifecycleState.inactive);
+      controller.onLifecycle(AppLifecycleState.resumed);
+      controller.onLifecycle(AppLifecycleState.resumed);
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.reads, 3);
+    },
+  );
 
   test('newest read wins; inactive and disposed replies are ignored', () async {
     final fake = ConnectionFake();
@@ -189,8 +196,9 @@ void main() {
   test(
     'read failure is unknown; Settings return refreshes without polling',
     () async {
-      final fake = ConnectionFake()
-        ..onRead = () async => throw StateError('Do not expose');
+      final fake =
+          ConnectionFake()
+            ..onRead = () async => throw StateError('Do not expose');
       final controller = ConnectionStateController(fake);
       addTearDown(controller.dispose);
       controller.onLifecycle(AppLifecycleState.resumed);
@@ -199,13 +207,15 @@ void main() {
         controller.observation.warning,
         'Some connection settings could not be checked.',
       );
-      fake.onOpen = () async => throw PlatformException(
-        code: 'unavailable',
-        message: 'Do not expose',
-      );
+      fake.onOpen =
+          () async =>
+              throw PlatformException(
+                code: 'unavailable',
+                message: 'Do not expose',
+              );
       await controller.openSettings();
       expect(
-        controller.settingsFailure,
+        controllerMessageText(controller.settingsFailure!),
         'Connection settings could not be opened. Open system settings manually and check again.',
       );
       fake.onRead = null;
@@ -232,9 +242,10 @@ void main() {
   test(
     'connection dispatch precedes QR preference and private busy checks',
     () {
-      final source = File(
-        'android/app/src/main/kotlin/com/chainapsis/seal/MainActivity.kt',
-      ).readAsStringSync();
+      final source =
+          File(
+            'android/app/src/main/kotlin/com/chainapsis/seal/MainActivity.kt',
+          ).readAsStringSync();
       final handler = source.substring(
         source.indexOf('.setMethodCallHandler { call, result ->'),
       );

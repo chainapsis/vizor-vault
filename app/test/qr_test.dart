@@ -1,3 +1,5 @@
+import 'package:vault/ui/copy/app_copy.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -96,7 +98,7 @@ void main() {
     addTearDown(controller.dispose);
     await controller.startScan();
     expect(native.calls, isEmpty);
-    expect(controller.error, contains('permission'));
+    expect(AppCopy.optional(controller.error), contains('permission'));
     camera.permitted = true;
     await controller.startScan();
     expect(controller.scanHandle, isNotNull);

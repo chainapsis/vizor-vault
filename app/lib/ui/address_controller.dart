@@ -10,6 +10,7 @@ import '../data/native_service.dart';
 import '../data/qr_lifetime.dart';
 import '../data/custody_fault.dart';
 import '../data/privacy_events.dart';
+import 'copy/controller_messages.dart';
 
 enum AddressPhase {
   idle,
@@ -72,12 +73,7 @@ class AddressController extends ChangeNotifier {
         if (phase == AddressPhase.verifying && current!.cleanup == null) {
           current.awaitingNativeFailure = true;
         }
-        unawaited(
-          close(
-            message:
-                'Address check closed. Start a new scan when you are ready.',
-          ),
-        );
+        unawaited(close(message: addressCheckClosedMessage));
       }
     });
   }
@@ -87,10 +83,15 @@ class AddressController extends ChangeNotifier {
   final Duration Function() _now;
   late final StreamSubscription<String> _privacy;
   static const lifetime = Duration(seconds: 120);
-  static const expiredMessage =
-      'Address check expired. Scan it again to start a new check.';
-  static const cleanupMessage =
-      'Private address cleanup could not be confirmed. Close and reopen the app before continuing.';
+  static const addressCheckClosedMessage = ControllerMessage(
+    ControllerMessageCode.addressCheckClosed,
+  );
+  static const expiredMessage = ControllerMessage(
+    ControllerMessageCode.addressCheckExpired,
+  );
+  static const cleanupMessage = ControllerMessage(
+    ControllerMessageCode.addressCleanupUnconfirmed,
+  );
   _AddressOperation? _operation;
   Timer? _timeout;
   Completer<void>? _resume;
@@ -99,7 +100,7 @@ class AddressController extends ChangeNotifier {
   CustodyFault? _custodyFault;
   AddressPhase phase = AddressPhase.idle;
   AddressVerification? verification;
-  String? message;
+  ControllerMessage? message;
   PrivateCloseOutcome? _settledOutcome;
   PrivateCloseOutcome? get settledOutcome => _settledOutcome;
   bool get hasOwner => _operation != null;
@@ -137,7 +138,8 @@ class AddressController extends ChangeNotifier {
   bool _current(_AddressOperation current) =>
       !_disposed && identical(_operation, current) && current.cleanup == null;
 
-  AddressAdoption prepareUnifiedSelection(AddressScanSession session, {
+  AddressAdoption prepareUnifiedSelection(
+    AddressScanSession session, {
     required Future<void> Function() confirmPresentation,
   }) {
     if (_disposed ||
@@ -209,22 +211,32 @@ class AddressController extends ChangeNotifier {
 
   Future<void> acknowledgeRenderedResult(AddressVerification result) async {
     final current = _operation;
-    if (current == null || !current.presentationPending ||
-        current.presentationConfirmation != null || !_current(current) || !_active ||
-        phase != AddressPhase.presenting || !identical(verification, result)) { return; }
+    if (current == null ||
+        !current.presentationPending ||
+        current.presentationConfirmation != null ||
+        !_current(current) ||
+        !_active ||
+        phase != AddressPhase.presenting ||
+        !identical(verification, result)) {
+      return;
+    }
     final done = Completer<void>();
     current.presentationConfirmation = done.future;
     try {
       await _hiddenFrame();
-      if (!_current(current) || !_active || !identical(verification, result)) { return; }
+      if (!_current(current) || !_active || !identical(verification, result)) {
+        return;
+      }
       await current.confirmPresentation!().timeout(const Duration(seconds: 10));
-      if (!_current(current) || !_active || !identical(verification, result)) { return; }
+      if (!_current(current) || !_active || !identical(verification, result)) {
+        return;
+      }
       current.presentationPending = false;
       current.confirmPresentation = null;
       _notify();
     } catch (_) {
       if (_current(current)) {
-        await close(message: 'Address check closed. Start a new scan when you are ready.');
+        await close(message: addressCheckClosedMessage);
       }
     } finally {
       done.complete();
@@ -246,15 +258,18 @@ class AddressController extends ChangeNotifier {
       if (_disposed || generation != _generation) return;
       if (!allowed) {
         phase = AddressPhase.idle;
-        message =
-            'Camera permission is required. Allow it in settings and retry.';
+        message = const ControllerMessage(
+          ControllerMessageCode.cameraPermissionRequired,
+        );
         _notify();
         return;
       }
     } catch (_) {
       if (!_disposed && generation == _generation) {
         phase = AddressPhase.idle;
-        message = 'Camera access is unavailable. Return to this app and retry.';
+        message = const ControllerMessage(
+          ControllerMessageCode.cameraAccessReturnAndRetry,
+        );
         _notify();
       }
       return;
@@ -325,15 +340,17 @@ class AddressController extends ChangeNotifier {
         }.contains(result['status'])) {
       unawaited(
         close(
-          message:
-              'The address scan could not be read safely. Start a new check.',
+          message: const ControllerMessage(
+            ControllerMessageCode.addressScanUnreadable,
+          ),
         ),
       );
       return;
     }
     if (result['status'] == 'addressInvalid') {
-      message =
-          'This address may use a different network or unsupported format. Check the selected network in both apps, then scan a receiving address again.';
+      message = const ControllerMessage(
+        ControllerMessageCode.addressNetworkOrFormatMismatch,
+      );
       _notify();
       return;
     }
@@ -402,13 +419,14 @@ class AddressController extends ChangeNotifier {
     }
   }
 
-  String _failureMessage(Object failure) => switch (failure) {
+  ControllerMessage _failureMessage(Object failure) => switch (failure) {
     NativeFailure(code: 'vault_expired') => expiredMessage,
     NativeFailure(code: 'vault_denied' || 'vault_cancelled') =>
-      'Authentication was cancelled. Start a new scan when you are ready.',
-    CustodyFault() =>
-      'Protected vault access failed. Review recovery steps before another protected action.',
-    _ => 'The address could not be checked. Retry while this app is active.',
+      const ControllerMessage(ControllerMessageCode.authenticationCancelled),
+    CustodyFault() => const ControllerMessage(
+      ControllerMessageCode.protectedVaultAccessFailed,
+    ),
+    _ => const ControllerMessage(ControllerMessageCode.addressCheckFailed),
   };
 
   Future<void> _failed(Object failure) {
@@ -419,7 +437,7 @@ class AddressController extends ChangeNotifier {
     return close(message: _failureMessage(failure));
   }
 
-  Future<void> close({String? message}) {
+  Future<void> close({ControllerMessage? message}) {
     final current = _operation;
     if (current?.cleanup case final pending?) return pending;
     if (current != null || phase == AddressPhase.permission) ++_generation;

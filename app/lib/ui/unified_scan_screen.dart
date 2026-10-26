@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'copy/controller_copy.dart';
+import 'copy/screen_copy.dart';
 import 'qr_camera.dart';
 import 'shared_scan_layout.dart';
 import 'unified_scan_controller.dart';
@@ -21,7 +23,7 @@ final class UnifiedScanScreen extends StatelessWidget {
     listenable: controller,
     builder: (context, _) {
       if (controller.covered) {
-        return const Scaffold(body: Center(child: Text('Scan hidden')));
+        return const Scaffold(body: Center(child: Text(ScreenCopy.scanHidden)));
       }
       final id = controller.operationId;
       final handle = controller.scanHandle;
@@ -30,22 +32,20 @@ final class UnifiedScanScreen extends StatelessWidget {
         UnifiedScanPhase.candidate,
         UnifiedScanPhase.adopting,
       }.contains(controller.phase);
-      final message =
-          controller.message ??
-          (transferring
-              ? 'Opening this request…'
-              : UnifiedScanController.guidance);
+      final message = controller.message == null
+          ? transferring
+                ? ScreenCopy.openingRequest
+                : controllerMessageText(UnifiedScanController.guidance)
+          : controllerMessageText(controller.message!);
       return SharedScanPresentation(
-        camera:
-            scanning
-                ? QrCameraSurface(
-                  handle: handle,
-                  builder: cameraBuilder,
-                  onResult:
-                      (result) =>
-                          controller.acceptCameraResult(id, handle, result),
-                )
-                : const ColoredBox(color: Colors.black),
+        camera: scanning
+            ? QrCameraSurface(
+                handle: handle,
+                builder: cameraBuilder,
+                onResult: (result) =>
+                    controller.acceptCameraResult(id, handle, result),
+              )
+            : const ColoredBox(color: Colors.black),
         verifying: transferring,
         message: message,
         onCancel: onExit,

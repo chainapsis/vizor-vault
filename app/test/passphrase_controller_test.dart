@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/vault_copy.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -101,7 +102,7 @@ void main() {
   test('native background closure is reflected on warm return without authentication', () async {
     await app.refreshInventory();
     await app.openPassphraseWallet();
-    expect(app.passphraseMessage, 'Passphrase wallet opened.');
+    expect(AppCopy.optional(app.passphraseMessage), 'Passphrase wallet opened.');
     app.setActive(false);
     // The platform owns actual lifecycle close/drain. This fake supplies its
     // terminal native selection; Dart never derives or retains a viewing key.
@@ -110,7 +111,7 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     await app.refreshInventory();
     expect(app.hasPassphraseWallet, isFalse);
-    expect(app.passphraseMessage, isNot('Passphrase wallet opened.'));
+    expect(AppCopy.optional(app.passphraseMessage), isNot('Passphrase wallet opened.'));
     expect(vault.authenticatedInspections, 0);
   });
 
@@ -122,9 +123,9 @@ void main() {
           Future.error(const NativeFailure('vault_denied'));
       await app.openPassphraseWallet();
       expect(app.hasPassphraseWallet, isFalse);
-      expect(app.passphraseMessage, contains('authentication was cancelled'));
+      expect(AppCopy.optional(app.passphraseMessage), contains('authentication was cancelled'));
       await app.refreshInventory();
-      expect(app.passphraseMessage, contains('authentication was cancelled'));
+      expect(AppCopy.optional(app.passphraseMessage), contains('authentication was cancelled'));
     },
   );
 
@@ -184,8 +185,8 @@ void main() {
       await app.refreshInventory();
       expect(app.hasLockedVault, isTrue);
       expect(app.hasViewingContext, isFalse);
-      expect(app.homeAccountLabel, 'Wallet unavailable');
-      expect(app.signingAccountLabel, 'Wallet unavailable');
+      expect(app.homeAccountLabel, isNull);
+      expect(app.signingAccountLabel, isNull);
       expect(app.canManagePassphraseWallet, isFalse);
       await app.openRequestReview();
       app.openAddressCheck();
@@ -196,7 +197,7 @@ void main() {
           Future.error(const NativeFailure('passphrase_unavailable'));
       await app.refreshInventory();
       expect(app.hasViewingContext, isFalse);
-      expect(app.homeAccountLabel, 'Wallet unavailable');
+      expect(app.homeAccountLabel, isNull);
     },
   );
 
@@ -209,7 +210,7 @@ void main() {
     await app.openPassphraseWallet();
     expect(app.stage, AppStage.storageBlocked);
     expect(passphrase.cancellations, passphrase.launches);
-    expect(app.passphraseMessage, isNot('Opening cancelled.'));
+    expect(AppCopy.optional(app.passphraseMessage), isNot('Opening cancelled.'));
   });
 
   test('pre-background status cannot replace the context checked after warm return', () async {

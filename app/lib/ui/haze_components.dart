@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/review.dart' show formatZat;
 import 'app_theme.dart';
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'review_presentation.dart';
 
@@ -295,7 +296,7 @@ class HazeFactRow extends StatelessWidget {
 
 String _keepAccountOrdinalTogether(String value) => value.replaceAllMapped(
   RegExp(r'\bAccount ([0-9]+)\b'),
-  (match) => 'Account\u00a0${match[1]}',
+  (match) => ScreenCopy.accountNumberNonBreaking(match[1]!),
 );
 
 enum HazeNoticeTone { info, caution, verified }
@@ -470,7 +471,7 @@ List<InlineSpan> hazeAmountSpans(
         text: parts.trailing,
         style: TextStyle(color: context.secondaryText),
       ),
-    if (unit) TextSpan(text: '\u00a0ZEC', style: unitStyle),
+    if (unit) TextSpan(text: ScreenCopy.zecNonBreakingSuffix, style: unitStyle),
   ];
 }
 
@@ -583,7 +584,7 @@ class HazeLockup extends StatelessWidget {
   const HazeLockup({this.size = HazeLockupSize.header, super.key});
   final HazeLockupSize size;
 
-  static const productName = 'Vizor Vault';
+  static const productName = ScreenCopy.productName;
 
   @override
   Widget build(BuildContext context) {
@@ -608,11 +609,11 @@ class HazeLockup extends StatelessWidget {
             TextSpan(
               children: [
                 TextSpan(
-                  text: 'Vizor',
+                  text: ScreenCopy.productNameFirst,
                   style: base.copyWith(fontWeight: FontWeight.w500),
                 ),
                 TextSpan(
-                  text: ' Vault',
+                  text: ScreenCopy.productNameSecond,
                   style: base.copyWith(
                     fontWeight: FontWeight.w400,
                     color: Theme.of(context).textTheme.bodyMedium?.color,
@@ -789,7 +790,7 @@ class HazeDirectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final incoming = direction == HazeDirection.fromWalletApp;
-    final text = incoming ? 'From your wallet app' : 'To your wallet app';
+    final text = incoming ? ScreenCopy.fromWalletApp : ScreenCopy.toWalletApp;
     final color = context.secondaryText;
     return Semantics(
       label: text,

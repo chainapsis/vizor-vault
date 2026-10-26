@@ -5,7 +5,6 @@ final class AppVersionMetadata {
   const AppVersionMetadata(this.name, this.build);
   final String name;
   final String build;
-  String get label => '$name ($build)';
 
   static AppVersionMetadata? fromReply(Object? value) {
     if (value is! Map ||

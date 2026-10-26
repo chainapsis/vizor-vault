@@ -1,3 +1,5 @@
+import 'package:vault/ui/copy/vault_copy.dart';
+
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -104,91 +106,87 @@ void main() {
     rigs.clear();
   });
 
-  test(
-    'request selection publishes no route until receipt and starts no second intake',
-    () async {
-      final rig = _Rig(selectionKind: 'request');
-      rigs.add(rig);
-      await rig.ready();
-      rig.unified.selectionReceipt = Completer<void>();
-
-      final opening = rig.app.openUnifiedScan();
-      await _flush();
-      expect(rig.app.stage, AppStage.unifiedScan);
-      expect(rig.unifiedCamera.permissions, 1);
-      expect(rig.requestCamera.permissions, 0);
-      rig.unified.emitCandidate();
-      await _flush();
-      expect(rig.app.stage, AppStage.unifiedScan);
-      expect(rig.app.requests.phase, RequestPhase.idle);
-      expect(rig.app.requests.hasOwner, isTrue);
-      expect(rig.request.starts, isEmpty);
-
-      rig.unified.selectionReceipt!.complete();
-      await opening;
-      await _flush();
-      expect(rig.app.stage, AppStage.requestReview);
-      expect(rig.app.requests.phase, RequestPhase.scanning);
-      expect(rig.requestCamera.permissions, 0);
-      expect(rig.request.starts, isEmpty);
-      expect(rig.unified.cancellations, isEmpty);
-    },
-  );
-
-  test('selected scan-ready refusal remains visible on its request route', () async {
-    final rig = _Rig(selectionKind: 'request', requestState: 'scanReady');
+  test('request selection publishes no route until receipt and starts no second intake', () async {
+    final rig = _Rig(selectionKind: 'request');
     rigs.add(rig);
     await rig.ready();
-    final diagnostic = NativeSupportDiagnostic.fromNative({
-      'version': 1,
-      'phase': 'signing-admission',
-      'reason': 'inactive',
-      'nativeStatus': 5,
-    });
-    rig.request.onScanAcknowledge = (_) async => throw NativeFailure(
-      'vendor-private-failure', diagnostic: diagnostic,
-    );
+    rig.unified.selectionReceipt = Completer<void>();
 
-    await rig.app.openUnifiedScan();
+    final opening = rig.app.openUnifiedScan();
+    await _flush();
+    expect(rig.app.stage, AppStage.unifiedScan);
+    expect(rig.unifiedCamera.permissions, 1);
+    expect(rig.requestCamera.permissions, 0);
     rig.unified.emitCandidate();
-    await _flush(10);
-
-    expect(rig.app.stage, AppStage.requestReview);
+    await _flush();
+    expect(rig.app.stage, AppStage.unifiedScan);
     expect(rig.app.requests.phase, RequestPhase.idle);
-    expect(
-      rig.app.requests.message,
-      'The request could not be verified. Try scanning again.',
-    );
-    expect(rig.app.requests.responseFailureCode, 'response_unavailable');
-    expect(rig.app.requests.supportDiagnostic, same(diagnostic));
+    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.request.starts, isEmpty);
+
+    rig.unified.selectionReceipt!.complete();
+    await opening;
+    await _flush();
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+    expect(rig.requestCamera.permissions, 0);
     expect(rig.request.starts, isEmpty);
     expect(rig.unified.cancellations, isEmpty);
   });
 
   test(
-    'address selection enters result flow after receipt without permission or start',
+    'selected scan-ready refusal remains visible on its request route',
     () async {
-      final rig = _Rig(selectionKind: 'address');
+      final rig = _Rig(selectionKind: 'request', requestState: 'scanReady');
       rigs.add(rig);
       await rig.ready();
-      rig.unified.selectionReceipt = Completer<void>();
+      final diagnostic = NativeSupportDiagnostic.fromNative({
+        'version': 1,
+        'phase': 'signing-admission',
+        'reason': 'inactive',
+        'nativeStatus': 5,
+      });
+      rig.request.onScanAcknowledge = (_) async =>
+          throw NativeFailure('vendor-private-failure', diagnostic: diagnostic);
 
       await rig.app.openUnifiedScan();
       rig.unified.emitCandidate();
-      await _flush();
-      expect(rig.app.stage, AppStage.unifiedScan);
-      expect(rig.address.verifications, isEmpty);
+      await _flush(10);
 
-      rig.unified.selectionReceipt!.complete();
-      await _flush();
-      expect(rig.app.stage, AppStage.addressCheck);
-      expect(rig.addressCamera.permissions, 0);
-      expect(rig.address.starts, isEmpty);
-      expect(rig.address.verifications, [rig.unified.session.id]);
-      expect(rig.app.addresses.verification, isNotNull);
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.phase, RequestPhase.idle);
+      expect(
+        controllerMessageText(rig.app.requests.message!),
+        'The request could not be verified. Try scanning again.',
+      );
+      expect(rig.app.requests.responseFailureCode, 'response_unavailable');
+      expect(rig.app.requests.supportDiagnostic, same(diagnostic));
+      expect(rig.request.starts, isEmpty);
       expect(rig.unified.cancellations, isEmpty);
     },
   );
+
+  test('address selection enters result flow after receipt without permission or start', () async {
+    final rig = _Rig(selectionKind: 'address');
+    rigs.add(rig);
+    await rig.ready();
+    rig.unified.selectionReceipt = Completer<void>();
+
+    await rig.app.openUnifiedScan();
+    rig.unified.emitCandidate();
+    await _flush();
+    expect(rig.app.stage, AppStage.unifiedScan);
+    expect(rig.address.verifications, isEmpty);
+
+    rig.unified.selectionReceipt!.complete();
+    await _flush();
+    expect(rig.app.stage, AppStage.addressCheck);
+    expect(rig.addressCamera.permissions, 0);
+    expect(rig.address.starts, isEmpty);
+    expect(rig.address.verifications, [rig.unified.session.id]);
+    expect(rig.app.addresses.verification, isNotNull);
+    expect(rig.unified.cancellations, isEmpty);
+  });
 
   test('retained signing continuation bypasses unified intake', () async {
     final rig = _Rig(selectionKind: 'request');
@@ -216,7 +214,7 @@ void main() {
       UnifiedScanController.failureMessage,
     );
     expect(rig.app.unifiedScanFailureNotice?.supportCode, 'native');
-    expect(rig.app.recoveryMessage, isNull);
+    expect(AppCopy.optional(rig.app.recoveryMessage), isNull);
   });
 
   test(
@@ -274,8 +272,8 @@ void main() {
       expect(rig.app.unifiedScanFailureNotice, isNull);
       expect(rig.app.unified.terminalFailure, isNull);
       expect(
-        rig.app.recoveryMessage,
-        UnifiedScanController.cleanupMessage,
+        AppCopy.optional(rig.app.recoveryMessage),
+        controllerMessageText(UnifiedScanController.cleanupMessage),
       );
     },
   );

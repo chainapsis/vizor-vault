@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import '../data/account_display_name.dart';
 import '../data/signer_network.dart';
 import 'app_controller.dart';
+import 'copy/app_copy.dart';
+import 'copy/model_copy.dart';
+import 'copy/screen_copy.dart';
 import 'reveal_consent.dart';
 import 'task_components.dart';
 import 'vault_problem_details.dart';
@@ -18,46 +21,51 @@ class PhraseScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => RevealConsent(
-    title: 'Recovery words',
-    heading: 'View in private',
-    warning: 'Your recovery words give full access to your funds. View them in private, and never share or record them.',
+    title: ScreenCopy.recoveryWords,
+    heading: ScreenCopy.viewInPrivate,
+    warning: ScreenCopy.recoveryWordsWarning,
     scopeLabels: [
       accountName.signingLabel,
-      kSignerNetworkLabel,
-      'Recovery backup',
+      signerNetworkState.signerNetworkLabel,
+      ScreenCopy.recoveryBackup,
     ],
-    cautionLabels: {if (kSignerNetwork == 'testnet') kSignerNetworkLabel},
+    cautionLabels: {
+      if (kSignerNetwork == 'testnet') signerNetworkState.signerNetworkLabel,
+    },
     binding: 'phrase-reveal',
-    label: 'Slide to view words',
-    compactLabel: 'View words',
-    cancelLabel: 'Close phrase viewing',
+    label: ScreenCopy.slideToViewWords,
+    compactLabel: ScreenCopy.viewWords,
+    cancelLabel: ScreenCopy.closePhraseViewing,
     enabled: !controller.busy && controller.canViewRecoveryWords,
     onApproved: () async {
       controller.acknowledgePhrase(true);
       await controller.launchPhraseView();
     },
     onCancel: controller.closePhraseView,
-    details: const Text(
-      'Enter recovery words only in the offline signer’s recovery screen. Never enter them in your wallet app or send them through a QR. Screen capture protection depends on your operating system; keep cameras and other people away. A passphrase wallet also needs its exact passphrase; these recovery words do not include it.',
-    ),
+    details: const Text(ScreenCopy.phraseViewingDetails),
     body: controller.storageProblem.primaryPhraseCode == null
         ? null
         : HazeStatusPanel(
             centerContent: true,
             icon: Icons.key_off_outlined,
-            title: 'Viewing stopped',
+            title: ScreenCopy.viewingStopped,
             message:
-                controller.phraseMessage ??
-                'Try again while this app is active.',
+                (controller.phraseMessage == null
+                    ? null
+                    : AppCopy.message(controller.phraseMessage!)) ??
+                ScreenCopy.retryWhileAppActive,
             primary: const SizedBox.shrink(),
             supportDetails: VaultProblemDetails.content(
               controller.storageProblem,
             ),
           ),
     status: controller.phraseMessage != null
-        ? Semantics(liveRegion: true, child: Text(controller.phraseMessage!))
+        ? Semantics(
+            liveRegion: true,
+            child: Text(AppCopy.message(controller.phraseMessage!)),
+          )
         : controller.phraseBusy
-        ? const Text('Finish viewing on this phone before continuing.')
+        ? const Text(ScreenCopy.finishPhraseViewing)
         : null,
     supportDetails: VaultProblemDetails(problem: controller.storageProblem),
   );

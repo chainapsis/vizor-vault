@@ -13,6 +13,8 @@ import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/data/unified_scan_service.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
+import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 
@@ -289,7 +291,8 @@ void main() {
     Duration Function()? now,
     bool autoClose = true,
   }) {
-    final service = RecordingSharedSpendService(autoClose: autoClose)..installChannel();
+    final service = RecordingSharedSpendService(autoClose: autoClose)
+      ..installChannel();
     final controller = SharedRequestController(
       service,
       waitForHiddenFrame: waitForHiddenFrame ?? () async {},
@@ -323,7 +326,10 @@ void main() {
       final adoption = controller.prepareUnifiedSelection(
         adoptedSession('1' * 64),
         UnifiedRequestState.scanning,
-        UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 9}),
+        UnifiedScanProgress.fromNative({
+          'uniqueFragments': 1,
+          'expectedFragments': 9,
+        }),
         confirmPresentation: () async {},
       );
       expect(controller.phase, RequestPhase.idle);
@@ -346,45 +352,58 @@ void main() {
     },
   );
 
-  test('adopted review cannot approve before exact native pixels are absent', () async {
-    final (service, controller) = fixtureController();
-    final absence = Completer<void>();
-    var confirmations = 0;
-    final id = '8' * 64;
-    final adoption = controller.prepareUnifiedSelection(
-      adoptedSession(id), UnifiedRequestState.scanReady,
-      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
-      confirmPresentation: () { confirmations++; return absence.future; },
-    );
-    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
-      adoption, const TimedQrLifetime(Duration(seconds: 120)),
-    ));
-    await flush();
-    service.emitReview(id);
-    await flush();
-    final frozen = controller.review!;
-    expect(controller.phase, RequestPhase.reviewing);
-    expect(controller.canApprove, isFalse);
-    await controller.approve();
-    expect(service.approvals, isEmpty);
-    final receipt = controller.acknowledgeRenderedReview(frozen);
-    await flush();
-    expect(confirmations, 1);
-    expect(controller.canApprove, isFalse);
-    absence.complete();
-    await receipt;
-    expect(controller.presentationPending, isFalse);
-    expect(controller.canApprove, isTrue);
-    controller.onLifecycle(AppLifecycleState.inactive);
-    await flush();
-    expect(controller.hasOwner, isTrue);
-    expect(controller.review, same(frozen));
-    controller.onLifecycle(AppLifecycleState.resumed);
-    await flush();
-    expect(controller.canApprove, isTrue);
-    await controller.acknowledgeRenderedReview(frozen);
-    expect(confirmations, 1);
-  });
+  test(
+    'adopted review cannot approve before exact native pixels are absent',
+    () async {
+      final (service, controller) = fixtureController();
+      final absence = Completer<void>();
+      var confirmations = 0;
+      final id = '8' * 64;
+      final adoption = controller.prepareUnifiedSelection(
+        adoptedSession(id),
+        UnifiedRequestState.scanReady,
+        UnifiedScanProgress.fromNative({
+          'uniqueFragments': 1,
+          'expectedFragments': 1,
+        }),
+        confirmPresentation: () {
+          confirmations++;
+          return absence.future;
+        },
+      );
+      controller.commitUnifiedSelection(
+        controller.prepareUnifiedSelectionCommit(
+          adoption,
+          const TimedQrLifetime(Duration(seconds: 120)),
+        ),
+      );
+      await flush();
+      service.emitReview(id);
+      await flush();
+      final frozen = controller.review!;
+      expect(controller.phase, RequestPhase.reviewing);
+      expect(controller.canApprove, isFalse);
+      await controller.approve();
+      expect(service.approvals, isEmpty);
+      final receipt = controller.acknowledgeRenderedReview(frozen);
+      await flush();
+      expect(confirmations, 1);
+      expect(controller.canApprove, isFalse);
+      absence.complete();
+      await receipt;
+      expect(controller.presentationPending, isFalse);
+      expect(controller.canApprove, isTrue);
+      controller.onLifecycle(AppLifecycleState.inactive);
+      await flush();
+      expect(controller.hasOwner, isTrue);
+      expect(controller.review, same(frozen));
+      controller.onLifecycle(AppLifecycleState.resumed);
+      await flush();
+      expect(controller.canApprove, isTrue);
+      await controller.acknowledgeRenderedReview(frozen);
+      expect(confirmations, 1);
+    },
+  );
 
   test('adopted refusal retains a bounded code and diagnostic', () async {
     final (service, controller) = fixtureController();
@@ -394,21 +413,34 @@ void main() {
       'reason': 'inactive',
       'nativeStatus': 5,
     });
-    service.onScanAcknowledge = (_) async => throw NativeFailure(
-      'vendor-private-failure', diagnostic: diagnostic,
-    );
+    service.onScanAcknowledge =
+        (_) async =>
+            throw NativeFailure(
+              'vendor-private-failure',
+              diagnostic: diagnostic,
+            );
     final adoption = controller.prepareUnifiedSelection(
-      adoptedSession('9' * 64), UnifiedRequestState.scanReady,
-      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+      adoptedSession('9' * 64),
+      UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 1,
+        'expectedFragments': 1,
+      }),
       confirmPresentation: () async {},
     );
-    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
-      adoption, const TimedQrLifetime(Duration(seconds: 120)),
-    ));
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      ),
+    );
     await flush();
 
     expect(controller.phase, RequestPhase.idle);
-    expect(controller.message, contains('could not be verified'));
+    expect(
+      controller.message?.code,
+      ControllerMessageCode.requestVerificationRetry,
+    );
     expect(controller.responseFailureCode, 'response_unavailable');
     expect(controller.supportDiagnostic, same(diagnostic));
   });
@@ -418,13 +450,20 @@ void main() {
     service.onScanAcknowledge =
         (_) async => throw const NativeFailure('network_mismatch');
     final adoption = controller.prepareUnifiedSelection(
-      adoptedSession('a' * 64), UnifiedRequestState.scanReady,
-      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+      adoptedSession('a' * 64),
+      UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 1,
+        'expectedFragments': 1,
+      }),
       confirmPresentation: () async {},
     );
-    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
-      adoption, const TimedQrLifetime(Duration(seconds: 120)),
-    ));
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      ),
+    );
     await flush();
 
     expect(controller.message, SharedRequestController.wrongNetworkMessage);
@@ -434,13 +473,20 @@ void main() {
   test('explicit adopted close stays failure-detail free', () async {
     final (_, controller) = fixtureController();
     final adoption = controller.prepareUnifiedSelection(
-      adoptedSession('b' * 64), UnifiedRequestState.scanning,
-      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 2}),
+      adoptedSession('b' * 64),
+      UnifiedRequestState.scanning,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 1,
+        'expectedFragments': 2,
+      }),
       confirmPresentation: () async {},
     );
-    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
-      adoption, const TimedQrLifetime(Duration(seconds: 120)),
-    ));
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      ),
+    );
     await controller.close(terminal: true);
 
     expect(controller.message, isNull);
@@ -453,23 +499,37 @@ void main() {
     final refusal = Completer<void>();
     service.onScanAcknowledge = (_) => refusal.future;
     final first = controller.prepareUnifiedSelection(
-      adoptedSession('c' * 64), UnifiedRequestState.scanReady,
-      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+      adoptedSession('c' * 64),
+      UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 1,
+        'expectedFragments': 1,
+      }),
       confirmPresentation: () async {},
     );
-    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
-      first, const TimedQrLifetime(Duration(seconds: 120)),
-    ));
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        first,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      ),
+    );
     await flush();
     await controller.close(terminal: true);
     final successor = controller.prepareUnifiedSelection(
-      adoptedSession('d' * 64), UnifiedRequestState.scanning,
-      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 2}),
+      adoptedSession('d' * 64),
+      UnifiedRequestState.scanning,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 1,
+        'expectedFragments': 2,
+      }),
       confirmPresentation: () async {},
     );
-    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
-      successor, const TimedQrLifetime(Duration(seconds: 120)),
-    ));
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        successor,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      ),
+    );
     refusal.completeError(const NativeFailure('network_mismatch'));
     await flush();
 
@@ -485,13 +545,20 @@ void main() {
         (_) async => throw const NativeFailure('network_mismatch');
     service.onAcknowledge = (_, _) async => throw StateError('cleanup failed');
     final adoption = controller.prepareUnifiedSelection(
-      adoptedSession('e' * 64), UnifiedRequestState.scanReady,
-      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+      adoptedSession('e' * 64),
+      UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 1,
+        'expectedFragments': 1,
+      }),
       confirmPresentation: () async {},
     );
-    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
-      adoption, const TimedQrLifetime(Duration(seconds: 120)),
-    ));
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      ),
+    );
     await flush();
 
     expect(controller.phase, RequestPhase.blocked);
@@ -501,63 +568,97 @@ void main() {
   });
 
   for (final duringNative in [false, true]) {
-    test('inactive while ${duringNative ? "native absence" : "content frame"} is pending cannot strand an untimed review', () async {
-      var blockFrame = false;
-      final frame = Completer<void>(), absence = Completer<void>();
-      final (service, controller) = fixtureController(
-        autoClose: false,
-        waitForHiddenFrame: () => blockFrame ? frame.future : Future<void>.value(),
-      );
-      final id = '8' * 64;
-      final adoption = controller.prepareUnifiedSelection(
-        adoptedSession(id, timed: false), UnifiedRequestState.scanReady,
-        UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
-        confirmPresentation: () => absence.future,
-      );
-      controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
-        adoption, const UntimedQrLifetime()));
-      await flush(); service.emitReview(id); await flush();
-      final frozen = controller.review!;
-      expect(controller.canApprove, isFalse);
-      blockFrame = true;
-      final ready = controller.acknowledgeRenderedReview(frozen);
-      await flush();
-      if (duringNative) { frame.complete(); await flush(); }
-      controller.onLifecycle(AppLifecycleState.inactive);
-      if (!duringNative) frame.complete();
-      absence.complete(); await ready; await flush();
-      controller.onLifecycle(AppLifecycleState.resumed);
-      await controller.acknowledgeRenderedReview(frozen); await flush();
-      expect(!controller.hasOwner || controller.canApprove, isTrue,
-        reason: 'An incomplete presentation must close or confirm exact absence; it must not remain disabled forever.');
-      expect(service.approvals, isEmpty);
-    });
+    test(
+      'inactive while ${duringNative ? "native absence" : "content frame"} is pending cannot strand an untimed review',
+      () async {
+        var blockFrame = false;
+        final frame = Completer<void>(), absence = Completer<void>();
+        final (service, controller) = fixtureController(
+          autoClose: false,
+          waitForHiddenFrame:
+              () => blockFrame ? frame.future : Future<void>.value(),
+        );
+        final id = '8' * 64;
+        final adoption = controller.prepareUnifiedSelection(
+          adoptedSession(id, timed: false),
+          UnifiedRequestState.scanReady,
+          UnifiedScanProgress.fromNative({
+            'uniqueFragments': 1,
+            'expectedFragments': 1,
+          }),
+          confirmPresentation: () => absence.future,
+        );
+        controller.commitUnifiedSelection(
+          controller.prepareUnifiedSelectionCommit(
+            adoption,
+            const UntimedQrLifetime(),
+          ),
+        );
+        await flush();
+        service.emitReview(id);
+        await flush();
+        final frozen = controller.review!;
+        expect(controller.canApprove, isFalse);
+        blockFrame = true;
+        final ready = controller.acknowledgeRenderedReview(frozen);
+        await flush();
+        if (duringNative) {
+          frame.complete();
+          await flush();
+        }
+        controller.onLifecycle(AppLifecycleState.inactive);
+        if (!duringNative) frame.complete();
+        absence.complete();
+        await ready;
+        await flush();
+        controller.onLifecycle(AppLifecycleState.resumed);
+        await controller.acknowledgeRenderedReview(frozen);
+        await flush();
+        expect(
+          !controller.hasOwner || controller.canApprove,
+          isTrue,
+          reason:
+              'An incomplete presentation must close or confirm exact absence; it must not remain disabled forever.',
+        );
+        expect(service.approvals, isEmpty);
+      },
+    );
   }
 
-  test('late presentation receipt after close cannot enable approval', () async {
-    final (service, controller) = fixtureController();
-    final absence = Completer<void>();
-    final id = '9' * 64;
-    final adoption = controller.prepareUnifiedSelection(
-      adoptedSession(id), UnifiedRequestState.scanReady,
-      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
-      confirmPresentation: () => absence.future,
-    );
-    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
-      adoption, const TimedQrLifetime(Duration(seconds: 120)),
-    ));
-    await flush();
-    service.emitReview(id);
-    await flush();
-    final receipt = controller.acknowledgeRenderedReview(controller.review!);
-    await flush();
-    await controller.close(terminal: true);
-    absence.complete();
-    await receipt;
-    expect(controller.canApprove, isFalse);
-    expect(controller.hasOwner, isFalse);
-    expect(service.approvals, isEmpty);
-  });
+  test(
+    'late presentation receipt after close cannot enable approval',
+    () async {
+      final (service, controller) = fixtureController();
+      final absence = Completer<void>();
+      final id = '9' * 64;
+      final adoption = controller.prepareUnifiedSelection(
+        adoptedSession(id),
+        UnifiedRequestState.scanReady,
+        UnifiedScanProgress.fromNative({
+          'uniqueFragments': 1,
+          'expectedFragments': 1,
+        }),
+        confirmPresentation: () => absence.future,
+      );
+      controller.commitUnifiedSelection(
+        controller.prepareUnifiedSelectionCommit(
+          adoption,
+          const TimedQrLifetime(Duration(seconds: 120)),
+        ),
+      );
+      await flush();
+      service.emitReview(id);
+      await flush();
+      final receipt = controller.acknowledgeRenderedReview(controller.review!);
+      await flush();
+      await controller.close(terminal: true);
+      absence.complete();
+      await receipt;
+      expect(controller.canApprove, isFalse);
+      expect(controller.hasOwner, isFalse);
+      expect(service.approvals, isEmpty);
+    },
+  );
 
   test(
     'scan-ready adoption waits for selected hidden barrier after commit',
@@ -569,7 +670,10 @@ void main() {
       final adoption = controller.prepareUnifiedSelection(
         adoptedSession('2' * 64),
         UnifiedRequestState.scanReady,
-        UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+        UnifiedScanProgress.fromNative({
+          'uniqueFragments': 1,
+          'expectedFragments': 1,
+        }),
         confirmPresentation: () async {},
       );
       expect(service.roundScanAcknowledgements, isEmpty);
@@ -593,8 +697,11 @@ void main() {
     final adoption = controller.prepareUnifiedSelection(
       adoptedSession('3' * 64),
       UnifiedRequestState.scanning,
-      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 9}),
-        confirmPresentation: () async {},
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 1,
+        'expectedFragments': 9,
+      }),
+      confirmPresentation: () async {},
     );
     now = const Duration(seconds: 30);
     final prepared = controller.prepareUnifiedSelectionCommit(
@@ -832,7 +939,10 @@ void main() {
       await denied.waitForClosed();
       expect(denied.controller.phase, RequestPhase.idle);
       expect(denied.controller.review, isNull);
-      expect(denied.controller.message, contains('not approved'));
+      expect(
+        denied.controller.message?.code,
+        ControllerMessageCode.requestNotApproved,
+      );
       expect(
         denied.calls.where((call) => call.method == 'finishSharedSpend'),
         isEmpty,
@@ -915,7 +1025,10 @@ void main() {
       await value.reviewReady();
       await value.waitForClosed();
       expect(value.controller.phase, RequestPhase.idle);
-      expect(value.controller.message, contains('could not be verified'));
+      expect(
+        value.controller.message?.code,
+        ControllerMessageCode.requestVerificationRescan,
+      );
     },
   );
 
@@ -930,13 +1043,16 @@ void main() {
 
       expect(value.controller.phase, RequestPhase.idle);
       expect(value.controller.hasOwner, isFalse);
-      expect(value.controller.message, contains('Request closed'));
+      expect(
+        value.controller.message?.code,
+        ControllerMessageCode.requestClosed,
+      );
     },
   );
 
   test('wrong-network and malformed current events fail closed', () async {
     expect(
-      SharedRequestController.wrongNetworkMessage,
+      controllerMessageText(SharedRequestController.wrongNetworkMessage),
       'The signing network could not be verified.',
     );
     final wrongNetwork = rig(expectedNetwork: SpendNetwork.mainnet);
@@ -963,7 +1079,10 @@ void main() {
       'extra': false,
     });
     await malformed.waitForClosed();
-    expect(malformed.controller.message, contains('could not be verified'));
+    expect(
+      malformed.controller.message?.code,
+      ControllerMessageCode.requestVerificationRetry,
+    );
   });
 
   test(
@@ -975,8 +1094,8 @@ void main() {
       await value.emit(_event(value.id!, 'error', {'code': 'resource_limit'}));
       await value.waitForClosed();
       expect(
-        value.controller.message,
-        SharedRequestController.resourceLimitMessage,
+        value.controller.message?.code,
+        ControllerMessageCode.requestResourceLimit,
       );
       expect(value.controller.phase, RequestPhase.idle);
       expect(value.controller.review, isNull);
@@ -1012,16 +1131,14 @@ void main() {
       value.controller.onLifecycle(AppLifecycleState.inactive);
       expect(value.controller.covered, isTrue);
 
-      value.controller.acceptSelectedCameraResult(
-        _foreign,
-        handle,
-        {'ok': false, 'error': 'camera_native'},
-      );
-      value.controller.acceptSelectedCameraResult(
-        id,
-        _foreign,
-        {'ok': false, 'error': 'camera_native'},
-      );
+      value.controller.acceptSelectedCameraResult(_foreign, handle, {
+        'ok': false,
+        'error': 'camera_native',
+      });
+      value.controller.acceptSelectedCameraResult(id, _foreign, {
+        'ok': false,
+        'error': 'camera_native',
+      });
       await value.flush();
       expect(value.controller.phase, RequestPhase.scanning);
       expect(value.controller.responseFailureCode, isNull);
@@ -1030,11 +1147,10 @@ void main() {
         isEmpty,
       );
 
-      value.controller.acceptSelectedCameraResult(
-        id,
-        handle,
-        {'ok': false, 'error': 'camera_native'},
-      );
+      value.controller.acceptSelectedCameraResult(id, handle, {
+        'ok': false,
+        'error': 'camera_native',
+      });
       await value.waitForClosed();
       expect(value.controller.responseFailureCode, 'camera_native');
       expect(
@@ -1046,11 +1162,10 @@ void main() {
         hasLength(1),
       );
 
-      value.controller.acceptSelectedCameraResult(
-        id,
-        handle,
-        {'ok': false, 'error': 'camera_unavailable'},
-      );
+      value.controller.acceptSelectedCameraResult(id, handle, {
+        'ok': false,
+        'error': 'camera_unavailable',
+      });
       await value.flush();
       expect(value.controller.responseFailureCode, 'camera_native');
       expect(
@@ -1072,9 +1187,7 @@ void main() {
       await backgrounded.flush();
       expect(backgrounded.controller.responseFailureCode, isNull);
       expect(
-        backgrounded.calls.where(
-          (call) => call.method == 'cancelSigningScan',
-        ),
+        backgrounded.calls.where((call) => call.method == 'cancelSigningScan'),
         isEmpty,
       );
     },
@@ -1094,8 +1207,8 @@ void main() {
       await value.waitForClosed();
       await approval;
       expect(
-        value.controller.message,
-        contains('Check your wallet app before signing again'),
+        value.controller.message?.code,
+        ControllerMessageCode.signedResponseUnavailable,
       );
       expect(
         value.controller.message,
@@ -1104,23 +1217,26 @@ void main() {
     },
   );
 
-  test('unsupported address closes before review with actionable copy', () async {
-    final value = rig();
-    await value.controller.start();
-    await value.emit(
-      _event(value.id!, 'error', {'code': 'unsupported_address'}),
-    );
-    await value.waitForClosed();
-    expect(
-      value.controller.message,
-      'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.',
-    );
-    expect(value.controller.review, isNull);
-    expect(
-      value.calls.where((call) => call.method == 'finishSharedSpend'),
-      isEmpty,
-    );
-  });
+  test(
+    'unsupported address closes before review with actionable copy',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      await value.emit(
+        _event(value.id!, 'error', {'code': 'unsupported_address'}),
+      );
+      await value.waitForClosed();
+      expect(
+        value.controller.message?.code,
+        ControllerMessageCode.saplingUnsupported,
+      );
+      expect(value.controller.review, isNull);
+      expect(
+        value.calls.where((call) => call.method == 'finishSharedSpend'),
+        isEmpty,
+      );
+    },
+  );
 
   test(
     'consensus branch expiry closes before review with actionable copy',
@@ -1459,8 +1575,8 @@ void main() {
 
     await openingController.start();
     expect(
-      openingController.message,
-      'The request could not be verified. Try scanning again.',
+      openingController.message?.code,
+      ControllerMessageCode.requestVerificationRetry,
     );
 
     openingController.dispose();
@@ -1480,8 +1596,8 @@ void main() {
     await signingController.approve();
 
     expect(
-      signingController.message,
-      'Signed response unavailable. Check your wallet app before signing again.',
+      signingController.message?.code,
+      ControllerMessageCode.signedResponseUnavailable,
     );
     expect(signingController.supportDiagnostic, isNull);
   });
@@ -1509,8 +1625,8 @@ void main() {
       await controller.approve();
 
       expect(
-        controller.message,
-        'Signed response unavailable. Check your wallet app before signing again.',
+        controller.message?.code,
+        ControllerMessageCode.signedResponseUnavailable,
       );
       expect(controller.supportDiagnostic?.phase, 'signing-round-finish');
       expect(controller.supportDiagnostic?.reason, 'native');
@@ -1631,8 +1747,7 @@ void main() {
       while (controller.hasOwner) {
         await flush();
       }
-      const expected =
-          'Signing stopped. Scan a new request when you are ready.';
+      const expected = ControllerMessage(ControllerMessageCode.signingStopped);
       expect(controller.message, expected);
       expect(controller.phase, RequestPhase.idle);
       expect(service.cancellations, [id]);
@@ -1641,8 +1756,8 @@ void main() {
       await approval;
       await flush();
       expect(
-        controller.message,
-        'Signing was not approved. Scan a new request when you are ready.',
+        controller.message?.code,
+        ControllerMessageCode.signingNotApproved,
       );
       expect(controller.canStart, isTrue);
       expect(service.cancellations, [id]);
@@ -1658,8 +1773,8 @@ void main() {
 
     await openingController.start();
     expect(
-      openingController.message,
-      'This request was stopped. Start a new scan when you are ready.',
+      openingController.message?.code,
+      ControllerMessageCode.requestStopped,
     );
 
     openingController.dispose();
@@ -1679,8 +1794,8 @@ void main() {
     await signingController.approve();
 
     expect(
-      signingController.message,
-      'Signing was not approved. Scan a new request when you are ready.',
+      signingController.message?.code,
+      ControllerMessageCode.signingNotApproved,
     );
   });
 
@@ -1706,11 +1821,11 @@ void main() {
         }
         expect(controller.phase, RequestPhase.idle);
         expect(controller.hasOwner, isFalse);
-        final expected =
+        final expectedCode =
             signing
-                ? 'Signing was not approved. Scan a new request when you are ready.'
-                : 'This request was not approved. Scan a new request when you are ready.';
-        expect(controller.message, expected);
+                ? ControllerMessageCode.signingNotApproved
+                : ControllerMessageCode.requestNotApproved;
+        expect(controller.message?.code, expectedCode);
         final acknowledgements = List.of(service.acknowledgements);
         for (final state in [
           AppLifecycleState.inactive,
@@ -1719,7 +1834,7 @@ void main() {
         ]) {
           controller.onLifecycle(state);
           await flush();
-          expect(controller.message, expected);
+          expect(controller.message?.code, expectedCode);
           expect(controller.hasOwner, isFalse);
           expect(service.cancellations, [id]);
           expect(service.acknowledgements, acknowledgements);

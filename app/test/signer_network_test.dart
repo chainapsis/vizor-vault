@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/data/qr_lifetime.dart';
 
 import 'dart:convert';
@@ -257,6 +258,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text(kSignerNetworkLabel), findsOneWidget);
+    expect(find.text(signerNetworkState.signerNetworkLabel), findsOneWidget);
   });
 }

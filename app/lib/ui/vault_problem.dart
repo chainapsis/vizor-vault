@@ -64,42 +64,6 @@ class VaultProblem {
       kind == VaultProblemKind.unavailable &&
       (inspectionCode == VaultInspectionCode.channelStorage ||
           entryInspectionCode == 'vault_storage');
-
-  String get title => switch (kind) {
-    VaultProblemKind.networkMismatch => 'Signing network mismatch',
-    VaultProblemKind.authenticationRequired => 'Wallet locked',
-    VaultProblemKind.unavailable => 'Storage could not be checked',
-    VaultProblemKind.missing => 'Protected storage is missing',
-    VaultProblemKind.corrupt => "Your wallet data didn't pass its check",
-    VaultProblemKind.inconsistent
-        when inspectionCode == VaultInspectionCode.iosMarkerMissing =>
-      'Wallet data from a previous installation remains',
-    VaultProblemKind.inconsistent => 'Wallet records do not match',
-    VaultProblemKind.profileChanged => 'Wallet protection changed',
-    VaultProblemKind.setupUnverified => 'Wallet setup could not be confirmed',
-    VaultProblemKind.cleanupUncertain => 'This step could not be closed safely',
-  };
-
-  String get description => switch (kind) {
-    VaultProblemKind.networkMismatch => 'The selected network could not be verified. Close and reopen the app, then choose your network in Settings.',
-    VaultProblemKind.authenticationRequired =>
-      'Use your phone’s screen lock to open your wallet.',
-    VaultProblemKind.unavailable
-        when inspectionCode == VaultInspectionCode.channelStorage ||
-            entryInspectionCode == 'vault_storage' =>
-      'Close this app completely, then reopen it to check your wallet.',
-    VaultProblemKind.unavailable =>
-      'Return to this app and check wallet access again.',
-    VaultProblemKind.missing => 'Your wallet data could not be found. Keep your recovery words and review recovery steps before making changes.',
-    VaultProblemKind.corrupt => 'Keep your recovery backup before continuing.',
-    VaultProblemKind.inconsistent
-        when inspectionCode == VaultInspectionCode.iosMarkerMissing =>
-      'This phone still has wallet data from a previous installation. If you have your recovery words, remove the wallet from this phone and start again.',
-    VaultProblemKind.inconsistent => 'Your wallet data didn’t pass its check. Keep your recovery backup before continuing.',
-    VaultProblemKind.profileChanged => 'This phone’s protection changed. Keep your recovery words and review recovery steps before using this wallet.',
-    VaultProblemKind.setupUnverified => 'The app could not confirm your wallet after setup. Keep your recovery words and check again.',
-    VaultProblemKind.cleanupUncertain => 'Close and reopen this app before another protected action. If this keeps happening, review recovery on another offline phone.',
-  };
 }
 
 enum RecoveryTopic { deviceFault, phraseExposure, unlockHelp }

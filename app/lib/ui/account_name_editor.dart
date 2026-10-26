@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/account_display_name.dart';
+import 'copy/screen_copy.dart';
 import 'task_components.dart';
 
 final class AccountNameEditor extends StatefulWidget {
@@ -68,14 +69,14 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
       setState(() {
         _saving = false;
         _error = error.message == AccountDisplayName.tooLongFormatError
-            ? 'This name is too long. Try a shorter name.'
-            : 'Use a single line without control characters.';
+            ? ScreenCopy.accountNameTooLong
+            : ScreenCopy.accountNameInvalid;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = 'Account name could not be saved. Try again.';
+        _error = ScreenCopy.accountNameSaveFailed;
       });
     }
   }
@@ -98,31 +99,33 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
         textInputAction: TextInputAction.done,
         onSubmitted: (_) => _save(),
         decoration: InputDecoration(
-          labelText: 'Name',
-          helperText: 'Leave blank to use Account 0.',
+          labelText: ScreenCopy.accountNameField,
+          helperText: ScreenCopy.accountNameHelper,
           helperMaxLines: 4,
           errorText: _error,
           errorMaxLines: 6,
-          counterText:
-              '${_text.text.runes.length}/${AccountDisplayName.maximumCodePoints}',
+          counterText: ScreenCopy.accountNameCounter(
+            _text.text.runes.length,
+            AccountDisplayName.maximumCodePoints,
+          ),
         ),
       ),
       const SizedBox(height: 8),
       if (!widget.controller.value.isDefault)
         HazeButton(
           key: const ValueKey('account-name-reset'),
-          label: 'Use Account 0',
+          label: ScreenCopy.useDefaultAccountName,
           kind: HazeButtonKind.secondary,
           onPressed: _busy ? null : () => _save(value: ''),
         ),
       HazeButton(
         key: const ValueKey('account-name-save'),
-        label: _saving ? 'Saving' : 'Save',
+        label: _saving ? ScreenCopy.saving : ScreenCopy.save,
         onPressed: _busy ? null : _save,
       ),
       HazeButton(
         key: const ValueKey('account-name-cancel'),
-        label: 'Cancel',
+        label: ScreenCopy.cancel,
         kind: HazeButtonKind.secondary,
         onPressed: _busy ? null : _close,
       ),

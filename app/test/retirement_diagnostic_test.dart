@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/vault_copy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -165,7 +166,7 @@ void main() {
       );
       await app.launchRetirement();
       expect(retirement.cancellations, isEmpty);
-      expect(app.retirementMessage, contains('Removal cancelled.'));
+      expect(AppCopy.optional(app.retirementMessage), contains('Removal cancelled.'));
       expect(app.canLaunchRetirement, isTrue);
       expect(app.inventory?.state, VaultState.locked);
       expect(app.custodyFault, isNull);
@@ -267,7 +268,7 @@ void main() {
       expect(app.canLaunchRetirement, isFalse);
       expect(app.canCheckRetirement, isFalse);
       expect(
-        app.retirementMessage,
+        AppCopy.optional(app.retirementMessage),
         contains('Custody cleanup could not be confirmed'),
       );
       expect(tester.takeException(), isNull);

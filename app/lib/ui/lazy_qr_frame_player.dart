@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../data/qr_frame.dart';
 import '../data/qr_frame_source.dart';
 import '../data/native_service.dart';
+import 'copy/screen_copy.dart';
 import 'qr_frame_player.dart';
 import 'task_components.dart';
 
@@ -401,8 +402,12 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
           plate: Semantics(
             container: true,
             label: visible
-                ? '${widget.label} frame ${_index + 1} of $_frameCount. Scan with your wallet app.'
-                : 'Preparing QR…',
+                ? ScreenCopy.qrFrameSemantics(
+                    widget.label,
+                    _index + 1,
+                    _frameCount,
+                  )
+                : ScreenCopy.preparingQr,
             image: visible,
             child: ExcludeSemantics(
               child: Center(
@@ -418,7 +423,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
           ),
           controls: _frameCount > 1
               ? QrPlaybackControls(
-                  part: 'Part ${_index + 1} of $_frameCount',
+                  part: ScreenCopy.qrPart(_index + 1, _frameCount),
                   playing: _playing,
                   onTogglePlaying: visible ? _togglePlaying : null,
                   onNext: visible ? _showNext : null,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'haze_components.dart';
+import 'copy/screen_copy.dart';
 import 'slide_to_approve.dart';
 import 'task_components.dart';
 
@@ -87,7 +88,10 @@ class _RevealConsentState extends State<RevealConsent> {
                     title: widget.warning,
                   ),
                   const SizedBox(height: 12),
-                  HazeDetailsRow(label: 'Details', child: widget.details),
+                  HazeDetailsRow(
+                    label: ScreenCopy.details,
+                    child: widget.details,
+                  ),
                   if (widget.status case final status?) ...[
                     const SizedBox(height: 12),
                     status,

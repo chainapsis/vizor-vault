@@ -1,3 +1,5 @@
+import 'ui/copy/shell_copy.dart';
+
 import 'package:flutter/material.dart';
 
 import 'data/account_service.dart';
@@ -147,7 +149,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Vizor Vault',
+      title: ShellCopy.vizorVault,
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(Brightness.light),
       darkTheme: buildAppTheme(Brightness.dark),

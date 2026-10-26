@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/model_copy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/review.dart';
 

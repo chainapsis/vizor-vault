@@ -6,6 +6,8 @@ import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/data/unified_scan_service.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
+import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/private_operation.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
 
@@ -76,11 +78,12 @@ UnifiedScanEvent _event(
   'handle': handle ?? session.handle,
   'generation': generation ?? session.generation,
   'phase': phase,
-  'result': phase == 'unsupported'
-      ? {'code': guidanceCode, 'detectedNetwork': detectedNetwork}
-      : phase == 'error'
-      ? {'code': errorCode}
-      : {'lifetime': _lifetime(timed, remaining)},
+  'result':
+      phase == 'unsupported'
+          ? {'code': guidanceCode, 'detectedNetwork': detectedNetwork}
+          : phase == 'error'
+          ? {'code': errorCode}
+          : {'lifetime': _lifetime(timed, remaining)},
 });
 
 final class _Camera implements CameraService {
@@ -279,7 +282,10 @@ void main() {
       expect(
         value.controller.phase,
         UnifiedScanPhase.scanning,
-        reason: value.controller.message,
+        reason:
+            value.controller.message == null
+                ? null
+                : controllerMessageText(value.controller.message!),
       );
       value.service.eventsController.add(
         _event(value.service.session, 'candidate'),
@@ -382,7 +388,7 @@ void main() {
       expect(value.controller.message, isNull);
       value.controller.onLifecycle(AppLifecycleState.resumed);
       expect(
-        value.controller.message,
+        controllerMessageText(value.controller.message!),
         'This address is for Mainnet and is too long to check. '
         'Switch to Mainnet in Settings and ask your wallet app for a shorter address before scanning again.',
       );
@@ -436,53 +442,54 @@ void main() {
   });
 
   test('camera failures retain the producer finite code set', () async {
-    for (final testCase in <({String source, String support, String message})>[
-      (
-        source: 'camera_inactive',
-        support: 'camera_inactive',
-        message: UnifiedScanController.invalidCameraResultMessage,
-      ),
-      (
-        source: 'camera_invalid_frame',
-        support: 'camera_invalid_frame',
-        message: UnifiedScanController.invalidCameraResultMessage,
-      ),
-      (
-        source: 'camera_invalid_handle',
-        support: 'camera_invalid_handle',
-        message: UnifiedScanController.invalidCameraResultMessage,
-      ),
-      (
-        source: 'camera_native',
-        support: 'camera_native',
-        message: UnifiedScanController.invalidCameraResultMessage,
-      ),
-      (
-        source: 'camera_permission',
-        support: 'camera_permission',
-        message: UnifiedScanController.invalidCameraResultMessage,
-      ),
-      (
-        source: 'camera_resource_limit',
-        support: 'camera_resource_limit',
-        message: UnifiedScanController.cameraResourceLimitMessage,
-      ),
-      (
-        source: 'camera_unavailable',
-        support: 'camera_unavailable',
-        message: UnifiedScanController.invalidCameraResultMessage,
-      ),
-      (
-        source: 'camera_start_failed',
-        support: 'camera_unavailable',
-        message: UnifiedScanController.cameraUnavailableMessage,
-      ),
-      (
-        source: 'camera_result_invalid',
-        support: 'invalid_camera_result',
-        message: UnifiedScanController.cameraUnavailableMessage,
-      ),
-    ]) {
+    for (final testCase
+        in <({String source, String support, ControllerMessage message})>[
+          (
+            source: 'camera_inactive',
+            support: 'camera_inactive',
+            message: UnifiedScanController.invalidCameraResultMessage,
+          ),
+          (
+            source: 'camera_invalid_frame',
+            support: 'camera_invalid_frame',
+            message: UnifiedScanController.invalidCameraResultMessage,
+          ),
+          (
+            source: 'camera_invalid_handle',
+            support: 'camera_invalid_handle',
+            message: UnifiedScanController.invalidCameraResultMessage,
+          ),
+          (
+            source: 'camera_native',
+            support: 'camera_native',
+            message: UnifiedScanController.invalidCameraResultMessage,
+          ),
+          (
+            source: 'camera_permission',
+            support: 'camera_permission',
+            message: UnifiedScanController.invalidCameraResultMessage,
+          ),
+          (
+            source: 'camera_resource_limit',
+            support: 'camera_resource_limit',
+            message: UnifiedScanController.cameraResourceLimitMessage,
+          ),
+          (
+            source: 'camera_unavailable',
+            support: 'camera_unavailable',
+            message: UnifiedScanController.invalidCameraResultMessage,
+          ),
+          (
+            source: 'camera_start_failed',
+            support: 'camera_unavailable',
+            message: UnifiedScanController.cameraUnavailableMessage,
+          ),
+          (
+            source: 'camera_result_invalid',
+            support: 'invalid_camera_result',
+            message: UnifiedScanController.cameraUnavailableMessage,
+          ),
+        ]) {
       final value = rig();
       await value.controller.start();
       value.controller.acceptCameraResult(

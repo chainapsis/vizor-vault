@@ -1,0 +1,578 @@
+/// User-visible copy shared by Vault's Dart screens and components.
+///
+/// Keep protocol identifiers, diagnostic codes, asset paths, and internal
+/// bindings at their point of use; this catalog owns display copy only.
+abstract final class ScreenCopy {
+  // Common actions and labels.
+  static const back = 'Back';
+  static const cancel = 'Cancel';
+  static const close = 'Close';
+  static const continueAction = 'Continue';
+  static const details = 'Details';
+  static const detailsForSupport = 'Details for support';
+  static const settings = 'Settings';
+  static const save = 'Save';
+  static const saving = 'Saving';
+
+  // Account naming.
+  static const accountNameTooLong =
+      'This name is too long. Try a shorter name.';
+  static const accountNameInvalid =
+      'Use a single line without control characters.';
+  static const accountNameSaveFailed =
+      'Account name could not be saved. Try again.';
+  static const accountNameField = 'Name';
+  static const accountNameHelper = 'Leave blank to use Account 0.';
+  static const useDefaultAccountName = 'Use Account 0';
+  static String accountNameCounter(int count, int maximum) => '$count/$maximum';
+  static String accountNumberNonBreaking(String number) =>
+      'Account\u00a0$number';
+
+  // Account connection.
+  static const connectWalletApp = 'Connect a wallet app';
+  static const shareViewingAccess = 'Share viewing access';
+  static const viewingAccessDescription =
+      'Your wallet app can see payments, amounts and messages, and create and track public receiving addresses and refunds for this account. Signing keys stay on this phone.';
+  static const viewingAccessWarning =
+      'Anyone who copies this QR keeps the same viewing access.';
+  static const slideToShowAccountQr = 'Slide to show QR';
+  static const showAccountQr = 'Show QR';
+  static const closeAccountQr = 'Close account QR';
+  static const accountQr = 'Account QR';
+  static const hideAccountQr = 'Hide account QR';
+  static const viewingAccessDetails =
+      'Viewing access reveals this account’s activity, amounts and memos. Public viewing information lets your wallet app create and track public receiving and refund addresses, follow their payments and refunds, and link them to this account. Show this QR only to your wallet app; hiding it cannot revoke a copied viewing key.';
+  static const accountQrDetails =
+      'Hiding this QR clears this screen but cannot revoke a copied viewing key. Your wallet app should show Account found with the same account and network.';
+  static String createdWalletBirthday(String month) =>
+      'This wallet was created on this phone in $month. In your wallet app, choose that month or an earlier one.';
+  static String restoredWalletBirthday(String month) =>
+      'These recovery words were restored on this phone in $month. In your wallet app, use the wallet’s original date if you know it; otherwise choose an earlier date, not the restore month.';
+  static const unknownWalletBirthday =
+      'This phone does not know when this wallet was first created. In your wallet app, choose an earlier date rather than a later one so history is not missed.';
+
+  // Receive-address verification.
+  static const addressHidden = 'Address hidden';
+  static const checkReceiveAddress = 'Check receive address';
+  static const closeAddressCheck = 'Close address check';
+  static const addressCheckConfirms = 'What this check confirms';
+  static const checkingAddress = 'Checking this address…';
+  static const addressCheckUnavailable = 'Address check unavailable';
+  static const scanAddressAgain = 'Return home and scan the address again.';
+  static const hideAndReturnHome = 'Hide and return home';
+  static const receiveAddressVerified = 'Receive address verified';
+  static const changeAddress = 'This is a change address';
+  static const checkReceivingAddress = 'Check this receiving address';
+  static String addressNotFrom(String account) => 'Not from $account';
+  static const addressNotConfirmed = 'Address not confirmed';
+  static const addressPartlyChecked = 'Address only partly checked';
+  static const addressDoesNotFullyMatch = "Address doesn't fully match";
+  static const addressTypeUnsupported = 'Address type not supported';
+  static const differentNetwork = 'Different network';
+  static const networkUnsupported = 'Network not supported';
+  static const addressOwnedMixedBody =
+      'It includes a change address. Ask your wallet app for a receiving address instead.';
+  static const useReceivingAddressInstead =
+      'Ask your wallet app for a receiving address instead.';
+  static const checkSelectedAccount =
+      'Check the account selected in your wallet app before receiving funds.';
+  static const addressInconclusiveWithUnsupportedBody =
+      "This phone couldn't confirm the public option and can't check every other option. Check the account and full address in your wallet app before using it.";
+  static const addressInconclusiveBody =
+      "This phone couldn't confirm the public option. Check the account in your wallet app, or use a shielded receiving address.";
+  static const addressPartialBody =
+      "This phone can't check every receiving option. Confirm the full address and account in your wallet app before using it.";
+  static const addressUnsupportedBody =
+      "This phone can't check this address. Ask your wallet app for a supported receiving address.";
+  static const addressRegtestBody =
+      "This address is for Regtest, which Vault can't check. Show a Mainnet or Testnet address in your wallet app.";
+  static String addressMixedMismatchBody(String account) =>
+      "Part of this address isn't from $account. Check the account in your wallet app before using it.";
+  static String wrongAddressNetworkBody(String network) =>
+      'This address is for $network. Switch to $network in Settings, then scan it again.';
+  static const matchesThisAccount = 'Matches this account';
+  static const changeAddressComponent = 'Change address';
+  static const doesNotMatchThisAccount = "Doesn't match this account";
+  static const notConfirmed = 'Not confirmed';
+  static const notChecked = 'Not checked';
+  static String shieldedOption(String state) => 'Shielded option — $state';
+  static String publicOption(String state) => 'Public option — $state';
+  static const otherOptionsNotChecked = 'Other options — Not checked';
+  static const addressCheckedWhole =
+      'This phone checked the supported address options against this account.';
+  static const addressNotCheckedWhole =
+      'This phone could not verify this whole address against this account.';
+  static const addressSearchWindow =
+      ' Checked the first 256 receiving and 256 change addresses.';
+  static const addressCheckLimit =
+      ' It cannot verify your wallet app, balances or confirmations.';
+  static const unifiedAddress = 'Unified address';
+  static const publicAddress = 'Public address';
+  static const shieldedAddress = 'Shielded address';
+  static const mainnet = 'Mainnet';
+  static const testnet = 'Testnet';
+  static const regtest = 'Regtest';
+  static const checkedAddress = 'Checked address';
+
+  // Recovery-word viewing and recovery guidance.
+  static const recoveryWords = 'Recovery words';
+  static const viewInPrivate = 'View in private';
+  static const recoveryWordsWarning =
+      'Your recovery words give full access to your funds. View them in private, and never share or record them.';
+  static const recoveryBackup = 'Recovery backup';
+  static const slideToViewWords = 'Slide to view words';
+  static const viewWords = 'View words';
+  static const closePhraseViewing = 'Close phrase viewing';
+  static const phraseViewingDetails =
+      'Enter recovery words only in the offline signer’s recovery screen. Never enter them in your wallet app or send them through a QR. Screen capture protection depends on your operating system; keep cameras and other people away. A passphrase wallet also needs its exact passphrase; these recovery words do not include it.';
+  static const viewingStopped = 'Viewing stopped';
+  static const retryWhileAppActive = 'Try again while this app is active.';
+  static const finishPhraseViewing =
+      'Finish viewing on this phone before continuing.';
+  static const recovery = 'Recovery';
+  static const reopenBeforeProtectedAction =
+      'Close and reopen this app before another protected action.';
+  static const protectFreshWallet = 'Protect a fresh wallet';
+  static const recoverOnOfflinePhone = 'Recover on another offline phone';
+  static const restoredWordsRemainExposed =
+      'Restoring the same recovery words does not make them secret again.';
+  static const keepUntilRestoredVerified =
+      'Keep this phone and your backup until the restored account is verified.';
+  static String numberedStep(int number, String title) => '$number. $title';
+  static const keepRecoveryWordsOffline =
+      'Keep recovery words off connected devices';
+  static const recoveryGuideDetail =
+      'Enter recovery words only on a prepared offline signer. Never send them through QR or type them into your wallet app. A device fault does not by itself prove that recovery words were exposed.';
+  static const reviewPhoneProblem = 'Review a phone or wallet data problem';
+  static const recoveryWordsMayBeExposed = 'Recovery words may be exposed';
+  static const danger = 'Danger';
+  static const removeWalletFromPhone = 'Remove wallet from this phone';
+  static const backToWalletCheck = 'Back to wallet check';
+  static const freshWalletStep = 'Create a fresh wallet';
+  static const freshWalletStepDetail =
+      'Use different recovery words on another prepared offline signer.';
+  static const connectFreshAccountStep = 'Connect and verify the new account';
+  static const connectFreshAccountStepDetail =
+      'Use the new signer’s account QR to connect it to your wallet app, then verify its receiving address on that signer before sending funds.';
+  static const moveFundsStep = 'Move funds with your wallet app';
+  static const moveFundsStepDetail =
+      'If protected access still works, use your existing signer to authorize the move. Otherwise, restore the old wallet on another prepared offline signer first. Keep access to the old wallet until your wallet app confirms the move to the fresh wallet.';
+  static const retireOldSignerStep = 'Retire the old signer last';
+  static const retireOldSignerStepDetail =
+      'Confirm the transfer in your wallet app before removing old custody. This guide does not erase a vault.';
+  static const keepRecoveryBackupStep = 'Keep your recovery backup';
+  static const keepRecoveryBackupStepDetail =
+      'Keep this phone and your backup. Do not overwrite its storage or reinstall the app as a repair.';
+  static const restoreOfflineStep = 'Restore on another offline phone';
+  static const restoreOfflineStepDetail =
+      'Prepare another offline phone, then enter your existing recovery words directly in its native recovery screen.';
+  static const verifyRecoveryStep = 'Verify before using it';
+  static const verifyRecoveryStepDetail =
+      'Check that the restored account and receiving address match your existing account. Retire the old signer only after verifying recovery.';
+
+  // Wallet retirement.
+  static const removingWallet = 'Removing wallet…';
+  static const checkWalletRemoval = 'Check wallet removal';
+  static const removeThisWallet = 'Remove this wallet?';
+  static String removingWalletDescription(String account) =>
+      'Keep this app open while this phone removes $account.';
+  static const removalUnconfirmed =
+      'This phone could not confirm whether the wallet was removed. Check the result before continuing.';
+  static String removeWalletDescription(String account) =>
+      'This phone will stop signing for $account; your recovery words can restore it later. You’ll confirm removal on the next screen.';
+  static const removeWallet = 'Remove wallet';
+  static const confirmRecoveryWordsFirst =
+      'Make sure you have your recovery words first.';
+  static const exposedWordsMoveFunds =
+      'Words may be exposed? Move your funds first';
+  static const removalCancelled = 'Removal cancelled';
+  static const walletRemains = 'Your wallet remains on this phone.';
+  static const removalNeedsAttention = 'Removal needs attention';
+  static const checkRemovalAgain = 'Check removal again';
+  static const slideToRemove = 'Slide to remove';
+  static const keepWallet = 'Keep wallet';
+
+  // Unlock help.
+  static const troubleUnlocking = 'Trouble unlocking';
+  static const retryScreenLock = 'Try your screen lock again';
+  static const unlockingDidNotFinish = 'Unlocking didn’t finish';
+  static const unlockAndroidInstruction =
+      'Tap Unlock wallet and enter your phone’s PIN, pattern or password.';
+  static const unlockIosInstruction =
+      'Tap Unlock wallet and enter your phone’s passcode.';
+  static const androidScreenLockTemporarilyLocked =
+      'Screen lock is temporarily locked';
+  static const iosPasscodeTemporarilyLocked =
+      'The phone’s passcode is temporarily locked';
+  static const androidUnlockPhoneInstruction =
+      'Unlock this phone with your PIN, pattern or password, then come back and tap Unlock wallet.';
+  static const iosUnlockPhoneInstruction =
+      'Unlock this phone from its Lock Screen with your passcode, then come back and tap Unlock wallet.';
+  static const androidScreenLockOff = 'Screen lock was turned off';
+  static const iosPasscodeOff = 'The phone’s passcode was turned off';
+  static const screenLockRecoveryWarning =
+      'Keep your recovery backup. Turning screen lock back on may not restore access to this wallet.';
+  static const forgotAndroidScreenLock = "I forgot this phone’s screen lock";
+  static const forgotIosPasscode = "I forgot this phone’s passcode";
+  static const androidCannotResetScreenLock =
+      'Vizor Vault can’t reset your PIN, pattern or password. Keep your recovery backup and review Recovery options.';
+  static const iosCannotResetPasscode =
+      'Vizor Vault can’t reset your phone’s passcode. Keep your recovery backup and review Recovery options.';
+  static const recoveryOptions = 'Recovery options';
+  static const recoveryOptionsDetail =
+      'You can restore this wallet with your recovery words on another prepared offline phone. Keep this phone and your backup until you’ve checked that the restored account matches. Do not reinstall the app as a repair. Enter recovery words only in the offline signer’s recovery screen, never in your wallet app or a QR.';
+  static const unlockWallet = 'Unlock wallet';
+
+  // Shared scanning.
+  static const scanRequest = 'Scan request';
+  static const sharedScanGuidance =
+      'Show a signing request or receiving address from your wallet app.';
+  static String scanSemantics(String context, String message) =>
+      '$context. $message';
+
+  // QR presentation and scanning.
+  static const preparingQr = 'Preparing QR…';
+  static String qrFrameSemantics(String label, int index, int count) =>
+      '$label frame $index of $count. Scan with your wallet app.';
+  static String qrPart(int index, int count) => 'Part $index of $count';
+  static const pause = 'Pause';
+  static const play = 'Play';
+  static const pauseQr = 'Pause QR';
+  static const playQr = 'Play QR';
+  static const next = 'Next';
+  static const nextFrame = 'Next frame';
+  static const qrCameraPreview = 'QR scanner camera preview';
+  static const qrCameraHint = 'Keep the full QR code inside the camera frame.';
+  static const cameraRequiresMobile = 'Camera requires Android or iOS.';
+  static const scanHidden = 'Scan hidden';
+  static const openingRequest = 'Opening this request…';
+
+  // Welcome and global presentation.
+  static const privacyByDefault = 'Privacy by default';
+  static const privacyByDefaultStacked = 'Privacy\nby default';
+  static const createWallet = 'Create wallet';
+  static const restoreWallet = 'Restore wallet';
+  static const walletReady = 'Wallet ready';
+  static const productName = 'Vizor Vault';
+  static const productNameFirst = 'Vizor';
+  static const productNameSecond = ' Vault';
+  static const fromWalletApp = 'From your wallet app';
+  static const toWalletApp = 'To your wallet app';
+
+  // Approval controls.
+  static const slideToSign = 'Slide to sign';
+  static const cancelRequest = 'Cancel request';
+  static const slideApprovalHint =
+      'Drag the arrow to the end. Assistive technology can activate directly.';
+
+  // Transaction review labels.
+  static const linkedPaymentSummary =
+      'This payment uses two linked transactions, signed together.';
+  static const twoLinkedTransactions = 'Two linked transactions';
+  static const linkedTexDetail =
+      'The payment spends the temporary output created by the funding transaction. Both must stay together.';
+  static const linkedTransparentDetail =
+      'The second transaction spends the temporary output created by the first. Both must stay together.';
+  static const fundTemporaryAddress = 'Fund temporary address';
+  static const payTexRecipient = 'Pay TEX recipient';
+  static const createTemporaryOutput = 'Create temporary output';
+  static const completePayment = 'Complete payment';
+  static const selectedIronwoodInput = 'Selected Ironwood input';
+  static const temporaryOutput = 'Temporary output';
+  static const temporaryInput = 'Temporary input';
+  static const fundingFee = 'Funding fee';
+  static const paymentFee = 'Payment fee';
+  static const transactionFee = 'Transaction fee';
+  static const expiresAtBlock = 'Expires at block';
+  static const chainStatusUnavailable =
+      'This phone cannot check the current chain height or whether the funding input remains unspent.';
+  static const ironwood = 'Ironwood';
+  static const transparent = 'Transparent';
+  static const sapling = 'Sapling';
+  static const orchard = 'Orchard';
+  static const signingWith = 'Signing with';
+  static const zcashMainnet = 'Zcash mainnet';
+  static const zcashTestnet = 'Zcash testnet';
+  static String accountAndNetwork(String account, String network) =>
+      '$account · $network';
+  static String backToAccountVerified(String account) =>
+      'Back to $account · verified by this phone';
+  static String inAccountVerified(String account) =>
+      'In $account · verified by this phone';
+  static const spendingFrom = 'Spending from';
+  static const shield = 'Shield';
+  static const send = 'Send';
+  static const shieldingTransaction = 'Shielding transaction';
+  static const paymentTransaction = 'Payment transaction';
+  static const shieldedOutput = 'Shielded output';
+  static const transparentInputs = 'Transparent inputs';
+  static const shieldedInputs = 'Shielded inputs';
+  static const move = 'Move';
+  static const becomesPrivate = 'Becomes private';
+  static const staysInWallet = 'Stays in your wallet';
+  static const publicRecipient = 'Public recipient';
+  static const includesPublicRecipient = 'Includes a public recipient';
+  static const includesPublicFunds = 'Includes public funds';
+  static const checkedPayment = 'Checked payment';
+  static const privatePayment = 'Private payment';
+  static const shieldedRecipient = 'Shielded recipient';
+  static const shieldedRecipients = 'Shielded recipients';
+  static const shieldingPublicSourceDetail =
+      'These funds become shielded in your wallet. Their public source addresses and amounts remain on the blockchain.';
+  static const publicRecipientDetail =
+      'This amount and address will be visible on the blockchain.';
+  static const publicRecipientsDetail =
+      'Public recipient amounts and addresses will be visible on the blockchain.';
+  static const transparentAmountsDetail =
+      'Transparent addresses and their amounts are public on the blockchain.';
+  static const checkedDestinationDetail =
+      'The complete destination and checked amounts are shown below.';
+  static const shieldedRecipientPublicSourceDetail =
+      'The recipient is shielded. The source address and amount are public.';
+  static const shieldedRecipientsPublicSourceDetail =
+      'The recipients are shielded. The source address and amount are public.';
+  static const shieldedRecipientCrossPoolDetail =
+      'The recipient is shielded. Cross-pool amounts are public.';
+  static const shieldedRecipientsCrossPoolDetail =
+      'The recipients are shielded. Cross-pool amounts are public.';
+  static const shieldedRecipientUnknownPrivacyDetail =
+      'The recipient is shielded; the source privacy is not established here.';
+  static String sourceSemantics(
+    String account,
+    String amountLabel,
+    String amount,
+    String? pool,
+  ) =>
+      'From $account, ${amountLabel.toLowerCase()} $amount${pool == null ? '' : ', input pool $pool'}';
+  static const recipient = 'Recipient';
+  static String recipients(int count) => '$count recipients';
+  static const changePool = 'Change pool';
+  static const recipientPool = 'Recipient pool';
+  static String poolSemantics(String label, String pool) => '$label, $pool';
+  static const toRecipient = 'To recipient';
+  static String recipientOrdinal(int index) => 'Recipient $index';
+  static String recipientOf(int index, int count) =>
+      'Recipient $index of $count';
+  static const networkFee = 'Network fee';
+  static const backToYou = 'Back to you';
+  static String backToYouOf(int index, int count) =>
+      'Back to you $index of $count';
+  static String totalLeaving(String account) => 'Total leaving $account';
+  static const transactionDetails = 'Transaction details';
+  static String amountSemantics(String label, String amount) =>
+      '$label, $amount';
+  static String fullAddress(String address) => 'Full address, $address';
+  static const rawMemoBytes = 'Raw memo bytes';
+  static const amount = 'Amount';
+  static String messageSemantics(String message) => 'Message, $message';
+  static String rawMemoBytesSemantics(String rawHex) =>
+      'Raw memo bytes, $rawHex';
+  static String rawZeroMemoBytes(int count) =>
+      'Raw memo bytes, $count zero bytes';
+  static String rawMemoPrefixWithZeroBytes(String prefix, int count) =>
+      'Raw memo bytes, $prefix, plus $count zero bytes';
+  static String addedZeroBytes(int count) => '+ $count zero bytes';
+  static String showAllMemoBytes(int count) => 'Show all $count memo bytes';
+  static String transactionCount(int count) => '$count transactions';
+  static const linkedSequence =
+      'This request is part of a linked transaction sequence.';
+  static const toRecipients = 'To recipients';
+  static const privatePayments = 'Private payments';
+  static const publicAmountsDetail =
+      'Public amounts and addresses will be visible on the blockchain.';
+  static String addressBelongsTo(String account) =>
+      'This address belongs to $account';
+  static const verifiedByPhone = 'Verified by this phone';
+  static String poolInputs(String pool) => '$pool inputs';
+  static String poolOutputs(String pool) => '$pool outputs';
+  static String rawMemoOutput(int index) => 'Raw memo bytes · Output $index';
+  static const scheduledAtBlock = 'Scheduled at block';
+  static const targetBlock = 'Target block';
+  static String parentEffectHash(int index) =>
+      'Parent transaction $index effect hash';
+  static const offlineChainLimit =
+      'This offline signer cannot check the current chain height or whether inputs remain unspent.';
+  static const requestDigest = 'Request digest';
+  static const effectHash = 'Effect hash';
+  static const shieldedSignatureHash = 'Shielded signature hash';
+  static const linkedTransactionDetails = 'Linked transaction details';
+  static const linkedOutputsDetail =
+      'These verified outputs are used by another transaction in this operation.';
+  static String fromTransaction(int index) => 'From transaction $index';
+  static String outputOrdinal(int index) => 'Output $index';
+  static const delegate = 'Delegate';
+  static const votingAuthority = 'Voting authority';
+  static const noFundsSent = 'No funds are sent';
+  static const round = 'Round';
+  static const delegationRecipient = 'Delegation recipient';
+  static String delegationRecipientSemantics(String address) =>
+      'Delegation recipient, $address';
+  static const delegationDetails = 'Delegation details';
+  static const amountBeforeRounding = 'Amount before rounding';
+  static const snapshotHeight = 'Snapshot height';
+  static const snapshotFromWallet =
+      'Snapshot and round name are from your wallet app.';
+  static String stageAndPart(int stage, int part) =>
+      'Stage $stage · Part $part';
+  static const scheduleDetail =
+      'The schedule is separate from the time available to review. Returning the response does not broadcast or complete the operation.';
+  static const howFunded = 'How this is funded';
+  static const poolNetDetail =
+      'Pool net is inputs minus outputs. The sum of pool nets equals the verified network fee.';
+  static String staysInAccountVerified(String account) =>
+      'Stays in $account · verified by this phone';
+  static const keep = 'Keep';
+  static String poolNetOut(String pool) => '$pool net out';
+  static String poolNetIn(String pool) => '$pool net in';
+  static String poolNet(String pool) => '$pool net';
+  static String inputCount(int count) =>
+      '$count ${count == 1 ? 'input' : 'inputs'}';
+
+  // Shared signing request flow.
+  static const checkingRequest = 'Checking this request…';
+  static const allowCameraAccess = 'Allow camera access to scan.';
+  static const pointCameraAtRequest = 'Point your camera at the request';
+  static String receivingRequest(int percent) =>
+      'Receiving request… $percent% estimated';
+  static const openVaultSettings = 'Open Vault Settings';
+  static const openSettings = 'Open Settings';
+  static const scanNewRequest = 'Scan new request';
+  static const tryAgain = 'Try again';
+  static const closeRequest = 'Close request';
+  static const requestHidden = 'Request hidden';
+  static const approveVotingDelegation = 'Approve voting delegation';
+  static const approveShielding = 'Approve shielding';
+  static const approveTransfer = 'Approve transfer';
+  static const approveMigration = 'Approve migration';
+  static const approveInternalMove = 'Approve internal move';
+  static String approveTransactions(int count) => 'Approve $count transactions';
+  static const approveLinkedTransactions = 'Approve linked transactions';
+  static const approvePayment = 'Approve payment';
+  static const delegateVerb = 'delegate';
+  static const shieldVerb = 'shield';
+  static const moveFundsVerb = 'move funds';
+  static const keepInWalletVerb = 'keep in wallet';
+  static String sendAmountVerb(String amount) => 'send $amount ZEC';
+  static String shieldedBalance(String account) =>
+      '$account · Shielded balance';
+  static const thisAccount = 'This account';
+  static const showResponse = 'Show response';
+  static const stepTwoOfTwo = 'Step 2 of 2';
+  static const continueVotingDelegation = 'Continue voting delegation';
+  static const delegateVotingPower = 'Delegate voting power';
+  static const reviewShielding = 'Review shielding';
+  static const reviewTransactions = 'Review transactions';
+  static const reviewTransfer = 'Review transfer';
+  static const reviewInternalMove = 'Review internal move';
+  static const reviewPayment = 'Review payment';
+  static const reviewMigration = 'Review migration';
+  static const signedResponseQr = 'Signed response QR';
+  static const qrClosesIn = 'QR closes in';
+  static const signingRequest = 'Signing request';
+  static const votingPower = 'Voting power';
+  static const to = 'To';
+  static const responseRetentionDetail =
+      'Hiding this QR does not erase a response already copied to your wallet app. Check your wallet app before signing again.';
+  static const reviewClosesIn = 'Review closes in';
+  static const scanNextRequest = 'Scan next request';
+  static const done = 'Done';
+  static String slideTo(String action) => 'Slide to $action';
+  static String capitalizedAction(String action) =>
+      '${action[0].toUpperCase()}${action.substring(1)}';
+  static const cancelScan = 'Cancel scan';
+  static const requestScanGuidance =
+      'Show the request QR in your wallet app, then scan it here.';
+  static const prepareNewRequest =
+      'Return to your wallet app to prepare a new request.';
+  static const checkWalletBeforeSigning =
+      'Check your wallet app before signing again.';
+  static String requestOf(int index, int count) => 'Request $index of $count';
+  static String responseBoundary(String boundary) =>
+      'Response boundary: $boundary';
+  static String failureCode(String code) => 'Failure code: $code';
+  static String signingPhase(String phase) => 'Signing phase: $phase';
+  static String failureReason(String reason) => 'Failure reason: $reason';
+  static String keychainStatus(int status) => 'Keychain OSStatus: $status';
+  static String nativeStatus(int status) => 'Native status: $status';
+  static String keystoreStatus(int status) => 'Keystore status: $status';
+  static const paymentCannotBeSigned = "This payment can't be signed here";
+  static const scanARequest = 'Scan a request';
+  static const signedResponseExpired = 'Signed response expired';
+  static const signedResponseUnavailable = 'Signed response unavailable';
+  static const reviewExpired = 'Review expired';
+  static const wrongNetwork = 'Wrong network';
+  static const cameraAccessNeeded = 'Camera access needed';
+  static const restartVault = 'Restart Vizor Vault';
+  static const walletAccessUnavailable = 'Wallet access unavailable';
+  static const requestExceedsLimits = 'Request exceeds supported limits';
+  static const expiryTooEarly = 'Expiry height is too early';
+  static const requestVerificationFailed = "Couldn't verify this request";
+  static const requestNotApproved = 'Request not approved';
+  static const signingNotApproved = 'Signing not approved';
+  static const signingStopped = 'Signing stopped';
+  static const requestCancelled = 'Request cancelled';
+  static const requestClosed = 'Request closed';
+  static const requestUnavailable = 'Request unavailable';
+  static const verifyingRequestAnnouncement =
+      'Verifying the request before review.';
+  static const reviewReadyAnnouncement =
+      'Request ready for review. Check the request details before signing.';
+  static const authenticationAnnouncement =
+      'Signing authentication requested. Confirm the system prompt to sign.';
+  static const signedResponseAnnouncement =
+      'Signed response ready. Scan it with your wallet app.';
+
+  // Synthetic review preview.
+  static const reviewHidden = 'Review hidden';
+  static const backToPreview = 'Back to preview';
+  static const syntheticReview = 'Synthetic review';
+  static const scanSyntheticRequest = 'Scan synthetic request';
+  static const syntheticAccountOnly =
+      'Only the bundled synthetic test account is supported.';
+  static const waitingForQrFrames = 'Waiting for QR frames…';
+  static String receivedQrFrames(int unique, int expected) =>
+      '$unique unique frames · $expected source parts';
+  static const scanQrRequest = 'Scan QR request';
+  static const loadSyntheticRequest = 'Load synthetic signing request';
+  static const syntheticTransaction = 'Synthetic transaction';
+  static const recipientLabel = 'Recipient';
+  static const fee = 'Fee';
+  static const change = 'Change';
+  static const changeAddressLabel = 'Change address';
+  static const memo = 'Memo';
+  static const inspectAllMemoBytes = 'Inspect all 512 memo bytes';
+  static const hexadecimal = 'Hexadecimal';
+  static const expiryHeight = 'Expiry height';
+  static const networkAndPool = 'Network / pool';
+  static const technicalBindings = 'Technical bindings';
+  static const reviewHash = 'Review hash';
+  static const signingUnavailable = 'Signing unavailable';
+  static const discardRequest = 'Discard request';
+  static const unableToContinue = 'Unable to continue';
+  static const testFixtureOnly = 'Test fixture only';
+  static const testFixtureLimitation =
+      'No vault, recovery, authorization, or signing is available.';
+  static String actionAmount(String action, String amount) => '$action $amount';
+  static const zecSuffix = ' ZEC';
+  static const zecNonBreakingSuffix = '\u00a0ZEC';
+  static const sendVerbPrefix = 'send ';
+  static String phaseTime(String label, int minutes, int seconds) =>
+      '$label $minutes:${seconds.toString().padLeft(2, '0')}';
+  static String transactionOf(int index, int count) =>
+      'Transaction $index of $count';
+
+  // Support details.
+  static const walletAccessCheckLimit =
+      'Checking wallet access does not show recovery words or sign a transaction.';
+  static String vaultInspectionError(String code) =>
+      'Vault inspection error: $code';
+  static String vaultInspectionDiagnostic(String phase, String reason) =>
+      'Vault inspection diagnostic: $phase / $reason';
+  static String phraseErrorCode(String code) => 'Phrase error code: $code';
+  static String phraseDiagnostic(String phase, String reason) =>
+      'Phrase diagnostic: $phase / $reason';
+  static String storageInspectionDiagnostic(String phase, String reason) =>
+      'Storage inspection diagnostic: $phase / $reason';
+  static String supportCode(String code) => 'Code: $code';
+  static String removalPhase(String phase) => 'Removal phase: $phase';
+}

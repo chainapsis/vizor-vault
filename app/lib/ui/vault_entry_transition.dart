@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 
@@ -120,7 +121,7 @@ class _VaultEntryTransitionState extends State<VaultEntryTransition>
           child: Semantics(
             key: const ValueKey('vault-entry-reveal'),
             liveRegion: true,
-            label: 'Wallet ready',
+            label: ScreenCopy.walletReady,
             child: AnimatedBuilder(
               animation: _animation,
               builder: (context, _) => Stack(
@@ -160,7 +161,7 @@ class _VaultEntryTransitionState extends State<VaultEntryTransition>
                           ),
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                         ),
-                        child: const Text('Continue'),
+                        child: const Text(ScreenCopy.continueAction),
                       ),
                     ),
                   ),

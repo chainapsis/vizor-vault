@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/vault_copy.dart';
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -114,7 +115,7 @@ void main() {
       await app.refreshInventory();
       expect(app.stage, AppStage.shell);
       expect(app.hasLockedVault, isTrue);
-      expect(app.recoveryMessage, isNull);
+      expect(AppCopy.optional(app.recoveryMessage), isNull);
     },
   );
 
@@ -128,7 +129,7 @@ void main() {
       RecoveryProfile.androidStrongBox,
     ));
     expect(app.inventory!.state, VaultState.empty);
-    expect(app.recoveryMessage, contains('cancelled'));
+    expect(AppCopy.optional(app.recoveryMessage), contains('cancelled'));
   });
 
   for (final (platform, profile, expected) in [
@@ -156,7 +157,7 @@ void main() {
         expect(native.probeCalls, 1);
         expect(recovery.calls, [(RecoveryMode.restore, expected)]);
         expect(app.stage, AppStage.welcome);
-        expect(app.recoveryMessage, isNull);
+        expect(AppCopy.optional(app.recoveryMessage), isNull);
       },
     );
   }
@@ -202,7 +203,7 @@ void main() {
     await app.launchRecovery(RecoveryMode.create);
 
     expect(app.stage, AppStage.protection);
-    expect(app.recoveryMessage, contains('cancelled'));
+    expect(AppCopy.optional(app.recoveryMessage), contains('cancelled'));
   });
 
   test('restore entry does not probe noncanonical current custody', () async {
@@ -688,7 +689,7 @@ void main() {
     await app.refreshInventory();
     expect(app.stage, AppStage.storageBlocked);
     expect(app.canAttemptRecovery, isFalse);
-    expect(app.recoveryMessage, contains('cleanup'));
+    expect(AppCopy.optional(app.recoveryMessage), contains('cleanup'));
   });
 
   test('leaving a keyless preview does not inspect storage', () async {

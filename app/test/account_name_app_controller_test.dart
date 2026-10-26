@@ -123,7 +123,7 @@ void main() {
     () async {
       expect(app.accountNameAvailable, isFalse);
       expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
-      expect(app.homeAccountLabel, 'Wallet unavailable');
+      expect(app.homeAccountLabel, isNull);
 
       await app.refreshInventory();
 
@@ -357,7 +357,7 @@ void main() {
 
       expect(app.stage, AppStage.storageBlocked);
       expect(app.accountNameAvailable, isFalse);
-      expect(app.homeAccountLabel, 'Wallet unavailable');
+      expect(app.homeAccountLabel, isNull);
     },
   );
 

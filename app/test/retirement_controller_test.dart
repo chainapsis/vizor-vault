@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/vault_copy.dart';
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -282,7 +283,7 @@ void main() {
     await settle();
     expect(rig.retirement.cancellations, isEmpty);
     expect(rig.app.inventory?.state, VaultState.locked);
-    expect(rig.app.retirementMessage, contains('Removal cancelled.'));
+    expect(AppCopy.optional(rig.app.retirementMessage), contains('Removal cancelled.'));
   });
 
   test('credential inactivity resumes without cancelling the pending native removal', () async {

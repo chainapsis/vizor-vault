@@ -20,18 +20,16 @@ final class ReviewMemo {
       throw const FormatException('Invalid review memo kind');
     }
 
-    final displayText = switch (kind) {
-      ReviewMemoKind.empty => 'Empty memo',
-      ReviewMemoKind.text => _decodeText(copied),
-      ReviewMemoKind.arbitrary => 'Binary memo',
-    };
+    final decodedText = kind == ReviewMemoKind.text
+        ? _decodeText(copied)
+        : null;
     final hex = copied
         .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
         .join();
     return ReviewMemo._(
       kind: kind,
       bytes: copied,
-      displayText: displayText,
+      decodedText: decodedText,
       hex: hex,
     );
   }
@@ -39,13 +37,13 @@ final class ReviewMemo {
   const ReviewMemo._({
     required this.kind,
     required this.bytes,
-    required this.displayText,
+    required this.decodedText,
     required this.hex,
   });
 
   final ReviewMemoKind kind;
   final List<int> bytes;
-  final String displayText;
+  final String? decodedText;
   final String hex;
 
   static ReviewMemoKind _classify(List<int> bytes) {

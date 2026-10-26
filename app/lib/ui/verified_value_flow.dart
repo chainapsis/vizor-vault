@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/review.dart' show formatZat;
 import 'app_theme.dart';
+import 'copy/screen_copy.dart';
 import 'task_components.dart';
 import 'review_route.dart';
 import 'design_tokens.dart';
@@ -17,7 +18,7 @@ class VerifiedValueSource {
   const VerifiedValueSource({
     required this.accountLabel,
     required this.selectedInputZat,
-    this.amountLabel = 'Spending from',
+    this.amountLabel = ScreenCopy.spendingFrom,
     this.poolLabel,
     this.hasPublicInputs = false,
   });
@@ -64,7 +65,7 @@ class VerifiedValueFlowFacts {
     required this.source,
     required List<VerifiedValueOutput> outputs,
     required this.networkFeeZat,
-    this.action = 'Send',
+    this.action = ScreenCopy.send,
     this.headlineAmountZat,
     this.externalDebitZat,
     this.crossPoolAmountsPublic = false,
@@ -112,12 +113,16 @@ class VerifiedValueFlow extends StatelessWidget {
     final amount =
         facts.headlineAmountZat ??
         destinations.fold<int>(0, (sum, o) => sum + o.amountZat);
-    final publicRecipient = recipients.any((o) => o.poolLabel == 'Transparent');
-    final publicRetained = retained.any((o) => o.poolLabel == 'Transparent');
+    final publicRecipient = recipients.any(
+      (o) => o.poolLabel == ScreenCopy.transparent,
+    );
+    final publicRetained = retained.any(
+      (o) => o.poolLabel == ScreenCopy.transparent,
+    );
     final knownRecipientPools = recipients.every((o) => o.poolLabel != null);
     final publicSource =
         facts.source.hasPublicInputs ||
-        facts.source.poolLabel?.contains('Transparent') == true;
+        facts.source.poolLabel?.contains(ScreenCopy.transparent) == true;
     final privatePayment =
         recipients.isNotEmpty &&
         !publicRecipient &&
@@ -126,52 +131,52 @@ class VerifiedValueFlow extends StatelessWidget {
         !publicRetained &&
         !facts.crossPoolAmountsPublic &&
         facts.source.poolLabel != null;
-    final resultTitle = facts.action == 'Shield'
-        ? 'Becomes private'
-        : facts.action == 'Move'
-        ? 'Stays in your wallet'
+    final resultTitle = facts.action == ScreenCopy.shield
+        ? ScreenCopy.becomesPrivate
+        : facts.action == ScreenCopy.move
+        ? ScreenCopy.staysInWallet
         : recipients.isEmpty
-        ? 'Stays in your wallet'
+        ? ScreenCopy.staysInWallet
         : publicRecipient
         ? recipients.length == 1
-              ? 'Public recipient'
-              : 'Includes a public recipient'
+              ? ScreenCopy.publicRecipient
+              : ScreenCopy.includesPublicRecipient
         : publicSource || publicRetained
-        ? 'Includes public funds'
+        ? ScreenCopy.includesPublicFunds
         : !knownRecipientPools
-        ? 'Checked payment'
+        ? ScreenCopy.checkedPayment
         : privatePayment
-        ? 'Private payment'
+        ? ScreenCopy.privatePayment
         : recipients.length == 1
-        ? 'Shielded recipient'
-        : 'Shielded recipients';
-    final resultBody = facts.action == 'Shield'
+        ? ScreenCopy.shieldedRecipient
+        : ScreenCopy.shieldedRecipients;
+    final resultBody = facts.action == ScreenCopy.shield
         ? publicSource
-              ? 'These funds become shielded in your wallet. Their public source addresses and amounts remain on the blockchain.'
+              ? ScreenCopy.shieldingPublicSourceDetail
               : null
-        : facts.action == 'Move'
+        : facts.action == ScreenCopy.move
         ? null
         : recipients.isEmpty
         ? null
         : publicRecipient
         ? recipients.length == 1
-              ? 'This amount and address will be visible on the blockchain.'
-              : 'Public recipient amounts and addresses will be visible on the blockchain.'
+              ? ScreenCopy.publicRecipientDetail
+              : ScreenCopy.publicRecipientsDetail
         : publicSource || publicRetained
-        ? 'Transparent addresses and their amounts are public on the blockchain.'
+        ? ScreenCopy.transparentAmountsDetail
         : !knownRecipientPools
-        ? 'The complete destination and checked amounts are shown below.'
+        ? ScreenCopy.checkedDestinationDetail
         : privatePayment
         ? null
         : publicSource
         ? recipients.length == 1
-              ? 'The recipient is shielded. The source address and amount are public.'
-              : 'The recipients are shielded. The source address and amount are public.'
+              ? ScreenCopy.shieldedRecipientPublicSourceDetail
+              : ScreenCopy.shieldedRecipientsPublicSourceDetail
         : facts.crossPoolAmountsPublic
         ? recipients.length == 1
-              ? 'The recipient is shielded. Cross-pool amounts are public.'
-              : 'The recipients are shielded. Cross-pool amounts are public.'
-        : 'The recipient is shielded; the source privacy is not established here.';
+              ? ScreenCopy.shieldedRecipientCrossPoolDetail
+              : ScreenCopy.shieldedRecipientsCrossPoolDetail
+        : ScreenCopy.shieldedRecipientUnknownPrivacyDetail;
     return Semantics(
       key: const ValueKey('verified-value-flow'),
       container: true,
@@ -184,8 +189,12 @@ class VerifiedValueFlow extends StatelessWidget {
           Semantics(
             key: const ValueKey('verified-value-source'),
             container: true,
-            label:
-                'From ${facts.source.accountLabel}, ${facts.source.amountLabel.toLowerCase()} ${formatZat(facts.source.selectedInputZat)}${facts.source.poolLabel == null ? '' : ', input pool ${facts.source.poolLabel}'}',
+            label: ScreenCopy.sourceSemantics(
+              facts.source.accountLabel,
+              facts.source.amountLabel,
+              formatZat(facts.source.selectedInputZat),
+              facts.source.poolLabel,
+            ),
             child: ReviewRoute(
               compact: compact,
               source: facts.source.accountLabel,
@@ -198,12 +207,17 @@ class VerifiedValueFlow extends StatelessWidget {
                     label: recipients.isEmpty
                         ? facts.source.accountLabel
                         : recipients.length == 1
-                        ? 'Recipient'
-                        : '${recipients.length} recipients',
+                        ? ScreenCopy.recipient
+                        : ScreenCopy.recipients(recipients.length),
                     pool: destinationPool,
                     poolSemanticsLabel: destinationPool == null
                         ? null
-                        : '${recipients.isEmpty ? 'Change pool' : 'Recipient pool'}, $destinationPool',
+                        : ScreenCopy.poolSemantics(
+                            recipients.isEmpty
+                                ? ScreenCopy.changePool
+                                : ScreenCopy.recipientPool,
+                            destinationPool,
+                          ),
                   ),
               ],
             ),
@@ -215,13 +229,13 @@ class VerifiedValueFlow extends StatelessWidget {
               for (final (i, output) in recipients.indexed)
                 ReviewValueSegment(
                   label: recipients.length == 1
-                      ? 'To recipient'
-                      : 'Recipient ${i + 1} of ${recipients.length}',
+                      ? ScreenCopy.toRecipient
+                      : ScreenCopy.recipientOf(i + 1, recipients.length),
                   amount: output.amountZat,
                   kind: ReviewSegmentKind.recipient,
                 ),
               ReviewValueSegment(
-                label: 'Network fee',
+                label: ScreenCopy.networkFee,
                 amount: facts.networkFeeZat,
                 kind: ReviewSegmentKind.fee,
                 showLegend: facts.showFee,
@@ -229,8 +243,8 @@ class VerifiedValueFlow extends StatelessWidget {
               for (final (i, output) in retained.indexed)
                 ReviewValueSegment(
                   label: retained.length == 1
-                      ? 'Back to you'
-                      : 'Back to you ${i + 1} of ${retained.length}',
+                      ? ScreenCopy.backToYou
+                      : ScreenCopy.backToYouOf(i + 1, retained.length),
                   amount: output.amountZat,
                   kind: ReviewSegmentKind.retained,
                   // An internal-only headline already states the retained
@@ -261,11 +275,11 @@ class VerifiedValueFlow extends StatelessWidget {
           ],
           if (facts.externalDebitZat case final debit?)
             HazeFactRow(
-              label: 'Total leaving ${facts.source.accountLabel}',
+              label: ScreenCopy.totalLeaving(facts.source.accountLabel),
               valueChild: HazeAmountText(debit, style: HazeType.value),
             ),
           HazeDetailsRow(
-            label: 'Transaction details',
+            label: ScreenCopy.transactionDetails,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -279,22 +293,37 @@ class VerifiedValueFlow extends StatelessWidget {
                 const SizedBox(height: HazeSpacing.md),
                 for (final (i, output) in facts.outputs.indexed) ...[
                   Semantics(
-                    label:
-                        '${output.ownership == VerifiedOutputOwnership.retained ? 'Back to you' : 'Recipient ${recipients.indexOf(output) + 1}'}, ${formatZat(output.amountZat)}',
+                    label: ScreenCopy.amountSemantics(
+                      output.ownership == VerifiedOutputOwnership.retained
+                          ? ScreenCopy.backToYou
+                          : ScreenCopy.recipientOrdinal(
+                              recipients.indexOf(output) + 1,
+                            ),
+                      formatZat(output.amountZat),
+                    ),
                     excludeSemantics: true,
                     child: Text(
                       output.ownership == VerifiedOutputOwnership.retained
                           ? (retained.length == 1
-                                ? 'Back to you'
-                                : 'Back to you ${retained.indexOf(output) + 1} of ${retained.length}')
-                          : 'Recipient ${recipients.indexOf(output) + 1}',
+                                ? ScreenCopy.backToYou
+                                : ScreenCopy.backToYouOf(
+                                    retained.indexOf(output) + 1,
+                                    retained.length,
+                                  ))
+                          : ScreenCopy.recipientOrdinal(
+                              recipients.indexOf(output) + 1,
+                            ),
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                   ),
                   if (output.poolLabel case final pool?)
                     Semantics(
-                      label:
-                          '${output.ownership == VerifiedOutputOwnership.retained ? 'Change pool' : 'Recipient pool'}, $pool',
+                      label: ScreenCopy.poolSemantics(
+                        output.ownership == VerifiedOutputOwnership.retained
+                            ? ScreenCopy.changePool
+                            : ScreenCopy.recipientPool,
+                        pool,
+                      ),
                       excludeSemantics: true,
                       child: Text(pool),
                     ),
@@ -304,10 +333,10 @@ class VerifiedValueFlow extends StatelessWidget {
                       when output.ownership == VerifiedOutputOwnership.retained)
                     HazeChunkedValue(
                       address,
-                      semanticsLabel: 'Full address, $address',
+                      semanticsLabel: ScreenCopy.fullAddress(address),
                     ),
                   if (output.memo case final memo?) ...[
-                    const Text('Raw memo bytes'),
+                    const Text(ScreenCopy.rawMemoBytes),
                     ReviewMemoBytes(
                       rawHex: memo.rawHex,
                       key: ValueKey('verified-value-output-memo-bytes-$i'),
@@ -349,11 +378,17 @@ class VerifiedRecipient extends StatelessWidget {
       children: [
         Semantics(
           key: ValueKey('verified-value-output-summary-$index'),
-          label:
-              '${count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count'}, ${formatZat(output.amountZat)}',
+          label: ScreenCopy.amountSemantics(
+            count == 1
+                ? ScreenCopy.toRecipient
+                : ScreenCopy.recipientOf(index + 1, count),
+            formatZat(output.amountZat),
+          ),
           excludeSemantics: true,
           child: Text(
-            count == 1 ? 'To recipient' : 'Recipient ${index + 1} of $count',
+            count == 1
+                ? ScreenCopy.toRecipient
+                : ScreenCopy.recipientOf(index + 1, count),
             style: Theme.of(context).textTheme.labelMedium,
           ),
         ),
@@ -363,9 +398,12 @@ class VerifiedRecipient extends StatelessWidget {
             explicitChildNodes: true,
             label: output.poolLabel == null
                 ? null
-                : 'Recipient pool, ${output.poolLabel}',
+                : ScreenCopy.poolSemantics(
+                    ScreenCopy.recipientPool,
+                    output.poolLabel!,
+                  ),
             child: HazeFactRow(
-              label: output.poolLabel ?? 'Amount',
+              label: output.poolLabel ?? ScreenCopy.amount,
               valueChild: HazeAmountText(
                 output.amountZat,
                 style: HazeType.value,
@@ -384,12 +422,12 @@ class VerifiedRecipient extends StatelessWidget {
             ),
             child: HazeChunkedValue(
               address,
-              semanticsLabel: 'Full address, $address',
+              semanticsLabel: ScreenCopy.fullAddress(address),
             ),
           ),
         if (output.memo case final memo?)
           Semantics(
-            label: 'Message, ${memo.displayText}',
+            label: ScreenCopy.messageSemantics(memo.displayText),
             excludeSemantics: true,
             child: Container(
               margin: const EdgeInsets.only(top: 8),
@@ -426,15 +464,15 @@ class ReviewMemoBytes extends StatelessWidget {
     if (trailingZeroBytes == 0) {
       return HazeChunkedValue(
         rawHex,
-        semanticsLabel: 'Raw memo bytes, $rawHex',
+        semanticsLabel: ScreenCopy.rawMemoBytesSemantics(rawHex),
       );
     }
 
     final prefix = rawHex.substring(0, visibleEnd);
     final byteCount = rawHex.length ~/ 2;
     final summarySemantics = prefix.isEmpty
-        ? 'Raw memo bytes, $trailingZeroBytes zero bytes'
-        : 'Raw memo bytes, $prefix, plus $trailingZeroBytes zero bytes';
+        ? ScreenCopy.rawZeroMemoBytes(trailingZeroBytes)
+        : ScreenCopy.rawMemoPrefixWithZeroBytes(prefix, trailingZeroBytes);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -445,18 +483,18 @@ class ReviewMemoBytes extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (prefix.isNotEmpty) HazeChunkedValue(prefix),
-              Text('+ $trailingZeroBytes zero bytes'),
+              Text(ScreenCopy.addedZeroBytes(trailingZeroBytes)),
             ],
           ),
         ),
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
-          title: Text('Show all $byteCount memo bytes'),
+          title: Text(ScreenCopy.showAllMemoBytes(byteCount)),
           children: [
             HazeChunkedValue(
               rawHex,
               key: const ValueKey('review-memo-bytes-full'),
-              semanticsLabel: 'Raw memo bytes, $rawHex',
+              semanticsLabel: ScreenCopy.rawMemoBytesSemantics(rawHex),
             ),
           ],
         ),

@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/vault_copy.dart';
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -296,7 +297,7 @@ void main() {
     await app.revealAccount();
     expect(account.reveals, hasLength(1));
     expect(app.accountDisplay, isNull);
-    expect(app.accountMessage, contains('cancelled'));
+    expect(AppCopy.optional(app.accountMessage), contains('cancelled'));
     await app.closeAccountReveal();
     expect(app.stage, AppStage.shell);
     expect(vault.inspections, 1);
@@ -305,7 +306,7 @@ void main() {
     phrase.onLaunch = () => Future.error(const NativeFailure('vault_denied'));
     await app.launchPhraseView();
     expect(phrase.launches, hasLength(1));
-    expect(app.phraseMessage, contains('denied'));
+    expect(AppCopy.optional(app.phraseMessage), contains('denied'));
     await app.closePhraseView();
     expect(app.stage, AppStage.shell);
     expect(vault.inspections, 2);

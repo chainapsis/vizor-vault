@@ -1,3 +1,5 @@
+import 'copy/app_messages.dart';
+
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -41,7 +43,7 @@ class VaultController extends ChangeNotifier {
   bool _disposed = false;
   bool busy = false;
   bool covered = false;
-  String? error;
+  AppMessage? error;
   TransactionReview? review;
   CapabilityAssessment? capability;
   Timer? _timeout;
@@ -66,7 +68,7 @@ class VaultController extends ChangeNotifier {
     } catch (_) {
       if (epoch == _epoch) {
         capability = CapabilityAssessment.unavailable();
-        error = 'Native capability inspection is unavailable.';
+        error = AppMessage.previewNativeCapabilityInspectionIsUnavailable;
       }
     } finally {
       if (epoch == _epoch) {
@@ -102,7 +104,7 @@ class VaultController extends ChangeNotifier {
       if (epoch == _epoch) {
         _timeout?.cancel();
         _timeout = null;
-        error = 'Request rejected or native session unavailable.';
+        error = AppMessage.previewRequestRejectedOrNativeSessionUnavailable;
         await _resetNative();
       }
     } finally {
@@ -132,8 +134,7 @@ class VaultController extends ChangeNotifier {
       if (epoch != _epoch || _disposed) return;
       _awaitingPermission = false;
       if (!permitted) {
-        error =
-            'Camera permission is required. Allow it in settings and retry.';
+        error = AppMessage.previewCameraPermissionIsRequiredAllowItIn;
         return;
       }
       await _native.call({'op': 'reset'});
@@ -161,8 +162,7 @@ class VaultController extends ChangeNotifier {
       if (epoch == _epoch) {
         _timeout?.cancel();
         _timeout = null;
-        error =
-            'Camera or native scan session unavailable. Retry while active.';
+        error = AppMessage.previewCameraOrNativeScanSessionUnavailableRetry;
         await _resetNative();
       }
     } finally {
@@ -231,7 +231,7 @@ class VaultController extends ChangeNotifier {
         scanHandle == null &&
         review == null &&
         !covered) {
-      error = 'QR request rejected or camera unavailable. Start a new scan.';
+      error = AppMessage.previewQRRequestRejectedOrCameraUnavailableStart;
       _notify();
     }
   }

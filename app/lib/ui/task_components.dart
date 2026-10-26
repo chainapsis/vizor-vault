@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'scroll_affordance.dart';
@@ -82,7 +83,7 @@ class HazeStatusPanel extends StatelessWidget {
         secondary,
       ],
       if (supportDetails case final details?)
-        HazeDetailsRow(label: 'Details for support', child: details),
+        HazeDetailsRow(label: ScreenCopy.detailsForSupport, child: details),
     ];
     if (centerContent) {
       return HazeShortStatusLayout(
@@ -184,7 +185,7 @@ Future<T?> showHazeDetailsSheet<T>(
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Close',
+                  tooltip: ScreenCopy.close,
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(Icons.close_rounded),
                 ),
@@ -338,7 +339,7 @@ class HazeQrPlate extends StatelessWidget {
                       child: Padding(
                         padding: const EdgeInsets.all(HazeSpacing.sm),
                         child: Text(
-                          'Preparing QR…',
+                          ScreenCopy.preparingQr,
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),

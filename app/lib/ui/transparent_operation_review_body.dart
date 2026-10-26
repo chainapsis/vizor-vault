@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../data/account_display_name.dart';
 import '../data/spend_review.dart';
 import '../data/transparent_operation_review.dart';
+import 'copy/model_copy.dart';
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'verified_value_flow.dart';
@@ -47,9 +49,7 @@ class TransparentOperationReviewBody extends StatelessWidget {
           if (review.transactions.length > 1) ...[
             const ReviewStepChips(count: 2),
             const SizedBox(height: HazeSpacing.xs),
-            const Text(
-              'This payment uses two linked transactions, signed together.',
-            ),
+            const Text(ScreenCopy.linkedPaymentSummary),
             const SizedBox(height: 12),
           ],
           VerifiedValueFlow(
@@ -62,7 +62,7 @@ class TransparentOperationReviewBody extends StatelessWidget {
                     ? _poolLabel(SpendPool.transparent)
                     : null,
                 selectedInputZat: validatedValueIn,
-                amountLabel: 'Spending from',
+                amountLabel: ScreenCopy.spendingFrom,
                 hasPublicInputs: review.transactions.any(
                   (t) => t.transparentInputCount > 0,
                 ),
@@ -87,22 +87,26 @@ class TransparentOperationReviewBody extends StatelessWidget {
                     amountZat: output.amountZat,
                     poolLabel: _poolLabel(output.pool),
                     ownershipNote: shielding
-                        ? 'In ${accountName.signingLabel} · verified by this phone'
-                        : 'Back to ${accountName.signingLabel} · verified by this phone',
+                        ? ScreenCopy.inAccountVerified(accountName.signingLabel)
+                        : ScreenCopy.backToAccountVerified(
+                            accountName.signingLabel,
+                          ),
                   ),
               ],
               networkFeeZat: review.totalFeeZat,
               externalDebitZat: review.totalDebitZat,
-              action: shielding ? 'Shield' : 'Send',
+              action: shielding ? ScreenCopy.shield : ScreenCopy.send,
             ),
           ),
           if (showSigningAccount) ...[
             const SizedBox(height: HazeSpacing.lg),
             HazeSurface(
               child: HazeFactRow(
-                label: 'Signing with',
-                value:
-                    '${accountName.signingLabel} · ${_networkLabel(review.network)}',
+                label: ScreenCopy.signingWith,
+                value: ScreenCopy.accountAndNetwork(
+                  accountName.signingLabel,
+                  _networkLabel(review.network),
+                ),
               ),
             ),
             const SizedBox(height: HazeSpacing.lg),
@@ -124,15 +128,13 @@ class _SupportDetails extends StatelessWidget {
       final parent = review.transactions.first;
       final child = review.transactions.last;
       return _Section(
-        title: 'Two linked transactions',
+        title: ScreenCopy.twoLinkedTransactions,
         children: [
-          const Text(
-            'The second transaction spends the temporary output created by the first. Both must stay together.',
-          ),
+          const Text(ScreenCopy.linkedTransparentDetail),
           const SizedBox(height: HazeSpacing.md),
           _TransactionDetails(
             number: 1,
-            title: 'Create temporary output',
+            title: ScreenCopy.createTemporaryOutput,
             transaction: parent,
           ),
           const Padding(
@@ -144,7 +146,7 @@ class _SupportDetails extends StatelessWidget {
           ),
           _TransactionDetails(
             number: 2,
-            title: 'Complete payment',
+            title: ScreenCopy.completePayment,
             transaction: child,
           ),
         ],
@@ -153,8 +155,8 @@ class _SupportDetails extends StatelessWidget {
     return _Section(
       title:
           review.presentationKind == TransparentOperationPresentation.shielding
-          ? 'Shielding transaction'
-          : 'Payment transaction',
+          ? ScreenCopy.shieldingTransaction
+          : ScreenCopy.paymentTransaction,
       children: [
         _TransactionDetails(transaction: review.transactions.single),
         if (review.presentationKind ==
@@ -162,7 +164,7 @@ class _SupportDetails extends StatelessWidget {
           const SizedBox(height: HazeSpacing.md),
           for (final output in review.ownedInternalOutputs)
             HazeFactRow(
-              label: 'Shielded output',
+              label: ScreenCopy.shieldedOutput,
               valueChild: HazeAmountText(
                 output.amountZat,
                 style: HazeType.value,
@@ -191,34 +193,34 @@ class _TransactionDetails extends StatelessWidget {
       children: [
         if (title case final title?) ...[
           Text(
-            number == null ? title : '$number. $title',
+            number == null ? title : ScreenCopy.numberedStep(number!, title),
             style: Theme.of(context).textTheme.titleSmall,
           ),
           const SizedBox(height: HazeSpacing.sm),
         ],
         if (transaction.transparentInputCount > 0)
           HazeFactRow(
-            label: 'Transparent inputs',
+            label: ScreenCopy.transparentInputs,
             value: '${transaction.transparentInputCount}',
           ),
         if (transaction.shieldedInputCount > 0)
           HazeFactRow(
-            label: 'Shielded inputs',
+            label: ScreenCopy.shieldedInputs,
             value: '${transaction.shieldedInputCount}',
           ),
         if (transaction.temporaryOutputZat > 0)
           _Amount(
-            label: 'Temporary output',
+            label: ScreenCopy.temporaryOutput,
             amount: transaction.temporaryOutputZat,
           ),
         if (transaction.temporaryInputZat > 0)
           _Amount(
-            label: 'Temporary input',
+            label: ScreenCopy.temporaryInput,
             amount: transaction.temporaryInputZat,
           ),
-        _Amount(label: 'Transaction fee', amount: transaction.feeZat),
+        _Amount(label: ScreenCopy.transactionFee, amount: transaction.feeZat),
         HazeFactRow(
-          label: 'Expires at block',
+          label: ScreenCopy.expiresAtBlock,
           value: '${transaction.expiryHeight}',
         ),
       ],
@@ -275,19 +277,20 @@ class _Amount extends StatelessWidget {
 }
 
 String _poolLabel(SpendPool pool) => switch (pool) {
-  SpendPool.transparent => 'Transparent',
-  SpendPool.sapling => 'Sapling',
-  SpendPool.orchard => 'Orchard',
-  SpendPool.ironwood => 'Ironwood',
+  SpendPool.transparent => ScreenCopy.transparent,
+  SpendPool.sapling => ScreenCopy.sapling,
+  SpendPool.orchard => ScreenCopy.orchard,
+  SpendPool.ironwood => ScreenCopy.ironwood,
 };
 
 String? _recipientPoolLabel(SpendAddressKind kind) => switch (kind) {
-  SpendAddressKind.transparent || SpendAddressKind.tex => 'Transparent',
-  SpendAddressKind.sapling => 'Sapling',
+  SpendAddressKind.transparent ||
+  SpendAddressKind.tex => ScreenCopy.transparent,
+  SpendAddressKind.sapling => ScreenCopy.sapling,
   SpendAddressKind.unified => null,
 };
 
 String _networkLabel(SpendNetwork network) => switch (network) {
-  SpendNetwork.mainnet => 'Zcash mainnet',
-  SpendNetwork.testnet => 'Zcash testnet',
+  SpendNetwork.mainnet => ScreenCopy.zcashMainnet,
+  SpendNetwork.testnet => ScreenCopy.zcashTestnet,
 };

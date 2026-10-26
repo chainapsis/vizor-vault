@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/ui/copy/app_copy.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/vault_service.dart';
@@ -348,7 +350,11 @@ void main() {
       );
       expect(find.text('Show response again'), findsNothing);
       expect(
-        find.text(SharedRequestController.unconfirmedResponseMessage),
+        find.text(
+          controllerMessageText(
+            SharedRequestController.unconfirmedResponseMessage,
+          ),
+        ),
         findsNothing,
       );
       await staleRedisplay();
@@ -641,7 +647,7 @@ void main() {
       expect(app.stage, AppStage.shell);
       expect(app.section, AppSection.home);
       expect(
-        find.text(AppController.applicationSettingsFailureMessage),
+        find.text(AppCopy.message(AppController.applicationSettingsFailureMessage)),
         findsOneWidget,
       );
       expect(
@@ -802,7 +808,11 @@ void main() {
             findsNothing,
           );
           expect(
-            find.text(SharedRequestController.unconfirmedResponseMessage),
+            find.text(
+              controllerMessageText(
+                SharedRequestController.unconfirmedResponseMessage,
+              ),
+            ),
             completed ? findsNothing : findsOneWidget,
           );
           expect(find.text('Show response again'), findsNothing);

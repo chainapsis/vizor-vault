@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'action_dock.dart';
 import 'app_theme.dart';
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 
 enum ApprovalTone { signing, neutral, destructive }
@@ -22,7 +23,7 @@ class SlideToApprove extends StatefulWidget {
     required this.onCompleted,
     this.enabled = true,
     this.onProgressChanged,
-    this.label = 'Slide to sign',
+    this.label = ScreenCopy.slideToSign,
     this.compactLabel,
     this.tone = ApprovalTone.signing,
   });
@@ -353,7 +354,7 @@ class _SlideToApproveState extends State<SlideToApprove>
       button: true,
       enabled: interactive,
       label: widget.label,
-      hint: 'Drag the arrow to the end. Assistive technology can activate directly.',
+      hint: ScreenCopy.slideApprovalHint,
       onTap: interactive ? _activate : null,
       child: ExcludeSemantics(
         child: Focus(
@@ -523,9 +524,9 @@ class ReviewApprovalDock extends StatelessWidget {
     this.summary,
     this.progressLabel,
     this.onProgressChanged,
-    this.label = 'Slide to sign',
+    this.label = ScreenCopy.slideToSign,
     this.compactLabel,
-    this.cancelLabel = 'Cancel request',
+    this.cancelLabel = ScreenCopy.cancelRequest,
     this.tone = ApprovalTone.signing,
   });
 

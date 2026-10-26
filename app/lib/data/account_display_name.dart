@@ -29,14 +29,9 @@ final class AccountDisplayName {
   static const maximumUtf8Bytes = 128;
   static const tooLongFormatError = 'Account display name is too long';
   static const defaultAccount0 = AccountDisplayName._(null);
-  static const _account0 = 'Account 0';
-
   final String? customLabel;
 
   bool get isDefault => customLabel == null;
-  String get homeLabel => signingLabel;
-  String get signingLabel =>
-      customLabel == null ? _account0 : '$customLabel ($_account0)';
 
   @override
   bool operator ==(Object other) =>
@@ -77,8 +72,6 @@ final class AccountDisplayNameController extends ChangeNotifier {
   bool _disposed = false;
 
   AccountDisplayName get value => _committed;
-  String get homeLabel => _committed.homeLabel;
-  String get signingLabel => _committed.signingLabel;
   bool get busy => _pendingOperations != 0;
 
   Future<void> load() {
