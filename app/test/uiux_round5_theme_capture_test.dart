@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,6 +57,28 @@ class _Qr implements QrAutoCloseService {
   }) => throw UnimplementedError();
 }
 
+void _validateCaptureDestination(String directory, String source) {
+  if (!directory.startsWith('/') ||
+      !RegExp(r'^[0-9a-f]{40}$').hasMatch(source)) {
+    throw StateError(
+      'Explicit absolute capture directory and exact source revision are required',
+    );
+  }
+  final head = Process.runSync('git', ['rev-parse', 'HEAD']);
+  final clean = Process.runSync('git', ['diff', '--quiet', 'HEAD', '--']);
+  if (head.exitCode != 0 ||
+      head.stdout.toString().trim() != source ||
+      clean.exitCode != 0) {
+    throw StateError('Capture source must match the clean current checkout');
+  }
+  final target = Directory(directory);
+  if (target.existsSync() && target.listSync().isNotEmpty) {
+    throw StateError(
+      'Capture output must be empty to preserve previous evidence',
+    );
+  }
+}
+
 void main() {
   const enabled = bool.fromEnvironment('UIUX_ROUND5_CAPTURE');
   const views = <CaptureViewport>[
@@ -91,7 +115,13 @@ void main() {
     );
     return;
   }
-  setUpAll(loadCaptureFonts);
+  setUpAll(() async {
+    _validateCaptureDestination(
+      const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY'),
+      const String.fromEnvironment('VAULT_CAPTURE_SOURCE_REVISION'),
+    );
+    await loadCaptureFonts();
+  });
   for (final view in views) {
     testWidgets('R5 explicit theme against opposite OS ${view.name}', (
       tester,

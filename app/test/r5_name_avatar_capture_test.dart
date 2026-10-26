@@ -57,6 +57,7 @@ const views = <CaptureViewport>[
   ),
 ];
 final records = <Map<String, Object?>>[];
+bool captureDestinationReady = false;
 final output = Directory(
   const String.fromEnvironment('PROFILE_CAPTURE_DIRECTORY'),
 );
@@ -93,10 +94,36 @@ final class _CatalogQrSetting implements QrAutoCloseService {
   Future<void> cancel(String id) async {}
 }
 
+void _validateCaptureDestination(String directory, String source) {
+  if (!directory.startsWith('/') ||
+      !RegExp(r'^[0-9a-f]{40}$').hasMatch(source)) {
+    throw StateError(
+      'Explicit absolute capture directory and exact source revision are required',
+    );
+  }
+  final head = Process.runSync('git', ['rev-parse', 'HEAD']);
+  final clean = Process.runSync('git', ['diff', '--quiet', 'HEAD', '--']);
+  if (head.exitCode != 0 ||
+      head.stdout.toString().trim() != source ||
+      clean.exitCode != 0) {
+    throw StateError('Capture source must match the clean current checkout');
+  }
+  final target = Directory(directory);
+  if (target.existsSync() && target.listSync().isNotEmpty) {
+    throw StateError(
+      'Capture output must be empty to preserve previous evidence',
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     if (enabled) {
+      _validateCaptureDestination(
+        const String.fromEnvironment('PROFILE_CAPTURE_DIRECTORY'),
+        const String.fromEnvironment('VAULT_CAPTURE_SOURCE_REVISION'),
+      );
       const channel = MethodChannel('com.chainapsis.seal/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -113,21 +140,12 @@ void main() {
       await verifyNativeSignerNetwork();
       messenger.setMockMethodCallHandler(channel, null);
       await loadCaptureFonts();
-      expect(
-        const String.fromEnvironment('PROFILE_CAPTURE_DIRECTORY').isNotEmpty,
-        isTrue,
-        reason: 'PROFILE_CAPTURE_DIRECTORY must explicitly name a fresh output directory',
-      );
-      expect(
-        output.existsSync() && output.listSync().isNotEmpty,
-        isFalse,
-        reason: 'Capture output must be empty to preserve previous evidence',
-      );
       output.createSync(recursive: true);
+      captureDestinationReady = true;
     }
   });
   tearDownAll(() {
-    if (enabled) {
+    if (enabled && captureDestinationReady) {
       File('${output.path}/manifest.json').writeAsStringSync(
         const JsonEncoder.withIndent('  ').convert({
           'schema': 'vizor-vault.profile-capture-records.v1',
