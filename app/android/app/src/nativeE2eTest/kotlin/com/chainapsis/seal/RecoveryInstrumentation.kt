@@ -1358,12 +1358,13 @@ class RecoveryInstrumentation : Instrumentation() {
 
             // The release callback precedes the real RELEASED transition. Wait for
             // its weak observation and both actual owner registries, not legacy responses.
-            await { mainValue {
+            stage = "source-part boundary ${scenario.wireName} cleanup retirement poll"
+            await {
                 val captures = activity.unifiedCaptures.sourcePartsSnapshot()
                 captures.length() == 1 && captures.getJSONObject(0).optBoolean("capturePresentationReleased") &&
                     !activity.unifiedRuntimeDiagnostic().getBoolean("ownerPresent") &&
                     activity.appFaultRuntimeDiagnostic().getInt("cameraOwnersAfter") == 0
-            } }
+            }
             val runtime = mainValue { activity.appFaultRuntimeDiagnostic() }
             val unified = mainValue { activity.unifiedRuntimeDiagnostic() }
             check(!unified.getBoolean("ownerPresent"))

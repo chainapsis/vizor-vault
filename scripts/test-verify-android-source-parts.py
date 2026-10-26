@@ -99,6 +99,28 @@ class AndroidSourcePartTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "inventory"):
                 API["verify_apk"](apk, files)
 
+    def test_cleanup_poll_reuses_await_main_dispatch(self):
+        source = (ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt").read_text()
+        await_body = source.split("private fun await(predicate:", 1)[1].split("\n    private fun", 1)[0]
+        self.assertIn("mainNow { done = predicate() }", await_body)
+        self.assertIn("repeat(300)", await_body)
+        self.assertIn("Thread.sleep(50)", await_body)
+        lane = source.split("private fun runSourcePartBoundary(", 1)[1].split("\n    private fun", 1)[0]
+        witness = lane.index("val captures = activity.unifiedCaptures.sourcePartsSnapshot()")
+        poll = lane[lane.rfind("await {", 0, witness):lane.index("val runtime = mainValue", witness)]
+        self.assertTrue(poll.startswith("await {"))
+        self.assertNotRegex(
+            poll, r"\b(?:mainValue|mainNow|runOnMainSync)\s*(?:\{|\()",
+            "await already runs its predicate on Main; the cleanup poll must not dispatch Main again",
+        )
+        for condition in (
+            "captures.length() == 1",
+            'captures.getJSONObject(0).optBoolean("capturePresentationReleased")',
+            '!activity.unifiedRuntimeDiagnostic().getBoolean("ownerPresent")',
+            'activity.appFaultRuntimeDiagnostic().getInt("cameraOwnersAfter") == 0',
+        ):
+            self.assertIn(condition, poll)
+
     def test_gradle_and_adapter_keep_the_lane_isolated_and_use_the_shared_parser(self):
         gradle = (ROOT / "app/android/app/build.gradle.kts").read_text()
         activity = (ROOT / "app/android/app/src/e2e/kotlin/com/chainapsis/seal/E2EMainActivity.kt").read_text()
