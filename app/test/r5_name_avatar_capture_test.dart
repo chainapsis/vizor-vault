@@ -58,10 +58,7 @@ const views = <CaptureViewport>[
 ];
 final records = <Map<String, Object?>>[];
 final output = Directory(
-  const String.fromEnvironment(
-    'PROFILE_CAPTURE_DIRECTORY',
-    defaultValue: '../artifacts/name-avatar-ui-20261027/captures',
-  ),
+  const String.fromEnvironment('PROFILE_CAPTURE_DIRECTORY'),
 );
 
 final class _CaptureAppearance implements AppAppearanceStore {
@@ -116,6 +113,16 @@ void main() {
       await verifyNativeSignerNetwork();
       messenger.setMockMethodCallHandler(channel, null);
       await loadCaptureFonts();
+      expect(
+        const String.fromEnvironment('PROFILE_CAPTURE_DIRECTORY').isNotEmpty,
+        isTrue,
+        reason: 'PROFILE_CAPTURE_DIRECTORY must explicitly name a fresh output directory',
+      );
+      expect(
+        output.existsSync() && output.listSync().isNotEmpty,
+        isFalse,
+        reason: 'Capture output must be empty to preserve previous evidence',
+      );
       output.createSync(recursive: true);
     }
   });

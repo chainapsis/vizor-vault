@@ -231,6 +231,7 @@ void main() {
       }
 
       await capture('settings-appearance');
+      await tester.scrollUntilVisible(find.text('Theme'), 160);
       await tester.ensureVisible(find.text('Theme'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Theme'));
