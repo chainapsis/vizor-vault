@@ -1,0 +1,362 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/app_version_service.dart';
+import 'package:vault/data/qr_auto_close_service.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/signer_network.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_controller.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/uiux_round1_capture.dart';
+
+const _enabled = bool.fromEnvironment('UIUX_ROUND5_CAPTURE');
+const _filter = String.fromEnvironment('UIUX_ROUND5_MOTION_FILTER');
+const _viewportFilter = String.fromEnvironment('UIUX_ROUND5_VIEWPORT_FILTER');
+const _source = '94f6b92a262642021c284ac6422c11b9689534d1';
+const _views = <CaptureViewport>[
+  (
+    name: '375x812-light',
+    size: Size(375, 812),
+    textScale: 1,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '375x812-dark',
+    size: Size(375, 812),
+    textScale: 1,
+    brightness: Brightness.dark,
+  ),
+  (
+    name: '320x568-200-light',
+    size: Size(320, 568),
+    textScale: 2,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '320x568-200-dark',
+    size: Size(320, 568),
+    textScale: 2,
+    brightness: Brightness.dark,
+  ),
+];
+final _frames = <Map<String, Object?>>[];
+var _network = 1, _epoch = 2;
+Completer<Object?>? _pendingNetwork;
+
+final class _Names implements AccountDisplayNameStore {
+  @override
+  Future<AccountDisplayName?> load() async =>
+      AccountDisplayName.defaultAccount0;
+  @override
+  Future<void> save(AccountDisplayName name) async {}
+  @override
+  Future<void> clear() async {}
+}
+
+final class _DelayedQr implements QrAutoCloseService {
+  _DelayedQr(this.enabled);
+  bool enabled, cancelled = false;
+  int revision = 1;
+  Completer<void>? pending;
+  @override
+  Future<QrAutoClosePreference> read() async => QrAutoClosePreference(
+    enabled: enabled,
+    revision: revision,
+    retryRequired: false,
+  );
+  @override
+  Future<QrAutoCloseResult> set(
+    String id, {
+    required bool enabled,
+    required int expectedRevision,
+  }) async {
+    pending = Completer<void>();
+    await pending!.future;
+    if (!cancelled) {
+      this.enabled = enabled;
+      revision++;
+    }
+    return QrAutoCloseResult(
+      await read(),
+      cancelled ? QrAutoCloseOutcome.cancelled : QrAutoCloseOutcome.committed,
+    );
+  }
+
+  @override
+  Future<void> cancel(String id) async {}
+}
+
+Future<Object?> _platform(MethodCall call) async {
+  if (call.method == 'appVersion') {
+    return {'version': 1, 'name': 'host baseline', 'build': '94f6b92a'};
+  }
+  if (call.method == 'networkState') {
+    return {'version': 1, 'network': _network, 'epoch': _epoch};
+  }
+  if (call.method == 'networkSwitch') {
+    _pendingNetwork = Completer<Object?>();
+    return _pendingNetwork!.future;
+  }
+  throw MissingPluginException('Unexpected host platform call: ${call.method}');
+}
+
+String? _color(Color? value) =>
+    value?.toARGB32().toRadixString(16).padLeft(8, '0');
+Map<String, Object?> _renderState(WidgetTester tester, AppController app) {
+  final rows = <Map<String, Object?>>[];
+  for (final element in find.byType(HazeSettingsRow).evaluate()) {
+    final row = element.widget as HazeSettingsRow;
+    final labels = find.descendant(
+      of: find.byWidget(row),
+      matching: find.byType(RichText),
+    );
+    final colors = <String?>[], opacities = <double>[];
+    for (final e in labels.evaluate()) {
+      colors.add(_color((e.widget as RichText).text.style?.color));
+      var opacity = 1.0;
+      e.visitAncestorElements((ancestor) {
+        final render = ancestor.renderObject;
+        if (render is RenderOpacity) opacity *= render.opacity;
+        if (render is RenderAnimatedOpacity) opacity *= render.opacity.value;
+        return true;
+      });
+      opacities.add(opacity);
+    }
+    rows.add({
+      'label': row.label,
+      'enabled': row.onTap != null,
+      'renderedTextColors': colors,
+      'ancestorOpacity': opacities,
+    });
+  }
+  final switches = <Map<String, Object?>>[];
+  for (final element in find.byType(Switch).evaluate()) {
+    final toggle = element.widget as Switch;
+    final states = <WidgetState>{
+      if (toggle.onChanged == null) WidgetState.disabled,
+      if (toggle.value) WidgetState.selected,
+    };
+    switches.add({
+      'value': toggle.value,
+      'enabled': toggle.onChanged != null,
+      'thumb': _color(toggle.thumbColor?.resolve(states)),
+      'track': _color(toggle.trackColor?.resolve(states)),
+      'outline': _color(toggle.trackOutlineColor?.resolve(states)),
+    });
+  }
+  final back = find.widgetWithIcon(IconButton, Icons.arrow_back);
+  return {
+    'appBusy': app.busy,
+    'networkBusy': app.networkBusy,
+    'qrChanging': app.qrAutoClose.changing,
+    'network': signerNetworkState.name,
+    'qrEnabled': app.qrAutoClose.enabled,
+    'backEnabled': back.evaluate().isEmpty
+        ? null
+        : tester.widget<IconButton>(back.first).onPressed != null,
+    'rows': rows,
+    'switches': switches,
+  };
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  if (!_enabled) {
+    testWidgets(
+      'round five controlled Settings motion capture',
+      (_) async {},
+      skip: true,
+    );
+    return;
+  }
+  setUpAll(loadCaptureFonts);
+  const cases = [
+    'qr-enable-success',
+    'qr-disable-success',
+    'qr-disable-cancel',
+    'network-testnet-success',
+    'network-testnet-cancel',
+    'network-mainnet-success',
+    'network-mainnet-cancel',
+  ];
+  for (final viewport in _views) {
+    if (_viewportFilter.isNotEmpty && viewport.name != _viewportFilter) {
+      continue;
+    }
+    for (final scenario in cases) {
+      if (_filter.isNotEmpty && !_filter.split(',').contains(scenario)) {
+        continue;
+      }
+      testWidgets('captures $scenario ${viewport.name} at 16ms', (
+        tester,
+      ) async {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        configureCaptureViewport(
+          tester,
+          viewport,
+          safeArea: true,
+          devicePixelRatio: 3,
+        );
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: false);
+        _network = scenario.startsWith('network-mainnet') ? 2 : 1;
+        _epoch++;
+        _pendingNetwork = null;
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(
+          AppVersionService.channel,
+          _platform,
+        );
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(
+            AppVersionService.channel,
+            null,
+          ),
+        );
+        await verifyNativeSignerNetwork();
+        final qr = _DelayedQr(scenario.startsWith('qr-disable'))
+          ..cancelled = scenario.endsWith('-cancel');
+        final signer = VaultController(CustodyObservationNative());
+        final app = AppController(
+          signer,
+          qrAutoCloseService: qr,
+          accountDisplayNameStore: _Names(),
+          passphraseService: PassphraseFake(),
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+          initialStage: AppStage.shell,
+        );
+        addTearDown(() {
+          app.dispose();
+          signer.dispose();
+        });
+        await app.refreshInventory();
+        await app.runCapabilityProbe();
+        await app.refreshAccountName();
+        app.selectSection(AppSection.settings);
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: buildAppTheme(viewport.brightness),
+              home: ProductShell(controller: app),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final control = find.byKey(
+          ValueKey(
+            scenario.startsWith('qr-')
+                ? 'qr-auto-close-switch'
+                : 'testnet-switch',
+          ),
+        );
+        final toggle = find.descendant(
+          of: control,
+          matching: find.byType(Switch),
+        );
+        expect(toggle, findsOneWidget);
+        await tester.ensureVisible(toggle);
+        await tester.pumpAndSettle();
+        expect(app.busy, isFalse);
+        final start = binding.clock.now();
+        for (var frame = 0; frame <= 35; frame++) {
+          if (frame == 1) await tester.tap(toggle);
+          if (frame == 11) {
+            if (scenario.startsWith('qr-')) {
+              expect(qr.pending, isNotNull);
+              qr.pending!.complete();
+            } else {
+              expect(_pendingNetwork, isNotNull);
+              if (scenario.endsWith('-cancel')) {
+                _pendingNetwork!.completeError(
+                  PlatformException(code: 'vault_cancelled'),
+                );
+              } else {
+                _network = _network == 1 ? 2 : 1;
+                _epoch++;
+                _pendingNetwork!.complete({
+                  'version': 1,
+                  'network': _network,
+                  'epoch': _epoch,
+                });
+              }
+            }
+          }
+          if (frame > 0) await tester.pump(const Duration(milliseconds: 16));
+          final stem = 'r5-$scenario-f${frame.toString().padLeft(3, '0')}';
+          final evidence = <String, Object?>{
+            'productSource': _source,
+            'controlledServiceDelayMs': 160,
+            'frame': frame,
+            'elapsedPumpMs': binding.clock
+                .now()
+                .difference(start)
+                .inMilliseconds,
+            'operationStarted': frame >= 1,
+            'replyReleased': frame >= 11,
+            'renderState': _renderState(tester, app),
+            'animationsEnabled': true,
+            'authenticationExecuted': false,
+            'cameraExecuted': false,
+            'OSCredentialPrompt': 'not represented by host Flutter capture',
+          };
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: stem,
+            viewport: viewport,
+            primaryControls: const [],
+            devicePixelRatio: 3,
+            evidence: evidence,
+          );
+          _frames.add({
+            'scenario': scenario,
+            'viewport': viewport.name,
+            'frame': frame,
+            'time_ms': binding.clock.now().difference(start).inMilliseconds,
+            'file': '$stem-${viewport.name}.png',
+            ...evidence,
+          });
+        }
+        expect(app.busy, isFalse);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      });
+    }
+  }
+  tearDownAll(() {
+    final out = Directory(
+      const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY'),
+    )..createSync(recursive: true);
+    File('${out.path}/frames.json').writeAsStringSync(
+      '${const JsonEncoder.withIndent('  ').convert({
+        'schema': 'vizor-vault.motion-frames.v1',
+        'production_revision': _source,
+        'synthetic_only': true,
+        'cadence_ms': 16,
+        'frames': _frames,
+        'missing_native': ['OS credential prompts', 'native platform camera pixels', 'physical motion/frame timing'],
+      })}\n',
+    );
+  });
+}
