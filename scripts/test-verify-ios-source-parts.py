@@ -65,9 +65,11 @@ def evidence(manifest, review):
     selected = ["4" * 64, None, "5" * 64]
     identifiers = ["a" * 64, "b" * 64, "d" * 64]
     baseline = {"protectedReads": 7, "authenticationEvents": 3, "cameraStops": 2,
-                "renderEvents": 1, "runtimeEvents": 0}
-    deltas = {"protectedReads": 2, "authenticationEvents": 4, "cameraStops": 2,
-              "renderEvents": 0, "runtimeEvents": 271}
+                "renderEvents": 1, "runtimeEvents": 0, "approveCalls": 0,
+                "finishCalls": 0, "generatedResponses": 0}
+    deltas = {"protectedReads": 0, "authenticationEvents": 0, "cameraStops": 2,
+              "renderEvents": 0, "runtimeEvents": 271, "approveCalls": 0,
+              "finishCalls": 0, "generatedResponses": 0}
     totals = {key: baseline[key] + deltas[key] for key in baseline}
     totals["nativeCreations"] = 1
     captures, owners, intakes, handoffs, exits = [], [], [], [], []
@@ -75,8 +77,8 @@ def evidence(manifest, review):
                                          ("over-source-limit", 181), ("recovery-request", 88))):
         accepted = index != 1
         handle, identifier = selected[index], identifiers[index]
-        reads = baseline["protectedReads"] + (index > 0)
-        auth = baseline["authenticationEvents"] + (2 if index > 0 else 0)
+        reads = baseline["protectedReads"]
+        auth = baseline["authenticationEvents"]
         lifetime = {"kind": "timed", "remainingMs": 100_000}
         candidate = {"version": 1, "id": identifier, "handle": neutral[index],
                      "generation": index + 1, "phase": "candidate", "result": {"lifetime": lifetime}}
@@ -91,8 +93,10 @@ def evidence(manifest, review):
                   "errorEvent": None, "homeObserved": True,
                   "selectedCaptureIndex": len(captures) if accepted else None,
                   "protectedReadsAtStart": reads, "authenticationEventsAtStart": auth,
-                  "protectedReadsAtHome": reads + accepted,
-                  "authenticationEventsAtHome": auth + (2 if accepted else 0)}
+                  "protectedReadsAtHome": reads,
+                  "authenticationEventsAtHome": auth,
+                  "nativeActionsAtStart": {"approveCalls": 0, "finishCalls": 0, "generatedResponses": 0},
+                  "nativeActionsAtHome": {"approveCalls": 0, "finishCalls": 0, "generatedResponses": 0}}
         record = {"cameraAuthorized": True, "evidenceScope": "synthetic_logical_capture",
                   "physicalCameraEvidence": False, "neutralFragments": 1,
                   "captureInstalled": True, "captureToken": index + 10, "captureViewId": index,
@@ -142,7 +146,7 @@ def evidence(manifest, review):
         intakes.append(intake); handoffs.append(record)
         exits.append({"canonicalOwnerPresent": False, "addressOwnerPresent": False,
                       "sharedOwnerPresent": False, "unifiedOwnerPresent": False, "unifiedPassivePresent": False,
-                      "cameraOwnerPresent": False, "vaultBusy": False, "additionalProtectedReads": int(accepted),
+                      "cameraOwnerPresent": False, "vaultBusy": False, "additionalProtectedReads": 0,
                       "storageOwnerPresent": False, "cleanupFault": False,
                       "responseRetained": False, "framesRetained": False})
     return {"schema": "seal.ios-source-part-boundary.v2",
@@ -151,13 +155,11 @@ def evidence(manifest, review):
         "deltas": deltas, "captures": captures, "owners": owners, "intakes": intakes,
         "unifiedHandoffs": handoffs, "homeExits": exits,
         "cameraStopProtectedReads": [{"handle": selected[0], "protectedReads": 7},
-                                     {"handle": selected[2], "protectedReads": 8}],
+                                     {"handle": selected[2], "protectedReads": 7}],
         "sharedSpendCameraStops": [{"handle": selected[0], "wasRunning": True, "confirmed": True},
                                    {"handle": selected[2], "wasRunning": True, "confirmed": True}],
-        "sharedSpendRenderEvents": [], "authenticationEvents": [
-            {"sequence": 4, "event": "presented"}, {"sequence": 4, "event": "resolved", "source": "allow"},
-            {"sequence": 5, "event": "presented"}, {"sequence": 5, "event": "resolved", "source": "allow"}],
-        "cameraAuthorization": 3}
+        "sharedSpendRenderEvents": [], "authenticationEvents": [], "cameraAuthorization": 3}
+
 
 
 class IOSSourcePartPackagingTests(unittest.TestCase):
@@ -415,9 +417,64 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             "func testIOSIntakeBudgetRecovery()", 1)[0]
         self.assertEqual(case.count('tap("Scan request")'), 3)
         self.assertEqual(case.count("observeUnifiedExit()"), 3)
+        self.assertNotIn('authenticate("Allow"', case)
+        self.assertEqual(case.count('XCTAssertFalse(app.alerts["Synthetic key access"].exists)'), 3)
         self.assertIn('wait("Code: resource_limit")', case)
         self.assertNotIn('tap("Close request")', case)
         self.assertIn('XCTAssertFalse(app.buttons["Close request"].exists)', case)
+
+    def test_review_authentication_or_protected_access_is_forbidden_for_every_case(self):
+        for index in range(3):
+            with self.subTest(case=index):
+                self.assert_mutation_rejected(lambda value: value["intakes"][index].__setitem__(
+                    "protectedReadsAtHome", value["baseline"]["protectedReads"] + 1))
+                self.assert_mutation_rejected(lambda value: value["intakes"][index].__setitem__(
+                    "authenticationEventsAtHome", value["baseline"]["authenticationEvents"] + 1))
+                self.assert_mutation_rejected(lambda value: value["homeExits"][index].__setitem__(
+                    "additionalProtectedReads", 1))
+        self.assert_mutation_rejected(lambda value: value["authenticationEvents"].append(
+            {"sequence": 4, "event": "presented"}))
+
+    def test_nonzero_setup_baseline_is_valid_but_review_deltas_are_zero(self):
+        value = evidence(self.manifest, self.review)
+        self.assertGreater(value["baseline"]["protectedReads"], 0)
+        self.assertGreater(value["baseline"]["authenticationEvents"], 0)
+        LANE["verify_evidence"](value, self.manifest, self.review)
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        self.assertIn("var expectedExitReads: Int { 0 }", source)
+        self.assertIn('IOSAppE2E.authenticationEvents.count == intakes[index]["authenticationEventsAtStart"] as? Int', source)
+
+    def test_native_approval_finish_and_generated_response_counters_must_stay_zero(self):
+        for key in ("approveCalls", "finishCalls", "generatedResponses"):
+            with self.subTest(counter=key):
+                def prior_action(value):
+                    value["baseline"][key] = 1
+                    value["totals"][key] = 1
+                self.assert_mutation_rejected(prior_action)
+                def new_action(value):
+                    value["deltas"][key] = 1
+                    value["totals"][key] = 1
+                self.assert_mutation_rejected(new_action)
+                for index in range(3):
+                    self.assert_mutation_rejected(lambda value: value["intakes"][index]["nativeActionsAtHome"].__setitem__(key, 1))
+                    self.assert_mutation_rejected(lambda value: value["intakes"][index]["nativeActionsAtStart"].__setitem__(key, 1))
+                    self.assert_mutation_rejected(lambda value: value["intakes"][index]["nativeActionsAtHome"].__setitem__(key, False))
+
+    def test_actual_native_wrappers_record_attempts_and_returns_without_main_sync(self):
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        for method, call in (("approveRound", "vault_round_approve"),
+                             ("finishRound", "vault_custody_round_finish")):
+            body = source.split("  func " + method + "(", 1)[1].split("  func ", 1)[0]
+            self.assertLess(body.index("recordSourcePartNativeAction"), body.index(call + "("))
+            if method == "finishRound":
+                self.assertLess(body.index(call + "("), body.index("recordSourcePartRoundResponse(result)"))
+        context = source.split("private final class SourcePartBoundaryContext", 1)[1].split(
+            "fileprivate struct IntakeBudgetViewInput", 1)[0]
+        self.assertIn("private let nativeActionLock = NSLock()", context)
+        self.assertNotIn("DispatchQueue.main.sync", context)
+        self.assertIn('"nativeActionsAtStart": nativeActionSnapshot()', context)
+        self.assertIn('intakes[index]["nativeActionsAtHome"] = actions', context)
+        self.assertIn("present: display || acknowledgement", source)
 
     def test_ui_and_controller_share_frozen_resource_limit_copy(self):
         controller = (ROOT / "app/lib/ui/shared_request_controller.dart").read_text()

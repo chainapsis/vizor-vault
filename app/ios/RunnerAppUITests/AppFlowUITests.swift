@@ -1204,8 +1204,8 @@ final class AppFlowUITests: XCTestCase {
 
     tap("Scan request")
     allowCameraIfPrompted()
-    authenticate("Allow", timeout: 30)
     wait("Review transactions")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     tap("Cancel request")
     waitForLockedHome()
     observeUnifiedExit()
@@ -1223,8 +1223,8 @@ final class AppFlowUITests: XCTestCase {
     observeUnifiedExit()
 
     tap("Scan request")
-    authenticate("Allow", timeout: 30)
     wait("Review transactions")
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
     tap("Cancel request")
     waitForLockedHome()
     observeUnifiedExit()

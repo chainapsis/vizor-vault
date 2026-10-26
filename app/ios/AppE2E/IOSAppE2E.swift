@@ -1246,6 +1246,9 @@ enum IOSAppE2E {
       let cameraStops: Int
       let renderEvents: Int
       let runtimeEvents: Int
+      let approveCalls: Int
+      let finishCalls: Int
+      let generatedResponses: Int
     }
 
     private struct OwnerEvents {
@@ -1298,6 +1301,31 @@ enum IOSAppE2E {
     private var cameraStopProtectedReads: [[String: Any]] = []
     private var viewCount = 0
     private var intakes: [[String: Any]] = []
+    // Worker-side observations never dispatch to main or hold this lock across
+    // a native call. Snapshots only copy these three non-secret counters.
+    private let nativeActionLock = NSLock()
+    private var approveCalls = 0
+    private var finishCalls = 0
+    private var generatedResponses = 0
+
+    func recordNativeAction(approval: Bool) {
+      nativeActionLock.lock()
+      defer { nativeActionLock.unlock() }
+      if approval { approveCalls += 1 } else { finishCalls += 1 }
+    }
+
+    func recordNativeResponse(present: Bool) {
+      nativeActionLock.lock()
+      defer { nativeActionLock.unlock() }
+      if present { generatedResponses += 1 }
+    }
+
+    private func nativeActionSnapshot() -> [String: Int] {
+      nativeActionLock.lock()
+      defer { nativeActionLock.unlock() }
+      return ["approveCalls": approveCalls, "finishCalls": finishCalls,
+              "generatedResponses": generatedResponses]
+    }
 
     init?() {
       let arguments = ProcessInfo.processInfo.arguments
@@ -1383,7 +1411,7 @@ enum IOSAppE2E {
       intakes = []
     }
 
-    var expectedExitReads: Int { owners.last?.caseName == "over-source-limit" ? 0 : 1 }
+    var expectedExitReads: Int { 0 }
 
     var neutralLimitRejected: Bool {
       (intakes.last?["nativeAdoption"] as? [String: Any])?["status"] as? Int == 13
@@ -1406,6 +1434,7 @@ enum IOSAppE2E {
         "candidateEvent": NSNull(), "errorEvent": NSNull(), "homeObserved": false,
         "selectedCaptureIndex": NSNull(), "protectedReadsAtStart": IOSAppE2E.keychain.reads,
         "authenticationEventsAtStart": IOSAppE2E.authenticationEvents.count,
+        "nativeActionsAtStart": nativeActionSnapshot(),
       ])
       return carriers[index]
     }
@@ -1512,7 +1541,12 @@ enum IOSAppE2E {
       precondition(Thread.isMainThread && owners.last?.terminal == true
         && IOSUnifiedScanE2E.records.last?["rootReleased"] as? Bool == true)
       let index = intakes.count - 1
-      precondition(intakes[index]["homeObserved"] as? Bool == false)
+      precondition(intakes[index]["homeObserved"] as? Bool == false
+        && IOSAppE2E.keychain.reads == intakes[index]["protectedReadsAtStart"] as? Int
+        && IOSAppE2E.authenticationEvents.count == intakes[index]["authenticationEventsAtStart"] as? Int)
+      let actions = nativeActionSnapshot()
+      precondition(actions.values.allSatisfy { $0 == 0 })
+      intakes[index]["nativeActionsAtHome"] = actions
       intakes[index]["homeObserved"] = true
       intakes[index]["protectedReadsAtHome"] = IOSAppE2E.keychain.reads
       intakes[index]["authenticationEventsAtHome"] = IOSAppE2E.authenticationEvents.count
@@ -1620,6 +1654,9 @@ enum IOSAppE2E {
           "cameraStops": current.cameraStops - baseline.cameraStops,
           "renderEvents": current.renderEvents - baseline.renderEvents,
           "runtimeEvents": current.runtimeEvents - baseline.runtimeEvents,
+          "approveCalls": current.approveCalls - baseline.approveCalls,
+          "finishCalls": current.finishCalls - baseline.finishCalls,
+          "generatedResponses": current.generatedResponses - baseline.generatedResponses,
         ],
         "captures": IOSAppE2E.captures,
         "intakes": intakes,
@@ -1635,12 +1672,15 @@ enum IOSAppE2E {
     }
 
     private func counters() -> Counters {
-      Counters(
+      let actions = nativeActionSnapshot()
+      return Counters(
         protectedReads: IOSAppE2E.keychain.reads,
         authenticationEvents: IOSAppE2E.authenticationEvents.count,
         cameraStops: IOSAppE2E.sharedSpendCameraStops.count,
         renderEvents: IOSAppE2E.sharedSpendRenderEvents.count,
-        runtimeEvents: owners.reduce(0) { $0 + $1.count })
+        runtimeEvents: owners.reduce(0) { $0 + $1.count },
+        approveCalls: actions["approveCalls"]!, finishCalls: actions["finishCalls"]!,
+        generatedResponses: actions["generatedResponses"]!)
     }
 
     private static func counterObject(_ value: Counters) -> [String: Int] {
@@ -1648,6 +1688,8 @@ enum IOSAppE2E {
         "protectedReads": value.protectedReads, "authenticationEvents": value.authenticationEvents,
         "cameraStops": value.cameraStops, "renderEvents": value.renderEvents,
         "runtimeEvents": value.runtimeEvents,
+        "approveCalls": value.approveCalls, "finishCalls": value.finishCalls,
+        "generatedResponses": value.generatedResponses,
       ]
     }
 
@@ -2796,6 +2838,21 @@ enum IOSAppE2E {
   }
   fileprivate static func recordSourcePartHomeExit() { sourcePartBoundary!.recordHomeExit() }
 
+  static func recordSourcePartNativeAction(approval: Bool) {
+    sourcePartBoundary?.recordNativeAction(approval: approval)
+  }
+
+  static func recordSourcePartNativeResponse(present: Bool) {
+    sourcePartBoundary?.recordNativeResponse(present: present)
+  }
+
+  static func recordSourcePartRoundResponse(_ result: VaultRoundResponseResult) {
+    guard let sourcePartBoundary else { return }
+    let display = withUnsafeBytes(of: result.response.display) { $0.contains { $0 != 0 } }
+    let acknowledgement = withUnsafeBytes(of: result.response.acknowledgement) { $0.contains { $0 != 0 } }
+    sourcePartBoundary.recordNativeResponse(present: display || acknowledgement)
+  }
+
   static func recordUnifiedNativeAdoptionForE2E(token: VaultNativeToken, result: VaultRoundScanResult?) {
     guard let sourcePartBoundary else { return }
     sourcePartBoundary.recordNativeAdoption(token: token, result: result)
@@ -3781,13 +3838,20 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSAppE2E.recordColdViewingNative(action: "cancel", status: status)
     return status
   }
-  func begin(_ binding: VaultNativeBinding) -> VaultNativeLeaseResult { vault_native_begin(binding) }
+  func begin(_ binding: VaultNativeBinding) -> VaultNativeLeaseResult {
+    IOSAppE2E.recordSourcePartNativeAction(approval: true)
+    return vault_native_begin(binding)
+  }
   func beginIndependentBatch(_ binding: VaultNativeBatchBinding) -> VaultNativeLeaseResult {
-    vault_native_begin_independent_batch(binding)
+    IOSAppE2E.recordSourcePartNativeAction(approval: true)
+    return vault_native_begin_independent_batch(binding)
   }
   func finish(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
     IOSAppE2E.recordViewingRouteNativeCall(signing: true)
-    return vault_native_finish(lease, protected.baseAddress, protected.count)
+    IOSAppE2E.recordSourcePartNativeAction(approval: false)
+    let result = vault_native_finish(lease, protected.baseAddress, protected.count)
+    IOSAppE2E.recordSourcePartNativeResponse(present: result.response.ptr != nil || result.response.len != 0)
+    return result
   }
   func reviewTransparentOperation(_ handle: VaultNativeToken) -> VaultNativeFinishResult {
     let result = vault_custody_transparent_operation_review(handle)
@@ -3817,6 +3881,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
   func beginSpend(_ binding: VaultSpendBinding) -> VaultNativeLeaseResult {
     IOSSigningFaultE2E.beganSpend()
+    IOSAppE2E.recordSourcePartNativeAction(approval: true)
     let result = vault_spend_begin(binding)
     IOSCurrentSharedPairingE2E.recordSpendBegin(result)
     IOSNativeProducerE2E.recordSpendBegin(result)
@@ -3825,7 +3890,10 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func finishSpend(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
     IOSAppE2E.recordViewingRouteNativeCall(signing: true)
     let result = IOSSigningFaultE2E.finishSpend(lease: lease, protected: protected) {
-      vault_custody_spend_finish(lease, protected.baseAddress, protected.count)
+      IOSAppE2E.recordSourcePartNativeAction(approval: false)
+      let result = vault_custody_spend_finish(lease, protected.baseAddress, protected.count)
+      IOSAppE2E.recordSourcePartNativeResponse(present: result.response.ptr != nil || result.response.len != 0)
+      return result
     }
     IOSCurrentSharedPairingE2E.recordSpendFinish(lease: lease, result: result)
     IOSNativeProducerE2E.recordSpendFinish(lease: lease, result: result)
@@ -3875,6 +3943,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func approveRound(
     _ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>
   ) -> VaultRoundLeaseResult {
+    IOSAppE2E.recordSourcePartNativeAction(approval: true)
     let result = vault_round_approve(review, binding.baseAddress, binding.count)
     IOSCanonicalPairedE2E.recordApproval(result)
     if IOSSigningRoundE2E.enabled {
@@ -3886,7 +3955,9 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func finishRound(
     _ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>
   ) -> VaultRoundResponseResult {
+    IOSAppE2E.recordSourcePartNativeAction(approval: false)
     let result = vault_custody_round_finish(lease, protected.baseAddress, protected.count)
+    IOSAppE2E.recordSourcePartRoundResponse(result)
     IOSCanonicalPairedE2E.recordFinish(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordFinish(

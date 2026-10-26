@@ -245,7 +245,8 @@ def verify_evidence(evidence, manifest, expected_review):
         raise RuntimeError("Invalid iOS source-part evidence schema or fixture identity")
     if evidence.get("cameraAuthorization") != 3:
         raise RuntimeError("Source-part run did not retain authorized camera access")
-    keys = {"protectedReads", "authenticationEvents", "cameraStops", "renderEvents", "runtimeEvents"}
+    actions = {"approveCalls": 0, "finishCalls": 0, "generatedResponses": 0}
+    keys = {"protectedReads", "authenticationEvents", "cameraStops", "renderEvents", "runtimeEvents", *actions}
     baseline, totals, deltas = evidence["baseline"], evidence["totals"], evidence["deltas"]
     if not all(isinstance(item, dict) for item in (baseline, totals, deltas)) \
             or set(baseline) != keys or set(deltas) != keys or set(totals) != keys | {"nativeCreations"}:
@@ -255,10 +256,12 @@ def verify_evidence(evidence, manifest, expected_review):
     if any(totals[key] - baseline[key] != deltas[key] for key in keys):
         raise RuntimeError("Source-part counters do not preserve baseline deltas")
     if totals["nativeCreations"] != 1 or deltas != {
-        "protectedReads": 2, "authenticationEvents": 4, "cameraStops": 2,
-        "renderEvents": 0, "runtimeEvents": 271,
+        "protectedReads": 0, "authenticationEvents": 0, "cameraStops": 2,
+        "renderEvents": 0, "runtimeEvents": 271, **actions,
     } or evidence["sharedSpendRenderEvents"] != []:
         raise RuntimeError("Unexpected source-part custody or terminal counts")
+    if any(baseline[key] != 0 or totals[key] != 0 for key in actions):
+        raise RuntimeError("Native approval, finish and generated-response counters must all remain zero")
 
     owners, intakes, handoffs, exits = (evidence[key] for key in
                                        ("owners", "intakes", "unifiedHandoffs", "homeExits"))
@@ -302,17 +305,23 @@ def verify_evidence(evidence, manifest, expected_review):
             raise RuntimeError(f"Invalid runtime aggregate for {case}")
         intake_keys = {"case", "neutralHandle", "neutralResponses", "nativeAdoption", "candidateEvent",
                        "errorEvent", "homeObserved", "selectedCaptureIndex", "protectedReadsAtStart",
-                       "authenticationEventsAtStart", "protectedReadsAtHome", "authenticationEventsAtHome"}
+                       "authenticationEventsAtStart", "protectedReadsAtHome", "authenticationEventsAtHome",
+                       "nativeActionsAtStart", "nativeActionsAtHome"}
         if accepted: intake_keys.add("adoptionReply")
         if set(intake) != intake_keys or intake.get("case") != case or intake.get("homeObserved") is not True:
             raise RuntimeError("Invalid unified intake or missing Home witness")
+        for key in ("nativeActionsAtStart", "nativeActionsAtHome"):
+            counts = intake[key]
+            if not isinstance(counts, dict) or set(counts) != set(actions) \
+                    or any(type(value) is not int or value != 0 for value in counts.values()):
+                raise RuntimeError("Native action or generated response crossed the per-case zero boundary")
         if intake["neutralResponses"] != [{"ok": True, "handle": neutral[index], "status": "unifiedCandidate"}]:
             raise RuntimeError("Source-part adoption must consume a single neutral fragment")
-        reads = baseline["protectedReads"] + (index > 0)
-        auth = baseline["authenticationEvents"] + (2 if index > 0 else 0)
+        reads = baseline["protectedReads"]
+        auth = baseline["authenticationEvents"]
         if (intake["protectedReadsAtStart"], intake["authenticationEventsAtStart"],
             intake["protectedReadsAtHome"], intake["authenticationEventsAtHome"], intake["selectedCaptureIndex"]) != \
-                (reads, auth, reads + int(accepted), auth + (2 if accepted else 0),
+                (reads, auth, reads, auth,
                  (0 if index == 0 else 1) if accepted else None):
             raise RuntimeError("Unified case crossed its protected-action or selected-owner boundary")
         candidate = intake["candidateEvent"]
@@ -422,7 +431,7 @@ def verify_evidence(evidence, manifest, expected_review):
         expected_home = {key: False for key in ("canonicalOwnerPresent", "addressOwnerPresent", "sharedOwnerPresent",
             "unifiedOwnerPresent", "unifiedPassivePresent", "cameraOwnerPresent", "vaultBusy", "storageOwnerPresent",
             "cleanupFault", "responseRetained", "framesRetained")}
-        expected_home["additionalProtectedReads"] = int(accepted)
+        expected_home["additionalProtectedReads"] = 0
         if home != expected_home:
             raise RuntimeError("Missing post-Home owner/storage/response cleanup witness")
 
@@ -433,19 +442,11 @@ def verify_evidence(evidence, manifest, expected_review):
         raise RuntimeError("Accepted owners did not each acknowledge camera stop")
     if evidence["cameraStopProtectedReads"] != [
         {"handle": handles[0], "protectedReads": baseline["protectedReads"]},
-        {"handle": handles[2], "protectedReads": baseline["protectedReads"] + 1},
+        {"handle": handles[2], "protectedReads": baseline["protectedReads"]},
     ]:
         raise RuntimeError("Protected review reads did not begin after each camera-stop acknowledgement")
-    auth = evidence["authenticationEvents"]
-    if not isinstance(auth, list) or len(auth) != 4: raise RuntimeError("Expected two exact review authentication sequences")
-    sequences = []
-    for offset in (0, 2):
-        sequence = auth[offset].get("sequence") if isinstance(auth[offset], dict) else None
-        if type(sequence) is not int or auth[offset:offset + 2] != [
-            {"sequence": sequence, "event": "presented"}, {"sequence": sequence, "event": "resolved", "source": "allow"}]:
-            raise RuntimeError("Unexpected source-part authentication sequence")
-        sequences.append(sequence)
-    if sequences[0] == sequences[1]: raise RuntimeError("Recovery review reused an authentication sequence")
+    if evidence["authenticationEvents"] != []:
+        raise RuntimeError("Public process-view review must not authenticate")
 
 
 def verify_test_result(summary, tests, simulator):
