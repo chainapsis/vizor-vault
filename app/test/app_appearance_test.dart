@@ -5,6 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/app_appearance.dart';
+import 'package:vault/main.dart';
+import 'package:vault/ui/vault_controller.dart';
+
+import 'support/custody_fakes.dart';
+
 import 'package:vault/ui/app_appearance_controller.dart';
 import 'package:vault/ui/app_appearance_sheet.dart';
 import 'package:vault/ui/app_theme.dart';
@@ -31,6 +36,27 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  testWidgets(
+    'VaultApp leaves an injected appearance controller owned by its caller',
+    (tester) async {
+      final appearance = AppAppearanceController(_Store());
+      await appearance.load();
+      final signer = VaultController(CustodyObservationNative());
+      addTearDown(signer.dispose);
+      await tester.pumpWidget(
+        VaultApp(
+          controller: signer,
+          appearance: appearance,
+          startInSyntheticReview: true,
+        ),
+      );
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(await appearance.select(AppAppearance.dark), isTrue);
+      appearance.dispose();
+    },
+  );
 
   test('platform methods use the exact app-wide contract and ACK', () async {
     final calls = <MethodCall>[];

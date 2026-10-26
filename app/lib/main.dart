@@ -67,6 +67,8 @@ class VaultApp extends StatefulWidget {
   });
 
   final VaultController controller;
+
+  /// A supplied controller remains owned by the caller.
   final AppAppearanceController? appearance;
   final CameraBuilder? cameraBuilder;
   final bool startInSyntheticReview;
@@ -92,6 +94,7 @@ class VaultApp extends StatefulWidget {
 }
 
 class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
+  late final bool _ownsAppearance;
   late final _appearance =
       widget.appearance ??
       AppAppearanceController(PlatformAppAppearanceStore());
@@ -124,6 +127,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _ownsAppearance = widget.appearance == null;
     if (!_appearance.loaded) unawaited(_appearance.load());
     WidgetsBinding.instance.addObserver(this);
     _connectionState.onLifecycle(
@@ -153,7 +157,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _connectionState.dispose();
-    _appearance.dispose();
+    if (_ownsAppearance) _appearance.dispose();
     _appController.dispose();
     super.dispose();
   }
