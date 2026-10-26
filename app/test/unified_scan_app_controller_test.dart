@@ -11,6 +11,7 @@ import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/shared_request_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -497,6 +498,80 @@ void main() {
     expect(rig.app.requests.phase, RequestPhase.idle);
     expect(rig.app.requests.hasOwner, isFalse);
     expect(rig.app.requests.responseFailureCode, 'denied');
+    expect(rig.request.terminated, [id]);
+  });
+
+  for (final terminal in <({String name, String phase, String code})>[
+    (name: 'denied', phase: 'error', code: 'denied'),
+    (name: 'expired', phase: 'error', code: 'expired'),
+    (name: 'revoked', phase: 'revoked', code: 'cancelled'),
+  ]) {
+    for (final consumeFailure in <({String name, NativeFailure failure})>[
+      (
+        name: 'native failure',
+        failure: const NativeFailure('selected_consume_failed'),
+      ),
+      (
+        name: 'malformed reply',
+        failure: const NativeFailure('invalid_selected_scan_consume'),
+      ),
+    ]) {
+      test(
+        'current ${terminal.name} stays primary after consume ${consumeFailure.name}',
+        () async {
+          final rig = _Rig(selectionKind: 'request');
+          rigs.add(rig);
+          await rig.ready();
+          await rig.app.openUnifiedScan();
+          final id = rig.unified.session.id;
+          rig.unified.emitCandidate();
+          await _flush();
+
+          rig.unified
+            ..selectedPhase = terminal.phase
+            ..selectedCode = terminal.code
+            ..selectedRevision = 2
+            ..selectedConsumeFailure = consumeFailure.failure
+            ..emitSelectedHint();
+          await _flush(10);
+
+          expect(rig.app.requests.phase, RequestPhase.idle);
+          expect(rig.app.requests.hasOwner, isFalse);
+          expect(rig.app.requests.responseFailureCode, terminal.code);
+          expect(rig.request.terminated, [id]);
+
+          rig.unified.emitSelectedHint(3);
+          await _flush();
+          expect(rig.request.terminated, [id]);
+        },
+      );
+    }
+  }
+
+  test('selected consume failure keeps cleanup fault primary', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    await rig.app.openUnifiedScan();
+    final id = rig.unified.session.id;
+    rig.unified.emitCandidate();
+    await _flush();
+    rig.request.onTerminate = (_) async => throw StateError('cleanup failed');
+
+    rig.unified
+      ..selectedPhase = 'error'
+      ..selectedCode = 'denied'
+      ..selectedRevision = 2
+      ..selectedConsumeFailure = const NativeFailure(
+        'invalid_selected_scan_consume',
+      )
+      ..emitSelectedHint();
+    await _flush(10);
+
+    expect(rig.app.stage, AppStage.storageBlocked);
+    expect(rig.app.unifiedScanFailureNotice, isNull);
+    expect(rig.app.unified.terminalFailure, isNull);
+    expect(rig.app.requests.message, SharedRequestController.cleanupMessage);
     expect(rig.request.terminated, [id]);
   });
 

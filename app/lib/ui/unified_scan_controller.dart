@@ -34,6 +34,7 @@ abstract interface class PreparedUnifiedSelection {
   String get selectedHandle;
   bool get acceptsSelectedState;
   int get selectedStateEpoch;
+  void preserveSelectedTerminalCause(SelectedScanSnapshot state);
   String? applySelectedState(SelectedScanSnapshot state);
   void commit(QrLifetime maximumLifetime);
   Future<PrivateCloseOutcome> cleanup({NativeFailure? failure});
@@ -557,9 +558,15 @@ final class UnifiedScanController extends ChangeNotifier {
       if ((state.phase == SelectedScanPhase.error ||
               state.phase == SelectedScanPhase.revoked) &&
           !state.consumed) {
-        final receipt = await awaitCurrent(
-          _service.consumeSelectedState(selection, state.revision),
-        );
+        SelectedScanConsumeStatus? receipt;
+        try {
+          receipt = await awaitCurrent(
+            _service.consumeSelectedState(selection, state.revision),
+          );
+        } catch (_) {
+          prepared.preserveSelectedTerminalCause(state);
+          rethrow;
+        }
         if (receipt == null) return null;
         if (receipt == SelectedScanConsumeStatus.changed) continue;
       }

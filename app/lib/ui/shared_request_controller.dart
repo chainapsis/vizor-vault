@@ -639,6 +639,30 @@ final class SharedRequestController extends ChangeNotifier {
   int unifiedSelectedStateEpoch(SharedRequestAdoption adoption) =>
       adoption._operation.selectedStateEpoch;
 
+  void preserveUnifiedSelectedTerminalCause(
+    SharedRequestAdoption adoption,
+    SelectedScanSnapshot state,
+  ) {
+    final current = adoption._operation;
+    if (_disposed ||
+        !identical(_operation, current) ||
+        current.cleanup != null ||
+        current.session?.id != state.id ||
+        current.session?.handle != state.handle ||
+        (state.phase != SelectedScanPhase.error &&
+            state.phase != SelectedScanPhase.revoked) ||
+        state.revision < adoption._revision) {
+      throw const NativeFailure('invalid_selected_scan_state');
+    }
+    final terminal = adoption._terminalCode;
+    if (terminal != null &&
+        (state.phase != adoption._terminalPhase || state.code != terminal)) {
+      throw const NativeFailure('invalid_selected_scan_state');
+    }
+    adoption._terminalPhase ??= state.phase;
+    adoption._terminalCode ??= state.code!;
+  }
+
   void _replaceAdoptionProgress(
     SharedRequestAdoption adoption,
     UnifiedScanProgress progress,

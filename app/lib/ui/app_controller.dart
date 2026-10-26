@@ -41,6 +41,7 @@ final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
     required this.selectedHandle,
     required this._acceptsSelectedState,
     required this._selectedStateEpoch,
+    required this._preserveSelectedTerminalCause,
     required this._applySelectedState,
     required this._commit,
     required this._cleanup,
@@ -50,6 +51,8 @@ final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
   final String selectedHandle;
   final bool Function() _acceptsSelectedState;
   final int Function() _selectedStateEpoch;
+  final void Function(SelectedScanSnapshot state)
+      _preserveSelectedTerminalCause;
   final String? Function(SelectedScanSnapshot state) _applySelectedState;
   final void Function(QrLifetime maximumLifetime) _commit;
   final Future<PrivateCloseOutcome> Function(NativeFailure? failure) _cleanup;
@@ -59,6 +62,10 @@ final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
 
   @override
   int get selectedStateEpoch => _selectedStateEpoch();
+
+  @override
+  void preserveSelectedTerminalCause(SelectedScanSnapshot state) =>
+      _preserveSelectedTerminalCause(state);
 
   @override
   String? applySelectedState(SelectedScanSnapshot state) =>
@@ -2024,6 +2031,8 @@ class AppController extends ChangeNotifier {
               requests.acceptsUnifiedSelectedState(adoption),
           selectedStateEpoch: () =>
               requests.unifiedSelectedStateEpoch(adoption),
+          preserveSelectedTerminalCause: (state) =>
+              requests.preserveUnifiedSelectedTerminalCause(adoption, state),
           applySelectedState: (state) =>
               requests.applyUnifiedSelectedState(adoption, state),
           commit: (maximumLifetime) {
@@ -2052,6 +2061,8 @@ class AppController extends ChangeNotifier {
           selectedHandle: session.handle,
           acceptsSelectedState: () => false,
           selectedStateEpoch: () => 0,
+          preserveSelectedTerminalCause: (_) =>
+              throw const NativeFailure('invalid_unified_scan_selection'),
           applySelectedState: (_) =>
               throw const NativeFailure('invalid_unified_scan_selection'),
           commit: (maximumLifetime) {

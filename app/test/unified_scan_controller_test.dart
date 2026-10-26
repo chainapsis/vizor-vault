@@ -113,6 +113,15 @@ final class _Prepared implements PreparedUnifiedSelection {
   @override
   bool get acceptsSelectedState => active;
   @override
+  void preserveSelectedTerminalCause(SelectedScanSnapshot state) {
+    if (state.phase != SelectedScanPhase.error &&
+        state.phase != SelectedScanPhase.revoked) {
+      throw const NativeFailure('invalid_selected_scan_state');
+    }
+    terminalCode ??= state.code;
+  }
+
+  @override
   String? applySelectedState(SelectedScanSnapshot state) {
     log.add('apply-${state.phase.name}');
     if (state.phase == SelectedScanPhase.error ||
@@ -162,6 +171,7 @@ final class _Service implements UnifiedScanService {
   final selectionAcks = <String>[];
   final consumedRevisions = <int>[];
   final selectedConsumeResults = <SelectedScanConsumeStatus>[];
+  Object? selectedConsumeFailure;
   void Function(int, SelectedScanConsumeStatus)? onSelectedConsume;
   int selectedReads = 0;
   bool selectedConsumed = false;
@@ -261,6 +271,7 @@ final class _Service implements UnifiedScanService {
   ) async {
     consumedRevisions.add(revision);
     log.add('selected-consume');
+    if (selectedConsumeFailure case final failure?) throw failure;
     final status = selectedConsumeResults.isEmpty
         ? SelectedScanConsumeStatus.consumed
         : selectedConsumeResults.removeAt(0);
@@ -661,6 +672,79 @@ void main() {
     expect(value.service.selectedReads, reads);
     expect(value.prepared.single.terminalCode, 'denied');
     expect(value.prepared.single.cleanups, 1);
+  });
+
+  for (final terminal in <({String name, String phase, String code})>[
+    (name: 'denied', phase: 'error', code: 'denied'),
+    (name: 'expired', phase: 'error', code: 'expired'),
+    (name: 'revoked', phase: 'revoked', code: 'cancelled'),
+  ]) {
+    for (final consumeFailure in <({String name, NativeFailure failure})>[
+      (
+        name: 'native failure',
+        failure: const NativeFailure('selected_consume_failed'),
+      ),
+      (
+        name: 'malformed reply',
+        failure: const NativeFailure('invalid_selected_scan_consume'),
+      ),
+    ]) {
+      test(
+        'current ${terminal.name} survives selected consume ${consumeFailure.name}',
+        () async {
+          final value = rig();
+          await value.controller.start();
+          value.service.eventsController.add(
+            _event(value.service.session, 'candidate'),
+          );
+          await _flush();
+
+          value.service
+            ..selectedPhase = terminal.phase
+            ..selectedCode = terminal.code
+            ..selectedRevision = 2
+            ..selectedConsumeFailure = consumeFailure.failure
+            ..emitSelectedHint();
+          await _flush(8);
+
+          expect(value.prepared.single.terminalCode, terminal.code);
+          expect(value.service.consumedRevisions, [2]);
+          expect(value.prepared.single.cleanups, 1);
+          expect(value.prepared.single.cleanupArguments, [
+            consumeFailure.failure,
+          ]);
+
+          value.service.emitSelectedHint(3);
+          await _flush();
+          expect(value.prepared.single.cleanups, 1);
+        },
+      );
+    }
+  }
+
+  test('selected consume failure keeps cleanup fault primary', () async {
+    final value = rig();
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
+    value.prepared.single.cleanupFailure = StateError('cleanup failed');
+
+    value.service
+      ..selectedPhase = 'error'
+      ..selectedCode = 'denied'
+      ..selectedRevision = 2
+      ..selectedConsumeFailure = const NativeFailure(
+        'invalid_selected_scan_consume',
+      )
+      ..emitSelectedHint();
+    await _flush(8);
+
+    expect(value.prepared.single.terminalCode, 'denied');
+    expect(value.prepared.single.cleanups, 1);
+    expect(value.controller.canStart, isFalse);
+    expect(value.controller.message, UnifiedScanController.cleanupMessage);
   });
 
   test('selected cleanup exception keeps private admission blocked', () async {
