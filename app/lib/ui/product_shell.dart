@@ -1370,7 +1370,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _group(context, 'Account', [
             HazeSettingsRow(
               label: 'Name',
-              value: networkPaintPending ? 'Switching network…' : visuals.name,
+              value: networkPaintPending ? '—' : visuals.name,
               showChevron: visuals.nameAction,
               onTap:
                   controller.busy ||
@@ -1384,7 +1384,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               key: const ValueKey('account-avatar-setting'),
               label: 'Profile image',
               value: networkPaintPending
-                  ? 'Switching network…'
+                  ? '—'
                   : !controller.accountAvatars.allowed
                   ? controller.hasPassphraseWallet
                         ? 'Default'

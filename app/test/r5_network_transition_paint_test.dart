@@ -30,6 +30,13 @@ typedef _Viewport = ({
   Brightness brightness,
 });
 
+typedef _AccountGeometry = ({
+  Rect name,
+  Rect profile,
+  Rect nextAnchor,
+  Rect avatarSlot,
+});
+
 const _viewports = <_Viewport>[
   (
     name: 'light',
@@ -183,6 +190,7 @@ void main() {
             await tester.pumpAndSettle();
             expect(_row(tester, 'Name').value, 'Travel');
             expect(_row(tester, 'Profile image').value, 'Fern');
+            final idleGeometry = _accountGeometry(tester);
 
             final inventoryReply = Completer<VaultInventory>();
             final contextReply = Completer<WalletContextKind>();
@@ -205,7 +213,7 @@ void main() {
             for (var frame = 0; frame < 4; frame++) {
               await tester.pump(const Duration(milliseconds: 16));
               expect(app.networkBusy, isTrue);
-              _expectTransitionPaint(tester, app);
+              _expectTransitionPaint(tester, app, idleGeometry);
             }
 
             switch (outcome) {
@@ -233,7 +241,7 @@ void main() {
                   'epoch': ++epoch,
                 });
                 await tester.pump(const Duration(milliseconds: 16));
-                _expectTransitionPaint(tester, app);
+                _expectTransitionPaint(tester, app, idleGeometry);
                 inventoryReply.complete(
                   VaultInventory.fromNative({
                     'version': 1,
@@ -243,17 +251,19 @@ void main() {
                   }),
                 );
                 await tester.pump(const Duration(milliseconds: 16));
-                _expectTransitionPaint(tester, app);
+                _expectTransitionPaint(tester, app, idleGeometry);
                 contextReply.complete(WalletContextKind.base);
                 await tester.pump(const Duration(milliseconds: 16));
-                _expectTransitionPaint(tester, app);
+                _expectTransitionPaint(tester, app, idleGeometry);
                 nameReply.complete(AccountDisplayName.fromLocalInput('Target'));
                 avatarReply.complete(AccountAvatar.moon);
             }
 
             for (var frame = 0; frame < 20 && !completed; frame++) {
               await tester.pump(const Duration(milliseconds: 16));
-              if (!completed) _expectTransitionPaint(tester, app);
+              if (!completed) {
+                _expectTransitionPaint(tester, app, idleGeometry);
+              }
             }
             await operation;
             await tester.pump(const Duration(milliseconds: 16));
@@ -279,6 +289,9 @@ void main() {
               expect(_row(tester, 'Name').value, 'Travel');
               expect(_row(tester, 'Profile image').value, 'Fern');
             }
+            if (outcome != _Outcome.presentationFailure) {
+              expect(_accountGeometry(tester), idleGeometry);
+            }
             await tester.pumpWidget(const SizedBox.shrink());
           },
         );
@@ -291,12 +304,16 @@ HazeSettingsRow _row(WidgetTester tester, String label) => tester
     .widgetList<HazeSettingsRow>(find.byType(HazeSettingsRow))
     .singleWhere((row) => row.label == label);
 
-void _expectTransitionPaint(WidgetTester tester, AppController app) {
+void _expectTransitionPaint(
+  WidgetTester tester,
+  AppController app,
+  _AccountGeometry idleGeometry,
+) {
   final name = _row(tester, 'Name');
   final avatar = _row(tester, 'Profile image');
-  expect(name.value, 'Switching network…');
+  expect(name.value, '—');
   expect(name.onTap, isNull);
-  expect(avatar.value, 'Switching network…');
+  expect(avatar.value, '—');
   expect(avatar.onTap, isNull);
   expect(avatar.trailing, isA<SizedBox>());
   final reserved = avatar.trailing! as SizedBox;
@@ -319,4 +336,16 @@ void _expectTransitionPaint(WidgetTester tester, AppController app) {
     find.byKey(const ValueKey('testnet-switch')),
   );
   expect(toggle.onChanged, isNull);
+  expect(_accountGeometry(tester), idleGeometry);
+}
+
+_AccountGeometry _accountGeometry(WidgetTester tester) {
+  final name = _row(tester, 'Name');
+  final profile = _row(tester, 'Profile image');
+  return (
+    name: tester.getRect(find.byWidget(name)),
+    profile: tester.getRect(find.byWidget(profile)),
+    nextAnchor: tester.getRect(find.byKey(const ValueKey('testnet-switch'))),
+    avatarSlot: tester.getRect(find.byWidget(profile.trailing!)),
+  );
 }
