@@ -2059,7 +2059,16 @@ void main() {
         expect(find.byType(ReviewApprovalDock), findsNothing);
         expect(value.controller.message, testCase.message);
         expect(value.controller.responseFailureCode, testCase.support);
-        expect(find.text(value.controller.message!), findsOneWidget);
+        if (testCase.source == 'camera_resource_limit') {
+          expect(find.text('Request exceeds supported limits'), findsOneWidget);
+          expect(
+            find.text('Return to your wallet app to prepare a new request.'),
+            findsOneWidget,
+          );
+          expect(find.text(value.controller.message!), findsNothing);
+        } else {
+          expect(find.text(value.controller.message!), findsOneWidget);
+        }
         expect(find.text('Details for support'), findsOneWidget);
         expect(find.text('Failure code: ${testCase.support}'), findsNothing);
         await tester.tap(find.text('Details for support'));
