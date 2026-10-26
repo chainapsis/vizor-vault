@@ -956,8 +956,15 @@ final class SharedRequestController extends ChangeNotifier {
           );
       }
     } catch (failure) {
-      if (current.cleanup == null && identical(_operation, current)) {
-        _recordFailure(failure);
+      if (!_disposed &&
+          _generation == generation &&
+          current.cleanup == null &&
+          identical(_operation, current)) {
+        if (failure is NativeFailure) {
+          _recordVisibleFailure(failure);
+        } else {
+          _recordFailure(failure);
+        }
         await close(message: _failureMessage(failure));
       }
     }
@@ -1547,6 +1554,11 @@ final class SharedRequestController extends ChangeNotifier {
     if (failure is NativeFailure && failure.code == 'storage') {
       _cleanupFault = true;
     }
+  }
+
+  void _recordVisibleFailure(NativeFailure failure) {
+    _recordFailure(failure);
+    _responseFailureCode = _boundedResponseFailureCode(failure.code);
   }
 
   String _boundedResponseFailureCode(String code) =>

@@ -386,6 +386,120 @@ void main() {
     expect(confirmations, 1);
   });
 
+  test('adopted refusal retains a bounded code and diagnostic', () async {
+    final (service, controller) = fixtureController();
+    final diagnostic = NativeSupportDiagnostic.fromNative({
+      'version': 1,
+      'phase': 'signing-admission',
+      'reason': 'inactive',
+      'nativeStatus': 5,
+    });
+    service.onScanAcknowledge = (_) async => throw NativeFailure(
+      'vendor-private-failure', diagnostic: diagnostic,
+    );
+    final adoption = controller.prepareUnifiedSelection(
+      adoptedSession('9' * 64), UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+      confirmPresentation: () async {},
+    );
+    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
+      adoption, const TimedQrLifetime(Duration(seconds: 120)),
+    ));
+    await flush();
+
+    expect(controller.phase, RequestPhase.idle);
+    expect(controller.message, contains('could not be verified'));
+    expect(controller.responseFailureCode, 'response_unavailable');
+    expect(controller.supportDiagnostic, same(diagnostic));
+  });
+
+  test('adopted refusal retains an admitted code', () async {
+    final (service, controller) = fixtureController();
+    service.onScanAcknowledge =
+        (_) async => throw const NativeFailure('network_mismatch');
+    final adoption = controller.prepareUnifiedSelection(
+      adoptedSession('a' * 64), UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+      confirmPresentation: () async {},
+    );
+    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
+      adoption, const TimedQrLifetime(Duration(seconds: 120)),
+    ));
+    await flush();
+
+    expect(controller.message, SharedRequestController.wrongNetworkMessage);
+    expect(controller.responseFailureCode, 'network_mismatch');
+  });
+
+  test('explicit adopted close stays failure-detail free', () async {
+    final (_, controller) = fixtureController();
+    final adoption = controller.prepareUnifiedSelection(
+      adoptedSession('b' * 64), UnifiedRequestState.scanning,
+      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 2}),
+      confirmPresentation: () async {},
+    );
+    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
+      adoption, const TimedQrLifetime(Duration(seconds: 120)),
+    ));
+    await controller.close(terminal: true);
+
+    expect(controller.message, isNull);
+    expect(controller.responseFailureCode, isNull);
+    expect(controller.supportDiagnostic, isNull);
+  });
+
+  test('late adopted refusal cannot repaint its successor', () async {
+    final (service, controller) = fixtureController();
+    final refusal = Completer<void>();
+    service.onScanAcknowledge = (_) => refusal.future;
+    final first = controller.prepareUnifiedSelection(
+      adoptedSession('c' * 64), UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+      confirmPresentation: () async {},
+    );
+    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
+      first, const TimedQrLifetime(Duration(seconds: 120)),
+    ));
+    await flush();
+    await controller.close(terminal: true);
+    final successor = controller.prepareUnifiedSelection(
+      adoptedSession('d' * 64), UnifiedRequestState.scanning,
+      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 2}),
+      confirmPresentation: () async {},
+    );
+    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
+      successor, const TimedQrLifetime(Duration(seconds: 120)),
+    ));
+    refusal.completeError(const NativeFailure('network_mismatch'));
+    await flush();
+
+    expect(controller.operationId, 'd' * 64);
+    expect(controller.phase, RequestPhase.scanning);
+    expect(controller.message, isNull);
+    expect(controller.responseFailureCode, isNull);
+  });
+
+  test('cleanup fault stays primary over an adopted refusal', () async {
+    final (service, controller) = fixtureController();
+    service.onScanAcknowledge =
+        (_) async => throw const NativeFailure('network_mismatch');
+    service.onAcknowledge = (_, _) async => throw StateError('cleanup failed');
+    final adoption = controller.prepareUnifiedSelection(
+      adoptedSession('e' * 64), UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({'uniqueFragments': 1, 'expectedFragments': 1}),
+      confirmPresentation: () async {},
+    );
+    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
+      adoption, const TimedQrLifetime(Duration(seconds: 120)),
+    ));
+    await flush();
+
+    expect(controller.phase, RequestPhase.blocked);
+    expect(controller.message, SharedRequestController.cleanupMessage);
+    expect(controller.hasCleanupFault, isTrue);
+    expect(controller.responseFailureCode, 'network_mismatch');
+  });
+
   for (final duringNative in [false, true]) {
     test('inactive while ${duringNative ? "native absence" : "content frame"} is pending cannot strand an untimed review', () async {
       var blockFrame = false;
