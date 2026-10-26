@@ -1540,7 +1540,7 @@ mod tests {
         assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
         let owner = owner().lock().unwrap();
         assert_eq!(selected_origin(&owner), Some(SelectedOrigin::Base));
-        assert!(selected_identity(&owner).unwrap().matches(&base.identity));
+        assert!(owner.base_ready.as_deref().unwrap().matches(&base.identity));
         owner.generation
     }
 
@@ -1551,6 +1551,11 @@ mod tests {
         let first = vault_viewing_install_begin();
         assert_eq!(first.status, VaultNativeStatus::Ok);
         assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
+        {
+            let owner = owner().lock().unwrap();
+            assert!(owner.base_ready.is_none());
+            assert!(owner.active_hidden.is_none());
+        }
         assert_eq!(
             unsafe {
                 vault_custody_viewing_install_prepare(
@@ -1562,6 +1567,11 @@ mod tests {
             VaultNativeStatus::Ok
         );
         assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
+        {
+            let owner = owner().lock().unwrap();
+            assert!(owner.base_ready.is_none());
+            assert!(owner.active_hidden.is_none());
+        }
         assert_eq!(
             vault_viewing_install_cancel(first.install),
             VaultNativeStatus::Ok
