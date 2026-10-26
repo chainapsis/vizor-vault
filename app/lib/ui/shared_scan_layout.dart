@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 
 import 'action_dock.dart';
 import 'app_theme.dart';
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'task_components.dart';
 
-const _sharedScanGeometryMessage =
-    'Show a signing request or receiving address from your wallet app.';
+const _sharedScanGeometryMessage = ScreenCopy.sharedScanGuidance;
 const _sharedScanProgressHeight = 6.0;
 
 /// The stable camera presentation shared by neutral and selected QR scans.
@@ -47,7 +47,7 @@ class SharedScanPresentation extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Scan request'),
+                  const Text(ScreenCopy.scanRequest),
                   ExcludeSemantics(
                     child: SizedBox(
                       key: const ValueKey('shared-scan-context-slot'),
@@ -61,7 +61,7 @@ class SharedScanPresentation extends StatelessWidget {
                   ),
                 ],
               )
-            : const Text('Scan request'),
+            : const Text(ScreenCopy.scanRequest),
         trailing: trailing,
       ),
       body: SafeArea(
@@ -92,7 +92,7 @@ class SharedScanPresentation extends StatelessWidget {
       bottomNavigationBar: HazeActionDock(
         key: const ValueKey('shared-scan-action-dock'),
         child: HazeButton(
-          label: 'Cancel',
+          label: ScreenCopy.cancel,
           kind: HazeButtonKind.secondary,
           onPressed: cancelEnabled ? onCancel : null,
         ),
@@ -130,7 +130,7 @@ class SharedScanViewport extends StatelessWidget {
         : Theme.of(context).textTheme.bodyMedium;
     final semanticsLabel = contextLabel == null
         ? message
-        : '$contextLabel. $message';
+        : ScreenCopy.scanSemantics(contextLabel!, message);
     return Semantics(
       container: true,
       liveRegion: true,

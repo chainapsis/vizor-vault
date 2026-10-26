@@ -8,6 +8,14 @@ enum ConnectionSetting { on, off, unknown }
 
 enum UsbDebuggingSetting { on, unknown }
 
+enum ConnectionWarningCause {
+  airplaneModeOff,
+  wifiOn,
+  bluetoothOn,
+  usbDebuggingOn,
+  settingsUnknown,
+}
+
 final class ConnectionObservation {
   const ConnectionObservation({
     required this.support,
@@ -65,17 +73,18 @@ final class ConnectionObservation {
     );
   }
 
-  String? get warning {
-    if (support != ConnectionSupport.observed) return null;
-    final causes = [
-      if (airplaneMode == ConnectionSetting.off) 'Airplane Mode is off.',
-      if (wifi == ConnectionSetting.on) 'Wi-Fi is on.',
-      if (bluetooth == ConnectionSetting.on) 'Bluetooth is on.',
-      if (usbDebugging == UsbDebuggingSetting.on) 'USB debugging is on.',
+  Set<ConnectionWarningCause> get warningCauses {
+    if (support != ConnectionSupport.observed) return const {};
+    return Set.unmodifiable({
+      if (airplaneMode == ConnectionSetting.off)
+        ConnectionWarningCause.airplaneModeOff,
+      if (wifi == ConnectionSetting.on) ConnectionWarningCause.wifiOn,
+      if (bluetooth == ConnectionSetting.on) ConnectionWarningCause.bluetoothOn,
+      if (usbDebugging == UsbDebuggingSetting.on)
+        ConnectionWarningCause.usbDebuggingOn,
       if ([airplaneMode, wifi, bluetooth].contains(ConnectionSetting.unknown))
-        'Some connection settings could not be checked.',
-    ];
-    return causes.isEmpty ? null : causes.join(' ');
+        ConnectionWarningCause.settingsUnknown,
+    });
   }
 }
 

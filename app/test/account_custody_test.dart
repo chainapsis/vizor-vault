@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/vault_copy.dart';
 import 'package:vault/data/qr_lifetime.dart';
 
 import 'dart:async';
@@ -261,7 +262,7 @@ void main() {
       account.onReveal = () =>
           Future.error(const NativeFailure('vault_expired'));
       await app.revealAccount();
-      expect(app.accountMessage, contains('expired'));
+      expect(AppCopy.optional(app.accountMessage), contains('expired'));
       expect(app.accountAcknowledged, isFalse);
       expect(account.cancellations, account.reveals);
     },
@@ -280,7 +281,7 @@ void main() {
       // Untimed and timed admissions cannot be guessed from a Dart timer.
       response.completeError(const NativeFailure('vault_expired'));
       await pending;
-      expect(app.accountMessage, contains('expired'));
+      expect(AppCopy.optional(app.accountMessage), contains('expired'));
       expect(account.cancellations, account.reveals);
       expect(app.accountDisplay, isNull);
     },
@@ -335,7 +336,7 @@ void main() {
     expect(app.accountDisplay, isNull);
     expect(display.isClosed, isTrue);
     expect(account.cancellations, account.reveals);
-    expect(app.accountMessage, contains('expired'));
+    expect(AppCopy.optional(app.accountMessage), contains('expired'));
     expect(app.accountAcknowledged, isFalse);
     expect(app.accountBusy, isFalse);
   });

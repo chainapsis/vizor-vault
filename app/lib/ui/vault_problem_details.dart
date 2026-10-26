@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'copy/screen_copy.dart';
 import 'vault_problem.dart';
 import 'task_components.dart';
 
@@ -14,7 +15,7 @@ class VaultProblemDetails extends StatelessWidget {
     final details = content(problem);
     return details == null
         ? const SizedBox.shrink()
-        : HazeDetailsRow(label: 'Details for support', child: details);
+        : HazeDetailsRow(label: ScreenCopy.detailsForSupport, child: details);
   }
 
   static Widget? content(VaultProblem problem) {
@@ -42,33 +43,37 @@ class VaultProblemDetails extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (problem.requiresRestart)
-          const Text(
-            'Checking wallet access does not show recovery words or sign a transaction.',
-          ),
-        if (entryCode != null) Text('Vault inspection error: $entryCode'),
+          const Text(ScreenCopy.walletAccessCheckLimit),
+        if (entryCode != null) Text(ScreenCopy.vaultInspectionError(entryCode)),
         if (entryDiagnostic != null)
           Text(
-            'Vault inspection diagnostic: ${entryDiagnostic.phase} / '
-            '${entryDiagnostic.reason}',
+            ScreenCopy.vaultInspectionDiagnostic(
+              entryDiagnostic.phase,
+              entryDiagnostic.reason,
+            ),
           ),
-        if (primaryCode != null) Text('Phrase error code: $primaryCode'),
+        if (primaryCode != null) Text(ScreenCopy.phraseErrorCode(primaryCode)),
         if (primaryDiagnostic != null)
           Text(
-            'Phrase diagnostic: ${primaryDiagnostic.phase} / '
-            '${primaryDiagnostic.reason}',
+            ScreenCopy.phraseDiagnostic(
+              primaryDiagnostic.phase,
+              primaryDiagnostic.reason,
+            ),
           ),
         if (inventoryDiagnostic != null)
           Text(
-            'Storage inspection diagnostic: ${inventoryDiagnostic.phase} / '
-            '${inventoryDiagnostic.reason}',
+            ScreenCopy.storageInspectionDiagnostic(
+              inventoryDiagnostic.phase,
+              inventoryDiagnostic.reason,
+            ),
           ),
-        if (code != null) Text('Code: ${code.wireId}'),
+        if (code != null) Text(ScreenCopy.supportCode(code.wireId)),
         if (retirementDiagnostic != null) ...[
-          Text('Removal phase: ${retirementDiagnostic.phase}'),
+          Text(ScreenCopy.removalPhase(retirementDiagnostic.phase)),
           if (retirementDiagnostic.osStatus case final status?)
-            Text('Keychain OSStatus: $status'),
+            Text(ScreenCopy.keychainStatus(status)),
           if (retirementDiagnostic.nativeStatus case final status?)
-            Text('Native status: $status'),
+            Text(ScreenCopy.nativeStatus(status)),
         ],
       ],
     );

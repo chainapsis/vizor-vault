@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../data/review.dart';
+import 'copy/app_copy.dart';
+import 'copy/model_copy.dart';
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'vault_controller.dart';
@@ -65,7 +68,9 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     builder: (context, _) {
       final controller = widget.controller;
       if (controller.covered) {
-        return const Scaffold(body: Center(child: Text('Review hidden')));
+        return const Scaffold(
+          body: Center(child: Text(ScreenCopy.reviewHidden)),
+        );
       }
       final review = controller.review;
       final formattedAmount = formatZat(
@@ -86,11 +91,11 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
           leading: widget.onExit == null
               ? null
               : IconButton(
-                  tooltip: 'Back to preview',
+                  tooltip: ScreenCopy.backToPreview,
                   onPressed: widget.onExit,
                   icon: const Icon(Icons.arrow_back),
                 ),
-          title: const Text('Synthetic review'),
+          title: const Text(ScreenCopy.syntheticReview),
         ),
         body: SafeArea(
           child: Center(
@@ -113,12 +118,10 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     ],
                     if (controller.scanHandle case final handle?) ...[
                       Text(
-                        'Scan synthetic request',
+                        ScreenCopy.scanSyntheticRequest,
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
-                      const Text(
-                        'Only the bundled synthetic test account is supported.',
-                      ),
+                      const Text(ScreenCopy.syntheticAccountOnly),
                       const SizedBox(height: 12),
                       SizedBox(
                         height: 280,
@@ -137,26 +140,29 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                       ),
                       Text(
                         controller.expectedFragments == 0
-                            ? 'Waiting for QR frames…'
-                            : '${controller.uniqueFragments} unique frames · ${controller.expectedFragments} source parts',
+                            ? ScreenCopy.waitingForQrFrames
+                            : ScreenCopy.receivedQrFrames(
+                                controller.uniqueFragments,
+                                controller.expectedFragments,
+                              ),
                       ),
                       OutlinedButton(
                         onPressed: controller.cancel,
-                        child: const Text('Cancel scan'),
+                        child: const Text(ScreenCopy.cancelScan),
                       ),
                     ] else if (review == null) ...[
                       FilledButton(
                         onPressed: controller.busy
                             ? null
                             : controller.startScan,
-                        child: const Text('Scan QR request'),
+                        child: const Text(ScreenCopy.scanQrRequest),
                       ),
                       const SizedBox(height: 12),
                       OutlinedButton(
                         onPressed: controller.busy
                             ? null
                             : controller.loadRequest,
-                        child: const Text('Load synthetic signing request'),
+                        child: const Text(ScreenCopy.loadSyntheticRequest),
                       ),
                     ] else ...[
                       Semantics(
@@ -202,62 +208,65 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Synthetic transaction',
+                        ScreenCopy.syntheticTransaction,
                         style: Theme.of(context).textTheme.labelMedium,
                       ),
                       const SizedBox(height: 16),
                       const _EvidenceNotice(),
                       const SizedBox(height: 22),
                       _field(
-                        'Recipient',
+                        ScreenCopy.recipientLabel,
                         review.external['address'] as String,
                         technical: true,
                       ),
                       const Divider(height: 28),
-                      _field('Fee', formatZat(review.fields['fee_zat'] as int)),
                       _field(
-                        'Change',
+                        ScreenCopy.fee,
+                        formatZat(review.fields['fee_zat'] as int),
+                      ),
+                      _field(
+                        ScreenCopy.change,
                         formatZat(review.change['amount_zat'] as int),
                       ),
                       _field(
-                        'Change address',
+                        ScreenCopy.changeAddressLabel,
                         review.change['address'] as String,
                         technical: true,
                       ),
-                      _field('Memo', review.memoText),
+                      _field(ScreenCopy.memo, review.memoText),
                       ExpansionTile(
-                        title: const Text('Inspect all 512 memo bytes'),
+                        title: const Text(ScreenCopy.inspectAllMemoBytes),
                         children: [
                           _field(
-                            'Hexadecimal',
+                            ScreenCopy.hexadecimal,
                             review.memoHex,
                             technical: true,
                           ),
                         ],
                       ),
                       _field(
-                        'Expiry height',
+                        ScreenCopy.expiryHeight,
                         '${review.fields['expiry_height']}',
                       ),
                       _field(
-                        'Network / pool',
+                        ScreenCopy.networkAndPool,
                         '${review.fields['network']} / ${review.fields['pool']}',
                       ),
                       ExpansionTile(
-                        title: const Text('Technical bindings'),
+                        title: const Text(ScreenCopy.technicalBindings),
                         children: [
                           _field(
-                            'Review hash',
+                            ScreenCopy.reviewHash,
                             review.reviewHash,
                             technical: true,
                           ),
                           _field(
-                            'Request digest',
+                            ScreenCopy.requestDigest,
                             review.requestDigest,
                             technical: true,
                           ),
                           _field(
-                            'Effect hash',
+                            ScreenCopy.effectHash,
                             review.effectHash,
                             technical: true,
                           ),
@@ -267,12 +276,12 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                       FilledButton.icon(
                         onPressed: null,
                         icon: const Icon(Icons.lock_outline),
-                        label: const Text('Signing unavailable'),
+                        label: const Text(ScreenCopy.signingUnavailable),
                       ),
                       const SizedBox(height: 12),
                       OutlinedButton(
                         onPressed: controller.cancel,
-                        child: const Text('Discard request'),
+                        child: const Text(ScreenCopy.discardRequest),
                       ),
                     ],
                     if (controller.busy)
@@ -281,7 +290,10 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                         child: Center(child: CircularProgressIndicator()),
                       ),
                     if (controller.error case final error?)
-                      _field('Unable to continue', error),
+                      _field(
+                        ScreenCopy.unableToContinue,
+                        AppCopy.message(error),
+                      ),
                   ],
                 ),
               ),
@@ -300,7 +312,7 @@ class _EvidenceNotice extends StatelessWidget {
   Widget build(BuildContext context) => const HazeNotice(
     tone: HazeNoticeTone.info,
     icon: Icons.science_outlined,
-    title: 'Test fixture only',
-    body: 'No vault, recovery, authorization, or signing is available.',
+    title: ScreenCopy.testFixtureOnly,
+    body: ScreenCopy.testFixtureLimitation,
   );
 }

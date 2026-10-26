@@ -14,6 +14,7 @@ import '../data/unified_scan_service.dart';
 import '../data/qr_lifetime.dart';
 import '../data/signer_network.dart';
 import '../data/spend_review.dart';
+import 'copy/controller_messages.dart';
 import 'request_controller.dart';
 import 'private_operation.dart';
 
@@ -180,22 +181,30 @@ final class SharedRequestController extends ChangeNotifier {
     _events = _service.events.listen(_acceptEvent, onError: _acceptEventError);
   }
 
-  static const expiredMessage =
-      'Request expired. Scan it again to start a new review.';
-  static const cleanupMessage =
-      'Vizor Vault could not finish closing this step. Close and reopen the app.';
-  static const walletAccessMessage =
-      'Could not open your wallet on this phone. Review recovery steps before trying again.';
-  static const wrongNetworkMessage =
-      'The signing network could not be verified.';
-  static const resourceLimitMessage =
-      'This request exceeds the supported limits. Return to your wallet app to prepare a new request.';
-  static const unsupportedAddressMessage =
-      'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.';
-  static const consensusBranchExpiryMessage =
-      'This transaction expires before the selected network upgrade starts. Return to your wallet app to prepare a new request.';
-  static const cameraUnavailableMessage =
-      'Camera access is unavailable. Try scanning again.';
+  static const expiredMessage = ControllerMessage(
+    ControllerMessageCode.requestExpired,
+  );
+  static const cleanupMessage = ControllerMessage(
+    ControllerMessageCode.sharedCleanupUnconfirmed,
+  );
+  static const walletAccessMessage = ControllerMessage(
+    ControllerMessageCode.walletAccessFailed,
+  );
+  static const wrongNetworkMessage = ControllerMessage(
+    ControllerMessageCode.signingNetworkUnverified,
+  );
+  static const resourceLimitMessage = ControllerMessage(
+    ControllerMessageCode.requestResourceLimit,
+  );
+  static const unsupportedAddressMessage = ControllerMessage(
+    ControllerMessageCode.saplingUnsupported,
+  );
+  static const consensusBranchExpiryMessage = ControllerMessage(
+    ControllerMessageCode.consensusBranchExpiry,
+  );
+  static const cameraUnavailableMessage = ControllerMessage(
+    ControllerMessageCode.cameraAccessRetry,
+  );
   static const _nativeCameraResultCodes = {
     'camera_inactive',
     'camera_invalid_frame',
@@ -209,10 +218,12 @@ final class SharedRequestController extends ChangeNotifier {
     'camera_start_failed',
     'camera_result_invalid',
   };
-  static const unconfirmedResponseMessage =
-      'Check your wallet app before signing this transaction again.';
-  static const unconfirmedVotingSignatureMessage =
-      'Check your wallet app before requesting another voting signature.';
+  static const unconfirmedResponseMessage = ControllerMessage(
+    ControllerMessageCode.unconfirmedSigningResponse,
+  );
+  static const unconfirmedVotingSignatureMessage = ControllerMessage(
+    ControllerMessageCode.unconfirmedVotingSignature,
+  );
 
   final SharedSpendService _service;
   final CameraService _camera;
@@ -260,7 +271,7 @@ final class SharedRequestController extends ChangeNotifier {
   SharedSpendEvent? _inactiveEvent;
 
   RequestPhase phase = RequestPhase.idle;
-  String? message;
+  ControllerMessage? message;
   int uniqueFragments = 0;
   int expectedFragments = 0;
 
@@ -331,10 +342,10 @@ final class SharedRequestController extends ChangeNotifier {
       (_retainedResponseLifetime is UntimedQrLifetime ||
           (_retainedResponseDeadline != null &&
               _now() < _retainedResponseDeadline!));
-  String get unconfirmedResponseMessageForCurrent =>
+  ControllerMessage get unconfirmedResponseMessageForCurrent =>
       _hasUnconfirmedVotingSignature
-          ? unconfirmedVotingSignatureMessage
-          : unconfirmedResponseMessage;
+      ? unconfirmedVotingSignatureMessage
+      : unconfirmedResponseMessage;
   CustodyFault? get custodyFault => _custodyFault;
   NativeSupportDiagnostic? get supportDiagnostic => _supportDiagnostic;
   ResponseFailureBoundary? get responseFailureBoundary =>
@@ -380,8 +391,8 @@ final class SharedRequestController extends ChangeNotifier {
       phase == RequestPhase.scanning ? _operation?.session?.handle : null;
   String? get stableScanHandle =>
       const {RequestPhase.scanning, RequestPhase.verifying}.contains(phase)
-          ? _operation?.session?.handle
-          : null;
+      ? _operation?.session?.handle
+      : null;
   bool get showsUnifiedScanPresentation =>
       stableScanHandle != null &&
       const {RequestPhase.scanning, RequestPhase.verifying}.contains(phase);
@@ -717,12 +728,14 @@ final class SharedRequestController extends ChangeNotifier {
         identical(_operation, current) &&
         _generation == adoption._generation) {
       final terminalCode = adoption._terminalCode;
-      final visibleFailure =
-          terminalCode == null ? failure : NativeFailure(terminalCode);
+      final visibleFailure = terminalCode == null
+          ? failure
+          : NativeFailure(terminalCode);
       if (visibleFailure != null) _recordVisibleFailure(visibleFailure);
       await close(
-        message:
-            visibleFailure == null ? null : _failureMessage(visibleFailure),
+        message: visibleFailure == null
+            ? null
+            : _failureMessage(visibleFailure),
         terminal: true,
       );
     }
@@ -750,10 +763,9 @@ final class SharedRequestController extends ChangeNotifier {
     uniqueFragments = adoption._progress.uniqueFragments;
     expectedFragments = adoption._progress.expectedFragments;
     message = null;
-    phase =
-        adoption._state == UnifiedRequestState.scanning
-            ? RequestPhase.scanning
-            : RequestPhase.verifying;
+    phase = adoption._state == UnifiedRequestState.scanning
+        ? RequestPhase.scanning
+        : RequestPhase.verifying;
     _setAdoptionBudget(prepared._deadline);
     _notify();
     if (adoption._state == UnifiedRequestState.scanReady) {
@@ -839,10 +851,9 @@ final class SharedRequestController extends ChangeNotifier {
       throw const NativeFailure('invalid_shared_spend_session');
     }
     final maximumDeadline = _now() + maximumLifetime.remaining;
-    final deadline =
-        adoption._deadline! < maximumDeadline
-            ? adoption._deadline!
-            : maximumDeadline;
+    final deadline = adoption._deadline! < maximumDeadline
+        ? adoption._deadline!
+        : maximumDeadline;
     if (_now() >= deadline) throw const NativeFailure('expired');
     return deadline;
   }
@@ -884,15 +895,18 @@ final class SharedRequestController extends ChangeNotifier {
       if (_disposed || generation != _generation) return;
       if (!permitted) {
         phase = RequestPhase.idle;
-        message =
-            'Camera permission is required. Allow it in settings and retry.';
+        message = const ControllerMessage(
+          ControllerMessageCode.cameraPermissionRequired,
+        );
         _notify();
         return;
       }
     } catch (_) {
       if (!_disposed && generation == _generation) {
         phase = RequestPhase.idle;
-        message = 'Camera access is unavailable. Return to this app and retry.';
+        message = const ControllerMessage(
+          ControllerMessageCode.cameraAccessReturnAndRetry,
+        );
         _notify();
       }
       return;
@@ -971,18 +985,17 @@ final class SharedRequestController extends ChangeNotifier {
             _wrapperCameraResultCodes.contains(error));
     final supportCode = exactFailure
         ? switch (error) {
-          'camera_start_failed' => 'camera_unavailable',
-          'camera_result_invalid' => 'invalid_camera_result',
-          _ => error,
-        }
+            'camera_start_failed' => 'camera_unavailable',
+            'camera_result_invalid' => 'invalid_camera_result',
+            _ => error,
+          }
         : 'invalid_camera_result';
     _responseFailureCode = supportCode;
     unawaited(
       close(
-        message:
-            exactFailure && error == 'camera_resource_limit'
-                ? resourceLimitMessage
-                : cameraUnavailableMessage,
+        message: exactFailure && error == 'camera_resource_limit'
+            ? resourceLimitMessage
+            : cameraUnavailableMessage,
       ),
     );
   }
@@ -1009,10 +1022,9 @@ final class SharedRequestController extends ChangeNotifier {
       }
       unawaited(
         close(
-          message:
-              current.revokedWhileSigning
-                  ? 'Signing stopped. Scan a new request when you are ready.'
-                  : 'Request closed. Start a new scan when you are ready.',
+          message: current.revokedWhileSigning
+              ? const ControllerMessage(ControllerMessageCode.signingStopped)
+              : const ControllerMessage(ControllerMessageCode.requestClosed),
         ),
       );
       return;
@@ -1169,8 +1181,9 @@ final class SharedRequestController extends ChangeNotifier {
           }
           current.stagedFinalCandidate = false;
           if (current.id != response.id) current.responseIsVoting = false;
-          final retainedReview =
-              current.id == response.id ? current.responseReview : null;
+          final retainedReview = current.id == response.id
+              ? current.responseReview
+              : null;
           current.canonicalRound = true;
           current.id = response.id;
           _publishResponse(
@@ -1205,10 +1218,11 @@ final class SharedRequestController extends ChangeNotifier {
         event.network != _expectedNetwork) {
       unawaited(
         close(
-          message:
-              event.network != _expectedNetwork
-                  ? wrongNetworkMessage
-                  : 'The request could not be verified. Scan it again.',
+          message: event.network != _expectedNetwork
+              ? wrongNetworkMessage
+              : const ControllerMessage(
+                  ControllerMessageCode.requestVerificationRescan,
+                ),
         ),
       );
       return;
@@ -1228,8 +1242,11 @@ final class SharedRequestController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> _rejectCurrentEvent() =>
-      close(message: 'The request could not be verified. Scan it again.');
+  Future<void> _rejectCurrentEvent() => close(
+    message: const ControllerMessage(
+      ControllerMessageCode.requestVerificationRescan,
+    ),
+  );
 
   void _publishResponse(
     _SharedRequestOperation current,
@@ -1344,9 +1361,8 @@ final class SharedRequestController extends ChangeNotifier {
       final outcome = await Future.any<_FinishOutcome>([
         raw.then<_FinishOutcome>(
           _FinishCompleted.new,
-          onError:
-              (Object failure, StackTrace stackTrace) =>
-                  _FinishFailed(failure, stackTrace),
+          onError: (Object failure, StackTrace stackTrace) =>
+              _FinishFailed(failure, stackTrace),
         ),
         current.cleanupStarted.future.then<_FinishOutcome>(
           (_) => const _FinishClosing(),
@@ -1487,8 +1503,7 @@ final class SharedRequestController extends ChangeNotifier {
     _responseFailureBoundary = boundary;
     _responseFailureCode = _boundedResponseFailureCode(failure.code);
     return close(
-      message:
-          'The response is hidden. Check your wallet app before signing again.',
+      message: const ControllerMessage(ControllerMessageCode.responseHidden),
     );
   }
 
@@ -1561,7 +1576,7 @@ final class SharedRequestController extends ChangeNotifier {
     }
   }
 
-  Future<void> close({String? message, bool terminal = false}) {
+  Future<void> close({ControllerMessage? message, bool terminal = false}) {
     if (terminal) {
       _retainedResponseTimer?.cancel();
       _signedResponseExpired = false;
@@ -1608,20 +1623,17 @@ final class SharedRequestController extends ChangeNotifier {
     _responseSource = null;
     uniqueFragments = 0;
     expectedFragments = 0;
-    this.message =
-        _hasUnconfirmedResponse
-            ? unconfirmedResponseMessageForCurrent
-            : message;
+    this.message = _hasUnconfirmedResponse
+        ? unconfirmedResponseMessageForCurrent
+        : message;
 
     if (current == null) {
-      _settledOutcome =
-          _cleanupFault || _custodyFault != null
-              ? PrivateCloseOutcome.failed
-              : PrivateCloseOutcome.released;
-      phase =
-          _cleanupFault || _custodyFault != null
-              ? RequestPhase.blocked
-              : RequestPhase.idle;
+      _settledOutcome = _cleanupFault || _custodyFault != null
+          ? PrivateCloseOutcome.failed
+          : PrivateCloseOutcome.released;
+      phase = _cleanupFault || _custodyFault != null
+          ? RequestPhase.blocked
+          : RequestPhase.idle;
       _notify();
       return Future<void>.value();
     }
@@ -1718,21 +1730,19 @@ final class SharedRequestController extends ChangeNotifier {
     }
     if (failed) _cleanupFault = true;
     if (identical(_operation, current)) {
-      _operation =
-          !failed && retainOwner
-              ? (_SharedRequestOperation(current.id)
-                ..canonicalRound = true
-                ..retainedOwner = true
-                ..responseReview = current.responseReview
-                ..responseIsVoting = current.responseIsVoting)
-              : null;
+      _operation = !failed && retainOwner
+          ? (_SharedRequestOperation(current.id)
+              ..canonicalRound = true
+              ..retainedOwner = true
+              ..responseReview = current.responseReview
+              ..responseIsVoting = current.responseIsVoting)
+          : null;
     }
     if (failed || !retainOwner) _retainedResponseTimer?.cancel();
     _custodyFault ??= current.terminalFault;
-    phase =
-        _cleanupFault || _custodyFault != null
-            ? RequestPhase.blocked
-            : RequestPhase.idle;
+    phase = _cleanupFault || _custodyFault != null
+        ? RequestPhase.blocked
+        : RequestPhase.idle;
     if (_cleanupFault) {
       message = cleanupMessage;
     } else if (_hasUnconfirmedResponse) {
@@ -1741,12 +1751,11 @@ final class SharedRequestController extends ChangeNotifier {
       message = walletAccessMessage;
     }
     _recordProtectedReadReturn(current);
-    _settledOutcome =
-        _cleanupFault || _custodyFault != null
-            ? PrivateCloseOutcome.failed
-            : _operation == null
-            ? PrivateCloseOutcome.released
-            : PrivateCloseOutcome.retainedResponse;
+    _settledOutcome = _cleanupFault || _custodyFault != null
+        ? PrivateCloseOutcome.failed
+        : _operation == null
+        ? PrivateCloseOutcome.released
+        : PrivateCloseOutcome.retainedResponse;
     _notify();
     done.complete();
   }
@@ -1763,8 +1772,8 @@ final class SharedRequestController extends ChangeNotifier {
     }
     current.readReturn =
         failure is NativeFailure && NativeFailureInfo(failure).deferred
-            ? ProtectedReadReturn.notAdmitted
-            : ProtectedReadReturn.returned;
+        ? ProtectedReadReturn.notAdmitted
+        : ProtectedReadReturn.returned;
     if (current.readReturn == ProtectedReadReturn.returned) {
       ++_protectedReadSerial;
     }
@@ -1819,36 +1828,35 @@ final class SharedRequestController extends ChangeNotifier {
         failure.code == 'storage') {
       _cleanupFault = true;
     }
-    phase =
-        _cleanupFault || _custodyFault != null
-            ? RequestPhase.blocked
-            : RequestPhase.idle;
-    message =
-        _cleanupFault
-            ? cleanupMessage
-            : _custodyFault != null
-            ? walletAccessMessage
-            : current.revokedWhileSigning
-            ? _failureMessage(failure, signing: true)
-            : 'Request closed. Start a new scan when you are ready.';
+    phase = _cleanupFault || _custodyFault != null
+        ? RequestPhase.blocked
+        : RequestPhase.idle;
+    message = _cleanupFault
+        ? cleanupMessage
+        : _custodyFault != null
+        ? walletAccessMessage
+        : current.revokedWhileSigning
+        ? _failureMessage(failure, signing: true)
+        : const ControllerMessage(ControllerMessageCode.requestClosed);
     _notify();
   }
 
-  String _failureMessage(
+  ControllerMessage _failureMessage(
     Object failure, {
     bool signing = false,
   }) => switch (failure) {
     NativeFailure(code: 'expired') => expiredMessage,
     NativeFailure(code: 'denied') =>
       signing
-          ? 'Signing was not approved. Scan a new request when you are ready.'
-          : 'This request was not approved. Scan a new request when you are ready.',
+          ? const ControllerMessage(ControllerMessageCode.signingNotApproved)
+          : const ControllerMessage(ControllerMessageCode.requestNotApproved),
     NativeFailure(code: 'cancelled') =>
       signing
-          ? 'Signing stopped. Scan a new request when you are ready.'
-          : 'This request was stopped. Start a new scan when you are ready.',
-    NativeFailure(code: 'camera_permission') =>
-      'Camera permission is required. Allow it in settings and retry.',
+          ? const ControllerMessage(ControllerMessageCode.signingStopped)
+          : const ControllerMessage(ControllerMessageCode.requestStopped),
+    NativeFailure(code: 'camera_permission') => const ControllerMessage(
+      ControllerMessageCode.cameraPermissionRequired,
+    ),
     NativeFailure(code: 'network_mismatch') => wrongNetworkMessage,
     NativeFailure(code: 'resource_limit') when !signing => resourceLimitMessage,
     NativeFailure(code: 'unsupported_address') when !signing =>
@@ -1858,8 +1866,12 @@ final class SharedRequestController extends ChangeNotifier {
     CustodyFault() => walletAccessMessage,
     _ =>
       signing
-          ? 'Signed response unavailable. Check your wallet app before signing again.'
-          : 'The request could not be verified. Try scanning again.',
+          ? const ControllerMessage(
+              ControllerMessageCode.signedResponseUnavailable,
+            )
+          : const ControllerMessage(
+              ControllerMessageCode.requestVerificationRetry,
+            ),
   };
 
   void _observeLifetime(
@@ -1988,7 +2000,7 @@ final class SharedRequestController extends ChangeNotifier {
       _recordVisibleFailure(const NativeFailure('inactive'));
       unawaited(
         close(
-          message: 'Request closed. Start a new scan when you are ready.',
+          message: const ControllerMessage(ControllerMessageCode.requestClosed),
         ),
       );
     } else if (state == AppLifecycleState.inactive) {

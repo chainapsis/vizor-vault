@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
+import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/address_service.dart';
@@ -533,7 +535,10 @@ Future<void> _captureUnifiedSurfaces(
   expect(app.stage, AppStage.unifiedScan);
   expect(find.byType(SharedScanPresentation), findsOneWidget);
   expect(find.text('Scan request'), findsOneWidget);
-  expect(find.text(UnifiedScanController.guidance), findsOneWidget);
+  expect(
+    find.text(controllerMessageText(UnifiedScanController.guidance)),
+    findsOneWidget,
+  );
   await _captureFullRange(
     tester,
     boundary: boundary,
@@ -562,7 +567,10 @@ Future<void> _captureUnifiedSurfaces(
   );
   await tester.pump();
   expect(app.unified.phase, UnifiedScanPhase.scanning);
-  expect(find.text(UnifiedScanController.unsupportedMessage), findsOneWidget);
+  expect(
+    find.text(controllerMessageText(UnifiedScanController.unsupportedMessage)),
+    findsOneWidget,
+  );
   await _captureFullRange(
     tester,
     boundary: boundary,

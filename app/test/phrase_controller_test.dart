@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/vault_copy.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -76,7 +77,7 @@ void main() {
       app.acknowledgePhrase(true);
       await app.launchPhraseView();
       expect(phrase.launches.single, matches(RegExp(r'^[a-f0-9]{64}$')));
-      expect(app.phraseMessage, 'Recovery words hidden.');
+      expect(AppCopy.optional(app.phraseMessage), 'Recovery words hidden.');
       expect(app.phraseAcknowledged, isFalse);
       expect(app.stage, AppStage.phraseView);
       await app.launchPhraseView();
@@ -155,7 +156,7 @@ void main() {
 
       await app.launchPhraseView();
 
-      expect(app.phraseMessage, 'Recovery word viewing cancelled.');
+      expect(AppCopy.optional(app.phraseMessage), 'Recovery word viewing cancelled.');
       expect(phrase.cancellations, isEmpty);
       expect(app.stage, AppStage.storageBlocked);
       final problem = app.storageProblem;
@@ -290,7 +291,7 @@ void main() {
       result.complete(PhraseOutcome.closed);
       await viewing;
       expect(app.stage, AppStage.phraseView);
-      expect(app.phraseMessage, isNull);
+      expect(AppCopy.optional(app.phraseMessage), isNull);
       expect(app.phraseAcknowledged, isTrue);
     },
   );
@@ -314,7 +315,7 @@ void main() {
     oldCleanup.completeError(const NativeFailure('vault_storage'));
     await viewing;
     expect(app.stage, AppStage.phraseView);
-    expect(app.phraseMessage, isNull);
+    expect(AppCopy.optional(app.phraseMessage), isNull);
     expect(app.phraseAcknowledged, isTrue);
   });
 
@@ -332,7 +333,7 @@ void main() {
       result.complete(PhraseOutcome.closed);
       await viewing;
       expect(phrase.cancellations, phrase.launches);
-      expect(app.phraseMessage, isNull);
+      expect(AppCopy.optional(app.phraseMessage), isNull);
     },
   );
 }

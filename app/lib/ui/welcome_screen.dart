@@ -2,6 +2,8 @@ import '../data/signer_network.dart';
 
 import 'package:flutter/material.dart';
 
+import 'copy/model_copy.dart';
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'scroll_affordance.dart';
@@ -60,17 +62,21 @@ class WelcomeScreen extends StatelessWidget {
                               if (kSignerNetwork == 'testnet') ...[
                                 const SizedBox(height: 12),
                                 HazeScopeLine(
-                                  labels: [kSignerNetworkLabel],
-                                  cautionLabels: {kSignerNetworkLabel},
+                                  labels: [
+                                    signerNetworkState.signerNetworkLabel,
+                                  ],
+                                  cautionLabels: {
+                                    signerNetworkState.signerNetworkLabel,
+                                  },
                                 ),
                               ],
                               const SizedBox(height: 32),
                               Semantics(
                                 header: true,
-                                label: 'Privacy by default',
+                                label: ScreenCopy.privacyByDefault,
                                 excludeSemantics: true,
                                 child: Text(
-                                  'Privacy\nby default',
+                                  ScreenCopy.privacyByDefaultStacked,
                                   textAlign: TextAlign.center,
                                   style: HazeType.brand.copyWith(
                                     color: Theme.of(context)
@@ -95,7 +101,7 @@ class WelcomeScreen extends StatelessWidget {
                                 child: HazeButton(
                                   key: const ValueKey('welcome-create'),
                                   onPressed: onCreate,
-                                  label: 'Create wallet',
+                                  label: ScreenCopy.createWallet,
                                 ),
                               ),
                               const SizedBox(height: 4),
@@ -105,7 +111,7 @@ class WelcomeScreen extends StatelessWidget {
                                   key: const ValueKey('welcome-restore'),
                                   onPressed: onRestore,
                                   kind: HazeButtonKind.secondary,
-                                  label: 'Restore wallet',
+                                  label: ScreenCopy.restoreWallet,
                                 ),
                               ),
                             ],
@@ -126,7 +132,7 @@ class WelcomeScreen extends StatelessWidget {
               height: 48,
               child: IconButton(
                 key: const ValueKey('welcome-settings'),
-                tooltip: 'Settings',
+                tooltip: ScreenCopy.settings,
                 onPressed: onSettings,
                 icon: const Icon(Icons.settings_outlined),
               ),

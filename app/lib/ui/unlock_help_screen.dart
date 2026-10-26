@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'action_dock.dart';
 import 'app_controller.dart';
+import 'copy/app_copy.dart';
+import 'copy/screen_copy.dart';
 import 'haze_components.dart';
 import 'task_components.dart';
 
@@ -16,63 +18,62 @@ class UnlockHelpScreen extends StatelessWidget {
     final android = Theme.of(context).platform == TargetPlatform.android;
     final causes = [
       (
-        'Unlocking didn’t finish',
+        ScreenCopy.unlockingDidNotFinish,
         android
-            ? 'Tap Unlock wallet and enter your phone’s PIN, pattern or password.'
-            : 'Tap Unlock wallet and enter your phone’s passcode.',
+            ? ScreenCopy.unlockAndroidInstruction
+            : ScreenCopy.unlockIosInstruction,
       ),
       (
         android
-            ? 'Screen lock is temporarily locked'
-            : 'The phone’s passcode is temporarily locked',
+            ? ScreenCopy.androidScreenLockTemporarilyLocked
+            : ScreenCopy.iosPasscodeTemporarilyLocked,
         android
-            ? 'Unlock this phone with your PIN, pattern or password, then come back and tap Unlock wallet.'
-            : 'Unlock this phone from its Lock Screen with your passcode, then come back and tap Unlock wallet.',
+            ? ScreenCopy.androidUnlockPhoneInstruction
+            : ScreenCopy.iosUnlockPhoneInstruction,
+      ),
+      (
+        android ? ScreenCopy.androidScreenLockOff : ScreenCopy.iosPasscodeOff,
+        ScreenCopy.screenLockRecoveryWarning,
       ),
       (
         android
-            ? 'Screen lock was turned off'
-            : 'The phone’s passcode was turned off',
-        'Keep your recovery backup. Turning screen lock back on may not restore access to this wallet.',
-      ),
-      (
+            ? ScreenCopy.forgotAndroidScreenLock
+            : ScreenCopy.forgotIosPasscode,
         android
-            ? 'I forgot this phone’s screen lock'
-            : 'I forgot this phone’s passcode',
-        android
-            ? 'Vizor Vault can’t reset your PIN, pattern or password. Keep your recovery backup and review Recovery options.'
-            : 'Vizor Vault can’t reset your phone’s passcode. Keep your recovery backup and review Recovery options.',
+            ? ScreenCopy.androidCannotResetScreenLock
+            : ScreenCopy.iosCannotResetPasscode,
       ),
     ];
     return Scaffold(
       appBar: hazeAppBar(
         context,
         leading: IconButton(
-          tooltip: 'Back',
+          tooltip: ScreenCopy.back,
           onPressed: controller.closeRecoveryGuide,
           icon: const Icon(Icons.arrow_back),
         ),
-        title: const Text('Trouble unlocking'),
+        title: const Text(ScreenCopy.troubleUnlocking),
       ),
       body: SafeArea(
         child: HazePage(
           child: HazeStatusPanel(
             centerContent: true,
             icon: Icons.lock_outline,
-            title: 'Try your screen lock again',
+            title: ScreenCopy.retryScreenLock,
             primary: const SizedBox.shrink(),
             secondary: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (controller.unlockHelpMessage case final message?)
-                  Semantics(liveRegion: true, child: Text(message)),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(AppCopy.message(message)),
+                  ),
                 for (final (title, detail) in causes)
                   HazeDetailsRow(label: title, child: Text(detail)),
                 const HazeDetailsRow(
-                  label: 'Recovery options',
-                  child: Text(
-                    'You can restore this wallet with your recovery words on another prepared offline phone. Keep this phone and your backup until you’ve checked that the restored account matches. Do not reinstall the app as a repair. Enter recovery words only in the offline signer’s recovery screen, never in your wallet app or a QR.',
-                  ),
+                  label: ScreenCopy.recoveryOptions,
+                  child: Text(ScreenCopy.recoveryOptionsDetail),
                 ),
               ],
             ),
@@ -81,7 +82,7 @@ class UnlockHelpScreen extends StatelessWidget {
       ),
       bottomNavigationBar: HazeActionDock(
         child: HazeButton(
-          label: 'Unlock wallet',
+          label: ScreenCopy.unlockWallet,
           onPressed: controller.canOpenRecoveryGuide
               ? controller.unlockFromHelp
               : null,

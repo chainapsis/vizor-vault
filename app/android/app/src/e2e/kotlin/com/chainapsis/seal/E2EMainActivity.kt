@@ -272,9 +272,9 @@ internal class E2EVaultAuthenticator(private val activity: E2EMainActivity) : Va
         if (source != null) value.put("source", source)
         events.add(value)
     }
-    override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
+    override fun authenticate(cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
         failure: (VaultFailureCode) -> Unit): AutoCloseable =
-        authenticateIntent(reason, { success(cipher) }, failure)
+        authenticateIntent(activity.getString(reason.resourceId), { success(cipher) }, failure)
 
     fun authenticateIntent(reason: String, success: () -> Unit,
         failure: (VaultFailureCode) -> Unit): AutoCloseable {

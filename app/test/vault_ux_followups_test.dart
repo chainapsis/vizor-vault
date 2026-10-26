@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/ui/copy/app_copy.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
+import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/native_service.dart';
@@ -215,7 +218,7 @@ void main() {
       expect(app.stage, AppStage.shell);
       expect(find.text('Ready to sign'), findsOneWidget);
       expect(
-        find.text(AppController.applicationSettingsFailureMessage),
+        find.text(AppCopy.message(AppController.applicationSettingsFailureMessage)),
         findsOneWidget,
       );
       await capture('application-settings-failed-home', ['Scan request']);
@@ -297,7 +300,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(app.requests.hasUnconfirmedResponse, isTrue);
       expect(
-        SharedRequestController.unconfirmedResponseMessage,
+        controllerMessageText(
+          SharedRequestController.unconfirmedResponseMessage,
+        ),
         'Check your wallet app before signing this transaction again.',
       );
       expect(
@@ -563,11 +568,19 @@ void main() {
 
     expect(app.requests.hasUnconfirmedResponse, isTrue);
     expect(
-      find.text(SharedRequestController.unconfirmedVotingSignatureMessage),
+      find.text(
+        controllerMessageText(
+          SharedRequestController.unconfirmedVotingSignatureMessage,
+        ),
+      ),
       findsOneWidget,
     );
     expect(
-      find.text(SharedRequestController.unconfirmedResponseMessage),
+      find.text(
+        controllerMessageText(
+          SharedRequestController.unconfirmedResponseMessage,
+        ),
+      ),
       findsNothing,
     );
     await tester.runAsync(() => app.requests.close(terminal: true));

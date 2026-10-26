@@ -2362,7 +2362,8 @@ final class IOSVaultCoordinator {
         do { custody = Custody(owner: root, use: try root.acquireUse(), ownsRoot: false) }
         catch { self.lifetime.cancel(ticket); finish(.failure(.busy)); return }
         self.read(ticket: ticket, intent: .networkEntry(begun.token), custody: custody,
-          admissionTicket: self.admission.ticket(), reason: "Unlock your wallet.", diagnostics: diagnostics, protectedStore: targetStore) { result in
+          admissionTicket: self.admission.ticket(), reason: IOSNativeCopy.unlockWalletAuthenticationReason,
+          diagnostics: diagnostics, protectedStore: targetStore) { result in
           switch result {
           case .success(.inventory): finish(.success(()))
           case .failure(let failure): finish(.failure(failure))
@@ -2577,7 +2578,7 @@ final class IOSVaultCoordinator {
         }
         let context = LAContext()
         context.touchIDAuthenticationAllowableReuseDuration = 0
-        context.localizedReason = "Unlock Vizor Vault."
+        context.localizedReason = IOSNativeCopy.unlockVaultAuthenticationReason
         let operation = Operation(ticket: ticket, intent: .read(.viewingInstall(owner)), custody: custody,
                                   context: context, diagnostics: diagnostics) { result in
           switch result {
@@ -2868,7 +2869,7 @@ final class IOSVaultCoordinator {
       let owner = IOSSharedSpendLeaseOwner(taking: &begun.lease, profile: binding.profile)
       read(ticket: ticket, intent: .sharedSpendFinish(owner), custody: custody,
            admissionTicket: admissionTicket,
-           reason: "Authenticate to sign the reviewed transaction.") { result in
+           reason: IOSNativeCopy.signingAuthenticationReason) { result in
         switch result {
         case .failure(let failure): completion(.failure(failure))
         case .success(.sharedSpendResponse(let lease, let response)):
@@ -3037,7 +3038,7 @@ final class IOSVaultCoordinator {
       let owner = IOSSigningRoundLeaseOwner(taking: &begun.lease)
       read(ticket: ticket, intent: .signingRoundFinish(owner), custody: custody,
            admissionTicket: admissionTicket,
-           reason: "Authenticate to sign the reviewed transaction.", diagnostics: diagnostics) { result in
+           reason: IOSNativeCopy.signingAuthenticationReason, diagnostics: diagnostics) { result in
         switch result {
         case .failure(let failure): completion(.failure(failure))
         case .success(.signingRoundResponse(let response, let lifetime)):
@@ -3203,7 +3204,7 @@ final class IOSVaultCoordinator {
       }
       read(ticket: ticket, intent: .sign(IOSSigningLeaseOwner(&lease.lease)), custody: custody,
            admissionTicket: admissionTicket,
-           reason: "Authenticate to sign the reviewed transaction.") { result in
+           reason: IOSNativeCopy.signingAuthenticationReason) { result in
         completion(result.map { _ in () })
       }
       retained = true
@@ -3457,7 +3458,7 @@ final class IOSVaultCoordinator {
           operation.context == nil else { completion(.failure(.busy)); return }
     let context = LAContext()
     context.touchIDAuthenticationAllowableReuseDuration = 0
-    context.localizedReason = "Unlock Vizor Vault to open this passphrase wallet."
+    context.localizedReason = IOSNativeCopy.passphraseAuthenticationReason
     operation.context = context
     operation.passphraseAttempt = completion
     let admissionTicket = admission.ticket()
@@ -3587,7 +3588,7 @@ final class IOSVaultCoordinator {
       }
       let owner = IOSPhraseOwner(id: id, deadline: deadline, handle: &begin.handle, conceal: conceal)
       read(ticket: ticket, intent: .phrase(owner), custody: custody, admissionTicket: admissionTicket,
-           reason: "Authenticate to view your recovery words.", diagnostics: diagnostics) { result in
+           reason: IOSNativeCopy.phraseAuthenticationReason, diagnostics: diagnostics) { result in
         switch result {
         case .failure(let failure): completion(.failure(failure))
         case .success(.phrase(let words)): completion(.success(words))

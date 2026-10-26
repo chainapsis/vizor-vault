@@ -7,6 +7,8 @@ import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/copy/app_messages.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
@@ -155,77 +157,72 @@ void main() {
     rigs.clear();
   });
 
-  test(
-    'request selection publishes no route until receipt and starts no second intake',
-    () async {
-      final rig = _Rig(selectionKind: 'request');
-      rigs.add(rig);
-      await rig.ready();
-      rig.unified.selectionReceipt = Completer<void>();
+  test('request selection publishes no route until receipt and starts no second intake', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    rig.unified.selectionReceipt = Completer<void>();
 
-      final opening = rig.app.openUnifiedScan();
-      await _flush();
-      expect(rig.app.stage, AppStage.unifiedScan);
-      expect(rig.unifiedCamera.permissions, 1);
-      expect(rig.requestCamera.permissions, 0);
-      rig.unified.emitCandidate();
-      await _flush();
-      expect(rig.app.stage, AppStage.unifiedScan);
-      expect(rig.app.requests.phase, RequestPhase.idle);
-      expect(rig.app.requests.hasOwner, isTrue);
-      expect(rig.request.starts, isEmpty);
+    final opening = rig.app.openUnifiedScan();
+    await _flush();
+    expect(rig.app.stage, AppStage.unifiedScan);
+    expect(rig.unifiedCamera.permissions, 1);
+    expect(rig.requestCamera.permissions, 0);
+    rig.unified.emitCandidate();
+    await _flush();
+    expect(rig.app.stage, AppStage.unifiedScan);
+    expect(rig.app.requests.phase, RequestPhase.idle);
+    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.request.starts, isEmpty);
 
-      rig.unified.selectionReceipt!.complete();
-      await opening;
-      await _flush();
-      expect(rig.app.stage, AppStage.requestReview);
-      expect(rig.app.requests.phase, RequestPhase.scanning);
-      expect(rig.requestCamera.permissions, 0);
-      expect(rig.request.starts, isEmpty);
-      expect(rig.unified.cancellations, isEmpty);
-    },
-  );
+    rig.unified.selectionReceipt!.complete();
+    await opening;
+    await _flush();
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+    expect(rig.requestCamera.permissions, 0);
+    expect(rig.request.starts, isEmpty);
+    expect(rig.unified.cancellations, isEmpty);
+  });
 
-  testWidgets(
-    'partial request transfer keeps one camera widget identity',
-    (tester) async {
-      final rig = _Rig(selectionKind: 'request');
-      rigs.add(rig);
-      await rig.ready();
-      _StableCameraProbe.reset();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ProductShell(
-            controller: rig.app,
-            cameraBuilder: (handle, _) =>
-                _StableCameraProbe(handle: handle),
-          ),
+  testWidgets('partial request transfer keeps one camera widget identity', (
+    tester,
+  ) async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    _StableCameraProbe.reset();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProductShell(
+          controller: rig.app,
+          cameraBuilder: (handle, _) => _StableCameraProbe(handle: handle),
         ),
-      );
-      final opening = rig.app.openUnifiedScan();
-      await tester.pump();
-      expect(_StableCameraProbe.initializations, 1);
-      expect(_StableCameraProbe.disposals, 0);
-      expect(_StableCameraProbe.handles.last, rig.unified.session.handle);
+      ),
+    );
+    final opening = rig.app.openUnifiedScan();
+    await tester.pump();
+    expect(_StableCameraProbe.initializations, 1);
+    expect(_StableCameraProbe.disposals, 0);
+    expect(_StableCameraProbe.handles.last, rig.unified.session.handle);
 
-      rig.unified.emitCandidate();
-      await tester.pump();
-      await opening;
-      await tester.pump();
-      expect(rig.app.stage, AppStage.requestReview);
-      expect(rig.app.requests.phase, RequestPhase.scanning);
-      expect(_StableCameraProbe.initializations, 1);
-      expect(_StableCameraProbe.disposals, 0);
-      expect(
-        _StableCameraProbe.handles.last,
-        rig.unified.selected.selectedHandle,
-      );
+    rig.unified.emitCandidate();
+    await tester.pump();
+    await opening;
+    await tester.pump();
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+    expect(_StableCameraProbe.initializations, 1);
+    expect(_StableCameraProbe.disposals, 0);
+    expect(
+      _StableCameraProbe.handles.last,
+      rig.unified.selected.selectedHandle,
+    );
 
-      await rig.app.closeRequestReview();
-      await tester.pump();
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+    await rig.app.closeRequestReview();
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'inactive pending request presentation closes visibly without restarting',
@@ -252,7 +249,7 @@ void main() {
       expect(rig.app.stage, AppStage.requestReview);
       expect(rig.app.requests.phase, RequestPhase.idle);
       expect(
-        rig.app.requests.message,
+        controllerMessageText(rig.app.requests.message!),
         'Request closed. Start a new scan when you are ready.',
       );
       expect(rig.app.requests.responseFailureCode, 'inactive');
@@ -309,7 +306,7 @@ void main() {
       expect(rig.app.stage, AppStage.requestReview);
       expect(rig.app.requests.phase, RequestPhase.idle);
       expect(
-        rig.app.requests.message,
+        controllerMessageText(rig.app.requests.message!),
         'The request could not be verified. Try scanning again.',
       );
       expect(
@@ -461,11 +458,7 @@ void main() {
     await _flush();
     expect(rig.unified.selectedReadsInFlight, 1);
 
-    rig.request.emitProgress(
-      id,
-      uniqueFragments: 3,
-      expectedFragments: 9,
-    );
+    rig.request.emitProgress(id, uniqueFragments: 3, expectedFragments: 9);
     await _flush();
     expect(rig.app.requests.uniqueFragments, 3);
 
@@ -604,11 +597,7 @@ void main() {
       expect(rig.app.requests.phase, RequestPhase.scanning);
       expect(rig.unified.selectedReadsInFlight, 1);
 
-      rig.request.emitProgress(
-        id,
-        uniqueFragments: 3,
-        expectedFragments: 9,
-      );
+      rig.request.emitProgress(id, uniqueFragments: 3, expectedFragments: 9);
       await _flush();
       expect(rig.app.requests.uniqueFragments, 3);
       rig.unified.selectedReadGate!.complete();
@@ -636,60 +625,59 @@ void main() {
     },
   );
 
-  test('selected scan-ready refusal remains visible on its request route', () async {
-    final rig = _Rig(selectionKind: 'request', requestState: 'scanReady');
-    rigs.add(rig);
-    await rig.ready();
-    final diagnostic = NativeSupportDiagnostic.fromNative({
-      'version': 1,
-      'phase': 'signing-admission',
-      'reason': 'inactive',
-      'nativeStatus': 5,
-    });
-    rig.request.onScanAcknowledge = (_) async => throw NativeFailure(
-      'vendor-private-failure', diagnostic: diagnostic,
-    );
-
-    await rig.app.openUnifiedScan();
-    rig.unified.emitCandidate();
-    await _flush(10);
-
-    expect(rig.app.stage, AppStage.requestReview);
-    expect(rig.app.requests.phase, RequestPhase.idle);
-    expect(
-      rig.app.requests.message,
-      'The request could not be verified. Try scanning again.',
-    );
-    expect(rig.app.requests.responseFailureCode, 'response_unavailable');
-    expect(rig.app.requests.supportDiagnostic, same(diagnostic));
-    expect(rig.request.starts, isEmpty);
-    expect(rig.unified.cancellations, isEmpty);
-  });
-
   test(
-    'address selection enters result flow after receipt without permission or start',
+    'selected scan-ready refusal remains visible on its request route',
     () async {
-      final rig = _Rig(selectionKind: 'address');
+      final rig = _Rig(selectionKind: 'request', requestState: 'scanReady');
       rigs.add(rig);
       await rig.ready();
-      rig.unified.selectionReceipt = Completer<void>();
+      final diagnostic = NativeSupportDiagnostic.fromNative({
+        'version': 1,
+        'phase': 'signing-admission',
+        'reason': 'inactive',
+        'nativeStatus': 5,
+      });
+      rig.request.onScanAcknowledge = (_) async =>
+          throw NativeFailure('vendor-private-failure', diagnostic: diagnostic);
 
       await rig.app.openUnifiedScan();
       rig.unified.emitCandidate();
-      await _flush();
-      expect(rig.app.stage, AppStage.unifiedScan);
-      expect(rig.address.verifications, isEmpty);
+      await _flush(10);
 
-      rig.unified.selectionReceipt!.complete();
-      await _flush();
-      expect(rig.app.stage, AppStage.addressCheck);
-      expect(rig.addressCamera.permissions, 0);
-      expect(rig.address.starts, isEmpty);
-      expect(rig.address.verifications, [rig.unified.session.id]);
-      expect(rig.app.addresses.verification, isNotNull);
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.phase, RequestPhase.idle);
+      expect(
+        controllerMessageText(rig.app.requests.message!),
+        'The request could not be verified. Try scanning again.',
+      );
+      expect(rig.app.requests.responseFailureCode, 'response_unavailable');
+      expect(rig.app.requests.supportDiagnostic, same(diagnostic));
+      expect(rig.request.starts, isEmpty);
       expect(rig.unified.cancellations, isEmpty);
     },
   );
+
+  test('address selection enters result flow after receipt without permission or start', () async {
+    final rig = _Rig(selectionKind: 'address');
+    rigs.add(rig);
+    await rig.ready();
+    rig.unified.selectionReceipt = Completer<void>();
+
+    await rig.app.openUnifiedScan();
+    rig.unified.emitCandidate();
+    await _flush();
+    expect(rig.app.stage, AppStage.unifiedScan);
+    expect(rig.address.verifications, isEmpty);
+
+    rig.unified.selectionReceipt!.complete();
+    await _flush();
+    expect(rig.app.stage, AppStage.addressCheck);
+    expect(rig.addressCamera.permissions, 0);
+    expect(rig.address.starts, isEmpty);
+    expect(rig.address.verifications, [rig.unified.session.id]);
+    expect(rig.app.addresses.verification, isNotNull);
+    expect(rig.unified.cancellations, isEmpty);
+  });
 
   test('retained signing continuation bypasses unified intake', () async {
     final rig = _Rig(selectionKind: 'request');
@@ -759,10 +747,7 @@ void main() {
           );
         }
         await _flush();
-        expect(
-          rig.app.unified.terminalFailure?.supportCode,
-          'resource_limit',
-        );
+        expect(rig.app.unified.terminalFailure?.supportCode, 'resource_limit');
 
         rig.hiddenFrameGate!.complete();
         await _flush();
@@ -809,9 +794,7 @@ void main() {
         await _flush();
         expect(rig.hiddenFrames, 1);
 
-        rig.unified.adoptReply!.completeError(
-          const NativeFailure('cancelled'),
-        );
+        rig.unified.adoptReply!.completeError(const NativeFailure('cancelled'));
         rig.emitUnifiedError('cancelled');
         await _flush();
         expect(rig.app.unified.terminalFailure, isNull);
@@ -884,10 +867,7 @@ void main() {
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(rig.app.unifiedScanFailureNotice, isNull);
       expect(rig.app.unified.terminalFailure, isNull);
-      expect(
-        rig.app.recoveryMessage,
-        UnifiedScanController.cleanupMessage,
-      );
+      expect(rig.app.recoveryMessage, AppMessage.unifiedScanCleanup);
     },
   );
 

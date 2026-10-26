@@ -25,11 +25,11 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private let column = UIStackView()
   private let first = IOSPrivateTextField()
   private let confirmation = IOSPrivateTextField()
-  private lazy var firstLabel = inputLabel("Passphrase")
-  private lazy var confirmationLabel = inputLabel("Confirm passphrase")
+  private lazy var firstLabel = inputLabel(IOSNativeCopy.passphrase)
+  private lazy var confirmationLabel = inputLabel(IOSNativeCopy.confirmPassphrase)
   private let errorLabel = UILabel()
-  private lazy var submitButton = IOSRecoveryButton(title: "Open wallet", filled: true)
-  private lazy var cancelButton = IOSRecoveryButton(title: "Cancel", filled: false)
+  private lazy var submitButton = IOSRecoveryButton(title: IOSNativeCopy.openWallet, filled: true)
+  private lazy var cancelButton = IOSRecoveryButton(title: IOSNativeCopy.cancel, filled: false)
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
   var testMarkedText: (() -> Bool)?
@@ -101,12 +101,12 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
       column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
     ])
-    let heading = label("Open a passphrase wallet", size: 28, weight: "SemiBold")
+    let heading = label(IOSNativeCopy.passphraseTitle, size: 28, weight: "SemiBold")
     heading.accessibilityTraits.insert(.header)
     column.addArrangedSubview(heading)
-    column.addArrangedSubview(label("A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your recovery words and this exact passphrase, which is not saved."))
-    configure(first, label: "Passphrase", placeholder: "Enter passphrase")
-    configure(confirmation, label: "Confirm passphrase", placeholder: "Enter it again")
+    column.addArrangedSubview(label(IOSNativeCopy.passphraseExplanation))
+    configure(first, label: IOSNativeCopy.passphrase, placeholder: IOSNativeCopy.enterPassphrase)
+    configure(confirmation, label: IOSNativeCopy.confirmPassphrase, placeholder: IOSNativeCopy.enterPassphraseAgain)
     column.addArrangedSubview(inputGroup(label: firstLabel, field: first))
     column.addArrangedSubview(inputGroup(label: confirmationLabel, field: confirmation))
     errorLabel.numberOfLines = 0
@@ -256,14 +256,14 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     hasMarkedText = first.markedTextRange != nil || confirmation.markedTextRange != nil
     #endif
     guard !hasMarkedText else {
-      showError("Finish entering both passphrases before continuing.")
+      showError(IOSNativeCopy.passphraseFinishBoth)
       return
     }
     autoreleasepool {
       guard let firstValue = first.text, let confirmationValue = confirmation.text,
             let firstBytes = IOSPassphraseUTF8(firstValue),
             let confirmationBytes = IOSPassphraseUTF8(confirmationValue) else {
-        clearFields(); showError("The passphrase could not be read."); return
+        clearFields(); showError(IOSNativeCopy.passphraseUnreadable); return
       }
       defer {
         firstBytes.close(); confirmationBytes.close(); clearFields()
@@ -296,16 +296,16 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     case .success:
       break // The terminal begin callback owns successful publication.
     case .failure(.passphraseMismatch):
-      showInputError("The passphrases do not match.")
+      showInputError(IOSNativeCopy.passphrasesDoNotMatch)
     case .failure(.invalidInput):
-      showInputError("Enter a valid passphrase.")
+      showInputError(IOSNativeCopy.passphraseInvalid)
     case .failure(.resourceLimit):
-      showInputError("The passphrase is too long.")
+      showInputError(IOSNativeCopy.passphraseTooLong)
     case .failure(.cancelled), .failure(.denied), .failure(.unavailable):
       revealInput()
       retryOnly = true
-      setSubmitTitle("Try passcode again")
-      showError("Unlock was cancelled. Try again to open this wallet.")
+      setSubmitTitle(IOSNativeCopy.tryPasscodeAgain)
+      showError(IOSNativeCopy.passphraseUnlockCancelled)
     case .failure(let failure):
       complete(.failure(failure))
     }
@@ -313,7 +313,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
 
   private func showInputError(_ message: String) {
     retryOnly = false
-    setSubmitTitle("Open wallet")
+    setSubmitTitle(IOSNativeCopy.openWallet)
     revealInput()
     showError(message)
   }

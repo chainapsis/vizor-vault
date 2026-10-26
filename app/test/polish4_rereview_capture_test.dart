@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/native_service.dart';
@@ -848,11 +849,13 @@ void main() {
         }
         if (refusal.id == 'ordinary-wrong-network') {
           expect(
-            rig.app.requests.message,
-            SharedRequestController.wrongNetworkMessage,
+            controllerMessageText(rig.app.requests.message!),
+            controllerMessageText(
+              SharedRequestController.wrongNetworkMessage,
+            ),
           );
           expect(
-            rig.app.requests.message,
+            controllerMessageText(rig.app.requests.message!),
             'The signing network could not be verified.',
           );
           expect(find.text('Wrong network'), findsOneWidget);
@@ -879,7 +882,11 @@ void main() {
             findsOneWidget,
           );
           expect(
-            find.text(SharedRequestController.resourceLimitMessage),
+            find.text(
+              controllerMessageText(
+                SharedRequestController.resourceLimitMessage,
+              ),
+            ),
             findsNothing,
           );
         }

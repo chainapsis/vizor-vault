@@ -1732,7 +1732,7 @@ final class NativeBridge {
         authenticate = IOSAppE2E.authenticateRetirementFixture
         #else
         authenticate = { IOSDeviceCredentialPrompt.authenticate(
-          reason: "Confirm your device passcode to remove this wallet", completion: $0) }
+          reason: IOSNativeCopy.retirementAuthenticationReason, completion: $0) }
         #endif
         return IOSVaultRetirementFlow(id: id, gate: self.storageGate, diagnostics: diagnostics,
           applicationActive: { UIApplication.shared.applicationState == .active },

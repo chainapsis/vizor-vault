@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/vault_copy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -133,7 +134,7 @@ void main() {
     expect(identical(app.inventory, original), isTrue);
     expect(app.hasLockedVault, isTrue);
     expect(kSignerNetwork, 'mainnet');
-    expect(app.networkMessage, isNull);
+    expect(AppCopy.optional(app.networkMessage), isNull);
   });
 
   test(
@@ -166,7 +167,7 @@ void main() {
           expect(app.stage, AppStage.shell);
           expect(app.section, AppSection.settings);
           expect(app.hasLockedVault, isTrue);
-          expect(app.networkMessage, isNotNull);
+          expect(AppCopy.optional(app.networkMessage), isNotNull);
         }
       }
     },
@@ -187,7 +188,7 @@ void main() {
     expect(app.section, AppSection.settings);
     expect(app.hasLockedVault, isTrue);
     expect(app.networkFailure, isNotNull);
-    expect(app.networkMessage, isNotNull);
+    expect(AppCopy.optional(app.networkMessage), isNotNull);
   });
 
   test('an empty target still leaves the shell for Welcome', () async {

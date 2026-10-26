@@ -32,8 +32,6 @@ final class RuntimeNetworkState {
 RuntimeNetworkState _selected = const RuntimeNetworkState(network: 1, epoch: 1);
 RuntimeNetworkState get signerNetworkState => _selected;
 String get kSignerNetwork => _selected.name;
-String get kSignerNetworkLabel =>
-    _selected.network == 1 ? 'Zcash mainnet' : 'Zcash testnet';
 
 /// A successful activation reply could not be verified. The previous selection
 /// must not be presented as usable when native publication may have occurred.

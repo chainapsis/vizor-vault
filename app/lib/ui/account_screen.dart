@@ -9,6 +9,9 @@ import '../data/setup_metadata_service.dart';
 import 'app_controller.dart';
 import 'action_dock.dart';
 import 'app_theme.dart';
+import 'copy/app_copy.dart';
+import 'copy/model_copy.dart';
+import 'copy/screen_copy.dart';
 import 'haze_components.dart';
 import 'qr_frame_player.dart';
 import 'qr_presentation_surface.dart';
@@ -33,19 +36,22 @@ class AccountScreen extends StatelessWidget {
     final displayId = controller.accountDisplayId;
     if (display == null) {
       return RevealConsent(
-        title: 'Connect a wallet app',
-        heading: 'Share viewing access',
-        description: 'Your wallet app can see payments, amounts and messages, and create and track public receiving addresses and refunds for this account. Signing keys stay on this phone.',
-        warning: 'Anyone who copies this QR keeps the same viewing access.',
+        title: ScreenCopy.connectWalletApp,
+        heading: ScreenCopy.shareViewingAccess,
+        description: ScreenCopy.viewingAccessDescription,
+        warning: ScreenCopy.viewingAccessWarning,
         scopeLabels: [
           controller.accountDisplayName.signingLabel,
-          kSignerNetworkLabel,
+          signerNetworkState.signerNetworkLabel,
         ],
-        cautionLabels: {if (kSignerNetwork == 'testnet') kSignerNetworkLabel},
+        cautionLabels: {
+          if (kSignerNetwork == 'testnet')
+            signerNetworkState.signerNetworkLabel,
+        },
         binding: 'account-reveal',
-        label: 'Slide to show QR',
-        compactLabel: 'Show QR',
-        cancelLabel: 'Close account QR',
+        label: ScreenCopy.slideToShowAccountQr,
+        compactLabel: ScreenCopy.showAccountQr,
+        cancelLabel: ScreenCopy.closeAccountQr,
         enabled:
             !controller.busy &&
             controller.hasLockedVault &&
@@ -55,16 +61,14 @@ class AccountScreen extends StatelessWidget {
           await controller.revealAccount();
         },
         onCancel: controller.closeAccountReveal,
-        details: const Text(
-          'Viewing access reveals this account’s activity, amounts and memos. Public viewing information lets your wallet app create and track public receiving and refund addresses, follow their payments and refunds, and link them to this account. Show this QR only to your wallet app; hiding it cannot revoke a copied viewing key.',
-        ),
+        details: const Text(ScreenCopy.viewingAccessDetails),
         status: controller.accountMessage == null
             ? null
             : Semantics(
                 key: const ValueKey('account-reveal-status'),
                 container: true,
                 liveRegion: true,
-                child: Text(controller.accountMessage!),
+                child: Text(AppCopy.message(controller.accountMessage!)),
               ),
       );
     }
@@ -72,11 +76,19 @@ class AccountScreen extends StatelessWidget {
         MediaQuery.textScalerOf(context).scale(14) >= 14 * 1.3 ||
         MediaQuery.sizeOf(context).height < 640;
     final scope = HazeScopeLine(
-      labels: [controller.accountDisplayName.signingLabel, kSignerNetworkLabel],
-      cautionLabels: {if (kSignerNetwork == 'testnet') kSignerNetworkLabel},
+      labels: [
+        controller.accountDisplayName.signingLabel,
+        signerNetworkState.signerNetworkLabel,
+      ],
+      cautionLabels: {
+        if (kSignerNetwork == 'testnet') signerNetworkState.signerNetworkLabel,
+      },
     );
     return Scaffold(
-      appBar: hazeAppBar(context, title: const Text('Connect a wallet app')),
+      appBar: hazeAppBar(
+        context,
+        title: const Text(ScreenCopy.connectWalletApp),
+      ),
       body: SafeArea(
         child: HazePage(
           child: LayoutBuilder(
@@ -110,7 +122,7 @@ class AccountScreen extends StatelessWidget {
                                     key: const ValueKey('account-qr-preparing'),
                                     frames: display.frames,
                                     isClosed: () => display.isClosed,
-                                    label: 'Account QR',
+                                    label: ScreenCopy.accountQr,
                                     preparing: true,
                                     maxSide: 280,
                                     showControls: display.frameCount > 1,
@@ -130,7 +142,7 @@ class AccountScreen extends StatelessWidget {
                                   child: QrFramePlayer(
                                     frames: display.frames,
                                     isClosed: () => display.isClosed,
-                                    label: 'Account QR',
+                                    label: ScreenCopy.accountQr,
                                     maxSide: 280,
                                     showControls: display.frameCount > 1,
                                   ),
@@ -145,10 +157,8 @@ class AccountScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 12),
                       const HazeDetailsRow(
-                        label: 'Details',
-                        child: Text(
-                          'Hiding this QR clears this screen but cannot revoke a copied viewing key. Your wallet app should show Account found with the same account and network.',
-                        ),
+                        label: ScreenCopy.details,
+                        child: Text(ScreenCopy.accountQrDetails),
                       ),
                     ],
                   ),
@@ -162,22 +172,23 @@ class AccountScreen extends StatelessWidget {
         key: const ValueKey('account-primary-action-dock'),
         child: HazeButton(
           onPressed: controller.closeAccountReveal,
-          label: 'Hide account QR',
+          label: ScreenCopy.hideAccountQr,
         ),
       ),
     );
   }
 }
 
-String _birthdayGuidance(
-  VaultSetupMetadata? metadata,
-) => switch (metadata?.origin) {
-  VaultSetupOrigin.created =>
-    'This wallet was created on this phone in ${metadata!.month}. In your wallet app, choose that month or an earlier one.',
-  VaultSetupOrigin.restored =>
-    'These recovery words were restored on this phone in ${metadata!.month}. In your wallet app, use the wallet’s original date if you know it; otherwise choose an earlier date, not the restore month.',
-  null => 'This phone does not know when this wallet was first created. In your wallet app, choose an earlier date rather than a later one so history is not missed.',
-};
+String _birthdayGuidance(VaultSetupMetadata? metadata) =>
+    switch (metadata?.origin) {
+      VaultSetupOrigin.created => ScreenCopy.createdWalletBirthday(
+        metadata!.month,
+      ),
+      VaultSetupOrigin.restored => ScreenCopy.restoredWalletBirthday(
+        metadata!.month,
+      ),
+      null => ScreenCopy.unknownWalletBirthday,
+    };
 
 class _AccountAside extends StatelessWidget {
   const _AccountAside({required this.icon, required this.text});

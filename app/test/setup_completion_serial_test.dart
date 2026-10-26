@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/vault_copy.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -78,7 +79,7 @@ void main() {
     };
     await app.launchRecovery(RecoveryMode.create);
     expect(
-      app.recoveryMessage,
+      AppCopy.optional(app.recoveryMessage),
       'Vault setup completed. Keep your recovery backup safe.',
     );
   }
@@ -202,7 +203,7 @@ void main() {
           app.openAccountReveal();
           await app.revealAccount();
           expect(account.reveals, isEmpty);
-          expect(app.recoveryMessage, isNotNull);
+          expect(AppCopy.optional(app.recoveryMessage), isNotNull);
           app.acknowledgeAccount(true);
           await app.revealAccount();
           expect(account.reveals, hasLength(1));
@@ -210,7 +211,7 @@ void main() {
           app.openPhraseView();
           await app.launchPhraseView();
           expect(phrase.launches, isEmpty);
-          expect(app.recoveryMessage, isNotNull);
+          expect(AppCopy.optional(app.recoveryMessage), isNotNull);
           app.acknowledgePhrase(true);
           await app.launchPhraseView();
           expect(phrase.launches, hasLength(1));
@@ -218,7 +219,7 @@ void main() {
           requestCamera.onPermission = () async => false;
           await app.openRequestReview();
           expect(requests.starts, isEmpty);
-          expect(app.recoveryMessage, isNotNull);
+          expect(AppCopy.optional(app.recoveryMessage), isNotNull);
           requestCamera.onPermission = () async => true;
           await app.requests.start();
           expect(requests.starts, hasLength(1));
@@ -227,22 +228,22 @@ void main() {
           addressCamera.onPermission = () async => false;
           await app.addresses.start();
           expect(addresses.starts, isEmpty);
-          expect(app.recoveryMessage, isNotNull);
+          expect(AppCopy.optional(app.recoveryMessage), isNotNull);
           addressCamera.onPermission = () async => true;
           await app.addresses.start();
           expect(addresses.starts, hasLength(1));
       }
 
-      expect(app.recoveryMessage, isNull);
+      expect(AppCopy.optional(app.recoveryMessage), isNull);
       expect(app.setupCompletionSerial, 1);
       if (task == 'phrase') await app.closePhraseView();
     });
   }
 
   for (final message in [
-    'Vault setup cancelled.',
-    'Custody cleanup could not be confirmed.',
-    'The protected vault could not be observed.',
+    AppMessage.setupCancelled,
+    AppMessage.custodyCleanupUncertain,
+    AppMessage.setupUnverified,
   ]) {
     test('admitted work preserves non-success status: $message', () async {
       vault

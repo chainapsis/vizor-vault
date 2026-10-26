@@ -19,10 +19,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-internal const val PHRASE_EXPIRY_MESSAGE =
-    "This screen closes automatically."
-internal const val WORDS_SHARING_WARNING = "Do not photograph or share this screen."
-
 /// Viewing has its own native owner and original lifetime. It never opens a
 /// recovery draft, an input connection, a clipboard or a Flutter secret DTO.
 internal class AndroidPhraseOverlay(
@@ -62,7 +58,7 @@ internal class AndroidPhraseOverlay(
         filterTouchesWhenObscured = true
         isClickable = true
         isFocusableInTouchMode = true
-        accessibilityPaneTitle = "Recovery words"
+        accessibilityPaneTitle = resources.getString(R.string.native_recovery_words)
         setBackgroundColor(ground)
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
@@ -74,9 +70,9 @@ internal class AndroidPhraseOverlay(
         scroll.isFillViewport = true
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        column.addView(button("Cancel", false) { close() })
-        column.addView(heading("Unlock to view recovery words"))
-        column.addView(text("Complete the system key-access prompt on this device.", 16f, regular, body, 12))
+        column.addView(button(resources.getString(R.string.native_cancel), false) { close() })
+        column.addView(heading(resources.getString(R.string.native_phrase_unlock_title)))
+        column.addView(text(resources.getString(R.string.native_phrase_unlock_body), 16f, regular, body, 12))
     }
 
     fun present(parent: ViewGroup) {
@@ -125,15 +121,22 @@ internal class AndroidPhraseOverlay(
             finish(Result.failure(VaultFailure(VaultFailureCode.EXPIRED))); return
         }
         column.removeAllViews()
-        phraseHeading = heading("Your recovery words")
-        val close = nativeSecretWordClose(activity, "Hide recovery words", ground, heading) {
+        phraseHeading = heading(resources.getString(R.string.native_phrase_title))
+        val close = nativeSecretWordClose(
+            activity,
+            resources.getString(R.string.native_phrase_hide),
+            ground,
+            heading,
+        ) {
             if (!closing) finish(Result.success(Unit))
         }
         column.addView(NativeSecretWordHeader(activity, phraseHeading!!, close))
-        column.addView(text("Anyone with these words can spend your funds. Keep them private and in order. $WORDS_SHARING_WARNING", 16f, regular, body, 12))
+        column.addView(text(resources.getString(R.string.native_phrase_warning), 16f, regular, body, 12))
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
-        column.addView(button("Done viewing", true) { finish(Result.success(Unit)) }, rowParams(16))
-        column.addView(text(PHRASE_EXPIRY_MESSAGE, 14f, regular, secondary, 16))
+        column.addView(button(resources.getString(R.string.native_phrase_done), true) {
+            finish(Result.success(Unit))
+        }, rowParams(16))
+        column.addView(text(resources.getString(R.string.native_phrase_expiry), 14f, regular, secondary, 16))
     }
 
     private fun finish(result: Result<Unit>) {

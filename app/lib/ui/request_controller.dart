@@ -10,6 +10,7 @@ import '../data/privacy_events.dart';
 import '../data/review.dart';
 import '../data/review_scan_service.dart';
 import '../data/signing_response_display.dart';
+import 'copy/controller_messages.dart';
 
 enum RequestPhase {
   idle,
@@ -63,11 +64,7 @@ class RequestController extends ChangeNotifier {
             phase == RequestPhase.authorizing) {
           _operation!.awaitingNativeFailure = true;
         }
-        unawaited(
-          close(
-            message: 'Request closed. Start a new scan when you are ready.',
-          ),
-        );
+        unawaited(close(message: requestClosedMessage));
       }
     });
   }
@@ -78,10 +75,15 @@ class RequestController extends ChangeNotifier {
   final Duration Function() _now;
   late final StreamSubscription<String> _privacy;
   static const lifetime = Duration(seconds: 120);
-  static const expiredMessage =
-      'Request expired. Scan it again to start a new review.';
-  static const cleanupMessage =
-      'Private request cleanup could not be confirmed. Close and reopen the app before continuing.';
+  static const requestClosedMessage = ControllerMessage(
+    ControllerMessageCode.requestClosed,
+  );
+  static const expiredMessage = ControllerMessage(
+    ControllerMessageCode.requestExpired,
+  );
+  static const cleanupMessage = ControllerMessage(
+    ControllerMessageCode.requestCleanupUnconfirmed,
+  );
   _RequestOperation? _operation;
   Timer? _timeout;
   Completer<void>? _resume;
@@ -93,7 +95,7 @@ class RequestController extends ChangeNotifier {
   RequestPhase phase = RequestPhase.idle;
   ReviewedOperation? review;
   SigningResponseDisplay? response;
-  String? message;
+  ControllerMessage? message;
   int uniqueFragments = 0;
   int expectedFragments = 0;
   ReviewScanProfile selectedProfile = ReviewScanProfile.ordinary;
@@ -162,15 +164,18 @@ class RequestController extends ChangeNotifier {
       if (_disposed || generation != _generation) return;
       if (!permitted) {
         phase = RequestPhase.idle;
-        message =
-            'Camera permission is required. Allow it in settings and retry.';
+        message = const ControllerMessage(
+          ControllerMessageCode.cameraPermissionRequired,
+        );
         _notify();
         return;
       }
     } catch (_) {
       if (!_disposed && generation == _generation) {
         phase = RequestPhase.idle;
-        message = 'Camera access is unavailable. Return to this app and retry.';
+        message = const ControllerMessage(
+          ControllerMessageCode.cameraAccessReturnAndRetry,
+        );
         _notify();
       }
       return;
@@ -236,9 +241,16 @@ class RequestController extends ChangeNotifier {
         await close(
           message: switch (failure) {
             NativeFailure(code: 'vault_expired') => expiredMessage,
-            NativeFailure(code: 'vault_denied' || 'vault_cancelled') => 'Authentication was cancelled. Start a new scan when you are ready.',
-            CustodyFault() => 'Protected vault access failed. Review recovery steps before another protected action.',
-            _ => 'The request could not be opened. Keep your recovery backup and retry while active.',
+            NativeFailure(code: 'vault_denied' || 'vault_cancelled') =>
+              const ControllerMessage(
+                ControllerMessageCode.authenticationCancelled,
+              ),
+            CustodyFault() => const ControllerMessage(
+              ControllerMessageCode.protectedVaultAccessFailed,
+            ),
+            _ => const ControllerMessage(
+              ControllerMessageCode.requestOpenFailed,
+            ),
           },
         );
       }
@@ -303,8 +315,9 @@ class RequestController extends ChangeNotifier {
     } catch (_) {
       unawaited(
         close(
-          message:
-              'QR request rejected or camera unavailable. Start a new scan.',
+          message: const ControllerMessage(
+            ControllerMessageCode.qrRequestRejected,
+          ),
         ),
       );
     }
@@ -319,7 +332,9 @@ class RequestController extends ChangeNotifier {
       return;
     }
     if (current.session?.handle != frozen.handle) {
-      await close(message: 'Review changed. Scan the request again.');
+      await close(
+        message: const ControllerMessage(ControllerMessageCode.reviewChanged),
+      );
       return;
     }
     phase = RequestPhase.authorizing;
@@ -368,9 +383,13 @@ class RequestController extends ChangeNotifier {
           message: switch (failure) {
             NativeFailure(code: 'vault_expired') => expiredMessage,
             NativeFailure(code: 'vault_denied' || 'vault_cancelled') =>
-              'Signing stopped. Scan a new request when you are ready.',
-            CustodyFault() => 'Protected vault access failed. Review recovery steps before another protected action.',
-            _ => 'Signed response unavailable. Check your wallet app before starting a new request.',
+              const ControllerMessage(ControllerMessageCode.signingStopped),
+            CustodyFault() => const ControllerMessage(
+              ControllerMessageCode.protectedVaultAccessFailed,
+            ),
+            _ => const ControllerMessage(
+              ControllerMessageCode.signedResponseUnavailableForNewRequest,
+            ),
           },
         );
       }
@@ -398,7 +417,7 @@ class RequestController extends ChangeNotifier {
     }
   }
 
-  Future<void> close({String? message}) {
+  Future<void> close({ControllerMessage? message}) {
     final current = _operation;
     if (current?.cleanup case final pending?) return pending;
     if (current != null || phase == RequestPhase.permission) ++_generation;
@@ -412,9 +431,10 @@ class RequestController extends ChangeNotifier {
     expectedFragments = 0;
     this.message = message;
     if (current == null) {
-      phase = _cleanupFault || _custodyFault != null
-          ? RequestPhase.blocked
-          : RequestPhase.idle;
+      phase =
+          _cleanupFault || _custodyFault != null
+              ? RequestPhase.blocked
+              : RequestPhase.idle;
       _notify();
       return Future<void>.value();
     }
@@ -439,9 +459,10 @@ class RequestController extends ChangeNotifier {
     }
     if (identical(_operation, current)) _operation = null;
     _custodyFault ??= current.terminalFault;
-    phase = _cleanupFault || _custodyFault != null
-        ? RequestPhase.blocked
-        : RequestPhase.idle;
+    phase =
+        _cleanupFault || _custodyFault != null
+            ? RequestPhase.blocked
+            : RequestPhase.idle;
     if (_cleanupFault) message = cleanupMessage;
     _notify();
     done.complete();
@@ -464,14 +485,20 @@ class RequestController extends ChangeNotifier {
     if (failure is NativeFailure && failure.code == 'vault_storage') {
       _cleanupFault = true;
     }
-    phase = _cleanupFault || _custodyFault != null
-        ? RequestPhase.blocked
-        : RequestPhase.idle;
-    message = _cleanupFault
-        ? cleanupMessage
-        : _custodyFault != null
-        ? 'Protected vault access failed. Review recovery steps before another protected action.'
-        : 'Authentication was cancelled. Start a new scan when you are ready.';
+    phase =
+        _cleanupFault || _custodyFault != null
+            ? RequestPhase.blocked
+            : RequestPhase.idle;
+    message =
+        _cleanupFault
+            ? cleanupMessage
+            : _custodyFault != null
+            ? const ControllerMessage(
+              ControllerMessageCode.protectedVaultAccessFailed,
+            )
+            : const ControllerMessage(
+              ControllerMessageCode.authenticationCancelled,
+            );
     _notify();
   }
 

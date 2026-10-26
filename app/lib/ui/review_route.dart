@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../data/review.dart' show formatZat;
 import 'app_theme.dart';
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'review_presentation.dart';
@@ -30,7 +31,7 @@ class ReviewActionAmount extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     key: const ValueKey('review-action-amount'),
-    label: '$action ${formatZat(amountZat)}',
+    label: ScreenCopy.actionAmount(action, formatZat(amountZat)),
     excludeSemantics: true,
     child: LayoutBuilder(
       builder: (context, bounds) {
@@ -83,7 +84,11 @@ class ReviewActionAmount extends StatelessWidget {
           style: style.copyWith(fontSize: size),
           children: [
             TextSpan(text: full),
-            if (unit) TextSpan(text: ' ZEC', style: fittedUnitStyle(size)),
+            if (unit)
+              TextSpan(
+                text: ScreenCopy.zecSuffix,
+                style: fittedUnitStyle(size),
+              ),
           ],
         );
         double width(double size, {required bool unit}) {
@@ -225,7 +230,8 @@ class ReviewRoute extends StatelessWidget {
           String key, {
           bool caution = false,
         }) {
-          final public = caution || node.pool?.contains('Transparent') == true;
+          final public =
+              caution || node.pool?.contains(ScreenCopy.transparent) == true;
           final color = public
               ? context.warningMark
               : Theme.of(context).colorScheme.onSurface;
@@ -246,7 +252,7 @@ class ReviewRoute extends StatelessWidget {
 
         Widget labels(ReviewRouteNode node, {bool trailing = false}) {
           final color =
-              (node.pool?.contains('Transparent') == true ||
+              (node.pool?.contains(ScreenCopy.transparent) == true ||
                   (!trailing && sourceCaution))
               ? context.warningMark
               : Theme.of(context).colorScheme.onSurface;
@@ -484,7 +490,7 @@ class ReviewValueBar extends StatelessWidget {
         for (final s in segments)
           if (s.showLegend)
             Semantics(
-              label: '${s.label}, ${formatZat(s.amount)}',
+              label: ScreenCopy.amountSemantics(s.label, formatZat(s.amount)),
               excludeSemantics: true,
               child: HazeFactRow(
                 label: s.label,
@@ -586,7 +592,7 @@ class ReviewStepChips extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
           ),
           child: Text(
-            'Transaction ${index + 1} of $count',
+            ScreenCopy.transactionOf(index + 1, count),
             style: Theme.of(context).textTheme.labelMedium,
           ),
         ),

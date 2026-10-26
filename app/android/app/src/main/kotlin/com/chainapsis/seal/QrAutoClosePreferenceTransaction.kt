@@ -9,7 +9,6 @@ import android.os.Looper
 import java.lang.ref.WeakReference
 
 internal const val QR_AUTO_CLOSE_AUTH_TIMEOUT_MS = 120_000L
-internal const val QR_AUTO_CLOSE_PROMPT_TITLE = "Change QR screen timeout"
 internal val QR_AUTO_CLOSE_ALLOWED_AUTHENTICATORS =
     BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
@@ -55,8 +54,11 @@ internal class AndroidQrAutoCloseCredentialAuthenticator(
         intent: QrAutoCloseDisableIntent,
         completion: (QrAutoCloseDisableIntent, QrAutoCloseCredentialResult) -> Unit,
     ): AutoCloseable {
-        return AndroidDeviceCredentialPrompt.authenticate(activity, QR_AUTO_CLOSE_PROMPT_TITLE,
-            "Confirm your device credential to keep QR screens open") { completion(intent, it) }
+        return AndroidDeviceCredentialPrompt.authenticate(
+            activity,
+            activity.getString(R.string.native_auth_qr_timeout_title),
+            activity.getString(R.string.native_auth_qr_timeout_subtitle),
+        ) { completion(intent, it) }
     }
 }
 

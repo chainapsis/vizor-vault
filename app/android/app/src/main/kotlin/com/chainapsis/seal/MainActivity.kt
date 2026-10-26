@@ -970,8 +970,12 @@ open class MainActivity : FlutterActivity() {
     }
 
     internal open fun retirementCredentialPrompt(completion: (QrAutoCloseCredentialResult) -> Unit): AutoCloseable =
-        AndroidDeviceCredentialPrompt.authenticate(this, "Remove wallet",
-            "Confirm your device credential to remove this wallet", completion)
+        AndroidDeviceCredentialPrompt.authenticate(
+            this,
+            getString(R.string.native_auth_retirement_title),
+            getString(R.string.native_auth_retirement_subtitle),
+            completion,
+        )
 
     internal fun presentRecovery(
         mode: AndroidRecoverySession.Mode, profile: AndroidVaultProfile, completion: (Result<Unit>) -> Unit,

@@ -31,7 +31,8 @@ internal abstract class NativeSecretWordCell(
         textSize = sp(13f)
     }
     protected abstract fun word(): String?
-    protected open fun wordLabel(): String = "Recovery word ${position + 1}"
+    protected open fun wordLabel(): String =
+        resources.nativeFormat(R.string.native_recovery_word_number, position + 1)
     init {
         isSaveEnabled = false
         isSaveFromParentEnabled = false

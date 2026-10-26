@@ -3,6 +3,10 @@ import 'package:flutter/material.dart';
 import '../data/account_display_name.dart';
 import 'app_controller.dart';
 import 'action_dock.dart';
+import 'copy/app_copy.dart';
+import 'copy/app_messages.dart';
+import 'copy/model_copy.dart';
+import 'copy/screen_copy.dart';
 import 'haze_components.dart';
 import 'slide_to_approve.dart';
 import 'task_components.dart';
@@ -33,25 +37,25 @@ class _RetirementScreenState extends State<RetirementScreen> {
   @override
   Widget build(BuildContext context) {
     final title = controller.retirementBusy
-        ? 'Removing wallet…'
+        ? ScreenCopy.removingWallet
         : controller.canCheckRetirement
-        ? 'Check wallet removal'
-        : 'Remove this wallet?';
+        ? ScreenCopy.checkWalletRemoval
+        : ScreenCopy.removeThisWallet;
     final description = controller.retirementBusy
-        ? 'Keep this app open while this phone removes ${widget.accountName.signingLabel}.'
+        ? ScreenCopy.removingWalletDescription(widget.accountName.signingLabel)
         : controller.canCheckRetirement
-        ? 'This phone could not confirm whether the wallet was removed. Check the result before continuing.'
-        : 'This phone will stop signing for ${widget.accountName.signingLabel}; your recovery words can restore it later. You’ll confirm removal on the next screen.';
+        ? ScreenCopy.removalUnconfirmed
+        : ScreenCopy.removeWalletDescription(widget.accountName.signingLabel);
     return Scaffold(
       appBar: controller.canLaunchRetirement
           ? null
           : hazeAppBar(
               context,
-              title: const Text('Remove wallet'),
+              title: const Text(ScreenCopy.removeWallet),
               trailing: controller.canLaunchRetirement
                   ? null
                   : IconButton(
-                      tooltip: 'Close',
+                      tooltip: ScreenCopy.close,
                       onPressed: controller.closeRetirement,
                       icon: const Icon(Icons.close),
                     ),
@@ -71,11 +75,11 @@ class _RetirementScreenState extends State<RetirementScreen> {
                   const SizedBox(height: 20),
                   const HazeNotice(
                     tone: HazeNoticeTone.caution,
-                    title: 'Make sure you have your recovery words first.',
+                    title: ScreenCopy.confirmRecoveryWordsFirst,
                   ),
                   const SizedBox(height: 12),
                   HazeSettingsRow(
-                    label: 'Words may be exposed? Move your funds first',
+                    label: ScreenCopy.exposedWordsMoveFunds,
                     onTap: controller.canOpenRecoveryGuide
                         ? () => controller.openRecoveryGuide(
                             topic: RecoveryTopic.phraseExposure,
@@ -91,16 +95,16 @@ class _RetirementScreenState extends State<RetirementScreen> {
                   const SizedBox(height: 16),
                   Semantics(
                     liveRegion: true,
-                    child: message.startsWith('Removal cancelled.')
+                    child: message == AppMessage.removalCancelled
                         ? const HazeNotice(
                             tone: HazeNoticeTone.info,
-                            title: 'Removal cancelled',
-                            body: 'Your wallet remains on this phone.',
+                            title: ScreenCopy.removalCancelled,
+                            body: ScreenCopy.walletRemains,
                           )
                         : HazeNotice(
                             tone: HazeNoticeTone.caution,
-                            title: 'Removal needs attention',
-                            body: message,
+                            title: ScreenCopy.removalNeedsAttention,
+                            body: AppCopy.message(message),
                           ),
                   ),
                 ],
@@ -112,7 +116,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                   ),
                 if (controller.canCheckRetirement)
                   HazeButton(
-                    label: 'Check removal again',
+                    label: ScreenCopy.checkRemovalAgain,
                     kind: HazeButtonKind.secondary,
                     onPressed: controller.checkRetirementAgain,
                   ),
@@ -125,9 +129,9 @@ class _RetirementScreenState extends State<RetirementScreen> {
           ? ReviewApprovalDock(
               key: const ValueKey('retirement-primary-action-dock'),
               binding: 'wallet-removal-$_attempt',
-              label: 'Slide to remove',
-              compactLabel: 'Remove wallet',
-              cancelLabel: 'Keep wallet',
+              label: ScreenCopy.slideToRemove,
+              compactLabel: ScreenCopy.removeWallet,
+              cancelLabel: ScreenCopy.keepWallet,
               tone: ApprovalTone.destructive,
               onCompleted: _approve,
               onCancel: controller.closeRetirement,
@@ -135,7 +139,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
           : HazeActionDock(
               key: const ValueKey('retirement-primary-action-dock'),
               child: HazeButton(
-                label: 'Close',
+                label: ScreenCopy.close,
                 kind: HazeButtonKind.secondary,
                 onPressed: controller.closeRetirement,
               ),

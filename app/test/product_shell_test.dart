@@ -1,3 +1,5 @@
+import 'package:vault/ui/copy/controller_copy.dart';
+import 'package:vault/ui/copy/model_copy.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -550,7 +552,7 @@ void main() {
       ),
       findsNothing,
     );
-    expect(find.text(kSignerNetworkLabel), findsOneWidget);
+    expect(find.text(signerNetworkState.signerNetworkLabel), findsOneWidget);
     expect(find.text('Create wallet'), findsNothing);
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
@@ -743,7 +745,7 @@ void main() {
 
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(
-      find.text(UnifiedScanController.invalidCameraResultMessage),
+      find.text(controllerMessageText(UnifiedScanController.invalidCameraResultMessage)),
       findsOneWidget,
     );
     expect(find.text('Details for support'), findsOneWidget);
@@ -1060,7 +1062,7 @@ void main() {
       expect(find.byType(HazeLockup), findsOneWidget);
       expect(find.byTooltip('Settings'), findsOneWidget);
       final account = tester.getRect(find.text('Account\u00a00'));
-      final network = tester.getRect(find.text(kSignerNetworkLabel));
+      final network = tester.getRect(find.text(signerNetworkState.signerNetworkLabel));
       expect(network.left, greaterThan(account.right));
       expect((network.center.dy - account.center.dy).abs(), lessThan(2));
       expect(find.text(' · '), findsNothing);
@@ -1070,7 +1072,7 @@ void main() {
     testWidgets('stacks the account line at large text', (tester) async {
       await pumpLockedHome(tester, size: const Size(320, 740), textScale: 2);
       final account = tester.getRect(find.text('Account\u00a00'));
-      final network = tester.getRect(find.text(kSignerNetworkLabel));
+      final network = tester.getRect(find.text(signerNetworkState.signerNetworkLabel));
       expect(network.top, greaterThanOrEqualTo(account.bottom));
       expect(find.text(' · '), findsNothing);
       expect(tester.takeException(), isNull);

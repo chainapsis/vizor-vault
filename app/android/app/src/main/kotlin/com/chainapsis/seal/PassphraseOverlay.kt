@@ -41,8 +41,14 @@ internal class AndroidPassphraseOverlay(
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val scroll = ScrollView(activity)
-    private val first = SecretEditText("Passphrase", "Enter passphrase")
-    private val confirmation = SecretEditText("Confirm passphrase", "Enter it again")
+    private val first = SecretEditText(
+        resources.getString(R.string.native_passphrase_field),
+        resources.getString(R.string.native_passphrase_hint),
+    )
+    private val confirmation = SecretEditText(
+        resources.getString(R.string.native_passphrase_confirmation_field),
+        resources.getString(R.string.native_passphrase_confirmation_hint),
+    )
     private val status = TextView(activity).apply {
         textSize = 14f
         typeface = regular
@@ -50,7 +56,7 @@ internal class AndroidPassphraseOverlay(
         isSaveEnabled = false
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private val submit = button("Open wallet") { submit() }
+    private val submit = button(resources.getString(R.string.native_passphrase_open)) { submit() }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var closing = false
     private var accepted = false
@@ -65,7 +71,7 @@ internal class AndroidPassphraseOverlay(
         filterTouchesWhenObscured = true
         isClickable = true
         isFocusableInTouchMode = true
-        accessibilityPaneTitle = "Open a passphrase wallet"
+        accessibilityPaneTitle = resources.getString(R.string.native_passphrase_title)
         setBackgroundColor(ground)
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
@@ -78,15 +84,18 @@ internal class AndroidPassphraseOverlay(
         scroll.isFillViewport = true
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        column.addView(label("Open a passphrase wallet", 28f, true))
-        column.addView(label("A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your recovery words and this exact passphrase, which is not saved.", 16f, false))
-        column.addView(fieldLabel("Passphrase", first), rowParams(24))
+        column.addView(label(resources.getString(R.string.native_passphrase_title), 28f, true))
+        column.addView(label(resources.getString(R.string.native_passphrase_body), 16f, false))
+        column.addView(fieldLabel(resources.getString(R.string.native_passphrase_field), first), rowParams(24))
         column.addView(first, rowParams(8))
-        column.addView(fieldLabel("Confirm passphrase", confirmation), rowParams(16))
+        column.addView(fieldLabel(
+            resources.getString(R.string.native_passphrase_confirmation_field),
+            confirmation,
+        ), rowParams(16))
         column.addView(confirmation, rowParams(8))
         column.addView(status, rowParams(12))
         column.addView(submit, rowParams(20))
-        column.addView(button("Cancel", primary = false) { close() }.apply {
+        column.addView(button(resources.getString(R.string.native_cancel), primary = false) { close() }.apply {
             gravity = Gravity.CENTER
         }, rowParams(12))
     }
@@ -115,7 +124,7 @@ internal class AndroidPassphraseOverlay(
             return
         }
         if (first.hasComposition() || confirmation.hasComposition()) {
-            status.text = "Finish typing before continuing."
+            status.setText(R.string.native_passphrase_finish_typing)
             return
         }
         var firstInput: DirectPassphraseInput? = null
@@ -134,14 +143,14 @@ internal class AndroidPassphraseOverlay(
                     AndroidPassphraseSubmitResult.ACCEPTED -> {
                         accepted = true
                         setFieldsVisible(false)
-                        status.text = "Unlock Vizor Vault to open this wallet."
+                        status.setText(R.string.native_passphrase_unlock)
                     }
                     AndroidPassphraseSubmitResult.MISMATCH ->
-                        status.text = "The passphrases do not match. Enter them again."
+                        status.setText(R.string.native_passphrase_mismatch)
                     AndroidPassphraseSubmitResult.RESOURCE_LIMIT ->
-                        status.text = "This passphrase is too long. Enter a shorter passphrase."
+                        status.setText(R.string.native_passphrase_too_long)
                     AndroidPassphraseSubmitResult.INVALID_INPUT ->
-                        status.text = "This passphrase cannot be used. Enter it again."
+                        status.setText(R.string.native_passphrase_invalid)
                     null -> if (result.isFailure && !closing) {
                         finish(Result.failure(result.exceptionOrNull() ?: VaultFailure(VaultFailureCode.NATIVE)))
                     }
@@ -149,8 +158,10 @@ internal class AndroidPassphraseOverlay(
             }
         } catch (failure: AndroidPassphraseInputException) {
             status.text = when (failure.reason) {
-                AndroidPassphraseInputFailure.INVALID_INPUT -> "This passphrase cannot be used. Enter it again."
-                AndroidPassphraseInputFailure.RESOURCE_LIMIT -> "This passphrase is too long. Enter a shorter passphrase."
+                AndroidPassphraseInputFailure.INVALID_INPUT ->
+                    resources.getString(R.string.native_passphrase_invalid)
+                AndroidPassphraseInputFailure.RESOURCE_LIMIT ->
+                    resources.getString(R.string.native_passphrase_too_long)
             }
         } finally {
             firstInput?.close()
@@ -165,16 +176,16 @@ internal class AndroidPassphraseOverlay(
         accepted = true
         setFieldsVisible(false)
         status.text = if (code == VaultFailureCode.DENIED) {
-            "Unlock was not accepted. Try again to open this wallet."
+            resources.getString(R.string.native_passphrase_unlock_denied)
         } else {
-            "Unlock was cancelled. Try again to open this wallet."
+            resources.getString(R.string.native_passphrase_unlock_cancelled)
         }
         submit.visibility = View.VISIBLE
-        submit.text = "Try unlocking again"
+        submit.setText(R.string.native_passphrase_unlock_retry)
         submit.setOnClickListener {
             if (!closing && coordinator.retryPassphraseAuthentication(id)) {
                 submit.visibility = View.INVISIBLE
-                status.text = "Unlock Vizor Vault to open this wallet."
+                status.setText(R.string.native_passphrase_unlock)
             }
         }
     }

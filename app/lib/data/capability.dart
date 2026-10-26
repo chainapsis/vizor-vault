@@ -4,6 +4,8 @@ enum CapabilityPlatform { android, ios, unknown }
 
 enum CapabilityStatus { available, unsupported, unverified, malformed }
 
+enum CapabilityAssessmentNotice { invalidObservation, inspectionUnavailable }
+
 class CapabilityProfile {
   const CapabilityProfile({
     required this.id,
@@ -18,20 +20,6 @@ class CapabilityProfile {
   final String reason;
   final String? securityLevel;
   final bool? hardwareAuthentication;
-
-  String get name => switch (id) {
-    'android-strongbox' => 'Android StrongBox',
-    'android-tee' => 'Android trusted environment',
-    'ios-keychain-device-passcode' => 'iOS device-only Keychain',
-    _ => 'Unknown protection profile',
-  };
-
-  String get statusLabel => switch (status) {
-    CapabilityStatus.available => 'Available',
-    CapabilityStatus.unsupported => 'Unavailable',
-    CapabilityStatus.unverified => 'Unverified',
-    CapabilityStatus.malformed => 'Invalid observation',
-  };
 }
 
 class CapabilityAssessment {
@@ -42,6 +30,7 @@ class CapabilityAssessment {
     required this.details,
     required this.profiles,
     required this.reportValid,
+    required this.notice,
   });
 
   factory CapabilityAssessment.fromNative(Map<String, dynamic> source) {
@@ -85,6 +74,7 @@ class CapabilityAssessment {
       details: List.unmodifiable(details),
       profiles: List.unmodifiable(profiles),
       reportValid: true,
+      notice: null,
     );
   }
 
@@ -92,20 +82,20 @@ class CapabilityAssessment {
     platform: CapabilityPlatform.unknown,
     status: CapabilityStatus.malformed,
     physicalValidation: false,
-    details: <String>[
-      'The native capability observation was missing or invalid.',
-    ],
+    details: <String>[],
     profiles: <CapabilityProfile>[],
     reportValid: false,
+    notice: CapabilityAssessmentNotice.invalidObservation,
   );
 
   factory CapabilityAssessment.unavailable() => const CapabilityAssessment._(
     platform: CapabilityPlatform.unknown,
     status: CapabilityStatus.unverified,
     physicalValidation: false,
-    details: <String>['Native capability inspection is unavailable.'],
+    details: <String>[],
     profiles: <CapabilityProfile>[],
     reportValid: false,
+    notice: CapabilityAssessmentNotice.inspectionUnavailable,
   );
 
   final CapabilityPlatform platform;
@@ -114,6 +104,7 @@ class CapabilityAssessment {
   final List<String> details;
   final List<CapabilityProfile> profiles;
   final bool reportValid;
+  final CapabilityAssessmentNotice? notice;
 
   bool get primitivesObserved =>
       reportValid &&
@@ -147,12 +138,6 @@ class CapabilityAssessment {
     }
     return null;
   }
-
-  String get platformLabel => switch (platform) {
-    CapabilityPlatform.android => 'Android',
-    CapabilityPlatform.ios => 'iOS',
-    CapabilityPlatform.unknown => 'Unknown platform',
-  };
 
   static CapabilityPlatform _platform(Object? value) => switch (value) {
     'android' => CapabilityPlatform.android,

@@ -9,6 +9,10 @@ import '../data/shared_spend_service.dart';
 import '../data/spend_review.dart';
 import '../data/transparent_operation_review.dart';
 import 'action_dock.dart';
+import 'copy/controller_copy.dart';
+import 'copy/controller_messages.dart';
+import 'copy/model_copy.dart';
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'lazy_qr_frame_player.dart';
@@ -100,7 +104,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       controller.remainingRoundExitFence == null
       ? null
       : IconButton(
-          tooltip: 'Close',
+          tooltip: ScreenCopy.close,
           onPressed: widget.onExit,
           icon: const Icon(Icons.close),
         );
@@ -119,7 +123,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
     final wrongNetwork =
         controller.message == SharedRequestController.wrongNetworkMessage;
     final cameraSettings =
-        controller.message?.startsWith('Camera permission') == true;
+        controller.message?.code ==
+        ControllerMessageCode.cameraPermissionRequired;
     final estimate = controller.expectedFragments == 0
         ? null
         : (controller.uniqueFragments / controller.expectedFragments).clamp(
@@ -127,12 +132,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
             0.95,
           );
     final scanMessage = verifying
-        ? 'Checking this request…'
+        ? ScreenCopy.checkingRequest
         : controller.phase == RequestPhase.permission
-        ? 'Allow camera access to scan.'
+        ? ScreenCopy.allowCameraAccess
         : estimate == null
-        ? 'Point your camera at the request'
-        : 'Receiving request… ${(estimate * 100).floor()}% estimated';
+        ? ScreenCopy.pointCameraAtRequest
+        : ScreenCopy.receivingRequest((estimate * 100).floor());
     if (pending) {
       return _ReviewPhaseSemantics(
         phase: controller.phase,
@@ -154,7 +159,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       child: Scaffold(
         appBar: hazeAppBar(
           context,
-          title: const Text('Scan request'),
+          title: const Text(ScreenCopy.scanRequest),
           trailing: _remainingRoundClose(controller),
         ),
         body: SafeArea(
@@ -182,12 +187,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
             children: [
               if (wrongNetwork && widget.onOpenVaultSettings != null)
                 HazeButton(
-                  label: 'Open Vault Settings',
+                  label: ScreenCopy.openVaultSettings,
                   onPressed: widget.onOpenVaultSettings,
                 ),
               if (cameraSettings && widget.onOpenApplicationSettings != null)
                 HazeButton(
-                  label: 'Open Settings',
+                  label: ScreenCopy.openSettings,
                   onPressed: widget.onOpenApplicationSettings,
                 ),
               if (controller.canStart &&
@@ -197,12 +202,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                   label:
                       controller.message ==
                           SharedRequestController.expiredMessage
-                      ? 'Scan new request'
-                      : 'Try again',
+                      ? ScreenCopy.scanNewRequest
+                      : ScreenCopy.tryAgain,
                   onPressed: controller.start,
                 ),
               HazeButton(
-                label: 'Close request',
+                label: ScreenCopy.closeRequest,
                 kind:
                     _needsNewPreparation(controller) &&
                         !(wrongNetwork && widget.onOpenVaultSettings != null)
@@ -243,7 +248,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
     builder: (context, _) {
       final controller = widget.controller;
       if (controller.covered) {
-        return const Scaffold(body: Center(child: Text('Request hidden')));
+        return const Scaffold(
+          body: Center(child: Text(ScreenCopy.requestHidden)),
+        );
       }
       final frozen = controller.review;
       final ordinaryReady = frozen is SharedSpendReviewReady ? frozen : null;
@@ -296,22 +303,22 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           (migrationOutput != null || internalMove);
       final authorizing = controller.phase == RequestPhase.authorizing;
       final signingInstruction = votingRound != null
-          ? 'Approve voting delegation'
+          ? ScreenCopy.approveVotingDelegation
           : shielding
-          ? 'Approve shielding'
+          ? ScreenCopy.approveShielding
           : privateRoundTransfer
-          ? 'Approve transfer'
+          ? ScreenCopy.approveTransfer
           : migrationOutput != null
-          ? 'Approve migration'
+          ? ScreenCopy.approveMigration
           : internalMove
-          ? 'Approve internal move'
+          ? ScreenCopy.approveInternalMove
           : batchRound
-          ? 'Approve ${roundReview.members.length} transactions'
+          ? ScreenCopy.approveTransactions(roundReview.members.length)
           : linkedReview != null ||
                 operationReview?.presentationKind ==
                     TransparentOperationPresentation.linkedPayment
-          ? 'Approve linked transactions'
-          : 'Approve payment';
+          ? ScreenCopy.approveLinkedTransactions
+          : ScreenCopy.approvePayment;
       final responseAmount =
           votingRound?.delegatedAmountZat ??
           (singleRoundReview == null
@@ -336,33 +343,33 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                 )
               : review.externalPaymentZat);
       final approvalAction = votingRound != null
-          ? 'delegate'
+          ? ScreenCopy.delegateVerb
           : shielding
-          ? 'shield'
+          ? ScreenCopy.shieldVerb
           : privateRoundTransfer
-          ? 'move funds'
+          ? ScreenCopy.moveFundsVerb
           : migrationOutput != null
-          ? 'move funds'
+          ? ScreenCopy.moveFundsVerb
           : batchRound && roundReview.externalOutgoingZat == 0
-          ? 'move funds'
+          ? ScreenCopy.moveFundsVerb
           : presentationReview != null && presentationReview.payments.isEmpty
-          ? 'keep in wallet'
-          : 'send ${formatReviewZecAmount(responseAmount)} ZEC';
+          ? ScreenCopy.keepInWalletVerb
+          : ScreenCopy.sendAmountVerb(formatReviewZecAmount(responseAmount));
       final responseDestination = votingRound != null
           ? votingRound.roundName
           : operationReview != null
           ? operationReview.recipient == null
-                ? '${widget.accountName.signingLabel} · Shielded balance'
+                ? ScreenCopy.shieldedBalance(widget.accountName.signingLabel)
                 : compactReviewAddress(operationReview.recipient!.address)
           : linkedReview != null
           ? compactReviewAddress(linkedReview.recipientTexAddress)
           : batchRound
-          ? '${roundReview.members.length} transactions'
+          ? ScreenCopy.transactionCount(roundReview.members.length)
           : presentationReview == null || presentationReview.payments.isEmpty
-          ? 'This account'
+          ? ScreenCopy.thisAccount
           : presentationReview.payments.length == 1
           ? compactReviewAddress(presentationReview.payments.single.address)
-          : '${presentationReview.payments.length} recipients';
+          : ScreenCopy.recipients(presentationReview.payments.length);
       final contentIdentity = showingReview
           ? 'review:${frozen.binding.reviewHash}'
           : '${controller.phase.name}:${response?.displayId ?? handle ?? ''}';
@@ -380,25 +387,25 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       final compactReview = showingReview && usesCompactConsentLayout(context);
       final pageTitle = showingResponse
           ? roundLabel != null
-                ? 'Show response'
-                : 'Step 2 of 2'
+                ? ScreenCopy.showResponse
+                : ScreenCopy.stepTwoOfTwo
           : showingReview
           ? votingRound != null
                 ? (roundReview!.roundIndex > 0
-                      ? 'Continue voting delegation'
-                      : 'Delegate voting power')
+                      ? ScreenCopy.continueVotingDelegation
+                      : ScreenCopy.delegateVotingPower)
                 : shielding
-                ? 'Review shielding'
+                ? ScreenCopy.reviewShielding
                 : batchRound
-                ? 'Review transactions'
+                ? ScreenCopy.reviewTransactions
                 : privateRoundTransfer
-                ? 'Review transfer'
+                ? ScreenCopy.reviewTransfer
                 : internalMove && migrationOutput == null
-                ? 'Review internal move'
+                ? ScreenCopy.reviewInternalMove
                 : (migrationOutput == null
-                      ? 'Review payment'
-                      : 'Review migration')
-          : 'Scan request';
+                      ? ScreenCopy.reviewPayment
+                      : ScreenCopy.reviewMigration)
+          : ScreenCopy.scanRequest;
       return ScanPresentationCommit(
         binding: showingReview && controller.presentationPending
             ? frozen
@@ -491,7 +498,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                 ),
                                             preparing: LazyQrFramePlayer(
                                               source: source,
-                                              label: 'Signed response QR',
+                                              label:
+                                                  ScreenCopy.signedResponseQr,
                                               maximumFrameCount:
                                                   response.isSigningRound
                                                   ? 32
@@ -516,7 +524,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                             child: LazyQrFramePlayer(
                                               source: source,
                                               maxSide: 280,
-                                              label: 'Signed response QR',
+                                              label:
+                                                  ScreenCopy.signedResponseQr,
                                               maximumFrameCount:
                                                   response.isSigningRound
                                                   ? 32
@@ -550,7 +559,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                 controller.remaining <=
                                                     const Duration(minutes: 1)
                                             ? _PhaseTime(
-                                                label: 'QR closes in',
+                                                label: ScreenCopy.qrClosesIn,
                                                 remaining: controller.remaining,
                                               )
                                             : null,
@@ -558,7 +567,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                       if (roundLabel != null) ...[
                                         const SizedBox(height: 12),
                                         HazeFactRow(
-                                          label: 'Signing request',
+                                          label: ScreenCopy.signingRequest,
                                           value: roundLabel,
                                         ),
                                       ],
@@ -566,8 +575,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                       if (frozen != null) ...[
                                         HazeFactRow(
                                           label: votingRound == null
-                                              ? 'Amount'
-                                              : 'Voting power',
+                                              ? ScreenCopy.amount
+                                              : ScreenCopy.votingPower,
                                           valueChild: HazeAmountText(
                                             responseAmount,
                                             style: HazeType.value,
@@ -575,21 +584,22 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                         ),
                                         HazeFactRow(
                                           label: votingRound == null
-                                              ? 'To'
-                                              : 'Round',
+                                              ? ScreenCopy.to
+                                              : ScreenCopy.round,
                                           value: responseDestination,
                                         ),
                                         HazeDetailsRow(
                                           label: votingRound == null
-                                              ? 'Transaction details'
-                                              : 'Delegation details',
+                                              ? ScreenCopy.transactionDetails
+                                              : ScreenCopy.delegationDetails,
                                           child: Column(
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.stretch,
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
                                               const Text(
-                                                'Hiding this QR does not erase a response already copied to your wallet app. Check your wallet app before signing again.',
+                                                ScreenCopy
+                                                    .responseRetentionDetail,
                                               ),
                                               const SizedBox(height: 16),
                                               if (roundReview != null)
@@ -629,17 +639,19 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                           ?.network ??
                                                       review!.network) ==
                                                   SpendNetwork.mainnet
-                                              ? 'Zcash mainnet'
-                                              : 'Zcash testnet',
+                                              ? ScreenCopy.zcashMainnet
+                                              : ScreenCopy.zcashTestnet,
                                         ],
-                                        cautionLabels: const {'Zcash testnet'},
+                                        cautionLabels: const {
+                                          ScreenCopy.zcashTestnet,
+                                        },
                                       ),
                                       const SizedBox(height: 12),
                                       if (controller.hasTimedBudget &&
                                           controller.remaining <=
                                               const Duration(minutes: 1)) ...[
                                         _PhaseTime(
-                                          label: 'Review closes in',
+                                          label: ScreenCopy.reviewClosesIn,
                                           remaining: controller.remaining,
                                         ),
                                         const SizedBox(height: 16),
@@ -689,8 +701,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                 ? HazeActionDock(
                     child: HazeButton(
                       label: controller.responseHasNextRound
-                          ? 'Scan next request'
-                          : 'Done',
+                          ? ScreenCopy.scanNextRequest
+                          : ScreenCopy.done,
                       onPressed: widget.onResponseDone ?? widget.onExit,
                     ),
                   )
@@ -700,10 +712,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                         '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
                     enabled: controller.canApprove,
                     progressLabel: authorizing ? signingInstruction : null,
-                    label: 'Slide to $approvalAction',
-                    compactLabel: approvalAction.startsWith('send ')
-                        ? 'Slide to $approvalAction'
-                        : '${approvalAction[0].toUpperCase()}${approvalAction.substring(1)}',
+                    label: ScreenCopy.slideTo(approvalAction),
+                    compactLabel:
+                        approvalAction.startsWith(ScreenCopy.sendVerbPrefix)
+                        ? ScreenCopy.slideTo(approvalAction)
+                        : ScreenCopy.capitalizedAction(approvalAction),
                     onProgressChanged: (value) {
                       if (mounted) _approvalProgress.value = value;
                     },
@@ -717,8 +730,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                       onPressed: widget.onExit,
                       child: Text(
                         controller.phase == RequestPhase.scanning
-                            ? 'Cancel scan'
-                            : 'Cancel request',
+                            ? ScreenCopy.cancelScan
+                            : ScreenCopy.cancelRequest,
                       ),
                     ),
                   )
@@ -733,27 +746,25 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
 String? _requestStatusMessage(SharedRequestController controller) {
   final message = controller.message;
   if (message == null) {
-    return 'Show the request QR in your wallet app, then scan it here.';
+    return ScreenCopy.requestScanGuidance;
   }
   if (message == SharedRequestController.expiredMessage ||
       message == SharedRequestController.wrongNetworkMessage ||
-      message == 'The request could not be verified. Try scanning again.' ||
-      message.startsWith('This request was not approved.') ||
-      message.startsWith('Signing was not approved.') ||
-      message.startsWith('Camera permission') ||
-      message ==
-          'This request was stopped. Start a new scan when you are ready.' ||
-      message == 'Request closed. Start a new scan when you are ready.') {
+      message.code == ControllerMessageCode.requestVerificationRetry ||
+      message.code == ControllerMessageCode.requestNotApproved ||
+      message.code == ControllerMessageCode.signingNotApproved ||
+      message.code == ControllerMessageCode.cameraPermissionRequired ||
+      message.code == ControllerMessageCode.requestStopped ||
+      message.code == ControllerMessageCode.requestClosed) {
     return null;
   }
   if (message == SharedRequestController.resourceLimitMessage) {
-    return 'Return to your wallet app to prepare a new request.';
+    return ScreenCopy.prepareNewRequest;
   }
-  if (message ==
-      'Signed response unavailable. Check your wallet app before signing again.') {
-    return 'Check your wallet app before signing again.';
+  if (message.code == ControllerMessageCode.signedResponseUnavailable) {
+    return ScreenCopy.checkWalletBeforeSigning;
   }
-  return message;
+  return controllerMessageText(message);
 }
 
 String? _visibleRoundLabel(SharedRequestController controller) {
@@ -762,7 +773,7 @@ String? _visibleRoundLabel(SharedRequestController controller) {
   if (index == null || count == null || count <= 1 || index >= count) {
     return null;
   }
-  return 'Request ${index + 1} of $count';
+  return ScreenCopy.requestOf(index + 1, count);
 }
 
 Widget? _supportDetails(SharedRequestController controller) {
@@ -774,17 +785,18 @@ Widget? _supportDetails(SharedRequestController controller) {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      if (boundary != null) Text('Response boundary: ${boundary.supportLabel}'),
-      if (code != null) Text('Failure code: $code'),
+      if (boundary != null)
+        Text(ScreenCopy.responseBoundary(boundary.supportLabel)),
+      if (code != null) Text(ScreenCopy.failureCode(code)),
       if (diagnostic != null) ...[
-        Text('Signing phase: ${diagnostic.phase}'),
-        Text('Failure reason: ${diagnostic.reason}'),
+        Text(ScreenCopy.signingPhase(diagnostic.phase)),
+        Text(ScreenCopy.failureReason(diagnostic.reason)),
         if (diagnostic.osStatus case final status?)
-          Text('Keychain OSStatus: $status'),
+          Text(ScreenCopy.keychainStatus(status)),
         if (diagnostic.nativeStatus case final status?)
-          Text('Native status: $status'),
+          Text(ScreenCopy.nativeStatus(status)),
         if (diagnostic.keystoreStatus case final status?)
-          Text('Keystore status: $status'),
+          Text(ScreenCopy.keystoreStatus(status)),
       ],
     ],
   );
@@ -805,79 +817,87 @@ bool _needsNewPreparation(SharedRequestController controller) => {
   if (refusal) {
     return (
       icon: Icons.block_outlined,
-      title: "This payment can't be signed here",
+      title: ScreenCopy.paymentCannotBeSigned,
     );
   }
   if (message == null) {
-    return (icon: Icons.qr_code_scanner, title: 'Scan a request');
+    return (icon: Icons.qr_code_scanner, title: ScreenCopy.scanARequest);
   }
   if (controller.signedResponseExpired) {
-    return (icon: Icons.timer_off_outlined, title: 'Signed response expired');
+    return (
+      icon: Icons.timer_off_outlined,
+      title: ScreenCopy.signedResponseExpired,
+    );
   }
   if (controller.hasUnconfirmedResponse) {
     return (
       icon: Icons.qr_code_2_outlined,
-      title: 'Signed response unavailable',
+      title: ScreenCopy.signedResponseUnavailable,
     );
   }
   if (message == SharedRequestController.expiredMessage) {
-    return (icon: Icons.timer_off_outlined, title: 'Review expired');
+    return (icon: Icons.timer_off_outlined, title: ScreenCopy.reviewExpired);
   }
   if (message == SharedRequestController.wrongNetworkMessage) {
-    return (icon: Icons.swap_horiz_rounded, title: 'Wrong network');
+    return (icon: Icons.swap_horiz_rounded, title: ScreenCopy.wrongNetwork);
   }
-  if (message.startsWith('Camera permission') ||
-      message.startsWith('Camera access')) {
-    return (icon: Icons.no_photography_outlined, title: 'Camera access needed');
+  if (message.code == ControllerMessageCode.cameraPermissionRequired ||
+      message.code == ControllerMessageCode.cameraAccessReturnAndRetry ||
+      message.code == ControllerMessageCode.cameraAccessRetry) {
+    return (
+      icon: Icons.no_photography_outlined,
+      title: ScreenCopy.cameraAccessNeeded,
+    );
   }
   if (message == SharedRequestController.cleanupMessage) {
-    return (icon: Icons.restart_alt_rounded, title: 'Restart Vizor Vault');
+    return (icon: Icons.restart_alt_rounded, title: ScreenCopy.restartVault);
   }
   if (message == SharedRequestController.walletAccessMessage) {
-    return (icon: Icons.wallet_outlined, title: 'Wallet access unavailable');
+    return (
+      icon: Icons.wallet_outlined,
+      title: ScreenCopy.walletAccessUnavailable,
+    );
   }
   if (message == SharedRequestController.resourceLimitMessage) {
     return (
       icon: Icons.warning_amber_rounded,
-      title: 'Request exceeds supported limits',
+      title: ScreenCopy.requestExceedsLimits,
     );
   }
   if (message == SharedRequestController.consensusBranchExpiryMessage) {
-    return (
-      icon: Icons.event_busy_outlined,
-      title: 'Expiry height is too early',
-    );
+    return (icon: Icons.event_busy_outlined, title: ScreenCopy.expiryTooEarly);
   }
-  if (message == 'The request could not be verified. Try scanning again.') {
+  if (message.code == ControllerMessageCode.requestVerificationRetry) {
     return (
       icon: Icons.gpp_maybe_outlined,
-      title: "Couldn't verify this request",
+      title: ScreenCopy.requestVerificationFailed,
     );
   }
-  if (message ==
-      'Signed response unavailable. Check your wallet app before signing again.') {
+  if (message.code == ControllerMessageCode.signedResponseUnavailable) {
     return (
       icon: Icons.qr_code_2_outlined,
-      title: 'Signed response unavailable',
+      title: ScreenCopy.signedResponseUnavailable,
     );
   }
-  if (message.startsWith('This request was not approved.')) {
-    return (icon: Icons.lock_outline, title: 'Request not approved');
+  if (message.code == ControllerMessageCode.requestNotApproved) {
+    return (icon: Icons.lock_outline, title: ScreenCopy.requestNotApproved);
   }
-  if (message.startsWith('Signing was not approved.')) {
-    return (icon: Icons.lock_outline, title: 'Signing not approved');
+  if (message.code == ControllerMessageCode.signingNotApproved) {
+    return (icon: Icons.lock_outline, title: ScreenCopy.signingNotApproved);
   }
-  if (message.startsWith('Signing stopped.')) {
-    return (icon: Icons.stop_circle_outlined, title: 'Signing stopped');
+  if (message.code == ControllerMessageCode.signingStopped) {
+    return (icon: Icons.stop_circle_outlined, title: ScreenCopy.signingStopped);
   }
-  if (message ==
-      'This request was stopped. Start a new scan when you are ready.') {
-    return (icon: Icons.close_rounded, title: 'Request cancelled');
+  if (message.code == ControllerMessageCode.requestStopped) {
+    return (icon: Icons.close_rounded, title: ScreenCopy.requestCancelled);
   }
-  if (message == 'Request closed. Start a new scan when you are ready.') {
-    return (icon: Icons.close_rounded, title: 'Request closed');
+  if (message.code == ControllerMessageCode.requestClosed) {
+    return (icon: Icons.close_rounded, title: ScreenCopy.requestClosed);
   }
-  return (icon: Icons.info_outline_rounded, title: 'Request unavailable');
+  return (
+    icon: Icons.info_outline_rounded,
+    title: ScreenCopy.requestUnavailable,
+  );
 }
 
 class _PhaseTime extends StatelessWidget {
@@ -888,9 +908,7 @@ class _PhaseTime extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final seconds = (remaining.inMilliseconds / 1000).ceil();
-    return Text(
-      '$label ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}',
-    );
+    return Text(ScreenCopy.phaseTime(label, seconds ~/ 60, seconds % 60));
   }
 }
 
@@ -902,13 +920,10 @@ class _ReviewPhaseSemantics extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final announcement = switch (phase) {
-      RequestPhase.verifying => 'Verifying the request before review.',
-      RequestPhase.reviewing =>
-        'Request ready for review. Check the request details before signing.',
-      RequestPhase.authorizing =>
-        'Signing authentication requested. Confirm the system prompt to sign.',
-      RequestPhase.responded =>
-        'Signed response ready. Scan it with your wallet app.',
+      RequestPhase.verifying => ScreenCopy.verifyingRequestAnnouncement,
+      RequestPhase.reviewing => ScreenCopy.reviewReadyAnnouncement,
+      RequestPhase.authorizing => ScreenCopy.authenticationAnnouncement,
+      RequestPhase.responded => ScreenCopy.signedResponseAnnouncement,
       _ => null,
     };
     if (announcement == null) return child;

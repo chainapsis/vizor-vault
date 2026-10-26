@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 
+import 'copy/screen_copy.dart';
+
 typedef CameraResult = void Function(Map<String, dynamic> response);
 typedef CameraBuilder = Widget Function(String handle, CameraResult onResult);
 
@@ -40,8 +42,8 @@ class QrCameraPreviewSemantics extends StatelessWidget {
     key: const ValueKey('qr-camera-preview-semantics'),
     container: true,
     image: true,
-    label: 'QR scanner camera preview',
-    hint: 'Keep the full QR code inside the camera frame.',
+    label: ScreenCopy.qrCameraPreview,
+    hint: ScreenCopy.qrCameraHint,
     excludeSemantics: true,
     child: child,
   );
@@ -120,14 +122,16 @@ class _QrCameraState extends State<QrCamera> {
           ),
           onCreatePlatformView: (parametersForView) {
             return PlatformViewsService.initExpensiveAndroidView(
-              id: parametersForView.id,
-              viewType: viewType,
-              layoutDirection: Directionality.of(context),
-              creationParams: parameters,
-              creationParamsCodec: const StandardMessageCodec(),
-              onFocus: () => parametersForView.onFocusChanged(true),
-            )
-              ..addOnPlatformViewCreatedListener(parametersForView.onPlatformViewCreated)
+                id: parametersForView.id,
+                viewType: viewType,
+                layoutDirection: Directionality.of(context),
+                creationParams: parameters,
+                creationParamsCodec: const StandardMessageCodec(),
+                onFocus: () => parametersForView.onFocusChanged(true),
+              )
+              ..addOnPlatformViewCreatedListener(
+                parametersForView.onPlatformViewCreated,
+              )
               ..addOnPlatformViewCreatedListener(_created)
               ..create();
           },
@@ -140,7 +144,7 @@ class _QrCameraState extends State<QrCamera> {
           onPlatformViewCreated: _created,
         );
       default:
-        return const Center(child: Text('Camera requires Android or iOS.'));
+        return const Center(child: Text(ScreenCopy.cameraRequiresMobile));
     }
   }
 }

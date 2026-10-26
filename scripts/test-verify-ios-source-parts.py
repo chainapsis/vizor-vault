@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import runpy
 import shutil
 import subprocess
@@ -563,11 +564,30 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertLess(release.index("unifiedScans.acknowledgePresentation(command)"), release.index("recordSourcePartRootAcknowledgement(value)"))
 
     def test_ui_and_controller_share_frozen_resource_limit_copy(self):
+        message = "This request exceeds the supported limits. Return to your wallet app to prepare a new request."
         controller = (ROOT / "app/lib/ui/shared_request_controller.dart").read_text()
-        self.assertIn("This request exceeds the supported limits.", controller)
-        message = "Return to your wallet app to prepare a new request."
-        self.assertIn(message, controller)
-        self.assertIn(message, (ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift").read_text())
+        catalog = (ROOT / "app/lib/ui/copy/controller_copy.dart").read_text()
+        self.assertRegex(
+            controller,
+            r"static const resourceLimitMessage\s*=\s*ControllerMessage\(\s*"
+            r"ControllerMessageCode\.requestResourceLimit\s*,?\s*\)",
+        )
+        self.assertRegex(
+            catalog,
+            r"String controllerMessageText\(\s*ControllerMessage message,?\s*\)"
+            r"\s*=>\s*switch\s*\(message\.code\)",
+        )
+        self.assertRegex(
+            catalog,
+            r"ControllerMessageCode\.requestResourceLimit\s*=>\s*'"
+            + re.escape(message) + r"'",
+        )
+        ui_message = "Return to your wallet app to prepare a new request."
+        self.assertTrue(message.endswith(ui_message))
+        self.assertIn(
+            f'wait("{ui_message}")',
+            (ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift").read_text(),
+        )
 
     def test_review_must_match_generated_expected_review(self):
         value = evidence(self.manifest, self.review)

@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/model_copy.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';

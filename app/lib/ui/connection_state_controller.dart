@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../data/connection_state_service.dart';
+import 'copy/controller_messages.dart';
 
 /// Advisory settings only; never enters inventory, custody or signing state.
 final class ConnectionStateController extends ChangeNotifier {
@@ -12,8 +13,8 @@ final class ConnectionStateController extends ChangeNotifier {
   final ConnectionStateService service;
   ConnectionObservation _observation;
   ConnectionObservation get observation => _observation;
-  String? get settingsFailure => _settingsFailure;
-  String? _settingsFailure;
+  ControllerMessage? get settingsFailure => _settingsFailure;
+  ControllerMessage? _settingsFailure;
   int _generation = 0;
   bool _foreground = false;
   bool _disposed = false;
@@ -58,7 +59,9 @@ final class ConnectionStateController extends ChangeNotifier {
       await service.openSettings();
     } catch (_) {
       if (!_disposed && _foreground && generation == _generation) {
-        _settingsFailure = 'Connection settings could not be opened. Open system settings manually and check again.';
+        _settingsFailure = const ControllerMessage(
+          ControllerMessageCode.connectionSettingsOpenFailed,
+        );
       }
     } finally {
       _openingSettings = false;

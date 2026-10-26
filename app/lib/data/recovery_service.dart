@@ -5,13 +5,12 @@ import 'native_service.dart';
 enum RecoveryMode { create, restore, createDice }
 
 enum RecoveryProfile {
-  androidStrongBox('android-strongbox', 'StrongBox'),
-  androidTee('android-tee', 'Trusted environment'),
-  iosKeychain('ios-keychain-device-passcode', 'Device-only Keychain');
+  androidStrongBox('android-strongbox'),
+  androidTee('android-tee'),
+  iosKeychain('ios-keychain-device-passcode');
 
-  const RecoveryProfile(this.wireId, this.label);
+  const RecoveryProfile(this.wireId);
   final String wireId;
-  final String label;
 }
 
 enum RecoveryOutcome { completed, cancelled }

@@ -13,24 +13,37 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 
-internal const val ANDROID_VAULT_PROMPT_TITLE = "Unlock Vizor Vault"
+internal enum class VaultAuthReason(val resourceId: Int) {
+    CREATE(R.string.native_auth_create),
+    VIEWING_INSTALL(R.string.native_auth_viewing_install),
+    NETWORK_ENTRY(R.string.native_auth_network_entry),
+    SIGN_TRANSACTION(R.string.native_auth_sign_transaction),
+    SIGN_TRANSACTIONS(R.string.native_auth_sign_transactions),
+    SIGN_LINKED_TEX(R.string.native_auth_sign_linked_tex),
+    PHRASE_REVEAL(R.string.native_auth_phrase_reveal),
+    PASSPHRASE_OPEN(R.string.native_auth_passphrase_open),
+}
+
+internal object VaultAuthPrompt {
+    val titleResource = R.string.native_auth_vault_title
+}
 
 internal interface VaultAuthenticator {
     fun authenticate(
-        cipher: Cipher, reason: String,
+        cipher: Cipher, reason: VaultAuthReason,
         success: (Cipher?) -> Unit, failure: (VaultFailureCode) -> Unit,
     ): AutoCloseable
 }
 
 private class SystemVaultAuthenticator(private val activity: Activity) : VaultAuthenticator {
     override fun authenticate(
-        cipher: Cipher, reason: String,
+        cipher: Cipher, reason: VaultAuthReason,
         success: (Cipher?) -> Unit, failure: (VaultFailureCode) -> Unit,
     ): AutoCloseable {
         val cancellation = CancellationSignal()
         val prompt = BiometricPrompt.Builder(activity)
-            .setTitle(ANDROID_VAULT_PROMPT_TITLE)
-            .setSubtitle(reason)
+            .setTitle(activity.getString(VaultAuthPrompt.titleResource))
+            .setSubtitle(activity.getString(reason.resourceId))
             .setAllowedAuthenticators(
                 BiometricManager.Authenticators.DEVICE_CREDENTIAL,
             ).build()
@@ -1933,20 +1946,20 @@ internal class AndroidVaultCoordinator(
         else -> null
     }
 
-    private fun reason(intent: Intent): String = when (intent) {
-        is Intent.Create -> "Use your screen lock to protect this wallet on this phone."
-        is Intent.ViewingInstall -> "Unlock Vizor Vault."
-        is Intent.NetworkEntry -> "Unlock your wallet."
-        is Intent.Sign -> "Sign the reviewed transaction."
-        is Intent.RoundSign -> "Sign the reviewed transactions."
+    private fun reason(intent: Intent): VaultAuthReason = when (intent) {
+        is Intent.Create -> VaultAuthReason.CREATE
+        is Intent.ViewingInstall -> VaultAuthReason.VIEWING_INSTALL
+        is Intent.NetworkEntry -> VaultAuthReason.NETWORK_ENTRY
+        is Intent.Sign -> VaultAuthReason.SIGN_TRANSACTION
+        is Intent.RoundSign -> VaultAuthReason.SIGN_TRANSACTIONS
         is Intent.SharedSpendSign -> when (intent.profile) {
-            SharedSpendProfile.SHARED_SPEND -> "Sign the reviewed transaction."
-            SharedSpendProfile.LINKED_TEX_V1 -> "Sign the reviewed linked TEX request."
-            SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> "Sign the reviewed transaction."
+            SharedSpendProfile.SHARED_SPEND -> VaultAuthReason.SIGN_TRANSACTION
+            SharedSpendProfile.LINKED_TEX_V1 -> VaultAuthReason.SIGN_LINKED_TEX
+            SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> VaultAuthReason.SIGN_TRANSACTION
         }
         is Intent.AccountExport -> error("Account disclosure cannot authenticate")
-        is Intent.PhraseReveal -> "View your recovery phrase on this device."
-        is Intent.PassphraseOpen -> "Open this passphrase wallet."
+        is Intent.PhraseReveal -> VaultAuthReason.PHRASE_REVEAL
+        is Intent.PassphraseOpen -> VaultAuthReason.PASSPHRASE_OPEN
     }
 
     private fun stableFailure(failure: Throwable): VaultFailure =

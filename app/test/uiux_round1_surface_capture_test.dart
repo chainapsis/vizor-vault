@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/address_service.dart';
@@ -393,7 +394,7 @@ typedef _ExpectedCatalogState = ({
 final _requestFailureStates = <String, _ExpectedCatalogState>{
   'request-error-expired': (
     title: 'Review expired',
-    reason: SharedRequestController.expiredMessage,
+    reason: controllerMessageText(SharedRequestController.expiredMessage),
     controls: ['Scan new request', 'Close request'],
   ),
   'request-error-cancelled': (
@@ -408,17 +409,19 @@ final _requestFailureStates = <String, _ExpectedCatalogState>{
   ),
   'request-error-wrong-network': (
     title: 'Wrong network',
-    reason: SharedRequestController.wrongNetworkMessage,
+    reason: controllerMessageText(SharedRequestController.wrongNetworkMessage),
     controls: ['Open Vault Settings', 'Close request'],
   ),
   'request-error-resource-limit': (
     title: 'Request exceeds supported limits',
-    reason: SharedRequestController.resourceLimitMessage,
+    reason: controllerMessageText(SharedRequestController.resourceLimitMessage),
     controls: ['Close request'],
   ),
   'request-error-sapling': (
     title: "This payment can't be signed here",
-    reason: SharedRequestController.unsupportedAddressMessage,
+    reason: controllerMessageText(
+      SharedRequestController.unsupportedAddressMessage,
+    ),
     controls: ['Close request'],
   ),
   'request-error-verification': (

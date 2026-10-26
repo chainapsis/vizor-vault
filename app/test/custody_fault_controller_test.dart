@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/app_messages.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -447,7 +448,7 @@ void main() {
       await settle();
       await rig.app.closeAccountReveal(
         returnHome: false,
-        message: 'Account reveal expired.',
+        message: AppMessage.accountQrExpired,
       );
       expect(rig.app.stage, AppStage.accountReveal);
       await rig.app.closeAccountReveal();

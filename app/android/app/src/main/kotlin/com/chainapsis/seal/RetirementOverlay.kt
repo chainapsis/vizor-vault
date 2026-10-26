@@ -35,7 +35,7 @@ internal class AndroidRetirementOverlay(
     private val primary = Button(activity)
     private val cancelButton = Button(activity)
     private val status = TextView(activity)
-    private val title = text("Remove wallet from this phone", 28f, semibold, ink).apply {
+    private val title = text(resources.getString(R.string.native_retirement_title), 28f, semibold, ink).apply {
         isAccessibilityHeading = true
     }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
@@ -49,7 +49,7 @@ internal class AndroidRetirementOverlay(
         importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         filterTouchesWhenObscured = true
         isClickable = true; isFocusableInTouchMode = true
-        accessibilityPaneTitle = "Remove wallet"
+        accessibilityPaneTitle = resources.getString(R.string.native_retirement_pane)
         setBackgroundColor(ground)
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
@@ -59,11 +59,11 @@ internal class AndroidRetirementOverlay(
             addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         column.addView(title)
-        column.addView(text("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.", 16f, regular, body), row(20))
-        column.addView(text("If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again.", 16f, regular, body), row(16))
-        column.addView(text("Only this phone’s copy is removed. Any other copies are unchanged.", 14f, regular, body), row(16))
+        column.addView(text(resources.getString(R.string.native_retirement_body), 16f, regular, body), row(20))
+        column.addView(text(resources.getString(R.string.native_retirement_exposure_warning), 16f, regular, body), row(16))
+        column.addView(text(resources.getString(R.string.native_retirement_scope), 14f, regular, body), row(16))
         acknowledgment.apply {
-            text = "I have a recovery copy or have verified that my funds moved"
+            setText(R.string.native_retirement_acknowledgment)
             setTextColor(ink); typeface = regular; setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             minHeight = dp(56); isSaveEnabled = false; filterTouchesWhenObscured = true
             buttonTintList = android.content.res.ColorStateList.valueOf(ink)
@@ -71,7 +71,7 @@ internal class AndroidRetirementOverlay(
         }
         column.addView(acknowledgment, row(28))
         primary.apply {
-            text = "Remove wallet"; isAllCaps = false; typeface = medium
+            setText(R.string.native_retirement_remove); isAllCaps = false; typeface = medium
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); setTextColor(danger)
             minHeight = dp(56); isEnabled = false; alpha = 0.5f; filterTouchesWhenObscured = true
             backgroundTintList = null
@@ -120,8 +120,8 @@ internal class AndroidRetirementOverlay(
         updateDismissPresentation(pending)
         enablePrimary(!pending && acknowledgment.isChecked)
         status.visibility = View.VISIBLE
-        status.text = if (pending) "Unlock your phone to remove this wallet."
-            else "Removal not completed. Nothing was removed. Try again or keep this wallet."
+        status.setText(if (pending) R.string.native_retirement_unlock
+            else R.string.native_retirement_not_completed)
     }
 
     fun disable() {
@@ -151,7 +151,7 @@ internal class AndroidRetirementOverlay(
     }
 
     private fun updateDismissPresentation(busy: Boolean) {
-        cancelButton.text = if (busy) "Close" else "Keep wallet"
+        cancelButton.setText(if (busy) R.string.native_close else R.string.native_retirement_keep)
         val fill = if (busy) ground else Color.parseColor(if (dark) "#E7ECE8" else "#283334")
         val ink = if (busy) body else Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
         cancelButton.setTextColor(ink)

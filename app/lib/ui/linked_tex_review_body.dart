@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../data/account_display_name.dart';
 import '../data/linked_tex_review.dart';
 import '../data/spend_review.dart';
+import 'copy/model_copy.dart';
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'verified_value_flow.dart';
@@ -30,32 +32,31 @@ class LinkedTexReviewBody extends StatelessWidget {
       children: [
         const ReviewStepChips(count: 2),
         const SizedBox(height: HazeSpacing.xs),
-        const Text(
-          'This payment uses two linked transactions, signed together.',
-        ),
+        const Text(ScreenCopy.linkedPaymentSummary),
         const SizedBox(height: 12),
         VerifiedValueFlow(
           compact: !showSigningAccount,
           supportDetails: _Section(
-            title: 'Two linked transactions',
+            title: ScreenCopy.twoLinkedTransactions,
             children: [
-              const Text(
-                'The payment spends the temporary output created by the funding transaction. Both must stay together.',
-              ),
+              const Text(ScreenCopy.linkedTexDetail),
               const SizedBox(height: HazeSpacing.md),
               _Step(
                 number: 1,
-                title: 'Fund temporary address',
+                title: ScreenCopy.fundTemporaryAddress,
                 children: [
                   _Amount(
-                    label: 'Selected Ironwood input',
+                    label: ScreenCopy.selectedIronwoodInput,
                     amount: review.fundingInputZat,
                   ),
                   _Amount(
-                    label: 'Temporary output',
+                    label: ScreenCopy.temporaryOutput,
                     amount: review.ephemeralValueZat,
                   ),
-                  _Amount(label: 'Funding fee', amount: review.fundingFeeZat),
+                  _Amount(
+                    label: ScreenCopy.fundingFee,
+                    amount: review.fundingFeeZat,
+                  ),
                 ],
               ),
               const Padding(
@@ -67,45 +68,47 @@ class LinkedTexReviewBody extends StatelessWidget {
               ),
               _Step(
                 number: 2,
-                title: 'Pay TEX recipient',
+                title: ScreenCopy.payTexRecipient,
                 children: [
                   _Amount(
-                    label: 'Temporary input',
+                    label: ScreenCopy.temporaryInput,
                     amount: review.ephemeralValueZat,
                   ),
-                  _Amount(label: 'Payment fee', amount: review.paymentFeeZat),
+                  _Amount(
+                    label: ScreenCopy.paymentFee,
+                    amount: review.paymentFeeZat,
+                  ),
                 ],
               ),
               const SizedBox(height: HazeSpacing.md),
               HazeFactRow(
-                label: 'Expires at block',
+                label: ScreenCopy.expiresAtBlock,
                 value: '${review.expiryHeight}',
               ),
-              const Text(
-                'This phone cannot check the current chain height or whether the funding input remains unspent.',
-              ),
+              const Text(ScreenCopy.chainStatusUnavailable),
             ],
           ),
           facts: VerifiedValueFlowFacts(
             source: VerifiedValueSource(
               accountLabel: accountName.signingLabel,
               selectedInputZat: review.fundingInputZat,
-              poolLabel: 'Ironwood',
+              poolLabel: ScreenCopy.ironwood,
             ),
             outputs: [
               VerifiedValueOutput(
                 ownership: VerifiedOutputOwnership.recipient,
                 amountZat: review.recipientValueZat,
-                poolLabel: 'Transparent',
+                poolLabel: ScreenCopy.transparent,
                 address: review.recipientTexAddress,
               ),
               if (review.shieldedChangeZat > 0)
                 VerifiedValueOutput(
                   ownership: VerifiedOutputOwnership.retained,
                   amountZat: review.shieldedChangeZat,
-                  poolLabel: 'Ironwood',
-                  ownershipNote:
-                      'Back to ${accountName.signingLabel} · verified by this phone',
+                  poolLabel: ScreenCopy.ironwood,
+                  ownershipNote: ScreenCopy.backToAccountVerified(
+                    accountName.signingLabel,
+                  ),
                 ),
             ],
             networkFeeZat: review.totalFeeZat,
@@ -116,9 +119,11 @@ class LinkedTexReviewBody extends StatelessWidget {
           const SizedBox(height: HazeSpacing.lg),
           HazeSurface(
             child: HazeFactRow(
-              label: 'Signing with',
-              value:
-                  '${accountName.signingLabel} · ${_networkLabel(review.network)}',
+              label: ScreenCopy.signingWith,
+              value: ScreenCopy.accountAndNetwork(
+                accountName.signingLabel,
+                _networkLabel(review.network),
+              ),
             ),
           ),
           const SizedBox(height: HazeSpacing.lg),
@@ -172,7 +177,7 @@ class _Step extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '$number. $title',
+            ScreenCopy.numberedStep(number, title),
             style: Theme.of(context).textTheme.titleSmall,
           ),
           const SizedBox(height: HazeSpacing.sm),
@@ -199,6 +204,6 @@ class _Amount extends StatelessWidget {
 }
 
 String _networkLabel(SpendNetwork network) => switch (network) {
-  SpendNetwork.mainnet => 'Zcash mainnet',
-  SpendNetwork.testnet => 'Zcash testnet',
+  SpendNetwork.mainnet => ScreenCopy.zcashMainnet,
+  SpendNetwork.testnet => ScreenCopy.zcashTestnet,
 };

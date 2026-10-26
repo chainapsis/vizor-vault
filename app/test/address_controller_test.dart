@@ -6,6 +6,7 @@ import 'package:vault/data/address_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/ui/address_controller.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/private_operation.dart';
 
 import 'support/address_fakes.dart';
@@ -32,8 +33,8 @@ void main() {
       service,
       camera: camera,
       now: () => now,
-      waitForHiddenFrame:
-          () => hiddenWait?.call() ?? hidden?.future ?? Future<void>.value(),
+      waitForHiddenFrame: () =>
+          hiddenWait?.call() ?? hidden?.future ?? Future<void>.value(),
     );
   });
   tearDown(() async {
@@ -63,7 +64,7 @@ void main() {
           'handle': '2' * 64,
           'lifetime': {'kind': 'untimed'},
         }, '1' * 64),
-      confirmPresentation: () async {},
+        confirmPresentation: () async {},
       );
       expect(controller.phase, AddressPhase.idle);
       expect(controller.hasOwner, isTrue);
@@ -92,13 +93,22 @@ void main() {
     var calls = 0;
     final adoption = controller.prepareUnifiedSelection(
       AddressScanSession.fromReply({
-        'version': 1, 'id': '1' * 64, 'handle': '2' * 64,
+        'version': 1,
+        'id': '1' * 64,
+        'handle': '2' * 64,
         'lifetime': {'kind': 'untimed'},
       }, '1' * 64),
-      confirmPresentation: () { calls++; return native.future; },
+      confirmPresentation: () {
+        calls++;
+        return native.future;
+      },
     );
-    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
-      adoption, const UntimedQrLifetime()));
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const UntimedQrLifetime(),
+      ),
+    );
     await settle();
     final value = controller.verification!;
     expect(controller.presentationPending, isTrue);
@@ -120,15 +130,26 @@ void main() {
     var calls = 0;
     final adoption = controller.prepareUnifiedSelection(
       AddressScanSession.fromReply({
-        'version': 1, 'id': '1' * 64, 'handle': '2' * 64,
+        'version': 1,
+        'id': '1' * 64,
+        'handle': '2' * 64,
         'lifetime': {'kind': 'untimed'},
       }, '1' * 64),
-      confirmPresentation: () { calls++; return native.future; },
+      confirmPresentation: () {
+        calls++;
+        return native.future;
+      },
     );
-    controller.commitUnifiedSelection(controller.prepareUnifiedSelectionCommit(
-      adoption, const UntimedQrLifetime()));
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const UntimedQrLifetime(),
+      ),
+    );
     await settle();
-    final showing = controller.acknowledgeRenderedResult(controller.verification!);
+    final showing = controller.acknowledgeRenderedResult(
+      controller.verification!,
+    );
     await settle();
     expect(controller.presentationPending, isTrue);
     native.complete();
@@ -138,64 +159,61 @@ void main() {
     expect(calls, 1);
   });
 
-  test(
-    'selected address cancellation confirms after the hidden frame and joins duplicate close',
-    () async {
-      final trace = <String>[];
-      hidden = Completer<void>();
-      hiddenWait = () async {
-        trace.add('hidden-start');
-        await hidden!.future;
-        trace.add('hidden-done');
-      };
-      service.onCancel = (_) async => trace.add('native-cancel');
-      service.onAcknowledge = (_) async => trace.add('sdk-hidden');
-      controller.prepareUnifiedSelection(
-        AddressScanSession.fromReply({
-          'version': 1,
-          'id': '3' * 64,
-          'handle': '4' * 64,
-          'lifetime': {'kind': 'untimed'},
-        }, '3' * 64),
-        confirmPresentation: () async => trace.add('presentation-ack'),
-      );
+  test('selected address cancellation confirms after the hidden frame and joins duplicate close', () async {
+    final trace = <String>[];
+    hidden = Completer<void>();
+    hiddenWait = () async {
+      trace.add('hidden-start');
+      await hidden!.future;
+      trace.add('hidden-done');
+    };
+    service.onCancel = (_) async => trace.add('native-cancel');
+    service.onAcknowledge = (_) async => trace.add('sdk-hidden');
+    controller.prepareUnifiedSelection(
+      AddressScanSession.fromReply({
+        'version': 1,
+        'id': '3' * 64,
+        'handle': '4' * 64,
+        'lifetime': {'kind': 'untimed'},
+      }, '3' * 64),
+      confirmPresentation: () async => trace.add('presentation-ack'),
+    );
 
-      final first = controller.closePresentation();
-      final second = controller.closePresentation();
-      await settle();
-      expect(trace, ['native-cancel', 'hidden-start']);
-      expect(service.acknowledgements, isEmpty);
-      expect(service.retiring, {'3' * 64});
+    final first = controller.closePresentation();
+    final second = controller.closePresentation();
+    await settle();
+    expect(trace, ['native-cancel', 'hidden-start']);
+    expect(service.acknowledgements, isEmpty);
+    expect(service.retiring, {'3' * 64});
 
-      hidden!.complete();
-      expect(await first, PrivateCloseOutcome.released);
-      expect(await second, PrivateCloseOutcome.released);
-      expect(trace, [
-        'native-cancel',
-        'hidden-start',
-        'hidden-done',
-        'presentation-ack',
-        'sdk-hidden',
-      ]);
-      expect(service.cancellations, ['3' * 64]);
-      expect(service.acknowledgements, ['3' * 64]);
-      expect(service.retiring, isEmpty);
+    hidden!.complete();
+    expect(await first, PrivateCloseOutcome.released);
+    expect(await second, PrivateCloseOutcome.released);
+    expect(trace, [
+      'native-cancel',
+      'hidden-start',
+      'hidden-done',
+      'presentation-ack',
+      'sdk-hidden',
+    ]);
+    expect(service.cancellations, ['3' * 64]);
+    expect(service.acknowledgements, ['3' * 64]);
+    expect(service.retiring, isEmpty);
 
-      var successorConfirmations = 0;
-      controller.prepareUnifiedSelection(
-        AddressScanSession.fromReply({
-          'version': 1,
-          'id': '5' * 64,
-          'handle': '6' * 64,
-          'lifetime': {'kind': 'untimed'},
-        }, '5' * 64),
-        confirmPresentation: () async => successorConfirmations++,
-      );
-      expect(await controller.closePresentation(), PrivateCloseOutcome.released);
-      expect(successorConfirmations, 1);
-      expect(service.acknowledgements, ['3' * 64, '5' * 64]);
-    },
-  );
+    var successorConfirmations = 0;
+    controller.prepareUnifiedSelection(
+      AddressScanSession.fromReply({
+        'version': 1,
+        'id': '5' * 64,
+        'handle': '6' * 64,
+        'lifetime': {'kind': 'untimed'},
+      }, '5' * 64),
+      confirmPresentation: () async => successorConfirmations++,
+    );
+    expect(await controller.closePresentation(), PrivateCloseOutcome.released);
+    expect(successorConfirmations, 1);
+    expect(service.acknowledgements, ['3' * 64, '5' * 64]);
+  });
 
   test(
     'selected address cleanup does not repeat a completed presentation ACK',
@@ -220,7 +238,10 @@ void main() {
       await controller.acknowledgeRenderedResult(controller.verification!);
       expect(confirmations, 1);
 
-      expect(await controller.closePresentation(), PrivateCloseOutcome.released);
+      expect(
+        await controller.closePresentation(),
+        PrivateCloseOutcome.released,
+      );
       expect(confirmations, 1);
       expect(service.acknowledgements, ['7' * 64]);
       expect(service.retiring, isEmpty);
@@ -373,7 +394,7 @@ void main() {
           'handle': '4' * 64,
           'lifetime': {'kind': 'timed', 'remainingMs': 120000},
         }, '3' * 64),
-      confirmPresentation: () async {},
+        confirmPresentation: () async {},
       );
       now = const Duration(seconds: 30);
       final prepared = controller.prepareUnifiedSelectionCommit(
@@ -400,55 +421,49 @@ void main() {
       expect(controller.canStart, isTrue);
     },
   );
-  test(
-    'candidate acceptance hides camera and waits for a rendered frame before native viewing verification',
-    () async {
-      await controller.start();
-      hidden = Completer<void>();
-      accept();
-      await settle();
-      expect(controller.scanHandle, isNull);
-      expect(controller.phase, AddressPhase.verifying);
-      expect(service.verifications, isEmpty);
-      hidden!.complete();
-      await settle();
-      expect(service.verifications, hasLength(1));
-      expect(controller.phase, AddressPhase.presenting);
-      expect(controller.verification!.address, addressFields()['address']);
-      hidden = null;
-    },
-  );
-  test(
-    'invalid candidate and stale or duplicate frames cannot start viewing verification',
-    () async {
-      await controller.start();
-      final handle = controller.scanHandle!, id = controller.operationId!;
-      controller.acceptCameraResult(id, handle, {
-        'ok': true,
-        'handle': handle,
-        'status': 'addressInvalid',
-      });
-      controller.acceptCameraResult('f' * 64, handle, {
-        'ok': true,
-        'handle': handle,
-        'status': 'addressAccepted',
-      });
-      expect(controller.phase, AddressPhase.scanning);
-      expect(
-        controller.message,
-        'This address may use a different network or unsupported format. Check the selected network in both apps, then scan a receiving address again.',
-      );
-      expect(service.verifications, isEmpty);
-      accept();
-      controller.acceptCameraResult(id, handle, {
-        'ok': true,
-        'handle': handle,
-        'status': 'addressAccepted',
-      });
-      await settle();
-      expect(service.verifications, [id]);
-    },
-  );
+  test('candidate acceptance hides camera and waits for a rendered frame before native viewing verification', () async {
+    await controller.start();
+    hidden = Completer<void>();
+    accept();
+    await settle();
+    expect(controller.scanHandle, isNull);
+    expect(controller.phase, AddressPhase.verifying);
+    expect(service.verifications, isEmpty);
+    hidden!.complete();
+    await settle();
+    expect(service.verifications, hasLength(1));
+    expect(controller.phase, AddressPhase.presenting);
+    expect(controller.verification!.address, addressFields()['address']);
+    hidden = null;
+  });
+  test('invalid candidate and stale or duplicate frames cannot start viewing verification', () async {
+    await controller.start();
+    final handle = controller.scanHandle!, id = controller.operationId!;
+    controller.acceptCameraResult(id, handle, {
+      'ok': true,
+      'handle': handle,
+      'status': 'addressInvalid',
+    });
+    controller.acceptCameraResult('f' * 64, handle, {
+      'ok': true,
+      'handle': handle,
+      'status': 'addressAccepted',
+    });
+    expect(controller.phase, AddressPhase.scanning);
+    expect(
+      controllerMessageText(controller.message!),
+      'This address may use a different network or unsupported format. Check the selected network in both apps, then scan a receiving address again.',
+    );
+    expect(service.verifications, isEmpty);
+    accept();
+    controller.acceptCameraResult(id, handle, {
+      'ok': true,
+      'handle': handle,
+      'status': 'addressAccepted',
+    });
+    await settle();
+    expect(service.verifications, [id]);
+  });
 
   for (final errorAfterCleanup in [false, true]) {
     test(
@@ -477,7 +492,7 @@ void main() {
         }
         expect(controller.phase, AddressPhase.idle);
         expect(
-          controller.message,
+          controllerMessageText(controller.message!),
           'Authentication was cancelled. Start a new scan when you are ready.',
         );
         expect(service.acknowledgements, [id]);
@@ -507,23 +522,20 @@ void main() {
       expect(controller.message, isNull);
     },
   );
-  test(
-    'raw candidate or extra camera fields are rejected before native viewing access',
-    () async {
-      await controller.start();
-      final handle = controller.scanHandle!, id = controller.operationId!;
-      controller.acceptCameraResult(id, handle, {
-        'ok': true,
-        'handle': handle,
-        'status': 'addressAccepted',
-        'address': addressFields()['address'],
-      });
-      await settle();
-      expect(service.verifications, isEmpty);
-      expect(service.cancellations, [id]);
-      expect(controller.hasOwner, isFalse);
-    },
-  );
+  test('raw candidate or extra camera fields are rejected before native viewing access', () async {
+    await controller.start();
+    final handle = controller.scanHandle!, id = controller.operationId!;
+    controller.acceptCameraResult(id, handle, {
+      'ok': true,
+      'handle': handle,
+      'status': 'addressAccepted',
+      'address': addressFields()['address'],
+    });
+    await settle();
+    expect(service.verifications, isEmpty);
+    expect(service.cancellations, [id]);
+    expect(controller.hasOwner, isFalse);
+  });
   test(
     'inactivity revokes viewing verification and closes a late result',
     () async {
@@ -548,124 +560,106 @@ void main() {
       expect(service.acknowledgements, [id]);
     },
   );
-  test(
-    'background cancels pending protected access and clears every late private result',
-    () async {
-      final pending = Completer<AddressVerification>();
-      service.onVerify = (_, _) => pending.future;
-      await controller.start();
-      final id = controller.operationId!, handle = controller.scanHandle!;
-      accept();
-      await settle();
-      controller.onLifecycle(AppLifecycleState.paused);
-      await settle();
-      final value = addressResult(id, handle);
-      pending.complete(value);
-      await settle();
-      expect(value.isClosed, isTrue);
+  test('background cancels pending protected access and clears every late private result', () async {
+    final pending = Completer<AddressVerification>();
+    service.onVerify = (_, _) => pending.future;
+    await controller.start();
+    final id = controller.operationId!, handle = controller.scanHandle!;
+    accept();
+    await settle();
+    controller.onLifecycle(AppLifecycleState.paused);
+    await settle();
+    final value = addressResult(id, handle);
+    pending.complete(value);
+    await settle();
+    expect(value.isClosed, isTrue);
+    expect(controller.verification, isNull);
+    expect(service.cancellations, [id]);
+    expect(service.acknowledgements, [id]);
+  });
+  test('original deadline rejects a completed verification and never renews for authentication', () async {
+    final pending = Completer<AddressVerification>();
+    service.onVerify = (_, _) => pending.future;
+    await controller.start();
+    final id = controller.operationId!, handle = controller.scanHandle!;
+    accept();
+    await settle();
+    now = AddressController.lifetime;
+    final value = addressResult(id, handle);
+    pending.complete(value);
+    await settle();
+    expect(value.isClosed, isTrue);
+    expect(controller.verification, isNull);
+    expect(controller.message, AddressController.expiredMessage);
+  });
+  test('hide precedes synchronous revocation and exact hidden ACK waits for the frame', () async {
+    await controller.start();
+    accept();
+    await settle();
+    final value = controller.verification!, id = controller.operationId!;
+    hidden = Completer<void>();
+    service.onCancel = (id) async {
       expect(controller.verification, isNull);
-      expect(service.cancellations, [id]);
-      expect(service.acknowledgements, [id]);
-    },
-  );
-  test(
-    'original deadline rejects a completed verification and never renews for authentication',
-    () async {
-      final pending = Completer<AddressVerification>();
-      service.onVerify = (_, _) => pending.future;
-      await controller.start();
-      final id = controller.operationId!, handle = controller.scanHandle!;
-      accept();
-      await settle();
-      now = AddressController.lifetime;
-      final value = addressResult(id, handle);
-      pending.complete(value);
-      await settle();
-      expect(value.isClosed, isTrue);
-      expect(controller.verification, isNull);
-      expect(controller.message, AddressController.expiredMessage);
-    },
-  );
-  test(
-    'hide precedes synchronous revocation and exact hidden ACK waits for the frame',
-    () async {
-      await controller.start();
-      accept();
-      await settle();
-      final value = controller.verification!, id = controller.operationId!;
-      hidden = Completer<void>();
-      service.onCancel = (id) async {
-        expect(controller.verification, isNull);
-        service.privacy.add(id);
-      };
-      final first = controller.close();
-      final second = controller.close();
-      expect(identical(first, second), isTrue);
-      await settle();
-      expect(value.isClosed, isTrue);
-      expect(controller.phase, AddressPhase.closing);
-      expect(service.acknowledgements, isEmpty);
-      hidden!.complete();
-      await first;
-      hidden = null;
-      expect(service.cancellations, [id]);
-      expect(service.acknowledgements, [id]);
-      expect(controller.canStart, isTrue);
-    },
-  );
-  test(
-    'stale start replies and privacy events cannot touch a replacement address scan',
-    () async {
-      final first = Completer<AddressScanSession>();
-      service.onStart = (_) => first.future;
-      final starting = controller.start();
-      await settle();
-      final oldId = controller.operationId!;
-      await controller.close();
-      service.onStart = null;
-      await controller.start();
-      final replacement = controller.operationId;
-      first.complete(RecordingAddressService.session(oldId, 1));
-      await starting;
-      service.privacy.add(oldId);
-      await settle();
-      expect(controller.operationId, replacement);
-      expect(controller.phase, AddressPhase.scanning);
-      expect(service.cancellations, [oldId]);
-    },
-  );
-  test(
-    'unconfirmed hidden cleanup blocks another operation even after native revoke succeeds',
-    () async {
-      await controller.start();
-      service.onAcknowledge =
-          (_) async => throw const NativeFailure('vault_storage');
-      await controller.close();
-      expect(controller.hasCleanupFault, isTrue);
-      expect(controller.canStart, isFalse);
-      await controller.start();
-      expect(service.starts, hasLength(1));
-      expect(controller.message, AddressController.cleanupMessage);
-    },
-  );
-  test(
-    'disposal erases a later authentication result without publishing or replacing cleanup',
-    () async {
-      final pending = Completer<AddressVerification>();
-      service.onVerify = (_, _) => pending.future;
-      await controller.start();
-      final id = controller.operationId!, handle = controller.scanHandle!;
-      accept();
-      await settle();
-      controller.dispose();
-      disposed = true;
-      await settle();
-      final value = addressResult(id, handle);
-      pending.complete(value);
-      await settle();
-      expect(value.isClosed, isTrue);
-      expect(service.cancellations, [id]);
-      expect(service.acknowledgements, [id]);
-    },
-  );
+      service.privacy.add(id);
+    };
+    final first = controller.close();
+    final second = controller.close();
+    expect(identical(first, second), isTrue);
+    await settle();
+    expect(value.isClosed, isTrue);
+    expect(controller.phase, AddressPhase.closing);
+    expect(service.acknowledgements, isEmpty);
+    hidden!.complete();
+    await first;
+    hidden = null;
+    expect(service.cancellations, [id]);
+    expect(service.acknowledgements, [id]);
+    expect(controller.canStart, isTrue);
+  });
+  test('stale start replies and privacy events cannot touch a replacement address scan', () async {
+    final first = Completer<AddressScanSession>();
+    service.onStart = (_) => first.future;
+    final starting = controller.start();
+    await settle();
+    final oldId = controller.operationId!;
+    await controller.close();
+    service.onStart = null;
+    await controller.start();
+    final replacement = controller.operationId;
+    first.complete(RecordingAddressService.session(oldId, 1));
+    await starting;
+    service.privacy.add(oldId);
+    await settle();
+    expect(controller.operationId, replacement);
+    expect(controller.phase, AddressPhase.scanning);
+    expect(service.cancellations, [oldId]);
+  });
+  test('unconfirmed hidden cleanup blocks another operation even after native revoke succeeds', () async {
+    await controller.start();
+    service.onAcknowledge = (_) async =>
+        throw const NativeFailure('vault_storage');
+    await controller.close();
+    expect(controller.hasCleanupFault, isTrue);
+    expect(controller.canStart, isFalse);
+    await controller.start();
+    expect(service.starts, hasLength(1));
+    expect(controller.message, AddressController.cleanupMessage);
+  });
+  test('disposal erases a later authentication result without publishing or replacing cleanup', () async {
+    final pending = Completer<AddressVerification>();
+    service.onVerify = (_, _) => pending.future;
+    await controller.start();
+    final id = controller.operationId!, handle = controller.scanHandle!;
+    accept();
+    await settle();
+    controller.dispose();
+    disposed = true;
+    await settle();
+    final value = addressResult(id, handle);
+    pending.complete(value);
+    await settle();
+    expect(value.isClosed, isTrue);
+    expect(service.cancellations, [id]);
+    expect(service.acknowledgements, [id]);
+  });
 }

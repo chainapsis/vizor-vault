@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
@@ -58,7 +59,7 @@ const _viewports = <CaptureViewport>[
   ),
 ];
 
-const _states =
+final _states =
     <
       ({
         String name,
@@ -70,7 +71,7 @@ const _states =
     >[
       (
         name: 'neutral',
-        message: UnifiedScanController.guidance,
+        message: controllerMessageText(UnifiedScanController.guidance),
         contextLabel: null,
         progress: null,
         verifying: false,
@@ -84,7 +85,7 @@ const _states =
       ),
       (
         name: 'unsupported',
-        message: UnifiedScanController.unsupportedMessage,
+        message: controllerMessageText(UnifiedScanController.unsupportedMessage),
         contextLabel: null,
         progress: null,
         verifying: false,

@@ -179,7 +179,7 @@ class TransactionReview implements ReviewedOperation {
         inputTotal != debit + (change['amount_zat'] as int)) {
       throw const FormatException('Invalid native value summary');
     }
-    _memoText(external);
+    _validateMemoText(external);
   }
 
   void _validateMultipleRecipient() {
@@ -206,7 +206,7 @@ class TransactionReview implements ReviewedOperation {
         throw const FormatException('Invalid native output topology');
       }
       computedRecipientTotal += recipient['amount_zat'] as int;
-      _memoText(recipient);
+      _validateMemoText(recipient);
     }
     _validateOutput(change, maximumActionIndex: actionCount - 1);
     if (!outputActions.add(change['action_index'] as int) ||
@@ -332,9 +332,7 @@ class TransactionReview implements ReviewedOperation {
   int get totalDebitZat => fields['total_debit_zat'] as int;
   List<int> get memo => _memo(external);
   String get memoHex => _memoHex(external);
-  String get memoText => _memoText(external);
   String recipientMemoHex(int index) => _memoHex(recipients[index]);
-  String recipientMemoText(int index) => _memoText(recipients[index]);
 }
 
 class IndependentBatchItemReview {
@@ -364,7 +362,6 @@ class IndependentBatchItemReview {
   int get recipientZat => external['amount_zat'] as int;
   int get totalDebitZat => recipientZat + feeZat;
   int get expiryHeight => fields['expiry_height'] as int;
-  String get memoText => _memoText(external);
   String get memoHex => _memoHex(external);
   String get requestIdHex => _hex(requestId);
   String get requestDigestHex => _hex(requestDigest);
@@ -566,14 +563,13 @@ List<int> _memo(Map<String, dynamic> output) =>
     List<int>.unmodifiable((output['memo'] as List<dynamic>).cast<int>());
 String _memoHex(Map<String, dynamic> output) =>
     _memo(output).map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
-String _memoText(Map<String, dynamic> output) {
-  if (output['memo_kind'] == 'empty') return 'Empty memo';
-  if (output['memo_kind'] != 'text') return 'Binary memo';
+void _validateMemoText(Map<String, dynamic> output) {
+  if (output['memo_kind'] != 'text') return;
   final bytes = _memo(output).toList();
   while (bytes.isNotEmpty && bytes.last == 0) {
     bytes.removeLast();
   }
-  return escapeControls(utf8.decode(bytes));
+  escapeControls(utf8.decode(bytes));
 }
 
 bool _hex64(String value) => RegExp(r'^[0-9a-f]{64}$').hasMatch(value);

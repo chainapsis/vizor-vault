@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/vault_copy.dart';
 import 'package:vault/data/qr_lifetime.dart';
 
 import 'dart:io';
@@ -91,13 +92,13 @@ void main() {
       passphraseService: PassphraseFake(),
       accountService: account,
       initialStage: AppStage.accountReveal,
-    )..accountMessage = 'The account could not be revealed.';
+    )..accountMessage = AppMessage.accountRevealActive;
 
     await tester.pumpWidget(
       MaterialApp(home: AccountScreen(controller: controller)),
     );
     await tester.scrollUntilVisible(
-      find.text('The account could not be revealed.'),
+      find.text(AppCopy.message(AppMessage.accountRevealActive)),
       120,
     );
     await tester.pump();
@@ -105,7 +106,7 @@ void main() {
     expect(
       tester.getSemantics(find.byKey(const ValueKey('account-reveal-status'))),
       isSemantics(
-        label: 'The account could not be revealed.',
+        label: AppCopy.message(AppMessage.accountRevealActive),
         isLiveRegion: true,
       ),
     );

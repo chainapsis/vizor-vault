@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../data/qr_frame.dart';
 import 'app_theme.dart';
+import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'task_components.dart';
 
@@ -71,8 +72,8 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
           plate: Semantics(
             container: true,
             label: widget.preparing
-                ? 'Preparing QR…'
-                : '${widget.label} frame ${_index + 1} of $count. Scan with your wallet app.',
+                ? ScreenCopy.preparingQr
+                : ScreenCopy.qrFrameSemantics(widget.label, _index + 1, count),
             image: !widget.preparing,
             child: ExcludeSemantics(
               child: Center(
@@ -90,7 +91,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
           ),
           controls: (widget.showControls ?? count > 1)
               ? QrPlaybackControls(
-                  part: 'Part ${_index + 1} of $count',
+                  part: ScreenCopy.qrPart(_index + 1, count),
                   playing: _playing,
                   onTogglePlaying: widget.preparing ? null : _togglePlaying,
                   onNext: widget.preparing ? null : _showNext,
@@ -178,8 +179,10 @@ class QrPlaybackControls extends StatelessWidget {
                 onPressed: onTogglePlaying,
                 icon: Icon(playing ? Icons.pause : Icons.play_arrow),
                 label: Text(
-                  playing ? 'Pause' : 'Play',
-                  semanticsLabel: playing ? 'Pause QR' : 'Play QR',
+                  playing ? ScreenCopy.pause : ScreenCopy.play,
+                  semanticsLabel: playing
+                      ? ScreenCopy.pauseQr
+                      : ScreenCopy.playQr,
                 ),
               ),
               TextButton.icon(
@@ -187,7 +190,10 @@ class QrPlaybackControls extends StatelessWidget {
                 style: style,
                 onPressed: onNext,
                 icon: const Icon(Icons.skip_next),
-                label: const Text('Next', semanticsLabel: 'Next frame'),
+                label: const Text(
+                  ScreenCopy.next,
+                  semanticsLabel: ScreenCopy.nextFrame,
+                ),
               ),
             ],
           ),

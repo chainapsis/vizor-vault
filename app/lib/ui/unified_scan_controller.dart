@@ -7,6 +7,7 @@ import '../data/native_service.dart';
 import '../data/privacy_events.dart';
 import '../data/qr_lifetime.dart';
 import '../data/unified_scan_service.dart';
+import 'copy/controller_messages.dart';
 import 'private_operation.dart';
 import 'shared_request_controller.dart';
 
@@ -27,7 +28,7 @@ final class UnifiedScanFailureNotice {
     required this.supportCode,
   });
 
-  final String message;
+  final ControllerMessage message;
   final String supportCode;
 }
 
@@ -98,24 +99,33 @@ final class UnifiedScanController extends ChangeNotifier {
     });
   }
 
-  static const guidance =
-      'Show a signing request or receiving address from your wallet app.';
-  static const unsupportedMessage =
-      "This QR isn't a request or address from your wallet app.";
-  static const cleanupMessage =
-      'Vizor Vault could not finish closing this scan. Close and reopen the app.';
-  static const expiredMessage =
-      'This scan expired. Start a new scan when you are ready.';
-  static const networkMismatchMessage =
-      'This request uses a different network. Select the matching network in Vault Settings, then scan it again.';
-  static const failureMessage =
-      'The scan could not be completed. Start a new scan and try again.';
-  static const cameraUnavailableMessage =
-      'Camera access is unavailable. Try scanning again.';
-  static const cameraResourceLimitMessage =
-      'The camera is unavailable because another scan is active.';
-  static const invalidCameraResultMessage =
-      'The camera result could not be read safely.';
+  static const guidance = ControllerMessage(
+    ControllerMessageCode.unifiedScanGuidance,
+  );
+  static const unsupportedMessage = ControllerMessage(
+    ControllerMessageCode.unifiedScanUnsupported,
+  );
+  static const cleanupMessage = ControllerMessage(
+    ControllerMessageCode.unifiedScanCleanupUnconfirmed,
+  );
+  static const expiredMessage = ControllerMessage(
+    ControllerMessageCode.unifiedScanExpired,
+  );
+  static const networkMismatchMessage = ControllerMessage(
+    ControllerMessageCode.unifiedScanNetworkMismatch,
+  );
+  static const failureMessage = ControllerMessage(
+    ControllerMessageCode.unifiedScanFailed,
+  );
+  static const cameraUnavailableMessage = ControllerMessage(
+    ControllerMessageCode.cameraAccessRetry,
+  );
+  static const cameraResourceLimitMessage = ControllerMessage(
+    ControllerMessageCode.cameraResourceBusy,
+  );
+  static const invalidCameraResultMessage = ControllerMessage(
+    ControllerMessageCode.cameraResultUnreadable,
+  );
 
   static const _genericSupportCode = 'unified_scan_unavailable';
   static const _nativeCameraResultCodes = {
@@ -179,7 +189,7 @@ final class UnifiedScanController extends ChangeNotifier {
   _SelectedReconciliation? _selectedReconciliation;
 
   UnifiedScanPhase phase = UnifiedScanPhase.idle;
-  String? message;
+  ControllerMessage? message;
 
   bool get covered => !_active;
   bool get hasOwner => _operation != null;
@@ -228,10 +238,7 @@ final class UnifiedScanController extends ChangeNotifier {
   bool _current(_UnifiedOperation operation, int generation) =>
       _matchesCurrent(operation, generation) && operation.cleanup == null;
 
-  bool _acceptsTerminalFailure(
-    _UnifiedOperation operation,
-    int generation,
-  ) =>
+  bool _acceptsTerminalFailure(_UnifiedOperation operation, int generation) =>
       _matchesCurrent(operation, generation) ||
       (!_disposed &&
           identical(_operation, operation) &&
@@ -256,15 +263,18 @@ final class UnifiedScanController extends ChangeNotifier {
       if (_disposed || generation != _generation) return;
       if (!allowed) {
         phase = UnifiedScanPhase.idle;
-        message =
-            'Camera permission is required. Allow it in settings and retry.';
+        message = const ControllerMessage(
+          ControllerMessageCode.cameraPermissionRequired,
+        );
         _notify();
         return;
       }
     } catch (_) {
       if (!_disposed && generation == _generation) {
         phase = UnifiedScanPhase.idle;
-        message = 'Camera access is unavailable. Return to this app and retry.';
+        message = const ControllerMessage(
+          ControllerMessageCode.cameraAccessReturnAndRetry,
+        );
         _notify();
       }
       return;
@@ -429,33 +439,40 @@ final class UnifiedScanController extends ChangeNotifier {
           _closeForFailure(
             current,
             const NativeFailure('invalid_unified_scan_event'),
-            message: 'The scan could not be completed safely. Try again.',
+            message: const ControllerMessage(
+              ControllerMessageCode.unifiedScanUnsafeFailure,
+            ),
           ),
         );
     }
   }
 
-  static String _guidanceMessage(
+  static ControllerMessage _guidanceMessage(
     UnifiedScanGuidanceCode code,
     UnifiedScanDetectedNetwork? detected,
   ) => switch (code) {
     UnifiedScanGuidanceCode.unsupportedQr => unsupportedMessage,
-    UnifiedScanGuidanceCode.addressMalformed => "Couldn't read this address. Show the full address QR in your wallet app and scan it again.",
-    UnifiedScanGuidanceCode.addressTooLong => 'This address is too long to check. Ask your wallet app for a shorter address, then scan it again.',
+    UnifiedScanGuidanceCode.addressMalformed => const ControllerMessage(
+      ControllerMessageCode.addressMalformed,
+    ),
+    UnifiedScanGuidanceCode.addressTooLong => const ControllerMessage(
+      ControllerMessageCode.addressTooLong,
+    ),
     UnifiedScanGuidanceCode.addressTooLongWrongNetwork =>
-      'This address is for ${_networkLabel(detected)} and is too long to check. '
-          'Switch to ${_networkLabel(detected)} in Settings and ask your wallet app for a shorter address before scanning again.',
+      ControllerMessage.addressTooLongWrongNetwork(_networkLabel(detected)),
     UnifiedScanGuidanceCode.addressTooLongUnavailableNetwork =>
-      "This address uses a network Vault doesn't support and is too long to check. "
-          'Show a shorter Mainnet or Testnet address in your wallet app.',
+      const ControllerMessage(
+        ControllerMessageCode.addressTooLongUnsupportedNetwork,
+      ),
   };
 
-  static String _networkLabel(UnifiedScanDetectedNetwork? network) =>
-      switch (network) {
-        UnifiedScanDetectedNetwork.mainnet => 'Mainnet',
-        UnifiedScanDetectedNetwork.testnet => 'Testnet',
-        _ => 'this network',
-      };
+  static ControllerNetworkLabel _networkLabel(
+    UnifiedScanDetectedNetwork? network,
+  ) => switch (network) {
+    UnifiedScanDetectedNetwork.mainnet => ControllerNetworkLabel.mainnet,
+    UnifiedScanDetectedNetwork.testnet => ControllerNetworkLabel.testnet,
+    _ => ControllerNetworkLabel.unknown,
+  };
 
   void _acceptEventError(Object failure, StackTrace stackTrace) {
     // A stream error has no identity and therefore has no authority to close
@@ -564,9 +581,7 @@ final class UnifiedScanController extends ChangeNotifier {
     }
 
     for (var changed = 0; changed < 4; changed++) {
-      final state = await awaitCurrent(
-        _service.readSelectedState(selection),
-      );
+      final state = await awaitCurrent(_service.readSelectedState(selection));
       if (state == null) return null;
       if (state is! SelectedScanSnapshot) {
         throw const NativeFailure('invalid_selected_scan_state');
@@ -743,7 +758,7 @@ final class UnifiedScanController extends ChangeNotifier {
 
   Future<void> close() => _close();
 
-  Future<void> _close({String? message}) {
+  Future<void> _close({ControllerMessage? message}) {
     final current = _operation;
     if (current?.cleanup case final pending?) return pending;
     if (current != null || phase == UnifiedScanPhase.permission) ++_generation;
@@ -875,7 +890,7 @@ final class UnifiedScanController extends ChangeNotifier {
     _UnifiedOperation operation,
     Object failure, {
     String? supportCode,
-    String? message,
+    ControllerMessage? message,
   }) {
     if (_disposed || !identical(_operation, operation)) {
       return Future<void>.value();
@@ -916,17 +931,22 @@ final class UnifiedScanController extends ChangeNotifier {
         : _genericSupportCode;
   }
 
-  String _failureMessage(String code) => switch (code) {
+  ControllerMessage _failureMessage(String code) => switch (code) {
     'expired' => expiredMessage,
-    'camera_permission' =>
-      'Camera permission is required. Allow it in settings and retry.',
+    'camera_permission' => const ControllerMessage(
+      ControllerMessageCode.cameraPermissionRequired,
+    ),
     'network_mismatch' => networkMismatchMessage,
     'resource_limit' => SharedRequestController.resourceLimitMessage,
-    'busy' => 'The scanner is unavailable because another scan is active. Close the other scan, then try again.',
-    'inactive' || 'cancelled' => 'The scan stopped before it could finish. Start a new scan when you are ready.',
-    'denied' =>
-      'The scan was not approved. Start a new scan when you are ready.',
-    'storage' => 'The scan could not access secure storage. Close and reopen the app, then try again.',
+    'busy' => const ControllerMessage(
+      ControllerMessageCode.scannerResourceBusy,
+    ),
+    'inactive' ||
+    'cancelled' => const ControllerMessage(ControllerMessageCode.scanStopped),
+    'denied' => const ControllerMessage(ControllerMessageCode.scanNotApproved),
+    'storage' => const ControllerMessage(
+      ControllerMessageCode.scanStorageUnavailable,
+    ),
     _ => failureMessage,
   };
 

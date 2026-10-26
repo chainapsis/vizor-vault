@@ -1,3 +1,4 @@
+import 'package:vault/ui/copy/vault_copy.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -126,7 +127,7 @@ void main() {
         await gesture.up();
         await tester.pumpAndSettle();
         expect(phrase.launches, hasLength(1));
-        expect(app.phraseMessage, 'Recovery words hidden.');
+        expect(AppCopy.optional(app.phraseMessage), 'Recovery words hidden.');
         expect(app.phraseAcknowledged, isFalse);
         await tester.pumpWidget(const SizedBox());
         app.dispose();
