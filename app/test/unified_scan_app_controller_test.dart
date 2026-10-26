@@ -631,6 +631,36 @@ void main() {
     },
   );
 
+  test('selected scan-ready refusal remains visible on its request route', () async {
+    final rig = _Rig(selectionKind: 'request', requestState: 'scanReady');
+    rigs.add(rig);
+    await rig.ready();
+    final diagnostic = NativeSupportDiagnostic.fromNative({
+      'version': 1,
+      'phase': 'signing-admission',
+      'reason': 'inactive',
+      'nativeStatus': 5,
+    });
+    rig.request.onScanAcknowledge = (_) async => throw NativeFailure(
+      'vendor-private-failure', diagnostic: diagnostic,
+    );
+
+    await rig.app.openUnifiedScan();
+    rig.unified.emitCandidate();
+    await _flush(10);
+
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.idle);
+    expect(
+      rig.app.requests.message,
+      'The request could not be verified. Try scanning again.',
+    );
+    expect(rig.app.requests.responseFailureCode, 'response_unavailable');
+    expect(rig.app.requests.supportDiagnostic, same(diagnostic));
+    expect(rig.request.starts, isEmpty);
+    expect(rig.unified.cancellations, isEmpty);
+  });
+
   test(
     'address selection enters result flow after receipt without permission or start',
     () async {

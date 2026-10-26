@@ -4070,7 +4070,7 @@ final class AppFlowUITests: XCTestCase {
       hierarchy.name = "missing-public-ui-label.txt"
       hierarchy.lifetime = .keepAlways
       add(hierarchy)
-      if signingRoundProfile == "voting-multi",
+      if signingRoundProfile == "voting-single" || signingRoundProfile == "voting-multi",
          label == "Delegate voting power",
          app.state == .runningForeground {
         let failure = element("Couldn't verify this request")

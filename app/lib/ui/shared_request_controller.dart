@@ -1182,8 +1182,15 @@ final class SharedRequestController extends ChangeNotifier {
           );
       }
     } catch (failure) {
-      if (current.cleanup == null && identical(_operation, current)) {
-        _recordFailure(failure);
+      if (!_disposed &&
+          _generation == generation &&
+          current.cleanup == null &&
+          identical(_operation, current)) {
+        if (failure is NativeFailure) {
+          _recordVisibleFailure(failure);
+        } else {
+          _recordFailure(failure);
+        }
         await close(message: _failureMessage(failure));
       }
     }
