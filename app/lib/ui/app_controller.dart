@@ -6,6 +6,8 @@ import 'package:flutter/widgets.dart';
 
 import '../data/account_service.dart';
 import '../data/account_display_name.dart';
+import '../data/account_avatar.dart';
+import 'account_avatar_controller.dart';
 import '../data/address_service.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
@@ -188,6 +190,7 @@ class AppController extends ChangeNotifier {
     RetirementService? retirementService,
     AccountService? accountService,
     AccountDisplayNameStore? accountDisplayNameStore,
+    AccountAvatarStore? accountAvatarStore,
     SetupMetadataService? setupMetadataService,
     SharedSpendService? sharedSpendService,
     CameraService? requestCameraService,
@@ -241,6 +244,12 @@ class AppController extends ChangeNotifier {
         _accountNameMutationFailed,
       ),
     )..addListener(_forwardAccountNameChange);
+    accountAvatars = AccountAvatarController(
+      accountAvatarStore ?? PlatformAccountAvatarStore(),
+      canUse: () =>
+          !_disposed && _active && hasLockedVault &&
+          _walletContext == WalletContextKind.base,
+    )..addListener(_forwardAccountNameChange);
     signer.addListener(_forwardSignerChange);
     qrAutoClose.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
@@ -259,6 +268,7 @@ class AppController extends ChangeNotifier {
   final VaultController signer;
   final QrAutoCloseController qrAutoClose;
   late final AccountDisplayNameController accountNames;
+  late final AccountAvatarController accountAvatars;
   final SharedRequestController requests;
   final AddressController addresses;
   late final UnifiedScanController unified;
@@ -687,6 +697,15 @@ class AppController extends ChangeNotifier {
       stage == AppStage.shell &&
       !addresses.hasOwner &&
       _walletContext != WalletContextKind.unavailable;
+  AccountAvatar? get accountAvatar => accountAvatars.value;
+  bool get canEditAccountAvatar =>
+      !busy && !accountNames.busy && !accountAvatars.saving &&
+      stage == AppStage.shell && accountAvatars.allowed;
+
+  Future<void> refreshAccountAvatar() async {
+    if (canEditAccountAvatar) await accountAvatars.load();
+  }
+
   bool get accountNameAvailable =>
       _accountNameAvailable && hasViewingContext && !hasPassphraseWallet;
   AccountDisplayName get accountDisplayName =>
@@ -1350,6 +1369,7 @@ class AppController extends ChangeNotifier {
     setupMetadataKnown = false;
     setupMetadata = null;
     notifyListeners();
+    unawaited(accountAvatars.load());
     var loaded = false;
     try {
       await accountNames.load();
@@ -1383,6 +1403,7 @@ class AppController extends ChangeNotifier {
     bool notify = false,
     bool preserveHomePresentation = false,
   }) {
+    accountAvatars.invalidate();
     if (!preserveHomePresentation) _clearHomePresentation();
     ++_accountNameEpoch;
     _accountNameAvailable = false;
@@ -1456,6 +1477,9 @@ class AppController extends ChangeNotifier {
       // No base label or viewing action follows an unavailable native result.
     }
     if (!_disposed && epoch == _walletContextEpoch) {
+      if (context != _walletContext || context != WalletContextKind.base) {
+        accountAvatars.invalidate();
+      }
       _walletContext = context;
       if (_passphraseMessageContext != null &&
           _passphraseMessageContext != context) {
@@ -1484,6 +1508,7 @@ class AppController extends ChangeNotifier {
     var readReturn = ProtectedReadReturn.notAttempted;
 
     _walletContext = WalletContextKind.unavailable;
+    accountAvatars.invalidate();
     passphraseMessage = null;
     _passphraseMessageContext = null;
     _newPrivateRoute();
@@ -3058,6 +3083,8 @@ class AppController extends ChangeNotifier {
     signer.removeListener(_forwardSignerChange);
     qrAutoClose.removeListener(_forwardAccountNameChange);
     qrAutoClose.dispose();
+    accountAvatars.removeListener(_forwardAccountNameChange);
+    accountAvatars.dispose();
     accountNames.removeListener(_forwardAccountNameChange);
     accountNames.dispose();
     requests.removeListener(_forwardSignerChange);

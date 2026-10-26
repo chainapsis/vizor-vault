@@ -3,15 +3,41 @@ import 'package:flutter/material.dart';
 import '../data/account_display_name.dart';
 import 'task_components.dart';
 
+Future<bool?> showAccountNameEditorSheet(
+  BuildContext context, {
+  required AccountDisplayNameController controller,
+}) async {
+  final saving = ValueNotifier(false);
+  try {
+    return await showHazeDetailsSheet<bool>(
+      context,
+      title: 'Account name',
+      dismissalListenable: Listenable.merge([controller, saving]),
+      canDismiss: () => !controller.busy && !saving.value,
+      child: Builder(
+        builder: (context) => AccountNameEditor(
+          controller: controller,
+          onSavingChanged: (value) => saving.value = value,
+          onFinished: (saved) => Navigator.of(context).pop(saved),
+        ),
+      ),
+    );
+  } finally {
+    saving.dispose();
+  }
+}
+
 final class AccountNameEditor extends StatefulWidget {
   const AccountNameEditor({
     super.key,
     required this.controller,
     required this.onFinished,
+    this.onSavingChanged,
   });
 
   final AccountDisplayNameController controller;
   final ValueChanged<bool> onFinished;
+  final ValueChanged<bool>? onSavingChanged;
 
   @override
   State<AccountNameEditor> createState() => _AccountNameEditorState();
@@ -51,20 +77,21 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
     setState(() => _error = null);
   }
 
-  Future<void> _save({String? value}) async {
+  Future<void> _save() async {
     if (_busy) return;
     setState(() {
       _saving = true;
       _error = null;
     });
+    widget.onSavingChanged?.call(true);
     try {
-      await widget.controller.saveLocalInput(value ?? _text.text);
+      await widget.controller.saveLocalInput(_text.text);
       if (!mounted) return;
-      setState(() => _saving = false);
       await WidgetsBinding.instance.endOfFrame;
       if (mounted) widget.onFinished(true);
     } on FormatException catch (error) {
       if (!mounted) return;
+      widget.onSavingChanged?.call(false);
       setState(() {
         _saving = false;
         _error = error.message == AccountDisplayName.tooLongFormatError
@@ -73,6 +100,7 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
       });
     } catch (_) {
       if (!mounted) return;
+      widget.onSavingChanged?.call(false);
       setState(() {
         _saving = false;
         _error = 'Account name could not be saved. Try again.';
@@ -113,7 +141,7 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
           key: const ValueKey('account-name-reset'),
           label: 'Use Account 0',
           kind: HazeButtonKind.secondary,
-          onPressed: _busy ? null : () => _save(value: ''),
+          onPressed: _busy ? null : _text.clear,
         ),
       HazeButton(
         key: const ValueKey('account-name-save'),

@@ -282,3 +282,8 @@ The current single-request schema, singular external-output review, mobile owner
 ### Native recovery-word presentation
 
 Recovery entry pins the active word above a numbered 24-word grid and keeps local suggestions beside the system keyboard. A unique prefix shows a dim completion that still needs Return or Space; ambiguous prefixes never advance automatically. After word 24, the same grid becomes an editable review with one bottom Restore wallet action. Checksum errors stay there for correction. Restore does not repeat the creation backup challenge. Creation, dice-base display and protected word viewing reuse the native grid, with fewer columns at large text and no smaller words. Authentication points, native-only custody, keyboard privacy, paste/capture handling and original expiry/cleanup rules remain unchanged.
+
+
+### Name and profile image
+
+Name and Profile image open the shared Settings bottom sheet. Edits stay in a local draft until Save succeeds; Cancel, Close or Back keeps the saved value. Use Account 0 updates only the name draft, and Save applies it. Profile image offers six bundled choices, with no image import. The base wallet shares its choice across Mainnet and Testnet. A passphrase wallet uses the default image and cannot select a base-wallet image. Home and Settings render the acknowledged choice; profile metadata never enters a QR payload.

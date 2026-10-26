@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "set": "vizor-vault-r5-profile-avatars",
+  "brief": "R5-04",
+  "baseRevision": "94f6b92a262642021c284ac6422c11b9689534d1",
+  "generatedAt": "2026-10-27",
+  "generator": "built-in image_gen",
+  "generation": {
+    "calls": 6,
+    "mode": "one image per serial call",
+    "references": []
+  },
+  "conversion": {
+    "command": "cwebp -lossless -exact",
+    "decodedPixelRequirement": "exact RGBA match",
+    "verified": true
+  },
+  "dimensions": {
+    "width": 1254,
+    "height": 1254
+  },
+  "assets": [
+    {
+      "id": "pine",
+      "generationOutput": "exec-7cb16288-0719-46fe-985c-0ff30daa2460.png",
+      "original": "design/assets/profile-avatars/r5/originals/pine.png",
+      "originalSha256": "67af21594d06d612a89d18d14909c44e9af1260aac5b57cbbce3fd6adea63b70",
+      "final": "app/assets/artwork/profile-avatars/pine.webp",
+      "finalSha256": "4a9dbb690cd4599188c43dee1fa0d6f1fa4a16eac20c026295dd3b7c55e8eadf"
+    },
+    {
+      "id": "mountain",
+      "generationOutput": "exec-ef14c378-e882-4dd2-93f1-bd5b123cbe00.png",
+      "original": "design/assets/profile-avatars/r5/originals/mountain.png",
+      "originalSha256": "0159aa9179dcfea3b39dde2d55a6c6fc076f0a2c312256dd4e71d745a4f48162",
+      "final": "app/assets/artwork/profile-avatars/mountain.webp",
+      "finalSha256": "bcc2e2897797b2650c65574b49cff9ec7a77f6907ecc9ad780556269ac5f7b9d"
+    },
+    {
+      "id": "moon",
+      "generationOutput": "exec-dcb5d467-e76b-4640-9fe4-90f0f8e555cb.png",
+      "original": "design/assets/profile-avatars/r5/originals/moon.png",
+      "originalSha256": "20b70e2407a7ce593030073c49385bc80c003054e21401e4fa345791324bd3e2",
+      "final": "app/assets/artwork/profile-avatars/moon.webp",
+      "finalSha256": "9c6de8b62d3b0c24e3d9816a04ccdb2c847d3ec2a2938b0ff2cf3c85644fdc93"
+    },
+    {
+      "id": "reeds",
+      "generationOutput": "exec-d9d1e83e-bc0b-4cbf-a686-7acec63c7d46.png",
+      "original": "design/assets/profile-avatars/r5/originals/reeds.png",
+      "originalSha256": "fbe084df022d6197a7290468f9cf95c1cb5eef823c57fb5fc31f22da61f565d4",
+      "final": "app/assets/artwork/profile-avatars/reeds.webp",
+      "finalSha256": "65d04bf20c711480e679537da42124ed13482f05ce1ad939a8125fa444ce0d69"
+    },
+    {
+      "id": "cairn",
+      "generationOutput": "exec-cac2c613-98cc-4e29-b2b0-c033e1945315.png",
+      "original": "design/assets/profile-avatars/r5/originals/cairn.png",
+      "originalSha256": "5dd1bc0396aa46630b01066646b71afdfaacacc00a3b86ffa7e7e3e3ad708539",
+      "final": "app/assets/artwork/profile-avatars/cairn.webp",
+      "finalSha256": "73a349188b1e7e47f47ed5ccffb9867454d1dea51fe1c486e2eb02c4d6e57c3d"
+    },
+    {
+      "id": "fern",
+      "generationOutput": "exec-d9c55709-f154-4e0b-9778-a9e188432776.png",
+      "original": "design/assets/profile-avatars/r5/originals/fern.png",
+      "originalSha256": "64bb512625b0149c4052bfbcf1f3c672ccbd3f0ca1bf5f41fc411baf3b79270c",
+      "final": "app/assets/artwork/profile-avatars/fern.webp",
+      "finalSha256": "dab1dde9c7824af9f1610991118dc72dbfe2d202efac65482441589b7aca35aa"
+    }
+  ],
+  "qa": {
+    "fortyPixelPreview": "design/assets/profile-avatars/r5/qa/forty-pixel-preview.png",
+    "fortyPixelPreviewSha256": "fce3dc6323f8f6d581cad75f5f1ae7af32ef1b15763625835f4dfd88ffabe074",
+    "lightDarkCircularPreview": "design/assets/profile-avatars/r5/qa/light-dark-circular-preview.png",
+    "lightDarkCircularPreviewSha256": "afede3df156e14f998c226718cadbf2cfd87425941b7d577e407c153ccbaf0e3"
+  }
+}

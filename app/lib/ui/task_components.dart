@@ -146,58 +146,122 @@ Future<T?> showHazeDetailsSheet<T>(
   BuildContext context, {
   required String title,
   required Widget child,
-}) => showModalBottomSheet<T>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-  constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
-  builder: (context) => Padding(
-    padding: EdgeInsets.only(
-      bottom: math.max(
-        MediaQuery.viewPaddingOf(context).bottom,
-        MediaQuery.viewInsetsOf(context).bottom,
-      ),
-    ),
-    child: ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          HazeSpacing.pageInset(MediaQuery.sizeOf(context).width),
-          0,
-          HazeSpacing.pageInset(MediaQuery.sizeOf(context).width),
-          HazeSpacing.lg,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: Theme.of(context).textTheme.titleLarge,
+  Listenable? dismissalListenable,
+  bool Function()? canDismiss,
+}) async {
+  final entry = _SheetDismissalEntry<T>(canDismiss?.call() ?? true);
+  ModalRoute<T>? route;
+  void updateDismissal() =>
+      entry.canPopNotifier.value = canDismiss?.call() ?? true;
+  dismissalListenable?.addListener(updateDismissal);
+  try {
+    return await showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      // A guarded editor must not be dragged past its pending Save boundary.
+      enableDrag: canDismiss == null,
+      showDragHandle: canDismiss == null,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
+      builder: (context) {
+        if (canDismiss != null && route == null) {
+          route = ModalRoute.of<T>(context);
+          route?.registerPopEntry(entry);
+        }
+        Widget content() {
+          final dismissible = canDismiss?.call() ?? true;
+          return PopScope(
+            canPop: dismissible,
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: math.max(
+                  MediaQuery.viewPaddingOf(context).bottom,
+                  MediaQuery.viewInsetsOf(context).bottom,
+                ),
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+                ),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    HazeSpacing.pageInset(MediaQuery.sizeOf(context).width),
+                    canDismiss == null ? 0 : HazeSpacing.md,
+                    HazeSpacing.pageInset(MediaQuery.sizeOf(context).width),
+                    HazeSpacing.lg,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        crossAxisAlignment:
+                            canDismiss != null &&
+                                MediaQuery.textScalerOf(context).scale(14) > 18
+                            ? CrossAxisAlignment.start
+                            : CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              title,
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Close',
+                            onPressed: dismissible
+                                ? () {
+                                    if (canDismiss?.call() ?? true) {
+                                      Navigator.of(context).pop();
+                                    }
+                                  }
+                                : null,
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: HazeSpacing.sm),
+                      Flexible(
+                        child: canDismiss == null
+                            ? SingleChildScrollView(child: child)
+                            : ScrollAffordance(
+                                expand: false,
+                                builder: (scroll) => SingleChildScrollView(
+                                  controller: scroll,
+                                  child: child,
+                                ),
+                              ),
+                      ),
+                    ],
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Close',
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
+              ),
             ),
-            const SizedBox(height: HazeSpacing.sm),
-            Flexible(child: SingleChildScrollView(child: child)),
-          ],
-        ),
-      ),
-    ),
-  ),
-);
+          );
+        }
+
+        return dismissalListenable == null
+            ? content()
+            : ListenableBuilder(
+                listenable: dismissalListenable,
+                builder: (context, _) => content(),
+              );
+      },
+    );
+  } finally {
+    dismissalListenable?.removeListener(updateDismissal);
+    route?.unregisterPopEntry(entry);
+    entry.canPopNotifier.dispose();
+  }
+}
+
+// Refresh the route fence immediately, before the next painted frame.
+class _SheetDismissalEntry<T> extends PopEntry<T> {
+  _SheetDismissalEntry(bool initial) : canPopNotifier = ValueNotifier(initial);
+  @override
+  final ValueNotifier<bool> canPopNotifier;
+}
 
 class HazeDetailsRow extends StatelessWidget {
   const HazeDetailsRow({super.key, required this.label, required this.child});
@@ -362,11 +426,13 @@ class HazeSettingsRow extends StatelessWidget {
     this.onTap,
     this.destructive = false,
     this.showChevron,
+    this.trailing,
   });
   final String label;
   final String? value;
   final VoidCallback? onTap;
   final bool destructive;
+  final Widget? trailing;
 
   /// Retains the action marker while a temporary input fence disables the row.
   final bool? showChevron;
@@ -425,6 +491,10 @@ class HazeSettingsRow extends StatelessWidget {
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                     ),
+                  ],
+                  if (trailing != null) ...[
+                    const SizedBox(width: HazeSpacing.sm),
+                    trailing!,
                   ],
                   const SizedBox(width: HazeSpacing.xs),
                   SizedBox(

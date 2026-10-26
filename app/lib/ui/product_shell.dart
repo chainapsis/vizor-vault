@@ -11,6 +11,7 @@ import '../data/signer_network.dart';
 import '../data/setup_metadata_service.dart';
 import 'account_screen.dart';
 import 'account_name_editor.dart';
+import 'account_avatar_picker.dart';
 import 'action_dock.dart';
 import 'address_screen.dart';
 import 'app_controller.dart';
@@ -747,22 +748,33 @@ class HomeScreen extends StatelessWidget {
   );
 
   List<Widget> _content(BuildContext context) => [
-    HazeScopeLine(
-      labels: [
-        controller.hasLockedVault
-            ? controller.homeAccountLabel.replaceAll(
-                'Account 0',
-                'Account\u00a00',
-              )
-            : 'No wallet',
-        kSignerNetworkLabel,
-        if (controller.hasLockedVault && controller.homeAccessUnavailable)
-          'Access unavailable',
+    Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (controller.hasLockedVault) ...[
+          AccountAvatarImage(avatar: controller.accountAvatar, size: 36),
+          const SizedBox(width: 12),
+        ],
+        Expanded(
+          child: HazeScopeLine(
+            labels: [
+              controller.hasLockedVault
+                  ? controller.homeAccountLabel.replaceAll(
+                      'Account 0',
+                      'Account\u00a00',
+                    )
+                  : 'No wallet',
+              kSignerNetworkLabel,
+              if (controller.hasLockedVault && controller.homeAccessUnavailable)
+                'Access unavailable',
+            ],
+            cautionLabels: {
+              if (kSignerNetwork == 'testnet') kSignerNetworkLabel,
+              if (controller.homeAccessUnavailable) 'Access unavailable',
+            },
+          ),
+        ),
       ],
-      cautionLabels: {
-        if (kSignerNetwork == 'testnet') kSignerNetworkLabel,
-        if (controller.homeAccessUnavailable) 'Access unavailable',
-      },
     ),
     const SizedBox(height: 16),
     _ConnectionWarning(state: connectionState),
@@ -1034,6 +1046,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _editingName = false;
+  bool _editingAvatar = false;
   _SettingsVisuals? _idleVisuals;
   late final Future<AppVersionMetadata?> _version = AppVersionService().read();
   AppController get controller => widget.controller;
@@ -1136,6 +1149,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     if (!mounted ||
         controller.busy ||
+        _editingName ||
         controller.accountNames.busy ||
         !controller.accountNameAvailable ||
         !controller.hasViewingContext ||
@@ -1145,6 +1159,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
     setState(() => _editingName = true);
+    try {
+      final saved = await showAccountNameEditorSheet(
+        context,
+        controller: controller.accountNames,
+      );
+      await _finishName(saved == true);
+    } finally {
+      if (mounted) setState(() => _editingName = false);
+    }
+  }
+
+  Future<void> _editAvatar() async {
+    if (!controller.canEditAccountAvatar || _editingAvatar) return;
+    _editingAvatar = true;
+    final version = controller.accountAvatars.contextVersion;
+    try {
+      if (!controller.accountAvatars.available) {
+        await controller.refreshAccountAvatar();
+      }
+      if (!mounted ||
+          !controller.canEditAccountAvatar ||
+          version != controller.accountAvatars.contextVersion ||
+          !controller.accountAvatars.available) {
+        return;
+      }
+      await showAccountAvatarSheet(
+        context,
+        controller: controller.accountAvatars,
+      );
+    } finally {
+      _editingAvatar = false;
+    }
   }
 
   Future<void> _finishName(bool saved) async {
@@ -1246,27 +1292,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         children: [
           _group(context, 'Account', [
-            if (_editingName &&
-                controller.hasLockedVault &&
-                controller.hasViewingContext &&
-                !controller.hasPassphraseWallet)
-              AccountNameEditor(
-                controller: controller.accountNames,
-                onFinished: _finishName,
-              )
-            else
-              HazeSettingsRow(
-                label: 'Name',
-                value: visuals.name,
-                showChevron: visuals.nameAction,
-                onTap:
-                    controller.busy ||
-                        controller.accountNames.busy ||
-                        controller.hasPassphraseWallet ||
-                        !controller.hasLockedVault
-                    ? null
-                    : _editName,
+            HazeSettingsRow(
+              label: 'Name',
+              value: visuals.name,
+              showChevron: visuals.nameAction,
+              onTap:
+                  controller.busy ||
+                      controller.accountNames.busy ||
+                      controller.hasPassphraseWallet ||
+                      !controller.hasLockedVault
+                  ? null
+                  : _editName,
+            ),
+            HazeSettingsRow(
+              key: const ValueKey('account-avatar-setting'),
+              label: 'Profile image',
+              value: !controller.accountAvatars.allowed
+                  ? controller.hasPassphraseWallet
+                        ? 'Default'
+                        : controller.hasLockedVault
+                        ? 'Unavailable'
+                        : 'No wallet'
+                  : controller.accountAvatars.loading
+                  ? 'Loading…'
+                  : controller.accountAvatars.available
+                  ? controller.accountAvatar?.label ?? 'Default'
+                  : 'Image unavailable. Tap to retry.',
+              trailing: AccountAvatarImage(
+                avatar: controller.accountAvatar,
+                size: 36,
               ),
+              showChevron: visuals.avatarAction,
+              onTap: controller.canEditAccountAvatar ? _editAvatar : null,
+            ),
             SwitchListTile.adaptive(
               key: const ValueKey('testnet-switch'),
               contentPadding: EdgeInsets.zero,
@@ -1438,6 +1496,7 @@ final class _SettingsVisuals {
           !controller.accountNames.busy &&
           !controller.hasPassphraseWallet &&
           controller.hasLockedVault,
+      avatarAction = controller.canEditAccountAvatar,
       wordsAction =
           controller.canViewRecoveryWords && !controller.accountNames.busy,
       passphraseAction =
@@ -1458,6 +1517,7 @@ final class _SettingsVisuals {
   final bool hasVault,
       passphraseSelected,
       nameAction,
+      avatarAction,
       wordsAction,
       passphraseAction,
       retirementVisible,
