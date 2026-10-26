@@ -198,6 +198,7 @@ def build_command(simulator, build):
         "-destination", f"platform=iOS Simulator,id={simulator}", "-derivedDataPath", str(build),
         "CODE_SIGNING_ALLOWED=NO", "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E",
         f"VAULT_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"VAULT_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}",
+        "VAULT_NATIVE_PRODUCER_CORPUS=source-parts",
         "-parallel-testing-enabled", "NO",
     ]
 
@@ -206,6 +207,10 @@ def verify_build_command(command):
     definitions = [part.removeprefix("VAULT_E2E_FIXTURE_NETWORK=") for part in command if part.startswith("VAULT_E2E_FIXTURE_NETWORK=")]
     if definitions != [TESTNET_FIXTURE_NETWORK]:
         raise RuntimeError("Source-part lane requires one exact Testnet public-fixture input")
+    corpus_modes = [part.removeprefix("VAULT_NATIVE_PRODUCER_CORPUS=")
+                    for part in command if part.startswith("VAULT_NATIVE_PRODUCER_CORPUS=")]
+    if corpus_modes != ["source-parts"]:
+        raise RuntimeError("Source-part lane requires its exact fixture corpus")
     return sha256(definitions[0].encode())
 
 

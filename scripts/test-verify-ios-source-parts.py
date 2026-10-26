@@ -18,6 +18,7 @@ SIMULATOR = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"
 SIMULATOR_NAME = "Advanced source-part Simulator"
 RESOURCE_OWNER = "advanced-owner"
 DESTINATION = f"platform=iOS Simulator,id={SIMULATOR}"
+HIDDEN_ROOT = ROOT / "artifacts/standard-ufvk-20261018"
 
 
 def write_resource_manifest(path, *, owner=RESOURCE_OWNER, simulator=SIMULATOR,
@@ -112,6 +113,111 @@ def evidence(manifest, review):
     }
 
 
+class IOSSourcePartPackagingTests(unittest.TestCase):
+    def run_packaging(self, root, *, mode="source-parts", create_request_frames=True):
+        generated = root / "generated"
+        copied_sources = []
+        original_copyfile = shutil.copyfile
+
+        def fake_command(arguments, **_):
+            arguments = [str(item) for item in arguments]
+            if "vault-request-qr-fixture" in arguments:
+                destination = Path(arguments[-1])
+                destination.mkdir(parents=True)
+                if create_request_frames:
+                    (destination / "frames.json").write_text("public request frames")
+            elif "--show-sdk-path" in arguments:
+                return subprocess.CompletedProcess(arguments, 0, stdout="/shape-only-sdk\n")
+            elif "receive-address-qr.swift" in " ".join(arguments):
+                destination = Path(arguments[-1])
+                (destination / "receive-qr-decoded.json").write_text("public receive address")
+            else:
+                raise AssertionError(f"Unexpected fixture command: {arguments}")
+            return subprocess.CompletedProcess(arguments, 0)
+
+        def record_copy(source, destination, *args, **kwargs):
+            copied_sources.append(Path(source))
+            return original_copyfile(source, destination, *args, **kwargs)
+
+        environment = {
+            "TARGET_BUILD_DIR": str(root),
+            "UNLOCALIZED_RESOURCES_FOLDER_PATH": "Runner.app",
+            "DERIVED_FILE_DIR": str(generated),
+            "VAULT_APP_TEST_CONDITIONS": "VAULT_APP_E2E",
+            "CONFIGURATION": "Debug",
+            "PLATFORM_NAME": "iphonesimulator",
+            "PRODUCT_BUNDLE_IDENTIFIER": LANE["PACKAGE"],
+            "VAULT_NATIVE_PRODUCER_CORPUS": mode,
+        }
+        with patch.dict(os.environ, environment, clear=True), \
+                patch("subprocess.run", side_effect=fake_command), \
+                patch("shutil.copyfile", side_effect=record_copy):
+            runpy.run_path(str(ROOT / "scripts/prepare-ios-app-e2e.py"))
+        return root / "Runner.app/seal-app-e2e", copied_sources
+
+    def test_source_part_mode_packages_public_inputs_without_hidden_reads(self):
+        with tempfile.TemporaryDirectory(prefix="source-part-packaging-") as temporary:
+            packaged, copied = self.run_packaging(Path(temporary))
+            self.assertTrue((packaged / "request-frames.json").is_file())
+            self.assertTrue((packaged / "receive-qr-decoded.json").is_file())
+            self.assertTrue((packaged / "review.json").is_file())
+            self.assertTrue((packaged / "manifest.json").is_file())
+            self.assertTrue((packaged / "shared-spend-v2-review.json").is_file())
+            self.assertFalse((packaged / "passphrase-hidden").exists())
+            self.assertFalse(any(HIDDEN_ROOT in source.parents for source in copied))
+
+    def test_source_part_mode_still_requires_selected_public_inputs(self):
+        with tempfile.TemporaryDirectory(prefix="source-part-packaging-") as temporary, \
+                self.assertRaisesRegex(FileNotFoundError, "frames.json"):
+            self.run_packaging(Path(temporary), create_request_frames=False)
+
+    def test_existing_corpus_modes_still_fail_when_hidden_inputs_are_missing(self):
+        for mode in ("native-roundtrip", "native-immediate", "shared-routes", "signing-round-v1"):
+            with self.subTest(mode=mode), \
+                    tempfile.TemporaryDirectory(prefix="hidden-packaging-") as temporary, \
+                    self.assertRaisesRegex(FileNotFoundError, "final2-hidden-producer"):
+                self.run_packaging(Path(temporary), mode=mode)
+
+    def test_disabled_production_build_removes_fixture_output_without_commands(self):
+        with tempfile.TemporaryDirectory(prefix="disabled-app-packaging-") as temporary:
+            root = Path(temporary)
+            output = root / "Runner.app/seal-app-e2e"
+            output.mkdir(parents=True)
+            (output / "stale").write_text("must not ship")
+            environment = {
+                "TARGET_BUILD_DIR": str(root),
+                "UNLOCALIZED_RESOURCES_FOLDER_PATH": "Runner.app",
+            }
+            command = Mock(side_effect=AssertionError("disabled packaging must not run commands"))
+            with patch.dict(os.environ, environment, clear=True), patch("subprocess.run", command):
+                runpy.run_path(str(ROOT / "scripts/prepare-ios-app-e2e.py"))
+            self.assertFalse(output.exists())
+            command.assert_not_called()
+
+    def test_build_command_selects_exact_source_part_corpus(self):
+        with patch.dict(os.environ, {"VAULT_E2E_FIXTURE_NETWORK": "inherited-mainnet"}):
+            command = LANE["build_command"](SIMULATOR, Path("fresh-build"))
+        definitions = [part for part in command if part.startswith("VAULT_E2E_FIXTURE_NETWORK=")]
+        self.assertEqual(definitions, ["VAULT_E2E_FIXTURE_NETWORK=" + LANE["TESTNET_FIXTURE_NETWORK"]])
+        self.assertEqual(
+            [part for part in command if part.startswith("VAULT_NATIVE_PRODUCER_CORPUS=")],
+            ["VAULT_NATIVE_PRODUCER_CORPUS=source-parts"],
+        )
+        self.assertEqual(len(LANE["verify_build_command"](command)), 64)
+
+    def test_build_command_rejects_missing_wrong_or_duplicate_corpus_mode(self):
+        command = LANE["build_command"](SIMULATOR, Path("fresh-build"))
+        corpus = "VAULT_NATIVE_PRODUCER_CORPUS=source-parts"
+        for invalid in (
+                [part for part in command if part != corpus],
+                ["VAULT_NATIVE_PRODUCER_CORPUS=native-roundtrip" if part == corpus else part
+                 for part in command],
+                command + [corpus]):
+            with self.subTest(command=invalid), self.assertRaisesRegex(
+                    RuntimeError, "exact fixture corpus"):
+                LANE["verify_build_command"](invalid)
+
+
 class IOSSourcePartVerifierTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -188,13 +294,6 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             (copied / "manifest.json").write_text(json.dumps(manifest))
             with self.assertRaisesRegex(RuntimeError, "manifest digest"):
                 LANE["validate_fixture_root"](copied)
-
-    def test_build_command_ignores_inherited_mainnet(self):
-        with patch.dict(os.environ, {"VAULT_E2E_FIXTURE_NETWORK": "U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"}):
-            command = LANE["build_command"](SIMULATOR, Path("fresh-build"))
-        definitions = [part for part in command if part.startswith("VAULT_E2E_FIXTURE_NETWORK=")]
-        self.assertEqual(definitions, ["VAULT_E2E_FIXTURE_NETWORK=" + LANE["TESTNET_FIXTURE_NETWORK"]])
-        self.assertEqual(len(LANE["verify_build_command"](command)), 64)
 
     def test_app_identity_requires_injected_generated_fixture(self):
         with tempfile.TemporaryDirectory(prefix="source-parts-bundle-") as temporary:

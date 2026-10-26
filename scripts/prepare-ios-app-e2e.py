@@ -22,7 +22,8 @@ if output.exists():
 if enabled:
     corpus_mode = os.environ.get("VAULT_NATIVE_PRODUCER_CORPUS", "native-roundtrip")
     if corpus_mode not in {
-            "native-roundtrip", "native-immediate", "shared-routes", "signing-round-v1"}:
+            "native-roundtrip", "native-immediate", "shared-routes", "signing-round-v1",
+            "source-parts"}:
         raise RuntimeError("Unknown native-producer fixture corpus")
     generated = Path(os.environ["DERIVED_FILE_DIR"]) / "seal-app-e2e-qr"
     subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
@@ -54,16 +55,17 @@ if enabled:
             shutil.copyfile(fixture / name, output / f"{profile}-{name}")
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
-    hidden_source = ROOT / "artifacts/standard-ufvk-20261018/final2-hidden-producer"
-    hidden_target = output / "passphrase-hidden"
-    hidden_target.mkdir()
-    for source, destination in (
-        (hidden_source / "manifest.json", "manifest.json"),
-        (hidden_source / "request-frames.json", "request-frames.json"),
-        (ROOT / "artifacts/standard-ufvk-20261018/final2-hidden-native-roundtrip/native-review.json",
-         "native-review.json"),
-    ):
-        shutil.copyfile(source, hidden_target / destination)
+    if corpus_mode != "source-parts":
+        hidden_source = ROOT / "artifacts/standard-ufvk-20261018/final2-hidden-producer"
+        hidden_target = output / "passphrase-hidden"
+        hidden_target.mkdir()
+        for source, destination in (
+            (hidden_source / "manifest.json", "manifest.json"),
+            (hidden_source / "request-frames.json", "request-frames.json"),
+            (ROOT / "artifacts/standard-ufvk-20261018/final2-hidden-native-roundtrip/native-review.json",
+             "native-review.json"),
+        ):
+            shutil.copyfile(source, hidden_target / destination)
     shutil.copyfile(
         ROOT / "crates/vault-mobile/test-fixtures/spend-v2-review.json",
         output / "shared-spend-v2-review.json",
