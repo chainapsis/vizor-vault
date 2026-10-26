@@ -1208,16 +1208,26 @@ final class AppFlowUITests: XCTestCase {
     wait("Review transactions")
     tap("Cancel request")
     waitForLockedHome()
+    observeUnifiedExit()
 
     tap("Scan request")
-    wait("Return to your wallet app to prepare a new request.")
-    tap("Close request")
+    wait("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
     waitForLockedHome()
+    XCTAssertTrue(element("Scan request").isEnabled)
+    XCTAssertFalse(app.buttons["Close request"].exists)
+    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap("Details for support")
+    wait("Code: resource_limit")
+    tap("Close")
+    waitForLockedHome()
+    observeUnifiedExit()
+
     tap("Scan request")
     authenticate("Allow", timeout: 30)
     wait("Review transactions")
     tap("Cancel request")
     waitForLockedHome()
+    observeUnifiedExit()
   }
 
   func testIOSIntakeBudgetRecovery() throws {
