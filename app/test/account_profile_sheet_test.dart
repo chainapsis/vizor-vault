@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_avatar.dart';
 import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/native_service.dart';
 import 'package:vault/ui/account_avatar_controller.dart';
 import 'package:vault/ui/account_avatar_picker.dart';
 import 'package:vault/ui/account_name_editor.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/task_components.dart';
 
 import 'account_name_editor_test.dart' show EditorStore;
 import 'support/account_avatar_fakes.dart';
@@ -167,7 +169,7 @@ void main() {
   testWidgets('avatar draft cancel does not save; reopen uses committed ID', (
     t,
   ) async {
-    final store = MemoryAvatarStore()..stored = AccountAvatar.pine;
+    final store = MemoryAvatarStore()..stored = AccountAvatar.profile01;
     final ctrl = AccountAvatarController(store, canUse: () => true);
     addTearDown(ctrl.dispose);
     await ctrl.load();
@@ -176,29 +178,29 @@ void main() {
       (c) =>
           () => unawaited(showAccountAvatarSheet(c, controller: ctrl)),
     );
-    await t.tap(find.byKey(const ValueKey('avatar-choice-moon')));
-    expect(ctrl.value, AccountAvatar.pine);
+    await t.tap(find.byKey(const ValueKey('avatar-choice-03')));
+    expect(ctrl.value, AccountAvatar.profile01);
     await t.ensureVisible(find.byKey(const ValueKey('avatar-cancel')));
     await t.tap(find.byKey(const ValueKey('avatar-cancel')));
     await settleProfile(t);
     expect(store.saves, 0);
     await t.tap(find.text('Edit'));
     await settleProfile(t);
-    final selected = t.getSemantics(find.bySemanticsLabel('Pine'));
+    final selected = t.getSemantics(find.bySemanticsLabel('Profile 01'));
     expect(
       selected.getSemanticsData().flagsCollection.isSelected,
       Tristate.isTrue,
     );
-    final moon = t.getSemantics(find.bySemanticsLabel('Moon'));
-    expect(moon.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    final profile03 = t.getSemantics(find.bySemanticsLabel('Profile 03'));
+    expect(profile03.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
     t.semantics.performAction(
-      find.semantics.byLabel('Moon'),
+      find.semantics.byLabel('Profile 03'),
       SemanticsAction.tap,
     );
     await t.pump();
     expect(
       t
-          .getSemantics(find.bySemanticsLabel('Moon'))
+          .getSemantics(find.bySemanticsLabel('Profile 03'))
           .getSemanticsData()
           .flagsCollection
           .isSelected,
@@ -209,7 +211,7 @@ void main() {
   testWidgets(
     'avatar pending ACK is exactly once and native failure keeps draft',
     (t) async {
-      final store = MemoryAvatarStore()..stored = AccountAvatar.pine;
+      final store = MemoryAvatarStore()..stored = AccountAvatar.profile01;
       final ctrl = AccountAvatarController(store, canUse: () => true);
       addTearDown(ctrl.dispose);
       await ctrl.load();
@@ -220,7 +222,7 @@ void main() {
         (c) =>
             () => unawaited(showAccountAvatarSheet(c, controller: ctrl)),
       );
-      await t.tap(find.byKey(const ValueKey('avatar-choice-moon')));
+      await t.tap(find.byKey(const ValueKey('avatar-choice-03')));
       await t.ensureVisible(find.byKey(const ValueKey('avatar-save')));
       await t.tap(find.byKey(const ValueKey('avatar-save')));
       await t.pump();
@@ -229,27 +231,77 @@ void main() {
       await t.pump();
       expect(find.byType(AccountAvatarPicker), findsOneWidget);
       expect(store.saves, 1);
-      expect(ctrl.value, AccountAvatar.pine);
+      expect(ctrl.value, AccountAvatar.profile01);
       pending.completeError(StateError('synthetic ACK failure'));
       await settleProfile(t);
       expect(
         find.text('Profile image could not be saved. Try again.'),
         findsOneWidget,
       );
-      expect(ctrl.value, AccountAvatar.pine);
+      expect(ctrl.value, AccountAvatar.profile01);
       store.onSave = null;
       await t.ensureVisible(find.byKey(const ValueKey('avatar-save')));
       await t.tap(find.byKey(const ValueKey('avatar-save')));
       await settleProfile(t);
-      expect(ctrl.value, AccountAvatar.moon);
+      expect(ctrl.value, AccountAvatar.profile03);
       expect(find.byType(AccountAvatarPicker), findsNothing);
+    },
+  );
+  testWidgets(
+    'failed metadata read requires a fresh explicit choice before Save',
+    (t) async {
+      final store = MemoryAvatarStore()
+        ..onLoad = () async => throw const NativeFailure('vault_storage');
+      final ctrl = AccountAvatarController(store, canUse: () => true);
+      addTearDown(ctrl.dispose);
+      await ctrl.load();
+      expect(ctrl.available, isFalse);
+      expect(ctrl.replacementRequired, isTrue);
+      await hostProfile(
+        t,
+        (c) =>
+            () => unawaited(showAccountAvatarSheet(c, controller: ctrl)),
+      );
+      expect(
+        find.text(
+          'Choose a new profile image to replace unavailable profile metadata.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        t
+            .getSemantics(find.bySemanticsLabel('Profile 01'))
+            .getSemanticsData()
+            .flagsCollection
+            .isSelected,
+        Tristate.isFalse,
+      );
+      expect(
+        t
+            .widget<HazeButton>(find.byKey(const ValueKey('avatar-save')))
+            .onPressed,
+        isNull,
+      );
+      await t.ensureVisible(find.byKey(const ValueKey('avatar-choice-15')));
+      await t.tap(find.byKey(const ValueKey('avatar-choice-15')));
+      await t.pump();
+      expect(
+        t
+            .widget<HazeButton>(find.byKey(const ValueKey('avatar-save')))
+            .onPressed,
+        isNotNull,
+      );
+      await t.tap(find.byKey(const ValueKey('avatar-save')));
+      await settleProfile(t);
+      expect(ctrl.value, AccountAvatar.profile15);
+      expect(store.saves, 1);
     },
   );
   testWidgets(
     'hidden transition removes all cached base choices from an open sheet',
     (t) async {
       var allowed = true;
-      final store = MemoryAvatarStore()..stored = AccountAvatar.fern;
+      final store = MemoryAvatarStore()..stored = AccountAvatar.profile06;
       final ctrl = AccountAvatarController(store, canUse: () => allowed);
       addTearDown(ctrl.dispose);
       await ctrl.load();
@@ -285,7 +337,7 @@ void main() {
           () => unawaited(showAccountAvatarSheet(c, controller: ctrl)),
     );
     for (final id in AccountAvatar.values) {
-      final f = find.byKey(ValueKey('avatar-choice-${id.name}'));
+      final f = find.byKey(ValueKey('avatar-choice-${id.id}'));
       await t.ensureVisible(f);
       await t.pump();
       await t.tap(f);
@@ -299,7 +351,7 @@ void main() {
     expect(store.saves, 0);
   });
   testWidgets(
-    'a short profile sheet wraps its content instead of filling the screen',
+    'the fifteen-choice profile sheet stays bounded below the full screen',
     (t) async {
       t.view.physicalSize = const Size(375, 812);
       t.view.devicePixelRatio = 1;
@@ -314,7 +366,8 @@ void main() {
         (c) =>
             () => unawaited(showAccountAvatarSheet(c, controller: ctrl)),
       );
-      expect(t.getSize(find.byType(BottomSheet)).height, lessThan(650));
+      expect(t.getSize(find.byType(BottomSheet)).height, lessThan(691));
+      expect(t.getSize(find.byType(BottomSheet)).height, lessThan(812));
       await t.ensureVisible(find.byKey(const ValueKey('avatar-cancel')));
       expect(
         find.byKey(const ValueKey('avatar-cancel')).hitTestable(),
@@ -329,7 +382,10 @@ void main() {
       MaterialApp(
         home: MediaQuery(
           data: const MediaQueryData(devicePixelRatio: 3),
-          child: const AccountAvatarImage(avatar: AccountAvatar.fern, size: 40),
+          child: const AccountAvatarImage(
+            avatar: AccountAvatar.profile06,
+            size: 40,
+          ),
         ),
       ),
     );
@@ -338,7 +394,7 @@ void main() {
     expect(image.height, 120);
     expect(
       (image.imageProvider as AssetImage).assetName,
-      AccountAvatar.fern.assetPath,
+      AccountAvatar.profile06.assetPath,
     );
     await t.pumpWidget(
       MaterialApp(

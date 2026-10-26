@@ -93,7 +93,9 @@ enum IOSVaultAccountName {
 }
 
 enum IOSVaultAvatar: String, CaseIterable {
-  case pine, mountain, moon, reeds, cairn, fern
+  case profile01 = "01", profile02 = "02", profile03 = "03", profile04 = "04", profile05 = "05"
+  case profile06 = "06", profile07 = "07", profile08 = "08", profile09 = "09", profile10 = "10"
+  case profile11 = "11", profile12 = "12", profile13 = "13", profile14 = "14", profile15 = "15"
 }
 
 /// Display-only metadata. `bindFresh` replaces the vault generation before an
@@ -403,18 +405,19 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
   }
 
   private enum AvatarCodec {
-    static let magic = Data("VZPREFV1".utf8), bytes = 74
+    static let magic = Data("VZAVATR1".utf8), bytes = 74
     static func encode(_ identity: IOSVaultPresentationIdentity, avatar: IOSVaultAvatar) -> Data {
-      let ordinal = UInt8(IOSVaultAvatar.allCases.firstIndex(of: avatar)!)
-      var body = magic + Data([1]) + identity.generation + Data([ordinal])
+      var body = magic + identity.generation + Data(avatar.rawValue.utf8)
+      precondition(body.count == bytes - 32)
       body += Data(SHA256.hash(data: body)); return body
     }
     static func decode(_ data: Data, identity: IOSVaultPresentationIdentity) throws -> IOSVaultAvatar? {
-      guard data.count == bytes, data.prefix(8) == magic, data[8] == 1,
+      guard data.count == bytes, data.prefix(8) == magic,
             Data(SHA256.hash(data: data.prefix(bytes - 32))) == data.suffix(32),
-            Int(data[41]) < IOSVaultAvatar.allCases.count else { throw IOSPresentationFailure.storage }
-      guard data.subdata(in: 9..<41) == identity.generation else { return nil }
-      return IOSVaultAvatar.allCases[Int(data[41])]
+            let raw = String(data: data.subdata(in: 40..<42), encoding: .ascii),
+            let avatar = IOSVaultAvatar(rawValue: raw) else { throw IOSPresentationFailure.storage }
+      guard data.subdata(in: 8..<40) == identity.generation else { return nil }
+      return avatar
     }
   }
 

@@ -136,7 +136,7 @@ void main() {
       );
     }
   });
-  for (final avatar in [AccountAvatar.moon, AccountAvatar.fern]) {
+  for (final avatar in [AccountAvatar.profile03, AccountAvatar.profile06]) {
     for (final scenario in [
       'quiet-recheck',
       'foreground',
@@ -144,7 +144,7 @@ void main() {
       'credential',
     ]) {
       testWidgets(
-        '$scenario retains only verified ${avatar.name} presentation at 16ms',
+        '$scenario retains only verified ${avatar.id} presentation at 16ms',
         (t) async {
           configureCaptureViewport(
             t,
@@ -311,7 +311,7 @@ void main() {
             if (f > 0) await t.pump(const Duration(milliseconds: 16));
             final imageModels = t
                 .widgetList<AccountAvatarImage>(find.byType(AccountAvatarImage))
-                .map((v) => v.avatar?.name)
+                .map((v) => v.avatar?.id)
                 .toList();
             final row = t
                 .widgetList<HazeSettingsRow>(find.byType(HazeSettingsRow))
@@ -319,7 +319,7 @@ void main() {
                 .firstOrNull;
             final frame = <String, Object?>{
               'scenario': scenario,
-              'selection': avatar.name,
+              'selection': avatar.id,
               'frame': f,
               'time_ms': f * 16,
               'has_viewing_context': app.hasViewingContext,
@@ -342,7 +342,7 @@ void main() {
             }
             if (capture && captureDestinationReady) {
               final stem =
-                  '$scenario-${avatar.name}-f${f.toString().padLeft(3, '0')}';
+                  '$scenario-${avatar.id}-f${f.toString().padLeft(3, '0')}';
               await captureDesignSurface(
                 t,
                 boundaryKey: boundary,
@@ -376,7 +376,7 @@ void main() {
                   .where((v) => (v['frame'] as int) >= 13)
                   .every(
                     (v) => (v['rendered_images'] as List).every(
-                      (id) => id == avatar.name,
+                      (id) => id == avatar.id,
                     ),
                   ),
               isTrue,
@@ -395,9 +395,8 @@ void main() {
             );
             expect(
               known.every(
-                (v) => (v['rendered_images'] as List).every(
-                  (x) => x == avatar.name,
-                ),
+                (v) =>
+                    (v['rendered_images'] as List).every((x) => x == avatar.id),
               ),
               isTrue,
             );

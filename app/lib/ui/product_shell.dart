@@ -1181,7 +1181,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (!mounted ||
           !controller.canEditAccountAvatar ||
           version != controller.accountAvatars.contextVersion ||
-          !controller.accountAvatars.available) {
+          !(controller.accountAvatars.available ||
+              controller.accountAvatars.replacementRequired)) {
         return;
       }
       await showAccountAvatarSheet(
