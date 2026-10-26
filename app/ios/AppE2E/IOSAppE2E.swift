@@ -40,7 +40,7 @@ private enum IOSUnifiedScanE2E {
   static var hasPendingCapture: Bool { prefix != nil }
 
   static func configure(_ read: @escaping () -> IOSAppE2ERuntimeSnapshot) {
-    guard supplement else { return }
+    guard supplement || IOSAppE2E.isSourcePartBoundaryEnabled else { return }
     snapshot = read
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
       iosUnifiedScanExitCallback, "com.chainapsis.seal.unified-scan-e2e.observe-exit" as CFString,
@@ -53,14 +53,28 @@ private enum IOSUnifiedScanE2E {
     let clean = !value.canonicalSigningOwner && !value.sharedOwner && !value.addressOwner &&
       !value.unifiedOwner && !value.unifiedPassive && !value.cameraOwner && !value.vaultBusy
     let additionalReads = IOSAppE2E.keychain.reads - baselineReads!
+    let sourceParts = IOSAppE2E.isSourcePartBoundaryEnabled
+    let expectedReads = sourceParts ? IOSAppE2E.sourcePartExpectedExitReads : 0
+    let sourceClean = !value.storageOwner && !value.storageCleanupFault &&
+      !value.canonicalCleanupFault && !value.unifiedCleanupFault && !value.cleanupFault &&
+      !value.responseLeaseRetained && !value.framesRetained
+    if sourceParts { precondition(clean && sourceClean && additionalReads == expectedReads) }
     exits.append(["canonicalOwnerPresent": value.canonicalSigningOwner, "addressOwnerPresent": value.addressOwner,
       "sharedOwnerPresent": value.sharedOwner,
       "unifiedOwnerPresent": value.unifiedOwner, "unifiedPassivePresent": value.unifiedPassive,
       "cameraOwnerPresent": value.cameraOwner, "vaultBusy": value.vaultBusy,
       "additionalProtectedReads": additionalReads])
+    if sourceParts {
+      exits[exits.count - 1]["storageOwnerPresent"] = value.storageOwner
+      exits[exits.count - 1]["cleanupFault"] = !sourceClean
+      exits[exits.count - 1]["responseRetained"] = value.responseLeaseRetained
+      exits[exits.count - 1]["framesRetained"] = value.framesRetained
+      IOSAppE2E.recordSourcePartHomeExit()
+      appendLifecycle("homeOwnerZeroObserved")
+    }
     if clean { prefix = nil }
     IOSAppE2E.flushEvidence()
-    if clean && additionalReads == 0 {
+    if clean && additionalReads == expectedReads {
       CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
         CFNotificationName("com.chainapsis.seal.unified-scan-e2e.exit-zero" as CFString), nil, nil, true)
     }
@@ -77,14 +91,20 @@ private enum IOSUnifiedScanE2E {
 
   private(set) static var records: [[String: Any]] = []
 
-  static func begin(handle: String) -> (frames: [String], address: Int?) {
-    precondition(Thread.isMainThread && (IOSSigningRoundE2E.enabled || supplement))
+  static func begin(admission: IOSCameraAdmission) -> (frames: [String], address: Int?) {
+    let handle = admission.handle
+    let sourceParts = IOSAppE2E.isSourcePartBoundaryEnabled
+    precondition(Thread.isMainThread && (IOSSigningRoundE2E.enabled || supplement || sourceParts))
     precondition(prefix == nil && records.count < 8)
     let authorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
     precondition(authorized)
     let frames: [String]
     let address: Int?
-    if supplement {
+    if sourceParts {
+      precondition(!IOSSigningRoundE2E.enabled && !supplement && admission.purpose == .unified)
+      frames = IOSAppE2E.beginUnifiedSourcePartBoundary(admission: admission)
+      address = nil
+    } else if supplement {
       let sequence = ["rotated_external", "internal_change", "other_account", "unknown"]
       precondition(supplementIndex < sequence.count)
       let name = sequence[supplementIndex]; supplementIndex += 1
@@ -97,7 +117,7 @@ private enum IOSUnifiedScanE2E {
       IOSAppE2E.recordUnifiedSigningScanStartForE2E()
       frames = IOSSigningRoundE2E.nextFrames(); address = nil
     }
-    if baselineReads == nil { baselineReads = IOSAppE2E.keychain.reads }
+    if baselineReads == nil || sourceParts { baselineReads = IOSAppE2E.keychain.reads }
     prefix = frames.first!
     records.append([
       "cameraAuthorized": authorized,
@@ -106,6 +126,7 @@ private enum IOSUnifiedScanE2E {
       "neutralFragments": 1,
       "logicalLifecycleOrder": [],
     ])
+    if sourceParts { records[records.count - 1]["firstFragmentReinjected"] = false }
     return (frames, address)
   }
 
@@ -115,6 +136,11 @@ private enum IOSUnifiedScanE2E {
     precondition(!order.contains(event))
     order.append(event)
     records[records.count - 1]["logicalLifecycleOrder"] = order
+  }
+
+  static func sourcePartNativeAdoptionObserved(rejected: Bool) {
+    precondition(IOSAppE2E.isSourcePartBoundaryEnabled)
+    appendLifecycle(rejected ? "nativeAdoptionRejected" : "nativeAdoptionProgress")
   }
 
   static func stopped(confirmed: Bool) {
@@ -182,6 +208,11 @@ private enum IOSUnifiedScanE2E {
     records[records.count - 1]["captureGeneration"] = identity.generation
     records[records.count - 1]["sourceEpoch"] = source.epoch
     records[records.count - 1]["sourceHandle"] = source.handle
+    if IOSAppE2E.isSourcePartBoundaryEnabled {
+      records[records.count - 1]["sourceRoot"] = String(describing: identity.root)
+      records[records.count - 1]["sourceSession"] = String(describing: identity.session)
+      records[records.count - 1]["sourcePreview"] = String(describing: identity.preview)
+    }
     appendLifecycle("captureInstalled")
   }
 
@@ -210,6 +241,11 @@ private enum IOSUnifiedScanE2E {
     records[records.count - 1]["selectedCaptureViewId"] = admission.viewId
     records[records.count - 1]["selectedCaptureGeneration"] = admission.generation
     precondition(records.last?["selectedHandle"] as? String == admission.handle)
+    if IOSAppE2E.isSourcePartBoundaryEnabled {
+      records[records.count - 1]["selectedRoot"] = String(describing: record.identity.root)
+      records[records.count - 1]["selectedSession"] = String(describing: session)
+      records[records.count - 1]["selectedPreview"] = String(describing: record.identity.preview)
+    }
     appendLifecycle("sameCaptureTransferred")
   }
 
@@ -243,7 +279,8 @@ private enum IOSUnifiedScanE2E {
     } else {
       precondition(current.purpose == .unifiedRequestCandidate && terminal == nil)
       precondition(selection == nil && !selectedAck)
-      precondition(records[records.count - 1]["unsupportedObserved"] as? Bool == true)
+      precondition(records[records.count - 1]["unsupportedObserved"] as? Bool == true ||
+        IOSAppE2E.sourcePartNeutralLimitRejected)
       records[records.count - 1]["captureConsumerAtRelease"] = "source_unselected"
       appendLifecycle("unselectedSourceRenderedHiddenAcknowledged")
     }
@@ -1192,10 +1229,6 @@ enum IOSAppE2E {
     }
   }
 
-  fileprivate struct SourcePartBoundaryViewInput {
-    let frames: [String]
-  }
-
   private final class SourcePartBoundaryContext {
     private struct FixtureSpec {
       let name: String
@@ -1213,11 +1246,14 @@ enum IOSAppE2E {
       let cameraStops: Int
       let renderEvents: Int
       let runtimeEvents: Int
+      let approveCalls: Int
+      let finishCalls: Int
+      let generatedResponses: Int
     }
 
     private struct OwnerEvents {
       let caseName: String
-      let handle: String
+      var handle: String?
       var id: String?
       var count = 0
       var phases: [String: Int] = [:]
@@ -1231,7 +1267,7 @@ enum IOSAppE2E {
 
       func object() -> [String: Any] {
         [
-          "case": caseName, "handle": handle, "id": id ?? NSNull(),
+          "case": caseName, "handle": handle ?? NSNull(), "id": id ?? NSNull(),
           "eventCount": count, "phaseCounts": phases,
           "firstProgress": firstProgress ?? NSNull(), "lastProgress": lastProgress ?? NSNull(),
           "scanReady": scanReady ?? NSNull(), "review": review ?? NSNull(),
@@ -1264,6 +1300,32 @@ enum IOSAppE2E {
     private var owners: [OwnerEvents] = []
     private var cameraStopProtectedReads: [[String: Any]] = []
     private var viewCount = 0
+    private var intakes: [[String: Any]] = []
+    // Worker-side observations never dispatch to main or hold this lock across
+    // a native call. Snapshots only copy these three non-secret counters.
+    private let nativeActionLock = NSLock()
+    private var approveCalls = 0
+    private var finishCalls = 0
+    private var generatedResponses = 0
+
+    func recordNativeAction(approval: Bool) {
+      nativeActionLock.lock()
+      defer { nativeActionLock.unlock() }
+      if approval { approveCalls += 1 } else { finishCalls += 1 }
+    }
+
+    func recordNativeResponse(present: Bool) {
+      nativeActionLock.lock()
+      defer { nativeActionLock.unlock() }
+      if present { generatedResponses += 1 }
+    }
+
+    private func nativeActionSnapshot() -> [String: Int] {
+      nativeActionLock.lock()
+      defer { nativeActionLock.unlock() }
+      return ["approveCalls": approveCalls, "finishCalls": finishCalls,
+              "generatedResponses": generatedResponses]
+    }
 
     init?() {
       let arguments = ProcessInfo.processInfo.arguments
@@ -1346,19 +1408,148 @@ enum IOSAppE2E {
       owners = []
       cameraStopProtectedReads = []
       viewCount = 0
+      intakes = []
     }
 
-    func configure(admission: IOSCameraAdmission) -> SourcePartBoundaryViewInput {
-      precondition(Thread.isMainThread && admission.purpose == .requestReview)
+    var expectedExitReads: Int { 0 }
+
+    var neutralLimitRejected: Bool {
+      (intakes.last?["nativeAdoption"] as? [String: Any])?["status"] as? Int == 13
+    }
+
+    func beginUnified(admission: IOSCameraAdmission) -> [String] {
+      precondition(Thread.isMainThread && admission.purpose == .unified)
       precondition(viewCount < Self.specs.count && (owners.last?.terminal ?? true))
-      if baseline == nil {
-        baseline = counters()
+      if viewCount > 0 {
+        precondition(IOSUnifiedScanE2E.records.last?["rootReleased"] as? Bool == true
+          && intakes.last?["homeObserved"] as? Bool == true)
       }
+      if baseline == nil { baseline = counters() }
       let index = viewCount
       viewCount += 1
-      owners.append(OwnerEvents(caseName: Self.specs[index].name, handle: admission.handle))
+      owners.append(OwnerEvents(caseName: Self.specs[index].name, handle: nil))
+      intakes.append([
+        "case": Self.specs[index].name, "neutralHandle": admission.handle,
+        "neutralResponses": [[String: Any]](), "nativeAdoption": NSNull(),
+        "candidateEvent": NSNull(), "errorEvent": NSNull(), "homeObserved": false,
+        "selectedCaptureIndex": NSNull(), "protectedReadsAtStart": IOSAppE2E.keychain.reads,
+        "authenticationEventsAtStart": IOSAppE2E.authenticationEvents.count,
+        "nativeActionsAtStart": nativeActionSnapshot(),
+      ])
+      return carriers[index]
+    }
+
+    func recordNeutralCompletion(_ data: Data) {
+      precondition(Thread.isMainThread && !intakes.isEmpty)
+      let value = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+      let index = intakes.count - 1
+      var replies = intakes[index]["neutralResponses"] as! [[String: Any]]
+      precondition(replies.isEmpty && Set(value.keys) == Set(["ok", "handle", "status"])
+        && value["ok"] as? Bool == true && value["status"] as? String == "unifiedCandidate"
+        && value["handle"] as? String == intakes[index]["neutralHandle"] as? String)
+      replies.append(value)
+      intakes[index]["neutralResponses"] = replies
+    }
+
+    func recordNativeAdoption(token: VaultNativeToken, result: VaultRoundScanResult?) {
+      precondition(Thread.isMainThread && !intakes.isEmpty)
+      let index = intakes.count - 1
+      let neutral = withUnsafeBytes(of: token) {
+        $0.map { String(format: "%02x", $0) }.joined()
+      }
+      precondition(neutral == intakes[index]["neutralHandle"] as? String
+        && intakes[index]["nativeAdoption"] is NSNull)
+      guard let result else { preconditionFailure("Missing source-part native adoption result") }
+      let hasScan = withUnsafeBytes(of: result.scan) { $0.contains { $0 != 0 } }
+      intakes[index]["nativeAdoption"] = [
+        "status": Int(result.status), "frameState": Int(result.frame_state),
+        "scanPresent": hasScan, "uniqueFragments": Int(result.unique_fragments),
+        "expectedFragments": Int(result.expected_fragments),
+        "lifetimeKind": Int(result.lifetime_kind), "remainingMs": Int(result.remaining_ms),
+        "protectedReads": IOSAppE2E.keychain.reads,
+        "authenticationEvents": IOSAppE2E.authenticationEvents.count,
+      ]
+      precondition(IOSAppE2E.keychain.reads == intakes[index]["protectedReadsAtStart"] as? Int
+        && IOSAppE2E.authenticationEvents.count == intakes[index]["authenticationEventsAtStart"] as? Int)
+      if index == 1 { precondition(result.status == 13 && !hasScan) }
+      else {
+        precondition(result.status == 4 && result.frame_state == 1 && hasScan
+          && result.unique_fragments == 1 && Int(result.expected_fragments) == Self.specs[index].count)
+      }
+      precondition((intakes[index]["neutralResponses"] as? [[String: Any]])?.count == 1
+        && IOSUnifiedScanE2E.records.last?["sourceFenced"] as? Bool == true)
+      IOSUnifiedScanE2E.sourcePartNativeAdoptionObserved(rejected: index == 1)
+    }
+
+    func recordUnifiedEvent(_ event: [String: Any]) {
+      precondition(Thread.isMainThread && !intakes.isEmpty)
+      let index = intakes.count - 1
+      precondition(Set(event.keys) == Set(["version", "id", "handle", "generation", "phase", "result"])
+        && event["version"] as? Int == 1
+        && event["handle"] as? String == intakes[index]["neutralHandle"] as? String
+        && Self.isDigest(event["id"] as? String ?? "")
+        && (event["generation"] as? Int64 ?? 0) > 0)
+      let id = event["id"] as! String
+      if let current = owners[index].id { precondition(current == id) }
+      else { owners[index].id = id }
+      switch event["phase"] as? String {
+      case "candidate":
+        precondition(intakes[index]["candidateEvent"] is NSNull)
+        intakes[index]["candidateEvent"] = event
+      case "error":
+        precondition(index == 1 && neutralLimitRejected && owners[index].handle == nil
+          && intakes[index]["errorEvent"] is NSNull
+          && (event["result"] as? [String: String]) == ["code": "resource_limit"])
+        intakes[index]["errorEvent"] = event
+        owners[index].error = ["code": "resource_limit"]
+        owners[index].phases["unifiedError"] = 1
+        owners[index].count = 1
+        owners[index].terminal = true
+      default: preconditionFailure("Unexpected source-part unified event")
+      }
       IOSAppE2E.writeEvidence()
-      return SourcePartBoundaryViewInput(frames: index == 1 ? [carriers[index][0]] : carriers[index])
+    }
+
+    func recordHidden(_ reply: [String: Any]) {
+      precondition(Thread.isMainThread && !intakes.isEmpty)
+      let index = intakes.count - 1
+      let session = reply["session"] as! [String: Any]
+      let progress = reply["progress"] as! [String: Any]
+      precondition(index != 1 && owners[index].handle == nil
+        && reply["selection"] as? String == "request" && reply["requestState"] as? String == "scanning"
+        && reply["handle"] as? String == intakes[index]["neutralHandle"] as? String
+        && session["id"] as? String == owners[index].id
+        && Self.isDigest(session["handle"] as? String ?? "")
+        && progress["uniqueFragments"] as? UInt32 == 1
+        && progress["expectedFragments"] as? UInt32 == UInt32(Self.specs[index].count))
+      owners[index].handle = session["handle"] as? String
+      intakes[index]["adoptionReply"] = reply
+      IOSAppE2E.writeEvidence()
+    }
+
+    func bindSelected(admission: IOSCameraAdmission) -> Int {
+      precondition(Thread.isMainThread && admission.purpose == .requestReview)
+      let index = intakes.count - 1
+      precondition(index != 1 && owners[index].handle == admission.handle
+        && intakes[index]["selectedCaptureIndex"] is NSNull)
+      let capture = IOSAppE2E.begin(admission.handle)
+      intakes[index]["selectedCaptureIndex"] = capture
+      return capture
+    }
+
+    func recordHomeExit() {
+      precondition(Thread.isMainThread && owners.last?.terminal == true
+        && IOSUnifiedScanE2E.records.last?["rootReleased"] as? Bool == true)
+      let index = intakes.count - 1
+      precondition(intakes[index]["homeObserved"] as? Bool == false
+        && IOSAppE2E.keychain.reads == intakes[index]["protectedReadsAtStart"] as? Int
+        && IOSAppE2E.authenticationEvents.count == intakes[index]["authenticationEventsAtStart"] as? Int)
+      let actions = nativeActionSnapshot()
+      precondition(actions.values.allSatisfy { $0 == 0 })
+      intakes[index]["nativeActionsAtHome"] = actions
+      intakes[index]["homeObserved"] = true
+      intakes[index]["protectedReadsAtHome"] = IOSAppE2E.keychain.reads
+      intakes[index]["authenticationEventsAtHome"] = IOSAppE2E.authenticationEvents.count
     }
 
     func recordEvent(_ event: [String: Any]) {
@@ -1440,11 +1631,6 @@ enum IOSAppE2E {
       owners[index].terminal = true
     }
 
-    func allowsCameraError(_ response: [String: Any], captureIndex: Int) -> Bool {
-      captureIndex == 1 && Set(response.keys) == Set(["ok", "error"])
-        && response["ok"] as? Bool == false && response["error"] as? String == "camera_native"
-    }
-
     func recordCameraStop(handle: String, confirmed: Bool) {
       precondition(Thread.isMainThread && confirmed && cameraStopProtectedReads.count < 2)
       cameraStopProtectedReads.append([
@@ -1456,8 +1642,8 @@ enum IOSAppE2E {
       guard let baseline else { return nil }
       let current = counters()
       return [
-        "schema": "seal.ios-source-part-boundary.v1",
-        "captureBoundary": "native-camera-completion",
+        "schema": "seal.ios-source-part-boundary.v2",
+        "captureBoundary": "native-unified-adoption-and-completion",
         "fixture": manifest,
         "reviewOracleSha256": manifest["reviewOracleSha256"]!,
         "baseline": Self.counterObject(baseline),
@@ -1468,8 +1654,14 @@ enum IOSAppE2E {
           "cameraStops": current.cameraStops - baseline.cameraStops,
           "renderEvents": current.renderEvents - baseline.renderEvents,
           "runtimeEvents": current.runtimeEvents - baseline.runtimeEvents,
+          "approveCalls": current.approveCalls - baseline.approveCalls,
+          "finishCalls": current.finishCalls - baseline.finishCalls,
+          "generatedResponses": current.generatedResponses - baseline.generatedResponses,
         ],
         "captures": IOSAppE2E.captures,
+        "intakes": intakes,
+        "unifiedHandoffs": IOSUnifiedScanE2E.records,
+        "homeExits": IOSUnifiedScanE2E.exits,
         "owners": owners.map { $0.object() },
         "cameraStopProtectedReads": cameraStopProtectedReads,
         "sharedSpendCameraStops": Array(IOSAppE2E.sharedSpendCameraStops.dropFirst(baseline.cameraStops)),
@@ -1480,12 +1672,15 @@ enum IOSAppE2E {
     }
 
     private func counters() -> Counters {
-      Counters(
+      let actions = nativeActionSnapshot()
+      return Counters(
         protectedReads: IOSAppE2E.keychain.reads,
         authenticationEvents: IOSAppE2E.authenticationEvents.count,
         cameraStops: IOSAppE2E.sharedSpendCameraStops.count,
         renderEvents: IOSAppE2E.sharedSpendRenderEvents.count,
-        runtimeEvents: owners.reduce(0) { $0 + $1.count })
+        runtimeEvents: owners.reduce(0) { $0 + $1.count },
+        approveCalls: actions["approveCalls"]!, finishCalls: actions["finishCalls"]!,
+        generatedResponses: actions["generatedResponses"]!)
     }
 
     private static func counterObject(_ value: Counters) -> [String: Int] {
@@ -1493,6 +1688,8 @@ enum IOSAppE2E {
         "protectedReads": value.protectedReads, "authenticationEvents": value.authenticationEvents,
         "cameraStops": value.cameraStops, "renderEvents": value.renderEvents,
         "runtimeEvents": value.runtimeEvents,
+        "approveCalls": value.approveCalls, "finishCalls": value.finishCalls,
+        "generatedResponses": value.generatedResponses,
       ]
     }
 
@@ -2539,10 +2736,15 @@ enum IOSAppE2E {
   }
 
   static func recordUnifiedHiddenForE2E(_ value: [String: Any]) {
-    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement { IOSUnifiedScanE2E.hidden(value) }
+    sourcePartBoundary?.recordHidden(value)
+    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement || sourcePartBoundary != nil {
+      IOSUnifiedScanE2E.hidden(value)
+    }
   }
   static func recordUnifiedSelectionForE2E() {
-    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement { IOSUnifiedScanE2E.selected() }
+    if IOSSigningRoundE2E.enabled || IOSUnifiedScanE2E.supplement || sourcePartBoundary != nil {
+      IOSUnifiedScanE2E.selected()
+    }
   }
   static func recordUnifiedSigningScanStartForE2E() {
     guard IOSSigningRoundE2E.enabled else { return }
@@ -2622,10 +2824,48 @@ enum IOSAppE2E {
     intakeFault?.configure(admission: admission)
   }
 
-  fileprivate static func configureSourcePartBoundary(
-    admission: IOSCameraAdmission
-  ) -> SourcePartBoundaryViewInput? {
-    sourcePartBoundary?.configure(admission: admission)
+  fileprivate static func beginUnifiedSourcePartBoundary(admission: IOSCameraAdmission) -> [String] {
+    sourcePartBoundary!.beginUnified(admission: admission)
+  }
+
+  fileprivate static func bindSourcePartSelected(admission: IOSCameraAdmission) -> Int {
+    sourcePartBoundary!.bindSelected(admission: admission)
+  }
+
+  fileprivate static var sourcePartExpectedExitReads: Int { sourcePartBoundary!.expectedExitReads }
+  fileprivate static var sourcePartNeutralLimitRejected: Bool {
+    sourcePartBoundary?.neutralLimitRejected == true
+  }
+  fileprivate static func recordSourcePartHomeExit() { sourcePartBoundary!.recordHomeExit() }
+
+  static func recordSourcePartNativeAction(approval: Bool) {
+    sourcePartBoundary?.recordNativeAction(approval: approval)
+  }
+
+  static func recordSourcePartNativeResponse(present: Bool) {
+    sourcePartBoundary?.recordNativeResponse(present: present)
+  }
+
+  static func recordSourcePartRoundResponse(_ result: VaultRoundResponseResult) {
+    guard let sourcePartBoundary else { return }
+    let display = withUnsafeBytes(of: result.response.display) { $0.contains { $0 != 0 } }
+    let acknowledgement = withUnsafeBytes(of: result.response.acknowledgement) { $0.contains { $0 != 0 } }
+    sourcePartBoundary.recordNativeResponse(present: display || acknowledgement)
+  }
+
+  static func recordUnifiedNativeAdoptionForE2E(token: VaultNativeToken, result: VaultRoundScanResult?) {
+    guard let sourcePartBoundary else { return }
+    sourcePartBoundary.recordNativeAdoption(token: token, result: result)
+    writeEvidence()
+  }
+
+  static func recordUnifiedEventForE2E(_ value: [String: Any]) {
+    sourcePartBoundary?.recordUnifiedEvent(value)
+  }
+
+  fileprivate static func recordSourcePartNeutralCompletion(_ value: Data) {
+    sourcePartBoundary!.recordNeutralCompletion(value)
+    writeEvidence()
   }
 
   static var isSourcePartBoundaryEnabled: Bool { sourcePartBoundary != nil }
@@ -3221,9 +3461,7 @@ enum IOSAppE2E {
       return
     }
     let handle = captures[index]["handle"] as! String
-    if sourcePartBoundary != nil, response["ok"] as? Bool == false {
-      precondition(sourcePartBoundary!.allowsCameraError(response, captureIndex: index))
-    } else if intakeFault == nil {
+    if intakeFault == nil {
       precondition(response["ok"] as? Bool == true && response["handle"] as? String == handle)
     } else if response["ok"] as? Bool == true {
       precondition(response["handle"] as? String == handle)
@@ -3600,13 +3838,20 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSAppE2E.recordColdViewingNative(action: "cancel", status: status)
     return status
   }
-  func begin(_ binding: VaultNativeBinding) -> VaultNativeLeaseResult { vault_native_begin(binding) }
+  func begin(_ binding: VaultNativeBinding) -> VaultNativeLeaseResult {
+    IOSAppE2E.recordSourcePartNativeAction(approval: true)
+    return vault_native_begin(binding)
+  }
   func beginIndependentBatch(_ binding: VaultNativeBatchBinding) -> VaultNativeLeaseResult {
-    vault_native_begin_independent_batch(binding)
+    IOSAppE2E.recordSourcePartNativeAction(approval: true)
+    return vault_native_begin_independent_batch(binding)
   }
   func finish(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
     IOSAppE2E.recordViewingRouteNativeCall(signing: true)
-    return vault_native_finish(lease, protected.baseAddress, protected.count)
+    IOSAppE2E.recordSourcePartNativeAction(approval: false)
+    let result = vault_native_finish(lease, protected.baseAddress, protected.count)
+    IOSAppE2E.recordSourcePartNativeResponse(present: result.response.data != nil || result.response.len != 0)
+    return result
   }
   func reviewTransparentOperation(_ handle: VaultNativeToken) -> VaultNativeFinishResult {
     let result = vault_custody_transparent_operation_review(handle)
@@ -3636,6 +3881,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   }
   func beginSpend(_ binding: VaultSpendBinding) -> VaultNativeLeaseResult {
     IOSSigningFaultE2E.beganSpend()
+    IOSAppE2E.recordSourcePartNativeAction(approval: true)
     let result = vault_spend_begin(binding)
     IOSCurrentSharedPairingE2E.recordSpendBegin(result)
     IOSNativeProducerE2E.recordSpendBegin(result)
@@ -3644,7 +3890,10 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func finishSpend(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
     IOSAppE2E.recordViewingRouteNativeCall(signing: true)
     let result = IOSSigningFaultE2E.finishSpend(lease: lease, protected: protected) {
-      vault_custody_spend_finish(lease, protected.baseAddress, protected.count)
+      IOSAppE2E.recordSourcePartNativeAction(approval: false)
+      let result = vault_custody_spend_finish(lease, protected.baseAddress, protected.count)
+      IOSAppE2E.recordSourcePartNativeResponse(present: result.response.data != nil || result.response.len != 0)
+      return result
     }
     IOSCurrentSharedPairingE2E.recordSpendFinish(lease: lease, result: result)
     IOSNativeProducerE2E.recordSpendFinish(lease: lease, result: result)
@@ -3694,6 +3943,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func approveRound(
     _ review: VaultNativeToken, _ binding: UnsafeBufferPointer<UInt8>
   ) -> VaultRoundLeaseResult {
+    IOSAppE2E.recordSourcePartNativeAction(approval: true)
     let result = vault_round_approve(review, binding.baseAddress, binding.count)
     IOSCanonicalPairedE2E.recordApproval(result)
     if IOSSigningRoundE2E.enabled {
@@ -3705,7 +3955,9 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func finishRound(
     _ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>
   ) -> VaultRoundResponseResult {
+    IOSAppE2E.recordSourcePartNativeAction(approval: false)
     let result = vault_custody_round_finish(lease, protected.baseAddress, protected.count)
+    IOSAppE2E.recordSourcePartRoundResponse(result)
     IOSCanonicalPairedE2E.recordFinish(result)
     if IOSSigningRoundE2E.enabled {
       IOSSigningRoundE2E.recordFinish(
@@ -4299,7 +4551,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private let bridge: NativeBridge
   private let unifiedCaptureOrigin: Bool
   private var admission: IOSCameraAdmission
-  private let capture: Int
+  private var capture: Int
   private let addressCapture: Int?
   private let retiredAdmission: IOSCameraAdmission?
   private let retiredFrame: String?
@@ -4317,6 +4569,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
   private lazy var coordinator: IOSQrFrameCoordinator = IOSQrFrameCoordinator(submit: { [weak self] frame, completion in
     guard let self else { completion(IOSQrCameraResponse.error("camera_inactive")); return }
     let capture = self.capture
+    let neutralSourcePart = IOSAppE2E.isSourcePartBoundaryEnabled && self.admission.purpose == .unified
     let record = self.captureRecord
     let ticket: IOSCaptureCleanupRecord.Ticket?
     if let record {
@@ -4330,7 +4583,9 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     }
     self.bridge.submitScanFrame(admission: self.admission, fragment: frame) { response in
       if let record, let ticket { record.release(ticket) }
-      if IOSAppE2E.recordsIntakeFrameCompletions {
+      if neutralSourcePart {
+        IOSAppE2E.recordSourcePartNeutralCompletion(response)
+      } else if IOSAppE2E.recordsIntakeFrameCompletions {
         IOSAppE2E.record(response, index: capture)
       }
       completion(response)
@@ -4378,6 +4633,11 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
                 self.bridge.confirmSharedSpendCameraStopped(self.admission) else {
             self?.coordinator.invalidate()
             return
+          }
+          if IOSAppE2E.isSourcePartBoundaryEnabled {
+            IOSAppE2E.recordSharedSpendCameraStop(
+              handle: self.admission.handle,
+              wasRunning: self.cameraFixture.lastStopWasRunning, confirmed: true)
           }
           stopped()
         }
@@ -4455,24 +4715,22 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     let signingInput = admission.purpose == .requestReview
       ? IOSSigningFaultE2E.cameraInput(owner: admission.handle)
       : nil
-    let sourcePartInput = admission.purpose == .requestReview && signingInput == nil
-      ? IOSAppE2E.configureSourcePartBoundary(admission: admission)
-      : nil
-    let intakeBudgetInput = admission.purpose == .requestReview && signingInput == nil && sourcePartInput == nil
+    let intakeBudgetInput = admission.purpose == .requestReview && signingInput == nil
       ? IOSAppE2E.configureIntakeBudget(admission: admission)
       : nil
     let byteBoundaryInput = admission.purpose == .requestReview && signingInput == nil
-        && sourcePartInput == nil && intakeBudgetInput == nil
+        && intakeBudgetInput == nil
       ? IOSAppE2E.configureByteBoundary(admission: admission)
       : nil
     let intakeInput = admission.purpose == .requestReview && signingInput == nil
-        && sourcePartInput == nil && intakeBudgetInput == nil && byteBoundaryInput == nil
+        && intakeBudgetInput == nil && byteBoundaryInput == nil
       ? IOSAppE2E.configureIntakeFault(admission: admission)
       : nil
     retiredAdmission = intakeInput?.retiredAdmission
     retiredFrame = intakeInput?.retiredFrame
+    if IOSAppE2E.isSourcePartBoundaryEnabled { precondition(admission.purpose == .unified) }
     if admission.purpose == .unified {
-      let input = IOSUnifiedScanE2E.begin(handle: handle)
+      let input = IOSUnifiedScanE2E.begin(admission: admission)
       addressCapture = input.address; capture = -1
       frames = [input.frames.first!]
       unifiedContinuationFrames = input.frames
@@ -4486,8 +4744,6 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       capture = IOSAppE2E.begin(handle)
       if let signingInput {
         frames = signingInput
-      } else if let sourcePartInput {
-        frames = sourcePartInput.frames
       } else if let intakeBudgetInput {
         frames = intakeBudgetInput.frames
       } else if let byteBoundaryInput {
@@ -4583,6 +4839,9 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
             return false
           }
           self.sourceFenced = false
+          if IOSAppE2E.isSourcePartBoundaryEnabled {
+            self.capture = IOSAppE2E.bindSourcePartSelected(admission: selected)
+          }
           IOSUnifiedScanE2E.transferred(
             record,
             admission: selected,
@@ -4819,8 +5078,10 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           return
         }
         IOSUnifiedScanE2E.captureFactsClosed(record, wasRunning: wasRunning)
-        if terminalCloseRequested && wasRunning {
+        if wasRunning && (terminalCloseRequested || IOSAppE2E.isSourcePartBoundaryEnabled) {
           IOSUnifiedScanE2E.stopped(confirmed: true)
+        }
+        if terminalCloseRequested && wasRunning {
           unifiedStopConfirmed = true
           closed = true
         }

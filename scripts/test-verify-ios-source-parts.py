@@ -61,56 +61,105 @@ def owner(case, handle, identifier, expected, review):
 
 
 def evidence(manifest, review):
-    handles = ["1" * 64, "2" * 64, "3" * 64]
-    captures = []
-    for index, expected in ((0, 180), (2, 88)):
-        responses = [progress(handles[index], unique, expected) for unique in range(1, expected)]
-        responses.append({"ok": True, "handle": handles[index], "status": "sharedSpendAccepted"})
-        captures.append((index, {"handle": handles[index], "responses": responses}))
-    captures = [captures[0][1], {"handle": handles[1], "responses": [{"ok": False, "error": "camera_native"}]}, captures[1][1]]
-    baseline = {
-        "protectedReads": 7, "authenticationEvents": 3, "cameraStops": 2,
-        "renderEvents": 1, "runtimeEvents": 0,
-    }
-    deltas = {
-        "protectedReads": 2, "authenticationEvents": 4, "cameraStops": 2,
-        "renderEvents": 0, "runtimeEvents": 273,
-    }
+    neutral = ["1" * 64, "2" * 64, "3" * 64]
+    selected = ["4" * 64, None, "5" * 64]
+    identifiers = ["a" * 64, "b" * 64, "d" * 64]
+    baseline = {"protectedReads": 7, "authenticationEvents": 3, "cameraStops": 2,
+                "renderEvents": 1, "runtimeEvents": 0, "approveCalls": 0,
+                "finishCalls": 0, "generatedResponses": 0}
+    deltas = {"protectedReads": 0, "authenticationEvents": 0, "cameraStops": 2,
+              "renderEvents": 0, "runtimeEvents": 271, "approveCalls": 0,
+              "finishCalls": 0, "generatedResponses": 0}
     totals = {key: baseline[key] + deltas[key] for key in baseline}
     totals["nativeCreations"] = 1
-    over = {
-        "case": "over-source-limit", "handle": handles[1], "id": "b" * 64,
-        "eventCount": 1, "phaseCounts": {"error": 1},
-        "firstProgress": None, "lastProgress": None, "scanReady": None, "review": None,
-        "error": {"code": "resource_limit"}, "revoked": None, "terminal": True,
-    }
-    return {
-        "schema": "seal.ios-source-part-boundary.v1",
-        "captureBoundary": "native-camera-completion", "fixture": manifest,
-        "reviewOracleSha256": LANE["REVIEW_ORACLE_SHA256"],
-        "baseline": baseline, "totals": totals, "deltas": deltas, "captures": captures,
-        "owners": [
-            owner("at-source-limit", handles[0], "a" * 64, 180, review),
-            over,
-            owner("recovery-request", handles[2], "d" * 64, 88, review),
-        ],
-        "cameraStopProtectedReads": [
-            {"handle": handles[0], "protectedReads": 7},
-            {"handle": handles[2], "protectedReads": 8},
-        ],
-        "sharedSpendCameraStops": [
-            {"handle": handles[0], "wasRunning": True, "confirmed": True},
-            {"handle": handles[2], "wasRunning": True, "confirmed": True},
-        ],
-        "sharedSpendRenderEvents": [],
-        "authenticationEvents": [
-            {"sequence": 4, "event": "presented"},
-            {"sequence": 4, "event": "resolved", "source": "allow"},
-            {"sequence": 5, "event": "presented"},
-            {"sequence": 5, "event": "resolved", "source": "allow"},
-        ],
-        "cameraAuthorization": 3,
-    }
+    captures, owners, intakes, handoffs, exits = [], [], [], [], []
+    for index, (case, count) in enumerate((("at-source-limit", 180),
+                                         ("over-source-limit", 181), ("recovery-request", 88))):
+        accepted = index != 1
+        handle, identifier = selected[index], identifiers[index]
+        reads = baseline["protectedReads"]
+        auth = baseline["authenticationEvents"]
+        lifetime = {"kind": "timed", "remainingMs": 100_000}
+        candidate = {"version": 1, "id": identifier, "handle": neutral[index],
+                     "generation": index + 1, "phase": "candidate", "result": {"lifetime": lifetime}}
+        raw = {"status": 4 if accepted else 13, "frameState": 1 if accepted else 0,
+               "scanPresent": accepted, "uniqueFragments": 1 if accepted else 0,
+               "expectedFragments": count if accepted else 0, "lifetimeKind": 1 if accepted else 0,
+               "remainingMs": 100_000 if accepted else 0,
+               "protectedReads": reads, "authenticationEvents": auth}
+        intake = {"case": case, "neutralHandle": neutral[index],
+                  "neutralResponses": [{"ok": True, "handle": neutral[index], "status": "unifiedCandidate"}],
+                  "nativeAdoption": raw, "candidateEvent": candidate,
+                  "errorEvent": None, "homeObserved": True,
+                  "selectedCaptureIndex": len(captures) if accepted else None,
+                  "protectedReadsAtStart": reads, "authenticationEventsAtStart": auth,
+                  "protectedReadsAtHome": reads,
+                  "authenticationEventsAtHome": auth,
+                  "nativeActionsAtStart": {"approveCalls": 0, "finishCalls": 0, "generatedResponses": 0},
+                  "nativeActionsAtHome": {"approveCalls": 0, "finishCalls": 0, "generatedResponses": 0}}
+        record = {"cameraAuthorized": True, "evidenceScope": "synthetic_logical_capture",
+                  "physicalCameraEvidence": False, "neutralFragments": 1,
+                  "captureInstalled": True, "captureToken": index + 10, "captureViewId": index,
+                  "captureGeneration": index + 1, "sourceEpoch": 1, "sourceHandle": neutral[index],
+                  "sourceRoot": f"root-{index}", "sourceSession": f"session-{index}",
+                  "sourcePreview": f"preview-{index}", "sourceFenced": True,
+                  "firstFragmentReinjected": False, "captureFactsClosed": True, "wasRunning": True,
+                  "closedCount": 1, "stopConfirmed": True, "stopEvidence": "CLOSED",
+                  "rootReleased": True, "releasedCaptureToken": index + 10}
+        order = ["captureInstalled", "sourceFenced"]
+        if accepted:
+            value = owner(case, handle, identifier, count, review)
+            value["eventCount"] = count + 1
+            value["phaseCounts"]["scanProgress"] = count - 2
+            value["firstProgress"]["uniqueFragments"] = 2
+            owners.append(value)
+            responses = [progress(handle, unique, count) for unique in range(2, count)]
+            responses.append({"ok": True, "handle": handle, "status": "sharedSpendAccepted"})
+            captures.append({"handle": handle, "responses": responses})
+            intake["adoptionReply"] = {"version": 1, "id": identifier, "handle": neutral[index],
+                "generation": index + 1, "selection": "request", "requestState": "scanning",
+                "session": {"version": 1, "id": identifier, "handle": handle, "phase": "scanning",
+                            "lifetime": lifetime, "stagedFinalCandidate": False},
+                "progress": {"uniqueFragments": 1, "expectedFragments": count}}
+            record.update({"hiddenAdoptionObserved": True, "selection": "request",
+                "terminalCapture": False, "selectedHandle": handle, "selectedAckObserved": True,
+                "sameCaptureTransferred": True, "sameStableSessionAttested": True,
+                "selectedEpoch": 2, "selectedCaptureToken": index + 10,
+                "selectedCaptureViewId": index, "selectedCaptureGeneration": index + 1,
+                "selectedRoot": f"root-{index}", "selectedSession": f"session-{index}",
+                "selectedPreview": f"preview-{index}", "selectedTailFirstOrdinal": 2,
+                "selectedTailCount": count - 1, "captureConsumerAtRelease": "selected_request"})
+            order += ["nativeAdoptionProgress", "nativePrefixConsumed", "sameCaptureTransferred",
+                      "nativeSelectionAckAccepted", "selectedTailResumed"]
+        else:
+            intake["errorEvent"] = dict(candidate, phase="error", result={"code": "resource_limit"})
+            owners.append({"case": case, "handle": None, "id": identifier, "eventCount": 1,
+                           "phaseCounts": {"unifiedError": 1}, "firstProgress": None, "lastProgress": None,
+                           "scanReady": None, "review": None, "error": {"code": "resource_limit"},
+                           "revoked": None, "terminal": True})
+            record["captureConsumerAtRelease"] = "source_unselected"
+            order += ["nativeAdoptionRejected"]
+        order += ["captureClosedAppDrained", "syntheticCameraClosed",
+                  "transferredRequestRenderedHiddenAcknowledged" if accepted else
+                  "unselectedSourceRenderedHiddenAcknowledged", "captureRootReleased", "homeOwnerZeroObserved"]
+        record["logicalLifecycleOrder"] = order
+        intakes.append(intake); handoffs.append(record)
+        exits.append({"canonicalOwnerPresent": False, "addressOwnerPresent": False,
+                      "sharedOwnerPresent": False, "unifiedOwnerPresent": False, "unifiedPassivePresent": False,
+                      "cameraOwnerPresent": False, "vaultBusy": False, "additionalProtectedReads": 0,
+                      "storageOwnerPresent": False, "cleanupFault": False,
+                      "responseRetained": False, "framesRetained": False})
+    return {"schema": "seal.ios-source-part-boundary.v2",
+        "captureBoundary": "native-unified-adoption-and-completion", "fixture": copy.deepcopy(manifest),
+        "reviewOracleSha256": LANE["REVIEW_ORACLE_SHA256"], "baseline": baseline, "totals": totals,
+        "deltas": deltas, "captures": captures, "owners": owners, "intakes": intakes,
+        "unifiedHandoffs": handoffs, "homeExits": exits,
+        "cameraStopProtectedReads": [{"handle": selected[0], "protectedReads": 7},
+                                     {"handle": selected[2], "protectedReads": 7}],
+        "sharedSpendCameraStops": [{"handle": selected[0], "wasRunning": True, "confirmed": True},
+                                   {"handle": selected[2], "wasRunning": True, "confirmed": True}],
+        "sharedSpendRenderEvents": [], "authenticationEvents": [], "cameraAuthorization": 3}
+
 
 
 class IOSSourcePartPackagingTests(unittest.TestCase):
@@ -282,21 +331,150 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
 
     def test_reused_recovery_owner_is_rejected(self):
         value = evidence(self.manifest, self.review)
-        value["captures"][2]["handle"] = value["captures"][0]["handle"]
+        value["captures"][1]["handle"] = value["captures"][0]["handle"]
         with self.assertRaisesRegex(RuntimeError, "reused a native owner"):
             LANE["verify_evidence"](value, self.manifest, self.review)
 
     def test_over_limit_carrier_must_reject_on_first_frame(self):
         value = evidence(self.manifest, self.review)
-        value["captures"][1]["responses"].insert(0, progress(value["captures"][1]["handle"], 1, 181))
-        with self.assertRaisesRegex(RuntimeError, "reject on its first frame"):
+        value["intakes"][1]["neutralResponses"].append(value["intakes"][1]["neutralResponses"][0])
+        with self.assertRaisesRegex(RuntimeError, "single neutral fragment"):
             LANE["verify_evidence"](value, self.manifest, self.review)
 
     def test_over_limit_owner_requires_typed_resource_error(self):
         value = evidence(self.manifest, self.review)
         value["owners"][1]["error"] = {"code": "native"}
-        with self.assertRaisesRegex(RuntimeError, "transport rejection boundary"):
+        with self.assertRaisesRegex(RuntimeError, "unified rejection boundary"):
             LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def assert_mutation_rejected(self, mutate):
+        value = evidence(self.manifest, self.review)
+        mutate(value)
+        with self.assertRaises(RuntimeError):
+            LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def test_unified_transfer_identity_and_owner_mutations_are_rejected(self):
+        for field in ("selectedCaptureToken", "selectedCaptureViewId", "selectedCaptureGeneration",
+                      "selectedEpoch", "selectedRoot", "selectedSession", "selectedPreview", "selectedHandle"):
+            with self.subTest(field=field):
+                self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][0].__setitem__(field, "replaced"))
+        self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][1].__setitem__("selectedHandle", "6" * 64))
+        self.assert_mutation_rejected(lambda value: value["owners"][1].__setitem__("handle", "6" * 64))
+
+    def test_prefix_replay_wrong_fixture_and_missing_cleanup_are_rejected(self):
+        self.assert_mutation_rejected(lambda value: value["captures"][0]["responses"].insert(
+            0, progress(value["captures"][0]["handle"], 1, 180)))
+        for field, invalid in (("firstFragmentReinjected", True), ("selectedTailFirstOrdinal", 1),
+                               ("rootReleased", False), ("captureFactsClosed", False),
+                               ("stopConfirmed", False)):
+            with self.subTest(field=field):
+                self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][0].__setitem__(field, invalid))
+        self.assert_mutation_rejected(lambda value: value["fixture"].__setitem__("requestSha256", "0" * 64))
+        self.assert_mutation_rejected(lambda value: value["homeExits"][1].__setitem__("storageOwnerPresent", True))
+
+    def test_raw_adoption_and_unified_error_mutations_are_rejected(self):
+        for field, invalid in (("status", 0), ("scanPresent", True), ("uniqueFragments", 1),
+                               ("protectedReads", 9), ("authenticationEvents", 7)):
+            with self.subTest(field=field):
+                self.assert_mutation_rejected(lambda value: value["intakes"][1]["nativeAdoption"].__setitem__(field, invalid))
+        self.assert_mutation_rejected(lambda value: value["intakes"][1]["errorEvent"]["result"].__setitem__("code", "native"))
+        self.assert_mutation_rejected(lambda value: value["intakes"][0]["adoptionReply"]["progress"].__setitem__("uniqueFragments", 2))
+        self.assert_mutation_rejected(lambda value: value["intakes"][1].__setitem__("selectedCaptureIndex", 1))
+        self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("uniqueFragments", True))
+        self.assert_mutation_rejected(lambda value: value["owners"][2].__setitem__("id", value["owners"][0]["id"]))
+
+    def test_expiry_reordering_and_zero_action_mutations_are_rejected(self):
+        self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("remainingMs", 0))
+        self.assert_mutation_rejected(lambda value: value["owners"][2]["scanReady"]["lifetime"].__setitem__("remainingMs", 0))
+        self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][0]["logicalLifecycleOrder"].reverse())
+        self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][1].__setitem__("selectedTailCount", 1))
+        self.assert_mutation_rejected(lambda value: value["homeExits"][1].__setitem__("additionalProtectedReads", 1))
+        self.assert_mutation_rejected(lambda value: value["sharedSpendRenderEvents"].append({"rendered": True}))
+
+    def test_test_only_native_observers_preserve_real_value_and_queue(self):
+        bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
+        block = bridge.split("adoptRoundNative:", 1)[1].split("prepareRoundHandle:", 1)[0]
+        main = block.split("DispatchQueue.main.async {", 1)[1]
+        guard = "#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)"
+        self.assertIn(guard, main)
+        self.assertLess(main.index("recordUnifiedNativeAdoptionForE2E(token: token, result: value ?? nil)"),
+                        main.index("completion(value ?? nil)"))
+        event = bridge.split('event: { [unowned self] value in', 1)[1].split('})', 1)[0]
+        self.assertIn(guard, event)
+        self.assertLess(event.index("recordUnifiedEventForE2E(value)"), event.index('invokeMethod("unifiedScanEvent", arguments: value)'))
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        self.assertIn("sourcePartBoundary.recordNativeAdoption(token: token, result: result)", source)
+        self.assertIn('"status": Int(result.status)', source)
+        self.assertIn("guard let sourcePartBoundary else { return }", source)
+        self.assertIn("frames = IOSAppE2E.beginUnifiedSourcePartBoundary(admission: admission)", source)
+        self.assertIn("self.capture = IOSAppE2E.bindSourcePartSelected(admission: selected)", source)
+        self.assertNotIn("let sourcePartInput = admission.purpose", source)
+        self.assertIn("recordSourcePartNeutralCompletion(response)", source)
+
+    def test_source_part_ui_observes_home_capacity_and_three_clean_exits(self):
+        source = (ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift").read_text()
+        case = source.split("func testIOSSourcePartBoundaryRecovery()", 1)[1].split(
+            "func testIOSIntakeBudgetRecovery()", 1)[0]
+        self.assertEqual(case.count('tap("Scan request")'), 3)
+        self.assertEqual(case.count("observeUnifiedExit()"), 3)
+        self.assertNotIn('authenticate("Allow"', case)
+        self.assertEqual(case.count('XCTAssertFalse(app.alerts["Synthetic key access"].exists)'), 3)
+        self.assertIn('wait("Code: resource_limit")', case)
+        self.assertNotIn('tap("Close request")', case)
+        self.assertIn('XCTAssertFalse(app.buttons["Close request"].exists)', case)
+
+    def test_review_authentication_or_protected_access_is_forbidden_for_every_case(self):
+        for index in range(3):
+            with self.subTest(case=index):
+                self.assert_mutation_rejected(lambda value: value["intakes"][index].__setitem__(
+                    "protectedReadsAtHome", value["baseline"]["protectedReads"] + 1))
+                self.assert_mutation_rejected(lambda value: value["intakes"][index].__setitem__(
+                    "authenticationEventsAtHome", value["baseline"]["authenticationEvents"] + 1))
+                self.assert_mutation_rejected(lambda value: value["homeExits"][index].__setitem__(
+                    "additionalProtectedReads", 1))
+        self.assert_mutation_rejected(lambda value: value["authenticationEvents"].append(
+            {"sequence": 4, "event": "presented"}))
+
+    def test_nonzero_setup_baseline_is_valid_but_review_deltas_are_zero(self):
+        value = evidence(self.manifest, self.review)
+        self.assertGreater(value["baseline"]["protectedReads"], 0)
+        self.assertGreater(value["baseline"]["authenticationEvents"], 0)
+        LANE["verify_evidence"](value, self.manifest, self.review)
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        self.assertIn("var expectedExitReads: Int { 0 }", source)
+        self.assertIn('IOSAppE2E.authenticationEvents.count == intakes[index]["authenticationEventsAtStart"] as? Int', source)
+
+    def test_native_approval_finish_and_generated_response_counters_must_stay_zero(self):
+        for key in ("approveCalls", "finishCalls", "generatedResponses"):
+            with self.subTest(counter=key):
+                def prior_action(value):
+                    value["baseline"][key] = 1
+                    value["totals"][key] = 1
+                self.assert_mutation_rejected(prior_action)
+                def new_action(value):
+                    value["deltas"][key] = 1
+                    value["totals"][key] = 1
+                self.assert_mutation_rejected(new_action)
+                for index in range(3):
+                    self.assert_mutation_rejected(lambda value: value["intakes"][index]["nativeActionsAtHome"].__setitem__(key, 1))
+                    self.assert_mutation_rejected(lambda value: value["intakes"][index]["nativeActionsAtStart"].__setitem__(key, 1))
+                    self.assert_mutation_rejected(lambda value: value["intakes"][index]["nativeActionsAtHome"].__setitem__(key, False))
+
+    def test_actual_native_wrappers_record_attempts_and_returns_without_main_sync(self):
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        for method, call in (("approveRound", "vault_round_approve"),
+                             ("finishRound", "vault_custody_round_finish")):
+            body = source.split("  func " + method + "(", 1)[1].split("  func ", 1)[0]
+            self.assertLess(body.index("recordSourcePartNativeAction"), body.index(call + "("))
+            if method == "finishRound":
+                self.assertLess(body.index(call + "("), body.index("recordSourcePartRoundResponse(result)"))
+        context = source.split("private final class SourcePartBoundaryContext", 1)[1].split(
+            "fileprivate struct IntakeBudgetViewInput", 1)[0]
+        self.assertIn("private let nativeActionLock = NSLock()", context)
+        self.assertNotIn("DispatchQueue.main.sync", context)
+        self.assertIn('"nativeActionsAtStart": nativeActionSnapshot()', context)
+        self.assertIn('intakes[index]["nativeActionsAtHome"] = actions', context)
+        self.assertIn("present: display || acknowledgement", source)
 
     def test_ui_and_controller_share_frozen_resource_limit_copy(self):
         controller = (ROOT / "app/lib/ui/shared_request_controller.dart").read_text()

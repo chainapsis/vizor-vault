@@ -234,18 +234,19 @@ def _progress(value, handle, unique, expected):
 def verify_evidence(evidence, manifest, expected_review):
     required = {
         "schema", "captureBoundary", "fixture", "reviewOracleSha256", "baseline", "totals", "deltas",
-        "captures", "owners", "cameraStopProtectedReads", "sharedSpendCameraStops",
-        "sharedSpendRenderEvents", "authenticationEvents", "cameraAuthorization",
+        "captures", "owners", "intakes", "unifiedHandoffs", "homeExits", "cameraStopProtectedReads",
+        "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents", "cameraAuthorization",
     }
     if not isinstance(evidence, dict) or set(evidence) != required \
-            or evidence.get("schema") != "seal.ios-source-part-boundary.v1" \
-            or evidence.get("captureBoundary") != "native-camera-completion" \
+            or evidence.get("schema") != "seal.ios-source-part-boundary.v2" \
+            or evidence.get("captureBoundary") != "native-unified-adoption-and-completion" \
             or evidence.get("fixture") != manifest \
             or evidence.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256:
         raise RuntimeError("Invalid iOS source-part evidence schema or fixture identity")
     if evidence.get("cameraAuthorization") != 3:
         raise RuntimeError("Source-part run did not retain authorized camera access")
-    keys = {"protectedReads", "authenticationEvents", "cameraStops", "renderEvents", "runtimeEvents"}
+    actions = {"approveCalls": 0, "finishCalls": 0, "generatedResponses": 0}
+    keys = {"protectedReads", "authenticationEvents", "cameraStops", "renderEvents", "runtimeEvents", *actions}
     baseline, totals, deltas = evidence["baseline"], evidence["totals"], evidence["deltas"]
     if not all(isinstance(item, dict) for item in (baseline, totals, deltas)) \
             or set(baseline) != keys or set(deltas) != keys or set(totals) != keys | {"nativeCreations"}:
@@ -255,104 +256,197 @@ def verify_evidence(evidence, manifest, expected_review):
     if any(totals[key] - baseline[key] != deltas[key] for key in keys):
         raise RuntimeError("Source-part counters do not preserve baseline deltas")
     if totals["nativeCreations"] != 1 or deltas != {
-        "protectedReads": 2, "authenticationEvents": 4, "cameraStops": 2,
-        "renderEvents": 0, "runtimeEvents": 273,
+        "protectedReads": 0, "authenticationEvents": 0, "cameraStops": 2,
+        "renderEvents": 0, "runtimeEvents": 271, **actions,
     } or evidence["sharedSpendRenderEvents"] != []:
         raise RuntimeError("Unexpected source-part custody or terminal counts")
+    if any(baseline[key] != 0 or totals[key] != 0 for key in actions):
+        raise RuntimeError("Native approval, finish and generated-response counters must all remain zero")
 
+    owners, intakes, handoffs, exits = (evidence[key] for key in
+                                       ("owners", "intakes", "unifiedHandoffs", "homeExits"))
+    if not all(isinstance(value, list) and len(value) == 3 for value in (owners, intakes, handoffs, exits)) \
+            or not all(isinstance(value, dict) for values in (owners, intakes, handoffs, exits) for value in values):
+        raise RuntimeError("Missing three unified source-part case records")
+    handles = [value.get("handle") for value in owners]
+    neutral = [value.get("neutralHandle") for value in intakes]
+    if handles[1] is not None or not all(is_hex64(v) for v in [handles[0], handles[2], *neutral]) \
+            or len(set([handles[0], handles[2], *neutral])) != 5:
+        raise RuntimeError("Source-part recovery reused a native owner or selected an over-limit owner")
+    if len({value.get("id") for value in owners}) != 3:
+        raise RuntimeError("Unified recovery reused its operation identity")
     captures = evidence["captures"]
-    if not isinstance(captures, list) or len(captures) != 3:
-        raise RuntimeError("Expected exact 180, 181-rejection, and 88 scan owners")
-    handles = []
-    for capture in captures:
-        if not isinstance(capture, dict) or set(capture) != {"handle", "responses"} or not is_hex64(capture["handle"]):
-            raise RuntimeError("Invalid source-part capture")
-        handles.append(capture["handle"])
-    if len(set(handles)) != 3:
-        raise RuntimeError("Source-part recovery reused a native owner")
-    for capture, count in ((captures[0], 180), (captures[2], 88)):
+    if not isinstance(captures, list) or len(captures) != 2:
+        raise RuntimeError("Expected only two selected source-part captures")
+    for capture, index, count in ((captures[0], 0, 180), (captures[1], 2, 88)):
+        if not isinstance(capture, dict) or set(capture) != {"handle", "responses"} \
+                or capture.get("handle") != handles[index]:
+            raise RuntimeError("Source-part recovery reused a native owner")
         responses = capture["responses"]
-        if not isinstance(responses, list) or len(responses) != count:
-            raise RuntimeError("Accepted source-part response count changed")
-        if any(not _progress(value, capture["handle"], unique, count)
-               for unique, value in enumerate(responses[:-1], 1)):
-            raise RuntimeError("Accepted source-part progress sequence changed")
-        if responses[-1] != {"ok": True, "handle": capture["handle"], "status": "sharedSpendAccepted"}:
+        if not isinstance(responses, list) or len(responses) != count - 1:
+            raise RuntimeError("Selected tail must exclude the frozen first fragment")
+        if any(not _progress(value, handles[index], unique, count)
+               for unique, value in enumerate(responses[:-1], 2)):
+            raise RuntimeError("Selected source-part progress sequence changed")
+        if responses[-1] != {"ok": True, "handle": handles[index], "status": "sharedSpendAccepted"}:
             raise RuntimeError("Accepted source-part terminal response changed")
-    if captures[1]["responses"] != [{"ok": False, "error": "camera_native"}]:
-        raise RuntimeError("181-source-part carrier did not reject on its first frame")
 
-    owners = evidence["owners"]
-    if not isinstance(owners, list) or len(owners) != 3:
-        raise RuntimeError("Missing bounded per-owner runtime aggregates")
-    expected_counts = [
-        ("at-source-limit", 180, 182, {"scanProgress": 179, "scanReady": 1, "review": 1, "revoked": 1}),
-        ("over-source-limit", 181, 1, {"error": 1}),
-        ("recovery-request", 88, 90, {"scanProgress": 87, "scanReady": 1, "review": 1, "revoked": 1}),
-    ]
-    for index, (case, expected_parts, event_count, phase_counts) in enumerate(expected_counts):
-        owner = owners[index]
-        expected_owner_keys = {
-            "case", "handle", "id", "eventCount", "phaseCounts", "firstProgress", "lastProgress",
-            "scanReady", "review", "error", "revoked", "terminal",
-        }
-        if not isinstance(owner, dict) or set(owner) != expected_owner_keys \
-                or owner.get("case") != case or owner.get("handle") != handles[index] \
-                or not is_hex64(owner.get("id")) or owner.get("eventCount") != event_count \
-                or owner.get("phaseCounts") != phase_counts or owner.get("terminal") is not True:
+    owner_keys = {"case", "handle", "id", "eventCount", "phaseCounts", "firstProgress", "lastProgress",
+                  "scanReady", "review", "error", "revoked", "terminal"}
+    for index, (case, count) in enumerate((("at-source-limit", 180), ("over-source-limit", 181),
+                                         ("recovery-request", 88))):
+        accepted = index != 1
+        owner, intake, record, home = owners[index], intakes[index], handoffs[index], exits[index]
+        phases = {"scanProgress": count - 2, "scanReady": 1, "review": 1, "revoked": 1} if accepted \
+            else {"unifiedError": 1}
+        if set(owner) != owner_keys or owner.get("case") != case or not is_hex64(owner.get("id")) \
+                or owner.get("eventCount") != (count + 1 if accepted else 1) \
+                or owner.get("phaseCounts") != phases or owner.get("terminal") is not True:
             raise RuntimeError(f"Invalid runtime aggregate for {case}")
-        if index == 1:
-            if (owner["firstProgress"] is not None or owner["lastProgress"] is not None
-                    or owner["scanReady"] is not None or owner["review"] is not None
-                    or owner["revoked"] is not None or owner["error"] != {"code": "resource_limit"}):
-                raise RuntimeError("Over-limit request crossed the transport rejection boundary")
-            continue
-        first, last = owner["firstProgress"], owner["lastProgress"]
-        if (not isinstance(first, dict) or not isinstance(last, dict)
-                or first.get("uniqueFragments") != 1 or last.get("uniqueFragments") != expected_parts - 1
-                or first.get("expectedFragments") != expected_parts
-                or last.get("expectedFragments") != expected_parts
-                or not _lifetime(first.get("lifetime"))
-                or not _lifetime(last.get("lifetime"))):
-            raise RuntimeError(f"Invalid bounded progress receipts for {case}")
-        ready, review = owner["scanReady"], owner["review"]
-        expected_summary = {
-            "matchedOracle": True,
-            "operationId": expected_review["operationId"],
-            "reviewBinding": expected_review["reviewBinding"],
-            "memberCount": len(expected_review["members"]),
-        }
-        if (not isinstance(ready, dict) or set(ready) != {"handle", "lifetime"}
-                or ready.get("handle") != handles[index] or not _lifetime(ready.get("lifetime"))
-                or review != expected_summary
-                or owner["error"] is not None or owner["revoked"] != {"status": "cancelled"}):
-            raise RuntimeError(f"Accepted request did not reach and cancel the verified review for {case}")
+        intake_keys = {"case", "neutralHandle", "neutralResponses", "nativeAdoption", "candidateEvent",
+                       "errorEvent", "homeObserved", "selectedCaptureIndex", "protectedReadsAtStart",
+                       "authenticationEventsAtStart", "protectedReadsAtHome", "authenticationEventsAtHome",
+                       "nativeActionsAtStart", "nativeActionsAtHome"}
+        if accepted: intake_keys.add("adoptionReply")
+        if set(intake) != intake_keys or intake.get("case") != case or intake.get("homeObserved") is not True:
+            raise RuntimeError("Invalid unified intake or missing Home witness")
+        for key in ("nativeActionsAtStart", "nativeActionsAtHome"):
+            counts = intake[key]
+            if not isinstance(counts, dict) or set(counts) != set(actions) \
+                    or any(type(value) is not int or value != 0 for value in counts.values()):
+                raise RuntimeError("Native action or generated response crossed the per-case zero boundary")
+        if intake["neutralResponses"] != [{"ok": True, "handle": neutral[index], "status": "unifiedCandidate"}]:
+            raise RuntimeError("Source-part adoption must consume a single neutral fragment")
+        reads = baseline["protectedReads"]
+        auth = baseline["authenticationEvents"]
+        if (intake["protectedReadsAtStart"], intake["authenticationEventsAtStart"],
+            intake["protectedReadsAtHome"], intake["authenticationEventsAtHome"], intake["selectedCaptureIndex"]) != \
+                (reads, auth, reads, auth,
+                 (0 if index == 0 else 1) if accepted else None):
+            raise RuntimeError("Unified case crossed its protected-action or selected-owner boundary")
+        candidate = intake["candidateEvent"]
+        envelope_keys = {"version", "id", "handle", "generation", "phase", "result"}
+        if not isinstance(candidate, dict) or set(candidate) != envelope_keys \
+                or candidate.get("version") != 1 or candidate.get("id") != owner["id"] \
+                or candidate.get("handle") != neutral[index] or candidate.get("phase") != "candidate" \
+                or type(candidate.get("generation")) is not int or candidate["generation"] <= 0 \
+                or not isinstance(candidate.get("result"), dict) or set(candidate["result"]) != {"lifetime"} \
+                or not _lifetime(candidate["result"]["lifetime"]):
+            raise RuntimeError("Invalid actual unified candidate event")
+        raw = intake["nativeAdoption"]
+        raw_expected = {"status": 4 if accepted else 13, "frameState": 1 if accepted else 0,
+                        "scanPresent": accepted, "uniqueFragments": 1 if accepted else 0,
+                        "expectedFragments": count if accepted else 0,
+                        "lifetimeKind": 1 if accepted else 0, "remainingMs": raw.get("remainingMs") if isinstance(raw, dict) else None,
+                        "protectedReads": reads, "authenticationEvents": auth}
+        if not isinstance(raw, dict) or set(raw) != set(raw_expected) or raw != raw_expected \
+                or raw.get("scanPresent") is not accepted \
+                or any(type(raw[key]) is not int for key in raw if key != "scanPresent") \
+                or (not _remaining(raw["remainingMs"], 300_000) if accepted else raw["remainingMs"] != 0):
+            raise RuntimeError("Raw native unified adoption result does not match the case")
+        if accepted:
+            reply = intake["adoptionReply"]
+            if not isinstance(reply, dict) or set(reply) != {
+                    "version", "id", "handle", "generation", "selection", "session", "requestState", "progress"} \
+                    or any(reply.get(key) != candidate[key] for key in ("version", "id", "handle", "generation")) \
+                    or reply.get("selection") != "request" or reply.get("requestState") != "scanning" \
+                    or reply.get("progress") != {"uniqueFragments": 1, "expectedFragments": count}:
+                raise RuntimeError("Unified adoption did not preserve first-fragment progress")
+            session = reply["session"]
+            if not isinstance(session, dict) or set(session) != {
+                    "version", "id", "handle", "phase", "lifetime", "stagedFinalCandidate"} \
+                    or session.get("version") != 1 or session.get("id") != owner["id"] \
+                    or session.get("handle") != handles[index] or session.get("phase") != "scanning" \
+                    or session.get("stagedFinalCandidate") is not False or not _lifetime(session.get("lifetime")):
+                raise RuntimeError("Invalid selected owner in native adoption reply")
+            if intake["errorEvent"] is not None:
+                raise RuntimeError("Accepted unified request emitted a neutral error")
+        else:
+            if intake["errorEvent"] != dict(candidate, phase="error", result={"code": "resource_limit"}) \
+                    or any(owner[key] is not None for key in
+                           ("firstProgress", "lastProgress", "scanReady", "review", "revoked")) \
+                    or owner["error"] != {"code": "resource_limit"}:
+                raise RuntimeError("Over-limit request crossed the unified rejection boundary")
 
-    stops = evidence["sharedSpendCameraStops"]
-    if stops != [
-        {"handle": handles[0], "wasRunning": True, "confirmed": True},
-        {"handle": handles[2], "wasRunning": True, "confirmed": True},
-    ]:
+        common = {"cameraAuthorized", "evidenceScope", "physicalCameraEvidence", "neutralFragments",
+                  "logicalLifecycleOrder", "captureInstalled", "captureToken", "captureViewId",
+                  "captureGeneration", "sourceEpoch", "sourceHandle", "sourceRoot", "sourceSession",
+                  "sourcePreview", "sourceFenced", "firstFragmentReinjected", "captureFactsClosed", "wasRunning",
+                  "closedCount", "stopConfirmed", "stopEvidence", "captureConsumerAtRelease", "rootReleased",
+                  "releasedCaptureToken"}
+        selected_keys = {"hiddenAdoptionObserved", "selection", "terminalCapture", "selectedHandle", "selectedAckObserved",
+                         "sameCaptureTransferred", "sameStableSessionAttested", "selectedEpoch", "selectedCaptureToken",
+                         "selectedCaptureViewId", "selectedCaptureGeneration", "selectedRoot", "selectedSession",
+                         "selectedPreview", "selectedTailFirstOrdinal", "selectedTailCount"}
+        if set(record) != common | (selected_keys if accepted else set()) \
+                or record.get("evidenceScope") != "synthetic_logical_capture" \
+                or record.get("physicalCameraEvidence") is not False or record.get("neutralFragments") != 1 \
+                or record.get("sourceHandle") != neutral[index] or record.get("firstFragmentReinjected") is not False \
+                or record.get("closedCount") != 1 or record.get("stopEvidence") != "CLOSED" \
+                or record.get("releasedCaptureToken") != record.get("captureToken"):
+            raise RuntimeError("Invalid unified capture identity, replay or cleanup evidence")
+        for key in ("cameraAuthorized", "captureInstalled", "sourceFenced", "captureFactsClosed", "wasRunning",
+                    "stopConfirmed", "rootReleased"):
+            if record[key] is not True: raise RuntimeError("Missing exact unified capture cleanup")
+        for key in ("captureToken", "captureGeneration", "sourceEpoch"):
+            if type(record[key]) is not int or record[key] <= 0: raise RuntimeError("Invalid source capture identity")
+        if type(record["captureViewId"]) is not int or record["captureViewId"] < 0 \
+                or any(not isinstance(record[key], str) or not record[key] for key in ("sourceRoot", "sourceSession", "sourcePreview")):
+            raise RuntimeError("Missing stable view/session/preview identity")
+        order = ["captureInstalled", "sourceFenced"]
+        if accepted:
+            if record["selection"] != "request" or record["terminalCapture"] is not False \
+                    or record["selectedHandle"] != handles[index] \
+                    or record["selectedEpoch"] != record["sourceEpoch"] + 1 \
+                    or record["selectedTailFirstOrdinal"] != 2 or record["selectedTailCount"] != count - 1:
+                raise RuntimeError("Selected capture lost its owner, epoch or tail boundary")
+            for key in ("hiddenAdoptionObserved", "selectedAckObserved", "sameCaptureTransferred", "sameStableSessionAttested"):
+                if record[key] is not True: raise RuntimeError("Missing native selection/transfer acknowledgement")
+            for key in ("CaptureToken", "CaptureViewId", "CaptureGeneration", "Root", "Session", "Preview"):
+                source_key = ("capture" + key.removeprefix("Capture")) if key.startswith("Capture") else "source" + key
+                if record["selected" + key] != record[source_key]:
+                    raise RuntimeError("Selected capture replaced its source authority")
+            order += ["nativeAdoptionProgress", "nativePrefixConsumed", "sameCaptureTransferred",
+                      "nativeSelectionAckAccepted", "selectedTailResumed"]
+            first, last = owner["firstProgress"], owner["lastProgress"]
+            if any(not isinstance(value, dict) or set(value) != {"uniqueFragments", "expectedFragments", "lifetime"}
+                   or value.get("uniqueFragments") != unique or value.get("expectedFragments") != count
+                   or not _lifetime(value.get("lifetime")) for value, unique in ((first, 2), (last, count - 1))):
+                raise RuntimeError("Invalid selected-tail progress receipts")
+            expected_summary = {"matchedOracle": True, "operationId": expected_review["operationId"],
+                                "reviewBinding": expected_review["reviewBinding"], "memberCount": len(expected_review["members"])}
+            ready = owner["scanReady"]
+            if not isinstance(ready, dict) or set(ready) != {"handle", "lifetime"} \
+                    or ready.get("handle") != handles[index] or not _lifetime(ready.get("lifetime")) \
+                    or owner["review"] != expected_summary or owner["error"] is not None \
+                    or owner["revoked"] != {"status": "cancelled"}:
+                raise RuntimeError("Selected request did not cancel the verified review")
+        else: order += ["nativeAdoptionRejected"]
+        consumer = "selected_request" if accepted else "source_unselected"
+        order += ["captureClosedAppDrained", "syntheticCameraClosed",
+                  "transferredRequestRenderedHiddenAcknowledged" if accepted else "unselectedSourceRenderedHiddenAcknowledged",
+                  "captureRootReleased", "homeOwnerZeroObserved"]
+        if record["captureConsumerAtRelease"] != consumer or record["logicalLifecycleOrder"] != order:
+            raise RuntimeError("Unified hidden/transfer/drain/root-release order changed")
+        expected_home = {key: False for key in ("canonicalOwnerPresent", "addressOwnerPresent", "sharedOwnerPresent",
+            "unifiedOwnerPresent", "unifiedPassivePresent", "cameraOwnerPresent", "vaultBusy", "storageOwnerPresent",
+            "cleanupFault", "responseRetained", "framesRetained")}
+        expected_home["additionalProtectedReads"] = 0
+        if home != expected_home:
+            raise RuntimeError("Missing post-Home owner/storage/response cleanup witness")
+
+    if len({record["captureToken"] for record in handoffs}) != 3:
+        raise RuntimeError("Unified requests reused a capture token")
+    stops = [{"handle": handles[index], "wasRunning": True, "confirmed": True} for index in (0, 2)]
+    if evidence["sharedSpendCameraStops"] != stops:
         raise RuntimeError("Accepted owners did not each acknowledge camera stop")
     if evidence["cameraStopProtectedReads"] != [
         {"handle": handles[0], "protectedReads": baseline["protectedReads"]},
-        {"handle": handles[2], "protectedReads": baseline["protectedReads"] + 1},
+        {"handle": handles[2], "protectedReads": baseline["protectedReads"]},
     ]:
         raise RuntimeError("Protected review reads did not begin after each camera-stop acknowledgement")
-    auth = evidence["authenticationEvents"]
-    if not isinstance(auth, list) or len(auth) != 4:
-        raise RuntimeError("Expected two exact review authentication sequences")
-    sequences = []
-    for offset in (0, 2):
-        sequence = auth[offset].get("sequence") if isinstance(auth[offset], dict) else None
-        if type(sequence) is not int or auth[offset:offset + 2] != [
-            {"sequence": sequence, "event": "presented"},
-            {"sequence": sequence, "event": "resolved", "source": "allow"},
-        ]:
-            raise RuntimeError("Unexpected source-part authentication sequence")
-        sequences.append(sequence)
-    if sequences[0] == sequences[1]:
-        raise RuntimeError("Recovery review reused an authentication sequence")
+    if evidence["authenticationEvents"] != []:
+        raise RuntimeError("Public process-view review must not authenticate")
 
 
 def verify_test_result(summary, tests, simulator):
@@ -499,7 +593,7 @@ def main():
         raise RuntimeError("Source or generated fixture identity changed during execution")
     verify_resource_manifest_unchanged(args.resource_manifest, resource_sha)
     report = {
-        "schema": "seal.ios-source-part-report.v1", "status": "pass", "head": head,
+        "schema": "seal.ios-source-part-report.v2", "status": "pass", "head": head,
         "simulator": simulator, "network": "testnet", "dartDefinesSha256": define_sha256,
         "resourceManifestSha256": resource_sha, "resourceOwner": args.resource_owner,
         "sourceHashesBefore": source_before, "sourceHashesAfter": source_identity(),
@@ -510,8 +604,8 @@ def main():
         "nativeEvidenceSha256": sha256(copied.read_bytes()),
         "syntheticOnly": ["Keychain custody", "authentication", "camera sensor stop"],
         "verified": [
-            "180-source-part carrier reached the exact signing-round review and cancelled without signing",
-            "181-source-part carrier rejected on its first frame before another protected review read",
+            "180-source-part carrier retained its unified capture, transferred at the native ACK, consumed only the selected tail, then reviewed and cancelled",
+            "181-source-part native unified adoption returned status 13 without a selected owner and returned to the exact capacity Home notice",
             "fresh 88-source-part owner reached the same verified review and cancelled without signing",
         ],
     }

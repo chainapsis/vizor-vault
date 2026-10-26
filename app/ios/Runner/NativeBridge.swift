@@ -122,6 +122,10 @@ struct IOSAppE2ERuntimeSnapshot {
   let cleanupFault: Bool
   let cameraOwner: Bool
   let vaultBusy: Bool
+  let storageOwner: Bool
+  let storageCleanupFault: Bool
+  let canonicalCleanupFault: Bool
+  let unifiedCleanupFault: Bool
 }
 #endif
 
@@ -458,7 +462,12 @@ final class NativeBridge {
             vault_unified_scan_adopt_round(token, $0.baseAddress, $0.count)
           }
         } ?? nil
-        DispatchQueue.main.async { completion(value ?? nil) }
+        DispatchQueue.main.async {
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+          IOSAppE2E.recordUnifiedNativeAdoptionForE2E(token: token, result: value ?? nil)
+          #endif
+          completion(value ?? nil)
+        }
       }
     },
     prepareRoundHandle: { [unowned self] in
@@ -542,6 +551,9 @@ final class NativeBridge {
       self.channel?.invokeMethod("selectedScanStateChanged", arguments: value)
     },
     event: { [unowned self] value in
+      #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+      IOSAppE2E.recordUnifiedEventForE2E(value)
+      #endif
       self.channel?.invokeMethod("unifiedScanEvent", arguments: value)
     })
   private func handleSigningRoundEvent(_ event: [String: Any]) {
@@ -605,7 +617,11 @@ final class NativeBridge {
       framesRetained: shared.framesRetained,
       cleanupFault: shared.cleanupFault,
       cameraOwner: cameraAdmissions.hasOwner,
-      vaultBusy: vault.isBusy)
+      vaultBusy: vault.isBusy,
+      storageOwner: storageGate.hasForeignOwner(nil),
+      storageCleanupFault: storageGate.hasCleanupFault,
+      canonicalCleanupFault: signingRounds.hasCleanupFault,
+      unifiedCleanupFault: unifiedScans.hasCleanupFault)
   }
 
   func appE2ERetainsSigningRoundResponse(nativeOperationId: String, roundIndex: Int) -> Bool {
