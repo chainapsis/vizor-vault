@@ -55,7 +55,7 @@ if enabled:
             shutil.copyfile(fixture / name, output / f"{profile}-{name}")
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
-    if corpus_mode != "source-parts":
+    if corpus_mode not in {"source-parts", "signing-round-v1"}:
         hidden_source = ROOT / "artifacts/standard-ufvk-20261018/final2-hidden-producer"
         hidden_target = output / "passphrase-hidden"
         hidden_target.mkdir()

@@ -114,18 +114,26 @@ def evidence(manifest, review):
 
 
 class IOSSourcePartPackagingTests(unittest.TestCase):
-    def run_packaging(self, root, *, mode="source-parts", create_request_frames=True):
+    def run_packaging(self, root, *, mode="source-parts", create_request_frames=True,
+                      create_signing_round=True):
         generated = root / "generated"
         copied_sources = []
+        commands = []
         original_copyfile = shutil.copyfile
 
         def fake_command(arguments, **_):
             arguments = [str(item) for item in arguments]
+            commands.append(arguments)
             if "vault-request-qr-fixture" in arguments:
                 destination = Path(arguments[-1])
                 destination.mkdir(parents=True)
                 if create_request_frames:
                     (destination / "frames.json").write_text("public request frames")
+            elif "package_signing_round_app_e2e" in arguments:
+                if create_signing_round:
+                    destination = Path(arguments[-1])
+                    destination.mkdir(parents=True)
+                    (destination / "manifest.json").write_text("signing round fixture")
             elif "--show-sdk-path" in arguments:
                 return subprocess.CompletedProcess(arguments, 0, stdout="/shape-only-sdk\n")
             elif "receive-address-qr.swift" in " ".join(arguments):
@@ -153,11 +161,11 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 patch("subprocess.run", side_effect=fake_command), \
                 patch("shutil.copyfile", side_effect=record_copy):
             runpy.run_path(str(ROOT / "scripts/prepare-ios-app-e2e.py"))
-        return root / "Runner.app/seal-app-e2e", copied_sources
+        return root / "Runner.app/seal-app-e2e", copied_sources, commands
 
     def test_source_part_mode_packages_public_inputs_without_hidden_reads(self):
         with tempfile.TemporaryDirectory(prefix="source-part-packaging-") as temporary:
-            packaged, copied = self.run_packaging(Path(temporary))
+            packaged, copied, _ = self.run_packaging(Path(temporary))
             self.assertTrue((packaged / "request-frames.json").is_file())
             self.assertTrue((packaged / "receive-qr-decoded.json").is_file())
             self.assertTrue((packaged / "review.json").is_file())
@@ -171,8 +179,32 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 self.assertRaisesRegex(FileNotFoundError, "frames.json"):
             self.run_packaging(Path(temporary), create_request_frames=False)
 
+    def test_signing_round_mode_packages_selected_corpus_without_hidden_reads(self):
+        with tempfile.TemporaryDirectory(prefix="signing-round-packaging-") as temporary:
+            packaged, copied, commands = self.run_packaging(
+                Path(temporary), mode="signing-round-v1")
+            self.assertEqual(
+                (packaged / "signing-round-v1/manifest.json").read_text(),
+                "signing round fixture",
+            )
+            self.assertFalse((packaged / "passphrase-hidden").exists())
+            self.assertFalse(any(HIDDEN_ROOT in source.parents for source in copied))
+            signing_commands = [
+                command for command in commands
+                if "package_signing_round_app_e2e" in command
+            ]
+            self.assertEqual(len(signing_commands), 1)
+            self.assertIn("--offline", signing_commands[0])
+            self.assertEqual(signing_commands[0][-2], "--")
+
+    def test_signing_round_mode_still_requires_generated_corpus(self):
+        with tempfile.TemporaryDirectory(prefix="signing-round-packaging-") as temporary, \
+                self.assertRaisesRegex(FileNotFoundError, "signing-round-v1"):
+            self.run_packaging(
+                Path(temporary), mode="signing-round-v1", create_signing_round=False)
+
     def test_existing_corpus_modes_still_fail_when_hidden_inputs_are_missing(self):
-        for mode in ("native-roundtrip", "native-immediate", "shared-routes", "signing-round-v1"):
+        for mode in ("native-roundtrip", "native-immediate", "shared-routes"):
             with self.subTest(mode=mode), \
                     tempfile.TemporaryDirectory(prefix="hidden-packaging-") as temporary, \
                     self.assertRaisesRegex(FileNotFoundError, "final2-hidden-producer"):
