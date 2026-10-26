@@ -686,6 +686,13 @@ final class IOSUnifiedScanCoordinator {
               let result else {
           fail(self.operation === current ? .storage : .cancelled); return
         }
+        if result.status == 13, !Self.nonzero(result.scan),
+           result.unique_fragments == 0, result.expected_fragments == 0,
+           result.lifetime_kind == 0, result.remaining_ms == 0,
+           result.frame_state == 0 {
+          fail(.resourceLimit)
+          return
+        }
         let ready = result.status == 0 && result.frame_state == 3
         guard let selectedHandle = self.prepareRoundHandle(),
               self.bindRequestCapture(selectedHandle, ready: ready, on: current) else {

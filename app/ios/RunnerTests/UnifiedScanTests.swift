@@ -44,6 +44,9 @@ final class UnifiedScanTests: XCTestCase {
     var addressNative: ((VaultQrLifetimeLeaseResult?) -> Void)?
     var roundNative: VaultRoundScanResult?
     var roundSelected: (session: [String: Any], requestState: String)?
+    var prepareRoundCalls = 0
+    var roundAdoptCalls = 0
+    var roundAdoptFailure: IOSVaultFailure?
     var selectedHints: [[String: Any]] = []
     var cameraRegistered = true
     var closeCameraCalls = 0
@@ -71,7 +74,10 @@ final class UnifiedScanTests: XCTestCase {
         }
       },
       adoptRoundNative: { _, _, completion in completion(self.roundNative) },
-      prepareRoundHandle: { String(repeating: "3", count: 64) },
+      prepareRoundHandle: {
+        self.prepareRoundCalls += 1
+        return String(repeating: "3", count: 64)
+      },
       cancelNeutral: { _ in self.neutralCancels += 1; return self.cancelStatus },
       classifyAddress: { bytes in
         if !self.classifications.isEmpty { return self.classifications.removeFirst() }
@@ -117,6 +123,8 @@ final class UnifiedScanTests: XCTestCase {
         ])
       },
       adoptRound: { _, _, _, _, selectedHandle, _ in
+        self.roundAdoptCalls += 1
+        if let failure = self.roundAdoptFailure { return .failure(failure) }
         guard selectedHandle == String(repeating: "3", count: 64) else {
           return .failure(.storage)
         }
@@ -216,6 +224,13 @@ final class UnifiedScanTests: XCTestCase {
     return value
   }
 
+  private func roundFailure(_ status: UInt32, scanSeed: UInt8? = nil) -> VaultRoundScanResult {
+    var value = VaultRoundScanResult()
+    value.status = status
+    if let scanSeed { value.scan = token(scanSeed) }
+    return value
+  }
+
   private func enterPassiveAddress(
     _ rig: Rig, response: [String: Any]
   ) throws -> [String: Any] {
@@ -242,6 +257,88 @@ final class UnifiedScanTests: XCTestCase {
                                  command(["extra": 1]), command(["handle": String(repeating: "0", count: 64)])] {
       XCTAssertNil(IOSUnifiedScanCommand.parse(method: "adoptUnifiedScan", arguments: invalid))
     }
+  }
+
+  func testCanonicalAdoptionResourceLimitRetiresNeutralBeforeSelectedPreparation() throws {
+    let rig = Rig(begin: begin())
+    rig.roundNative = roundFailure(13)
+    let started = try rig.coordinator.start(id: id).get()
+    let alias = started["handle"] as! String
+    let admission = rig.installCapture(started)
+    XCTAssertEqual(
+      rig.coordinator.receive(handle: alias, fragment: "ur:bytes/a"), .candidate)
+    XCTAssertTrue(rig.fence(admission))
+
+    var adoption: Result<[String: Any], IOSVaultFailure>?
+    rig.coordinator.acknowledgeHidden(
+      startedCommand(started, method: "adoptUnifiedScan")
+    ) { adoption = $0 }
+    XCTAssertEqual(adoption?.failure, .resourceLimit)
+    XCTAssertEqual(rig.prepareRoundCalls, 0)
+    XCTAssertEqual(rig.roundAdoptCalls, 0)
+    XCTAssertEqual(rig.selectedCancels, 0)
+    XCTAssertEqual(rig.closeCameraCalls, 0)
+    XCTAssertNil(rig.transferredCamera)
+    XCTAssertFalse(rig.coordinator.ownsSelectedCapture(handle: selected))
+    XCTAssertTrue(rig.selectedHints.isEmpty)
+    XCTAssertEqual(rig.neutralCancels, 1)
+    XCTAssertEqual(rig.events.last?["phase"] as? String, "error")
+    XCTAssertEqual(
+      (rig.events.last?["result"] as? [String: Any])?["code"] as? String,
+      "resource_limit")
+    let record = try XCTUnwrap(rig.captureRecord)
+    XCTAssertTrue(record.captureClosedAppDrained)
+    XCTAssertFalse(record.hiddenAndRootReleased)
+
+    var closed: Result<[String: Any], IOSVaultFailure>?
+    rig.coordinator.acknowledgeCancelledHidden(
+      startedCommand(started, method: "acknowledgeUnifiedScanCancelledHidden")
+    ) { closed = $0 }
+    _ = try XCTUnwrap(closed).get()
+    XCTAssertTrue(record.hiddenAndRootReleased)
+    XCTAssertEqual(rig.releaseCaptureCalls, 1)
+    XCTAssertFalse(rig.coordinator.hasOwner)
+    XCTAssertFalse(rig.gate.hasForeignOwner(nil))
+
+    let fresh = try rig.coordinator.start(id: String(repeating: "4", count: 64)).get()
+    XCTAssertTrue(rig.coordinator.hasOwner)
+    retireNewAdmission(rig, response: fresh)
+    XCTAssertFalse(rig.coordinator.hasOwner)
+    XCTAssertFalse(rig.gate.hasForeignOwner(nil))
+  }
+
+  func testMalformedNonzeroAdoptionResourceLimitKeepsExistingFailClosedPath() throws {
+    let rig = Rig(begin: begin())
+    rig.roundNative = roundFailure(13, scanSeed: 4)
+    rig.roundAdoptFailure = .native
+    let started = try rig.coordinator.start(id: id).get()
+    let alias = started["handle"] as! String
+    let admission = rig.installCapture(started)
+    XCTAssertEqual(
+      rig.coordinator.receive(handle: alias, fragment: "ur:bytes/a"), .candidate)
+    XCTAssertTrue(rig.fence(admission))
+
+    var adoption: Result<[String: Any], IOSVaultFailure>?
+    rig.coordinator.acknowledgeHidden(
+      startedCommand(started, method: "adoptUnifiedScan")
+    ) { adoption = $0 }
+    XCTAssertEqual(adoption?.failure, .native)
+    XCTAssertEqual(rig.prepareRoundCalls, 1)
+    XCTAssertEqual(rig.roundAdoptCalls, 1)
+    XCTAssertEqual(rig.neutralCancels, 1)
+    XCTAssertEqual(rig.events.last?["phase"] as? String, "error")
+    XCTAssertEqual(
+      (rig.events.last?["result"] as? [String: Any])?["code"] as? String,
+      "native")
+
+    var closed: Result<[String: Any], IOSVaultFailure>?
+    rig.coordinator.acknowledgeCancelledHidden(
+      startedCommand(started, method: "acknowledgeUnifiedScanCancelledHidden")
+    ) { closed = $0 }
+    _ = try XCTUnwrap(closed).get()
+    XCTAssertEqual(rig.releaseCaptureCalls, 1)
+    XCTAssertFalse(rig.coordinator.hasOwner)
+    XCTAssertFalse(rig.gate.hasForeignOwner(nil))
   }
 
   func testRequestMailboxAndCaptureRootRemainUntilPresentationHiddenAck() throws {
