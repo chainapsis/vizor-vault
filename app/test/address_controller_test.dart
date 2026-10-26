@@ -6,6 +6,7 @@ import 'package:vault/data/address_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/ui/address_controller.dart';
+import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/copy/controller_messages.dart';
 
 import 'support/address_fakes.dart';
@@ -236,6 +237,10 @@ void main() {
         controller.message?.code,
         ControllerMessageCode.addressNetworkOrFormatMismatch,
       );
+      expect(
+        controllerMessageText(controller.message!),
+        'This address may use a different network or unsupported format. Check the selected network in both apps, then scan a receiving address again.',
+      );
       expect(service.verifications, isEmpty);
       accept();
       controller.acceptCameraResult(id, handle, {
@@ -277,6 +282,10 @@ void main() {
         expect(
           controller.message?.code,
           ControllerMessageCode.authenticationCancelled,
+        );
+        expect(
+          controllerMessageText(controller.message!),
+          'Authentication was cancelled. Start a new scan when you are ready.',
         );
         expect(service.acknowledgements, [id]);
         expect(controller.verification, isNull);
