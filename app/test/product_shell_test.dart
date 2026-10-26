@@ -1277,7 +1277,23 @@ void main() {
             );
           } else {
             expect(find.text(expected), findsOneWidget);
+            final notice = find.widgetWithText(HazeNotice, expected);
+            expect(
+              tester.widget<HazeNotice>(notice).tone,
+              HazeNoticeTone.caution,
+            );
+            expect(
+              find.descendant(
+                of: notice,
+                matching: find.byIcon(Icons.warning_amber_outlined),
+              ),
+              findsOneWidget,
+            );
             expect(find.text('Open connection settings'), findsOneWidget);
+            expect(
+              find.widgetWithText(HazeSettingsRow, 'Open connection settings'),
+              findsOneWidget,
+            );
             await tester.tap(find.text('Open connection settings'));
             await tester.pump();
             expect(service.opens, 1);
@@ -1331,6 +1347,23 @@ void main() {
           ),
           findsOneWidget,
         );
+        final settings = find.widgetWithText(
+          HazeSettingsRow,
+          'Open connection settings',
+        );
+        await tester.ensureVisible(settings);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: settings,
+            matching: find.byIcon(Icons.chevron_right),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(settings);
+        await tester.pumpAndSettle();
+        expect(service.opens, 1);
+        expect(find.byType(PreparationScreen), findsOneWidget);
         expect(
           tester
               .widget<FilledButton>(
@@ -1345,6 +1378,74 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    for (final brightness in Brightness.values) {
+      for (final observation in [
+        quietConnections,
+        const ConnectionObservation.unknown(ConnectionSupport.observed),
+        ConnectionObservation.fromNative({
+          'version': 1,
+          'support': 'observed',
+          'airplaneMode': 'off',
+          'wifi': 'on',
+          'bluetooth': 'on',
+          'usbDebugging': 'on',
+        }),
+      ]) {
+        testWidgets(
+          'preparation marks only risky values ${brightness.name}/${observation.warning}',
+          (tester) async {
+            await mount(
+              tester,
+              ConnectionFake()..result = observation,
+              locked: false,
+              brightness: brightness,
+            );
+            await tester.ensureVisible(find.text('Create wallet'));
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Create wallet'));
+            await tester.pumpAndSettle();
+            for (final (name, risky) in [
+              (
+                'Airplane Mode',
+                observation.airplaneMode == ConnectionSetting.off,
+              ),
+              ('Wi-Fi', observation.wifi == ConnectionSetting.on),
+              ('Bluetooth', observation.bluetooth == ConnectionSetting.on),
+              (
+                'USB debugging',
+                observation.usbDebugging == UsbDebuggingSetting.on,
+              ),
+            ]) {
+              await tester.scrollUntilVisible(find.text(name), 140);
+              final row = find.widgetWithText(HazeFactRow, name);
+              final icon = find.descendant(
+                of: row,
+                matching: find.byIcon(Icons.warning_amber_outlined),
+              );
+              expect(icon, risky ? findsOneWidget : findsNothing);
+              final value = tester
+                  .widgetList<Text>(
+                    find.descendant(of: row, matching: find.byType(Text)),
+                  )
+                  .last;
+              final context = tester.element(row);
+              if (risky) {
+                expect(tester.widget<Icon>(icon).color, context.warningMark);
+                expect(value.style?.color, context.warningMark);
+              } else {
+                expect(value.style?.color, isNot(context.warningMark));
+                expect(
+                  value.style?.fontWeight,
+                  Theme.of(context).textTheme.bodyMedium?.fontWeight,
+                );
+              }
+            }
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
 
     testWidgets('iOS preparation is static and adds no Settings action', (
       tester,
@@ -1437,6 +1538,7 @@ void main() {
       for (final scenario in [
         'connection-home',
         'connection-prepare-android',
+        'connection-prepare-android-neutral',
         'connection-prepare-ios',
       ]) {
         testWidgets('$scenario fits ${viewport.name}', (tester) async {
@@ -1451,6 +1553,8 @@ void main() {
             });
           if (scenario.endsWith('ios')) {
             service.support = ConnectionSupport.staticOnly;
+          } else if (scenario.endsWith('neutral')) {
+            service.result = quietConnections;
           }
           final boundary = GlobalKey();
           final home = scenario == 'connection-home';
@@ -1483,6 +1587,21 @@ void main() {
               viewport: viewport,
               primaryControls: [action],
             );
+            if (!home && !scenario.endsWith('ios')) {
+              await tester.scrollUntilVisible(
+                find.text('Open connection settings').hitTestable(),
+                180,
+              );
+              await tester.ensureVisible(find.text('USB debugging'));
+              await tester.pumpAndSettle();
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundary,
+                scenario: '$scenario-settings',
+                viewport: viewport,
+                primaryControls: ['Open connection settings', action],
+              );
+            }
           }
         });
       }

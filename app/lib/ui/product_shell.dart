@@ -428,7 +428,10 @@ class PreparationScreen extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 8),
-              _ConnectionChecklist(state: connectionState),
+              _ConnectionChecklist(
+                state: connectionState,
+                showSettingsAction: true,
+              ),
               const SizedBox(height: 24),
               const HazeDetailsRow(
                 label: 'Details',
@@ -863,8 +866,12 @@ class _HomeHorizon extends StatelessWidget {
 }
 
 class _ConnectionChecklist extends StatelessWidget {
-  const _ConnectionChecklist({required this.state});
+  const _ConnectionChecklist({
+    required this.state,
+    this.showSettingsAction = false,
+  });
   final ConnectionStateController? state;
+  final bool showSettingsAction;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -887,24 +894,66 @@ class _ConnectionChecklist extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final row in [
-            ('Airplane Mode', label(observation.airplaneMode)),
-            ('Wi-Fi', label(observation.wifi)),
-            ('Bluetooth', label(observation.bluetooth)),
+            (
+              'Airplane Mode',
+              label(observation.airplaneMode),
+              observation.airplaneMode == ConnectionSetting.off,
+            ),
+            (
+              'Wi-Fi',
+              label(observation.wifi),
+              observation.wifi == ConnectionSetting.on,
+            ),
+            (
+              'Bluetooth',
+              label(observation.bluetooth),
+              observation.bluetooth == ConnectionSetting.on,
+            ),
             (
               'USB debugging',
               observation.usbDebugging == UsbDebuggingSetting.on
                   ? 'On'
                   : 'Check manually',
+              observation.usbDebugging == UsbDebuggingSetting.on,
             ),
           ])
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
-              child: HazeFactRow(label: row.$1, value: row.$2),
+              child: HazeFactRow(
+                label: row.$1,
+                value: row.$2,
+                valueStyle: Theme.of(context).textTheme.bodyMedium,
+                valueChild: row.$3
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.warning_amber_outlined,
+                            size: 18,
+                            color: context.warningMark,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            row.$2,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(color: context.warningMark),
+                          ),
+                        ],
+                      )
+                    : null,
+              ),
             ),
           const SizedBox(height: 8),
           const Text(
             'Cellular, NFC, and USB connections are not fully checked. Confirm them in system settings.',
           ),
+          if (showSettingsAction && state != null) ...[
+            HazeSettingsRow(
+              label: 'Open connection settings',
+              onTap: state!.openSettings,
+            ),
+            if (state?.settingsFailure case final failure?) Text(failure),
+          ],
         ],
       );
     },
@@ -924,11 +973,13 @@ class _ConnectionWarning extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(liveRegion: true, child: Text(warning)),
-          HazeButton(
+          Semantics(
+            liveRegion: true,
+            child: HazeNotice(tone: HazeNoticeTone.caution, title: warning),
+          ),
+          HazeSettingsRow(
             label: 'Open connection settings',
-            kind: HazeButtonKind.secondary,
-            onPressed: state!.openSettings,
+            onTap: state!.openSettings,
           ),
           if (state?.settingsFailure case final failure?) Text(failure),
           const SizedBox(height: 16),
