@@ -5,6 +5,7 @@ import 'controller_messages.dart';
 
 /// Product-shell labels and templates. Preserve spacing and punctuation here.
 abstract final class ShellCopy {
+  static const networkTransitionPlaceholder = '—';
   static const changingQRSetting = 'Changing QR setting';
   static const profileImage = 'Profile image';
   static const defaultProfileImage = 'Default';
