@@ -142,10 +142,11 @@ def evidence(manifest, review):
             record["captureConsumerAtRelease"] = "source_unselected"
             order += ["nativeAdoptionRejected"]
         order += ["captureClosedAppDrained", "syntheticCameraClosed"]
-        if accepted: order.append("nativeTerminalClosedObserved")
         order += ["transferredRequestRenderedHiddenAcknowledged" if accepted else
                   "unselectedSourceRenderedHiddenAcknowledged", "captureRootReleaseCallback",
-                  "captureRootReleased", "homeOwnerZeroObserved"]
+                  "captureRootReleased"]
+        if accepted: order.append("nativeTerminalClosedObserved")
+        order.append("homeOwnerZeroObserved")
         intake["rootReleaseReply"] = ({"version": 1, "id": identifier, "handle": handle,
             "selection": "request", "status": "hidden"} if accepted else
             {"version": 1, "id": identifier, "handle": neutral[index], "generation": index + 1, "status": "closed"})
@@ -324,6 +325,32 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
 
     def test_generated_fixture_and_complete_evidence_are_accepted(self):
         LANE["verify_evidence"](evidence(self.manifest, self.review), self.manifest, self.review)
+
+    def test_terminal_before_hidden_and_root_acknowledgement_is_rejected(self):
+        for index in (0, 2):
+            with self.subTest(case=index):
+                value = evidence(self.manifest, self.review)
+                order = value["unifiedHandoffs"][index]["logicalLifecycleOrder"]
+                order[order.index("captureClosedAppDrained"):] = [
+                    "captureClosedAppDrained", "syntheticCameraClosed",
+                    "nativeTerminalClosedObserved", "transferredRequestRenderedHiddenAcknowledged",
+                    "captureRootReleaseCallback", "captureRootReleased", "homeOwnerZeroObserved",
+                ]
+                with self.assertRaisesRegex(RuntimeError, "root-release order changed"):
+                    LANE["verify_evidence"](value, self.manifest, self.review)
+
+    def test_home_before_terminal_completion_is_rejected(self):
+        for index in (0, 2):
+            with self.subTest(case=index):
+                value = evidence(self.manifest, self.review)
+                order = value["unifiedHandoffs"][index]["logicalLifecycleOrder"]
+                order[order.index("captureClosedAppDrained"):] = [
+                    "captureClosedAppDrained", "syntheticCameraClosed",
+                    "transferredRequestRenderedHiddenAcknowledged", "captureRootReleaseCallback",
+                    "captureRootReleased", "homeOwnerZeroObserved", "nativeTerminalClosedObserved",
+                ]
+                with self.assertRaisesRegex(RuntimeError, "root-release order changed"):
+                    LANE["verify_evidence"](value, self.manifest, self.review)
 
     def test_adapter_records_source_part_native_completions_before_emit(self):
         source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()

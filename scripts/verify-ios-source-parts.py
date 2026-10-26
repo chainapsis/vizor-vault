@@ -420,9 +420,10 @@ def verify_evidence(evidence, manifest, expected_review):
         else: order += ["nativeAdoptionRejected"]
         consumer = "selected_request" if accepted else "source_unselected"
         order += ["captureClosedAppDrained", "syntheticCameraClosed"]
-        if accepted: order.append("nativeTerminalClosedObserved")
         order += ["transferredRequestRenderedHiddenAcknowledged" if accepted else "unselectedSourceRenderedHiddenAcknowledged",
-                  "captureRootReleaseCallback", "captureRootReleased", "homeOwnerZeroObserved"]
+                  "captureRootReleaseCallback", "captureRootReleased"]
+        if accepted: order.append("nativeTerminalClosedObserved")
+        order.append("homeOwnerZeroObserved")
         expected_root_reply = ({"version": 1, "id": owner["id"], "handle": handles[index],
                                 "selection": "request", "status": "hidden"} if accepted else
                                {"version": 1, "id": owner["id"], "handle": neutral[index],
