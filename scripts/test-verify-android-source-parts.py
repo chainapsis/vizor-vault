@@ -145,6 +145,10 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertIn('neutral.getJSONObject("progress").getInt("uniqueFragments") == 1', boundary)
         self.assertIn('response.getInt("ordinal") == index + 2', boundary)
         self.assertIn('check(tails.length() == delivered - 1)', boundary)
+        final_tail = boundary.split("if (index == tails.length() - 1) {", 1)[1].split("} else {", 1)[0]
+        self.assertIn('check(response.getInt("uniqueFragments") == delivered)', final_tail)
+        self.assertIn('check(response.getInt("expectedFragments") == delivered)', final_tail)
+        self.assertNotIn("== 0", final_tail)
         self.assertIn('completed.getInt("revision") == delivered && completed.getBoolean("consumed")', boundary)
         self.assertIn('completed.getString("phase") == "scanReady"', boundary)
         self.assertIn('neutral.getString("failure") == "resource_limit"', boundary)

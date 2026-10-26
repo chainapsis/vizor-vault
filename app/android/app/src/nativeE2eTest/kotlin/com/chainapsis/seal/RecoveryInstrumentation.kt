@@ -1346,7 +1346,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(response.getString("handle") == ownerHandle && response.getBoolean("ok"))
                     if (index == tails.length() - 1) {
                         check(response.getString("status") == "preflightComplete")
-                        check(response.getInt("uniqueFragments") == 0 && response.getInt("expectedFragments") == 0)
+                        check(response.getInt("uniqueFragments") == delivered)
+                        check(response.getInt("expectedFragments") == delivered)
                     } else {
                         check(response.getString("status") == "incomplete")
                         check(response.getInt("uniqueFragments") == index + 2)
