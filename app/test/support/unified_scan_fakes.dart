@@ -28,6 +28,7 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   Object? adoptFailure;
   Completer<UnifiedScanSelection>? adoptReply;
   Object? cancelFailure;
+  bool revokeOnCancel = false;
   Object? selectedReadFailure;
   Object? selectedConsumeFailure;
   Completer<void>? selectedReadGate;
@@ -208,6 +209,7 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   @override
   Future<void> cancel(UnifiedScanSession session) async {
     cancellations.add(session.id);
+    if (revokeOnCancel) privacyController.add(session.id);
     if (cancelFailure case final failure?) throw failure;
   }
 
