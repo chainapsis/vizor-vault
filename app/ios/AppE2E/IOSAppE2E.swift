@@ -3850,7 +3850,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSAppE2E.recordViewingRouteNativeCall(signing: true)
     IOSAppE2E.recordSourcePartNativeAction(approval: false)
     let result = vault_native_finish(lease, protected.baseAddress, protected.count)
-    IOSAppE2E.recordSourcePartNativeResponse(present: result.response.ptr != nil || result.response.len != 0)
+    IOSAppE2E.recordSourcePartNativeResponse(present: result.response.data != nil || result.response.len != 0)
     return result
   }
   func reviewTransparentOperation(_ handle: VaultNativeToken) -> VaultNativeFinishResult {
@@ -3892,7 +3892,7 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     let result = IOSSigningFaultE2E.finishSpend(lease: lease, protected: protected) {
       IOSAppE2E.recordSourcePartNativeAction(approval: false)
       let result = vault_custody_spend_finish(lease, protected.baseAddress, protected.count)
-      IOSAppE2E.recordSourcePartNativeResponse(present: result.response.ptr != nil || result.response.len != 0)
+      IOSAppE2E.recordSourcePartNativeResponse(present: result.response.data != nil || result.response.len != 0)
       return result
     }
     IOSCurrentSharedPairingE2E.recordSpendFinish(lease: lease, result: result)
