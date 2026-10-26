@@ -1,6 +1,7 @@
 package com.chainapsis.seal
 
 import android.app.Activity
+import android.content.Context
 import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Canvas
@@ -56,7 +57,7 @@ internal class AndroidRecoveryOverlay(
     private val profile: AndroidVaultProfile,
     private val coordinator: AndroidVaultCoordinator,
     private var completion: ((Result<Unit>) -> Unit)?,
-) : FrameLayout(activity), AutoCloseable {
+) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     private val handler = Handler(Looper.getMainLooper())
     private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val ground = color(if (dark) "#151B1D" else "#F8F7F3")
@@ -71,9 +72,9 @@ internal class AndroidRecoveryOverlay(
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
-    private val scroll = ScrollView(activity)
-    private val content = FrameLayout(activity)
-    private val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val scroll = ScrollView(context)
+    private val content = FrameLayout(context)
+    private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var closeControl: View? = null
     private var closed = false
     private val submission = AndroidRecoverySubmission(session, profile, coordinator)
@@ -172,12 +173,12 @@ internal class AndroidRecoveryOverlay(
             AndroidRecoverySession.Phase.READY_TO_PROTECT -> renderReadyToProtect()
             AndroidRecoverySession.Phase.COMMITTING -> {
                 addTaskHeading("Protecting your wallet")
-                val progress = LinearLayout(activity).apply {
+                val progress = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
                 }
-                progress.addView(ProgressBar(activity).apply {
+                progress.addView(ProgressBar(context).apply {
                     isIndeterminate = true
                     indeterminateTintList = ColorStateList.valueOf(heading)
                     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -265,7 +266,7 @@ internal class AndroidRecoveryOverlay(
             visibility = View.GONE
         }.also(column::addView)
         listOf(listOf(1, 2, 3), listOf(4, 5, 6)).forEach { faces ->
-            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             faces.forEach { face ->
                 val key = button(face.toString(), false) {
                     mutate {
@@ -369,7 +370,7 @@ internal class AndroidRecoveryOverlay(
         }
         val editing = restoring && session.editingPosition != null
         val inputColumn = if (restoring) {
-            val header = LinearLayout(activity).apply {
+            val header = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(24), dp(16), dp(24), 0)
                 isSaveEnabled = false
@@ -383,7 +384,7 @@ internal class AndroidRecoveryOverlay(
             },
                 makeCloseControl().also { closeControl = it }))
             header.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
-            selectedWords = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            selectedWords = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             header
         } else {
             addTaskHeading("Confirm your backup")
@@ -395,7 +396,7 @@ internal class AndroidRecoveryOverlay(
         }.also { inputColumn.addView(it) }
         if (restoring) selectedWords?.let(column::addView)
         restoreError?.let { column.addView(recoveryErrorNotice(it), rowParams(12)) }
-        prefixInput = SecureRecoveryEditText(activity).apply {
+        prefixInput = SecureRecoveryEditText(context).apply {
             keyListener = DigitsKeyListener.getInstance("abcdefghijklmnopqrstuvwxyz ")
             setSingleLine(true)
             setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
@@ -436,12 +437,12 @@ internal class AndroidRecoveryOverlay(
             it.requestFocus()
         }
         inputError = recoveryInputError().also { inputColumn.addView(it, rowParams(8)) }
-        matches = LinearLayout(activity).apply {
+        matches = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(8), dp(4), dp(8), dp(4))
             isSaveEnabled = false
         }
-        suggestionBar = HorizontalScrollView(activity).apply {
+        suggestionBar = HorizontalScrollView(context).apply {
             isSaveEnabled = false
             isHorizontalScrollBarEnabled = false
             setBackgroundColor(ground)
@@ -511,7 +512,7 @@ internal class AndroidRecoveryOverlay(
         }
     }
 
-    private fun recoveryErrorNotice(message: String) = LinearLayout(activity).apply {
+    private fun recoveryErrorNotice(message: String) = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(16), dp(12), dp(16), dp(12))
         isSaveEnabled = false
@@ -525,12 +526,12 @@ internal class AndroidRecoveryOverlay(
         addView(text(message, 15f, regular, body, 8))
     }
 
-    private fun recoveryInputError() = LinearLayout(activity).apply {
+    private fun recoveryInputError() = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.TOP
         visibility = View.GONE
         isSaveEnabled = false
-        addView(ImageView(activity).apply {
+        addView(ImageView(context).apply {
             setImageResource(android.R.drawable.ic_dialog_alert)
             imageTintList = ColorStateList.valueOf(errorInk)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -728,7 +729,7 @@ internal class AndroidRecoveryOverlay(
         diceFinishControl = null
     }
 
-    private class SecureRecoveryEditText(activity: Activity) : EditText(activity) {
+    private class SecureRecoveryEditText(context: Context) : EditText(context) {
         var completionWord: (() -> String?)? = null
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -812,7 +813,7 @@ internal class AndroidRecoveryOverlay(
         } else "Recovery word ${position + 1}"
     }
 
-    private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = TextView(activity).apply {
+    private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = TextView(context).apply {
         text = value
         textSize = size
         typeface = face
@@ -827,7 +828,7 @@ internal class AndroidRecoveryOverlay(
         isAccessibilityHeading = true
     }
 
-    private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(activity).apply {
+    private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(context).apply {
         text = label
         textSize = 16f
         typeface = medium

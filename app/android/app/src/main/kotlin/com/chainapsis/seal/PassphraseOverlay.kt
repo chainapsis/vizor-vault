@@ -27,7 +27,7 @@ internal class AndroidPassphraseOverlay(
     private val coordinator: AndroidVaultCoordinator,
     private val foreground: () -> Boolean,
     private var completion: ((Result<Unit>) -> Unit)?,
-) : FrameLayout(activity), AutoCloseable {
+) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     private val deadline = SystemClock.elapsedRealtime() + 120_000
     private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
         Configuration.UI_MODE_NIGHT_YES
@@ -39,11 +39,11 @@ internal class AndroidPassphraseOverlay(
     private val buttonInk = android.graphics.Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
-    private val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-    private val scroll = ScrollView(activity)
+    private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val scroll = ScrollView(context)
     private val first = SecretEditText("Passphrase", "Enter passphrase")
     private val confirmation = SecretEditText("Confirm passphrase", "Enter it again")
-    private val status = TextView(activity).apply {
+    private val status = TextView(context).apply {
         textSize = 14f
         typeface = regular
         setTextColor(bodyInk)
@@ -223,7 +223,7 @@ internal class AndroidPassphraseOverlay(
         else coordinator.cancel { delivered(it) }
     }
 
-    private inner class SecretEditText(private val purpose: String, placeholder: String) : EditText(activity) {
+    private inner class SecretEditText(private val purpose: String, placeholder: String) : EditText(this@AndroidPassphraseOverlay.context) {
         init {
             id = View.generateViewId()
             hint = placeholder
@@ -267,7 +267,7 @@ internal class AndroidPassphraseOverlay(
         }
     }
 
-    private fun label(value: String, size: Float, heading: Boolean) = TextView(activity).apply {
+    private fun label(value: String, size: Float, heading: Boolean) = TextView(context).apply {
         text = value
         textSize = size
         typeface = if (heading) medium else regular
@@ -281,7 +281,7 @@ internal class AndroidPassphraseOverlay(
         typeface = medium
     }
 
-    private fun button(label: String, primary: Boolean = true, action: () -> Unit) = Button(activity).apply {
+    private fun button(label: String, primary: Boolean = true, action: () -> Unit) = Button(context).apply {
         text = label
         textSize = 16f
         typeface = medium

@@ -3,6 +3,7 @@ package com.chainapsis.seal
 import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.res.Configuration
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
@@ -1062,6 +1063,11 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        AppAppearance.applyWindowBackground(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 31) {
@@ -1070,6 +1076,7 @@ open class MainActivity : FlutterActivity() {
         window.decorView.filterTouchesWhenObscured = true
         window.decorView.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         window.decorView.importantForContentCapture = android.view.View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        AppAppearance.applyWindowBackground(this)
         super.onCreate(savedInstanceState)
         ContextCompat.registerReceiver(this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -1118,6 +1125,7 @@ open class MainActivity : FlutterActivity() {
                     result.error("vault_busy", "Finish changing the QR setting first.", null)
                     return@setMethodCallHandler
                 }
+                if (AppAppearance.handle(this, call, result)) return@setMethodCallHandler
                 if (handleQrPreferenceCall(call, result)) return@setMethodCallHandler
                 if (call.method == "appVersion") {
                     if (call.arguments != null) result.error("invalid_argument", "App version takes no arguments.", null)
