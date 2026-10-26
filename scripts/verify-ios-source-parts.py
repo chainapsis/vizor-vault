@@ -416,7 +416,7 @@ def verify_evidence(evidence, manifest, expected_review):
                     or ready.get("handle") != handles[index] or not _lifetime(ready.get("lifetime")) \
                     or owner["review"] != expected_summary or owner["error"] is not None \
                     or owner["terminalReply"] != {"version": 1, "id": owner["id"], "status": "closed"}:
-                raise RuntimeError("Selected request did not cancel the verified review")
+                raise RuntimeError("Selected request did not terminate the verified review with the exact closed reply after native cleanup")
         else: order += ["nativeAdoptionRejected"]
         consumer = "selected_request" if accepted else "source_unselected"
         order += ["captureClosedAppDrained", "syntheticCameraClosed"]
@@ -607,9 +607,9 @@ def main():
         "nativeEvidenceSha256": sha256(copied.read_bytes()),
         "syntheticOnly": ["Keychain custody", "authentication", "camera sensor stop"],
         "verified": [
-            "180-source-part carrier retained its unified capture, transferred at the native ACK, consumed only the selected tail, then reviewed and cancelled",
+            "180-source-part carrier retained its unified capture and selected tail, then its verified review terminated via terminateSigningOperation with the exact closed reply after native cleanup, without signing",
             "181-source-part native unified adoption returned status 13 without a selected owner and returned to the exact capacity Home notice",
-            "fresh 88-source-part owner reached the same verified review and cancelled without signing",
+            "fresh 88-source-part owner reached the same verified review and terminated via terminateSigningOperation with the exact closed reply after native cleanup, without signing",
         ],
     }
     descriptor, temporary_name = tempfile.mkstemp(prefix="report-", suffix=".json", dir=output)

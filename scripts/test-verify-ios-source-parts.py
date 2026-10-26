@@ -495,6 +495,31 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][index].__setitem__("rootReleaseCallbackObserved", False))
         self.assert_mutation_rejected(lambda value: value["intakes"][1]["rootReleaseReply"].__setitem__("generation", 999))
 
+    def test_missing_root_ack_is_rejected_for_accepted_and_over_limit_cases(self):
+        for index in range(3):
+            with self.subTest(case=index):
+                self.assert_mutation_rejected(lambda value: value["intakes"][index].pop("rootReleaseReply"))
+                self.assert_mutation_rejected(lambda value: value["intakes"][index].__setitem__("rootReleaseReply", None))
+
+    def test_wrong_id_root_ack_is_rejected_for_accepted_and_over_limit_cases(self):
+        for index in range(3):
+            with self.subTest(case=index):
+                self.assert_mutation_rejected(lambda value: value["intakes"][index]["rootReleaseReply"].__setitem__("id", "f" * 64))
+
+    def test_over_limit_root_observer_is_inside_native_success_before_flutter_reply(self):
+        bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
+        block = bridge.split('case "acknowledgeUnifiedScanCancelledHidden":', 1)[1].split('    case "', 1)[0]
+        native = block.index("unifiedScans.acknowledgeCancelledHidden(request)")
+        succeeded = block.index("case .success(let value):")
+        observed = block.index("recordSourcePartRootAcknowledgement(value)")
+        replied = block.index("result(value)")
+        failed = block.index("case .failure(let failure):")
+        self.assertLess(native, succeeded)
+        self.assertLess(succeeded, observed)
+        self.assertLess(observed, replied)
+        self.assertLess(replied, failed)
+        self.assertIn("#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)", block[succeeded:observed])
+
     def test_each_channel_lifetime_is_strictly_default_off_untimed(self):
         paths = [
             lambda v: (v["intakes"][0]["candidateEvent"]["result"], "lifetime"),
