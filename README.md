@@ -30,7 +30,32 @@ supported-device acceptance. Physical camera exchange, OS key-access
 authentication, security/privacy closure and verified distribution retain
 separate gates. This remains a software PoC, not a completed MVP claim.
 
+## Build and run
+
+Vault runs on a phone: Android 12 or later with a hardware-backed keystore, or
+an iPhone with a passcode. The Vizor Companion that creates requests can run on
+a Mac. You need Xcode, [FVM](https://fvm.app) and rustup, plus the Android SDK,
+NDK and JDK 17 for Android.
+
+```bash
+cd app && fvm flutter pub get
+# Android (needs app/android/key.properties)
+fvm flutter build apk --target-platform android-arm64
+# iOS
+fvm flutter build ios --no-codesign --config-only
+xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
+  -destination generic/platform=iOS -derivedDataPath ios/build \
+  DEVELOPMENT_TEAM=SZTB68DXM4 -allowProvisioningUpdates
+```
+
+Pair it with the Companion branch `rowan/companion-swap-pay-vault`; on a Mac,
+build it with `fvm flutter build macos --debug`. See
+[Build and run](docs/BUILD.md) for signing, installation, pairing and update
+caveats.
+
 ## Documentation
+
+- [Build and run](docs/BUILD.md): prerequisites, Vault and Companion builds, installation, pairing and update caveats.
 
 - [Architecture and QR contract](docs/ARCHITECTURE.md): companion/signer responsibilities, validation boundaries, and proposed modules.
 - [Security and key lifecycle](docs/SECURITY.md): trust assumptions, custody, backup, recovery, installation, and updates.
