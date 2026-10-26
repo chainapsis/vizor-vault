@@ -679,6 +679,88 @@ final class VaultTests: XCTestCase {
   }
 
   #if VAULT_NATIVE_POLISH_CAPTURE
+  func testPolishRoundFivePassphraseFailureBaseline() throws {
+    for profile in NativePolishCapture.profiles {
+      for (label, status) in [("cancelled", errSecUserCanceled), ("denied", errSecAuthFailed),
+                              ("unavailable", errSecNotAvailable)] {
+        let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+        let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+          testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+        onMain { coordinator.didBecomeActive() }; create(coordinator)
+        let shown = expectation(description: "public passphrase error baseline shown")
+        let done = expectation(description: "public passphrase error baseline closed")
+        var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
+        try polishOnMain {
+          let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+          previous = scene.windows.first { $0.isKeyWindow }
+          let presenter = UIViewController()
+          window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
+          window.rootViewController = presenter; window.makeKeyAndVisible()
+          controller = IOSPassphraseViewController(id: "r5-public-passphrase", coordinator: coordinator,
+            storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
+          controller.setTestCapture { .safe }; controller.testFocus = { _ in }
+          presenter.present(controller, animated: false) { shown.fulfill() }
+        }
+        wait(for: [shown], timeout: 8)
+        try polishOnMain {
+          controller.testFirstField.text = String(repeating: "a", count: 1025)
+          controller.testConfirmationField.text = String(repeating: "a", count: 1025)
+          controller.testSubmit()
+          XCTAssertEqual(controller.testError, "The passphrase could not be read.")
+          XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
+          XCTAssertEqual(sessions.passphraseSubmits, 0)
+          try NativePolishCapture.record("passphrase-too-long-" + label, profile: profile,
+            controller: controller, test: self)
+          keychain.copyFailure = status
+          controller.testFillPublicFixture(); controller.testSubmit()
+        }
+        let failed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+          var matches = false
+          self.onMain { matches = controller.testError == "Unlock was cancelled. Try again to open this wallet." }
+          return matches
+        }, object: nil)
+        wait(for: [failed], timeout: 8)
+        try polishOnMain {
+          XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Try passcode again")
+          XCTAssertFalse(controller.testFirstField.isHidden)
+          XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
+          try NativePolishCapture.record("passphrase-auth-" + label, profile: profile,
+            controller: controller, test: self)
+          controller.testFirstField.text = "different public input"
+          controller.testConfirmationField.text = "different public input"
+          try NativePolishCapture.record("passphrase-retry-new-input-" + label, profile: profile,
+            controller: controller, test: self)
+          XCTAssertEqual(sessions.passphraseSubmits, 1)
+          keychain.copyFailure = nil
+          controller.testSubmitButton.sendActions(for: .touchUpInside)
+        }
+        wait(for: [done], timeout: 8)
+        onMain {
+          XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase)
+          XCTAssertEqual(sessions.passphraseSubmits, 1, "Retry ignored the newly visible fields")
+        }
+        let closed = expectation(description: "selected public passphrase context closed")
+        onMain { coordinator.closePassphraseContext { result in
+          XCTAssertNil(result.failure); closed.fulfill()
+        } }
+        wait(for: [closed], timeout: 8)
+        onMain {
+          XCTAssertEqual(coordinator.passphraseContextKind(), .base)
+          window.isHidden = true; previous?.makeKeyAndVisible()
+        }
+        let evidence: [String: Any] = ["profile": profile.name, "rawStatus": Int(status),
+          "classifiedFailure": label, "syntheticKeychain": true, "osPrompt": false,
+          "newInputVisibleDuringRetry": true, "submitsAfterRetry": sessions.passphraseSubmits,
+          "selectedContextClosedToBase": true, "publicFixtureOnly": true]
+        let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: evidence,
+          options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
+        attachment.name = "r5-passphrase-observation-\(label)-\(profile.name).json"
+        attachment.lifetime = .keepAlways; add(attachment)
+      }
+    }
+  }
+
   func testPolishRoundOneEmptyPassphraseKeyboard() throws {
     let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
       testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
