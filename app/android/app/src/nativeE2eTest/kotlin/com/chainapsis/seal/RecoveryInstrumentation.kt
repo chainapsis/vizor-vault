@@ -7701,7 +7701,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val directory = java.io.File(activity.filesDir, "polish-credentials").apply { mkdirs() }
         val rows = JSONArray()
         for ((id, title, subtitle) in listOf(
-            Triple("auto-close-disable-passcode", QR_AUTO_CLOSE_PROMPT_TITLE,
+            Triple("auto-close-disable-passcode", activity.getString(R.string.native_auth_qr_timeout_title),
                 "Confirm your device credential to keep QR screens open"),
             Triple("remove-passcode", "Remove wallet", "Confirm your device credential to remove this wallet"),
         )) {
