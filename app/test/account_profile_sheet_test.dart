@@ -135,6 +135,35 @@ void main() {
     expect(ctrl.value.customLabel, 'Travel');
     expect(find.byType(AccountNameEditor), findsNothing);
   });
+  testWidgets(
+    'large-text name counter occupies a separate line below the helper',
+    (t) async {
+      t.view.physicalSize = const Size(320, 568);
+      t.view.devicePixelRatio = 1;
+      t.view.viewInsets = const FakeViewPadding(bottom: 260);
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      addTearDown(t.view.resetViewInsets);
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      final store = EditorStore();
+      final ctrl = AccountDisplayNameController(store);
+      addTearDown(ctrl.dispose);
+      await hostProfile(
+        t,
+        (c) =>
+            () => unawaited(showAccountNameEditorSheet(c, controller: ctrl)),
+      );
+      await t.enterText(find.byType(TextField), 'Travel wallet');
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('13/48'));
+      await t.pumpAndSettle();
+      final helper = t.getRect(find.text('Leave blank to use Account 0.'));
+      final counter = t.getRect(find.text('13/48'));
+      expect(counter.top, greaterThanOrEqualTo(helper.bottom + 4));
+      expect(store.saves, 0);
+    },
+  );
   testWidgets('avatar draft cancel does not save; reopen uses committed ID', (
     t,
   ) async {

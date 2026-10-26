@@ -263,4 +263,28 @@ void main() {
       expect(ctrl.value, isNull);
     },
   );
+  test(
+    'credential retention retires stale reads and keeps inactive caches masked',
+    () async {
+      var allowed = true;
+      final store = MemoryAvatarStore()..stored = AccountAvatar.moon;
+      final ctrl = AccountAvatarController(store, canUse: () => allowed);
+      addTearDown(ctrl.dispose);
+      await ctrl.load();
+      final pending = Completer<AccountAvatar?>();
+      store.onLoad = () => pending.future;
+      final stale = ctrl.load();
+      allowed = false;
+      ctrl.invalidate(preservePresentation: true);
+      expect(ctrl.value, isNull);
+      allowed = true;
+      expect(ctrl.value, AccountAvatar.moon);
+      pending.complete(AccountAvatar.fern);
+      await stale;
+      expect(ctrl.value, AccountAvatar.moon);
+      expect(store.loads, 2);
+      ctrl.invalidate();
+      expect(ctrl.value, isNull);
+    },
+  );
 }

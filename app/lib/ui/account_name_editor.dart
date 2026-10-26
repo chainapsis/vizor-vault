@@ -49,6 +49,8 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
   String? _error;
 
   bool get _busy => _saving || widget.controller.busy;
+  String get _counter =>
+      '${_text.text.runes.length}/${AccountDisplayName.maximumCodePoints}';
 
   @override
   void initState() {
@@ -131,10 +133,25 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
           helperMaxLines: 4,
           errorText: _error,
           errorMaxLines: 6,
-          counterText:
-              '${_text.text.runes.length}/${AccountDisplayName.maximumCodePoints}',
+          counterText: MediaQuery.textScalerOf(context).scale(14) > 18
+              ? ''
+              : _counter,
         ),
       ),
+      if (MediaQuery.textScalerOf(context).scale(14) > 18)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: Text(
+              _counter,
+              key: const ValueKey('account-name-counter'),
+              style: Theme.of(context).textTheme.bodySmall,
+              semanticsLabel:
+                  '${_text.text.runes.length} of ${AccountDisplayName.maximumCodePoints} characters',
+            ),
+          ),
+        ),
       const SizedBox(height: 8),
       if (!widget.controller.value.isDefault)
         HazeButton(

@@ -1313,10 +1313,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         : controller.hasLockedVault
                         ? 'Unavailable'
                         : 'No wallet'
-                  : controller.accountAvatars.loading
-                  ? 'Loading…'
                   : controller.accountAvatars.available
                   ? controller.accountAvatar?.label ?? 'Default'
+                  : controller.accountAvatars.loading
+                  ? 'Loading…'
                   : 'Image unavailable. Tap to retry.',
               trailing: AccountAvatarImage(
                 avatar: controller.accountAvatar,

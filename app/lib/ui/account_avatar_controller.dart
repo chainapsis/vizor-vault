@@ -18,11 +18,13 @@ final class AccountAvatarController extends ChangeNotifier {
   int get contextVersion => _contextVersion;
   AccountAvatar? get value => available ? _value : null;
 
-  void invalidate() {
+  void invalidate({bool preservePresentation = false}) {
     ++_loadEpoch;
     ++_contextVersion;
-    _value = null;
-    _available = false;
+    if (!preservePresentation) {
+      _value = null;
+      _available = false;
+    }
     _loading = false;
     _notify();
   }

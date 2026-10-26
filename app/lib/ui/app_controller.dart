@@ -1402,8 +1402,9 @@ class AppController extends ChangeNotifier {
   void _invalidateAccountName({
     bool notify = false,
     bool preserveHomePresentation = false,
+    bool preserveAvatarPresentation = false,
   }) {
-    accountAvatars.invalidate();
+    accountAvatars.invalidate(preservePresentation: preserveAvatarPresentation);
     if (!preserveHomePresentation) _clearHomePresentation();
     ++_accountNameEpoch;
     _accountNameAvailable = false;
@@ -1947,7 +1948,14 @@ class AppController extends ChangeNotifier {
         endsPassphraseContext: actualBackground,
       );
       _backgrounded |= actualBackground;
-      _invalidateAccountName(preserveHomePresentation: true);
+      _invalidateAccountName(
+        preserveHomePresentation: true,
+        preserveAvatarPresentation:
+            credentialPause && !actualBackground &&
+            _walletContext == WalletContextKind.base &&
+            !passphraseBusy && !recoveryBusy && _retirementAttempt == null &&
+            custodyFault == null && !_setupCleanupFault,
+      );
       if (!networkBusy &&
           !qrAutoClose.hasCredentialHandoff &&
           !_inventoryAuthenticating &&
