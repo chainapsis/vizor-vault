@@ -290,8 +290,6 @@ void main() {
         await tester.ensureVisible(toggle);
         await tester.pumpAndSettle();
         expect(app.busy, isFalse);
-        final semantics = tester.ensureSemantics();
-        addTearDown(semantics.dispose);
         final idleLabels = tester
             .widgetList<HazeSettingsRow>(find.byType(HazeSettingsRow))
             .map((row) => row.label)
