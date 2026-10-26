@@ -1058,6 +1058,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    controller.addListener(_observeNetworkPaintStart);
     controller.accountNames.addListener(_observeSuccessorPresentation);
     controller.accountAvatars.addListener(_observeSuccessorPresentation);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1069,6 +1070,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void didUpdateWidget(covariant SettingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller == controller) return;
+    oldWidget.controller.removeListener(_observeNetworkPaintStart);
     oldWidget.controller.accountNames.removeListener(
       _observeSuccessorPresentation,
     );
@@ -1076,15 +1078,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _observeSuccessorPresentation,
     );
     _clearNetworkPaint();
+    controller.addListener(_observeNetworkPaintStart);
     controller.accountNames.addListener(_observeSuccessorPresentation);
     controller.accountAvatars.addListener(_observeSuccessorPresentation);
   }
 
   @override
   void dispose() {
+    controller.removeListener(_observeNetworkPaintStart);
     controller.accountNames.removeListener(_observeSuccessorPresentation);
     controller.accountAvatars.removeListener(_observeSuccessorPresentation);
     super.dispose();
+  }
+
+  void _observeNetworkPaintStart() {
+    if (controller.networkBusy) {
+      _networkPaintOriginEpoch ??= signerNetworkState.epoch;
+    }
   }
 
   void _observeSuccessorPresentation() {

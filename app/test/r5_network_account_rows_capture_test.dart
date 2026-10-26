@@ -26,6 +26,7 @@ import 'support/uiux_round1_capture.dart';
 const _enabled = bool.fromEnvironment('R5_NETWORK_ACCOUNT_CAPTURE');
 const _source = String.fromEnvironment('VAULT_CAPTURE_SOURCE_REVISION');
 const _directory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
+const _filter = String.fromEnvironment('R5_NETWORK_ACCOUNT_CAPTURE_FILTER');
 
 const _views = <CaptureViewport>[
   (
@@ -111,8 +112,9 @@ void main() {
     await loadCaptureFonts();
   });
 
+  final outcomes = _filter.isEmpty ? ['success', 'failure'] : [_filter];
   for (final viewport in _views) {
-    for (final outcome in ['success', 'failure']) {
+    for (final outcome in outcomes) {
       testWidgets('captures Account rows $outcome ${viewport.name} at 16ms', (
         tester,
       ) async {
@@ -205,17 +207,29 @@ void main() {
           passphrase.onContext = () => contextReply.future;
           names.onLoad = () => nameReply.future;
           avatars.onLoad = () => avatarReply.future;
+        } else if (outcome == 'prepaint') {
+          names.onLoad = () => nameReply.future;
+          avatars.onLoad = () => avatarReply.future;
         }
 
         var completed = false;
         Future<void>? operation;
-        for (var frame = 0; frame <= 10; frame++) {
+        final lastFrame = outcome == 'prepaint' ? 4 : 10;
+        for (var frame = 0; frame <= lastFrame; frame++) {
           if (frame == 1) {
             operation = app
                 .switchNetwork(true)
                 .whenComplete(() => completed = true);
+            if (outcome == 'prepaint') {
+              network = 2;
+              nativeReply.complete({
+                'version': 1,
+                'network': network,
+                'epoch': ++epoch,
+              });
+            }
           }
-          if (frame == 4) {
+          if (frame == 4 && outcome != 'prepaint') {
             if (outcome == 'failure') {
               nativeReply.completeError(
                 PlatformException(code: 'vault_expired'),
@@ -243,6 +257,12 @@ void main() {
             contextReply.complete(WalletContextKind.base);
           }
           if (outcome == 'success' && frame == 8) {
+            names.value = AccountDisplayName.fromLocalInput('Target');
+            avatars.stored = AccountAvatar.moon;
+            nameReply.complete(names.value);
+            avatarReply.complete(avatars.stored);
+          }
+          if (outcome == 'prepaint' && frame == 3) {
             names.value = AccountDisplayName.fromLocalInput('Target');
             avatars.stored = AccountAvatar.moon;
             nameReply.complete(names.value);
