@@ -45,7 +45,7 @@ first-presented guarantees. Both-phone no-blink acceptance remains physical work
 | `app/android/` | Kotlin bridge, disposable Keystore probe, foreground gate and screen/backup configuration |
 | `app/ios/` | Swift bridge, disposable Keychain probe, foreground gate and native snapshot cover |
 
-Flutter 3.47.2 is pinned in `.fvmrc`; Rust 1.97.1 is pinned in `rust-toolchain.toml`. Use `fvm flutter` and `fvm dart`. The small app uses Flutter `ChangeNotifier` and platform channels without third-party runtime Dart packages. It does not inherit Vizor's form-factor build contract.
+Flutter 3.47.8 is pinned in `.fvmrc`; Rust 1.97.1 is pinned in `rust-toolchain.toml`. Use `fvm flutter` and `fvm dart`. The small app uses Flutter `ChangeNotifier` and platform channels without third-party runtime Dart packages. It does not inherit Vizor's form-factor build contract.
 
 The current prototype package/bundle identifier is `com.chainapsis.seal` on both platforms; it does not establish a final product name. Seal was tentative, and `vizor-offline` is a proposed development label. This build profile supports arm64 Android, arm64 iOS and arm64 iOS Simulator on an Apple Silicon macOS host. Android min SDK is 30; actual `KeyInfo.securityLevel` inspection requires API 31, so API 30 is explicitly unverified for custody capability. The native build script defaults to NDK 28.2.13676358 and accepts an explicit `ANDROID_NDK_HOME`. SDK/NDK/Xcode availability is a build prerequisite, not a device-support claim.
 
