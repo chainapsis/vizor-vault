@@ -33,7 +33,7 @@ def evidence():
                 finishCalls=0,renderCalls=0,cameraStarts=1,cameraStops=1,deliveredFrames=item['deliveredAttempts'],
                 reviewNativeCalls=int(review),responseRetained=False,frameRetained=False,cleanupFault=False)))
     return dict(schema='seal.android-byte-boundaries.v1',syntheticCustodyOnly=True,decodedFramesInjected=True,
-        sourceRequestSha256=V['REQUEST_SHA256'],fixtureManifestSha256=V['MANIFEST_SHA256'],cases=cases)
+        sourceRequestSha256=V['SOURCE_REQUEST_SHA256'],fixtureManifestSha256=V['MANIFEST_SHA256'],cases=cases)
 
 class VerifierTests(unittest.TestCase):
     def reject(self,value):

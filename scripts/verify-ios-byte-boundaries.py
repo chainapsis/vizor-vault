@@ -24,7 +24,7 @@ TESTNET_FIXTURE_NETWORK = "testnet"
 MANIFEST_SHA256 = "76d071f47d043ac4149e1ef090f4463ce817bd1d7f9d724d71424ccee130cd78"
 BOUNDARY_REVIEW_SHA256 = "c64cf1a7325b20266c65d7c0771b39ed6ad09e446493482ba7bd5ab746be42b9"
 RECOVERY_REVIEW_SHA256 = "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773"
-BINDING_FIELDS = COMMON["BINDING_FIELDS"]
+REVIEW_BINDING_FIELDS = COMMON["REVIEW_BINDING_FIELDS"]
 RECORD_KEYS = {
     "acceptedAttempts", "acceptedCumulativeBytes", "canonicalProtocolMessage",
     "canonicalUrBytesWrapper", "cumulativeFrameBytes", "deliveredAttempts",
@@ -269,9 +269,11 @@ def _verify_review_owner(owner, spec, expected_review):
             or ready.get("handle") != owner["handle"] or not _remaining(ready.get("remainingMs"), 300_000)
             or not isinstance(review, dict) or set(review) != {"review", "binding", "remainingMs"}
             or review.get("review") != expected_review or not _remaining(review.get("remainingMs"), 300_000)
-            or not isinstance(review.get("binding"), dict) or set(review["binding"]) != BINDING_FIELDS
+            or not isinstance(review.get("binding"), dict)
+            or set(review["binding"]) != REVIEW_BINDING_FIELDS
             or review["binding"].get("handle") != owner["handle"]
-            or any(not is_hex64(review["binding"].get(field)) for field in BINDING_FIELDS)):
+            or any(not is_hex64(review["binding"].get(field))
+                   for field in REVIEW_BINDING_FIELDS)):
         raise RuntimeError(f"Exact review evidence changed for {owner['case']}/{owner['phase']}")
 
 

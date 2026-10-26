@@ -23,7 +23,10 @@ SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSIntakeBudgetRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
 MANIFEST_SHA256 = "1f924b28cc172a0b7b85a27585f06f71a9e90c732dcae0284cfba331baeef48c"
 EXPECTED_REVIEW_SHA256 = "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773"
-BINDING_FIELDS = COMMON["BINDING_FIELDS"]
+REVIEW_BINDING_FIELDS = {
+    "handle", "requestId", "requestDigest", "accountCommitment",
+    "reviewHash", "effectHash", "shieldedSighash",
+}
 CASES = (
     ("ingest-attempt-limit", "IngestAttemptLimit", 512, 513, 230_912, 451, 2, 104, 200,
      True, True, 5_026, "c1ae6491ac1cdf6bc10ba40de437206d413465cbd1975bd92bcce9b36f86b9f4"),
@@ -45,7 +48,10 @@ tree_identity = COMMON["tree_identity"]
 build_command = COMMON["build_command"]
 verify_build_command = COMMON["verify_build_command"]
 run = COMMON["run"]
-_remaining = COMMON["_remaining"]
+
+
+def _remaining(value, maximum):
+    return type(value) is int and 1 <= value <= maximum
 
 
 def validate_fixture_root(root):
@@ -264,9 +270,11 @@ def verify_evidence(evidence, manifest, expected_review):
                 or ready.get("handle") != recovery["handle"] or not _remaining(ready.get("remainingMs"), 300_000)
                 or not isinstance(review, dict) or set(review) != {"review", "binding", "remainingMs"}
                 or review.get("review") != expected_review or not _remaining(review.get("remainingMs"), 300_000)
-                or not isinstance(review.get("binding"), dict) or set(review["binding"]) != BINDING_FIELDS
+                or not isinstance(review.get("binding"), dict)
+                or set(review["binding"]) != REVIEW_BINDING_FIELDS
                 or review["binding"].get("handle") != recovery["handle"]
-                or any(not is_hex64(review["binding"].get(field)) for field in BINDING_FIELDS)):
+                or any(not is_hex64(review["binding"].get(field))
+                       for field in REVIEW_BINDING_FIELDS)):
             raise RuntimeError(f"Fresh recovery did not reach the exact review for {name}")
     if len(set(handles)) != 8:
         raise RuntimeError("Intake-budget lane reused a native owner")

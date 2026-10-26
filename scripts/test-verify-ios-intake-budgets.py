@@ -26,7 +26,7 @@ def event_progress(unique, expected):
 
 
 def review_owner(case, handle, identifier, review):
-    binding = {field: "c" * 64 for field in LANE["BINDING_FIELDS"]}
+    binding = {field: "c" * 64 for field in LANE["REVIEW_BINDING_FIELDS"]}
     binding["handle"] = handle
     return {
         "case": case, "phase": "recovery", "handle": handle, "id": identifier,

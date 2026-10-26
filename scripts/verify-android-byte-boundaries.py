@@ -15,12 +15,11 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
 verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
-BASE = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
-run = BASE["run"]
-digest = BASE["digest"]
-read_regular = BASE["read_regular"]
-REQUEST_SHA256 = BASE["REQUEST_SHA256"]
-REVIEW_SHA256 = BASE["REVIEW_SHA256"]
+COMMON = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
+run = COMMON["run"]
+digest = COMMON["digest"]
+read_regular = COMMON["read_regular"]
+SOURCE_REQUEST_SHA256 = "56f1db9a11d326c9322209b42bb0ead937a5383ee29841571fabc1710b22fd3f"
 MANIFEST_SHA256 = "76d071f47d043ac4149e1ef090f4463ce817bd1d7f9d724d71424ccee130cd78"
 CASE_IDS = ["pczt-at-limit", "pczt-over-limit", "envelope-at-limit", "envelope-over-limit"]
 SEQUENCE = ["pczt-at-limit", "pczt-over-limit", "pczt-over-limit-recovery", "envelope-at-limit",
@@ -34,7 +33,8 @@ def verify_fixture(root):
     if digest(manifest_bytes) != MANIFEST_SHA256:
         raise RuntimeError("Byte-boundary manifest differs from the frozen contract")
     manifest = json.loads(manifest_bytes)
-    if [x["id"] for x in manifest["cases"]] != CASE_IDS or manifest["sourceRequestSha256"] != REQUEST_SHA256:
+    if [x["id"] for x in manifest["cases"]] != CASE_IDS or \
+            manifest["sourceRequestSha256"] != SOURCE_REQUEST_SHA256:
         raise RuntimeError("Byte-boundary source or case order changed")
     files = {"manifest.json": manifest_bytes}
     for spec in manifest["cases"] + [manifest["recovery"]]:
@@ -94,7 +94,8 @@ def verify_evidence(value, manifest=None):
         "sourceRequestSha256", "fixtureManifestSha256", "cases"}:
         raise RuntimeError("Byte-boundary evidence shape changed")
     for key,wanted in {"schema":"seal.android-byte-boundaries.v1", "syntheticCustodyOnly":True,
-        "decodedFramesInjected":True,"sourceRequestSha256":REQUEST_SHA256,"fixtureManifestSha256":MANIFEST_SHA256}.items():
+        "decodedFramesInjected":True,"sourceRequestSha256":SOURCE_REQUEST_SHA256,
+        "fixtureManifestSha256":MANIFEST_SHA256}.items():
         equal(value[key],wanted)
     if not isinstance(value["cases"],list) or len(value["cases"]) != len(SEQUENCE):
         raise RuntimeError("Byte-boundary coverage is incomplete")
@@ -132,7 +133,7 @@ def verify_evidence(value, manifest=None):
 
 
 def source_identity():
-    source = BASE["source_identity"]()
+    source = COMMON["source_identity"]()
     for name in ["scripts/verify-android-byte-boundaries.py", "scripts/test-verify-android-byte-boundaries.py"]:
         source[name] = digest((ROOT / name).read_bytes())
     return dict(sorted(source.items()))
@@ -255,7 +256,7 @@ def main():
         "head": head, "sourceHashes": source, "freshBuild": True,
         "emulator": {"serial": args.serial, "avd": args.avd, "airplaneMode": True},
         "apks": installed, "fixtureManifestSha256": fixture_manifest_sha256,
-        "sourceRequestSha256": REQUEST_SHA256,
+        "sourceRequestSha256": SOURCE_REQUEST_SHA256,
         "expectedBoundaryReviewSha256": manifest["cases"][0]["expectedReviewSha256"],
         "fixtureNetwork": "testnet",
         "runtimeNetworkEntry": runtime_network_entry,

@@ -41,8 +41,9 @@ def evidence():
                     frameRetained=False,cleanupFault=False),
             })
     return dict(schema='seal.android-intake-budget.v1',syntheticCustodyOnly=True,
-        decodedFramesInjected=True,requestSha256=V['REQUEST_SHA256'],
-        expectedReviewSha256=V['REVIEW_SHA256'],decodedAsciiBoundary='direct-native-jni-length-guard',cases=cases)
+        decodedFramesInjected=True,requestSha256=V['INTAKE_REQUEST_SHA256'],
+        expectedReviewSha256=V['INTAKE_REVIEW_SHA256'],
+        decodedAsciiBoundary='direct-native-jni-length-guard',cases=cases)
 
 class VerifierTests(unittest.TestCase):
     def reject(self,value):

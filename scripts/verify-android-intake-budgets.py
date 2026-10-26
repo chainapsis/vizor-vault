@@ -15,12 +15,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
 verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
-BASE = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
-run = BASE["run"]
-digest = BASE["digest"]
-read_regular = BASE["read_regular"]
-REQUEST_SHA256 = BASE["REQUEST_SHA256"]
-REVIEW_SHA256 = BASE["REVIEW_SHA256"]
+COMMON = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
+run = COMMON["run"]
+digest = COMMON["digest"]
+read_regular = COMMON["read_regular"]
+INTAKE_REQUEST_SHA256 = "56f1db9a11d326c9322209b42bb0ead937a5383ee29841571fabc1710b22fd3f"
+INTAKE_REVIEW_SHA256 = "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773"
 MANIFEST_SHA256 = "1f924b28cc172a0b7b85a27585f06f71a9e90c732dcae0284cfba331baeef48c"
 FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "unique-fragment-limit", "decoded-ascii-limit"]
 FIXTURE_MANIFEST = None
@@ -35,7 +35,10 @@ def verify_fixture(root):
     if [x["id"] for x in manifest["failureCases"]] != FAILURES:
         raise RuntimeError("Intake case order changed")
     files = {"manifest.json": manifest_bytes}
-    for name, expected in [("request.cbor", REQUEST_SHA256), ("expected-review.json", REVIEW_SHA256)]:
+    for name, expected in [
+        ("request.cbor", INTAKE_REQUEST_SHA256),
+        ("expected-review.json", INTAKE_REVIEW_SHA256),
+    ]:
         files[name] = read_regular(root / name, 32 * 1024)
         if digest(files[name]) != expected:
             raise RuntimeError("Immutable producer request/review changed")
@@ -83,8 +86,9 @@ def verify_evidence(value, manifest=None):
     }:
         raise RuntimeError("Intake evidence shape changed")
     for k, expected in {"schema":"seal.android-intake-budget.v1", "syntheticCustodyOnly":True,
-        "decodedFramesInjected":True, "requestSha256":REQUEST_SHA256,
-        "expectedReviewSha256":REVIEW_SHA256, "decodedAsciiBoundary":"direct-native-jni-length-guard"}.items():
+        "decodedFramesInjected":True, "requestSha256":INTAKE_REQUEST_SHA256,
+        "expectedReviewSha256":INTAKE_REVIEW_SHA256,
+        "decodedAsciiBoundary":"direct-native-jni-length-guard"}.items():
         equal(value[k], expected)
     if not isinstance(value["cases"], list) or len(value["cases"]) != 8:
         raise RuntimeError("Intake case coverage is incomplete")
@@ -126,7 +130,7 @@ def verify_evidence(value, manifest=None):
 
 
 def source_identity():
-    source = BASE["source_identity"]()
+    source = COMMON["source_identity"]()
     for name in ["scripts/verify-android-intake-budgets.py", "scripts/test-verify-android-intake-budgets.py"]:
         source[name] = digest((ROOT / name).read_bytes())
     return dict(sorted(source.items()))
@@ -249,7 +253,8 @@ def main():
         "head": head, "sourceHashes": source, "freshBuild": True,
         "emulator": {"serial": args.serial, "avd": args.avd, "airplaneMode": True},
         "apks": installed, "fixtureManifestSha256": fixture_manifest_sha256,
-        "requestSha256": REQUEST_SHA256, "expectedReviewSha256": REVIEW_SHA256,
+        "requestSha256": INTAKE_REQUEST_SHA256,
+        "expectedReviewSha256": INTAKE_REVIEW_SHA256,
         "fixtureNetwork": "testnet",
         "runtimeNetworkEntry": runtime_network_entry,
         "evidence": str((output / "evidence.json").relative_to(ROOT)),
