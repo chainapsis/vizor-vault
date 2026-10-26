@@ -245,6 +245,7 @@ void main() {
                   (a, b) => b.maxScrollExtent.compareTo(a.maxScrollExtent),
                 );
           final position = states.firstOrNull;
+          final originalOffset = position?.pixels ?? 0;
           final max = position?.maxScrollExtent ?? 0;
           final stride = (position?.viewportDimension ?? view.size.height) * .7;
           final offsets = <double>[0];
@@ -257,6 +258,8 @@ void main() {
             await tester.pumpAndSettle();
             await captureFrame('$id-s${i + 1}');
           }
+          position?.jumpTo(originalOffset);
+          await tester.pumpAndSettle();
         }
       }
 
