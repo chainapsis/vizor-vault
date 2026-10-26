@@ -257,6 +257,12 @@ final class NativeBridge {
       return session
     })
   private var qrPresentation: IOSQrPresentationController<IOSSceneQrPresentationEffects>?
+  private lazy var avatarChannel = IOSVaultAvatarChannel(
+    capture: { [unowned self] in self.avatarContext() }, admission: rustAdmission,
+    gate: storageGate, inventoryLocked: { [unowned self] in self.inspectVaultInventory() == .locked },
+    store: { [unowned self] in self.presentationStore },
+    worker: { [unowned self] work in self.rustQueue.async(execute: DispatchWorkItem(block: work)) },
+    main: { work in DispatchQueue.main.async(execute: work) })
   private let idlePreferences = IOSIdlePreferenceController()
   private lazy var requestKeepAwake = IOSRequestKeepAwakeController(idle: idlePreferences)
   private var accountStorageOwner: IOSVaultStorageGate.Owner?
@@ -1384,6 +1390,15 @@ final class NativeBridge {
         !["qrAutoCloseRead", "qrAutoCloseSet", "qrAutoCloseCancel", "appVersion"].contains(call.method) {
       result(Self.flutterError(code: "vault_busy", message: "Finish changing the QR setting first.")); return
     }
+    if (call.method == "vaultAvatarRead" || call.method == "vaultAvatarWrite"),
+       avatarChannel.handle(method: call.method, arguments: call.arguments, completion: { outcome in
+      switch outcome {
+      case .success(let value): result(value)
+      case .failure(let failure):
+        let code = failure == .invalid ? "invalid_argument" : failure == .unavailable ? "vault_unavailable" : "vault_storage"
+        result(Self.flutterError(code: code, message: "Profile image is unavailable now."))
+      }
+    }) { return }
     switch call.method {
     case "appAppearanceRead", "appAppearanceWrite":
       guard let command = IOSAppAppearanceCommand.parse(method: call.method, arguments: call.arguments) else {
@@ -2551,6 +2566,22 @@ final class NativeBridge {
   private static func qrPreferenceResponse(_ value: IOSQrAutoClosePolicyPublication) -> [String: Any] {
     ["version": 1, "enabled": value.enabled, "revision": value.revision,
      "retryRequired": value.retryRequired]
+  }
+
+  private func avatarContext() -> IOSAvatarContext? {
+    guard case .ready(let foreground) = vaultObservationAvailability else { return nil }
+    let ticket = rustAdmission.ticket()
+    let kind: IOSAvatarContext.Kind
+    switch vault.passphraseContextKind() {
+    case .base: kind = .base
+    case .passphrase: kind = .hidden
+    case .unavailable: return nil
+    }
+    let selected = vault_network_state()
+    guard let network = IOSVaultNetwork(rawValue: selected.network), selected.epoch > 0,
+          rustAdmission.isCurrent(ticket), lifecycleGate.isCurrent(foreground) else { return nil }
+    return IOSAvatarContext(network: network, networkEpoch: selected.epoch, kind: kind,
+      foreground: foreground, admission: ticket)
   }
 
   private func currentPresentationIdentity() throws -> IOSVaultPresentationIdentity {
