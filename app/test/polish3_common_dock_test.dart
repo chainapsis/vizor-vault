@@ -164,7 +164,7 @@ void main() {
         final text = tester.widget<Text>(find.byType(Text).first);
         expect(
           text.textSpan!.toPlainText(),
-          '${amount ~/ 100000000}.${(amount % 100000000).toString().padLeft(8, '0')} ZEC',
+          '${amount ~/ 100000000}.${(amount % 100000000).toString().padLeft(8, '0')}\u00a0ZEC',
         );
         expect(text.semanticsLabel, formatZat(amount));
         expect(
@@ -326,12 +326,12 @@ void main() {
                 final value = valueParagraph.text.toPlainText();
                 expect(
                   value,
-                  '${amount ~/ 100000000}.${(amount % 100000000).toString().padLeft(8, '0')} ZEC',
+                  '${amount ~/ 100000000}.${(amount % 100000000).toString().padLeft(8, '0')}\u00a0ZEC',
                 );
                 final numberBoxes = valueParagraph.getBoxesForSelection(
                   TextSelection(
                     baseOffset: 0,
-                    extentOffset: value.indexOf(' ZEC'),
+                    extentOffset: value.indexOf('\u00a0ZEC'),
                   ),
                 );
                 expect(
