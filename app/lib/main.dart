@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'data/account_service.dart';
+import 'data/app_appearance.dart';
 import 'data/account_display_name.dart';
 import 'data/address_service.dart';
 import 'data/camera_service.dart';
@@ -17,17 +20,21 @@ import 'data/signer_network.dart';
 import 'data/presentation_preferences_service.dart';
 import 'data/setup_metadata_service.dart';
 import 'ui/app_controller.dart';
+import 'ui/app_appearance_controller.dart';
 import 'ui/connection_state_controller.dart';
 import 'ui/app_theme.dart';
 import 'ui/product_shell.dart';
 import 'ui/qr_camera.dart';
 import 'ui/vault_controller.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final appearance = AppAppearanceController(PlatformAppAppearanceStore());
+  await appearance.load();
   runApp(
     VaultApp(
       controller: VaultController(PlatformNativeService()),
+      appearance: appearance,
       accountDisplayNameStore: PlatformAccountDisplayNameStore(),
       setupMetadataService: PlatformSetupMetadataService(),
     ),
@@ -39,6 +46,7 @@ class VaultApp extends StatefulWidget {
     super.key,
     required this.controller,
     this.cameraBuilder,
+    this.appearance,
     this.startInSyntheticReview = false,
     this.vaultService,
     this.networkService,
@@ -59,6 +67,7 @@ class VaultApp extends StatefulWidget {
   });
 
   final VaultController controller;
+  final AppAppearanceController? appearance;
   final CameraBuilder? cameraBuilder;
   final bool startInSyntheticReview;
   final VaultService? vaultService;
@@ -83,6 +92,9 @@ class VaultApp extends StatefulWidget {
 }
 
 class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
+  late final _appearance =
+      widget.appearance ??
+      AppAppearanceController(PlatformAppAppearanceStore());
   late final _connectionState = ConnectionStateController(
     widget.connectionStateService ?? const PlatformConnectionStateService(),
   );
@@ -112,6 +124,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    if (!_appearance.loaded) unawaited(_appearance.load());
     WidgetsBinding.instance.addObserver(this);
     _connectionState.onLifecycle(
       WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.detached,
@@ -140,22 +153,29 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _connectionState.dispose();
+    _appearance.dispose();
     _appController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Vizor Vault',
-      debugShowCheckedModeBanner: false,
-      theme: buildAppTheme(Brightness.light),
-      darkTheme: buildAppTheme(Brightness.dark),
-      themeMode: ThemeMode.system,
-      home: ProductShell(
-        controller: _appController,
-        connectionState: _connectionState,
-        cameraBuilder: widget.cameraBuilder,
+    return ListenableBuilder(
+      listenable: _appearance,
+      builder: (context, _) => AppAppearanceScope(
+        controller: _appearance,
+        child: MaterialApp(
+          title: 'Vizor Vault',
+          debugShowCheckedModeBanner: false,
+          theme: buildAppTheme(Brightness.light),
+          darkTheme: buildAppTheme(Brightness.dark),
+          themeMode: _appearance.themeMode,
+          home: ProductShell(
+            controller: _appController,
+            connectionState: _connectionState,
+            cameraBuilder: widget.cameraBuilder,
+          ),
+        ),
       ),
     );
   }

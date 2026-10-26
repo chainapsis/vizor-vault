@@ -1,0 +1,220 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/app_appearance.dart';
+import 'package:vault/data/qr_auto_close_service.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/signer_network.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_appearance_controller.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/uiux_round1_capture.dart';
+
+class _Appearance implements AppAppearanceStore {
+  _Appearance(this.value);
+  AppAppearance value;
+  @override
+  Future<AppAppearance> read() async => value;
+  @override
+  Future<void> write(AppAppearance value) async => this.value = value;
+}
+
+class _Names implements AccountDisplayNameStore {
+  @override
+  Future<AccountDisplayName?> load() async =>
+      AccountDisplayName.defaultAccount0;
+  @override
+  Future<void> save(AccountDisplayName value) async {}
+  @override
+  Future<void> clear() async {}
+}
+
+class _Qr implements QrAutoCloseService {
+  @override
+  Future<QrAutoClosePreference> read() async => const QrAutoClosePreference(
+    enabled: false,
+    revision: 1,
+    retryRequired: false,
+  );
+  @override
+  Future<void> cancel(String id) async {}
+  @override
+  Future<QrAutoCloseResult> set(
+    String id, {
+    required bool enabled,
+    required int expectedRevision,
+  }) => throw UnimplementedError();
+}
+
+void main() {
+  const enabled = bool.fromEnvironment('UIUX_ROUND5_CAPTURE');
+  const views = <CaptureViewport>[
+    (
+      name: '375x812-light',
+      size: Size(375, 812),
+      textScale: 1,
+      brightness: Brightness.light,
+    ),
+    (
+      name: '375x812-dark',
+      size: Size(375, 812),
+      textScale: 1,
+      brightness: Brightness.dark,
+    ),
+    (
+      name: '320x568-200-light',
+      size: Size(320, 568),
+      textScale: 2,
+      brightness: Brightness.light,
+    ),
+    (
+      name: '320x568-200-dark',
+      size: Size(320, 568),
+      textScale: 2,
+      brightness: Brightness.dark,
+    ),
+  ];
+  if (!enabled) {
+    test(
+      'R5 theme changed captures are opt-in',
+      () {},
+      skip: 'Use UIUX_ROUND5_CAPTURE=true',
+    );
+    return;
+  }
+  setUpAll(loadCaptureFonts);
+  for (final view in views) {
+    testWidgets('R5 explicit theme against opposite OS ${view.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(
+        tester,
+        view,
+        safeArea: true,
+        devicePixelRatio: 3,
+      );
+      final os = view.brightness == Brightness.light
+          ? Brightness.dark
+          : Brightness.light;
+      tester.platformDispatcher.platformBrightnessTestValue = os;
+      final epoch = signerNetworkState.epoch + 1;
+      const channel = MethodChannel('com.chainapsis.seal/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'networkState') {
+          return {'version': 1, 'network': 1, 'epoch': epoch};
+        }
+        if (call.method == 'appVersion') {
+          return {'version': 1, 'name': 'R5 host', 'build': 'appearance'};
+        }
+        throw MissingPluginException(call.method);
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await verifyNativeSignerNetwork();
+      final appearance = AppAppearanceController(
+        _Appearance(
+          view.brightness == Brightness.light
+              ? AppAppearance.light
+              : AppAppearance.dark,
+        ),
+      );
+      await appearance.load();
+      final signer = VaultController(CustodyObservationNative());
+      final app = AppController(
+        signer,
+        qrAutoCloseService: _Qr(),
+        accountDisplayNameStore: _Names(),
+        passphraseService: PassphraseFake(),
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        ),
+        initialStage: AppStage.shell,
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+        appearance.dispose();
+      });
+      await app.refreshInventory();
+      await app.runCapabilityProbe();
+      await app.refreshAccountName();
+      app.selectSection(AppSection.settings);
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: ListenableBuilder(
+            listenable: appearance,
+            builder: (context, _) => AppAppearanceScope(
+              controller: appearance,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(Brightness.light),
+                darkTheme: buildAppTheme(Brightness.dark),
+                themeMode: appearance.themeMode,
+                home: ProductShell(controller: app),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        Theme.of(tester.element(find.byType(Scaffold).first)).brightness,
+        view.brightness,
+      );
+      Future<void> capture(String id) => captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: id,
+        viewport: view,
+        primaryControls: const ['Theme'],
+        devicePixelRatio: 3,
+        evidence: {
+          'osBrightness': os.name,
+          'selectedAppearance': appearance.value.name,
+          'nativeRuntime': false,
+        },
+      );
+      await capture('settings-appearance');
+      await tester.ensureVisible(find.text('Theme'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Theme'));
+      await tester.pumpAndSettle();
+      await capture('settings-theme-sheet');
+      expect(find.text('System'), findsOneWidget);
+      expect(find.text('Light').evaluate().isNotEmpty, isTrue);
+      expect(find.text('Dark').evaluate().isNotEmpty, isTrue);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Remove wallet from this phone'),
+        180,
+      );
+      await tester.pumpAndSettle();
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'settings-appearance-bottom',
+        viewport: view,
+        primaryControls: const ['Remove wallet from this phone'],
+        devicePixelRatio: 3,
+        evidence: {
+          'osBrightness': os.name,
+          'selectedAppearance': appearance.value.name,
+          'nativeRuntime': false,
+        },
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+}

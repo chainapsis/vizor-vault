@@ -679,6 +679,79 @@ final class VaultTests: XCTestCase {
   }
 
   #if VAULT_NATIVE_POLISH_CAPTURE
+  func testPolishRoundFiveNativeThemePresentation() throws {
+    for mode in IOSAppAppearance.allCases {
+      for dense in [false, true] {
+        let suite = "public-theme-capture-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = IOSAppAppearanceStore(defaults: defaults)
+        XCTAssertTrue(store.write(mode))
+        let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+          testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
+        onMain { coordinator.didBecomeActive() }; create(coordinator)
+        let shown = expectation(description: "empty public input theme shown")
+        let done = expectation(description: "empty public input theme closed")
+        var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
+        var profile: NativePolishCapture.Profile!, osStyle: UIUserInterfaceStyle = .unspecified
+        try polishOnMain {
+          let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+          osStyle = scene.traitCollection.userInterfaceStyle
+          XCTAssertTrue(osStyle == .light || osStyle == .dark)
+          let resolved = mode == .system ? osStyle : mode.style
+          profile = try XCTUnwrap(NativePolishCapture.profiles.first {
+            $0.style == resolved && ($0.category == .accessibilityLarge) == dense
+          })
+          previous = scene.windows.first { $0.isKeyWindow }
+          let presenter = UIViewController()
+          window = UIWindow(windowScene: scene); window.rootViewController = presenter
+          store.apply(to: window); window.makeKeyAndVisible()
+          controller = IOSPassphraseViewController(id: "public-theme-input", coordinator: coordinator,
+            storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
+          controller.setTestCapture { .safe }; controller.testFocus = { _ in }
+          presenter.present(controller, animated: false) { shown.fulfill() }
+        }
+        wait(for: [shown], timeout: 8)
+        try polishOnMain {
+          XCTAssertEqual(window.overrideUserInterfaceStyle, mode.style)
+          XCTAssertTrue(controller.testFirstField.text?.isEmpty != false)
+          XCTAssertTrue(coordinator.isBusy)
+          try NativePolishCapture.record("theme-" + mode.rawValue + "-empty-passphrase", profile: profile,
+            controller: controller, test: self, setAppearance: false)
+          XCTAssertEqual(controller.overrideUserInterfaceStyle, .unspecified)
+          let resolved = mode == .system ? osStyle : mode.style
+          XCTAssertEqual(controller.traitCollection.userInterfaceStyle, resolved)
+          IOSScanPreviewHost.installPrivacyCover(in: window)
+          let cover = try XCTUnwrap(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+          XCTAssertEqual(cover.alpha, 1); XCTAssertFalse(cover.isHidden)
+          let format = UIGraphicsImageRendererFormat(); format.scale = 3
+          let image = UIGraphicsImageRenderer(bounds: CGRect(x: 0, y: 0,
+            width: profile.width, height: profile.height), format: format).image { _ in
+              cover.drawHierarchy(in: CGRect(x: 0, y: 0, width: profile.width, height: profile.height),
+                afterScreenUpdates: true)
+            }
+          let attachment = XCTAttachment(image: image)
+          attachment.name = "theme-" + mode.rawValue + "-privacy-cover-" + profile.name + ".png"
+          attachment.lifetime = .keepAlways; add(attachment)
+          let observation: [String: Any] = ["mode": mode.rawValue, "osStyle": osStyle.rawValue,
+            "windowOverride": window.overrideUserInterfaceStyle.rawValue,
+            "resolvedStyle": controller.traitCollection.userInterfaceStyle.rawValue,
+            "profile": profile.name, "syntheticCaptureSafety": true, "osPrompt": false,
+            "emptyInputOnly": true, "sameController": window.rootViewController?.presentedViewController === controller,
+            "ownerStillPresent": coordinator.isBusy, "coverAlpha": cover.alpha]
+          let receipt = XCTAttachment(data: try JSONSerialization.data(withJSONObject: observation,
+            options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
+          receipt.name = "theme-observation-" + mode.rawValue + "-" + profile.name + ".json"
+          receipt.lifetime = .keepAlways; add(receipt)
+          controller.close()
+        }
+        wait(for: [done], timeout: 8)
+        onMain { window.isHidden = true; previous?.makeKeyAndVisible() }
+      }
+    }
+  }
+
   func testPolishRoundFivePassphraseFailurePresentation() throws {
     for profile in NativePolishCapture.profiles {
       for (label, status) in [("cancelled", errSecUserCanceled), ("denied", errSecAuthFailed),
@@ -3403,6 +3476,72 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
     XCTAssertEqual(sessions.passphraseCancels, 1)
     onMain { window.isHidden = true; previous?.makeKey() }
+  }
+
+  func testAppAppearanceAcceptsOnlyTheExactPublicContract() {
+    XCTAssertNotNil(IOSAppAppearanceCommand.parse(method: "appAppearanceRead", arguments: ["version": 1]))
+    for mode in IOSAppAppearance.allCases {
+      guard case .write(let actual)? = IOSAppAppearanceCommand.parse(
+        method: "appAppearanceWrite", arguments: ["version": 1, "theme": mode.rawValue]) else {
+        XCTFail("Expected exact appearance write"); continue
+      }
+      XCTAssertEqual(actual, mode)
+    }
+    for arguments: [String: Any] in [
+      ["version": true, "theme": "dark"], ["version": 1.0, "theme": "dark"],
+      ["version": 1, "theme": "other"], ["version": 1, "theme": 0],
+      ["version": 1, "theme": "dark", "network": 0], ["theme": "dark"],
+    ] {
+      XCTAssertNil(IOSAppAppearanceCommand.parse(method: "appAppearanceWrite", arguments: arguments))
+    }
+    XCTAssertNil(IOSAppAppearanceCommand.parse(method: "appAppearanceRead",
+      arguments: ["version": 1, "theme": "dark"]))
+  }
+
+  func testAppAppearanceIsAppWideAndPersistsTheExactThemeKey() throws {
+    let suite = "public-appearance-" + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = IOSAppAppearanceStore(defaults: defaults)
+    XCTAssertEqual(store.read(), .system)
+    for mode in IOSAppAppearance.allCases {
+      XCTAssertTrue(store.write(mode))
+      XCTAssertEqual(defaults.string(forKey: "vault_ui_theme"), mode.rawValue)
+      XCTAssertEqual(IOSAppAppearanceStore(defaults: defaults).read(), mode)
+    }
+    XCTAssertEqual(Set(defaults.persistentDomain(forName: suite)!.keys), ["vault_ui_theme"])
+  }
+
+  func testAppAppearanceOnlyRecolorsTheSameWindowAndOpaquePrivacyCover() throws {
+    let suite = "public-appearance-window-" + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = IOSAppAppearanceStore(defaults: defaults)
+    onMain {
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+      let controller = UIViewController()
+      controller.view.backgroundColor = IOSRecoveryStyle.ground
+      window.rootViewController = controller
+      let appearance = IOSPrivacyCoverAppearance()
+      let tag = IOSScanPreviewHost.privacyCoverTag
+      appearance.install(in: window, tag: tag)
+      let cover = window.viewWithTag(tag)!
+      for mode in [IOSAppAppearance.light, .dark, .system] {
+        XCTAssertTrue(store.write(mode)); store.apply(to: window)
+        XCTAssertEqual(window.overrideUserInterfaceStyle, mode.style)
+        XCTAssertTrue(window.rootViewController === controller)
+        XCTAssertTrue(window.viewWithTag(tag) === cover)
+        XCTAssertEqual(cover.alpha, 1)
+        XCTAssertFalse(cover.isHidden)
+        XCTAssertTrue(cover.isUserInteractionEnabled)
+        XCTAssertTrue(cover.superview === window)
+        if mode != .system {
+          let selectedTraits = UITraitCollection(userInterfaceStyle: mode.style)
+          XCTAssertEqual(controller.view.backgroundColor?.resolvedColor(with: window.traitCollection),
+            IOSRecoveryStyle.ground.resolvedColor(with: selectedTraits))
+        }
+      }
+    }
   }
 
   func testPassphraseInputErrorsRestoreFieldsAndFocusWithoutProtectedRead() throws {

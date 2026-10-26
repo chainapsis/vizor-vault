@@ -1385,6 +1385,18 @@ final class NativeBridge {
       result(Self.flutterError(code: "vault_busy", message: "Finish changing the QR setting first.")); return
     }
     switch call.method {
+    case "appAppearanceRead", "appAppearanceWrite":
+      guard let command = IOSAppAppearanceCommand.parse(method: call.method, arguments: call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid appearance setting.")); return
+      }
+      let store = IOSAppAppearanceStore.shared
+      if case .write(let theme) = command {
+        guard store.write(theme) else {
+          result(Self.flutterError(code: "app_appearance_unavailable", message: "Theme could not be saved.")); return
+        }
+      }
+      store.applyToWindows()
+      result(["version": 1, "theme": store.read().rawValue])
     case "startUnifiedScan":
       guard let request = IOSUnifiedScanCommand.parse(
         method: call.method, arguments: call.arguments) else {

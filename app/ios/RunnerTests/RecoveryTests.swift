@@ -17,14 +17,15 @@ enum NativePolishCapture {
     Profile(name: "dense-light", width: 320, height: 568, style: .light, category: .accessibilityLarge),
     Profile(name: "dense-dark", width: 320, height: 568, style: .dark, category: .accessibilityLarge),
   ]
-  static func apply(_ profile: Profile, to controller: UIViewController) {
-    controller.overrideUserInterfaceStyle = profile.style
+  static func apply(_ profile: Profile, to controller: UIViewController, setAppearance: Bool = true) {
+    if setAppearance { controller.overrideUserInterfaceStyle = profile.style }
     if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
     controller.view.frame = CGRect(x: 0, y: 0, width: profile.width, height: profile.height)
     controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
   }
-  static func record(_ id: String, profile: Profile, controller: UIViewController, test: XCTestCase) throws {
-    apply(profile, to: controller)
+  static func record(_ id: String, profile: Profile, controller: UIViewController, test: XCTestCase,
+                     setAppearance: Bool = true) throws {
+    apply(profile, to: controller, setAppearance: setAppearance)
     let view = controller.view!
     let descendants = NativeRecoveryTestUI.descendants(view)
     for (index, cell) in descendants.compactMap({ $0 as? IOSSecretWordCell }).enumerated() {

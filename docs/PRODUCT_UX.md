@@ -4,6 +4,17 @@ This specification defines the proposed product experience of the Android/iOS of
 
 Ordinary single-transaction signing and basic wallet tasks are primary. [CORE_TRANSACTION_CONTRACT.md](CORE_TRANSACTION_CONTRACT.md) includes native ZIP-317 Max, self payments, multiple inputs, zero/multiple change and Immediate Orchard-to-Ironwood migration. Private scheduled migration and its Orchard denomination split are deferred pending phone-to-phone QR measurements; no standalone split entry is included in this MVP. Multiple recipients share that transaction contract. Independent batches and linked TEX remain separate, with TEX lower priority. Prototype routes never grant native capabilities or establish app acceptance.
 
+## Appearance setting
+
+Settings includes **Theme** with System (default), Light and Dark. One non-secret
+app-wide preference survives reopening and is shared across networks and wallet
+contexts. A selection changes Flutter only after native storage acknowledges it;
+a failed save keeps the previous acknowledged mode and offers retry. System
+follows the phone's appearance. Native private views and the opaque privacy
+cover use the app's selected colors without another authentication or a new
+private operation. Capture, concealment and cleanup rules are unchanged. OS
+credential prompts and keyboards are not app-owned color surfaces.
+
 ## QR screen setting
 
 **Close QR screens automatically** is OFF by default and applies to new QR

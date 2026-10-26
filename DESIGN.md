@@ -66,6 +66,12 @@ Verify normal-text contrast at4.5:1 and large text/control edges at3:1 in the ac
 
 Use flat grouped surfaces, thin tonal rules and quiet address wells. Routine UI has no blurred backdrop, floating-card stack, ornamental brush border or large illustration; Home's horizon band in Imagery is the single exception. QR plates remain pure white with square black modules and the established quiet zone in both appearances.
 
+Settings offers **Theme: System / Light / Dark**, with System as the default.
+The non-secret choice applies across accounts and networks after native storage
+acknowledges it. Native private surfaces and the opaque privacy cover inherit
+the selected app colors without recreating a private operation. OS credential
+prompts and keyboards remain OS-owned surfaces.
+
 ## Layout and dimensions
 
 Use spacing4,8,12,16,24,32,48 and64. Phone content insets are24, reduced to20 at widths below360; every screen takes its inset from the single `HazeSpacing.pageInset` rule. Task content caps at640-680. Buttons have a minimum56 height; close/icon actions have at least48 targets with24 icons. Routine control radius is14, grouped surfaces16, and the same action shape is used on Welcome. Heights are minimums; text may grow.

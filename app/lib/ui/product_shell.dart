@@ -14,6 +14,8 @@ import 'account_name_editor.dart';
 import 'action_dock.dart';
 import 'address_screen.dart';
 import 'app_controller.dart';
+import 'app_appearance_controller.dart';
+import 'app_appearance_sheet.dart';
 import 'connection_state_controller.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
@@ -1309,6 +1311,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
           ]),
+          if (AppAppearanceScope.maybeOf(context) case final appearance?)
+            _group(context, 'Appearance', [
+              HazeSettingsRow(
+                label: 'Theme',
+                value: appearance.label,
+                showChevron: true,
+                onTap:
+                    controller.busy ||
+                        controller.accountNames.busy ||
+                        appearance.busy
+                    ? null
+                    : () => showAppAppearanceSheet(context, appearance),
+              ),
+            ]),
           _group(context, 'Protection', [
             HazeSettingsRow(
               label: 'Protected by',
