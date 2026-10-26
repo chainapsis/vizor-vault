@@ -1864,6 +1864,49 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testSigningRoundHiddenAcknowledgementPreservesNetworkCauseAndCleanup() {
+    onMain {
+      for (status, expected): (UInt32, IOSVaultFailure) in [
+        (5, .expired), (11, .networkMismatch), (3, .native), (9, .native), (99, .native)
+      ] {
+        let id = String(repeating: "a", count: 64)
+        let gate = IOSVaultStorageGate()
+        let owner = try! gate.reserveOwner()
+        var cancelled = 0
+        var completions = 0
+        var observed: IOSVaultFailure?
+        var events: [[String: Any]] = []
+        let coordinator = IOSSigningRoundCoordinator(
+          foreground: { true },
+          acknowledge: { _, done in
+            var result = VaultRoundHiddenAcknowledgeResult(); result.status = status
+            done(result)
+          },
+          review: { _, _, _, done in XCTFail("Failed intake must not review"); done(.failure(.native)) },
+          finish: { _, _, _, _, _, done in XCTFail("Failed intake must not authenticate/sign"); done(.failure(.native)) },
+          redisplay: { _, _, _, _, done in XCTFail("Failed intake must not redisplay"); done(.failure(.native)) },
+          frame: { _, _, _, _, _, _, _, done in XCTFail("Failed intake must not display"); done(.failure(.native)) },
+          cancelIntake: { _ in cancelled += 1; return 0 }, concealRequest: { _ in XCTFail("No review token"); return 0 },
+          terminalCancel: { _ in XCTFail("No signed terminal token"); return 0 }, clearCamera: { _ in },
+          makeAlias: { String(repeating: "b", count: 64) }, event: { events.append($0) }
+        )
+        let adopted = try! coordinator.adopt(id: id, begin: self.roundScan(10), storageOwner: owner).get()
+        _ = coordinator.acceptFrame(self.roundScan(10, state: 3, unique: 1, expected: 1), handle: adopted.handle)
+        XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, result: self.roundHidden(11), completeCamera: { true }))
+        coordinator.acknowledgeHidden(id: id, handle: adopted.handle) { result in
+          completions += 1; observed = result.failure
+        }
+        XCTAssertEqual(observed, expected, "Native status \(status)")
+        XCTAssertEqual(completions, 1); XCTAssertEqual(cancelled, 1)
+        XCTAssertFalse(coordinator.hasOwner); XCTAssertFalse(coordinator.hasCleanupFault)
+        XCTAssertFalse(owner.isCurrent)
+        let code = expected.channelCode.replacingOccurrences(of: "vault_", with: "")
+        XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String, code)
+        let fresh = try! gate.reserveOwner(); fresh.close()
+      }
+    }
+  }
+
   func testSigningRoundHiddenAcknowledgementRequiresCurrentStageAlias() {
     onMain {
       let id = String(repeating: "a", count: 64)

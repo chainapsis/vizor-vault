@@ -770,6 +770,7 @@ internal class AndroidSigningRoundAdapter(
     private fun statusCode(status: Int): VaultFailureCode = when (status) {
         4 -> VaultFailureCode.BUSY
         5 -> VaultFailureCode.EXPIRED
+        11 -> VaultFailureCode.NETWORK_MISMATCH
         13 -> VaultFailureCode.RESOURCE_LIMIT
         19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
         20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY

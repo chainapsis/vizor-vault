@@ -197,6 +197,28 @@ class SigningRoundAdapterTest {
         }
     }
 
+    @Test fun hiddenAcknowledgementPreservesNetworkCauseAndOtherFailureCleanup() {
+        for ((status, expected) in listOf(5 to VaultFailureCode.EXPIRED,
+            11 to VaultFailureCode.NETWORK_MISMATCH, 3 to VaultFailureCode.NATIVE,
+            9 to VaultFailureCode.NATIVE, 99 to VaultFailureCode.NATIVE)) {
+            val f = Fixture(); f.native.hiddenStatus = status
+            val alias = f.capture()
+            var result: Result<Map<String, Any?>>? = null
+            f.coordinator.acknowledgeHidden(f.id, alias) { result = it }; f.scheduler.drain()
+            assertEquals("native status $status", expected, (result!!.exceptionOrNull() as VaultFailure).code)
+            assertEquals(0, f.protected.reads)
+            assertEquals(0, f.native.approvals); assertEquals(0, f.native.displays)
+            assertEquals(1, f.native.cancellations)
+            assertFalse(f.coordinator.hasOwner)
+            assertFalse(f.coordinator.hasCleanupFault)
+            f.native.hiddenStatus = 0
+            val next = f.coordinator.start(f.id).getOrThrow()
+            assertNotEquals(alias, next.handle)
+            f.coordinator.cancelScan(f.id, next.handle) {}; f.scheduler.drain()
+            assertFalse(f.coordinator.hasOwner)
+        }
+    }
+
     @Test fun unifiedReadyUsesTheObservedStopAndWaitsForSelectedHiddenWithoutReplaying() {
         val f = Fixture()
         val capture = CameraAdmission(1, 2, "cc".repeat(32), 0, CameraPurpose.UNIFIED)

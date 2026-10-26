@@ -2275,7 +2275,12 @@ final class IOSSigningRoundCoordinator {
       guard native.status == 0,
             let observedLifetime = IOSQrLifetime.capture(
               kind: native.lifetime_kind, remainingMs: native.remaining_ms, now: self.now()) else {
-        let failure: IOSVaultFailure = native.status == 5 ? .expired : .native
+        let failure: IOSVaultFailure
+        switch native.status {
+        case 5: failure = .expired
+        case 11: failure = .networkMismatch
+        default: failure = .native
+        }
         if failure == .expired { completion(.failure(failure)); self.terminateCurrent(failure) }
         else { self.rollbackStage(current, stage: stage, failure: failure) }
         return
