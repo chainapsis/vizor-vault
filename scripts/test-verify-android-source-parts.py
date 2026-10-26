@@ -99,6 +99,25 @@ class AndroidSourcePartTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "inventory"):
                 API["verify_apk"](apk, files)
 
+    def test_neutral_limit_rejection_observes_home_without_a_request_close(self):
+        source = (ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt").read_text()
+        lane = source.split("private fun runSourcePartBoundary(", 1)[1].split("\n    private fun", 1)[0]
+        scan = lane.split('stage = "source-part boundary ${scenario.wireName} scan"', 1)[1]
+        rejection = scan.split("if (scenario == SourcePartBoundaryScenario.OVER_SOURCE_LIMIT) {", 1)[1].split("} else {", 1)[0]
+        self.assertIn(
+            '"This request exceeds the supported limits. Return to your wallet app to prepare a new request."',
+            rejection,
+        )
+        self.assertIn("awaitAppFaultRetired(activity)", rejection)
+        self.assertIn("awaitSharedSpendHome()", rejection)
+        self.assertLess(rejection.index("awaitFlutter("), rejection.index("awaitSharedSpendHome()"))
+        self.assertNotIn("clickFlutter(", rejection)
+        home = source.split("private fun awaitSharedSpendHome(", 1)[1].split("\n    private fun", 1)[0]
+        self.assertIn('awaitFlutterActions("Scan request", "Connect a wallet app")', home)
+        self.assertIn("activity.lastInventoryState == VaultInventoryState.LOCKED", home)
+        self.assertIn('runtime.getInt("ownerCount") == 0', home)
+        self.assertIn('!runtime.getBoolean("cleanupFault")', home)
+
     def test_cleanup_poll_reuses_await_main_dispatch(self):
         source = (ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt").read_text()
         await_body = source.split("private fun await(predicate:", 1)[1].split("\n    private fun", 1)[0]

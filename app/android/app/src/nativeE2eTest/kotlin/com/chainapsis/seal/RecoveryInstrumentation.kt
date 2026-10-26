@@ -1338,10 +1338,9 @@ class RecoveryInstrumentation : Instrumentation() {
             var reviewMatched = false
             if (scenario == SourcePartBoundaryScenario.OVER_SOURCE_LIMIT) {
                 awaitFlutter(
-                    "Return to your wallet app to prepare a new request.",
+                    "This request exceeds the supported limits. Return to your wallet app to prepare a new request.",
                 )
                 awaitAppFaultRetired(activity)
-                clickFlutter("Close request")
                 awaitSharedSpendHome()
             } else {
                 awaitFlutter("Review transactions")
