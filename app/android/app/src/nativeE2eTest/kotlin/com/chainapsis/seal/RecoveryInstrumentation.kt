@@ -3132,17 +3132,86 @@ class RecoveryInstrumentation : Instrumentation() {
         check(total in 1..32 && expected.length() == total)
         val frames = org.json.JSONArray()
         val captureAttempts = org.json.JSONArray()
+        val transitionTrace = org.json.JSONArray()
+        val transitionEvents = mutableSetOf<Triple<String, Int, Int>>()
+        val transitionStartedAt = SystemClock.elapsedRealtime()
         signingRoundFrameCaptureProgress = progress
             .put("frameCount", total)
             .put("attempts", captureAttempts)
+            .put("transitionTrace", transitionTrace)
+            .put("transitionTraceTruncated", false)
+        fun traceTransition(
+            event: String,
+            observed: Pair<Int, Int>?,
+            expectedOrdinal: Int = 0,
+            transition: Int = 0,
+            captureIndex: Int = 0,
+            completed: Boolean = false,
+        ) {
+            if (transitionTrace.length() >= 64) {
+                progress.put("transitionTraceTruncated", true)
+                return
+            }
+            if (!transitionEvents.add(Triple(event, transition, captureIndex))) return
+            // Read the same existing test-visible state as the native reference
+            // observer. Missing state is unavailable, never a new native query.
+            val nativeIdle = mainValue {
+                runCatching {
+                    val delegate = MainActivity::class.java.getDeclaredField("sharedSpends\$delegate")
+                        .apply { isAccessible = true }.get(activity) as Lazy<*>
+                    if (!delegate.isInitialized()) return@runCatching null
+                    val coordinator = delegate.value ?: return@runCatching null
+                    val rounds = coordinator.javaClass.getDeclaredField("rounds")
+                        .apply { isAccessible = true }.get(coordinator) ?: return@runCatching null
+                    val operation = rounds.javaClass.getDeclaredField("operation")
+                        .apply { isAccessible = true }.get(rounds) ?: return@runCatching null
+                    !operation.javaClass.getDeclaredField("frameRunning")
+                        .apply { isAccessible = true }.getBoolean(operation)
+                }.getOrNull()
+            }
+            val entry = JSONObject()
+                .put("event", event)
+                .put("elapsedMs", SystemClock.elapsedRealtime() - transitionStartedAt)
+                .put("observed", observed != null)
+                .put("expectedOrdinal", expectedOrdinal)
+                .put("transition", transition)
+                .put("captureIndex", captureIndex)
+                .put("completed", completed)
+                .put("nativeFrameIdleAvailable", nativeIdle != null)
+            observed?.let { entry.put("ordinal", it.first).put("count", it.second) }
+            nativeIdle?.let { entry.put("nativeFrameIdle", it) }
+            transitionTrace.put(entry)
+        }
+        fun observeOrdinal() = current()?.let { it.first to it.second }
+        fun awaitOrdinal(event: String, expectedOrdinal: Int, transition: Int = 0, captureIndex: Int = 0) {
+            stage = "signing-round capture $event ordinal await expected=$expectedOrdinal count=$total transition=$transition captureIndex=$captureIndex"
+            traceTransition("$event-await-enter", observeOrdinal(), expectedOrdinal, transition, captureIndex)
+            var lastObserved: Pair<Int, Int>? = null
+            var completed = false
+            try {
+                await {
+                    val observed = current()
+                    lastObserved = observed?.let { it.first to it.second }
+                    observed?.let { it.first == expectedOrdinal && it.second == total } == true
+                }
+                completed = true
+            } finally {
+                traceTransition("$event-await-observed", lastObserved, expectedOrdinal, transition, captureIndex, completed)
+            }
+        }
         if (total > 1) {
+            traceTransition("pause-before", observeOrdinal())
             clickFlutter("Pause QR")
+            traceTransition("pause-returned", observeOrdinal())
             var transitions = 0
             while (current()?.first != 1 && transitions < total) {
-                val ordinal = current()?.first ?: error("Missing paused signing-round response ordinal")
+                val observed = current() ?: error("Missing paused signing-round response ordinal")
+                val ordinal = observed.first
                 val next = if (ordinal == total) 1 else ordinal + 1
+                traceTransition("normalize-next-before", ordinal to observed.second, next, transitions)
                 clickFlutter("Next frame")
-                await { current()?.let { it.first == next && it.second == total } == true }
+                traceTransition("normalize-next-returned", observeOrdinal(), next, transitions)
+                awaitOrdinal("normalize", next, transition = transitions)
                 transitions += 1
             }
             check(current()?.let { it.first to it.second } == (1 to total))
@@ -3151,7 +3220,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         try {
             for (index in 1..total) {
-                await { current()?.let { it.first == index && it.second == total } == true }
+                awaitOrdinal("capture-index", index, captureIndex = index)
                 val expectedFrame = expected.getString(index - 1)
                 var matched: JSONObject? = null
                 for (attemptIndex in 0 until 30) {
@@ -3227,8 +3296,10 @@ class RecoveryInstrumentation : Instrumentation() {
                     "Displayed signing-round response pixels did not match paused frame $index of $total"
                 }
                 if (index < total) {
+                    traceTransition("capture-next-before", observeOrdinal(), index + 1, captureIndex = index)
                     clickFlutter("Next frame")
-                    await { current()?.let { it.first == index + 1 && it.second == total } == true }
+                    traceTransition("capture-next-returned", observeOrdinal(), index + 1, captureIndex = index)
+                    awaitOrdinal("capture-next", index + 1, captureIndex = index)
                 }
             }
         } finally {
