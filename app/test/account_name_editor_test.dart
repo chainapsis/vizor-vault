@@ -159,12 +159,23 @@ void main() {
     expect(store.saves, 0);
   });
 
-  testWidgets('reset waits for native-bound metadata removal', (tester) async {
+  testWidgets('reset remains a draft until Save acknowledges native removal', (
+    tester,
+  ) async {
     await tester.runAsync(() => controller.saveLocalInput('Travel'));
     final pending = Completer<void>();
     store.onClear = () => pending.future;
     await host(tester);
     await tester.tap(find.text('Use Account 0'));
+    await flushEditor(tester);
+    expect(store.clears, 0);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '',
+    );
+    expect(controller.homeLabel, 'Travel (Account 0)');
+    expect(outcomes, isEmpty);
+    await tester.tap(find.text('Save'));
     await flushEditor(tester);
     expect(store.clears, 1);
     expect(controller.homeLabel, 'Travel (Account 0)');

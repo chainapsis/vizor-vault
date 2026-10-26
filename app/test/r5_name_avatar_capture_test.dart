@@ -1,0 +1,402 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_avatar.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/passphrase_service.dart';
+import 'package:vault/data/qr_auto_close_service.dart';
+import 'package:vault/data/signer_network.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_controller.dart';
+
+import 'account_name_editor_test.dart' show EditorStore;
+import 'support/account_avatar_fakes.dart';
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/retirement_fakes.dart';
+import 'support/uiux_round1_capture.dart';
+
+const enabled = bool.fromEnvironment('R5_PROFILE_CAPTURE');
+const views = <CaptureViewport>[
+  (
+    name: 'light',
+    size: Size(375, 812),
+    textScale: 1,
+    brightness: Brightness.light,
+  ),
+  (
+    name: 'dark',
+    size: Size(375, 812),
+    textScale: 1,
+    brightness: Brightness.dark,
+  ),
+  (
+    name: 'dense_light',
+    size: Size(320, 568),
+    textScale: 2,
+    brightness: Brightness.light,
+  ),
+  (
+    name: 'dense_dark',
+    size: Size(320, 568),
+    textScale: 2,
+    brightness: Brightness.dark,
+  ),
+];
+final records = <Map<String, Object?>>[];
+final output = Directory(
+  const String.fromEnvironment(
+    'PROFILE_CAPTURE_DIRECTORY',
+    defaultValue: '../artifacts/name-avatar-ui-20261027/captures',
+  ),
+);
+
+final class _CatalogQrSetting implements QrAutoCloseService {
+  @override
+  Future<QrAutoClosePreference> read() async => const QrAutoClosePreference(
+    enabled: false,
+    revision: 1,
+    retryRequired: false,
+  );
+  @override
+  Future<QrAutoCloseResult> set(
+    String id, {
+    required bool enabled,
+    required int expectedRevision,
+  }) => Future.error(UnsupportedError('Capture never changes QR policy'));
+  @override
+  Future<void> cancel(String id) async {}
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    if (enabled) {
+      const channel = MethodChannel('com.chainapsis.seal/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'networkState') {
+          return {
+            'version': 1,
+            'network': 1,
+            'epoch': signerNetworkState.epoch + 1,
+          };
+        }
+        throw MissingPluginException();
+      });
+      await verifyNativeSignerNetwork();
+      messenger.setMockMethodCallHandler(channel, null);
+      await loadCaptureFonts();
+      output.createSync(recursive: true);
+    }
+  });
+  tearDownAll(() {
+    if (enabled) {
+      File('${output.path}/manifest.json').writeAsStringSync(
+        const JsonEncoder.withIndent('  ').convert({
+          'schema': 'vizor-vault.profile-capture-records.v1',
+          'scope': 'changed Settings name/avatar sheets and Home artwork only',
+          'source': const String.fromEnvironment(
+            'VAULT_CAPTURE_SOURCE_REVISION',
+            defaultValue: 'working-tree',
+          ),
+          'synthetic_only': true,
+          'native_visual': 'NOT_RUN',
+          'substitutes': 'Memory avatar/name/inventory/passphrase; QR preference OFF fixture; native version unavailable.',
+          'fixture_selected_network': 'mainnet via host networkState admission',
+          'note': 'Host inset simulation only; no OS keyboard, native channel or device rendering.',
+          'viewports': [
+            {
+              for (final v in views)
+                v.name: {
+                  'width': v.size.width,
+                  'height': v.size.height,
+                  'scale': v.textScale,
+                  'dpr': 3,
+                },
+            },
+          ],
+          'entries': records,
+        }),
+      );
+    }
+  });
+  for (final view in views) {
+    testWidgets('profile changed surfaces ${view.name}', (t) async {
+      configureCaptureViewport(t, view, safeArea: true, devicePixelRatio: 3);
+      final names = EditorStore()
+        ..stored = AccountDisplayName.fromLocalInput('Personal');
+      final avatars = MemoryAvatarStore()..stored = AccountAvatar.fern;
+      final passphrase = PassphraseFake();
+      final signer = VaultController(CustodyObservationNative());
+      final app = AppController(
+        signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        ),
+        networkService: RemovalNetworkService(),
+        qrAutoCloseService: _CatalogQrSetting(),
+        passphraseService: passphrase,
+        accountDisplayNameStore: names,
+        accountAvatarStore: avatars,
+      );
+      addTearDown(app.dispose);
+      addTearDown(signer.dispose);
+      Future<void> refreshVerified() async {
+        var done = false;
+        Object? failure;
+        unawaited(
+          app.refreshInventory().then(
+            (_) {
+              done = true;
+            },
+            onError: (Object e) {
+              done = true;
+              failure = e;
+            },
+          ),
+        );
+        for (var frame = 0; frame < 100 && !done; frame++) {
+          await t.pump(const Duration(milliseconds: 16));
+        }
+        expect(
+          done,
+          isTrue,
+          reason: 'Host controller inventory must settle within bounded frames',
+        );
+        expect(failure, isNull);
+      }
+
+      await refreshVerified();
+      final boundary = GlobalKey();
+      await t.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: buildAppTheme(view.brightness),
+            home: ListenableBuilder(
+              listenable: app,
+              builder: (c, _) => ProductShell(controller: app),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      Future<void> snapshot(
+        String id,
+        String state, {
+        bool sheet = false,
+        double keyboard = 0,
+      }) async {
+        final insets = sheet ? const [34.0, 48.0] : const [34.0];
+        for (final bottom in insets) {
+          t.view.viewPadding = FakeViewPadding(top: 47 * 3, bottom: bottom * 3);
+          t.view.padding = FakeViewPadding(
+            top: 47 * 3,
+            bottom: keyboard > 0 ? 0 : bottom * 3,
+          );
+          t.view.viewInsets = FakeViewPadding(bottom: keyboard * 3);
+          await t.pumpAndSettle();
+          await precacheVisibleImages(t);
+          final scrolls =
+              (sheet
+                      ? find.descendant(
+                          of: find.byType(BottomSheet),
+                          matching: find.byType(Scrollable),
+                        )
+                      : find.byType(Scrollable))
+                  .evaluate()
+                  .map((e) => (e as StatefulElement).state)
+                  .whereType<ScrollableState>()
+                  .map((s) => s.position)
+                  .where(
+                    (s) =>
+                        axisDirectionToAxis(s.axisDirection) == Axis.vertical,
+                  )
+                  .toList()
+                ..sort(
+                  (a, b) => b.maxScrollExtent.compareTo(a.maxScrollExtent),
+                );
+          final position = scrolls.firstOrNull;
+          final max = position?.maxScrollExtent ?? 0;
+          final stride = math.max(
+            16.0,
+            (position?.viewportDimension ?? view.size.height) * .75,
+          );
+          final offsets = <double>[0];
+          for (var x = stride; x < max; x += stride) {
+            offsets.add(x);
+          }
+          if (max > .5) offsets.add(max);
+          final files = <String>[];
+          for (var i = 0; i < offsets.length; i++) {
+            position?.jumpTo(offsets[i]);
+            await t.pumpAndSettle();
+            expect(t.takeException(), isNull);
+            if (sheet && i == offsets.length - 1) {
+              final footer = find.byKey(
+                ValueKey(
+                  id == 'settings-avatar-picker'
+                      ? 'avatar-cancel'
+                      : 'account-name-cancel',
+                ),
+              );
+              if (footer.evaluate().isNotEmpty) {
+                expect(footer.hitTestable(), findsOneWidget);
+                expect(
+                  t.getBottomRight(footer).dy,
+                  lessThanOrEqualTo(
+                    view.size.height - math.max(bottom, keyboard) + 1,
+                  ),
+                  reason:
+                      'Last action must stay fully above safe/keyboard inset',
+                );
+              }
+            }
+            final name =
+                '$id-$state-${view.name}-b${bottom.toInt()}-s${i + 1}.png';
+            final renderer =
+                boundary.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            await t.runAsync(() async {
+              final image = await renderer.toImage(pixelRatio: 3);
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              image.dispose();
+              File('${output.path}/$name')
+                  .writeAsBytesSync(bytes!.buffer.asUint8List());
+            });
+            files.add(name);
+          }
+          records.add({
+            'flow': id == 'home-ready' ? 'Home' : 'Settings',
+            'screen_id': id,
+            'state': state,
+            'viewport': view.name,
+            'bottom_view_padding': bottom,
+            'keyboard_inset': keyboard,
+            'full_extent': true,
+            'offsets': offsets,
+            'files': files,
+            'fake_native': true,
+            'name_saves': names.saves,
+            'avatar_saves': avatars.saves,
+          });
+          position?.jumpTo(0);
+        }
+        t.view.viewInsets = const FakeViewPadding();
+        t.view.padding = const FakeViewPadding(top: 141, bottom: 102);
+        t.view.viewPadding = const FakeViewPadding(top: 141, bottom: 102);
+        await t.pump();
+      }
+
+      Future<void> openRow(String label) async {
+        await t.ensureVisible(find.text(label));
+        await t.pump();
+        await t.tap(find.text(label));
+        await t.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsOneWidget);
+      }
+
+      Future<void> closeSheet() async {
+        await t.tap(find.byTooltip('Close').last);
+        await t.pumpAndSettle();
+      }
+
+      await snapshot('home-ready', 'selected-fern');
+      app.selectSection(AppSection.settings);
+      await t.pumpAndSettle();
+      await snapshot('settings', 'selected-fern');
+      await openRow('Name');
+      await snapshot('settings-name-edit', 'open', sheet: true);
+      await t.enterText(find.byType(TextField), 'Travel wallet');
+      await snapshot(
+        'settings-name-edit',
+        'draft-keyboard',
+        sheet: true,
+        keyboard: 260,
+      );
+      names.onSave = (_) async =>
+          throw StateError('Synthetic native ACK failure');
+      await t.ensureVisible(find.byKey(const ValueKey('account-name-save')));
+      await t.tap(find.byKey(const ValueKey('account-name-save')));
+      await t.pumpAndSettle();
+      await snapshot('settings-name-edit', 'save-error', sheet: true);
+      final namePending = Completer<void>();
+      names.onSave = (_) => namePending.future;
+      await t.ensureVisible(find.byKey(const ValueKey('account-name-save')));
+      await t.tap(find.byKey(const ValueKey('account-name-save')));
+      await t.pump();
+      await snapshot('settings-name-edit', 'saving', sheet: true);
+      namePending.complete();
+      await t.pump();
+      await t.pumpAndSettle();
+      await t.pump();
+      await t.pumpAndSettle();
+      await openRow('Name');
+      await snapshot('settings-name-edit', 'reopened-saved', sheet: true);
+      await closeSheet();
+      await openRow('Profile image');
+      await snapshot('settings-avatar-picker', 'open-fern', sheet: true);
+      for (final avatar in AccountAvatar.values) {
+        final choice = find.byKey(ValueKey('avatar-choice-${avatar.name}'));
+        await t.ensureVisible(choice);
+        await t.pump();
+        await t.tap(choice);
+        await snapshot(
+          'settings-avatar-picker',
+          'draft-${avatar.name}',
+          sheet: true,
+        );
+      }
+      avatars.onSave = (_) async =>
+          throw StateError('Synthetic native ACK failure');
+      await t.ensureVisible(find.byKey(const ValueKey('avatar-save')));
+      await t.tap(find.byKey(const ValueKey('avatar-save')));
+      await t.pumpAndSettle();
+      await snapshot('settings-avatar-picker', 'save-error', sheet: true);
+      final pending = Completer<void>();
+      avatars.onSave = (_) => pending.future;
+      await t.ensureVisible(find.byKey(const ValueKey('avatar-save')));
+      await t.tap(find.byKey(const ValueKey('avatar-save')));
+      await t.pump();
+      await snapshot('settings-avatar-picker', 'saving', sheet: true);
+      pending.complete();
+      await t.pumpAndSettle();
+      passphrase.selected = WalletContextKind.passphrase;
+      await refreshVerified();
+      await t.pumpAndSettle();
+      await snapshot('settings', 'hidden-disabled');
+      app.selectSection(AppSection.home);
+      await t.pumpAndSettle();
+      await snapshot('home-ready', 'hidden-default');
+      passphrase.selected = WalletContextKind.base;
+      avatars.onLoad = () async =>
+          throw StateError('Synthetic metadata read failure');
+      await refreshVerified();
+      app.selectSection(AppSection.settings);
+      await t.pumpAndSettle();
+      await snapshot('settings', 'read-error');
+      passphrase.selected = WalletContextKind.unavailable;
+      await refreshVerified();
+      await t.pumpAndSettle();
+      await snapshot('settings', 'context-unavailable');
+      await t.pumpWidget(const SizedBox.shrink());
+    }, skip: !enabled);
+  }
+}
