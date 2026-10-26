@@ -137,6 +137,7 @@ internal class AndroidVaultPresentationStore(
     private val identityPath = directory.resolve("identity.v1")
     private val aliasPath = directory.resolve("account-name.v1")
     private val setupPath = directory.resolve("setup-metadata.v1")
+    private val avatarPath = directory.resolve("account-avatar")
     private val qrAutoClosePath = directory.resolve("qr-auto-close.v1")
 
     @Synchronized
@@ -147,6 +148,7 @@ internal class AndroidVaultPresentationStore(
         // Once the new identity is durable, an old alias is already unusable.
         deleteIfExists(aliasPath)
         deleteSetupBestEffort()
+        deleteAvatarBestEffort()
         if (setup != null) writeAtomically(setupPath, SetupCodec.encode(identity, setup))
         syncDirectory()
         return identity
@@ -190,6 +192,48 @@ internal class AndroidVaultPresentationStore(
         val bytes = readBounded(setupPath, SetupCodec.BYTES) ?: return null
         return try { SetupCodec.decode(bytes, identity) }
         finally { bytes.fill(0) }
+    }
+
+    @Synchronized
+    fun readAvatar(identity: VaultPresentationIdentity): String? {
+        requireCurrent(identity)
+        val bytes = readAvatarBytes() ?: return null
+        return try { AvatarCodec.decode(bytes, identity) }
+        finally { bytes.fill(0) }
+    }
+
+    @Synchronized
+    fun writeAvatar(identity: VaultPresentationIdentity, avatar: String): String {
+        require(VaultAvatarId.isValid(avatar))
+        requireCurrent(identity)
+        readAvatarBytes()?.fill(0)
+        writeAtomically(avatarPath, AvatarCodec.encode(identity, avatar))
+        return avatar
+    }
+
+    private fun deleteAvatarBestEffort() {
+        try { deleteIfExists(avatarPath) }
+        catch (_: Exception) { }
+    }
+
+    private fun readAvatarBytes(): ByteArray? {
+        if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw VaultPresentationStorageException()
+        }
+        val attributes = try {
+            Files.readAttributes(avatarPath, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: NoSuchFileException) { return null }
+        if (!attributes.isRegularFile || attributes.size() !in 1..AvatarCodec.MAX_BYTES.toLong()) {
+            throw VaultPresentationStorageException()
+        }
+        val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+        return Files.newByteChannel(avatarPath, options).use { channel ->
+            val buffer = ByteBuffer.allocate(AvatarCodec.MAX_BYTES + 1)
+            while (buffer.hasRemaining() && channel.read(buffer) > 0) { }
+            buffer.flip()
+            if (buffer.remaining().toLong() != attributes.size()) throw VaultPresentationStorageException()
+            ByteArray(buffer.remaining()).also(buffer::get)
+        }
     }
 
     @Synchronized
@@ -254,6 +298,7 @@ internal class AndroidVaultPresentationStore(
         deleteIfExists(identityPath)
         deleteIfExists(aliasPath)
         deleteSetupBestEffort()
+        deleteAvatarBestEffort()
         if (Files.exists(directory)) syncDirectory()
     }
 
@@ -396,6 +441,24 @@ internal class AndroidVaultPresentationStore(
             if (length !in 1..VaultAccountName.MAX_UTF8_BYTES || bytes.size != 43 + length + 32) throw VaultPresentationStorageException()
             val name = bytes.copyOfRange(43, 43 + length).toString(StandardCharsets.UTF_8)
             return VaultAccountName.canonical(name)?.takeIf(String::isNotEmpty) ?: throw VaultPresentationStorageException()
+        }
+    }
+
+    private object AvatarCodec {
+        private val magic = "VZAVATR1".toByteArray(StandardCharsets.US_ASCII)
+        const val MAX_BYTES = 8 + 32 + 8 + 32
+        fun encode(identity: VaultPresentationIdentity, avatar: String): ByteArray {
+            val body = magic + identity.generation + avatar.toByteArray(StandardCharsets.US_ASCII)
+            return body + MessageDigest.getInstance("SHA-256").digest(body)
+        }
+        fun decode(bytes: ByteArray, identity: VaultPresentationIdentity): String? {
+            if (bytes.size !in 76..MAX_BYTES || !bytes.copyOfRange(0, 8).contentEquals(magic) ||
+                !MessageDigest.getInstance("SHA-256").digest(bytes.copyOfRange(0, bytes.size - 32))
+                    .contentEquals(bytes.copyOfRange(bytes.size - 32, bytes.size))) throw VaultPresentationStorageException()
+            val avatar = bytes.copyOfRange(40, bytes.size - 32).toString(StandardCharsets.US_ASCII)
+            if (!VaultAvatarId.isValid(avatar)) throw VaultPresentationStorageException()
+            // A revoked generation is absent even if best-effort unlink failed.
+            return avatar.takeIf { bytes.copyOfRange(8, 40).contentEquals(identity.generation) }
         }
     }
 
