@@ -11,6 +11,8 @@ import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
 import org.json.JSONArray
 import org.json.JSONObject
+import java.lang.ref.WeakReference
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -92,6 +94,88 @@ internal class E2EUnifiedCaptures {
     private var activeEvidence: JSONObject? = null
     private var firstFragment: String? = null
     private var nativeOperation: Any? = null
+    private val sourcePartGate = Any()
+    private val sourcePartRecords = mutableListOf<JSONObject>()
+    private var activeSourceParts: JSONObject? = null
+
+    fun sourcePartsSnapshot(): JSONArray = synchronized(sourcePartGate) {
+        JSONArray(sourcePartRecords.map { JSONObject(it.toString()) })
+    }
+
+    private fun sourcePartRebound(record: ScanCaptureRecord, consumer: CameraAdmission) {
+        synchronized(sourcePartGate) {
+            val item = activeSourceParts ?: return
+            check(record === activeRecord)
+            val binding = checkNotNull(record.selectedBinding)
+            check(binding.handle == consumer.handle && binding.id == record.source.id &&
+                binding.captureToken == record.source.admission.token &&
+                binding.viewId == record.source.admission.viewId &&
+                binding.captureGeneration == record.source.admission.generation &&
+                binding.rootGeneration == record.source.rootGeneration &&
+                binding.consumerEpoch == record.consumerEpoch && consumer.token == binding.captureToken &&
+                consumer.viewId == binding.viewId && consumer.generation == binding.captureGeneration &&
+                consumer.purpose == binding.purpose)
+            val snapshot = checkNotNull(record.selectedMailbox).read(binding, android.os.SystemClock.elapsedRealtime())
+            check(snapshot["status"] == "snapshot" && snapshot["phase"] == "scanning" &&
+                snapshot["revision"] == 1 && snapshot["consumed"] == false)
+            val progress = snapshot["progress"] as Map<*, *>
+            check(progress["uniqueFragments"] == 1)
+            check(!item.has("neutral"))
+            item.put("selectedHandle", binding.handle)
+                .put("selectedToken", binding.captureToken).put("selectedGeneration", binding.captureGeneration)
+                .put("selectedViewId", binding.viewId).put("selectedRootGeneration", binding.rootGeneration)
+                .put("consumerEpoch", binding.consumerEpoch)
+                .put("neutral", JSONObject(snapshot).put("ordinal", 1))
+        }
+    }
+
+    fun sourcePartFrameResult(record: ScanCaptureRecord, ordinal: Int, bytes: ByteArray) {
+        synchronized(sourcePartGate) {
+            val item = activeSourceParts ?: return
+            check(record === activeRecord && ordinal in 2..128 && bytes.size in 1..128 * 1024)
+            val parsed = JSONObject(bytes.toString(Charsets.UTF_8))
+            check(parsed.getString("handle") == item.getString("selectedHandle"))
+            val results = item.getJSONArray("selectedTailResults")
+            check(ordinal == results.length() + 2)
+            val result = JSONObject().put("ordinal", ordinal)
+                .put("handle", parsed.getString("handle")).put("ok", parsed.getBoolean("ok"))
+            for (key in listOf("status", "error", "uniqueFragments", "expectedFragments")) {
+                if (parsed.has(key)) result.put(key, parsed.get(key))
+            }
+            results.put(result)
+        }
+    }
+
+    private fun sourcePartReleased(record: ScanCaptureRecord, snapshot: Map<String, Any?>?, closure: JSONArray) {
+        val item = synchronized(sourcePartGate) {
+            val evidence = activeSourceParts ?: return
+            check(record === activeRecord)
+            if (record.selectedBinding == null) {
+                check(!evidence.has("neutral") && !evidence.has("selectedHandle"))
+                evidence.put("neutral", JSONObject().put("ordinal", 1)
+                    .put("failure", checkNotNull(record.failure).name.lowercase(Locale.ROOT)))
+            } else {
+                evidence.put("finalMailbox", JSONObject(checkNotNull(snapshot)))
+            }
+            evidence.put("syntheticLogicalClosureOrder", JSONArray(closure.toString()))
+            activeSourceParts = null
+            evidence
+        }
+        // Observe the real RELEASED state on the next Main turn without retaining
+        // the released capture, its operation, Activity or native mailbox.
+        val weakRecord = WeakReference(record)
+        val source = record.source
+        val gate = sourcePartGate
+        Handler(Looper.getMainLooper()).post {
+            val released = weakRecord.get()
+            if (released != null && released.source == source) synchronized(gate) {
+                item.put("captureClosedAndDrained", released.closedAndDrained)
+                    .put("capturePresentationReleased", released.presentationReleased)
+                    .put("captureCleanupFault", released.hasCleanupFault)
+            }
+            weakRecord.clear()
+        }
+    }
 
     fun viewCreated(admission: CameraAdmission) {
         if (admission.purpose == CameraPurpose.SHARED_SPEND) {
@@ -136,6 +220,19 @@ internal class E2EUnifiedCaptures {
             .put("startCount", 0)
             .put("replacementViewAttempted", false)
             .also(records::add)
+        if (activity.sourcePartBoundaryScenario != null) {
+            check(activity.intakeBudgetInput == null && activity.byteBoundaryInput == null)
+            synchronized(sourcePartGate) {
+                check(activeSourceParts == null)
+                activeSourceParts = JSONObject().put("sourceHandle", record.source.handle)
+                    .put("sourceId", record.source.id).put("rootGeneration", record.source.rootGeneration)
+                    .put("physicalToken", record.source.admission.token)
+                    .put("physicalGeneration", record.source.admission.generation)
+                    .put("physicalViewId", record.source.admission.viewId)
+                    .put("sourceEpoch", record.consumerEpoch).put("neutralFrameCount", 0)
+                    .put("selectedTailResults", JSONArray()).also(sourcePartRecords::add)
+            }
+        }
     }
 
     fun started(record: ScanCaptureRecord) {
@@ -151,6 +248,9 @@ internal class E2EUnifiedCaptures {
         val item = checkNotNull(activeEvidence)
         check(item.getInt("neutralFragments") == 0)
         item.put("neutralFragments", 1)
+        synchronized(sourcePartGate) {
+            activeSourceParts?.let { check(it.getInt("neutralFrameCount") == 0); it.put("neutralFrameCount", 1) }
+        }
     }
 
     fun rebound(record: ScanCaptureRecord, previous: Long, next: Long, consumer: CameraAdmission,
@@ -175,6 +275,7 @@ internal class E2EUnifiedCaptures {
             .put("selectedTailCount", frames.size - 1)
             .put("selectedPlatformResultCount", 0)
             .put("firstFragmentReinjected", false)
+        sourcePartRebound(record, consumer)
     }
 
     fun stopped(record: ScanCaptureRecord, syntheticPumpWasRunning: Boolean,
@@ -207,9 +308,11 @@ internal class E2EUnifiedCaptures {
         check(record === activeRecord && record.closedAndDrained && !record.presentationReleased)
         val item = checkNotNull(activeEvidence)
         val binding = record.selectedBinding
+        var selectedSnapshot: Map<String, Any?>? = null
         if (binding != null) {
             val snapshot = checkNotNull(record.selectedMailbox).read(binding, android.os.SystemClock.elapsedRealtime())
             check(snapshot["status"] == "snapshot" && snapshot["consumed"] == true)
+            selectedSnapshot = snapshot
             item.put("selectedMailboxRead", true)
                 .put("selectedMailboxRevision", snapshot["revision"])
                 .put("selectedMailboxPhase", snapshot["phase"])
@@ -254,6 +357,7 @@ internal class E2EUnifiedCaptures {
             .put("hostReleasedAfterAck", true)
         item.getJSONArray("syntheticLogicalClosureOrder")
             .put("fixtureHiddenAck").put("fixtureHostReleased")
+        sourcePartReleased(record, selectedSnapshot, item.getJSONArray("syntheticLogicalClosureOrder"))
         activeRecord = null
         activeEvidence = null
         firstFragment = null
@@ -539,6 +643,10 @@ internal class E2EReviewQrView(
                                 activity.unifiedCaptures.begin(captureRecord, sourceFrames.first())
                                 val nativeDebt = mainDebt.child(ScanCaptureDebt.NATIVE) ?: return@post
                                 try {
+                                    // Count the actual neutral delivery separately from selected-tail dispatch.
+                                    if (activity.sourcePartBoundaryScenario != null) {
+                                        activity.appFaultCounters.deliveredFrames.incrementAndGet()
+                                    }
                                     // The first decoded fragment enters the native neutral gate once.
                                     if (!activity.acceptUnifiedCamera(
                                             admission, sourceFrames.first().toByteArray(Charsets.US_ASCII))) {
@@ -682,6 +790,9 @@ internal class E2EReviewQrView(
     private fun recordFrameResult(ordinal: Int, bytes: ByteArray) {
         if (capture >= 0) {
             captures.frameResult(capture, ordinal, bytes)
+        }
+        if (activity.sourcePartBoundaryScenario != null) {
+            activity.unifiedCaptures.sourcePartFrameResult(captureRecord, ordinal, bytes)
         }
     }
 

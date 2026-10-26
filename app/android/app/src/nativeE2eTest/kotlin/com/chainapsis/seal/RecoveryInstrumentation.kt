@@ -1224,6 +1224,7 @@ class RecoveryInstrumentation : Instrumentation() {
             SourcePartBoundaryScenario.RECOVERY_REQUEST,
         )
         val ownerHandles = mutableSetOf<String>()
+        val sourceHandles = mutableSetOf<String>()
         ordered.forEach { scenario ->
             mainNow { activity.finish() }
             await { activity.isDestroyed }
@@ -1269,7 +1270,19 @@ class RecoveryInstrumentation : Instrumentation() {
                 awaitAppFaultRetired(activity)
             }
 
-            val runtime = activity.appFaultRuntimeDiagnostic()
+            // The release callback precedes the real RELEASED transition. Wait for
+            // its weak observation and both actual owner registries, not legacy responses.
+            await { mainValue {
+                val captures = activity.unifiedCaptures.sourcePartsSnapshot()
+                captures.length() == 1 && captures.getJSONObject(0).optBoolean("capturePresentationReleased") &&
+                    !activity.unifiedRuntimeDiagnostic().getBoolean("ownerPresent") &&
+                    activity.appFaultRuntimeDiagnostic().getInt("cameraOwnersAfter") == 0
+            } }
+            val runtime = mainValue { activity.appFaultRuntimeDiagnostic() }
+            val unified = mainValue { activity.unifiedRuntimeDiagnostic() }
+            check(!unified.getBoolean("ownerPresent"))
+            check(!unified.getJSONObject("capture").getBoolean("activeCapture"))
+            check(unified.getJSONObject("capture").getBoolean("allReleased"))
             val accepted = scenario != SourcePartBoundaryScenario.OVER_SOURCE_LIMIT
             val delivered = when (scenario) {
                 SourcePartBoundaryScenario.AT_SOURCE_LIMIT -> 128
@@ -1291,39 +1304,71 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!runtime.getBoolean("cleanupFault"))
             check(activity.testAuth.snapshot().length() == 0)
             check(flutterNode("Review migration") == null)
-            val captures = activity.requestCaptures.snapshot()
+            val captures = activity.unifiedCaptures.sourcePartsSnapshot()
             check(captures.length() == 1) {
-                "${scenario.wireName}: expected one request capture, got ${captures.length()}"
+                "${scenario.wireName}: expected one physical source capture, got ${captures.length()}"
             }
             val capture = captures.getJSONObject(0)
-            val ownerHandle = capture.getString("handle")
-            check(ownerHandle.matches(Regex("^[0-9a-f]{64}$")))
-            check(ownerHandles.add(ownerHandle)) { "Boundary scan reused a retired request owner" }
-            val responses = capture.getJSONArray("responses")
-            check(responses.length() == delivered) {
-                "${scenario.wireName}: delivered=$delivered captured=${responses.length()}"
-            }
-            repeat(responses.length()) { index ->
-                val response = responses.getJSONObject(index)
-                check(response.getString("handle") == ownerHandle)
-                if (accepted) {
-                    check(response.getBoolean("ok"))
-                    if (index == responses.length() - 1) {
-                        check(response.getString("status") == "sharedSpendAccepted")
-                        check(response.getInt("uniqueFragments") == 0)
-                        check(response.getInt("expectedFragments") == 0)
+            val sourceHandle = capture.getString("sourceHandle")
+            check(sourceHandle.matches(Regex("^[0-9a-f]{64}$")) && sourceHandles.add(sourceHandle))
+            check(capture.getBoolean("captureClosedAndDrained"))
+            check(capture.getBoolean("capturePresentationReleased"))
+            check(!capture.getBoolean("captureCleanupFault"))
+            val closure = capture.getJSONArray("syntheticLogicalClosureOrder")
+            val expectedClosure = listOf("fixtureConcealed", "fixtureEndpointRetired", "fixtureUnbound",
+                "fixtureCameraClosedEvent", "fixtureChannelRetired", "fixtureCaptureUseClosed",
+                "fixtureHiddenAck", "fixtureHostReleased")
+            check(closure.length() == expectedClosure.size)
+            expectedClosure.forEachIndexed { index, value -> check(closure.getString(index) == value) }
+            check(capture.getInt("neutralFrameCount") == 1)
+            val neutral = capture.getJSONObject("neutral")
+            check(neutral.getInt("ordinal") == 1)
+            val tails = capture.getJSONArray("selectedTailResults")
+            val ownerHandle: String
+            if (accepted) {
+                ownerHandle = capture.getString("selectedHandle")
+                check(ownerHandle != sourceHandle)
+                check(capture.getLong("selectedToken") == capture.getLong("physicalToken"))
+                check(capture.getLong("selectedGeneration") == capture.getLong("physicalGeneration"))
+                check(capture.getInt("selectedViewId") == capture.getInt("physicalViewId"))
+                check(capture.getLong("selectedRootGeneration") == capture.getLong("rootGeneration"))
+                check(capture.getLong("consumerEpoch") == capture.getLong("sourceEpoch") + 1)
+                check(neutral.getString("handle") == ownerHandle &&
+                    neutral.getString("id") == capture.getString("sourceId"))
+                check(neutral.getString("status") == "snapshot" && neutral.getString("phase") == "scanning")
+                check(neutral.getInt("revision") == 1 && !neutral.getBoolean("consumed"))
+                check(neutral.getJSONObject("progress").getInt("uniqueFragments") == 1)
+                check(neutral.getJSONObject("progress").getInt("expectedFragments") == delivered)
+                check(tails.length() == delivered - 1)
+                repeat(tails.length()) { index ->
+                    val response = tails.getJSONObject(index)
+                    check(response.getInt("ordinal") == index + 2)
+                    check(response.getString("handle") == ownerHandle && response.getBoolean("ok"))
+                    if (index == tails.length() - 1) {
+                        check(response.getString("status") == "preflightComplete")
+                        check(response.getInt("uniqueFragments") == delivered)
+                        check(response.getInt("expectedFragments") == delivered)
                     } else {
                         check(response.getString("status") == "incomplete")
-                        check(response.getInt("uniqueFragments") == index + 1)
-                        check(response.getInt("expectedFragments") == expectedParts.getValue(scenario.fixtureName))
+                        check(response.getInt("uniqueFragments") == index + 2)
+                        check(response.getInt("expectedFragments") == delivered)
                     }
-                } else {
-                    check(index == 0)
-                    check(!response.getBoolean("ok"))
-                    check(response.getString("error") == "resource_limit")
-                    check(capture.getJSONObject("final").getString("error") == "resource_limit")
                 }
+                val completed = capture.getJSONObject("finalMailbox")
+                check(completed.getString("handle") == ownerHandle &&
+                    completed.getString("id") == capture.getString("sourceId"))
+                check(completed.getString("status") == "snapshot" && completed.getString("phase") == "scanReady")
+                check(completed.getInt("revision") == delivered && completed.getBoolean("consumed"))
+                check(completed.getJSONObject("progress").getInt("uniqueFragments") == delivered)
+                check(completed.getJSONObject("progress").getInt("expectedFragments") == delivered)
+            } else {
+                ownerHandle = sourceHandle
+                check(!capture.has("selectedHandle") && !capture.has("consumerEpoch") && !capture.has("finalMailbox"))
+                check(tails.length() == 0)
+                check(neutral.getString("failure") == "resource_limit")
             }
+            check(ownerHandle.matches(Regex("^[0-9a-f]{64}$")))
+            check(ownerHandles.add(ownerHandle)) { "Boundary scan reused a retired request owner" }
             cases.put(JSONObject()
                 .put("id", scenario.wireName)
                 .put("terminal", if (accepted) "review_cancelled" else "resource_limit_rejected")
