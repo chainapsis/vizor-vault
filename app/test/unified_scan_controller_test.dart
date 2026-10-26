@@ -173,6 +173,7 @@ final class _Service implements UnifiedScanService {
   final consumedRevisions = <int>[];
   final selectedConsumeResults = <SelectedScanConsumeStatus>[];
   Object? selectedConsumeFailure;
+  bool revokeOnCancel = false;
   void Function(int, SelectedScanConsumeStatus)? onSelectedConsume;
   int selectedReads = 0;
   bool selectedConsumed = false;
@@ -287,6 +288,7 @@ final class _Service implements UnifiedScanService {
   Future<void> cancel(UnifiedScanSession session) async {
     cancels.add(session.id);
     log.add('unified-cancel');
+    if (revokeOnCancel) privacyController.add(session.id);
   }
 
   @override
@@ -966,6 +968,98 @@ void main() {
       },
     );
   }
+
+  for (final lifecycleClose in [false, true]) {
+    test(
+      '${lifecycleClose ? 'lifecycle' : 'explicit'} cleanup ignores cancel privacy and late cancelled failures',
+      () async {
+        final hiddenFrameGate = Completer<void>();
+        final value = rig(hiddenFrameGate: hiddenFrameGate);
+        value.service
+          ..hiddenReply = Completer<UnifiedScanSelection>()
+          ..revokeOnCancel = true;
+        await value.controller.start();
+        value.service.eventsController.add(
+          _event(value.service.session, 'candidate'),
+        );
+        await _flush();
+
+        Future<void>? closing;
+        if (lifecycleClose) {
+          value.controller.onLifecycle(AppLifecycleState.inactive);
+          value.controller.onLifecycle(AppLifecycleState.paused);
+        } else {
+          closing = value.controller.close();
+        }
+        await _flush();
+        expect(value.log, contains('hidden-frame'));
+
+        value.service.hiddenReply!.completeError(
+          const NativeFailure('cancelled'),
+        );
+        value.service.eventsController.add(
+          _event(value.service.session, 'error', errorCode: 'cancelled'),
+        );
+        await _flush();
+        expect(value.controller.terminalFailure, isNull);
+
+        hiddenFrameGate.complete();
+        await closing;
+        await _flush();
+
+        expect(value.controller.phase, UnifiedScanPhase.idle);
+        expect(value.controller.terminalFailure, isNull);
+        expect(value.service.cancels, [value.service.session.id]);
+        expect(value.service.cancelledHidden, [value.service.session.id]);
+        expect(
+          value.log.where(
+            (entry) =>
+                entry == 'unified-cancel' ||
+                entry == 'hidden-frame' ||
+                entry == 'unified-cancel-hidden-ack',
+          ),
+          ['unified-cancel', 'hidden-frame', 'unified-cancel-hidden-ack'],
+        );
+      },
+    );
+  }
+
+  test(
+    'privacy cleanup stays notice-free through lifecycle and late cancelled failures',
+    () async {
+      final hiddenFrameGate = Completer<void>();
+      final value = rig(hiddenFrameGate: hiddenFrameGate);
+      value.service.hiddenReply = Completer<UnifiedScanSelection>();
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+
+      value.service.privacyController.add(value.service.session.id);
+      await _flush();
+      expect(value.log, contains('hidden-frame'));
+      value.controller.onLifecycle(AppLifecycleState.inactive);
+      value.controller.onLifecycle(AppLifecycleState.paused);
+
+      value.service.hiddenReply!.completeError(
+        const NativeFailure('cancelled'),
+      );
+      value.service.eventsController.add(
+        _event(value.service.session, 'error', errorCode: 'cancelled'),
+      );
+      await _flush();
+      expect(value.controller.terminalFailure, isNull);
+
+      hiddenFrameGate.complete();
+      await _flush();
+
+      expect(value.controller.phase, UnifiedScanPhase.idle);
+      expect(value.controller.terminalFailure, isNull);
+      expect(value.service.cancels, [value.service.session.id]);
+      expect(value.service.cancelledHidden, [value.service.session.id]);
+    },
+  );
 
   test('unknown failure text is normalized instead of exposed', () async {
     final value = rig();

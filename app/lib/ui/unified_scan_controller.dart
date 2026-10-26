@@ -55,7 +55,7 @@ final class _UnifiedOperation {
   Duration? deadline;
   PreparedUnifiedSelection? prepared;
   bool preparedCommitted = false;
-  bool privacyRevoked = false;
+  bool privacyStartedCleanup = false;
   NativeFailure? preparedCleanupFailure;
   Future<void>? cleanup;
 }
@@ -91,8 +91,8 @@ final class UnifiedScanController extends ChangeNotifier {
     _selectedHints = _service.selectedStateHints.listen(_acceptSelectedHint);
     _privacy = _service.privacyRevocations.listen((id) {
       final current = _operation;
-      if (current?.id == id) {
-        current!.privacyRevoked = true;
+      if (current?.id == id && current?.cleanup == null) {
+        current!.privacyStartedCleanup = true;
         unawaited(close());
       }
     });
@@ -235,7 +235,7 @@ final class UnifiedScanController extends ChangeNotifier {
       _matchesCurrent(operation, generation) ||
       (!_disposed &&
           identical(_operation, operation) &&
-          operation.privacyRevoked &&
+          operation.privacyStartedCleanup &&
           operation.cleanup != null);
 
   Future<void> start() async {
@@ -356,7 +356,7 @@ final class UnifiedScanController extends ChangeNotifier {
       return;
     }
     if (current.cleanup != null) {
-      if (current.privacyRevoked && event is UnifiedScanError) {
+      if (current.privacyStartedCleanup && event is UnifiedScanError) {
         unawaited(_closeForFailure(current, event.failure));
       }
       return;
@@ -881,10 +881,14 @@ final class UnifiedScanController extends ChangeNotifier {
       return Future<void>.value();
     }
     final pendingCleanup = operation.cleanup;
-    if (pendingCleanup != null && !operation.privacyRevoked) {
+    if (pendingCleanup != null && !operation.privacyStartedCleanup) {
       return Future<void>.value();
     }
     final code = _normalizeSupportCode(supportCode ?? failure);
+    if (pendingCleanup != null &&
+        const {'cancelled', 'inactive'}.contains(code)) {
+      return pendingCleanup;
+    }
     final notice = UnifiedScanFailureNotice(
       message: message ?? _failureMessage(code),
       supportCode: code,

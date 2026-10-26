@@ -784,6 +784,52 @@ void main() {
     );
   }
 
+  for (final lifecycleClose in [false, true]) {
+    test(
+      '${lifecycleClose ? 'lifecycle' : 'Back'} cleanup ignores cancel privacy and late cancelled failures',
+      () async {
+        final rig = _Rig(selectionKind: 'request');
+        rigs.add(rig);
+        await rig.ready();
+        await rig.app.openUnifiedScan();
+        rig.hiddenFrameGate = Completer<void>();
+        rig.unified
+          ..adoptReply = Completer<UnifiedScanSelection>()
+          ..revokeOnCancel = true;
+        rig.unified.emitCandidate();
+        await _flush();
+
+        Future<void>? closing;
+        if (lifecycleClose) {
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          rig.app.onLifecycle(AppLifecycleState.paused);
+        } else {
+          closing = rig.app.goBack();
+        }
+        await _flush();
+        expect(rig.hiddenFrames, 1);
+
+        rig.unified.adoptReply!.completeError(
+          const NativeFailure('cancelled'),
+        );
+        rig.emitUnifiedError('cancelled');
+        await _flush();
+        expect(rig.app.unified.terminalFailure, isNull);
+
+        rig.hiddenFrameGate!.complete();
+        await closing;
+        await _flush();
+
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.app.unifiedScanFailureNotice, isNull);
+        expect(rig.app.unified.terminalFailure, isNull);
+        expect(rig.unified.cancellations, [rig.unified.session.id]);
+        expect(rig.unified.cancelledHidden, [rig.unified.session.id]);
+        expect(rig.hiddenFrames, 1);
+      },
+    );
+  }
+
   test(
     'explicit Back stays notice-free and retry clears an old failure',
     () async {
