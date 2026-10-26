@@ -1106,6 +1106,7 @@ open class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { call, result ->
+                if (ConnectionSettings.handle(this, call, result)) return@setMethodCallHandler
                 if (!qrPreferencePolicyReady && call.method in setOf(
                         "startUnifiedScan", "startSigningScan", "startVaultReviewScan", "startVaultMultipleRecipientReviewScan",
                         "startVaultIndependentTransactionBatchReviewScan", "startVaultAddressScan", "revealAccount", "nativeCall")) {

@@ -38,6 +38,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(NavigationBar), findsNothing);
       expect(find.byType(BottomNavigationBar), findsNothing);
+      await tester.scrollUntilVisible(find.text('Ready to sign'), 100);
       expect(find.text('Ready to sign'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Connect a wallet app').hitTestable(),
