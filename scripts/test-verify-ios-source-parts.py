@@ -14,6 +14,25 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-source-parts.py"))
+SIMULATOR = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"
+SIMULATOR_NAME = "Advanced source-part Simulator"
+RESOURCE_OWNER = "advanced-owner"
+DESTINATION = f"platform=iOS Simulator,id={SIMULATOR}"
+
+
+def write_resource_manifest(path, *, owner=RESOURCE_OWNER, simulator=SIMULATOR,
+                            name=SIMULATOR_NAME):
+    path.write_text(json.dumps({
+        "owner": owner,
+        "ios_simulator": {"id": simulator, "name": name},
+    }))
+
+
+def simulator_inventory(*, simulator=SIMULATOR, name=SIMULATOR_NAME,
+                        state="Booted"):
+    return json.dumps({"devices": {"runtime": [{
+        "udid": simulator, "name": name, "state": state, "isAvailable": True,
+    }]}})
 
 
 def progress(handle, unique, expected):
@@ -172,7 +191,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
 
     def test_build_command_ignores_inherited_mainnet(self):
         with patch.dict(os.environ, {"VAULT_E2E_FIXTURE_NETWORK": "U0VBTF9TSUdORVJfTkVUV09SSz1tYWlubmV0"}):
-            command = LANE["build_command"](LANE["OWNED_SIMULATOR"], Path("fresh-build"))
+            command = LANE["build_command"](SIMULATOR, Path("fresh-build"))
         definitions = [part for part in command if part.startswith("VAULT_E2E_FIXTURE_NETWORK=")]
         self.assertEqual(definitions, ["VAULT_E2E_FIXTURE_NETWORK=" + LANE["TESTNET_FIXTURE_NETWORK"]])
         self.assertEqual(len(LANE["verify_build_command"](command)), 64)
@@ -188,6 +207,56 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             identity = LANE["app_identity"](bundle)
             self.assertIn("seal-app-e2e/source-parts/manifest.json", identity)
 
+    def test_owned_resource_claim_accepts_explicit_booted_simulator(self):
+        with tempfile.TemporaryDirectory(prefix="source-part-resources-") as temporary:
+            resources = Path(temporary) / "resources.json"
+            write_resource_manifest(resources)
+            query = Mock(return_value=simulator_inventory())
+            with patch.dict(LANE["parse_destination"].__globals__, {"checked": query}):
+                simulator, resource_sha = LANE["parse_destination"](
+                    DESTINATION, resources, RESOURCE_OWNER)
+            self.assertEqual(simulator, SIMULATOR)
+            self.assertEqual(resource_sha, LANE["RESOURCE_CLAIMS"]["digest"](resources))
+            query.assert_called_once()
+
+    def test_wrong_owner_or_manifest_udid_is_rejected_before_simctl(self):
+        with tempfile.TemporaryDirectory(prefix="source-part-resources-") as temporary:
+            resources = Path(temporary) / "resources.json"
+            query = Mock(side_effect=AssertionError("simctl must not run"))
+            for owner, simulator in (
+                    ("wrong-owner", SIMULATOR),
+                    (RESOURCE_OWNER, "11111111-2222-3333-4444-555555555555")):
+                write_resource_manifest(resources, owner=owner, simulator=simulator)
+                with self.subTest(owner=owner, simulator=simulator), patch.dict(
+                        LANE["parse_destination"].__globals__, {"checked": query}), \
+                        self.assertRaisesRegex(RuntimeError, "explicitly owned Simulator"):
+                    LANE["parse_destination"](DESTINATION, resources, RESOURCE_OWNER)
+            query.assert_not_called()
+
+    def test_actual_udid_or_boot_state_mismatch_is_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="source-part-resources-") as temporary:
+            resources = Path(temporary) / "resources.json"
+            write_resource_manifest(resources)
+            for inventory in (
+                    simulator_inventory(simulator="11111111-2222-3333-4444-555555555555"),
+                    simulator_inventory(state="Shutdown")):
+                query = Mock(return_value=inventory)
+                with self.subTest(inventory=inventory), patch.dict(
+                        LANE["parse_destination"].__globals__, {"checked": query}), \
+                        self.assertRaisesRegex(RuntimeError, "boot state does not match"):
+                    LANE["parse_destination"](DESTINATION, resources, RESOURCE_OWNER)
+                query.assert_called_once()
+
+    def test_resource_manifest_change_after_start_is_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="source-part-resources-") as temporary:
+            resources = Path(temporary) / "resources.json"
+            write_resource_manifest(resources)
+            before = LANE["RESOURCE_CLAIMS"]["digest"](resources)
+            LANE["verify_resource_manifest_unchanged"](resources, before)
+            write_resource_manifest(resources, name="Changed Simulator")
+            with self.assertRaisesRegex(RuntimeError, "manifest changed"):
+                LANE["verify_resource_manifest_unchanged"](resources, before)
+
     def test_existing_output_is_rejected_before_generator_runs(self):
         artifacts = ROOT / "artifacts"
         with tempfile.TemporaryDirectory(prefix="existing-source-part-output-", dir=artifacts) as temporary:
@@ -195,11 +264,19 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             sentinel = output / "sentinel.txt"
             sentinel.write_text("keep")
             process = Mock(side_effect=AssertionError("subprocess must not run"))
-            argv = ["verify-ios-source-parts.py", "--simulator", LANE["OWNED_SIMULATOR"], "--output", str(output)]
-            with patch.object(LANE["sys"], "argv", argv), patch.object(LANE["subprocess"], "run", process):
+            resource_query = Mock(side_effect=AssertionError("resource query must not run"))
+            argv = [
+                "verify-ios-source-parts.py", "--simulator", SIMULATOR,
+                "--resource-manifest", "missing-resources.json",
+                "--resource-owner", RESOURCE_OWNER, "--output", str(output),
+            ]
+            with patch.object(LANE["sys"], "argv", argv), \
+                    patch.object(LANE["subprocess"], "run", process), \
+                    patch.dict(LANE["main"].__globals__, {"parse_destination": resource_query}):
                 with self.assertRaisesRegex(RuntimeError, "must be fresh"):
                     LANE["main"]()
             process.assert_not_called()
+            resource_query.assert_not_called()
             self.assertEqual(sentinel.read_text(), "keep")
 
 

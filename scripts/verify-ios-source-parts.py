@@ -16,7 +16,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
-OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
@@ -30,6 +29,10 @@ CASES = (
     ("recovery-request", 88, 800, 146_785,
      "0b7bf3ebd12cce3116da536d6389e44a177973939d73f3d145d14a5a0a0750ec", "review", False),
 )
+
+RESOURCE_CLAIMS = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
+parse_destination = RESOURCE_CLAIMS["parse_destination"]
+verify_resource_manifest_unchanged = RESOURCE_CLAIMS["verify_resource_manifest_unchanged"]
 
 
 def sha256(data):
@@ -161,6 +164,7 @@ def source_identity():
     extra = [
         ROOT / "scripts/verify-ios-source-parts.py",
         ROOT / "scripts/test-verify-ios-source-parts.py",
+        ROOT / "scripts/signing-ui-ios.py",
     ]
     extra.append(ROOT / "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-pairing.cbor")
     basic.update(hashes(extra, ROOT))
@@ -404,14 +408,14 @@ def preserve_failure(output, simulator, expected_app, stage, detail):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--simulator", required=True)
+    parser.add_argument("--resource-manifest", type=Path, required=True)
+    parser.add_argument("--resource-owner", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.simulator != OWNED_SIMULATOR:
-        raise RuntimeError("This lane is restricted to its task-owned BASIC Simulator")
     output = claim_output_directory(args.output)
-    resources = json.loads(regular_bytes(ROOT / "artifacts/platform-test-resources.json", 64 * 1024))
-    if resources.get("ios_basic_simulator", {}).get("id") != OWNED_SIMULATOR:
-        raise RuntimeError("Task-owned Simulator registry changed")
+    destination = f"platform=iOS Simulator,id={args.simulator}"
+    simulator, resource_sha = parse_destination(
+        destination, args.resource_manifest, args.resource_owner)
     head = run(["git", "rev-parse", "HEAD"])
     source_before = source_identity()
 
@@ -423,16 +427,8 @@ def main():
     manifest, expected_review = validate_fixture_root(fixture)
     fixture_before = hashes(fixture.rglob("*"), fixture)
 
-    devices = json.loads(run(["xcrun", "simctl", "list", "devices", "available", "--json"]))["devices"]
-    matches = [device for values in devices.values() for device in values if device.get("udid") == args.simulator]
-    if len(matches) != 1:
-        raise RuntimeError("Task-owned BASIC Simulator is unavailable")
-    if matches[0].get("state") == "Shutdown":
-        run(["xcrun", "simctl", "boot", args.simulator])
-    run(["xcrun", "simctl", "bootstatus", args.simulator, "-b"], timeout=180)
-
     build = output / "build"
-    command = build_command(args.simulator, build)
+    command = build_command(simulator, build)
     define_sha256 = verify_build_command(command)
     environment = os.environ.copy()
     environment["VAULT_E2E_FIXTURE_NETWORK"] = TESTNET_FIXTURE_NETWORK
@@ -455,50 +451,52 @@ def main():
     shutil.copytree(fixture, target)
     expected_app = app_identity(bundle)
 
-    run(["xcrun", "simctl", "uninstall", args.simulator, PACKAGE], optional=True)
-    run(["xcrun", "simctl", "privacy", args.simulator, "reset", "camera", PACKAGE])
-    run(["xcrun", "simctl", "install", args.simulator, bundle], timeout=120)
-    installed = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "app"]))
+    run(["xcrun", "simctl", "uninstall", simulator, PACKAGE], optional=True)
+    run(["xcrun", "simctl", "privacy", simulator, "reset", "camera", PACKAGE])
+    run(["xcrun", "simctl", "install", simulator, bundle], timeout=120)
+    installed = Path(run(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
     if app_identity(installed) != expected_app:
         raise RuntimeError("Installed app differs from the source-part build")
     result = output / "result.xcresult"
     with (output / "test.log").open("x") as log:
         process = subprocess.run([
             "xcodebuild", "test-without-building", "-xctestrun", manifests[0],
-            "-destination", f"platform=iOS Simulator,id={args.simulator}",
+            "-destination", destination,
             "-parallel-testing-enabled", "NO", "-only-testing:" + SELECTOR,
             "-collect-test-diagnostics", "never", "-resultBundlePath", result,
         ], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=900)
     if process.returncode:
-        failure = preserve_failure(output, args.simulator, expected_app, "test-without-building",
+        failure = preserve_failure(output, simulator, expected_app, "test-without-building",
                                    f"xcodebuild exited with {process.returncode}")
         raise RuntimeError(f"Focused source-part UI test failed; failure evidence: {failure}")
     try:
         summary = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result]))
         tests = json.loads(run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", result]))
-        verify_test_result(summary, tests, args.simulator)
-        installed_after = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "app"]))
+        verify_test_result(summary, tests, simulator)
+        installed_after = Path(run(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "app"]))
         if (app_identity(installed_after) != expected_app or app_identity(bundle) != expected_app
                 or tree_identity(test_runner) != test_runner_hashes
                 or sha256(regular_bytes(test_run, 4 * 1024 * 1024)) != test_run_hash):
             raise RuntimeError("App, UI runner, or test-run identity changed during the source-part test")
-        data = Path(run(["xcrun", "simctl", "get_app_container", args.simulator, PACKAGE, "data"]))
+        data = Path(run(["xcrun", "simctl", "get_app_container", simulator, PACKAGE, "data"]))
         evidence_path = data / "Documents/seal-ios-source-parts-evidence.json"
         evidence = json.loads(regular_bytes(evidence_path, 512 * 1024))
         verify_evidence(evidence, manifest, expected_review)
         copied = output / "native-evidence.json"
         shutil.copyfile(evidence_path, copied)
     except Exception as error:
-        failure = preserve_failure(output, args.simulator, expected_app, "post-test-verification",
+        failure = preserve_failure(output, simulator, expected_app, "post-test-verification",
                                    f"{type(error).__name__}: {error}")
         raise RuntimeError(f"Source-part evidence verification failed; failure evidence: {failure}") from error
 
     if (source_identity() != source_before or fixture_before != hashes(fixture.rglob("*"), fixture)
             or run(["git", "rev-parse", "HEAD"]) != head):
         raise RuntimeError("Source or generated fixture identity changed during execution")
+    verify_resource_manifest_unchanged(args.resource_manifest, resource_sha)
     report = {
         "schema": "seal.ios-source-part-report.v1", "status": "pass", "head": head,
-        "simulator": args.simulator, "network": "testnet", "dartDefinesSha256": define_sha256,
+        "simulator": simulator, "network": "testnet", "dartDefinesSha256": define_sha256,
+        "resourceManifestSha256": resource_sha, "resourceOwner": args.resource_owner,
         "sourceHashesBefore": source_before, "sourceHashesAfter": source_identity(),
         "fixtureHashesBefore": fixture_before, "fixtureHashesAfter": hashes(fixture.rglob("*"), fixture),
         "builtAppHashes": expected_app, "testRunnerHashes": test_runner_hashes,
