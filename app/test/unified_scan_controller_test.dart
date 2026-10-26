@@ -109,6 +109,8 @@ final class _Prepared implements PreparedUnifiedSelection {
   String? terminalCode;
   bool active = true;
   @override
+  int selectedStateEpoch = 0;
+  @override
   bool get acceptsSelectedState => active;
   @override
   String? applySelectedState(SelectedScanSnapshot state) {
@@ -485,8 +487,8 @@ void main() {
         'selected-read',
         'selected-consume',
         'selected-read',
-        'apply-error',
         'selected-consume',
+        'apply-error',
         'selected-cleanup',
       ]);
 

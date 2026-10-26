@@ -91,6 +91,7 @@ final class _SharedRequestOperation {
   SharedReviewReady? responseReview;
   bool responseIsVoting = false;
   ProtectedReadReturn readReturn = ProtectedReadReturn.notAttempted;
+  int selectedStateEpoch = 0;
 }
 
 sealed class _FinishOutcome {
@@ -635,6 +636,9 @@ final class SharedRequestController extends ChangeNotifier {
       adoption._operation.cleanup == null &&
       phase == RequestPhase.scanning;
 
+  int unifiedSelectedStateEpoch(SharedRequestAdoption adoption) =>
+      adoption._operation.selectedStateEpoch;
+
   void _replaceAdoptionProgress(
     SharedRequestAdoption adoption,
     UnifiedScanProgress progress,
@@ -1044,6 +1048,7 @@ final class SharedRequestController extends ChangeNotifier {
     uniqueFragments = event.uniqueFragments;
     expectedFragments = event.expectedFragments;
     _tightenPhaseBudget(event.lifetime);
+    current.selectedStateEpoch++;
     // Fragment counts are progress only. Native scanReady is the sole proof
     // that the physical scanner stopped and the request is complete.
     _notify();
@@ -1064,6 +1069,7 @@ final class SharedRequestController extends ChangeNotifier {
     // Native reports the authoritative remaining budget for the active
     // profile. Linked flows return the remainder of their original lifetime.
     _setPhaseBudget(event.lifetime);
+    current.selectedStateEpoch++;
     _notify();
     await _completeScanReady(current, handle: event.handle);
   }

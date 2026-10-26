@@ -8,7 +8,7 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
     this.selectionKind = 'request',
     this.requestState = 'scanning',
     this.timed = true,
-  });
+  }) : selectedPhase = requestState;
 
   final String selectionKind;
   final String requestState;
@@ -27,6 +27,16 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   final cancelledHidden = <String>[];
   Object? cancelFailure;
   Object? selectedReadFailure;
+  Object? selectedConsumeFailure;
+  Completer<void>? selectedReadGate;
+  Completer<void>? selectedConsumeGate;
+  String selectedStatus = 'snapshot';
+  String selectedPhase;
+  String selectedCode = 'native';
+  int selectedRevision = 1;
+  int selectedUniqueFragments = 1;
+  int selectedReadsInFlight = 0;
+  int selectedConsumesInFlight = 0;
   Completer<void>? selectionReceipt;
   late UnifiedScanSession session;
 
@@ -130,18 +140,38 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   Future<SelectedScanState> readSelectedState(
     UnifiedRequestSelection selection,
   ) async {
-    if (selectedReadFailure case final failure?) throw failure;
-    return SelectedScanState.fromReply({
-      'version': 1,
-      'id': selection.session.id,
-      'handle': selection.selectedHandle,
-      'status': 'snapshot',
-      'revision': 1,
-      'phase': requestState,
-      'consumed': false,
-      'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
-      'lifetime': _lifetime(100000),
-    }, selection);
+    selectedReadsInFlight++;
+    try {
+      await selectedReadGate?.future;
+      if (selectedReadFailure case final failure?) throw failure;
+      if (selectedStatus != 'snapshot') {
+        return SelectedScanState.fromReply({
+          'version': 1,
+          'id': selection.session.id,
+          'handle': selection.selectedHandle,
+          'status': selectedStatus,
+        }, selection);
+      }
+      return SelectedScanState.fromReply({
+        'version': 1,
+        'id': selection.session.id,
+        'handle': selection.selectedHandle,
+        'status': 'snapshot',
+        'revision': selectedRevision,
+        'phase': selectedPhase,
+        'consumed': false,
+        if (selectedPhase == 'scanning' || selectedPhase == 'scanReady') ...{
+          'progress': {
+            'uniqueFragments': selectedUniqueFragments,
+            'expectedFragments': 9,
+          },
+          'lifetime': _lifetime(100000),
+        } else
+          'code': selectedCode,
+      }, selection);
+    } finally {
+      selectedReadsInFlight--;
+    }
   }
 
   void emitSelectedHint([int revision = 2]) {
@@ -159,7 +189,16 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   Future<SelectedScanConsumeStatus> consumeSelectedState(
     UnifiedRequestSelection selection,
     int revision,
-  ) async => SelectedScanConsumeStatus.consumed;
+  ) async {
+    selectedConsumesInFlight++;
+    try {
+      await selectedConsumeGate?.future;
+      if (selectedConsumeFailure case final failure?) throw failure;
+      return SelectedScanConsumeStatus.consumed;
+    } finally {
+      selectedConsumesInFlight--;
+    }
+  }
 
   @override
   Future<void> cancel(UnifiedScanSession session) async {

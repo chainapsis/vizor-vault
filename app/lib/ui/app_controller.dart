@@ -40,6 +40,7 @@ final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
   const _PreparedAppUnifiedSelection({
     required this.selectedHandle,
     required this._acceptsSelectedState,
+    required this._selectedStateEpoch,
     required this._applySelectedState,
     required this._commit,
     required this._cleanup,
@@ -48,12 +49,16 @@ final class _PreparedAppUnifiedSelection implements PreparedUnifiedSelection {
   @override
   final String selectedHandle;
   final bool Function() _acceptsSelectedState;
+  final int Function() _selectedStateEpoch;
   final String? Function(SelectedScanSnapshot state) _applySelectedState;
   final void Function(QrLifetime maximumLifetime) _commit;
   final Future<PrivateCloseOutcome> Function(NativeFailure? failure) _cleanup;
 
   @override
   bool get acceptsSelectedState => _acceptsSelectedState();
+
+  @override
+  int get selectedStateEpoch => _selectedStateEpoch();
 
   @override
   String? applySelectedState(SelectedScanSnapshot state) =>
@@ -2017,6 +2022,8 @@ class AppController extends ChangeNotifier {
           selectedHandle: session.handle,
           acceptsSelectedState: () =>
               requests.acceptsUnifiedSelectedState(adoption),
+          selectedStateEpoch: () =>
+              requests.unifiedSelectedStateEpoch(adoption),
           applySelectedState: (state) =>
               requests.applyUnifiedSelectedState(adoption, state),
           commit: (maximumLifetime) {
@@ -2044,6 +2051,7 @@ class AppController extends ChangeNotifier {
         return _PreparedAppUnifiedSelection(
           selectedHandle: session.handle,
           acceptsSelectedState: () => false,
+          selectedStateEpoch: () => 0,
           applySelectedState: (_) =>
               throw const NativeFailure('invalid_unified_scan_selection'),
           commit: (maximumLifetime) {

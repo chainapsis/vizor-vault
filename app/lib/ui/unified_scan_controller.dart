@@ -33,6 +33,7 @@ final class UnifiedScanFailureNotice {
 abstract interface class PreparedUnifiedSelection {
   String get selectedHandle;
   bool get acceptsSelectedState;
+  int get selectedStateEpoch;
   String? applySelectedState(SelectedScanSnapshot state);
   void commit(QrLifetime maximumLifetime);
   Future<PrivateCloseOutcome> cleanup({NativeFailure? failure});
@@ -455,6 +456,7 @@ final class UnifiedScanController extends ChangeNotifier {
         throw const NativeFailure('invalid_unified_scan_selection');
       }
       current.prepared = prepared;
+      int? selectedRevision;
       if (selection case final UnifiedRequestSelection request) {
         final reconciled = await _reconcileSelectedRequest(
           request,
@@ -462,6 +464,7 @@ final class UnifiedScanController extends ChangeNotifier {
           isCurrent: () => _current(current, generation),
         );
         if (reconciled == null) return;
+        selectedRevision = reconciled.revision;
       }
       phase = UnifiedScanPhase.adopting;
       _notify();
@@ -481,15 +484,25 @@ final class UnifiedScanController extends ChangeNotifier {
       prepared.commit(_remainingLifetime(current));
       current.preparedCommitted = true;
       if (selection case final UnifiedRequestSelection request) {
+        final selectedEpoch = prepared.selectedStateEpoch;
         final reconciled = await _reconcileSelectedRequest(
           request,
           prepared,
           isCurrent: () =>
-              _current(current, generation) && prepared.acceptsSelectedState,
+              _current(current, generation) &&
+              prepared.acceptsSelectedState &&
+              prepared.selectedStateEpoch == selectedEpoch,
         );
-        if (reconciled == null && !_current(current, generation)) return;
-        if (reconciled != null &&
-            reconciled.phase == SelectedScanPhase.scanning) {
+        if (reconciled == null) {
+          if (!_current(current, generation)) return;
+          if (prepared.acceptsSelectedState) {
+            _activateSelectedReconciliation(
+              request,
+              prepared,
+              selectedRevision!,
+            );
+          }
+        } else if (reconciled.phase == SelectedScanPhase.scanning) {
           _activateSelectedReconciliation(
             request,
             prepared,
@@ -515,31 +528,42 @@ final class UnifiedScanController extends ChangeNotifier {
     PreparedUnifiedSelection prepared, {
     bool Function()? isCurrent,
   }) async {
+    Future<T?> awaitCurrent<T>(Future<T> future) async {
+      try {
+        final value = await future;
+        if (isCurrent != null && !isCurrent()) return null;
+        return value;
+      } catch (_) {
+        if (isCurrent != null && !isCurrent()) return null;
+        rethrow;
+      }
+    }
+
     for (var changed = 0; changed < 4; changed++) {
-      final state = await _service.readSelectedState(selection);
-      if (isCurrent != null && !isCurrent()) return null;
+      final state = await awaitCurrent(
+        _service.readSelectedState(selection),
+      );
+      if (state == null) return null;
       if (state is! SelectedScanSnapshot) {
         throw const NativeFailure('invalid_selected_scan_state');
       }
       if (state.phase == SelectedScanPhase.scanReady && !state.consumed) {
-        final receipt = await _service.consumeSelectedState(
-          selection,
-          state.revision,
+        final receipt = await awaitCurrent(
+          _service.consumeSelectedState(selection, state.revision),
         );
-        if (isCurrent != null && !isCurrent()) return null;
+        if (receipt == null) return null;
         if (receipt == SelectedScanConsumeStatus.changed) continue;
       }
-      final terminal = prepared.applySelectedState(state);
       if ((state.phase == SelectedScanPhase.error ||
               state.phase == SelectedScanPhase.revoked) &&
           !state.consumed) {
-        final receipt = await _service.consumeSelectedState(
-          selection,
-          state.revision,
+        final receipt = await awaitCurrent(
+          _service.consumeSelectedState(selection, state.revision),
         );
-        if (isCurrent != null && !isCurrent()) return null;
+        if (receipt == null) return null;
         if (receipt == SelectedScanConsumeStatus.changed) continue;
       }
+      final terminal = prepared.applySelectedState(state);
       if (terminal != null) throw NativeFailure(terminal);
       return (phase: state.phase, revision: state.revision);
     }
@@ -599,14 +623,24 @@ final class UnifiedScanController extends ChangeNotifier {
       _retireSelectedReconciliation(binding);
       return;
     }
+    final selectedEpoch = binding.prepared.selectedStateEpoch;
+    bool hasAuthority() =>
+        !binding.closed &&
+        identical(_selectedReconciliation, binding) &&
+        binding.prepared.acceptsSelectedState &&
+        binding.prepared.selectedStateEpoch == selectedEpoch;
     try {
       final reconciled = await _reconcileSelectedRequest(
         binding.selection,
         binding.prepared,
-        isCurrent: () =>
-            !binding.closed && identical(_selectedReconciliation, binding),
+        isCurrent: hasAuthority,
       );
-      if (reconciled == null) return;
+      if (reconciled == null) {
+        if (!binding.prepared.acceptsSelectedState) {
+          _retireSelectedReconciliation(binding);
+        }
+        return;
+      }
       if (reconciled.revision > binding.lastRevision) {
         binding.lastRevision = reconciled.revision;
       }
@@ -614,6 +648,12 @@ final class UnifiedScanController extends ChangeNotifier {
         _retireSelectedReconciliation(binding);
       }
     } catch (failure) {
+      if (!hasAuthority()) {
+        if (!binding.prepared.acceptsSelectedState) {
+          _retireSelectedReconciliation(binding);
+        }
+        return;
+      }
       _retireSelectedReconciliation(binding);
       await _cleanupPreparedSelection(
         binding.prepared,

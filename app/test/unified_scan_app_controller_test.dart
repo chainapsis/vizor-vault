@@ -336,6 +336,226 @@ void main() {
     },
   );
 
+  for (final lateStatus in ['absent', 'error']) {
+    test(
+      'direct ready fences an in-flight selected $lateStatus return',
+      () async {
+        final rig = _Rig(selectionKind: 'request');
+        rigs.add(rig);
+        await rig.ready();
+        await rig.app.openUnifiedScan();
+        final id = rig.unified.session.id;
+        rig.unified.emitCandidate();
+        await _flush();
+        expect(rig.app.requests.phase, RequestPhase.scanning);
+
+        rig.unified
+          ..selectedReadGate = Completer<void>()
+          ..selectedRevision = 2
+          ..selectedStatus = lateStatus
+          ..selectedPhase = 'error'
+          ..emitSelectedHint();
+        await _flush();
+        expect(rig.unified.selectedReadsInFlight, 1);
+
+        rig.request.emitScanReady(id);
+        await _flush();
+        expect(rig.app.requests.phase, RequestPhase.verifying);
+
+        rig.unified.selectedReadGate!.complete();
+        await _flush(10);
+
+        expect(rig.app.requests.phase, RequestPhase.verifying);
+        expect(rig.app.requests.hasOwner, isTrue);
+        expect(rig.app.requests.message, isNull);
+        expect(rig.request.terminated, isEmpty);
+      },
+    );
+  }
+
+  test('direct ready fences a thrown in-flight selected read', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    await rig.app.openUnifiedScan();
+    final id = rig.unified.session.id;
+    rig.unified.emitCandidate();
+    await _flush();
+
+    rig.unified
+      ..selectedReadGate = Completer<void>()
+      ..selectedReadFailure = StateError('late read')
+      ..selectedRevision = 2
+      ..emitSelectedHint();
+    await _flush();
+    expect(rig.unified.selectedReadsInFlight, 1);
+    rig.request.emitScanReady(id);
+    await _flush();
+    expect(rig.app.requests.phase, RequestPhase.verifying);
+
+    rig.unified.selectedReadGate!.complete();
+    await _flush(10);
+
+    expect(rig.app.requests.phase, RequestPhase.verifying);
+    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.app.requests.message, isNull);
+    expect(rig.app.requests.responseFailureCode, isNull);
+    expect(rig.request.terminated, isEmpty);
+  });
+
+  test('direct ready fences a thrown in-flight selected consume', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    await rig.app.openUnifiedScan();
+    final id = rig.unified.session.id;
+    rig.unified.emitCandidate();
+    await _flush();
+
+    rig.unified
+      ..selectedPhase = 'scanReady'
+      ..selectedRevision = 2
+      ..selectedConsumeGate = Completer<void>()
+      ..selectedConsumeFailure = StateError('late consume')
+      ..emitSelectedHint();
+    await _flush();
+    expect(rig.unified.selectedConsumesInFlight, 1);
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+    rig.request.emitScanReady(id);
+    await _flush();
+    expect(rig.app.requests.phase, RequestPhase.verifying);
+
+    rig.unified.selectedConsumeGate!.complete();
+    await _flush(10);
+
+    expect(rig.app.requests.phase, RequestPhase.verifying);
+    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.app.requests.message, isNull);
+    expect(rig.app.requests.responseFailureCode, isNull);
+    expect(rig.request.terminated, isEmpty);
+  });
+
+  test('newer direct progress fences an in-flight stale snapshot', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    await rig.app.openUnifiedScan();
+    final id = rig.unified.session.id;
+    rig.unified.emitCandidate();
+    await _flush();
+    expect(rig.app.requests.uniqueFragments, 1);
+
+    rig.unified
+      ..selectedReadGate = Completer<void>()
+      ..selectedRevision = 2
+      ..selectedStatus = 'snapshot'
+      ..selectedPhase = 'scanning'
+      ..selectedUniqueFragments = 1
+      ..emitSelectedHint();
+    await _flush();
+    expect(rig.unified.selectedReadsInFlight, 1);
+
+    rig.request.emitProgress(
+      id,
+      uniqueFragments: 3,
+      expectedFragments: 9,
+    );
+    await _flush();
+    expect(rig.app.requests.uniqueFragments, 3);
+
+    rig.unified.selectedReadGate!.complete();
+    await _flush(10);
+
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.app.requests.uniqueFragments, 3);
+    expect(rig.app.requests.message, isNull);
+    expect(rig.request.terminated, isEmpty);
+  });
+
+  test('current selected error while still scanning fails closed', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    await rig.app.openUnifiedScan();
+    final id = rig.unified.session.id;
+    rig.unified.emitCandidate();
+    await _flush();
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+
+    rig.unified
+      ..selectedReadGate = Completer<void>()
+      ..selectedRevision = 2
+      ..selectedPhase = 'error'
+      ..selectedCode = 'denied'
+      ..emitSelectedHint();
+    await _flush();
+    expect(rig.unified.selectedReadsInFlight, 1);
+    rig.unified.selectedReadGate!.complete();
+    await _flush(10);
+
+    expect(rig.app.requests.phase, RequestPhase.idle);
+    expect(rig.app.requests.hasOwner, isFalse);
+    expect(rig.app.requests.responseFailureCode, 'denied');
+    expect(rig.request.terminated, [id]);
+  });
+
+  test(
+    'newer progress during post-commit read resumes through existing hint',
+    () async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      await rig.ready();
+      rig.unified.selectionReceipt = Completer<void>();
+      await rig.app.openUnifiedScan();
+      final id = rig.unified.session.id;
+      rig.unified.emitCandidate();
+      await _flush();
+      expect(rig.app.stage, AppStage.unifiedScan);
+      expect(rig.app.requests.phase, RequestPhase.idle);
+
+      rig.unified
+        ..selectedReadGate = Completer<void>()
+        ..selectedRevision = 2
+        ..selectedUniqueFragments = 1;
+      rig.unified.selectionReceipt!.complete();
+      await _flush();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.phase, RequestPhase.scanning);
+      expect(rig.unified.selectedReadsInFlight, 1);
+
+      rig.request.emitProgress(
+        id,
+        uniqueFragments: 3,
+        expectedFragments: 9,
+      );
+      await _flush();
+      expect(rig.app.requests.uniqueFragments, 3);
+      rig.unified.selectedReadGate!.complete();
+      await _flush(10);
+
+      expect(rig.app.requests.phase, RequestPhase.scanning);
+      expect(rig.app.requests.hasOwner, isTrue);
+      expect(rig.request.terminated, isEmpty);
+
+      rig.unified
+        ..selectedPhase = 'scanReady'
+        ..selectedRevision = 3
+        ..selectedUniqueFragments = 3
+        ..emitSelectedHint();
+      await _flush(10);
+      expect(rig.app.requests.phase, RequestPhase.verifying);
+      rig.request.emitReview(id);
+      await _flush();
+
+      expect(rig.app.requests.phase, RequestPhase.reviewing);
+      expect(rig.request.starts, isEmpty);
+      expect(rig.requestCamera.permissions, 0);
+      expect(rig.unified.starts, hasLength(1));
+      expect(rig.request.terminated, isEmpty);
+    },
+  );
+
   test(
     'address selection enters result flow after receipt without permission or start',
     () async {
