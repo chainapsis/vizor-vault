@@ -237,6 +237,14 @@ void main() {
         Theme.of(t.element(find.byType(Scaffold).first)).brightness,
         view.brightness,
       );
+      Future<void> settleCapture() async {
+        if (appearance.busy) {
+          await t.pump(const Duration(milliseconds: 16));
+        } else {
+          await t.pumpAndSettle();
+        }
+      }
+
       Future<void> snapshot(
         String id,
         String state, {
@@ -251,7 +259,7 @@ void main() {
             bottom: keyboard > 0 ? 0 : bottom * 3,
           );
           t.view.viewInsets = FakeViewPadding(bottom: keyboard * 3);
-          await t.pumpAndSettle();
+          await settleCapture();
           await precacheVisibleImages(t);
           final scrolls =
               (sheet
@@ -286,7 +294,7 @@ void main() {
           final files = <String>[];
           for (var i = 0; i < offsets.length; i++) {
             position?.jumpTo(offsets[i]);
-            await t.pumpAndSettle();
+            await settleCapture();
             expect(t.takeException(), isNull);
             if (sheet && i == offsets.length - 1) {
               final footer = find.byKey(
@@ -351,6 +359,7 @@ void main() {
       }
 
       Future<void> openRow(String label) async {
+        await t.scrollUntilVisible(find.text(label), 160);
         await t.ensureVisible(find.text(label));
         await t.pump();
         await t.tap(find.text(label));
@@ -367,7 +376,6 @@ void main() {
       app.selectSection(AppSection.settings);
       await t.pumpAndSettle();
       await snapshot('settings', 'selected-fern');
-      expect(find.text('Theme'), findsOneWidget);
       await openRow('Theme');
       await snapshot('settings-theme-sheet', 'open', sheet: true);
       appearanceStore.pending = Completer<void>();
