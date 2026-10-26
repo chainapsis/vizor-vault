@@ -78,11 +78,12 @@ private class ManualVaultAuthenticator : VaultAuthenticator {
         }
     }
     val prompts = mutableListOf<Prompt>()
-    val reasons = mutableListOf<String>()
+    val reasons = mutableListOf<VaultAuthReason>()
     var cancelCallsBack = false
     var succeedSynchronously = false
     override fun authenticate(
-        cipher: Cipher, reason: String, success: (Cipher?) -> Unit, failure: (VaultFailureCode) -> Unit,
+        cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
+        failure: (VaultFailureCode) -> Unit,
     ): AutoCloseable = Prompt(cipher, success, failure, cancelCallsBack).also {
         reasons.add(reason)
         prompts.add(it)
@@ -316,7 +317,7 @@ private class RecordingCredentialHandoff : CredentialHandoff {
 
 class VaultCoordinatorTest {
     @Test fun credentialPromptUsesTheProductTitle() {
-        assertEquals("Unlock Vizor Vault", ANDROID_VAULT_PROMPT_TITLE)
+        assertEquals(R.string.native_auth_vault_title, VaultAuthPrompt.titleResource)
     }
 
     @get:Rule val temporary = TemporaryFolder()
@@ -536,7 +537,7 @@ class VaultCoordinatorTest {
         f.scheduler.drain()
         assertEquals(0, f.native.passphrasePrepares)
         assertEquals(1, f.auth.prompts.size)
-        assertEquals("Open this passphrase wallet.", f.auth.reasons.single())
+        assertEquals(VaultAuthReason.PASSPHRASE_OPEN, f.auth.reasons.single())
         assertEquals(1, f.handoff.nativeBegins)
         assertNull(final)
 
@@ -1278,7 +1279,7 @@ class VaultCoordinatorTest {
         )
         f.scheduler.drain()
         assertEquals(1, f.auth.prompts.size)
-        assertEquals("Sign the reviewed linked TEX request.", f.auth.reasons.last())
+        assertEquals(VaultAuthReason.SIGN_LINKED_TEX, f.auth.reasons.last())
         f.auth.prompts.last().let { it.success(it.cipher) }
         f.scheduler.drain()
         assertTrue(signResults.single().isSuccess)
@@ -1389,7 +1390,7 @@ class VaultCoordinatorTest {
         assertEquals(1, f.sessions.phraseBegins)
         assertEquals(0, f.native.phraseReveals)
         f.scheduler.drain()
-        assertEquals("View your recovery phrase on this device.", f.auth.reasons.single())
+        assertEquals(VaultAuthReason.PHRASE_REVEAL, f.auth.reasons.single())
         f.success()
         val packet = f.results.single().getOrThrow()!!
         displayed = AndroidPhraseWords(packet, f.scheduler::now, f.scheduler.now() + 120_000)
@@ -2425,7 +2426,7 @@ class VaultCoordinatorTest {
         assertFalse(f.admission.isCurrent(previousAdmission))
         assertFalse(f.blobs.contains())
         assertEquals(0, f.native.confirmations)
-        assertEquals(listOf("Use your screen lock to protect this wallet on this phone."), f.auth.reasons)
+        assertEquals(listOf(VaultAuthReason.CREATE), f.auth.reasons)
         f.success()
         assertTrue(f.results.single().isSuccess)
         assertFalse(f.coordinator.isBusy)

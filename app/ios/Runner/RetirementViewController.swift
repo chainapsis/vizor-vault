@@ -75,18 +75,18 @@ final class IOSRetirementViewController: UIViewController {
       column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -32),
       column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
     ])
-    addText("Remove wallet from this phone", size: 28, weight: "SemiBold")
-    addText("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.")
-    addText("If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again.")
-    addText("Only this phone’s copy is removed. Any other copies are unchanged.", size: 14)
+    addText(IOSNativeCopy.retirementTitle, size: 28, weight: "SemiBold")
+    addText(IOSNativeCopy.retirementDetail)
+    addText(IOSNativeCopy.retirementExposureWarning)
+    addText(IOSNativeCopy.retirementCopiesDetail, size: 14)
     configureAcknowledgment()
-    acknowledgment.accessibilityValue = "Not checked"
+    acknowledgment.accessibilityValue = IOSNativeCopy.unchecked
     acknowledgment.addTarget(self, action: #selector(toggleAcknowledgment), for: .touchUpInside)
-    configure(primary, title: "Remove wallet", filled: false)
+    configure(primary, title: IOSNativeCopy.removeWallet, filled: false)
     // Destructive meaning remains readable without color; Keep wallet is filled.
     primary.addTarget(self, action: #selector(confirmRemoval), for: .touchUpInside)
     primary.isEnabled = false; primary.alpha = 0.5
-    configure(keep, title: "Keep wallet", filled: true)
+    configure(keep, title: IOSNativeCopy.keepWallet, filled: true)
     keep.addTarget(self, action: #selector(keepWallet), for: .touchUpInside)
     status.numberOfLines = 0; status.font = IOSRecoveryStyle.font(14, "Regular")
     status.adjustsFontForContentSizeCategory = true; status.textColor = IOSRecoveryStyle.body
@@ -190,7 +190,7 @@ final class IOSRetirementViewController: UIViewController {
     primary.isEnabled = !pending && acknowledgment.isSelected
     primary.alpha = primary.isEnabled ? 1 : 0.5
     keep.isEnabled = !pending
-    status.text = pending ? "Unlock your phone to remove this wallet." : ""
+    status.text = pending ? IOSNativeCopy.retirementUnlock : ""
   }
 
   func disable() {
@@ -200,7 +200,7 @@ final class IOSRetirementViewController: UIViewController {
     acknowledgment.isEnabled = false; primary.isEnabled = false; primary.alpha = 0.5; keep.isEnabled = false
     acknowledgment.updateConfiguration()
     confirm = nil; cancel = nil
-    status.text = "Finishing on this phone…"
+    status.text = IOSNativeCopy.finishingOnPhone
     postBusyFocus()
   }
   func dismissVerified(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
@@ -235,7 +235,7 @@ final class IOSRetirementViewController: UIViewController {
     guard presentationIsCurrent else { diagnostics?.fail(.cancelPresentation); cancel?(); return }
     acknowledgment.isSelected.toggle()
     acknowledgment.updateConfiguration()
-    acknowledgment.accessibilityValue = acknowledgment.isSelected ? "Checked" : "Not checked"
+    acknowledgment.accessibilityValue = acknowledgment.isSelected ? IOSNativeCopy.checked : IOSNativeCopy.unchecked
     primary.isEnabled = acknowledgment.isSelected
     primary.alpha = primary.isEnabled ? 1 : 0.5
   }
@@ -260,7 +260,7 @@ final class IOSRetirementViewController: UIViewController {
   }
   private func configureAcknowledgment() {
     var configuration = UIButton.Configuration.plain()
-    configuration.title = "I have a recovery copy or have verified that my funds moved"
+    configuration.title = IOSNativeCopy.retirementAcknowledgment
     configuration.imagePlacement = .leading
     configuration.imagePadding = 12
     configuration.background.cornerRadius = 14
@@ -306,7 +306,7 @@ final class IOSRetirementViewController: UIViewController {
     DispatchQueue.main.async { [weak self] in
       guard let self, self.disabled, !self.finishing, !self.disappearanceStarted, !self.disappeared,
             self.viewIfLoaded?.window != nil, self.status.isDescendant(of: self.view),
-            self.status.text == "Finishing on this phone…"
+            self.status.text == IOSNativeCopy.finishingOnPhone
       else { return }
       #if DEBUG
       if let testBusyFocus = self.testBusyFocus { testBusyFocus(self.status); return }

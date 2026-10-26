@@ -46,7 +46,7 @@ class MainActivityUnifiedClosureTest {
         val admissionGate = AndroidRustAdmission()
         val vault = AndroidVaultCoordinator({ error("No protected store access") }, admissionGate,
             object : VaultAuthenticator {
-                override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
+                override fun authenticate(cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
                     failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
             }, scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No protected native session") } as VaultNativeSessions,

@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.File
 import java.lang.reflect.Proxy
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.crypto.Cipher
@@ -32,7 +33,7 @@ import org.robolectric.annotation.Config
 
 /** Real native input views with public synthetic dictionary data; no JNI, auth or device. */
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [30, 35])
+@Config(sdk = [30, 35])
 class RecoveryInputPresentationTest {
     private val errorCopy = "Type a full recovery word, or choose a suggestion."
 
@@ -49,7 +50,7 @@ class RecoveryInputPresentationTest {
             .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
             object : VaultAuthenticator {
-                override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
+                override fun authenticate(cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
                     failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
             }, RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
@@ -81,8 +82,62 @@ class RecoveryInputPresentationTest {
     }
 
     @Test fun phraseExpiryCopyPromisesOnlyAutomaticClosure() {
-        assertEquals("This screen closes automatically.",
-            PHRASE_EXPIRY_MESSAGE)
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            assertEquals(
+                "This screen closes automatically.",
+                controller.get().getString(R.string.native_phrase_expiry),
+            )
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun numericNativeCopyKeepsAsciiDigitsUnderArabicLocale() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val configuration = Configuration(controller.get().resources.configuration).apply {
+                setLocale(Locale.forLanguageTag("ar"))
+            }
+            val localized = controller.get().createConfigurationContext(configuration).resources
+            assertEquals(
+                "Time remaining 5:07",
+                localized.nativeFormat(R.string.native_recovery_time_remaining, 5, 7),
+            )
+            assertEquals(
+                "3 of at least 99 rolls",
+                localized.nativeFormat(R.string.native_recovery_dice_count, 3, 99),
+            )
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun vaultAuthenticationResourcesPreserveOriginalCopy() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val activity = controller.get()
+            assertEquals("Unlock Vizor Vault", activity.getString(VaultAuthPrompt.titleResource))
+            val expected = mapOf(
+                VaultAuthReason.CREATE to
+                    "Use your screen lock to protect this wallet on this phone.",
+                VaultAuthReason.VIEWING_INSTALL to "Unlock Vizor Vault.",
+                VaultAuthReason.NETWORK_ENTRY to "Unlock your wallet.",
+                VaultAuthReason.SIGN_TRANSACTION to "Sign the reviewed transaction.",
+                VaultAuthReason.SIGN_TRANSACTIONS to "Sign the reviewed transactions.",
+                VaultAuthReason.SIGN_LINKED_TEX to
+                    "Sign the reviewed linked TEX request.",
+                VaultAuthReason.PHRASE_REVEAL to
+                    "View your recovery phrase on this device.",
+                VaultAuthReason.PASSPHRASE_OPEN to "Open this passphrase wallet.",
+            )
+            assertEquals(VaultAuthReason.entries.toSet(), expected.keys)
+            expected.forEach { (reason, copy) ->
+                assertEquals(copy, activity.getString(reason.resourceId))
+            }
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test fun creationTimerImmediatelyPrecedesWordsWithoutResettingTheDeadline() =
@@ -111,7 +166,7 @@ class RecoveryInputPresentationTest {
         val deadline = session.deadline
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
             object : VaultAuthenticator {
-                override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
+                override fun authenticate(cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
                     failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
             }, RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
@@ -128,13 +183,16 @@ class RecoveryInputPresentationTest {
                 return
             }
             assertTimerPrecedesGrid(overlay)
+            val sharingWarning = "Do not photograph or share this screen."
             val warning = descendants(overlay).filterIsInstance<TextView>()
-                .single { it.text.contains(WORDS_SHARING_WARNING) }
+                .single { it.text.contains(sharingWarning) }
             val grid = descendants(overlay).filterIsInstance<NativeSecretWordGrid>().single()
             val parent = grid.parent as ViewGroup
             assertSame(parent, warning.parent)
             assertTrue(parent.indexOfChild(warning) < parent.indexOfChild(grid))
-            assertEquals(1, labels.count { it == PHRASE_EXPIRY_MESSAGE })
+            assertEquals(1, labels.count {
+                it == activity.getString(R.string.native_phrase_expiry)
+            })
             if (mode == AndroidRecoverySession.Mode.CREATE_DICE) {
                 assertTrue("Words before mixing" in labels)
                 assertTrue(labels.any { it.contains("They are not your wallet backup.") })
@@ -174,7 +232,7 @@ class RecoveryInputPresentationTest {
         if (confirming) session.beginConfirmation()
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
             object : VaultAuthenticator {
-                override fun authenticate(cipher: Cipher, reason: String, success: (Cipher?) -> Unit,
+                override fun authenticate(cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
                     failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
             }, RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,

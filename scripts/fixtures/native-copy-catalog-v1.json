@@ -1,0 +1,3854 @@
+{
+  "schemaVersion": 1,
+  "baseCommit": "763603ba15a7c9dd43cc5ceee965961f041c95a4",
+  "purpose": "Freeze the byte-exact P2 native copy migration without changing mandatory build gates.",
+  "sharedKeys": [
+    "native_auth_create",
+    "native_auth_network_entry",
+    "native_auth_open_passphrase_wallet",
+    "native_auth_passphrase_open",
+    "native_auth_phrase_reveal",
+    "native_auth_qr_auto_close",
+    "native_auth_qr_timeout_subtitle",
+    "native_auth_qr_timeout_title",
+    "native_auth_retirement",
+    "native_auth_retirement_subtitle",
+    "native_auth_retirement_title",
+    "native_auth_sign_linked_tex",
+    "native_auth_sign_transaction",
+    "native_auth_sign_transactions",
+    "native_auth_vault_title",
+    "native_auth_view_recovery_words",
+    "native_auth_viewing_install",
+    "native_cancel",
+    "native_close",
+    "native_common_checked",
+    "native_common_unchecked",
+    "native_passphrase_body",
+    "native_passphrase_confirmation_field",
+    "native_passphrase_confirmation_hint",
+    "native_passphrase_field",
+    "native_passphrase_finish_both",
+    "native_passphrase_finish_typing",
+    "native_passphrase_hint",
+    "native_passphrase_invalid",
+    "native_passphrase_mismatch",
+    "native_passphrase_open",
+    "native_passphrase_title",
+    "native_passphrase_too_long",
+    "native_passphrase_try_passcode_again",
+    "native_passphrase_unlock",
+    "native_passphrase_unlock_cancelled",
+    "native_passphrase_unlock_denied",
+    "native_passphrase_unlock_retry",
+    "native_passphrase_unreadable",
+    "native_phrase_done",
+    "native_phrase_expiry",
+    "native_phrase_hide",
+    "native_phrase_title",
+    "native_phrase_unlock_body",
+    "native_phrase_unlock_title",
+    "native_phrase_warning",
+    "native_recovery_all_words_entered",
+    "native_recovery_backup_confirmed",
+    "native_recovery_backup_confirmed_body",
+    "native_recovery_confirm_backup",
+    "native_recovery_confirm_body",
+    "native_recovery_confirm_title",
+    "native_recovery_dice_base_body",
+    "native_recovery_dice_base_done",
+    "native_recovery_dice_base_note",
+    "native_recovery_dice_base_title",
+    "native_recovery_dice_biased",
+    "native_recovery_dice_body",
+    "native_recovery_dice_count",
+    "native_recovery_dice_disclaimer",
+    "native_recovery_dice_face",
+    "native_recovery_dice_finish",
+    "native_recovery_dice_restart",
+    "native_recovery_dice_title",
+    "native_recovery_dice_too_few",
+    "native_recovery_dice_undo",
+    "native_recovery_enter_word",
+    "native_recovery_entry_progress",
+    "native_recovery_error_title",
+    "native_recovery_fix_to_continue",
+    "native_recovery_input_error",
+    "native_recovery_invalid_phrase",
+    "native_recovery_invalid_words",
+    "native_recovery_keep_current_word",
+    "native_recovery_protecting_body",
+    "native_recovery_protecting_detail",
+    "native_recovery_protecting_title",
+    "native_recovery_replace_word",
+    "native_recovery_replace_word_hint",
+    "native_recovery_restore_wallet",
+    "native_recovery_review_body",
+    "native_recovery_review_title",
+    "native_recovery_save_wallet",
+    "native_recovery_setup_pane",
+    "native_recovery_show_words_again",
+    "native_recovery_starting_word_number",
+    "native_recovery_three_words_entered",
+    "native_recovery_time_remaining",
+    "native_recovery_type_word",
+    "native_recovery_word_accepted",
+    "native_recovery_word_input",
+    "native_recovery_word_kept",
+    "native_recovery_word_number",
+    "native_recovery_word_replaced",
+    "native_recovery_word_suggestion_number",
+    "native_recovery_words",
+    "native_recovery_write_body",
+    "native_recovery_write_done",
+    "native_recovery_write_title",
+    "native_retirement_acknowledgment",
+    "native_retirement_body",
+    "native_retirement_exposure_warning",
+    "native_retirement_keep",
+    "native_retirement_not_completed",
+    "native_retirement_pane",
+    "native_retirement_remove",
+    "native_retirement_scope",
+    "native_retirement_title",
+    "native_retirement_unlock",
+    "native_wallet_finishing_message",
+    "native_wallet_finishing_title"
+  ],
+  "platformSpecificOriginalValues": {
+    "native_passphrase_too_long": {
+      "android": "This passphrase is too long. Enter a shorter passphrase.",
+      "ios": "The passphrase is too long."
+    },
+    "native_auth_sign_transaction": {
+      "android": "Sign the reviewed transaction.",
+      "ios": "Authenticate to sign the reviewed transaction."
+    },
+    "native_recovery_protecting_title": {
+      "android": "Protecting your wallet",
+      "ios": "Protecting vault"
+    },
+    "native_passphrase_invalid": {
+      "android": "This passphrase cannot be used. Enter it again.",
+      "ios": "Enter a valid passphrase."
+    },
+    "native_passphrase_mismatch": {
+      "android": "The passphrases do not match. Enter them again.",
+      "ios": "The passphrases do not match."
+    }
+  },
+  "platforms": {
+    "android": {
+      "usedKeys": [
+        "native_auth_create",
+        "native_auth_network_entry",
+        "native_auth_passphrase_open",
+        "native_auth_phrase_reveal",
+        "native_auth_qr_timeout_subtitle",
+        "native_auth_qr_timeout_title",
+        "native_auth_retirement_subtitle",
+        "native_auth_retirement_title",
+        "native_auth_sign_linked_tex",
+        "native_auth_sign_transaction",
+        "native_auth_sign_transactions",
+        "native_auth_vault_title",
+        "native_auth_viewing_install",
+        "native_cancel",
+        "native_close",
+        "native_passphrase_body",
+        "native_passphrase_confirmation_field",
+        "native_passphrase_confirmation_hint",
+        "native_passphrase_field",
+        "native_passphrase_finish_typing",
+        "native_passphrase_hint",
+        "native_passphrase_invalid",
+        "native_passphrase_mismatch",
+        "native_passphrase_open",
+        "native_passphrase_title",
+        "native_passphrase_too_long",
+        "native_passphrase_unlock",
+        "native_passphrase_unlock_cancelled",
+        "native_passphrase_unlock_denied",
+        "native_passphrase_unlock_retry",
+        "native_phrase_done",
+        "native_phrase_expiry",
+        "native_phrase_hide",
+        "native_phrase_title",
+        "native_phrase_unlock_body",
+        "native_phrase_unlock_title",
+        "native_phrase_warning",
+        "native_recovery_all_words_entered",
+        "native_recovery_backup_confirmed",
+        "native_recovery_backup_confirmed_body",
+        "native_recovery_confirm_backup",
+        "native_recovery_confirm_body",
+        "native_recovery_confirm_title",
+        "native_recovery_dice_base_body",
+        "native_recovery_dice_base_done",
+        "native_recovery_dice_base_note",
+        "native_recovery_dice_base_title",
+        "native_recovery_dice_biased",
+        "native_recovery_dice_body",
+        "native_recovery_dice_count",
+        "native_recovery_dice_disclaimer",
+        "native_recovery_dice_face",
+        "native_recovery_dice_finish",
+        "native_recovery_dice_restart",
+        "native_recovery_dice_title",
+        "native_recovery_dice_too_few",
+        "native_recovery_dice_undo",
+        "native_recovery_enter_word",
+        "native_recovery_entry_progress",
+        "native_recovery_error_title",
+        "native_recovery_fix_to_continue",
+        "native_recovery_input_error",
+        "native_recovery_invalid_words",
+        "native_recovery_keep_current_word",
+        "native_recovery_protecting_body",
+        "native_recovery_protecting_title",
+        "native_recovery_replace_word",
+        "native_recovery_restore_wallet",
+        "native_recovery_review_body",
+        "native_recovery_review_title",
+        "native_recovery_save_wallet",
+        "native_recovery_setup_pane",
+        "native_recovery_show_words_again",
+        "native_recovery_starting_word_number",
+        "native_recovery_three_words_entered",
+        "native_recovery_time_remaining",
+        "native_recovery_type_word",
+        "native_recovery_word_input",
+        "native_recovery_word_kept",
+        "native_recovery_word_number",
+        "native_recovery_word_replaced",
+        "native_recovery_word_suggestion_number",
+        "native_recovery_words",
+        "native_recovery_write_body",
+        "native_recovery_write_done",
+        "native_recovery_write_title",
+        "native_retirement_acknowledgment",
+        "native_retirement_body",
+        "native_retirement_exposure_warning",
+        "native_retirement_keep",
+        "native_retirement_not_completed",
+        "native_retirement_pane",
+        "native_retirement_remove",
+        "native_retirement_scope",
+        "native_retirement_title",
+        "native_retirement_unlock",
+        "native_wallet_finishing_message",
+        "native_wallet_finishing_title"
+      ],
+      "entries": {
+        "native_auth_create": {
+          "key": "native_auth_create",
+          "value": "Use your screen lock to protect this wallet on this phone.",
+          "binding": "R.string.native_auth_create",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt",
+                "value": "Use your screen lock to protect this wallet on this phone."
+              }
+            ]
+          }
+        },
+        "native_auth_network_entry": {
+          "key": "native_auth_network_entry",
+          "value": "Unlock your wallet.",
+          "binding": "R.string.native_auth_network_entry",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt",
+                "value": "Unlock your wallet."
+              }
+            ]
+          }
+        },
+        "native_auth_passphrase_open": {
+          "key": "native_auth_passphrase_open",
+          "value": "Open this passphrase wallet.",
+          "binding": "R.string.native_auth_passphrase_open",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt",
+                "value": "Open this passphrase wallet."
+              }
+            ]
+          }
+        },
+        "native_auth_phrase_reveal": {
+          "key": "native_auth_phrase_reveal",
+          "value": "View your recovery phrase on this device.",
+          "binding": "R.string.native_auth_phrase_reveal",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt",
+                "value": "View your recovery phrase on this device."
+              }
+            ]
+          }
+        },
+        "native_auth_qr_timeout_subtitle": {
+          "key": "native_auth_qr_timeout_subtitle",
+          "value": "Confirm your device credential to keep QR screens open",
+          "binding": "R.string.native_auth_qr_timeout_subtitle",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/QrAutoClosePreferenceTransaction.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/QrAutoClosePreferenceTransaction.kt",
+                "value": "Confirm your device credential to keep QR screens open"
+              }
+            ]
+          }
+        },
+        "native_auth_qr_timeout_title": {
+          "key": "native_auth_qr_timeout_title",
+          "value": "Change QR screen timeout",
+          "binding": "R.string.native_auth_qr_timeout_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/QrAutoClosePreferenceTransaction.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/QrAutoClosePreferenceTransaction.kt",
+                "value": "Change QR screen timeout"
+              }
+            ]
+          }
+        },
+        "native_auth_retirement_subtitle": {
+          "key": "native_auth_retirement_subtitle",
+          "value": "Confirm your device credential to remove this wallet",
+          "binding": "R.string.native_auth_retirement_subtitle",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/MainActivity.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/MainActivity.kt",
+                "value": "Confirm your device credential to remove this wallet"
+              }
+            ]
+          }
+        },
+        "native_auth_retirement_title": {
+          "key": "native_auth_retirement_title",
+          "value": "Remove wallet",
+          "binding": "R.string.native_auth_retirement_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/MainActivity.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/MainActivity.kt",
+                "value": "Remove wallet"
+              }
+            ]
+          }
+        },
+        "native_auth_sign_linked_tex": {
+          "key": "native_auth_sign_linked_tex",
+          "value": "Sign the reviewed linked TEX request.",
+          "binding": "R.string.native_auth_sign_linked_tex",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt",
+                "value": "Sign the reviewed linked TEX request."
+              }
+            ]
+          }
+        },
+        "native_auth_sign_transaction": {
+          "key": "native_auth_sign_transaction",
+          "value": "Sign the reviewed transaction.",
+          "binding": "R.string.native_auth_sign_transaction",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt",
+                "value": "Sign the reviewed transaction."
+              }
+            ]
+          }
+        },
+        "native_auth_sign_transactions": {
+          "key": "native_auth_sign_transactions",
+          "value": "Sign the reviewed transactions.",
+          "binding": "R.string.native_auth_sign_transactions",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt",
+                "value": "Sign the reviewed transactions."
+              }
+            ]
+          }
+        },
+        "native_auth_vault_title": {
+          "key": "native_auth_vault_title",
+          "value": "Unlock Vizor Vault",
+          "binding": "R.string.native_auth_vault_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt",
+                "value": "Unlock Vizor Vault"
+              }
+            ]
+          }
+        },
+        "native_auth_viewing_install": {
+          "key": "native_auth_viewing_install",
+          "value": "Unlock Vizor Vault.",
+          "binding": "R.string.native_auth_viewing_install",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt",
+                "value": "Unlock Vizor Vault."
+              }
+            ]
+          }
+        },
+        "native_cancel": {
+          "key": "native_cancel",
+          "value": "Cancel",
+          "binding": "R.string.native_cancel",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+                "value": "Cancel"
+              }
+            ]
+          }
+        },
+        "native_close": {
+          "key": "native_close",
+          "value": "Close",
+          "binding": "R.string.native_close",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt",
+                "value": "Close"
+              }
+            ]
+          }
+        },
+        "native_passphrase_body": {
+          "key": "native_passphrase_body",
+          "value": "A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your recovery words and this exact passphrase, which is not saved.",
+          "binding": "R.string.native_passphrase_body",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your recovery words and this exact passphrase, which is not saved."
+              }
+            ]
+          }
+        },
+        "native_passphrase_confirmation_field": {
+          "key": "native_passphrase_confirmation_field",
+          "value": "Confirm passphrase",
+          "binding": "R.string.native_passphrase_confirmation_field",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "Confirm passphrase"
+              }
+            ]
+          }
+        },
+        "native_passphrase_confirmation_hint": {
+          "key": "native_passphrase_confirmation_hint",
+          "value": "Enter it again",
+          "binding": "R.string.native_passphrase_confirmation_hint",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "Enter it again"
+              }
+            ]
+          }
+        },
+        "native_passphrase_field": {
+          "key": "native_passphrase_field",
+          "value": "Passphrase",
+          "binding": "R.string.native_passphrase_field",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "Passphrase"
+              }
+            ]
+          }
+        },
+        "native_passphrase_finish_typing": {
+          "key": "native_passphrase_finish_typing",
+          "value": "Finish typing before continuing.",
+          "binding": "R.string.native_passphrase_finish_typing",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "Finish typing before continuing."
+              }
+            ]
+          }
+        },
+        "native_passphrase_hint": {
+          "key": "native_passphrase_hint",
+          "value": "Enter passphrase",
+          "binding": "R.string.native_passphrase_hint",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "Enter passphrase"
+              }
+            ]
+          }
+        },
+        "native_passphrase_invalid": {
+          "key": "native_passphrase_invalid",
+          "value": "This passphrase cannot be used. Enter it again.",
+          "binding": "R.string.native_passphrase_invalid",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "This passphrase cannot be used. Enter it again."
+              }
+            ]
+          }
+        },
+        "native_passphrase_mismatch": {
+          "key": "native_passphrase_mismatch",
+          "value": "The passphrases do not match. Enter them again.",
+          "binding": "R.string.native_passphrase_mismatch",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "The passphrases do not match. Enter them again."
+              }
+            ]
+          }
+        },
+        "native_passphrase_open": {
+          "key": "native_passphrase_open",
+          "value": "Open wallet",
+          "binding": "R.string.native_passphrase_open",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "Open wallet"
+              }
+            ]
+          }
+        },
+        "native_passphrase_title": {
+          "key": "native_passphrase_title",
+          "value": "Open a passphrase wallet",
+          "binding": "R.string.native_passphrase_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "Open a passphrase wallet"
+              }
+            ]
+          }
+        },
+        "native_passphrase_too_long": {
+          "key": "native_passphrase_too_long",
+          "value": "This passphrase is too long. Enter a shorter passphrase.",
+          "binding": "R.string.native_passphrase_too_long",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "This passphrase is too long. Enter a shorter passphrase."
+              }
+            ]
+          }
+        },
+        "native_passphrase_unlock": {
+          "key": "native_passphrase_unlock",
+          "value": "Unlock Vizor Vault to open this wallet.",
+          "binding": "R.string.native_passphrase_unlock",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "Unlock Vizor Vault to open this wallet."
+              }
+            ]
+          }
+        },
+        "native_passphrase_unlock_cancelled": {
+          "key": "native_passphrase_unlock_cancelled",
+          "value": "Unlock was cancelled. Try again to open this wallet.",
+          "binding": "R.string.native_passphrase_unlock_cancelled",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "Unlock was cancelled. Try again to open this wallet."
+              }
+            ]
+          }
+        },
+        "native_passphrase_unlock_denied": {
+          "key": "native_passphrase_unlock_denied",
+          "value": "Unlock was not accepted. Try again to open this wallet.",
+          "binding": "R.string.native_passphrase_unlock_denied",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "Unlock was not accepted. Try again to open this wallet."
+              }
+            ]
+          }
+        },
+        "native_passphrase_unlock_retry": {
+          "key": "native_passphrase_unlock_retry",
+          "value": "Try unlocking again",
+          "binding": "R.string.native_passphrase_unlock_retry",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt",
+                "value": "Try unlocking again"
+              }
+            ]
+          }
+        },
+        "native_phrase_done": {
+          "key": "native_phrase_done",
+          "value": "Done viewing",
+          "binding": "R.string.native_phrase_done",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+                "value": "Done viewing"
+              }
+            ]
+          }
+        },
+        "native_phrase_expiry": {
+          "key": "native_phrase_expiry",
+          "value": "This screen closes automatically.",
+          "binding": "R.string.native_phrase_expiry",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+                "value": "This screen closes automatically."
+              }
+            ]
+          }
+        },
+        "native_phrase_hide": {
+          "key": "native_phrase_hide",
+          "value": "Hide recovery words",
+          "binding": "R.string.native_phrase_hide",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+                "value": "Hide recovery words"
+              }
+            ]
+          }
+        },
+        "native_phrase_title": {
+          "key": "native_phrase_title",
+          "value": "Your recovery words",
+          "binding": "R.string.native_phrase_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+                "value": "Your recovery words"
+              }
+            ]
+          }
+        },
+        "native_phrase_unlock_body": {
+          "key": "native_phrase_unlock_body",
+          "value": "Complete the system key-access prompt on this device.",
+          "binding": "R.string.native_phrase_unlock_body",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+                "value": "Complete the system key-access prompt on this device."
+              }
+            ]
+          }
+        },
+        "native_phrase_unlock_title": {
+          "key": "native_phrase_unlock_title",
+          "value": "Unlock to view recovery words",
+          "binding": "R.string.native_phrase_unlock_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+                "value": "Unlock to view recovery words"
+              }
+            ]
+          }
+        },
+        "native_phrase_warning": {
+          "key": "native_phrase_warning",
+          "value": "Anyone with these words can spend your funds. Keep them private and in order. Do not photograph or share this screen.",
+          "binding": "R.string.native_phrase_warning",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "composed",
+            "placeholder": "$WORDS_SHARING_WARNING",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+                "value": "Anyone with these words can spend your funds. Keep them private and in order. $WORDS_SHARING_WARNING"
+              },
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+                "value": "Do not photograph or share this screen."
+              }
+            ]
+          }
+        },
+        "native_recovery_all_words_entered": {
+          "key": "native_recovery_all_words_entered",
+          "value": "All 24 words entered",
+          "binding": "R.string.native_recovery_all_words_entered",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "All 24 words entered"
+              }
+            ]
+          }
+        },
+        "native_recovery_backup_confirmed": {
+          "key": "native_recovery_backup_confirmed",
+          "value": "Backup confirmed",
+          "binding": "R.string.native_recovery_backup_confirmed",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Backup confirmed"
+              }
+            ]
+          }
+        },
+        "native_recovery_backup_confirmed_body": {
+          "key": "native_recovery_backup_confirmed_body",
+          "value": "Protect your vault on this device to finish setup. Keep your written backup somewhere safe.",
+          "binding": "R.string.native_recovery_backup_confirmed_body",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Protect your vault on this device to finish setup. Keep your written backup somewhere safe."
+              }
+            ]
+          }
+        },
+        "native_recovery_confirm_backup": {
+          "key": "native_recovery_confirm_backup",
+          "value": "Confirm backup",
+          "binding": "R.string.native_recovery_confirm_backup",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Confirm backup"
+              }
+            ]
+          }
+        },
+        "native_recovery_confirm_body": {
+          "key": "native_recovery_confirm_body",
+          "value": "Use your written backup to confirm the three requested words.",
+          "binding": "R.string.native_recovery_confirm_body",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Use your written backup to confirm the three requested words."
+              }
+            ]
+          }
+        },
+        "native_recovery_confirm_title": {
+          "key": "native_recovery_confirm_title",
+          "value": "Confirm your backup",
+          "binding": "R.string.native_recovery_confirm_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Confirm your backup"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_base_body": {
+          "key": "native_recovery_dice_base_body",
+          "value": "These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup. Do not photograph or share this screen.",
+          "binding": "R.string.native_recovery_dice_base_body",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "composed",
+            "placeholder": "$WORDS_SHARING_WARNING",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup. $WORDS_SHARING_WARNING"
+              },
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+                "value": "Do not photograph or share this screen."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_base_done": {
+          "key": "native_recovery_dice_base_done",
+          "value": "I've written all 24 starting words",
+          "binding": "R.string.native_recovery_dice_base_done",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "I've written all 24 starting words"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_base_note": {
+          "key": "native_recovery_dice_base_note",
+          "value": "Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words.",
+          "binding": "R.string.native_recovery_dice_base_note",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_base_title": {
+          "key": "native_recovery_dice_base_title",
+          "value": "Words before mixing",
+          "binding": "R.string.native_recovery_dice_base_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Words before mixing"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_biased": {
+          "key": "native_recovery_dice_biased",
+          "value": "One face appears too often. Add more physical rolls, then check again.",
+          "binding": "R.string.native_recovery_dice_biased",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "One face appears too often. Add more physical rolls, then check again."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_body": {
+          "key": "native_recovery_dice_body",
+          "value": "Roll a physical six-sided die and tap the matching face for every roll. Record the rolls in order on paper so you can check the final recovery words.",
+          "binding": "R.string.native_recovery_dice_body",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Roll a physical six-sided die and tap the matching face for every roll. Record the rolls in order on paper so you can check the final recovery words."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_count": {
+          "key": "native_recovery_dice_count",
+          "value": "%1$d of at least %2$d rolls",
+          "binding": "R.string.native_recovery_dice_count",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [
+            {
+              "name": "count",
+              "type": "int",
+              "classification": "public presentation value"
+            },
+            {
+              "name": "minimum",
+              "type": "int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "${session.diceCount} of at least ${AndroidRecoverySession.MIN_DICE_ROLLS} rolls"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_disclaimer": {
+          "key": "native_recovery_dice_disclaimer",
+          "value": "This check rejects only an obvious imbalance. It does not certify that the rolls are random.",
+          "binding": "R.string.native_recovery_dice_disclaimer",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "This check rejects only an obvious imbalance. It does not certify that the rolls are random."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_face": {
+          "key": "native_recovery_dice_face",
+          "value": "Dice face %1$d",
+          "binding": "R.string.native_recovery_dice_face",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [
+            {
+              "name": "face",
+              "type": "int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Dice face $face"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_finish": {
+          "key": "native_recovery_dice_finish",
+          "value": "Mix and show wallet backup",
+          "binding": "R.string.native_recovery_dice_finish",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Mix and show wallet backup"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_restart": {
+          "key": "native_recovery_dice_restart",
+          "value": "The 256-roll sequence is still too uneven. Cancel and restart with new rolls.",
+          "binding": "R.string.native_recovery_dice_restart",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "The 256-roll sequence is still too uneven. Cancel and restart with new rolls."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_title": {
+          "key": "native_recovery_dice_title",
+          "value": "Enter physical dice rolls",
+          "binding": "R.string.native_recovery_dice_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Enter physical dice rolls"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_too_few": {
+          "key": "native_recovery_dice_too_few",
+          "value": "Enter at least %1$d physical rolls.",
+          "binding": "R.string.native_recovery_dice_too_few",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [
+            {
+              "name": "minimum",
+              "type": "int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Enter at least ${AndroidRecoverySession.MIN_DICE_ROLLS} physical rolls."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_undo": {
+          "key": "native_recovery_dice_undo",
+          "value": "Undo last roll",
+          "binding": "R.string.native_recovery_dice_undo",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Undo last roll"
+              }
+            ]
+          }
+        },
+        "native_recovery_enter_word": {
+          "key": "native_recovery_enter_word",
+          "value": "Enter word %1$d",
+          "binding": "R.string.native_recovery_enter_word",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Enter word ${it + 1}"
+              }
+            ]
+          }
+        },
+        "native_recovery_entry_progress": {
+          "key": "native_recovery_entry_progress",
+          "value": "%1$d of 24 words entered · Word %2$d",
+          "binding": "R.string.native_recovery_entry_progress",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [
+            {
+              "name": "count",
+              "type": "int",
+              "classification": "public presentation value"
+            },
+            {
+              "name": "position",
+              "type": "int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "${session.selectedCount} of 24 words entered · Word ${position + 1}"
+              }
+            ]
+          }
+        },
+        "native_recovery_error_title": {
+          "key": "native_recovery_error_title",
+          "value": "Check your recovery words",
+          "binding": "R.string.native_recovery_error_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Check your recovery words"
+              }
+            ]
+          }
+        },
+        "native_recovery_fix_to_continue": {
+          "key": "native_recovery_fix_to_continue",
+          "value": "Fix a word to continue",
+          "binding": "R.string.native_recovery_fix_to_continue",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Fix a word to continue"
+              }
+            ]
+          }
+        },
+        "native_recovery_input_error": {
+          "key": "native_recovery_input_error",
+          "value": "Type a full recovery word, or choose a suggestion.",
+          "binding": "R.string.native_recovery_input_error",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Type a full recovery word, or choose a suggestion."
+              }
+            ]
+          }
+        },
+        "native_recovery_invalid_words": {
+          "key": "native_recovery_invalid_words",
+          "value": "These recovery words are not valid together. Check your paper and tap a word to fix it.",
+          "binding": "R.string.native_recovery_invalid_words",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "These recovery words are not valid together. Check your paper and tap a word to fix it."
+              }
+            ]
+          }
+        },
+        "native_recovery_keep_current_word": {
+          "key": "native_recovery_keep_current_word",
+          "value": "Keep current word",
+          "binding": "R.string.native_recovery_keep_current_word",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Keep current word"
+              }
+            ]
+          }
+        },
+        "native_recovery_protecting_body": {
+          "key": "native_recovery_protecting_body",
+          "value": "Unlock your phone to finish protecting this wallet.",
+          "binding": "R.string.native_recovery_protecting_body",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Unlock your phone to finish protecting this wallet."
+              }
+            ]
+          }
+        },
+        "native_recovery_protecting_title": {
+          "key": "native_recovery_protecting_title",
+          "value": "Protecting your wallet",
+          "binding": "R.string.native_recovery_protecting_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Protecting your wallet"
+              }
+            ]
+          }
+        },
+        "native_recovery_replace_word": {
+          "key": "native_recovery_replace_word",
+          "value": "Replace word %1$d of 24",
+          "binding": "R.string.native_recovery_replace_word",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Replace word ${position + 1} of 24"
+              }
+            ]
+          }
+        },
+        "native_recovery_restore_wallet": {
+          "key": "native_recovery_restore_wallet",
+          "value": "Restore wallet",
+          "binding": "R.string.native_recovery_restore_wallet",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Restore wallet"
+              }
+            ]
+          }
+        },
+        "native_recovery_review_body": {
+          "key": "native_recovery_review_body",
+          "value": "Compare with your paper, in order. Tap a word to fix it.",
+          "binding": "R.string.native_recovery_review_body",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Compare with your paper, in order. Tap a word to fix it."
+              }
+            ]
+          }
+        },
+        "native_recovery_review_title": {
+          "key": "native_recovery_review_title",
+          "value": "Check your 24 words",
+          "binding": "R.string.native_recovery_review_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Check your 24 words"
+              }
+            ]
+          }
+        },
+        "native_recovery_save_wallet": {
+          "key": "native_recovery_save_wallet",
+          "value": "Save wallet",
+          "binding": "R.string.native_recovery_save_wallet",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Save wallet"
+              }
+            ]
+          }
+        },
+        "native_recovery_setup_pane": {
+          "key": "native_recovery_setup_pane",
+          "value": "Wallet setup",
+          "binding": "R.string.native_recovery_setup_pane",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Wallet setup"
+              }
+            ]
+          }
+        },
+        "native_recovery_show_words_again": {
+          "key": "native_recovery_show_words_again",
+          "value": "Show words again",
+          "binding": "R.string.native_recovery_show_words_again",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Show words again"
+              }
+            ]
+          }
+        },
+        "native_recovery_starting_word_number": {
+          "key": "native_recovery_starting_word_number",
+          "value": "Starting word %1$d",
+          "binding": "R.string.native_recovery_starting_word_number",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Starting word ${position + 1}"
+              }
+            ]
+          }
+        },
+        "native_recovery_three_words_entered": {
+          "key": "native_recovery_three_words_entered",
+          "value": "Three words entered",
+          "binding": "R.string.native_recovery_three_words_entered",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Three words entered"
+              }
+            ]
+          }
+        },
+        "native_recovery_time_remaining": {
+          "key": "native_recovery_time_remaining",
+          "value": "Time remaining %1$d:%2$02d",
+          "binding": "R.string.native_recovery_time_remaining",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [
+            {
+              "name": "minutes",
+              "type": "int",
+              "classification": "public presentation value"
+            },
+            {
+              "name": "seconds",
+              "type": "int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "formatted-expression",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Time remaining ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+              }
+            ],
+            "renderedTemplate": "Time remaining %1$d:%2$02d"
+          }
+        },
+        "native_recovery_type_word": {
+          "key": "native_recovery_type_word",
+          "value": "Type a word",
+          "binding": "R.string.native_recovery_type_word",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Type a word"
+              }
+            ]
+          }
+        },
+        "native_recovery_word_input": {
+          "key": "native_recovery_word_input",
+          "value": "Recovery word input",
+          "binding": "R.string.native_recovery_word_input",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Recovery word input"
+              }
+            ]
+          }
+        },
+        "native_recovery_word_kept": {
+          "key": "native_recovery_word_kept",
+          "value": "Word %1$d kept",
+          "binding": "R.string.native_recovery_word_kept",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Word ${position + 1} kept"
+              }
+            ]
+          }
+        },
+        "native_recovery_word_number": {
+          "key": "native_recovery_word_number",
+          "value": "Recovery word %1$d",
+          "binding": "R.string.native_recovery_word_number",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/NativeSecretWordGrid.kt",
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/NativeSecretWordGrid.kt",
+                "value": "Recovery word ${position + 1}"
+              }
+            ]
+          }
+        },
+        "native_recovery_word_replaced": {
+          "key": "native_recovery_word_replaced",
+          "value": "Word %1$d replaced",
+          "binding": "R.string.native_recovery_word_replaced",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Word ${replaced + 1} replaced"
+              }
+            ]
+          }
+        },
+        "native_recovery_word_suggestion_number": {
+          "key": "native_recovery_word_suggestion_number",
+          "value": "Word suggestion %1$d",
+          "binding": "R.string.native_recovery_word_suggestion_number",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [
+            {
+              "name": "ordinal",
+              "type": "int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Word suggestion ${ordinal + 1}"
+              }
+            ]
+          }
+        },
+        "native_recovery_words": {
+          "key": "native_recovery_words",
+          "value": "Recovery words",
+          "binding": "R.string.native_recovery_words",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+                "value": "Recovery words"
+              }
+            ]
+          }
+        },
+        "native_recovery_write_body": {
+          "key": "native_recovery_write_body",
+          "value": "Keep all 24 words in order on paper. Anyone with them can spend your funds. Do not photograph or share this screen.",
+          "binding": "R.string.native_recovery_write_body",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "composed",
+            "placeholder": "$WORDS_SHARING_WARNING",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Keep all 24 words in order on paper. Anyone with them can spend your funds. $WORDS_SHARING_WARNING"
+              },
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt",
+                "value": "Do not photograph or share this screen."
+              }
+            ]
+          }
+        },
+        "native_recovery_write_done": {
+          "key": "native_recovery_write_done",
+          "value": "I've written all 24 words",
+          "binding": "R.string.native_recovery_write_done",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "I've written all 24 words"
+              }
+            ]
+          }
+        },
+        "native_recovery_write_title": {
+          "key": "native_recovery_write_title",
+          "value": "Write down your recovery words",
+          "binding": "R.string.native_recovery_write_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt",
+                "value": "Write down your recovery words"
+              }
+            ]
+          }
+        },
+        "native_retirement_acknowledgment": {
+          "key": "native_retirement_acknowledgment",
+          "value": "I have a recovery copy or have verified that my funds moved",
+          "binding": "R.string.native_retirement_acknowledgment",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt",
+                "value": "I have a recovery copy or have verified that my funds moved"
+              }
+            ]
+          }
+        },
+        "native_retirement_body": {
+          "key": "native_retirement_body",
+          "value": "This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.",
+          "binding": "R.string.native_retirement_body",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt",
+                "value": "This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing."
+              }
+            ]
+          }
+        },
+        "native_retirement_exposure_warning": {
+          "key": "native_retirement_exposure_warning",
+          "value": "If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again.",
+          "binding": "R.string.native_retirement_exposure_warning",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt",
+                "value": "If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again."
+              }
+            ]
+          }
+        },
+        "native_retirement_keep": {
+          "key": "native_retirement_keep",
+          "value": "Keep wallet",
+          "binding": "R.string.native_retirement_keep",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt",
+                "value": "Keep wallet"
+              }
+            ]
+          }
+        },
+        "native_retirement_not_completed": {
+          "key": "native_retirement_not_completed",
+          "value": "Removal not completed. Nothing was removed. Try again or keep this wallet.",
+          "binding": "R.string.native_retirement_not_completed",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt",
+                "value": "Removal not completed. Nothing was removed. Try again or keep this wallet."
+              }
+            ]
+          }
+        },
+        "native_retirement_pane": {
+          "key": "native_retirement_pane",
+          "value": "Remove wallet",
+          "binding": "R.string.native_retirement_pane",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt",
+                "value": "Remove wallet"
+              }
+            ]
+          }
+        },
+        "native_retirement_remove": {
+          "key": "native_retirement_remove",
+          "value": "Remove wallet",
+          "binding": "R.string.native_retirement_remove",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt",
+                "value": "Remove wallet"
+              }
+            ]
+          }
+        },
+        "native_retirement_scope": {
+          "key": "native_retirement_scope",
+          "value": "Only this phone’s copy is removed. Any other copies are unchanged.",
+          "binding": "R.string.native_retirement_scope",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt",
+                "value": "Only this phone’s copy is removed. Any other copies are unchanged."
+              }
+            ]
+          }
+        },
+        "native_retirement_title": {
+          "key": "native_retirement_title",
+          "value": "Remove wallet from this phone",
+          "binding": "R.string.native_retirement_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt",
+                "value": "Remove wallet from this phone"
+              }
+            ]
+          }
+        },
+        "native_retirement_unlock": {
+          "key": "native_retirement_unlock",
+          "value": "Unlock your phone to remove this wallet.",
+          "binding": "R.string.native_retirement_unlock",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt",
+                "value": "Unlock your phone to remove this wallet."
+              }
+            ]
+          }
+        },
+        "native_wallet_finishing_message": {
+          "key": "native_wallet_finishing_message",
+          "value": "Finishing on this phone…",
+          "binding": "R.string.native_wallet_finishing_message",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "xml-resource",
+            "path": "app/android/app/src/main/res/values/native_presentation.xml",
+            "resourceKey": "native_wallet_finishing_message"
+          }
+        },
+        "native_wallet_finishing_title": {
+          "key": "native_wallet_finishing_title",
+          "value": "Finishing this step",
+          "binding": "R.string.native_wallet_finishing_title",
+          "sourceFiles": [
+            "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "xml-resource",
+            "path": "app/android/app/src/main/res/values/native_presentation.xml",
+            "resourceKey": "native_wallet_finishing_title"
+          }
+        }
+      }
+    },
+    "ios": {
+      "usedKeys": [
+        "native_auth_network_entry",
+        "native_auth_open_passphrase_wallet",
+        "native_auth_qr_auto_close",
+        "native_auth_retirement",
+        "native_auth_sign_transaction",
+        "native_auth_view_recovery_words",
+        "native_auth_viewing_install",
+        "native_cancel",
+        "native_common_checked",
+        "native_common_unchecked",
+        "native_passphrase_body",
+        "native_passphrase_confirmation_field",
+        "native_passphrase_confirmation_hint",
+        "native_passphrase_field",
+        "native_passphrase_finish_both",
+        "native_passphrase_hint",
+        "native_passphrase_invalid",
+        "native_passphrase_mismatch",
+        "native_passphrase_open",
+        "native_passphrase_title",
+        "native_passphrase_too_long",
+        "native_passphrase_try_passcode_again",
+        "native_passphrase_unlock_cancelled",
+        "native_passphrase_unreadable",
+        "native_phrase_done",
+        "native_phrase_expiry",
+        "native_phrase_hide",
+        "native_phrase_title",
+        "native_phrase_warning",
+        "native_recovery_all_words_entered",
+        "native_recovery_backup_confirmed",
+        "native_recovery_backup_confirmed_body",
+        "native_recovery_confirm_backup",
+        "native_recovery_confirm_body",
+        "native_recovery_confirm_title",
+        "native_recovery_dice_base_body",
+        "native_recovery_dice_base_done",
+        "native_recovery_dice_base_note",
+        "native_recovery_dice_base_title",
+        "native_recovery_dice_biased",
+        "native_recovery_dice_body",
+        "native_recovery_dice_count",
+        "native_recovery_dice_disclaimer",
+        "native_recovery_dice_face",
+        "native_recovery_dice_finish",
+        "native_recovery_dice_restart",
+        "native_recovery_dice_title",
+        "native_recovery_dice_too_few",
+        "native_recovery_dice_undo",
+        "native_recovery_enter_word",
+        "native_recovery_entry_progress",
+        "native_recovery_fix_to_continue",
+        "native_recovery_input_error",
+        "native_recovery_invalid_phrase",
+        "native_recovery_keep_current_word",
+        "native_recovery_protecting_detail",
+        "native_recovery_protecting_title",
+        "native_recovery_replace_word",
+        "native_recovery_replace_word_hint",
+        "native_recovery_restore_wallet",
+        "native_recovery_review_body",
+        "native_recovery_review_title",
+        "native_recovery_save_wallet",
+        "native_recovery_show_words_again",
+        "native_recovery_starting_word_number",
+        "native_recovery_three_words_entered",
+        "native_recovery_time_remaining",
+        "native_recovery_type_word",
+        "native_recovery_word_accepted",
+        "native_recovery_word_input",
+        "native_recovery_word_kept",
+        "native_recovery_word_number",
+        "native_recovery_word_replaced",
+        "native_recovery_write_body",
+        "native_recovery_write_done",
+        "native_recovery_write_title",
+        "native_retirement_acknowledgment",
+        "native_retirement_body",
+        "native_retirement_exposure_warning",
+        "native_retirement_keep",
+        "native_retirement_remove",
+        "native_retirement_scope",
+        "native_retirement_title",
+        "native_retirement_unlock",
+        "native_wallet_finishing_message"
+      ],
+      "entries": {
+        "native_auth_network_entry": {
+          "key": "native_auth_network_entry",
+          "value": "Unlock your wallet.",
+          "binding": "IOSNativeCopy.unlockWalletAuthenticationReason",
+          "sourceFiles": [
+            "app/ios/Runner/VaultStore.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/VaultStore.swift",
+                "value": "Unlock your wallet."
+              }
+            ]
+          }
+        },
+        "native_auth_open_passphrase_wallet": {
+          "key": "native_auth_open_passphrase_wallet",
+          "value": "Unlock Vizor Vault to open this passphrase wallet.",
+          "binding": "IOSNativeCopy.passphraseAuthenticationReason",
+          "sourceFiles": [
+            "app/ios/Runner/VaultStore.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/VaultStore.swift",
+                "value": "Unlock Vizor Vault to open this passphrase wallet."
+              }
+            ]
+          }
+        },
+        "native_auth_qr_auto_close": {
+          "key": "native_auth_qr_auto_close",
+          "value": "Confirm your device passcode to keep QR screens open",
+          "binding": "IOSNativeCopy.qrAutoCloseAuthenticationReason",
+          "sourceFiles": [
+            "app/ios/Runner/QrAutoClosePreferenceTransaction.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/QrAutoClosePreferenceTransaction.swift",
+                "value": "Confirm your device passcode to keep QR screens open"
+              }
+            ]
+          }
+        },
+        "native_auth_retirement": {
+          "key": "native_auth_retirement",
+          "value": "Confirm your device passcode to remove this wallet",
+          "binding": "IOSNativeCopy.retirementAuthenticationReason",
+          "sourceFiles": [
+            "app/ios/Runner/NativeBridge.swift",
+            "app/ios/Runner/VaultRetirement.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/NativeBridge.swift",
+                "value": "Confirm your device passcode to remove this wallet"
+              }
+            ]
+          }
+        },
+        "native_auth_sign_transaction": {
+          "key": "native_auth_sign_transaction",
+          "value": "Authenticate to sign the reviewed transaction.",
+          "binding": "IOSNativeCopy.signingAuthenticationReason",
+          "sourceFiles": [
+            "app/ios/Runner/VaultStore.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/VaultStore.swift",
+                "value": "Authenticate to sign the reviewed transaction."
+              }
+            ]
+          }
+        },
+        "native_auth_view_recovery_words": {
+          "key": "native_auth_view_recovery_words",
+          "value": "Authenticate to view your recovery words.",
+          "binding": "IOSNativeCopy.phraseAuthenticationReason",
+          "sourceFiles": [
+            "app/ios/Runner/VaultStore.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/VaultStore.swift",
+                "value": "Authenticate to view your recovery words."
+              }
+            ]
+          }
+        },
+        "native_auth_viewing_install": {
+          "key": "native_auth_viewing_install",
+          "value": "Unlock Vizor Vault.",
+          "binding": "IOSNativeCopy.unlockVaultAuthenticationReason",
+          "sourceFiles": [
+            "app/ios/Runner/VaultStore.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/VaultStore.swift",
+                "value": "Unlock Vizor Vault."
+              }
+            ]
+          }
+        },
+        "native_cancel": {
+          "key": "native_cancel",
+          "value": "Cancel",
+          "binding": "IOSNativeCopy.cancel",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift",
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Cancel"
+              }
+            ]
+          }
+        },
+        "native_common_checked": {
+          "key": "native_common_checked",
+          "value": "Checked",
+          "binding": "IOSNativeCopy.checked",
+          "sourceFiles": [
+            "app/ios/Runner/RetirementViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RetirementViewController.swift",
+                "value": "Checked"
+              }
+            ]
+          }
+        },
+        "native_common_unchecked": {
+          "key": "native_common_unchecked",
+          "value": "Not checked",
+          "binding": "IOSNativeCopy.unchecked",
+          "sourceFiles": [
+            "app/ios/Runner/RetirementViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RetirementViewController.swift",
+                "value": "Not checked"
+              }
+            ]
+          }
+        },
+        "native_passphrase_body": {
+          "key": "native_passphrase_body",
+          "value": "A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your recovery words and this exact passphrase, which is not saved.",
+          "binding": "IOSNativeCopy.passphraseExplanation",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "A different passphrase opens a different valid wallet.\n\nTo recover it, you need both your recovery words and this exact passphrase, which is not saved."
+              }
+            ]
+          }
+        },
+        "native_passphrase_confirmation_field": {
+          "key": "native_passphrase_confirmation_field",
+          "value": "Confirm passphrase",
+          "binding": "IOSNativeCopy.confirmPassphrase",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Confirm passphrase"
+              }
+            ]
+          }
+        },
+        "native_passphrase_confirmation_hint": {
+          "key": "native_passphrase_confirmation_hint",
+          "value": "Enter it again",
+          "binding": "IOSNativeCopy.enterPassphraseAgain",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Enter it again"
+              }
+            ]
+          }
+        },
+        "native_passphrase_field": {
+          "key": "native_passphrase_field",
+          "value": "Passphrase",
+          "binding": "IOSNativeCopy.passphrase",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Passphrase"
+              }
+            ]
+          }
+        },
+        "native_passphrase_finish_both": {
+          "key": "native_passphrase_finish_both",
+          "value": "Finish entering both passphrases before continuing.",
+          "binding": "IOSNativeCopy.passphraseFinishBoth",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Finish entering both passphrases before continuing."
+              }
+            ]
+          }
+        },
+        "native_passphrase_hint": {
+          "key": "native_passphrase_hint",
+          "value": "Enter passphrase",
+          "binding": "IOSNativeCopy.enterPassphrase",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Enter passphrase"
+              }
+            ]
+          }
+        },
+        "native_passphrase_invalid": {
+          "key": "native_passphrase_invalid",
+          "value": "Enter a valid passphrase.",
+          "binding": "IOSNativeCopy.passphraseInvalid",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Enter a valid passphrase."
+              }
+            ]
+          }
+        },
+        "native_passphrase_mismatch": {
+          "key": "native_passphrase_mismatch",
+          "value": "The passphrases do not match.",
+          "binding": "IOSNativeCopy.passphrasesDoNotMatch",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "The passphrases do not match."
+              }
+            ]
+          }
+        },
+        "native_passphrase_open": {
+          "key": "native_passphrase_open",
+          "value": "Open wallet",
+          "binding": "IOSNativeCopy.openWallet",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Open wallet"
+              }
+            ]
+          }
+        },
+        "native_passphrase_title": {
+          "key": "native_passphrase_title",
+          "value": "Open a passphrase wallet",
+          "binding": "IOSNativeCopy.passphraseTitle",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Open a passphrase wallet"
+              }
+            ]
+          }
+        },
+        "native_passphrase_too_long": {
+          "key": "native_passphrase_too_long",
+          "value": "The passphrase is too long.",
+          "binding": "IOSNativeCopy.passphraseTooLong",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "The passphrase is too long."
+              }
+            ]
+          }
+        },
+        "native_passphrase_try_passcode_again": {
+          "key": "native_passphrase_try_passcode_again",
+          "value": "Try passcode again",
+          "binding": "IOSNativeCopy.tryPasscodeAgain",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Try passcode again"
+              }
+            ]
+          }
+        },
+        "native_passphrase_unlock_cancelled": {
+          "key": "native_passphrase_unlock_cancelled",
+          "value": "Unlock was cancelled. Try again to open this wallet.",
+          "binding": "IOSNativeCopy.passphraseUnlockCancelled",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Unlock was cancelled. Try again to open this wallet."
+              }
+            ]
+          }
+        },
+        "native_passphrase_unreadable": {
+          "key": "native_passphrase_unreadable",
+          "value": "The passphrase could not be read.",
+          "binding": "IOSNativeCopy.passphraseUnreadable",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "The passphrase could not be read."
+              }
+            ]
+          }
+        },
+        "native_phrase_done": {
+          "key": "native_phrase_done",
+          "value": "Done viewing",
+          "binding": "IOSNativeCopy.doneViewing",
+          "sourceFiles": [
+            "app/ios/Runner/PhraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PhraseViewController.swift",
+                "value": "Done viewing"
+              }
+            ]
+          }
+        },
+        "native_phrase_expiry": {
+          "key": "native_phrase_expiry",
+          "value": "This screen closes automatically.",
+          "binding": "IOSNativeCopy.phraseExpiry",
+          "sourceFiles": [
+            "app/ios/Runner/PhraseViewController.swift",
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PhraseViewController.swift",
+                "value": "This screen closes automatically."
+              }
+            ]
+          }
+        },
+        "native_phrase_hide": {
+          "key": "native_phrase_hide",
+          "value": "Hide recovery words",
+          "binding": "IOSNativeCopy.hideRecoveryWords",
+          "sourceFiles": [
+            "app/ios/Runner/PhraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PhraseViewController.swift",
+                "value": "Hide recovery words"
+              }
+            ]
+          }
+        },
+        "native_phrase_title": {
+          "key": "native_phrase_title",
+          "value": "Your recovery words",
+          "binding": "IOSNativeCopy.phraseTitle",
+          "sourceFiles": [
+            "app/ios/Runner/PhraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PhraseViewController.swift",
+                "value": "Your recovery words"
+              }
+            ]
+          }
+        },
+        "native_phrase_warning": {
+          "key": "native_phrase_warning",
+          "value": "Anyone with these words can spend your funds. Keep them private and in order. Do not photograph or share this screen.",
+          "binding": "IOSNativeCopy.phraseWarning",
+          "sourceFiles": [
+            "app/ios/Runner/PhraseViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PhraseViewController.swift",
+                "value": "Anyone with these words can spend your funds. Keep them private and in order. Do not photograph or share this screen."
+              }
+            ]
+          }
+        },
+        "native_recovery_all_words_entered": {
+          "key": "native_recovery_all_words_entered",
+          "value": "All 24 words entered",
+          "binding": "IOSNativeCopy.allWordsEntered",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "All 24 words entered"
+              }
+            ]
+          }
+        },
+        "native_recovery_backup_confirmed": {
+          "key": "native_recovery_backup_confirmed",
+          "value": "Backup confirmed",
+          "binding": "IOSNativeCopy.backupConfirmed",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Backup confirmed"
+              }
+            ]
+          }
+        },
+        "native_recovery_backup_confirmed_body": {
+          "key": "native_recovery_backup_confirmed_body",
+          "value": "Protect your vault on this device to finish setup. Keep your written backup somewhere safe.",
+          "binding": "IOSNativeCopy.backupConfirmedDetail",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Protect your vault on this device to finish setup. Keep your written backup somewhere safe."
+              }
+            ]
+          }
+        },
+        "native_recovery_confirm_backup": {
+          "key": "native_recovery_confirm_backup",
+          "value": "Confirm backup",
+          "binding": "IOSNativeCopy.confirmBackupAction",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Confirm backup"
+              }
+            ]
+          }
+        },
+        "native_recovery_confirm_body": {
+          "key": "native_recovery_confirm_body",
+          "value": "Use your written backup to confirm the three requested words.",
+          "binding": "IOSNativeCopy.confirmBackupDetail",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Use your written backup to confirm the three requested words."
+              }
+            ]
+          }
+        },
+        "native_recovery_confirm_title": {
+          "key": "native_recovery_confirm_title",
+          "value": "Confirm your backup",
+          "binding": "IOSNativeCopy.confirmBackup",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Confirm your backup"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_base_body": {
+          "key": "native_recovery_dice_base_body",
+          "value": "These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup. Do not photograph or share this screen.",
+          "binding": "IOSNativeCopy.wordsBeforeMixingDetail",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup. Do not photograph or share this screen."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_base_done": {
+          "key": "native_recovery_dice_base_done",
+          "value": "I've written all 24 starting words",
+          "binding": "IOSNativeCopy.wroteAllStartingWords",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "I've written all 24 starting words"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_base_note": {
+          "key": "native_recovery_dice_base_note",
+          "value": "Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words.",
+          "binding": "IOSNativeCopy.wordsBeforeMixingRecordDetail",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_base_title": {
+          "key": "native_recovery_dice_base_title",
+          "value": "Words before mixing",
+          "binding": "IOSNativeCopy.wordsBeforeMixing",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Words before mixing"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_biased": {
+          "key": "native_recovery_dice_biased",
+          "value": "One face appears too often. Add more physical rolls, then check again.",
+          "binding": "IOSNativeCopy.diceFaceOverrepresented",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "One face appears too often. Add more physical rolls, then check again."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_body": {
+          "key": "native_recovery_dice_body",
+          "value": "Roll a physical six-sided die and tap the matching face for every roll. Record the rolls in order on paper so you can check the final recovery words.",
+          "binding": "IOSNativeCopy.enterPhysicalDiceRollsDetail",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Roll a physical six-sided die and tap the matching face for every roll. Record the rolls in order on paper so you can check the final recovery words."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_count": {
+          "key": "native_recovery_dice_count",
+          "value": "%d of at least %d rolls",
+          "binding": "IOSNativeCopy.diceRollCount",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "count",
+              "type": "Int",
+              "classification": "public presentation value"
+            },
+            {
+              "name": "minimum",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "\\(session.diceCount) of at least \\(IOSRecoverySession.minimumDiceRolls) rolls"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_disclaimer": {
+          "key": "native_recovery_dice_disclaimer",
+          "value": "This check rejects only an obvious imbalance. It does not certify that the rolls are random.",
+          "binding": "IOSNativeCopy.diceCheckLimit",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "This check rejects only an obvious imbalance. It does not certify that the rolls are random."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_face": {
+          "key": "native_recovery_dice_face",
+          "value": "Dice face %d",
+          "binding": "IOSNativeCopy.diceFace",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "face",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Dice face \\(face)"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_finish": {
+          "key": "native_recovery_dice_finish",
+          "value": "Mix and show wallet backup",
+          "binding": "IOSNativeCopy.mixAndShowWalletBackup",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Mix and show wallet backup"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_restart": {
+          "key": "native_recovery_dice_restart",
+          "value": "The 256-roll sequence is still too uneven. Cancel and restart with new rolls.",
+          "binding": "IOSNativeCopy.diceSequenceUneven",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "The 256-roll sequence is still too uneven. Cancel and restart with new rolls."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_title": {
+          "key": "native_recovery_dice_title",
+          "value": "Enter physical dice rolls",
+          "binding": "IOSNativeCopy.enterPhysicalDiceRolls",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Enter physical dice rolls"
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_too_few": {
+          "key": "native_recovery_dice_too_few",
+          "value": "Enter at least %d physical rolls.",
+          "binding": "IOSNativeCopy.enterMinimumDiceRolls",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "count",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Enter at least \\(IOSRecoverySession.minimumDiceRolls) physical rolls."
+              }
+            ]
+          }
+        },
+        "native_recovery_dice_undo": {
+          "key": "native_recovery_dice_undo",
+          "value": "Undo last roll",
+          "binding": "IOSNativeCopy.undoLastRoll",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Undo last roll"
+              }
+            ]
+          }
+        },
+        "native_recovery_enter_word": {
+          "key": "native_recovery_enter_word",
+          "value": "Enter word %d",
+          "binding": "IOSNativeCopy.enterWord",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Enter word \\($0 + 1)"
+              }
+            ]
+          }
+        },
+        "native_recovery_entry_progress": {
+          "key": "native_recovery_entry_progress",
+          "value": "%d of 24 words entered · Word %d",
+          "binding": "IOSNativeCopy.wordEntryProgress",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "count",
+              "type": "Int",
+              "classification": "public presentation value"
+            },
+            {
+              "name": "next",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "\\(session.selectedCount) of 24 words entered · Word \\(session.selectedCount + 1)"
+              }
+            ]
+          }
+        },
+        "native_recovery_fix_to_continue": {
+          "key": "native_recovery_fix_to_continue",
+          "value": "Fix a word to continue",
+          "binding": "IOSNativeCopy.fixWordToContinue",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Fix a word to continue"
+              }
+            ]
+          }
+        },
+        "native_recovery_input_error": {
+          "key": "native_recovery_input_error",
+          "value": "Type a full recovery word, or choose a suggestion.",
+          "binding": "IOSNativeCopy.fullWordOrSuggestion",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Type a full recovery word, or choose a suggestion."
+              }
+            ]
+          }
+        },
+        "native_recovery_invalid_phrase": {
+          "key": "native_recovery_invalid_phrase",
+          "value": "These words don't form a valid recovery phrase. Check your paper and tap a word to fix it.",
+          "binding": "IOSNativeCopy.invalidRecoveryPhrase",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "These words don't form a valid recovery phrase. Check your paper and tap a word to fix it."
+              }
+            ]
+          }
+        },
+        "native_recovery_keep_current_word": {
+          "key": "native_recovery_keep_current_word",
+          "value": "Keep current word",
+          "binding": "IOSNativeCopy.keepCurrentWord",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Keep current word"
+              }
+            ]
+          }
+        },
+        "native_recovery_protecting_detail": {
+          "key": "native_recovery_protecting_detail",
+          "value": "Keep this app open while your recovery words are protected on this device.",
+          "binding": "IOSNativeCopy.protectingVaultDetail",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Keep this app open while your recovery words are protected on this device."
+              }
+            ]
+          }
+        },
+        "native_recovery_protecting_title": {
+          "key": "native_recovery_protecting_title",
+          "value": "Protecting vault",
+          "binding": "IOSNativeCopy.protectingVault",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Protecting vault"
+              }
+            ]
+          }
+        },
+        "native_recovery_replace_word": {
+          "key": "native_recovery_replace_word",
+          "value": "Replace word %d of 24",
+          "binding": "IOSNativeCopy.replaceWord",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Replace word \\(position + 1) of 24"
+              }
+            ]
+          }
+        },
+        "native_recovery_replace_word_hint": {
+          "key": "native_recovery_replace_word_hint",
+          "value": "Replaces only word %d.",
+          "binding": "IOSNativeCopy.replaceWordHint",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Replaces only word \\(position + 1)."
+              }
+            ]
+          }
+        },
+        "native_recovery_restore_wallet": {
+          "key": "native_recovery_restore_wallet",
+          "value": "Restore wallet",
+          "binding": "IOSNativeCopy.restoreWallet",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Restore wallet"
+              }
+            ]
+          }
+        },
+        "native_recovery_review_body": {
+          "key": "native_recovery_review_body",
+          "value": "Compare with your paper, in order. Tap a word to fix it.",
+          "binding": "IOSNativeCopy.checkRecoveryWordsDetail",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Compare with your paper, in order. Tap a word to fix it."
+              }
+            ]
+          }
+        },
+        "native_recovery_review_title": {
+          "key": "native_recovery_review_title",
+          "value": "Check your 24 words",
+          "binding": "IOSNativeCopy.checkRecoveryWords",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Check your 24 words"
+              }
+            ]
+          }
+        },
+        "native_recovery_save_wallet": {
+          "key": "native_recovery_save_wallet",
+          "value": "Save wallet",
+          "binding": "IOSNativeCopy.saveWallet",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Save wallet"
+              }
+            ]
+          }
+        },
+        "native_recovery_show_words_again": {
+          "key": "native_recovery_show_words_again",
+          "value": "Show words again",
+          "binding": "IOSNativeCopy.showWordsAgain",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Show words again"
+              }
+            ]
+          }
+        },
+        "native_recovery_starting_word_number": {
+          "key": "native_recovery_starting_word_number",
+          "value": "Starting word %d",
+          "binding": "IOSNativeCopy.startingWord",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Starting word \\(position + 1)"
+              }
+            ]
+          }
+        },
+        "native_recovery_three_words_entered": {
+          "key": "native_recovery_three_words_entered",
+          "value": "Three words entered",
+          "binding": "IOSNativeCopy.threeWordsEntered",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Three words entered"
+              }
+            ]
+          }
+        },
+        "native_recovery_time_remaining": {
+          "key": "native_recovery_time_remaining",
+          "value": "Time remaining %d:%02d",
+          "binding": "IOSNativeCopy.timeRemaining",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "minutes",
+              "type": "Int",
+              "classification": "public presentation value"
+            },
+            {
+              "name": "seconds",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Time remaining %d:%02d"
+              }
+            ]
+          }
+        },
+        "native_recovery_type_word": {
+          "key": "native_recovery_type_word",
+          "value": "Type a word",
+          "binding": "IOSNativeCopy.typeAWord",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Type a word"
+              }
+            ]
+          }
+        },
+        "native_recovery_word_accepted": {
+          "key": "native_recovery_word_accepted",
+          "value": "Word %d accepted",
+          "binding": "IOSNativeCopy.wordAccepted",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Word \\(acceptedPosition + 1) accepted"
+              }
+            ]
+          }
+        },
+        "native_recovery_word_input": {
+          "key": "native_recovery_word_input",
+          "value": "Recovery word input",
+          "binding": "IOSNativeCopy.recoveryWordInput",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Recovery word input"
+              }
+            ]
+          }
+        },
+        "native_recovery_word_kept": {
+          "key": "native_recovery_word_kept",
+          "value": "Word %d kept",
+          "binding": "IOSNativeCopy.wordKept",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Word \\(position + 1) kept"
+              }
+            ]
+          }
+        },
+        "native_recovery_word_number": {
+          "key": "native_recovery_word_number",
+          "value": "Recovery word %d",
+          "binding": "IOSNativeCopy.recoveryWord",
+          "sourceFiles": [
+            "app/ios/Runner/PhraseViewController.swift",
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PhraseViewController.swift",
+                "value": "Recovery word \\(position + 1)"
+              }
+            ]
+          }
+        },
+        "native_recovery_word_replaced": {
+          "key": "native_recovery_word_replaced",
+          "value": "Word %d replaced",
+          "binding": "IOSNativeCopy.wordReplaced",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [
+            {
+              "name": "position",
+              "type": "Int",
+              "classification": "public presentation value"
+            }
+          ],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Word \\(replaced + 1) replaced"
+              }
+            ]
+          }
+        },
+        "native_recovery_write_body": {
+          "key": "native_recovery_write_body",
+          "value": "Keep all 24 words in order on paper. Anyone with them can spend your funds. Do not photograph or share this screen.",
+          "binding": "IOSNativeCopy.writeDownRecoveryWordsDetail",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Keep all 24 words in order on paper. Anyone with them can spend your funds. Do not photograph or share this screen."
+              }
+            ]
+          }
+        },
+        "native_recovery_write_done": {
+          "key": "native_recovery_write_done",
+          "value": "I've written all 24 words",
+          "binding": "IOSNativeCopy.wroteAllRecoveryWords",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "I've written all 24 words"
+              }
+            ]
+          }
+        },
+        "native_recovery_write_title": {
+          "key": "native_recovery_write_title",
+          "value": "Write down your recovery words",
+          "binding": "IOSNativeCopy.writeDownRecoveryWords",
+          "sourceFiles": [
+            "app/ios/Runner/RecoveryViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RecoveryViewController.swift",
+                "value": "Write down your recovery words"
+              }
+            ]
+          }
+        },
+        "native_retirement_acknowledgment": {
+          "key": "native_retirement_acknowledgment",
+          "value": "I have a recovery copy or have verified that my funds moved",
+          "binding": "IOSNativeCopy.retirementAcknowledgment",
+          "sourceFiles": [
+            "app/ios/Runner/RetirementViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RetirementViewController.swift",
+                "value": "I have a recovery copy or have verified that my funds moved"
+              }
+            ]
+          }
+        },
+        "native_retirement_body": {
+          "key": "native_retirement_body",
+          "value": "This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.",
+          "binding": "IOSNativeCopy.retirementDetail",
+          "sourceFiles": [
+            "app/ios/Runner/RetirementViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RetirementViewController.swift",
+                "value": "This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing."
+              }
+            ]
+          }
+        },
+        "native_retirement_exposure_warning": {
+          "key": "native_retirement_exposure_warning",
+          "value": "If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again.",
+          "binding": "IOSNativeCopy.retirementExposureWarning",
+          "sourceFiles": [
+            "app/ios/Runner/RetirementViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RetirementViewController.swift",
+                "value": "If your recovery words may be exposed, move funds to fresh recovery words first. Removal does not make exposed words secret again."
+              }
+            ]
+          }
+        },
+        "native_retirement_keep": {
+          "key": "native_retirement_keep",
+          "value": "Keep wallet",
+          "binding": "IOSNativeCopy.keepWallet",
+          "sourceFiles": [
+            "app/ios/Runner/RetirementViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RetirementViewController.swift",
+                "value": "Keep wallet"
+              }
+            ]
+          }
+        },
+        "native_retirement_remove": {
+          "key": "native_retirement_remove",
+          "value": "Remove wallet",
+          "binding": "IOSNativeCopy.removeWallet",
+          "sourceFiles": [
+            "app/ios/Runner/RetirementViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RetirementViewController.swift",
+                "value": "Remove wallet"
+              }
+            ]
+          }
+        },
+        "native_retirement_scope": {
+          "key": "native_retirement_scope",
+          "value": "Only this phone’s copy is removed. Any other copies are unchanged.",
+          "binding": "IOSNativeCopy.retirementCopiesDetail",
+          "sourceFiles": [
+            "app/ios/Runner/RetirementViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RetirementViewController.swift",
+                "value": "Only this phone’s copy is removed. Any other copies are unchanged."
+              }
+            ]
+          }
+        },
+        "native_retirement_title": {
+          "key": "native_retirement_title",
+          "value": "Remove wallet from this phone",
+          "binding": "IOSNativeCopy.retirementTitle",
+          "sourceFiles": [
+            "app/ios/Runner/RetirementViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RetirementViewController.swift",
+                "value": "Remove wallet from this phone"
+              }
+            ]
+          }
+        },
+        "native_retirement_unlock": {
+          "key": "native_retirement_unlock",
+          "value": "Unlock your phone to remove this wallet.",
+          "binding": "IOSNativeCopy.retirementUnlock",
+          "sourceFiles": [
+            "app/ios/Runner/RetirementViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RetirementViewController.swift",
+                "value": "Unlock your phone to remove this wallet."
+              }
+            ]
+          }
+        },
+        "native_wallet_finishing_message": {
+          "key": "native_wallet_finishing_message",
+          "value": "Finishing on this phone…",
+          "binding": "IOSNativeCopy.finishingOnPhone",
+          "sourceFiles": [
+            "app/ios/Runner/RetirementViewController.swift"
+          ],
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/RetirementViewController.swift",
+                "value": "Finishing on this phone…"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "currentSourceSha256": {
+    "app/android/app/build.gradle.kts": "feca589f5211f58214742704df9865df528291d851e8ad3fda368f72c964d953",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/MainActivity.kt": "63d64cc336dfb2576e4d261eae466639ba83813989d544a378f4f22103fd1da5",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/NativeCopy.kt": "25e7f3808a056b5b6b32171f4a1c7a0a47e2089465327dff8d1d911a8e9c348f",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/NativeSecretWordGrid.kt": "1f4fbf5d0e89ca22c2b9875d7ce2837250753d4a8b1e0333b5e957f1e549f441",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt": "6240da2fc012b5ea2451c85d934286065dcdc0dbe07139018fd0d599c7b29fb6",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt": "df038d573f0c5a87850470411156ed465570e2a06da4da5893fe0fd2d68acf1e",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/QrAutoClosePreferenceTransaction.kt": "424a972df8f047956a2c16a37b53a77b332a31f27d0e80eab3f87b44ac8b7523",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt": "9e161f68af686ca05b9115dfae08dc20a4555add95ae55731fdfad61cff551dc",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt": "490d74366106b0247d6be3929c70330858ce287decb37c80e8cbebfcd15c7dad",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt": "0b504456814d9449bc75f27806c8a002dda3c7d11deca5118cd6a6de18d8658c",
+    "app/android/app/src/main/res/values/strings.xml": "208484b5db32d2dad06acb2b67f5f04a942076f0fcf073dbd46d1d4be211b3a4",
+    "app/ios/Runner.xcodeproj/project.pbxproj": "e9899bb4b685334616a4133a3d3de8cb38f1feba3c9a1a5aaddc684800ab9b4b",
+    "app/ios/Runner/Localizable.xcstrings": "25dbbaeec9c216336a1844a6cd63b39090a6292096114dc40dcf5e9fc37be2a1",
+    "app/ios/Runner/NativeBridge.swift": "dcae95473eb60ad4bd6e90dbd7ec1369b6d7ace95c6f69bb8346529ca4cb7d3d",
+    "app/ios/Runner/NativeCopy.swift": "e47e3d114a9dba3f993ae2206fb121ffd0e554832515512e1dc05a53a9c813d9",
+    "app/ios/Runner/PassphraseViewController.swift": "373609976d500c5c1311a3f489e463d47e29c054742e3f59900d217160072cd4",
+    "app/ios/Runner/PhraseViewController.swift": "1fca1e1b48342db9639745c91e71ed11c5154b3508c7c7f109eff5ab4e4efa26",
+    "app/ios/Runner/QrAutoClosePreferenceTransaction.swift": "8753c2ca848c2d8dfee12b94086e5cdf489158b5251e4ec7ae1695e36ac2e28a",
+    "app/ios/Runner/RecoveryViewController.swift": "30ca0ac45a276bbb16ca09e8fb7e54b30bfec2870456c6b3e48550a879c09eca",
+    "app/ios/Runner/RetirementViewController.swift": "95bb13744b745153669d7e31e7eb0e48130613c6caad6fc91e79253798a63eda",
+    "app/ios/Runner/VaultRetirement.swift": "b61506be906c0e0818a562ae7b886391b97460352375600e8a890feaeb95a96c",
+    "app/ios/Runner/VaultStore.swift": "ad25dd2b67c9dbf785c6fb55fdb18e95cfc2b05f53c8c91d1e1c0cb95054f0dd"
+  },
+  "removedSourcePaths": [
+    "app/android/app/src/main/res/values/native_presentation.xml"
+  ]
+}

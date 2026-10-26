@@ -260,10 +260,10 @@ final class IOSRecoveryViewController: UIViewController {
     case .diceBase: focusTarget = try renderDiceBase(session)
     case .diceEntry: focusTarget = renderDiceEntry(session)
     case .revealing:
-      focusTarget = addTaskHeading("Write down your recovery words")
-      addText("Keep all 24 words in order on paper. Anyone with them can spend your funds. Do not photograph or share this screen.")
+      focusTarget = addTaskHeading(IOSNativeCopy.writeDownRecoveryWords)
+      addText(IOSNativeCopy.writeDownRecoveryWordsDetail)
       column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSRecoveryWordView(session, $0) }))
-      addButton("I've written all 24 words", filled: true) {
+      addButton(IOSNativeCopy.wroteAllRecoveryWords, filled: true) {
         self.mutate {
           try session.beginConfirmation()
           try self.render(); self.scroll.setContentOffset(.zero, animated: false)
@@ -278,8 +278,8 @@ final class IOSRecoveryViewController: UIViewController {
       focusTarget = nil
       finish(.failure(.native))
     case .committing:
-      focusTarget = addTaskHeading("Protecting vault")
-      addText("Keep this app open while your recovery words are protected on this device.")
+      focusTarget = addTaskHeading(IOSNativeCopy.protectingVault)
+      addText(IOSNativeCopy.protectingVaultDetail)
     case .closed: focusTarget = nil
     }
     if !closed { installTimeRemaining(session) }
@@ -298,7 +298,7 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func updateTimeRemaining(_ session: IOSRecoverySession) {
     let seconds = session.remainingSeconds()
-    timeRemainingLabel?.text = String(format: "Time remaining %d:%02d", seconds / 60, seconds % 60)
+    timeRemainingLabel?.text = IOSNativeCopy.timeRemaining(minutes: seconds / 60, seconds: seconds % 60)
   }
 
   private func beginKeepingScreenAwake() {
@@ -314,11 +314,11 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func renderDiceBase(_ session: IOSRecoverySession) throws -> UIView {
-    let heading = addTaskHeading("Words before mixing")
-    addText("These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup. Do not photograph or share this screen.")
-    addText("Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words.", size: 14)
+    let heading = addTaskHeading(IOSNativeCopy.wordsBeforeMixing)
+    addText(IOSNativeCopy.wordsBeforeMixingDetail)
+    addText(IOSNativeCopy.wordsBeforeMixingRecordDetail, size: 14)
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSRecoveryWordView(session, $0) }))
-    addButton("I've written all 24 starting words", filled: true) {
+    addButton(IOSNativeCopy.wroteAllStartingWords, filled: true) {
       self.mutate {
         try session.finishDiceBasePreview()
         try self.render()
@@ -330,8 +330,8 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func renderDiceEntry(_ session: IOSRecoverySession) -> UIView {
-    let heading = addTaskHeading("Enter physical dice rolls")
-    addText("Roll a physical six-sided die and tap the matching face for every roll. Record the rolls in order on paper so you can check the final recovery words.")
+    let heading = addTaskHeading(IOSNativeCopy.enterPhysicalDiceRolls)
+    addText(IOSNativeCopy.enterPhysicalDiceRollsDetail)
     diceCountLabel = addText("", size: 18, weight: "SemiBold")
     diceCountLabel?.accessibilityTraits.insert(.updatesFrequently)
     let message = addText("", size: 15, weight: "Medium")
@@ -350,44 +350,44 @@ final class IOSRecoveryViewController: UIViewController {
             self.updateDiceEntryState(session)
           }
         }
-        control.accessibilityLabel = "Dice face \(face)"
+        control.accessibilityLabel = IOSNativeCopy.diceFace(face)
         diceFaceControls.append(control)
         row.addArrangedSubview(control)
       }
       column.addArrangedSubview(row)
     }
-    diceUndoControl = addButton("Undo last roll", filled: false) {
+    diceUndoControl = addButton(IOSNativeCopy.undoLastRoll, filled: false) {
       self.mutate {
         self.diceMessageLabel?.text = nil
         _ = try session.undoDice()
         self.updateDiceEntryState(session)
       }
     }
-    diceFinishControl = addButton("Mix and show wallet backup", filled: true) {
+    diceFinishControl = addButton(IOSNativeCopy.mixAndShowWalletBackup, filled: true) {
       self.mutate {
         switch try session.finishDice() {
         case .ready:
           try self.render()
           self.scroll.setContentOffset(.zero, animated: false)
         case .tooFew:
-          self.diceMessageLabel?.text = "Enter at least \(IOSRecoverySession.minimumDiceRolls) physical rolls."
+          self.diceMessageLabel?.text = IOSNativeCopy.enterMinimumDiceRolls(IOSRecoverySession.minimumDiceRolls)
           self.updateDiceEntryState(session)
         case .biased:
           self.diceMessageLabel?.text = session.diceRestartRequired
-            ? "The 256-roll sequence is still too uneven. Cancel and restart with new rolls."
-            : "One face appears too often. Add more physical rolls, then check again."
+            ? IOSNativeCopy.diceSequenceUneven
+            : IOSNativeCopy.diceFaceOverrepresented
           self.updateDiceEntryState(session)
         }
       }
     }
-    addText("This check rejects only an obvious imbalance. It does not certify that the rolls are random.", size: 14)
+    addText(IOSNativeCopy.diceCheckLimit, size: 14)
     updateDiceEntryState(session)
     return heading
   }
 
   private func updateDiceEntryState(_ session: IOSRecoverySession) {
     guard !closed, session.phase == .diceEntry else { return }
-    diceCountLabel?.text = "\(session.diceCount) of at least \(IOSRecoverySession.minimumDiceRolls) rolls"
+    diceCountLabel?.text = IOSNativeCopy.diceRollCount(session.diceCount, minimum: IOSRecoverySession.minimumDiceRolls)
     diceMessageLabel?.isHidden = diceMessageLabel?.text?.isEmpty != false
     let restart = session.diceRestartRequired
     for control in diceFaceControls {
@@ -403,9 +403,9 @@ final class IOSRecoveryViewController: UIViewController {
       return renderRestoreReview(session)
     }
     if !restoring, session.answerCount == 3 {
-      let heading = addTaskHeading("Backup confirmed")
-      addText("Protect your vault on this device to finish setup. Keep your written backup somewhere safe.")
-      addButton("Save wallet", filled: true) { self.mutate { try self.submitRecovery() } }
+      let heading = addTaskHeading(IOSNativeCopy.backupConfirmed)
+      addText(IOSNativeCopy.backupConfirmedDetail)
+      addButton(IOSNativeCopy.saveWallet, filled: true) { self.mutate { try self.submitRecovery() } }
       addShowWordsAgain(session)
       return heading
     }
@@ -422,7 +422,7 @@ final class IOSRecoveryViewController: UIViewController {
         header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
         header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24), scrollTop,
       ])
-      let row = IOSSecretWordHeader(title: "Restore wallet", closeLabel: "Cancel") { [weak self] in self?.close() }
+      let row = IOSSecretWordHeader(title: IOSNativeCopy.restoreWallet, closeLabel: IOSNativeCopy.cancel) { [weak self] in self?.close() }
       heading = row.titleLabel
       closeControl = row.closeButton
       header.addArrangedSubview(row)
@@ -430,8 +430,8 @@ final class IOSRecoveryViewController: UIViewController {
       header.addArrangedSubview(inputTitle!)
       selectedWords = stack(); column.addArrangedSubview(selectedWords!)
     } else {
-      heading = addTaskHeading("Confirm your backup")
-      addText("Use your written backup to confirm the three requested words.")
+      heading = addTaskHeading(IOSNativeCopy.confirmBackup)
+      addText(IOSNativeCopy.confirmBackupDetail)
       inputTitle = addText("", size: 16, weight: "SemiBold")
     }
     let input = IOSRecoveryTextField()
@@ -448,7 +448,7 @@ final class IOSRecoveryViewController: UIViewController {
       } ?? prefix.count
       return (prefix, candidates.count == 1 ? session.dictionary[candidates[0]] : nil, cursor)
     }
-    input.placeholder = "Type a word"
+    input.placeholder = IOSNativeCopy.typeAWord
     input.adjustsFontForContentSizeCategory = true
     input.isSecureTextEntry = true
     input.keyboardType = .asciiCapable
@@ -460,7 +460,7 @@ final class IOSRecoveryViewController: UIViewController {
     input.smartInsertDeleteType = .no
     input.textContentType = nil
     input.restorationIdentifier = nil
-    input.accessibilityLabel = "Recovery word input"
+    input.accessibilityLabel = IOSNativeCopy.recoveryWordInput
     input.returnKeyType = .next
     input.submitWord = { [weak self] in self?.acceptTypedWord() }
     input.addTarget(self, action: #selector(prefixChanged(_:)), for: .editingChanged)
@@ -485,7 +485,7 @@ final class IOSRecoveryViewController: UIViewController {
     ])
     input.inputAccessoryView = accessory
     if restoring {
-      keepCurrent = button("Keep current word", filled: false) {
+      keepCurrent = button(IOSNativeCopy.keepCurrentWord, filled: false) {
         self.mutate {
           let position = session.editingPosition
           try session.keepCurrentWord()
@@ -494,14 +494,14 @@ final class IOSRecoveryViewController: UIViewController {
           self.prefixInput?.text = ""
           self.updatingPrefixInput = false
           try self.refreshInput(postFocus: false)
-          if let position { UIAccessibility.post(notification: .announcement, argument: "Word \(position + 1) kept") }
+          if let position { UIAccessibility.post(notification: .announcement, argument: IOSNativeCopy.wordKept(position + 1)) }
         }
       }
       keepCurrent?.isHidden = session.editingPosition == nil
       if let keepCurrent { matches?.addArrangedSubview(keepCurrent) }
     }
     if !restoring {
-      primary = addButton("Confirm backup", filled: true) {
+      primary = addButton(IOSNativeCopy.confirmBackupAction, filled: true) {
         self.mutate { try self.submitRecovery() }
       }
       addShowWordsAgain(session)
@@ -512,8 +512,8 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func renderRestoreReview(_ session: IOSRecoverySession) -> UIView {
-    let heading = addTaskHeading("Check your 24 words")
-    addText(restoreError ?? "Compare with your paper, in order. Tap a word to fix it.", size: 15)
+    let heading = addTaskHeading(IOSNativeCopy.checkRecoveryWords)
+    addText(restoreError ?? IOSNativeCopy.checkRecoveryWordsDetail, size: 15)
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { position in
       IOSRecoveryWordView(session, position) {
         self.mutate {
@@ -522,13 +522,13 @@ final class IOSRecoveryViewController: UIViewController {
         }
       }
     }))
-    primary = addPinnedPrimary(restoreError == nil ? "Restore wallet" : "Fix a word to continue") {
+    primary = addPinnedPrimary(restoreError == nil ? IOSNativeCopy.restoreWallet : IOSNativeCopy.fixWordToContinue) {
       self.mutate {
         do {
           try session.beginConfirmation()
           try self.submitRecovery()
         } catch IOSVaultFailure.corrupt where session.phase == .entering {
-          self.restoreError = "These words don't form a valid recovery phrase. Check your paper and tap a word to fix it."
+          self.restoreError = IOSNativeCopy.invalidRecoveryPhrase
           try self.render()
         }
       }
@@ -570,7 +570,7 @@ final class IOSRecoveryViewController: UIViewController {
     if !closed { try render() }
   }
   private func addShowWordsAgain(_ session: IOSRecoverySession) {
-    addButton("Show words again", filled: false) {
+    addButton(IOSNativeCopy.showWordsAgain, filled: false) {
       self.mutate { try session.showWordsAgain(); try self.render(); self.scroll.setContentOffset(.zero, animated: false) }
     }
   }
@@ -586,14 +586,14 @@ final class IOSRecoveryViewController: UIViewController {
     }
     if restoring {
       if let position = session.editingPosition {
-        inputTitle?.text = "Replace word \(position + 1) of 24"
+        inputTitle?.text = IOSNativeCopy.replaceWord(position + 1)
       } else if session.selectedCount == 24 {
-        inputTitle?.text = "All 24 words entered"
+        inputTitle?.text = IOSNativeCopy.allWordsEntered
       } else {
-        inputTitle?.text = "\(session.selectedCount) of 24 words entered · Word \(session.selectedCount + 1)"
+        inputTitle?.text = IOSNativeCopy.wordEntryProgress(count: session.selectedCount, next: session.selectedCount + 1)
       }
     } else {
-      inputTitle?.text = try session.confirmationPosition().map { "Enter word \($0 + 1)" } ?? "Three words entered"
+      inputTitle?.text = try session.confirmationPosition().map { IOSNativeCopy.enterWord($0 + 1) } ?? IOSNativeCopy.threeWordsEntered
     }
     clear(matches); clear(selectedWords)
     if restoring, session.editingPosition != nil, let keepCurrent { matches?.addArrangedSubview(keepCurrent) }
@@ -611,11 +611,11 @@ final class IOSRecoveryViewController: UIViewController {
           self.updatingPrefixInput = false
           try self.refreshInput(postFocus: replaced == nil)
           if let replaced, let target = self.inputTitle {
-            target.accessibilityLabel = "Word \(replaced + 1) replaced"
+            target.accessibilityLabel = IOSNativeCopy.wordReplaced(replaced + 1)
             self.postReviewFocus(target)
           } else {
             UIAccessibility.post(notification: .announcement,
-              argument: "Word \(acceptedPosition + 1) accepted")
+              argument: IOSNativeCopy.wordAccepted(acceptedPosition + 1))
           }
         }
       })
@@ -809,7 +809,7 @@ final class IOSRecoveryViewController: UIViewController {
     let value = button(title, filled: filled, action: action); column.addArrangedSubview(value); return value
   }
   private func addTaskHeading(_ title: String) -> UILabel {
-    let row = IOSSecretWordHeader(title: title, closeLabel: "Cancel") { [weak self] in self?.close() }
+    let row = IOSSecretWordHeader(title: title, closeLabel: IOSNativeCopy.cancel) { [weak self] in self?.close() }
     column.addArrangedSubview(row)
     closeControl = row.closeButton
     return row.titleLabel
@@ -839,7 +839,7 @@ final class IOSRecoveryViewController: UIViewController {
 }
 
 final class IOSRecoveryInputErrorView: UIStackView {
-  static let message = "Type a full recovery word, or choose a suggestion."
+  static var message: String { IOSNativeCopy.fullWordOrSuggestion }
   let iconView = UIImageView()
   let messageLabel = UILabel()
 
@@ -1101,7 +1101,7 @@ class IOSSecretWordCell: UIControl {
     accessibilityLabel = label
     if activation != nil {
       accessibilityTraits.insert(.button)
-      accessibilityHint = "Replaces only word \(position + 1)."
+      accessibilityHint = IOSNativeCopy.replaceWordHint(position + 1)
       addAction(UIAction { [weak self] _ in self?.activation?() }, for: .touchUpInside)
     }
   }
@@ -1184,7 +1184,7 @@ final class IOSSecretWordGrid: UIStackView {
 private final class IOSRecoveryWordView: IOSSecretWordCell {
   init(_ session: IOSRecoverySession, _ position: Int, activation: (() -> Void)? = nil) {
     super.init(position: position,
-      label: session.phase == .diceBase ? "Starting word \(position + 1)" : "Recovery word \(position + 1)",
+      label: session.phase == .diceBase ? IOSNativeCopy.startingWord(position + 1) : IOSNativeCopy.recoveryWord(position + 1),
       readWord: { guard let index = try? session.wordIndex(at: position) else { return nil }; return session.dictionary[index] },
       activation: activation)
   }

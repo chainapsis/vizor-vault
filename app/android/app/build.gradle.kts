@@ -62,9 +62,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    testOptions.unitTests.all {
-        // Host Android SDK artifacts stay inside this worktree's build cache.
-        it.systemProperty("maven.repo.local", layout.buildDirectory.dir("robolectric-maven").get().asFile.absolutePath)
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Host Android SDK artifacts stay inside this worktree's build cache.
+            it.systemProperty(
+                "maven.repo.local",
+                layout.buildDirectory.dir("robolectric-maven").get().asFile.absolutePath,
+            )
+        }
     }
 
     defaultConfig {
@@ -643,6 +649,11 @@ val buildVaultMobileNative by tasks.registering(Exec::class) {
     // The script delegates incremental work to Cargo. Always execute it so a
     // changed Rust source cannot be hidden behind a stale copied .so output.
     outputs.upToDateWhen { false }
+}
+
+// Resource-backed JVM tests consume the merged assets also written by Flutter.
+tasks.matching { it.name == "packageDebugUnitTestForUnitTest" }.configureEach {
+    dependsOn("copyFlutterAssetsDebug")
 }
 
 tasks.named("preBuild").configure {

@@ -1,7 +1,6 @@
 import UIKit
 
-let iosPhraseExpiryMessage =
-  "This screen closes automatically."
+let iosPhraseExpiryMessage = IOSNativeCopy.phraseExpiry
 
 /// Native secret UI. No UITextInput, IME, clipboard, state restoration or
 /// complete-phrase String is used. Screen capture prevention is not promised.
@@ -278,14 +277,14 @@ final class IOSPhraseViewController: UIViewController {
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
     guard IOSMonotonicClock.now() < deadline, let words, words.wordIndex(at: 0) != nil else { finish(.failure(.expired)); return }
     clearColumn()
-    let header = IOSSecretWordHeader(title: "Your recovery words", closeLabel: "Hide recovery words") { [weak self] in
+    let header = IOSSecretWordHeader(title: IOSNativeCopy.phraseTitle, closeLabel: IOSNativeCopy.hideRecoveryWords) { [weak self] in
       self?.finish(.success(()))
     }
     column.addArrangedSubview(header)
     let heading = header.titleLabel
-    addText("Anyone with these words can spend your funds. Keep them private and in order. Do not photograph or share this screen.")
+    addText(IOSNativeCopy.phraseWarning)
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSPhraseWordView(words, dictionary, $0) }))
-    addButton("Done viewing", filled: true) { self.finish(.success(())) }
+    addButton(IOSNativeCopy.doneViewing, filled: true) { self.finish(.success(())) }
     addText(iosPhraseExpiryMessage, size: 14)
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
     guard IOSMonotonicClock.now() < deadline, words.wordIndex(at: 23) != nil else { finish(.failure(.expired)); return }
@@ -382,7 +381,7 @@ final class IOSPhraseViewController: UIViewController {
 }
 private final class IOSPhraseWordView: IOSSecretWordCell {
   init(_ words: IOSPhraseWords, _ dictionary: [String], _ position: Int) {
-    super.init(position: position, label: "Recovery word \(position + 1)", readWord: {
+    super.init(position: position, label: IOSNativeCopy.recoveryWord(position + 1), readWord: {
       guard let index = words.wordIndex(at: position) else { return nil }; return dictionary[index]
     })
   }

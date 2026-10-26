@@ -135,7 +135,7 @@ final class IOSVaultRetirementFlow {
        dismiss: @escaping (@escaping (Result<Void, IOSVaultFailure>) -> Void) -> Void,
        authenticationBusy: @escaping (Bool) -> Void = { _ in },
        authenticate: @escaping (@escaping (IOSQrAutoCloseCredentialResult) -> Void) -> () -> Void = {
-         IOSDeviceCredentialPrompt.authenticate(reason: "Confirm your device passcode to remove this wallet", completion: $0)
+         IOSDeviceCredentialPrompt.authenticate(reason: IOSNativeCopy.retirementAuthenticationReason, completion: $0)
        }) {
     self.id = id; self.gate = gate; self.scheduler = scheduler
     self.diagnostics = diagnostics

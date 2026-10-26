@@ -3,7 +3,7 @@ import LocalAuthentication
 import Security
 
 let iosQrAutoCloseAuthenticationTimeout: TimeInterval = 120
-let iosQrAutoClosePromptReason = "Confirm your device passcode to keep QR screens open"
+var iosQrAutoClosePromptReason: String { IOSNativeCopy.qrAutoCloseAuthenticationReason }
 
 enum IOSQrAutoCloseCredentialPolicy {
   static var accessibility: CFString { kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly }
