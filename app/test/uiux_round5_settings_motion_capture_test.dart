@@ -324,7 +324,11 @@ void main() {
           if (frame >= 1 && frame <= 10) {
             expect(app.busy, isTrue);
             expect(
-              tester.widget<IconButton>(find.byTooltip('Back')).onPressed,
+              tester
+                  .widget<IconButton>(
+                    find.widgetWithIcon(IconButton, Icons.arrow_back).first,
+                  )
+                  .onPressed,
               isNull,
             );
             final rows = tester.widgetList<HazeSettingsRow>(
