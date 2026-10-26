@@ -1048,15 +1048,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _editingName = false;
   bool _editingAvatar = false;
   _SettingsVisuals? _idleVisuals;
+  // Native commit can release networkBusy before the successor account
+  // presentation has loaded. Keep that tail account-neutral as well.
+  int? _networkPaintOriginEpoch;
+  bool _successorPresentationObserved = false;
   late final Future<AppVersionMetadata?> _version = AppVersionService().read();
   AppController get controller => widget.controller;
 
   @override
   void initState() {
     super.initState();
+    controller.accountNames.addListener(_observeSuccessorPresentation);
+    controller.accountAvatars.addListener(_observeSuccessorPresentation);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(controller.qrAutoClose.load());
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller == controller) return;
+    oldWidget.controller.accountNames.removeListener(
+      _observeSuccessorPresentation,
+    );
+    oldWidget.controller.accountAvatars.removeListener(
+      _observeSuccessorPresentation,
+    );
+    _clearNetworkPaint();
+    controller.accountNames.addListener(_observeSuccessorPresentation);
+    controller.accountAvatars.addListener(_observeSuccessorPresentation);
+  }
+
+  @override
+  void dispose() {
+    controller.accountNames.removeListener(_observeSuccessorPresentation);
+    controller.accountAvatars.removeListener(_observeSuccessorPresentation);
+    super.dispose();
+  }
+
+  void _observeSuccessorPresentation() {
+    final origin = _networkPaintOriginEpoch;
+    if (origin != null &&
+        signerNetworkState.epoch != origin &&
+        (controller.accountNames.busy || controller.accountAvatars.loading)) {
+      _successorPresentationObserved = true;
+    }
   }
 
   Widget _qrAutoCloseSetting(BuildContext context) => Stack(
@@ -1270,7 +1307,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final pending = controller.qrAutoClose.changing || controller.networkBusy;
+    final networkPaintPending = _networkPaintPending();
+    final pending = controller.qrAutoClose.changing || networkPaintPending;
     final visuals = pending
         ? (_idleVisuals ?? _SettingsVisuals(controller))
         : (_idleVisuals = _SettingsVisuals(controller));
@@ -1278,14 +1316,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context,
       preserve: controller.qrAutoClose.changing && !controller.networkBusy,
     );
-    return _buildPage(context, visuals, switchPaint);
+    return _buildPage(
+      context,
+      visuals,
+      switchPaint,
+      networkPaintPending: networkPaintPending,
+    );
+  }
+
+  bool _networkPaintPending() {
+    if (controller.networkBusy) {
+      _networkPaintOriginEpoch ??= signerNetworkState.epoch;
+      return true;
+    }
+    final origin = _networkPaintOriginEpoch;
+    if (origin == null) return false;
+    if (signerNetworkState.epoch == origin) {
+      _clearNetworkPaint();
+      return false;
+    }
+    final presentationLoading =
+        controller.accountNames.busy || controller.accountAvatars.loading;
+    if (presentationLoading) {
+      _successorPresentationObserved = true;
+      return true;
+    }
+    if (_successorPresentationObserved ||
+        (controller.accountNameAvailable &&
+            (controller.accountAvatars.available ||
+                !controller.accountAvatars.allowed))) {
+      _clearNetworkPaint();
+      return false;
+    }
+    return true;
+  }
+
+  void _clearNetworkPaint() {
+    _networkPaintOriginEpoch = null;
+    _successorPresentationObserved = false;
   }
 
   Widget _buildPage(
     BuildContext context,
     _SettingsVisuals visuals,
-    SwitchThemeData switchPaint,
-  ) => HazePage(
+    SwitchThemeData switchPaint, {
+    required bool networkPaintPending,
+  }) => HazePage(
     child: ScrollAffordance(
       builder: (scroll) => ListView(
         controller: scroll,
@@ -1294,7 +1370,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _group(context, 'Account', [
             HazeSettingsRow(
               label: 'Name',
-              value: visuals.name,
+              value: networkPaintPending ? 'Switching network…' : visuals.name,
               showChevron: visuals.nameAction,
               onTap:
                   controller.busy ||
@@ -1307,7 +1383,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             HazeSettingsRow(
               key: const ValueKey('account-avatar-setting'),
               label: 'Profile image',
-              value: !controller.accountAvatars.allowed
+              value: networkPaintPending
+                  ? 'Switching network…'
+                  : !controller.accountAvatars.allowed
                   ? controller.hasPassphraseWallet
                         ? 'Default'
                         : controller.hasLockedVault
@@ -1318,10 +1396,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   : controller.accountAvatars.loading
                   ? 'Loading…'
                   : 'Image unavailable. Tap to retry.',
-              trailing: AccountAvatarImage(
-                avatar: controller.accountAvatar,
-                size: 36,
-              ),
+              trailing: networkPaintPending
+                  ? const SizedBox.square(dimension: 36)
+                  : AccountAvatarImage(
+                      avatar: controller.accountAvatar,
+                      size: 36,
+                    ),
               showChevron: visuals.avatarAction,
               onTap: controller.canEditAccountAvatar ? _editAvatar : null,
             ),
@@ -1329,7 +1409,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               key: const ValueKey('testnet-switch'),
               contentPadding: EdgeInsets.zero,
               title: const Text('Testnet'),
-              subtitle: controller.hasLockedVault
+              subtitle: visuals.hasVault
                   ? null
                   : const Text('Create or restore your wallet first.'),
               value: kSignerNetwork == 'testnet',
@@ -1511,9 +1591,9 @@ final class _SettingsVisuals {
           : controller.accountNameAvailable
           ? controller.accountDisplayName.customLabel ?? 'Account 0'
           : controller.settingsAccountNameLabel ??
-              (controller.hasLockedVault
-                  ? 'Couldn’t load. Tap to retry.'
-                  : 'No wallet');
+                (controller.hasLockedVault
+                    ? 'Couldn’t load. Tap to retry.'
+                    : 'No wallet');
 
   final bool hasVault,
       passphraseSelected,
