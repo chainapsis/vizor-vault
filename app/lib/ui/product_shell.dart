@@ -1510,9 +1510,10 @@ final class _SettingsVisuals {
           ? 'Loading…'
           : controller.accountNameAvailable
           ? controller.accountDisplayName.customLabel ?? 'Account 0'
-          : controller.hasLockedVault
-          ? 'Couldn’t load. Tap to retry.'
-          : 'No wallet';
+          : controller.settingsAccountNameLabel ??
+              (controller.hasLockedVault
+                  ? 'Couldn’t load. Tap to retry.'
+                  : 'No wallet');
 
   final bool hasVault,
       passphraseSelected,
