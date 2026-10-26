@@ -75,23 +75,52 @@ class _Handoffs implements CredentialHandoffEvents {
   }
 }
 
+void _validateCaptureDestination(String directory, String source) {
+  if (!directory.startsWith('/') ||
+      !RegExp(r'^[0-9a-f]{40}$').hasMatch(source)) {
+    throw StateError(
+      'Explicit absolute capture directory and exact source revision are required',
+    );
+  }
+  final head = Process.runSync('git', ['rev-parse', 'HEAD']);
+  final clean = Process.runSync('git', ['diff', '--quiet', 'HEAD', '--']);
+  if (head.exitCode != 0 ||
+      head.stdout.toString().trim() != source ||
+      clean.exitCode != 0) {
+    throw StateError('Capture source must match the clean current checkout');
+  }
+  final target = Directory(directory);
+  if (target.existsSync() && target.listSync().isNotEmpty) {
+    throw StateError(
+      'Capture output must be empty to preserve previous evidence',
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const capture = bool.fromEnvironment('PROFILE_CONTINUITY_CAPTURE');
-  const source = String.fromEnvironment(
-    'VAULT_CAPTURE_SOURCE_REVISION',
-    defaultValue: 'working-tree',
-  );
+  const source = String.fromEnvironment('VAULT_CAPTURE_SOURCE_REVISION');
   final all = <Map<String, Object?>>[];
+  var captureDestinationReady = false;
   const view = (
     name: '375x812-light',
     size: Size(375, 812),
     textScale: 1.0,
     brightness: Brightness.light,
   );
-  if (capture) setUpAll(loadCaptureFonts);
+  if (capture) {
+    setUpAll(() async {
+      _validateCaptureDestination(
+        const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY'),
+        source,
+      );
+      await loadCaptureFonts();
+      captureDestinationReady = true;
+    });
+  }
   tearDownAll(() {
-    if (capture) {
+    if (capture && captureDestinationReady) {
       final dir = Directory(
         const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY'),
       )..createSync(recursive: true);
@@ -311,7 +340,7 @@ void main() {
                 reason: 'Unknown/hidden/generation-unverified frames must stay masked',
               );
             }
-            if (capture) {
+            if (capture && captureDestinationReady) {
               final stem =
                   '$scenario-${avatar.name}-f${f.toString().padLeft(3, '0')}';
               await captureDesignSurface(
