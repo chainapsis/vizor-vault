@@ -545,6 +545,11 @@ final class NativeBridge {
       self.channel?.invokeMethod("unifiedScanEvent", arguments: value)
     })
   private func handleSigningRoundEvent(_ event: [String: Any]) {
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+    if IOSAppE2E.isSourcePartBoundaryEnabled {
+      IOSAppE2E.recordSharedSpendEvent(event)
+    }
+    #endif
     let id = event["id"] as? String
     unifiedScans.observeSelectedEvent(event) {
       id.map(self.unifiedScans.selectedCaptureClosed(id:)) == true
@@ -1881,6 +1886,9 @@ final class NativeBridge {
         switch completion {
         case .success(let value):
           self.registerSigningRoundHiddenResult(value)
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+          IOSAppE2E.recordSourcePartSigningRoundReview(value)
+          #endif
           result(value)
         case .failure(let failure):
           result(Self.sharedSpendError(id: request.id, failure: failure))
@@ -1951,6 +1959,9 @@ final class NativeBridge {
       let alias = signingRounds.reviewScanAlias(id: request.id, reviewId: request.reviewId)
       switch signingRounds.cancelReview(id: request.id, reviewId: request.reviewId) {
       case .success(let value):
+        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+        IOSAppE2E.recordSourcePartSigningRoundCancellation(value)
+        #endif
         if let alias {
           scanPreviewPresentation.clearAndDrain(id: request.id, handle: alias) { result(value) }
         } else { result(value) }

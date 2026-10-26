@@ -1205,7 +1205,7 @@ final class AppFlowUITests: XCTestCase {
     tap("Scan request")
     allowCameraIfPrompted()
     authenticate("Allow", timeout: 30)
-    wait("Review migration")
+    wait("Review transactions")
     tap("Cancel request")
     waitForLockedHome()
 
@@ -1215,7 +1215,7 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     tap("Scan request")
     authenticate("Allow", timeout: 30)
-    wait("Review migration")
+    wait("Review transactions")
     tap("Cancel request")
     waitForLockedHome()
   }

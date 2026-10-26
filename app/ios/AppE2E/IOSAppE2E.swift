@@ -1244,16 +1244,16 @@ enum IOSAppE2E {
     private static let argument = "--seal-ios-source-parts-e2e"
     private static let specs = [
       FixtureSpec(
-        name: "at-source-limit", count: 128, fragmentBytes: 163, framesBytes: 49_783,
-        framesSha256: "86e1c5129e033750739dc3e151e5afa69a63f75ba070a2a1c1e72cebee9c2dc7",
+        name: "at-source-limit", count: 180, fragmentBytes: 393, framesBytes: 153_171,
+        framesSha256: "aed1459647724676484e2733bfa41d4cdccf35153d173d2b4e91896c701ed261",
         admission: "review", firstFrameRejects: false),
       FixtureSpec(
-        name: "over-source-limit", count: 129, fragmentBytes: 162, framesBytes: 49_914,
-        framesSha256: "6ed1f94b9d2b99427cdff540e93673695d5b01adc48ab2b6135cbf80bdfd830e",
+        name: "over-source-limit", count: 181, fragmentBytes: 390, framesBytes: 153_298,
+        framesSha256: "445d19c3498fe8be488a68203fced170c64154f00947f91c35119f24f89c56b8",
         admission: "transport_limit", firstFrameRejects: true),
       FixtureSpec(
-        name: "recovery-request", count: 104, fragmentBytes: 200, framesBytes: 48_143,
-        framesSha256: "fa25fb21044b0f7ca65dcfea9e3fb4d55b74decdec61cd9f889e8bf651334673",
+        name: "recovery-request", count: 88, fragmentBytes: 800, framesBytes: 146_785,
+        framesSha256: "0b7bf3ebd12cce3116da536d6389e44a177973939d73f3d145d14a5a0a0750ec",
         admission: "review", firstFrameRejects: false),
     ]
 
@@ -1273,25 +1273,28 @@ enum IOSAppE2E {
 
       let manifestData = Self.readResource(
         name: "manifest", subdirectory: "seal-app-e2e/source-parts", maximum: 4 * 1024)
-      precondition(manifestData.count == 1_769
-        && Self.digest(manifestData) == "c8ce39881b40c5c313bd3c794af2a2a0eba0939d39eb4c0fad8cdaa1943be919")
+      precondition(manifestData.count == 1_942
+        && Self.digest(manifestData) == "c267515c8d2f886d64a7a49613baf48736f2a1b59fe3b971be5fa2330edd7343")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
       precondition(Set(manifest.keys) == Set([
-        "cases", "expectedReviewSha256", "notEstablished", "requestBytes", "requestSha256",
-        "requiredSignatures", "sameCanonicalRequestForEveryCarrier", "schema", "scope",
-        "sourceCase", "sourceIndexSha256", "sourcePartLimit", "sourceProducerCommit", "syntheticOnly",
+        "accountCommitment", "cases", "memberCount", "notEstablished", "referenceWallet",
+        "requestBytes", "requestSha256", "requiredSignatures", "reviewOracleSha256",
+        "sameCanonicalRequestForEveryCarrier", "schema", "scope", "sourceBuilder",
+        "sourcePairingSha256", "sourcePartLimit", "syntheticOnly",
       ]))
-      precondition(manifest["schema"] as? String == "seal.source-part-boundary-fixtures.v1"
+      precondition(manifest["schema"] as? String == "seal.source-part-boundary-fixtures.v2"
         && manifest["syntheticOnly"] as? Bool == true
-        && manifest["sourcePartLimit"] as? Int == 128
-        && manifest["requestBytes"] as? Int == 20_783
-        && manifest["requestSha256"] as? String == "56f1db9a11d326c9322209b42bb0ead937a5383ee29841571fabc1710b22fd3f"
-        && manifest["requiredSignatures"] as? Int == 17
+        && manifest["sourcePartLimit"] as? Int == 180
+        && manifest["requestBytes"] as? Int == 70_364
+        && manifest["requestSha256"] as? String == "ad73e8525988e6ff47a08cc42c10d48b3eff319f4fad51bb3178ad26a31601a8"
+        && manifest["memberCount"] as? Int == 39
+        && manifest["requiredSignatures"] as? Int == 94
         && manifest["sameCanonicalRequestForEveryCarrier"] as? Bool == true
-        && manifest["sourceCase"] as? String == "test-immediate-17"
-        && manifest["sourceIndexSha256"] as? String == "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3"
-        && manifest["sourceProducerCommit"] as? String == "cee14604d3e6ef7855f44a277ce63f9303a1183e"
-        && manifest["expectedReviewSha256"] as? String == "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773")
+        && manifest["sourceBuilder"] as? String == "public-testnet-paired-orchard-transparent-signing-round-v1"
+        && manifest["referenceWallet"] as? String == "testnet-bip39-zero256-empty-passphrase-account-0"
+        && manifest["sourcePairingSha256"] as? String == "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+        && manifest["accountCommitment"] as? String == "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
+        && manifest["reviewOracleSha256"] as? String == "2e89385a782f4f82efd8e4b62c16d0f5ea498a9e4d4f31d3a03dcd87696bf1d2")
       let caseRecords = manifest["cases"] as! [[String: Any]]
       precondition(caseRecords.count == Self.specs.count)
 
@@ -1309,7 +1312,7 @@ enum IOSAppE2E {
           && record["framesSha256"] as? String == spec.framesSha256
           && record["primarySourceParts"] as? Int == spec.count)
         let data = Self.readResource(
-          name: "frames", subdirectory: "seal-app-e2e/source-parts/\(spec.name)", maximum: 64 * 1024)
+          name: "frames", subdirectory: "seal-app-e2e/source-parts/\(spec.name)", maximum: 256 * 1024)
         precondition(data.count == spec.framesBytes && Self.digest(data) == spec.framesSha256)
         let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
         precondition(Set(object.keys) == Set([
@@ -1327,15 +1330,15 @@ enum IOSAppE2E {
       carriers = loaded
 
       let reviewData = Self.readResource(
-        name: "expected-review", subdirectory: "seal-app-e2e/source-parts", maximum: 16 * 1024)
-      precondition(reviewData.count == 7_730
-        && Self.digest(reviewData) == manifest["expectedReviewSha256"] as? String)
+        name: "expected-review-oracle", subdirectory: "seal-app-e2e/source-parts", maximum: 64 * 1024)
+      precondition(reviewData.count == 33_792
+        && Self.digest(reviewData) == manifest["reviewOracleSha256"] as? String)
       expectedReview = try! JSONSerialization.jsonObject(with: reviewData) as! [String: Any]
-      precondition(expectedReview["network"] as? String == "testnet"
-        && expectedReview["schema_version"] as? Int == 2
-        && expectedReview["required_signatures"] as? [[String: Any]] != nil
-        && (expectedReview["required_signatures"] as! [[String: Any]]).count == 17
-        && expectedReview["review_hash"] as? String == "9719642f1baf8e6ee6f713ec582925066a380ea26d87893241d2fe3a61787b83")
+      precondition(expectedReview["schema"] as? String == "seal.signing-round-review-oracle.v1"
+        && expectedReview["profile"] as? String == "signing_round_v1"
+        && expectedReview["purpose"] as? String == "payment"
+        && (expectedReview["members"] as? [[String: Any]])?.count == 39
+        && expectedReview["reviewBinding"] as? String == "ad6d3d88b851708b97a0c8c0aa442661a811e79003fa0bba446facb17bac2967")
     }
 
     func reset() {
@@ -1373,16 +1376,15 @@ enum IOSAppE2E {
       owners[index].phases[phase, default: 0] += 1
       switch phase {
       case "scanProgress":
-        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "remainingMs"]))
+        precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "lifetime"])
+          && result["lifetime"] is [String: Any])
         if owners[index].firstProgress == nil { owners[index].firstProgress = result }
         owners[index].lastProgress = result
       case "scanReady":
-        precondition(owners[index].scanReady == nil)
+        precondition(owners[index].scanReady == nil
+          && Set(result.keys) == Set(["handle", "lifetime"])
+          && result["lifetime"] is [String: Any])
         owners[index].scanReady = result
-      case "review":
-        precondition(owners[index].review == nil
-          && Self.canonicalJSON(result["review"]) == Self.canonicalJSON(expectedReview))
-        owners[index].review = result
       case "error":
         precondition(owners[index].caseName == "over-source-limit"
           && owners[index].error == nil && Set(result.keys) == Set(["code"])
@@ -1395,6 +1397,47 @@ enum IOSAppE2E {
         owners[index].terminal = true
       default: preconditionFailure("Unexpected source-part shared-spend phase")
       }
+    }
+
+    func recordReview(_ response: [String: Any]) {
+      precondition(Thread.isMainThread && !owners.isEmpty)
+      precondition(Set(response.keys) == Set([
+        "version", "outcome", "id", "ownerId", "phase", "reviewId", "binding", "review", "lifetime",
+      ]))
+      let index = owners.count - 1
+      let id = response["id"] as? String
+      let binding = response["binding"] as? String
+      let review = response["review"] as? [String: Any]
+      precondition(!owners[index].terminal && owners[index].review == nil
+        && response["version"] as? Int == 1 && response["outcome"] as? String == "reviewed"
+        && response["phase"] as? String == "reviewing" && id == owners[index].id
+        && response["ownerId"] as? String == id && Self.isDigest(response["reviewId"] as? String ?? "")
+        && Self.isDigest(binding ?? "") && review?["review_binding"] as? String == binding
+        && response["lifetime"] is [String: Any])
+      let projected = Self.projectReview(review!)
+      precondition(Self.canonicalJSON(projected) == Self.canonicalJSON(expectedReview))
+      let content = review!["content"] as! [String: Any]
+      owners[index].count += 1
+      owners[index].phases["review", default: 0] += 1
+      owners[index].review = [
+        "matchedOracle": true,
+        "operationId": review!["operation_id"]!,
+        "reviewBinding": binding!,
+        "memberCount": (content["members"] as! [[String: Any]]).count,
+      ]
+    }
+
+    func recordReviewCancellation(_ response: [String: Any]) {
+      precondition(Thread.isMainThread && !owners.isEmpty)
+      let index = owners.count - 1
+      precondition(!owners[index].terminal && owners[index].review != nil
+        && Set(response.keys) == Set(["version", "id", "status", "retained"])
+        && response["version"] as? Int == 1 && response["id"] as? String == owners[index].id
+        && response["status"] as? String == "cancelled" && response["retained"] as? Bool == false)
+      owners[index].count += 1
+      owners[index].phases["revoked", default: 0] += 1
+      owners[index].revoked = ["status": "cancelled"]
+      owners[index].terminal = true
     }
 
     func allowsCameraError(_ response: [String: Any], captureIndex: Int) -> Bool {
@@ -1416,7 +1459,7 @@ enum IOSAppE2E {
         "schema": "seal.ios-source-part-boundary.v1",
         "captureBoundary": "native-camera-completion",
         "fixture": manifest,
-        "expectedReviewSha256": manifest["expectedReviewSha256"]!,
+        "reviewOracleSha256": manifest["reviewOracleSha256"]!,
         "baseline": Self.counterObject(baseline),
         "totals": Self.counterObject(current).merging(["nativeCreations": IOSAppE2E.keychain.creations]) { a, _ in a },
         "deltas": [
@@ -1469,6 +1512,48 @@ enum IOSAppE2E {
 
     private static func isDigest(_ value: String) -> Bool {
       value.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+    }
+
+    private static func projectReview(_ review: [String: Any]) -> [String: Any] {
+      let geometry = review["projected_response_geometry"] as! [String: Any]
+      let content = review["content"] as! [String: Any]
+      let pools = (content["pools"] as! [[String: Any]]).map { pool in [
+        "pool": pool["pool"]!, "inputZat": pool["input_zat"]!,
+        "ownedOutputZat": pool["owned_output_zat"]!,
+        "externalOutputZat": pool["external_output_zat"]!, "netZat": pool["net_zat"]!,
+      ] }
+      let intermediates = (content["verified_intermediates"] as! [[String: Any]]).map { value in [
+        "parentOrdinal": value["parent_ordinal"]!, "pool": value["pool"]!,
+        "actionIndex": value["action_index"]!, "valueZat": value["value_zat"]!,
+      ] }
+      let members = (content["members"] as! [[String: Any]]).map { member -> [String: Any] in
+        let value = member["review"] as! [String: Any]
+        let signatures = (value["required_signatures"] as! [[String: Any]]).map { signature in [
+          "pool": signature["pool"]!, "actionIndex": signature["action_index"]!,
+        ] }
+        return [
+          "globalOrdinal": member["global_ordinal"]!, "requestId": value["request_id"]!,
+          "requestDigest": value["request_digest"]!, "reviewHash": value["review_hash"]!,
+          "network": value["network"]!, "accountCommitment": value["account_commitment"]!,
+          "effectHash": value["effect_hash"]!, "shieldedSighash": value["shielded_sighash"]!,
+          "requiredSignatures": signatures,
+        ]
+      }
+      return [
+        "schema": "seal.signing-round-review-oracle.v1", "profile": review["profile"]!,
+        "purpose": review["purpose"]!, "operationId": review["operation_id"]!,
+        "manifestDigest": review["manifest_digest"]!, "roundIndex": review["round_index"]!,
+        "roundCount": review["roundCount"]!, "firstOrdinal": review["first_ordinal"]!,
+        "endOrdinal": review["end_ordinal"]!,
+        "expectedPrefixDigest": review["expected_prefix_digest"]!,
+        "projectedPrefixDigest": review["projected_prefix_digest"]!,
+        "finalRound": review["final_round"]!, "reviewBinding": review["review_binding"]!,
+        "projectedResponse": [
+          "canonicalBytes": geometry["canonical_bytes"]!, "fragmentCount": geometry["fragment_count"]!,
+        ],
+        "feeZat": content["fee_zat"]!, "totalLeavingZat": content["total_leaving_zat"]!,
+        "pools": pools, "verifiedIntermediates": intermediates, "members": members,
+      ]
     }
 
     private static func canonicalJSON(_ value: Any?) -> Data? {
@@ -2543,6 +2628,20 @@ enum IOSAppE2E {
     sourcePartBoundary?.configure(admission: admission)
   }
 
+  static var isSourcePartBoundaryEnabled: Bool { sourcePartBoundary != nil }
+
+  static func recordSourcePartSigningRoundReview(_ response: [String: Any]) {
+    guard let sourcePartBoundary else { return }
+    sourcePartBoundary.recordReview(response)
+    writeEvidence()
+  }
+
+  static func recordSourcePartSigningRoundCancellation(_ response: [String: Any]) {
+    guard let sourcePartBoundary else { return }
+    sourcePartBoundary.recordReviewCancellation(response)
+    writeEvidence()
+  }
+
   fileprivate static func configureIntakeBudget(
     admission: IOSCameraAdmission
   ) -> IntakeBudgetViewInput? {
@@ -3134,7 +3233,7 @@ enum IOSAppE2E {
         && ["camera_native", "camera_inactive"].contains(response["error"] as? String))
     }
     var responses = captures[index]["responses"] as! [[String: Any]]
-    precondition(responses.count < 128)
+    precondition(responses.count < (sourcePartBoundary == nil ? 128 : 180))
     responses.append(response)
     captures[index]["responses"] = responses
     intakeFault?.recordCameraResponse(response, captureIndex: index, handle: handle)

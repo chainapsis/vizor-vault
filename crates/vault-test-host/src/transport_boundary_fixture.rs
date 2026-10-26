@@ -10,14 +10,17 @@ use qrcode::{EcLevel, QrCode};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use vault_protocol::{
-    Error, MAX_FRAGMENT_COUNT, MAX_FRAGMENT_DATA_BYTES, MAX_UR_FRAGMENT_BYTES, Message,
-    ReceiveStatus, UR_TYPE, UrFragmentEncoder, UrReassembler,
+    DEFAULT_FRAGMENT_DATA_BYTES, Error, MAX_FRAGMENT_DATA_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_UR_FRAGMENT_BYTES, UR_TYPE, UrFragmentEncoder,
+    signing_round::{
+        SigningRoundRequest, SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
+    },
 };
 
-use crate::native_immediate_corpus::{self, NativeImmediateCase};
+use crate::ufvk_round_measurement;
 
 struct Carriers {
-    message: Message,
+    request: SigningRoundRequest,
     payload: Vec<u8>,
     at_limit: Vec<String>,
     over_limit: Vec<String>,
@@ -27,34 +30,29 @@ struct Carriers {
 }
 
 fn carriers() -> Result<Carriers> {
-    let source = NativeImmediateCase::TestnetSeventeen;
-    let validated = native_immediate_corpus::validate_case(source)?;
+    let source = ufvk_round_measurement::public_testnet_source_part_round()?;
+    let request = source.request;
+    let envelope = request.encode()?;
     ensure!(
-        validated.review.required_signatures.len() == 17,
-        "producer fixture no longer requires 17 signatures"
+        SigningRoundRequest::decode(&envelope)?.encode()? == envelope,
+        "producer signing-round request is not canonical"
     );
-    let message = Message::decode(source.request_bytes())?;
-    ensure!(
-        message.encode()? == source.request_bytes(),
-        "producer request is not canonical"
-    );
-    let envelope = source.request_bytes();
-    // Canonical ur:bytes wraps this existing, sub-64-KiB envelope in one CBOR
-    // byte string. No transaction, review or digest field is rewritten.
-    let length = u16::try_from(envelope.len()).context("boundary fixture envelope grew")?;
-    let mut payload = vec![0x59];
+    // Canonical ur:bytes wraps the closed-codec signing-round envelope in one
+    // CBOR byte string. This request is intentionally above the u16 length.
+    let length = u32::try_from(envelope.len()).context("boundary fixture envelope grew")?;
+    let mut payload = vec![0x5a];
     payload.extend_from_slice(&length.to_be_bytes());
-    payload.extend_from_slice(envelope);
+    payload.extend_from_slice(&envelope);
     let data_for = |parts: usize| -> Result<usize> {
         (1..=MAX_FRAGMENT_DATA_BYTES)
             .rev()
             .find(|bytes| payload.len().div_ceil(*bytes) == parts)
             .context("producer request cannot represent the exact source-part boundary")
     };
-    let at_limit_data_bytes = data_for(MAX_FRAGMENT_COUNT as usize)?;
-    let over_limit_data_bytes = data_for(MAX_FRAGMENT_COUNT as usize + 1)?;
+    let at_limit_data_bytes = data_for(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize)?;
+    let over_limit_data_bytes = data_for(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize + 1)?;
     let bounded = |data_bytes| -> Result<Vec<String>> {
-        let mut encoder = UrFragmentEncoder::new(&message, data_bytes)?;
+        let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, data_bytes)?;
         (0..encoder.fragment_count())
             .map(|_| encoder.next_fragment().map_err(Into::into))
             .collect()
@@ -62,8 +60,8 @@ fn carriers() -> Result<Carriers> {
     let at_limit = bounded(at_limit_data_bytes)?;
     ensure!(
         matches!(
-            UrFragmentEncoder::new(&message, over_limit_data_bytes),
-            Err(Error::FragmentCountLimit(count)) if count == MAX_FRAGMENT_COUNT + 1
+            UrFragmentEncoder::for_signing_round_request(&request, over_limit_data_bytes),
+            Err(Error::FragmentCountLimit(count)) if count == MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1
         ),
         "bounded producer encoder did not reject one-over source parts"
     );
@@ -72,7 +70,7 @@ fn carriers() -> Result<Carriers> {
     let mut encoder = ur::Encoder::new(&payload, over_limit_data_bytes, UR_TYPE)
         .map_err(|error| anyhow::anyhow!("create one-over carrier: {error:?}"))?;
     ensure!(
-        encoder.fragment_count() == MAX_FRAGMENT_COUNT as usize + 1,
+        encoder.fragment_count() == MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize + 1,
         "one-over carrier count differs"
     );
     let over_limit = (0..encoder.fragment_count())
@@ -82,7 +80,7 @@ fn carriers() -> Result<Carriers> {
                 .map_err(|error| anyhow::anyhow!("encode one-over carrier: {error:?}"))
         })
         .collect::<Result<Vec<_>>>()?;
-    let ordinary_cycle = bounded(200)?;
+    let ordinary_cycle = bounded(DEFAULT_FRAGMENT_DATA_BYTES)?;
     for frame in at_limit.iter().chain(&over_limit).chain(&ordinary_cycle) {
         ensure!(
             frame.len() <= MAX_UR_FRAGMENT_BYTES,
@@ -92,7 +90,7 @@ fn carriers() -> Result<Carriers> {
             .context("carrier is not renderable as a QR at level M")?;
     }
     Ok(Carriers {
-        message,
+        request,
         payload,
         at_limit,
         over_limit,
@@ -105,13 +103,18 @@ fn carriers() -> Result<Carriers> {
 pub fn write_fixtures(destination: &Path) -> Result<()> {
     let carriers = carriers()?;
     verify_carriers(&carriers)?;
-    let source = NativeImmediateCase::TestnetSeventeen;
-    let validated = native_immediate_corpus::validate_case(source)?;
-    let review =
-        crate::schema2_review::encode(&validated.review, validated.review_hash.as_bytes())?;
+    let source = ufvk_round_measurement::public_testnet_source_part_round()?;
+    ensure!(
+        source.request.encode()? == carriers.request.encode()?,
+        "source-part builder drifted"
+    );
+    let review = serde_json::to_vec_pretty(&source.review_oracle)?;
+    let request = carriers.request.encode()?;
+    let pairing =
+        vault_protocol::Message::AccountPairingEnvelopeV1(Box::new(source.pairing)).encode()?;
     fs::create_dir(destination).context("boundary fixture destination must be fresh")?;
-    fs::write(destination.join("request.cbor"), source.request_bytes())?;
-    fs::write(destination.join("expected-review.json"), &review)?;
+    fs::write(destination.join("request.cbor"), &request)?;
+    fs::write(destination.join("expected-review-oracle.json"), &review)?;
     let mut records = Vec::new();
     for (name, frames, data_bytes, admission) in [
         (
@@ -126,7 +129,12 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
             carriers.over_limit_data_bytes,
             "transport_limit",
         ),
-        ("recovery-request", &carriers.ordinary_cycle, 200, "review"),
+        (
+            "recovery-request",
+            &carriers.ordinary_cycle,
+            DEFAULT_FRAGMENT_DATA_BYTES,
+            "review",
+        ),
     ] {
         let folder = destination.join(name);
         fs::create_dir(&folder)?;
@@ -147,15 +155,19 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
     fs::write(
         destination.join("manifest.json"),
         serde_json::to_vec_pretty(&json!({
-            "schema": "seal.source-part-boundary-fixtures.v1", "syntheticOnly": true,
-            "sourceCase": source.label(), "sourceProducerCommit": native_immediate_corpus::PRODUCER_COMMIT,
-            "sourceIndexSha256": native_immediate_corpus::INDEX_SHA256,
-            "requestBytes": source.request_bytes().len(),
-            "requestSha256": hex::encode(Sha256::digest(source.request_bytes())),
-            "expectedReviewSha256": hex::encode(Sha256::digest(&review)),
-            "requiredSignatures": 17, "sourcePartLimit": MAX_FRAGMENT_COUNT,
+            "schema": "seal.source-part-boundary-fixtures.v2", "syntheticOnly": true,
+            "sourceBuilder": "public-testnet-paired-orchard-transparent-signing-round-v1",
+            "referenceWallet": "testnet-bip39-zero256-empty-passphrase-account-0",
+            "sourcePairingSha256": hex::encode(Sha256::digest(&pairing)),
+            "accountCommitment": hex::encode(carriers.request.account_commitment().as_bytes()),
+            "requestBytes": request.len(),
+            "requestSha256": hex::encode(Sha256::digest(&request)),
+            "reviewOracleSha256": hex::encode(Sha256::digest(&review)),
+            "memberCount": source.member_count,
+            "requiredSignatures": source.required_signatures,
+            "sourcePartLimit": MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
             "sameCanonicalRequestForEveryCarrier": true, "cases": records,
-            "scope": "producer request at source-part limit, one over, and normal-cycle recovery",
+            "scope": "canonical signing-round request at source-part limit, one over, and normal-cycle recovery",
             "notEstablished": ["maximum-byte PCZT or envelope", "phone camera throughput", "physical device support"],
         }))?,
     )?;
@@ -178,32 +190,32 @@ fn verify_carriers(carriers: &Carriers) -> Result<()> {
             == Some(carriers.payload.clone()),
         "one-over carrier rewrites the producer request"
     );
-    let mut bounded = UrReassembler::new();
+    let mut bounded = SigningRoundRequestReassembler::new();
     ensure!(
         matches!(
             bounded.receive(&carriers.at_limit[0], Duration::ZERO)?,
-            ReceiveStatus::Incomplete {
+            SigningRoundRequestReceiveStatus::Pending {
                 unique_fragments: 1,
-                expected_fragments: MAX_FRAGMENT_COUNT
+                expected_fragments: MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS
             }
         ),
         "at-limit first frame was not accepted"
     );
     ensure!(
         matches!(bounded.receive(&carriers.over_limit[0], Duration::from_millis(1)),
-        Err(Error::FragmentCountLimit(count)) if count == MAX_FRAGMENT_COUNT + 1),
+        Err(Error::FragmentCountLimit(count)) if count == MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1),
         "one-over first frame did not reject"
     );
     for (index, frame) in carriers.at_limit.iter().enumerate() {
         let result = bounded.receive(frame, Duration::from_millis(index as u64 + 2))?;
         if index + 1 == carriers.at_limit.len() {
             ensure!(
-                matches!(result, ReceiveStatus::Complete(ref message) if message == &carriers.message),
+                matches!(result, SigningRoundRequestReceiveStatus::Complete(ref request) if request.as_ref() == &carriers.request),
                 "at-limit carrier does not recover the exact producer request"
             );
         } else {
             ensure!(
-                matches!(result, ReceiveStatus::Incomplete { unique_fragments, expected_fragments: MAX_FRAGMENT_COUNT }
+                matches!(result, SigningRoundRequestReceiveStatus::Pending { unique_fragments, expected_fragments: MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS }
                 if unique_fragments == index + 1),
                 "reassembly was not clean after rejection"
             );
@@ -219,9 +231,9 @@ mod tests {
     #[test]
     fn real_producer_request_reaches_source_limit_and_one_over_resets_before_retry() {
         let carriers = carriers().unwrap();
-        assert_eq!(carriers.at_limit.len(), 128);
-        assert_eq!(carriers.over_limit.len(), 129);
-        assert_eq!(carriers.ordinary_cycle.len(), 104);
+        assert_eq!(carriers.at_limit.len(), 180);
+        assert_eq!(carriers.over_limit.len(), 181);
+        assert_eq!(carriers.ordinary_cycle.len(), 88);
         verify_carriers(&carriers).unwrap();
     }
 

@@ -1173,23 +1173,27 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         val manifest = JSONObject(manifestBytes.toString(Charsets.UTF_8))
         check(manifest.keys().asSequence().toSet() == setOf(
-            "schema", "syntheticOnly", "sourceCase", "sourceProducerCommit",
-            "sourceIndexSha256", "requestBytes", "requestSha256", "expectedReviewSha256",
-            "requiredSignatures", "sourcePartLimit", "sameCanonicalRequestForEveryCarrier",
-            "cases", "scope", "notEstablished",
+            "schema", "syntheticOnly", "sourceBuilder", "referenceWallet",
+            "sourcePairingSha256", "accountCommitment", "requestBytes", "requestSha256",
+            "reviewOracleSha256", "memberCount", "requiredSignatures", "sourcePartLimit",
+            "sameCanonicalRequestForEveryCarrier", "cases", "scope", "notEstablished",
         ))
-        check(manifest.getString("schema") == "seal.source-part-boundary-fixtures.v1")
+        check(manifest.getString("schema") == "seal.source-part-boundary-fixtures.v2")
         check(manifest.getBoolean("syntheticOnly"))
-        check(manifest.getString("sourceCase") == "test-immediate-17")
-        check(manifest.getInt("requiredSignatures") == 17)
-        check(manifest.getInt("sourcePartLimit") == 128)
+        check(manifest.getString("sourceBuilder") ==
+            "public-testnet-paired-orchard-transparent-signing-round-v1")
+        check(manifest.getString("referenceWallet") ==
+            "testnet-bip39-zero256-empty-passphrase-account-0")
+        check(manifest.getInt("memberCount") == 39)
+        check(manifest.getInt("requiredSignatures") == 94)
+        check(manifest.getInt("sourcePartLimit") == 180)
         check(manifest.getBoolean("sameCanonicalRequestForEveryCarrier"))
         val fixtureCases = manifest.getJSONArray("cases")
         check(fixtureCases.length() == 3)
         val expectedParts = mapOf(
-            "at-source-limit" to 128,
-            "over-source-limit" to 129,
-            "recovery-request" to 104,
+            "at-source-limit" to 180,
+            "over-source-limit" to 181,
+            "recovery-request" to 88,
         )
         expectedParts.forEach { (name, count) ->
             val item = (0 until fixtureCases.length()).map { fixtureCases.getJSONObject(it) }
@@ -1197,14 +1201,101 @@ class RecoveryInstrumentation : Instrumentation() {
             check(item.getInt("primarySourceParts") == count)
             check(item.getBoolean("firstFrameRejects") == (name == "over-source-limit"))
         }
-        val expectedReview = targetContext.assets.open(
-            "source-part-boundary/expected-review.json",
+        val reviewOracleBytes = targetContext.assets.open(
+            "source-part-boundary/expected-review-oracle.json",
         ).use { it.readBytes() }
-        check(sha256(expectedReview) == manifest.getString("expectedReviewSha256"))
+        check(sha256(reviewOracleBytes) == manifest.getString("reviewOracleSha256"))
+        val reviewOracle = JSONObject(reviewOracleBytes.toString(Charsets.UTF_8))
+        check(reviewOracle.getString("schema") == "seal.signing-round-review-oracle.v1")
+        check(reviewOracle.getString("profile") == "signing_round_v1")
+        check(reviewOracle.getString("purpose") == "payment")
+        check(reviewOracle.getJSONArray("members").length() == manifest.getInt("memberCount"))
         val request = targetContext.assets.open("source-part-boundary/request.cbor").use { it.readBytes() }
         check(request.size == manifest.getInt("requestBytes"))
         check(sha256(request) == manifest.getString("requestSha256"))
         request.fill(0)
+
+        fun matchesExpectedJson(expected: Any?, actual: Any?): Boolean = when {
+            expected === JSONObject.NULL -> actual === JSONObject.NULL || actual == null
+            expected is JSONObject && actual is JSONObject -> {
+                val keys = expected.keys().asSequence().toSet()
+                actual.keys().asSequence().toSet() == keys && keys.all { key ->
+                    matchesExpectedJson(expected.get(key), actual.get(key))
+                }
+            }
+            expected is JSONArray && actual is JSONArray ->
+                expected.length() == actual.length() && (0 until expected.length()).all { index ->
+                    matchesExpectedJson(expected.get(index), actual.get(index))
+                }
+            expected is Number && actual is Number -> expected.toLong() == actual.toLong()
+            else -> expected == actual
+        }
+
+        fun signingRoundOracle(actual: Map<String, Any?>): JSONObject {
+            fun objectValue(value: Any?): Map<*, *> = value as? Map<*, *>
+                ?: error("Expected signing-round review object")
+            fun arrayValue(value: Any?): List<*> = value as? List<*>
+                ?: error("Expected signing-round review array")
+            fun projectedPool(value: Any?) = objectValue(value).let { pool -> JSONObject()
+                .put("pool", pool["pool"])
+                .put("inputZat", pool["input_zat"])
+                .put("ownedOutputZat", pool["owned_output_zat"])
+                .put("externalOutputZat", pool["external_output_zat"])
+                .put("netZat", pool["net_zat"])
+            }
+            fun projectedSignature(value: Any?) = objectValue(value).let { signature -> JSONObject()
+                .put("pool", signature["pool"])
+                .put("actionIndex", signature["action_index"])
+            }
+            val geometry = objectValue(actual["projected_response_geometry"])
+            val content = objectValue(actual["content"])
+            val members = JSONArray(arrayValue(content["members"]).map { entry ->
+                val member = objectValue(entry)
+                val review = objectValue(member["review"])
+                JSONObject()
+                    .put("globalOrdinal", member["global_ordinal"])
+                    .put("requestId", review["request_id"])
+                    .put("requestDigest", review["request_digest"])
+                    .put("reviewHash", review["review_hash"])
+                    .put("network", review["network"])
+                    .put("accountCommitment", review["account_commitment"])
+                    .put("effectHash", review["effect_hash"])
+                    .put("shieldedSighash", review["shielded_sighash"])
+                    .put("requiredSignatures", JSONArray(
+                        arrayValue(review["required_signatures"]).map(::projectedSignature),
+                    ))
+            })
+            val intermediates = JSONArray(arrayValue(content["verified_intermediates"]).map { entry ->
+                objectValue(entry).let { value -> JSONObject()
+                    .put("parentOrdinal", value["parent_ordinal"])
+                    .put("pool", value["pool"])
+                    .put("actionIndex", value["action_index"])
+                    .put("valueZat", value["value_zat"])
+                }
+            })
+            return JSONObject()
+                .put("schema", "seal.signing-round-review-oracle.v1")
+                .put("profile", actual["profile"])
+                .put("purpose", actual["purpose"])
+                .put("operationId", actual["operation_id"])
+                .put("manifestDigest", actual["manifest_digest"])
+                .put("roundIndex", actual["round_index"])
+                .put("roundCount", actual["roundCount"])
+                .put("firstOrdinal", actual["first_ordinal"])
+                .put("endOrdinal", actual["end_ordinal"])
+                .put("expectedPrefixDigest", actual["expected_prefix_digest"] ?: JSONObject.NULL)
+                .put("projectedPrefixDigest", actual["projected_prefix_digest"])
+                .put("finalRound", actual["final_round"])
+                .put("reviewBinding", actual["review_binding"])
+                .put("projectedResponse", JSONObject()
+                    .put("canonicalBytes", geometry["canonical_bytes"])
+                    .put("fragmentCount", geometry["fragment_count"]))
+                .put("feeZat", content["fee_zat"])
+                .put("totalLeavingZat", content["total_leaving_zat"])
+                .put("pools", JSONArray(arrayValue(content["pools"]).map(::projectedPool)))
+                .put("verifiedIntermediates", intermediates)
+                .put("members", members)
+        }
 
         var activity = startActivitySync(
             fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -1253,16 +1344,11 @@ class RecoveryInstrumentation : Instrumentation() {
                 clickFlutter("Close request")
                 awaitSharedSpendHome()
             } else {
-                awaitFlutter("Review migration")
-                val packet = checkNotNull(activity.sharedSpendReviewPacket) {
-                    "Missing native boundary review"
-                }
-                check(packet.size == SharedSpendBinding.BYTES + expectedReview.size)
-                reviewMatched = packet.copyOfRange(SharedSpendBinding.BYTES, packet.size)
-                    .contentEquals(expectedReview)
-                check(reviewMatched) { "Boundary review differs from the producer review" }
-                packet.fill(0)
-                activity.sharedSpendReviewPacket = null
+                awaitFlutter("Review transactions")
+                val actualReview = mainNowResult(activity::signingRoundReviewSnapshot)
+                val projected = signingRoundOracle(actualReview)
+                reviewMatched = matchesExpectedJson(reviewOracle, projected)
+                check(reviewMatched) { "Boundary review differs from the signing-round oracle" }
                 check(uiAutomation.performGlobalAction(
                     android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
                 ))
@@ -1285,9 +1371,9 @@ class RecoveryInstrumentation : Instrumentation() {
             check(unified.getJSONObject("capture").getBoolean("allReleased"))
             val accepted = scenario != SourcePartBoundaryScenario.OVER_SOURCE_LIMIT
             val delivered = when (scenario) {
-                SourcePartBoundaryScenario.AT_SOURCE_LIMIT -> 128
+                SourcePartBoundaryScenario.AT_SOURCE_LIMIT -> 180
                 SourcePartBoundaryScenario.OVER_SOURCE_LIMIT -> 1
-                SourcePartBoundaryScenario.RECOVERY_REQUEST -> 104
+                SourcePartBoundaryScenario.RECOVERY_REQUEST -> 88
             }
             check(runtime.getInt("requestOwnersAfter") == 0)
             check(runtime.getInt("cameraOwnersAfter") == 0)
@@ -1295,7 +1381,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(runtime.getInt("cameraStops") == 1)
             check(runtime.getInt("deliveredFrames") == delivered)
             check(runtime.getInt("reviewProtectedReads") == 0)
-            check(runtime.getInt("reviewNativeCalls") == if (accepted) 1 else 0)
+            check(runtime.getInt("reviewNativeCalls") == 0)
             check(runtime.getInt("signProtectedReads") == 0)
             check(runtime.getInt("finishCalls") == 0)
             check(runtime.getInt("renderCalls") == 0)
@@ -1303,7 +1389,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!runtime.getBoolean("frameRetained"))
             check(!runtime.getBoolean("cleanupFault"))
             check(activity.testAuth.snapshot().length() == 0)
-            check(flutterNode("Review migration") == null)
+            check(flutterNode("Review transactions") == null)
             val captures = activity.unifiedCaptures.sourcePartsSnapshot()
             check(captures.length() == 1) {
                 "${scenario.wireName}: expected one physical source capture, got ${captures.length()}"
@@ -1377,6 +1463,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("ownerHandle", ownerHandle)
                 .put("freshOwner", true)
                 .put("nativeResponsesValidated", true)
+                .put("roundReviewHeaderValidated", accepted)
+                .put("legacySpendReviewCalls", runtime.getInt("reviewNativeCalls"))
                 .put("uiObserved", true)
                 .put("resourceLimitError", !accepted)
                 .put("resourceLimitCopy", !accepted)
@@ -1395,15 +1483,16 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("cleanupFault", runtime.getBoolean("cleanupFault")))
         }
         check(ownerHandles.size == ordered.size)
-        expectedReview.fill(0)
+        reviewOracleBytes.fill(0)
         val evidence = JSONObject()
             .put("schema", "seal.android-source-part-boundary.v1")
             .put("syntheticCustodyOnly", true)
             .put("decodedFramesInjected", true)
             .put("fixtureSchema", manifest.getString("schema"))
-            .put("sourceCase", manifest.getString("sourceCase"))
+            .put("sourceBuilder", manifest.getString("sourceBuilder"))
+            .put("accountCommitment", manifest.getString("accountCommitment"))
             .put("requestSha256", manifest.getString("requestSha256"))
-            .put("expectedReviewSha256", manifest.getString("expectedReviewSha256"))
+            .put("reviewOracleSha256", manifest.getString("reviewOracleSha256"))
             .put("sameCanonicalRequestForEveryCarrier", true)
             .put("callbackKind", "native_camera_frame")
             .put("cases", cases)

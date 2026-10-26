@@ -19,29 +19,31 @@ LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-source-parts.py"))
 def progress(handle, unique, expected):
     return {
         "ok": True, "handle": handle, "status": "incomplete",
-        "uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000,
+        "uniqueFragments": unique, "expectedFragments": expected,
+        "lifetime": {"kind": "timed", "remainingMs": 100_000},
     }
 
 
 def owner(case, handle, identifier, expected, review):
-    first = {"uniqueFragments": 1, "expectedFragments": expected, "remainingMs": 100_000}
-    last = {"uniqueFragments": expected - 1, "expectedFragments": expected, "remainingMs": 90_000}
-    binding = {field: "c" * 64 for field in LANE["BINDING_FIELDS"]}
-    binding["handle"] = handle
+    first = {"uniqueFragments": 1, "expectedFragments": expected,
+             "lifetime": {"kind": "timed", "remainingMs": 100_000}}
+    last = {"uniqueFragments": expected - 1, "expectedFragments": expected,
+            "lifetime": {"kind": "timed", "remainingMs": 90_000}}
     return {
         "case": case, "handle": handle, "id": identifier, "eventCount": expected + 2,
         "phaseCounts": {"scanProgress": expected - 1, "scanReady": 1, "review": 1, "revoked": 1},
         "firstProgress": first, "lastProgress": last,
-        "scanReady": {"handle": handle, "remainingMs": 80_000},
-        "review": {"review": copy.deepcopy(review), "binding": binding, "remainingMs": 70_000},
-        "error": None, "revoked": {}, "terminal": True,
+        "scanReady": {"handle": handle, "lifetime": {"kind": "timed", "remainingMs": 80_000}},
+        "review": {"matchedOracle": True, "operationId": review["operationId"],
+                   "reviewBinding": review["reviewBinding"], "memberCount": len(review["members"])},
+        "error": None, "revoked": {"status": "cancelled"}, "terminal": True,
     }
 
 
 def evidence(manifest, review):
     handles = ["1" * 64, "2" * 64, "3" * 64]
     captures = []
-    for index, expected in ((0, 128), (2, 104)):
+    for index, expected in ((0, 180), (2, 88)):
         responses = [progress(handles[index], unique, expected) for unique in range(1, expected)]
         responses.append({"ok": True, "handle": handles[index], "status": "sharedSpendAccepted"})
         captures.append((index, {"handle": handles[index], "responses": responses}))
@@ -52,7 +54,7 @@ def evidence(manifest, review):
     }
     deltas = {
         "protectedReads": 2, "authenticationEvents": 4, "cameraStops": 2,
-        "renderEvents": 0, "runtimeEvents": 237,
+        "renderEvents": 0, "runtimeEvents": 273,
     }
     totals = {key: baseline[key] + deltas[key] for key in baseline}
     totals["nativeCreations"] = 1
@@ -65,12 +67,12 @@ def evidence(manifest, review):
     return {
         "schema": "seal.ios-source-part-boundary.v1",
         "captureBoundary": "native-camera-completion", "fixture": manifest,
-        "expectedReviewSha256": LANE["EXPECTED_REVIEW_SHA256"],
+        "reviewOracleSha256": LANE["REVIEW_ORACLE_SHA256"],
         "baseline": baseline, "totals": totals, "deltas": deltas, "captures": captures,
         "owners": [
-            owner("at-source-limit", handles[0], "a" * 64, 128, review),
+            owner("at-source-limit", handles[0], "a" * 64, 180, review),
             over,
-            owner("recovery-request", handles[2], "d" * 64, 104, review),
+            owner("recovery-request", handles[2], "d" * 64, 88, review),
         ],
         "cameraStopProtectedReads": [
             {"handle": handles[0], "protectedReads": 7},
@@ -112,7 +114,14 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
 
     def test_adapter_records_source_part_native_completions_before_emit(self):
         source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
         self.assertIn("intakeFault != nil || sourcePartBoundary != nil", source)
+        self.assertIn("recordSourcePartSigningRoundReview(value)", bridge)
+        self.assertIn("recordSourcePartSigningRoundCancellation(value)", bridge)
+        handler = bridge.split("private func handleSigningRoundEvent", 1)[1].split(
+            "var hasPrivateAccountDisplay", 1,
+        )[0]
+        self.assertIn("IOSAppE2E.recordSharedSpendEvent(event)", handler)
 
     def test_reused_recovery_owner_is_rejected(self):
         value = evidence(self.manifest, self.review)
@@ -122,7 +131,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
 
     def test_over_limit_carrier_must_reject_on_first_frame(self):
         value = evidence(self.manifest, self.review)
-        value["captures"][1]["responses"].insert(0, progress(value["captures"][1]["handle"], 1, 129))
+        value["captures"][1]["responses"].insert(0, progress(value["captures"][1]["handle"], 1, 181))
         with self.assertRaisesRegex(RuntimeError, "reject on its first frame"):
             LANE["verify_evidence"](value, self.manifest, self.review)
 
@@ -133,13 +142,15 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             LANE["verify_evidence"](value, self.manifest, self.review)
 
     def test_ui_and_controller_share_frozen_resource_limit_copy(self):
-        message = "This request exceeds the supported limits. Return to your wallet app to prepare a new request."
-        self.assertIn(message, (ROOT / "app/lib/ui/shared_request_controller.dart").read_text())
+        controller = (ROOT / "app/lib/ui/shared_request_controller.dart").read_text()
+        self.assertIn("This request exceeds the supported limits.", controller)
+        message = "Return to your wallet app to prepare a new request."
+        self.assertIn(message, controller)
         self.assertIn(message, (ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift").read_text())
 
     def test_review_must_match_generated_expected_review(self):
         value = evidence(self.manifest, self.review)
-        value["owners"][2]["review"]["review"]["fee_zat"] += 1
+        value["owners"][2]["review"]["reviewBinding"] = "0" * 64
         with self.assertRaisesRegex(RuntimeError, "verified review"):
             LANE["verify_evidence"](value, self.manifest, self.review)
 

@@ -28,9 +28,9 @@ class AndroidSourcePartTests(unittest.TestCase):
     def evidence(self):
         cases = []
         for index, (identifier, parts, delivered, accepted) in enumerate((
-            ("at_source_limit", 128, 128, True),
-            ("over_source_limit", 129, 1, False),
-            ("recovery_request", 104, 104, True),
+            ("at_source_limit", 180, 180, True),
+            ("over_source_limit", 181, 1, False),
+            ("recovery_request", 88, 88, True),
         )):
             cases.append({
                 "id": identifier,
@@ -38,21 +38,23 @@ class AndroidSourcePartTests(unittest.TestCase):
                 "sourceParts": parts, "deliveredFrames": delivered,
                 "ownerHandle": f"{index + 1:064x}", "freshOwner": True,
                 "nativeResponsesValidated": True, "uiObserved": True,
+                "roundReviewHeaderValidated": accepted, "legacySpendReviewCalls": 0,
                 "resourceLimitError": not accepted, "resourceLimitCopy": not accepted,
                 "reviewMatchedExpected": accepted,
                 "requestOwnersAfter": 0, "cameraOwnersAfter": 0,
                 "cameraStarts": 1, "cameraStops": 1,
                 "reviewProtectedReads": 0,
-                "reviewNativeCalls": 1 if accepted else 0,
+                "reviewNativeCalls": 0,
                 "signProtectedReads": 0, "finishCalls": 0, "renderCalls": 0,
                 "responseRetained": False, "frameRetained": False, "cleanupFault": False,
             })
         return {
             "schema": "seal.android-source-part-boundary.v1",
             "syntheticCustodyOnly": True, "decodedFramesInjected": True,
-            "fixtureSchema": "seal.source-part-boundary-fixtures.v1",
-            "sourceCase": "test-immediate-17", "requestSha256": API["REQUEST_SHA256"],
-            "expectedReviewSha256": API["REVIEW_SHA256"],
+            "fixtureSchema": "seal.source-part-boundary-fixtures.v2",
+            "sourceBuilder": "public-testnet-paired-orchard-transparent-signing-round-v1",
+            "accountCommitment": API["ACCOUNT_COMMITMENT"], "requestSha256": API["REQUEST_SHA256"],
+            "reviewOracleSha256": API["REVIEW_ORACLE_SHA256"],
             "sameCanonicalRequestForEveryCarrier": True,
             "callbackKind": "native_camera_frame", "cases": cases,
         }
@@ -62,7 +64,7 @@ class AndroidSourcePartTests(unittest.TestCase):
 
     def test_first_frame_rejection_and_cleanup_are_mandatory(self):
         for mutate in (
-            lambda value: value["cases"][1].__setitem__("deliveredFrames", 129),
+            lambda value: value["cases"][1].__setitem__("deliveredFrames", 181),
             lambda value: value["cases"][1].__setitem__("resourceLimitError", False),
             lambda value: value["cases"][1].__setitem__("resourceLimitCopy", False),
             lambda value: value["cases"][1].__setitem__("reviewProtectedReads", 1),
@@ -161,6 +163,10 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertIn('runtime.getInt("cameraOwnersAfter") == 0', boundary)
         self.assertIn('expectedClosure.forEachIndexed', boundary)
         self.assertIn('Return to your wallet app to prepare a new request.', boundary)
+        self.assertIn('awaitFlutter("Review transactions")', boundary)
+        self.assertIn("activity::signingRoundReviewSnapshot", boundary)
+        self.assertIn('runtime.getInt("reviewNativeCalls") == 0', boundary)
+        self.assertNotIn('awaitFlutter("Review migration")', boundary)
 
 
 

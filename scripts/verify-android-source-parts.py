@@ -17,19 +17,20 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
 verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
-REQUEST_SHA256 = "56f1db9a11d326c9322209b42bb0ead937a5383ee29841571fabc1710b22fd3f"
-REVIEW_SHA256 = "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773"
-SOURCE_PRODUCER_COMMIT = "cee14604d3e6ef7855f44a277ce63f9303a1183e"
-SOURCE_INDEX_SHA256 = "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3"
+REQUEST_SHA256 = "ad73e8525988e6ff47a08cc42c10d48b3eff319f4fad51bb3178ad26a31601a8"
+REVIEW_ORACLE_SHA256 = "2e89385a782f4f82efd8e4b62c16d0f5ea498a9e4d4f31d3a03dcd87696bf1d2"
+SOURCE_PAIRING_SHA256 = "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+ACCOUNT_COMMITMENT = "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
 CASES = {
-    "at-source-limit": (128, 163, "review", False),
-    "over-source-limit": (129, 162, "transport_limit", True),
-    "recovery-request": (104, 200, "review", False),
+    "at-source-limit": (180, 393, "review", False),
+    "over-source-limit": (181, 390, "transport_limit", True),
+    "recovery-request": (88, 800, "review", False),
 }
 EVIDENCE_ORDER = ["at_source_limit", "over_source_limit", "recovery_request"]
 EVIDENCE_FIELDS = {
     "id", "terminal", "sourceParts", "deliveredFrames", "ownerHandle", "freshOwner",
     "nativeResponsesValidated", "uiObserved",
+    "roundReviewHeaderValidated", "legacySpendReviewCalls",
     "resourceLimitError", "resourceLimitCopy", "reviewMatchedExpected", "requestOwnersAfter",
     "cameraOwnersAfter", "cameraStarts", "cameraStops", "reviewProtectedReads",
     "reviewNativeCalls", "signProtectedReads", "finishCalls", "renderCalls",
@@ -70,31 +71,41 @@ def verify_fixture(root):
     manifest_bytes = read_regular(root / "manifest.json", 64 * 1024)
     manifest = json.loads(manifest_bytes)
     expected_keys = {
-        "schema", "syntheticOnly", "sourceCase", "sourceProducerCommit",
-        "sourceIndexSha256", "requestBytes", "requestSha256", "expectedReviewSha256",
-        "requiredSignatures", "sourcePartLimit", "sameCanonicalRequestForEveryCarrier",
-        "cases", "scope", "notEstablished",
+        "schema", "syntheticOnly", "sourceBuilder", "referenceWallet", "sourcePairingSha256",
+        "accountCommitment", "requestBytes", "requestSha256", "reviewOracleSha256",
+        "memberCount", "requiredSignatures", "sourcePartLimit",
+        "sameCanonicalRequestForEveryCarrier", "cases", "scope", "notEstablished",
     }
     if not isinstance(manifest, dict) or set(manifest) != expected_keys:
         raise RuntimeError("Unexpected source-part fixture manifest shape")
-    if manifest["schema"] != "seal.source-part-boundary-fixtures.v1" or \
+    if manifest["schema"] != "seal.source-part-boundary-fixtures.v2" or \
             manifest["syntheticOnly"] is not True or \
-            manifest["sourceCase"] != "test-immediate-17" or \
-            manifest["sourceProducerCommit"] != SOURCE_PRODUCER_COMMIT or \
-            manifest["sourceIndexSha256"] != SOURCE_INDEX_SHA256 or \
-            manifest["requiredSignatures"] != 17 or manifest["sourcePartLimit"] != 128 or \
+            manifest["sourceBuilder"] != "public-testnet-paired-orchard-transparent-signing-round-v1" or \
+            manifest["referenceWallet"] != "testnet-bip39-zero256-empty-passphrase-account-0" or \
+            manifest["sourcePairingSha256"] != SOURCE_PAIRING_SHA256 or \
+            manifest["accountCommitment"] != ACCOUNT_COMMITMENT or \
+            manifest["memberCount"] != 39 or manifest["requiredSignatures"] != 94 or \
+            manifest["sourcePartLimit"] != 180 or \
             manifest["sameCanonicalRequestForEveryCarrier"] is not True:
         raise RuntimeError("Source-part fixture manifest has the wrong contract")
-    request = read_regular(root / "request.cbor", 64 * 1024)
-    review = read_regular(root / "expected-review.json", 128 * 1024)
+    request = read_regular(root / "request.cbor", 128 * 1024)
+    review = read_regular(root / "expected-review-oracle.json", 64 * 1024)
     if len(request) != manifest["requestBytes"] or digest(request) != REQUEST_SHA256 or \
-            manifest["requestSha256"] != REQUEST_SHA256 or digest(review) != REVIEW_SHA256 or \
-            manifest["expectedReviewSha256"] != REVIEW_SHA256:
+            manifest["requestSha256"] != REQUEST_SHA256 or digest(review) != REVIEW_ORACLE_SHA256 or \
+            manifest["reviewOracleSha256"] != REVIEW_ORACLE_SHA256:
         raise RuntimeError("Source-part fixture changed the canonical request or review")
+    oracle = json.loads(review)
+    if not isinstance(oracle, dict) or oracle.get("schema") != "seal.signing-round-review-oracle.v1" or \
+            oracle.get("profile") != "signing_round_v1" or oracle.get("purpose") != "payment" or \
+            oracle.get("reviewBinding") != "ad6d3d88b851708b97a0c8c0aa442661a811e79003fa0bba446facb17bac2967" or \
+            len(oracle.get("members", [])) != 39 or \
+            sum(len(item.get("requiredSignatures", [])) for item in oracle.get("members", [])) != 94:
+        raise RuntimeError("Source-part review oracle changed shape")
     records = manifest["cases"]
     if not isinstance(records, list) or [item.get("case") for item in records] != list(CASES):
         raise RuntimeError("Source-part fixture cases are missing, duplicated or reordered")
-    files = {"manifest.json": manifest_bytes, "request.cbor": request, "expected-review.json": review}
+    files = {"manifest.json": manifest_bytes, "request.cbor": request,
+             "expected-review-oracle.json": review}
     for item in records:
         name = item["case"]
         parts, data_bytes, admission, first_rejects = CASES[name]
@@ -105,7 +116,7 @@ def verify_fixture(root):
                 item["primarySourceParts"] != parts or item["fragmentDataBytes"] != data_bytes or \
                 item["appAdmission"] != admission or item["firstFrameRejects"] is not first_rejects:
             raise RuntimeError(f"Source-part fixture metadata changed for {name}")
-        frame_bytes = read_regular(root / item["frames"], 96 * 1024)
+        frame_bytes = read_regular(root / item["frames"], 256 * 1024)
         value = json.loads(frame_bytes)
         if not isinstance(value, dict) or set(value) != {
             "schema", "syntheticOnly", "frames", "primarySourceParts", "fragmentDataBytes",
@@ -157,15 +168,16 @@ def reject_sensitive(value):
 def verify_evidence(value):
     expected_top = {
         "schema", "syntheticCustodyOnly", "decodedFramesInjected", "fixtureSchema",
-        "sourceCase", "requestSha256", "expectedReviewSha256",
+        "sourceBuilder", "accountCommitment", "requestSha256", "reviewOracleSha256",
         "sameCanonicalRequestForEveryCarrier", "callbackKind", "cases",
     }
     if not isinstance(value, dict) or set(value) != expected_top or \
             value["schema"] != "seal.android-source-part-boundary.v1" or \
             value["syntheticCustodyOnly"] is not True or value["decodedFramesInjected"] is not True or \
-            value["fixtureSchema"] != "seal.source-part-boundary-fixtures.v1" or \
-            value["sourceCase"] != "test-immediate-17" or \
-            value["requestSha256"] != REQUEST_SHA256 or value["expectedReviewSha256"] != REVIEW_SHA256 or \
+            value["fixtureSchema"] != "seal.source-part-boundary-fixtures.v2" or \
+            value["sourceBuilder"] != "public-testnet-paired-orchard-transparent-signing-round-v1" or \
+            value["accountCommitment"] != ACCOUNT_COMMITMENT or \
+            value["requestSha256"] != REQUEST_SHA256 or value["reviewOracleSha256"] != REVIEW_ORACLE_SHA256 or \
             value["sameCanonicalRequestForEveryCarrier"] is not True or \
             value["callbackKind"] != "native_camera_frame":
         raise RuntimeError("Android source-part evidence has the wrong contract")
@@ -173,9 +185,9 @@ def verify_evidence(value):
     if not isinstance(cases, list) or [item.get("id") for item in cases] != EVIDENCE_ORDER:
         raise RuntimeError("Android source-part evidence cases are missing or reordered")
     expectations = {
-        "at_source_limit": (128, 128, True),
-        "over_source_limit": (129, 1, False),
-        "recovery_request": (104, 104, True),
+        "at_source_limit": (180, 180, True),
+        "over_source_limit": (181, 1, False),
+        "recovery_request": (88, 88, True),
     }
     owner_handles = set()
     for item in cases:
@@ -189,12 +201,12 @@ def verify_evidence(value):
                 item["uiObserved"] is not True or \
                 item["resourceLimitError"] is not (not accepted) or \
                 item["resourceLimitCopy"] is not (not accepted) or \
-                item["reviewMatchedExpected"] is not accepted:
+                item["reviewMatchedExpected"] is not accepted or \
+                item["roundReviewHeaderValidated"] is not accepted:
             raise RuntimeError(f"Android source-part terminal changed for {item['id']}")
-        expected_one = 1 if accepted else 0
         if item["cameraStarts"] != 1 or item["cameraStops"] != 1 or \
                 item["reviewProtectedReads"] != 0 or \
-                item["reviewNativeCalls"] != expected_one:
+                item["reviewNativeCalls"] != 0 or item["legacySpendReviewCalls"] != 0:
             raise RuntimeError(f"Android source-part native path changed for {item['id']}")
         for field in (
             "requestOwnersAfter", "cameraOwnersAfter", "signProtectedReads", "finishCalls",
@@ -215,7 +227,7 @@ def verify_evidence(value):
 def source_identity():
     paths = run([
         "git", "ls-files", "-z", "-c", "-o", "--exclude-standard", "--",
-        "app/android", "app/lib", "app/assets", "crates", "fixtures/native-immediate-producer",
+        "app/android", "app/lib", "app/assets", "crates",
         ".fvmrc", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "app/pubspec.yaml",
         "app/pubspec.lock", "scripts/verify-android-source-parts.py",
         "scripts/read-fixture-network.py", "scripts/build-mobile-native.sh", "scripts/inspect-android-artifact.py",
@@ -341,7 +353,7 @@ def main():
         "head": head, "sourceHashes": source, "freshBuild": True,
         "emulator": {"serial": args.serial, "avd": args.avd, "airplaneMode": True},
         "apks": installed, "fixtureManifestSha256": fixture_manifest_sha256,
-        "requestSha256": REQUEST_SHA256, "expectedReviewSha256": REVIEW_SHA256,
+        "requestSha256": REQUEST_SHA256, "reviewOracleSha256": REVIEW_ORACLE_SHA256,
         "fixtureNetwork": "testnet",
         "runtimeNetworkEntry": runtime_network_entry,
         "evidence": str((output / "evidence.json").relative_to(ROOT)),

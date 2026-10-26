@@ -20,20 +20,16 @@ OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = "c8ce39881b40c5c313bd3c794af2a2a0eba0939d39eb4c0fad8cdaa1943be919"
-EXPECTED_REVIEW_SHA256 = "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773"
+MANIFEST_SHA256 = "c267515c8d2f886d64a7a49613baf48736f2a1b59fe3b971be5fa2330edd7343"
+REVIEW_ORACLE_SHA256 = "2e89385a782f4f82efd8e4b62c16d0f5ea498a9e4d4f31d3a03dcd87696bf1d2"
 CASES = (
-    ("at-source-limit", 128, 163, 49_783,
-     "86e1c5129e033750739dc3e151e5afa69a63f75ba070a2a1c1e72cebee9c2dc7", "review", False),
-    ("over-source-limit", 129, 162, 49_914,
-     "6ed1f94b9d2b99427cdff540e93673695d5b01adc48ab2b6135cbf80bdfd830e", "transport_limit", True),
-    ("recovery-request", 104, 200, 48_143,
-     "fa25fb21044b0f7ca65dcfea9e3fb4d55b74decdec61cd9f889e8bf651334673", "review", False),
+    ("at-source-limit", 180, 393, 153_171,
+     "aed1459647724676484e2733bfa41d4cdccf35153d173d2b4e91896c701ed261", "review", False),
+    ("over-source-limit", 181, 390, 153_298,
+     "445d19c3498fe8be488a68203fced170c64154f00947f91c35119f24f89c56b8", "transport_limit", True),
+    ("recovery-request", 88, 800, 146_785,
+     "0b7bf3ebd12cce3116da536d6389e44a177973939d73f3d145d14a5a0a0750ec", "review", False),
 )
-BINDING_FIELDS = {
-    "handle", "requestId", "requestDigest", "accountCommitment",
-    "reviewHash", "effectHash", "shieldedSighash",
-}
 
 
 def sha256(data):
@@ -70,31 +66,33 @@ def validate_fixture_root(root):
     root = require_real_directory(root, "Source-part fixture root")
     inventory = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
     expected_inventory = [
-        "at-source-limit/frames.json", "expected-review.json", "manifest.json",
+        "at-source-limit/frames.json", "expected-review-oracle.json", "manifest.json",
         "over-source-limit/frames.json", "recovery-request/frames.json", "request.cbor",
     ]
     if inventory != expected_inventory or any(path.is_symlink() for path in root.rglob("*")):
         raise RuntimeError("Source-part fixture inventory changed")
     manifest_data = regular_bytes(root / "manifest.json", 4 * 1024)
-    if len(manifest_data) != 1_769 or sha256(manifest_data) != MANIFEST_SHA256:
+    if len(manifest_data) != 1_942 or sha256(manifest_data) != MANIFEST_SHA256:
         raise RuntimeError("Source-part manifest digest changed")
     manifest = json.loads(manifest_data)
     expected_keys = {
-        "cases", "expectedReviewSha256", "notEstablished", "requestBytes", "requestSha256",
-        "requiredSignatures", "sameCanonicalRequestForEveryCarrier", "schema", "scope",
-        "sourceCase", "sourceIndexSha256", "sourcePartLimit", "sourceProducerCommit", "syntheticOnly",
+        "accountCommitment", "cases", "memberCount", "notEstablished", "referenceWallet",
+        "requestBytes", "requestSha256", "requiredSignatures", "reviewOracleSha256",
+        "sameCanonicalRequestForEveryCarrier", "schema", "scope", "sourceBuilder",
+        "sourcePairingSha256", "sourcePartLimit", "syntheticOnly",
     }
     if (not isinstance(manifest, dict) or set(manifest) != expected_keys
-            or manifest.get("schema") != "seal.source-part-boundary-fixtures.v1"
-            or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 128
-            or manifest.get("requestBytes") != 20_783
-            or manifest.get("requestSha256") != "56f1db9a11d326c9322209b42bb0ead937a5383ee29841571fabc1710b22fd3f"
-            or manifest.get("requiredSignatures") != 17
+            or manifest.get("schema") != "seal.source-part-boundary-fixtures.v2"
+            or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 180
+            or manifest.get("requestBytes") != 70_364
+            or manifest.get("requestSha256") != "ad73e8525988e6ff47a08cc42c10d48b3eff319f4fad51bb3178ad26a31601a8"
+            or manifest.get("memberCount") != 39 or manifest.get("requiredSignatures") != 94
             or manifest.get("sameCanonicalRequestForEveryCarrier") is not True
-            or manifest.get("sourceCase") != "test-immediate-17"
-            or manifest.get("sourceIndexSha256") != "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3"
-            or manifest.get("sourceProducerCommit") != "cee14604d3e6ef7855f44a277ce63f9303a1183e"
-            or manifest.get("expectedReviewSha256") != EXPECTED_REVIEW_SHA256):
+            or manifest.get("sourceBuilder") != "public-testnet-paired-orchard-transparent-signing-round-v1"
+            or manifest.get("referenceWallet") != "testnet-bip39-zero256-empty-passphrase-account-0"
+            or manifest.get("sourcePairingSha256") != "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+            or manifest.get("accountCommitment") != "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
+            or manifest.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256):
         raise RuntimeError("Invalid source-part manifest")
     records = manifest.get("cases")
     if not isinstance(records, list) or len(records) != len(CASES):
@@ -107,7 +105,7 @@ def validate_fixture_root(root):
         }
         if record != expected:
             raise RuntimeError(f"Source-part manifest record changed for {name}")
-        frame_data = regular_bytes(root / name / "frames.json", 64 * 1024)
+        frame_data = regular_bytes(root / name / "frames.json", 256 * 1024)
         if len(frame_data) != frames_bytes or sha256(frame_data) != digest:
             raise RuntimeError(f"Source-part carrier changed for {name}")
         carrier = json.loads(frame_data)
@@ -122,19 +120,20 @@ def validate_fixture_root(root):
         for frame in carrier["frames"]:
             if not isinstance(frame, str) or not 1 <= len(frame.encode("ascii")) <= 4096:
                 raise RuntimeError(f"Invalid public QR fragment for {name}")
-    request = regular_bytes(root / "request.cbor", 32 * 1024)
+    request = regular_bytes(root / "request.cbor", 128 * 1024)
     if len(request) != manifest["requestBytes"] or sha256(request) != manifest["requestSha256"]:
         raise RuntimeError("Generated request identity changed")
-    review_data = regular_bytes(root / "expected-review.json", 16 * 1024)
-    if len(review_data) != 7_730 or sha256(review_data) != EXPECTED_REVIEW_SHA256:
+    review_data = regular_bytes(root / "expected-review-oracle.json", 64 * 1024)
+    if len(review_data) != 33_792 or sha256(review_data) != REVIEW_ORACLE_SHA256:
         raise RuntimeError("Expected review identity changed")
     review = json.loads(review_data)
-    if (not isinstance(review, dict) or review.get("network") != "testnet"
-            or review.get("schema_version") != 2 or review.get("review_hash") !=
-            "9719642f1baf8e6ee6f713ec582925066a380ea26d87893241d2fe3a61787b83"
-            or not isinstance(review.get("required_signatures"), list)
-            or len(review["required_signatures"]) != 17):
-        raise RuntimeError("Invalid expected source-part review")
+    if (not isinstance(review, dict)
+            or review.get("schema") != "seal.signing-round-review-oracle.v1"
+            or review.get("profile") != "signing_round_v1" or review.get("purpose") != "payment"
+            or review.get("reviewBinding") != "ad6d3d88b851708b97a0c8c0aa442661a811e79003fa0bba446facb17bac2967"
+            or not isinstance(review.get("members"), list) or len(review["members"]) != 39
+            or sum(len(member.get("requiredSignatures", [])) for member in review["members"]) != 94):
+        raise RuntimeError("Invalid expected source-part review oracle")
     return manifest, review
 
 
@@ -163,9 +162,7 @@ def source_identity():
         ROOT / "scripts/verify-ios-source-parts.py",
         ROOT / "scripts/test-verify-ios-source-parts.py",
     ]
-    extra += [
-        path for path in (ROOT / "fixtures/native-immediate-producer").rglob("*") if path.is_file()
-    ]
+    extra.append(ROOT / "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-pairing.cbor")
     basic.update(hashes(extra, ROOT))
     return dict(sorted(basic.items()))
 
@@ -212,17 +209,22 @@ def _remaining(value, maximum):
     return type(value) is int and 1 <= value <= maximum
 
 
+def _lifetime(value, maximum=300_000):
+    return (isinstance(value, dict) and set(value) == {"kind", "remainingMs"}
+            and value.get("kind") == "timed" and _remaining(value.get("remainingMs"), maximum))
+
+
 def _progress(value, handle, unique, expected):
     return (isinstance(value, dict)
-            and set(value) == {"ok", "handle", "status", "uniqueFragments", "expectedFragments", "remainingMs"}
+            and set(value) == {"ok", "handle", "status", "uniqueFragments", "expectedFragments", "lifetime"}
             and value.get("ok") is True and value.get("handle") == handle
             and value.get("status") == "incomplete" and value.get("uniqueFragments") == unique
-            and value.get("expectedFragments") == expected and _remaining(value.get("remainingMs"), 120_000))
+            and value.get("expectedFragments") == expected and _lifetime(value.get("lifetime")))
 
 
 def verify_evidence(evidence, manifest, expected_review):
     required = {
-        "schema", "captureBoundary", "fixture", "expectedReviewSha256", "baseline", "totals", "deltas",
+        "schema", "captureBoundary", "fixture", "reviewOracleSha256", "baseline", "totals", "deltas",
         "captures", "owners", "cameraStopProtectedReads", "sharedSpendCameraStops",
         "sharedSpendRenderEvents", "authenticationEvents", "cameraAuthorization",
     }
@@ -230,7 +232,7 @@ def verify_evidence(evidence, manifest, expected_review):
             or evidence.get("schema") != "seal.ios-source-part-boundary.v1" \
             or evidence.get("captureBoundary") != "native-camera-completion" \
             or evidence.get("fixture") != manifest \
-            or evidence.get("expectedReviewSha256") != EXPECTED_REVIEW_SHA256:
+            or evidence.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256:
         raise RuntimeError("Invalid iOS source-part evidence schema or fixture identity")
     if evidence.get("cameraAuthorization") != 3:
         raise RuntimeError("Source-part run did not retain authorized camera access")
@@ -245,13 +247,13 @@ def verify_evidence(evidence, manifest, expected_review):
         raise RuntimeError("Source-part counters do not preserve baseline deltas")
     if totals["nativeCreations"] != 1 or deltas != {
         "protectedReads": 2, "authenticationEvents": 4, "cameraStops": 2,
-        "renderEvents": 0, "runtimeEvents": 237,
+        "renderEvents": 0, "runtimeEvents": 273,
     } or evidence["sharedSpendRenderEvents"] != []:
         raise RuntimeError("Unexpected source-part custody or terminal counts")
 
     captures = evidence["captures"]
     if not isinstance(captures, list) or len(captures) != 3:
-        raise RuntimeError("Expected exact 128, 129-rejection, and 104 scan owners")
+        raise RuntimeError("Expected exact 180, 181-rejection, and 88 scan owners")
     handles = []
     for capture in captures:
         if not isinstance(capture, dict) or set(capture) != {"handle", "responses"} or not is_hex64(capture["handle"]):
@@ -259,7 +261,7 @@ def verify_evidence(evidence, manifest, expected_review):
         handles.append(capture["handle"])
     if len(set(handles)) != 3:
         raise RuntimeError("Source-part recovery reused a native owner")
-    for capture, count in ((captures[0], 128), (captures[2], 104)):
+    for capture, count in ((captures[0], 180), (captures[2], 88)):
         responses = capture["responses"]
         if not isinstance(responses, list) or len(responses) != count:
             raise RuntimeError("Accepted source-part response count changed")
@@ -269,15 +271,15 @@ def verify_evidence(evidence, manifest, expected_review):
         if responses[-1] != {"ok": True, "handle": capture["handle"], "status": "sharedSpendAccepted"}:
             raise RuntimeError("Accepted source-part terminal response changed")
     if captures[1]["responses"] != [{"ok": False, "error": "camera_native"}]:
-        raise RuntimeError("129-source-part carrier did not reject on its first frame")
+        raise RuntimeError("181-source-part carrier did not reject on its first frame")
 
     owners = evidence["owners"]
     if not isinstance(owners, list) or len(owners) != 3:
         raise RuntimeError("Missing bounded per-owner runtime aggregates")
     expected_counts = [
-        ("at-source-limit", 128, 130, {"scanProgress": 127, "scanReady": 1, "review": 1, "revoked": 1}),
-        ("over-source-limit", 129, 1, {"error": 1}),
-        ("recovery-request", 104, 106, {"scanProgress": 103, "scanReady": 1, "review": 1, "revoked": 1}),
+        ("at-source-limit", 180, 182, {"scanProgress": 179, "scanReady": 1, "review": 1, "revoked": 1}),
+        ("over-source-limit", 181, 1, {"error": 1}),
+        ("recovery-request", 88, 90, {"scanProgress": 87, "scanReady": 1, "review": 1, "revoked": 1}),
     ]
     for index, (case, expected_parts, event_count, phase_counts) in enumerate(expected_counts):
         owner = owners[index]
@@ -301,18 +303,20 @@ def verify_evidence(evidence, manifest, expected_review):
                 or first.get("uniqueFragments") != 1 or last.get("uniqueFragments") != expected_parts - 1
                 or first.get("expectedFragments") != expected_parts
                 or last.get("expectedFragments") != expected_parts
-                or not _remaining(first.get("remainingMs"), 120_000)
-                or not _remaining(last.get("remainingMs"), 120_000)):
+                or not _lifetime(first.get("lifetime"))
+                or not _lifetime(last.get("lifetime"))):
             raise RuntimeError(f"Invalid bounded progress receipts for {case}")
         ready, review = owner["scanReady"], owner["review"]
-        if (not isinstance(ready, dict) or set(ready) != {"handle", "remainingMs"}
-                or ready.get("handle") != handles[index] or not _remaining(ready.get("remainingMs"), 300_000)
-                or not isinstance(review, dict) or set(review) != {"review", "binding", "remainingMs"}
-                or review.get("review") != expected_review or not _remaining(review.get("remainingMs"), 300_000)
-                or not isinstance(review.get("binding"), dict) or set(review["binding"]) != BINDING_FIELDS
-                or review["binding"].get("handle") != handles[index]
-                or any(not is_hex64(review["binding"].get(field)) for field in BINDING_FIELDS)
-                or owner["error"] is not None or owner["revoked"] != {}):
+        expected_summary = {
+            "matchedOracle": True,
+            "operationId": expected_review["operationId"],
+            "reviewBinding": expected_review["reviewBinding"],
+            "memberCount": len(expected_review["members"]),
+        }
+        if (not isinstance(ready, dict) or set(ready) != {"handle", "lifetime"}
+                or ready.get("handle") != handles[index] or not _lifetime(ready.get("lifetime"))
+                or review != expected_summary
+                or owner["error"] is not None or owner["revoked"] != {"status": "cancelled"}):
             raise RuntimeError(f"Accepted request did not reach and cancel the verified review for {case}")
 
     stops = evidence["sharedSpendCameraStops"]
@@ -503,9 +507,9 @@ def main():
         "nativeEvidenceSha256": sha256(copied.read_bytes()),
         "syntheticOnly": ["Keychain custody", "authentication", "camera sensor stop"],
         "verified": [
-            "128-source-part carrier reached the exact production review and cancelled without signing",
-            "129-source-part carrier rejected on its first frame before another protected review read",
-            "fresh 104-source-part owner reached the same verified review and cancelled without signing",
+            "180-source-part carrier reached the exact signing-round review and cancelled without signing",
+            "181-source-part carrier rejected on its first frame before another protected review read",
+            "fresh 88-source-part owner reached the same verified review and cancelled without signing",
         ],
     }
     descriptor, temporary_name = tempfile.mkstemp(prefix="report-", suffix=".json", dir=output)
@@ -516,7 +520,7 @@ def main():
         os.replace(temporary, output / "report.json")
     finally:
         temporary.unlink(missing_ok=True)
-    print("iOS 128/129/104 source-part boundary recovery passed.")
+    print("iOS 180/181/88 source-part boundary recovery passed.")
     print(f"Evidence: {output / 'report.json'}")
 
 

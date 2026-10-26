@@ -615,9 +615,8 @@ if (sourcePartBoundaryE2e.get()) {
     val generateSourcePartBoundaryAssets by tasks.registering(GenerateSourcePartBoundaryAssets::class) {
         inputs.files(
             rootProject.file("../../crates/vault-test-host/src/transport_boundary_fixture.rs"),
-            rootProject.file("../../fixtures/native-immediate-producer/INDEX.json"),
-            rootProject.file("../../fixtures/native-immediate-producer/cases.json"),
-            rootProject.file("../../fixtures/native-immediate-producer/test-immediate-17/request.cbor"),
+            rootProject.file("../../crates/vault-test-host/src/ufvk_round_measurement.rs"),
+            rootProject.file("../../crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-pairing.cbor"),
         )
         output.set(layout.buildDirectory.dir("generated/sourcePartBoundaryAssets"))
         outputs.upToDateWhen { false }

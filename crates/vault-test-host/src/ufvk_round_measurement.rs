@@ -29,6 +29,7 @@ use serde_json::json;
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use vault_core::{
     AccountContext,
+    native_vault::VaultDraft,
     signing_round_verification::{self as rounds, SigningRoundLimits},
     spend_v2::{SpendPolicyV2, preflight_spend_v2},
     transparent_operation::TransparentOperationContext,
@@ -132,6 +133,187 @@ pub struct GeneratedMeasurement {
     pairing: AccountPairingEnvelopeV1,
     target: GeneratedShape,
     comparative: GeneratedShape,
+}
+
+pub(crate) struct PublicSourcePartRound {
+    pub pairing: AccountPairingEnvelopeV1,
+    pub request: SigningRoundRequest,
+    pub review_oracle: serde_json::Value,
+    pub member_count: usize,
+    pub required_signatures: usize,
+}
+
+/// Builds the source-part fixture from the same public, paired Orchard and
+/// transparent account used by the canonical signing-round corpus. The
+/// synthetic transactions are generated from viewing data only.
+pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound> {
+    let bytes = include_bytes!(
+        "../../vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-pairing.cbor"
+    );
+    let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(bytes)? else {
+        bail!("public source-part pairing has the wrong message kind")
+    };
+    ensure!(
+        Message::AccountPairingEnvelopeV1(pairing.clone()).encode()? == bytes,
+        "public source-part pairing is not canonical"
+    );
+    let pairing = *pairing;
+    let mut words = [0_u16; 24];
+    words[23] = 102;
+    let draft = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
+        .map_err(|error| anyhow::anyhow!("restore public reference wallet: {error:?}"))?;
+    let answers = draft
+        .confirmation_positions()
+        .iter()
+        .map(|position| words[*position as usize])
+        .collect::<Vec<_>>();
+    let material = draft
+        .confirm(&answers)
+        .map_err(|error| anyhow::anyhow!("confirm public reference wallet: {error:?}"))?;
+    let reference_account = material
+        .paired_account_export()
+        .map_err(|error| anyhow::anyhow!("export public reference account: {error:?}"))?;
+    let reference_pairing = material
+        .account_pairing_envelope(reference_account)
+        .map_err(|error| anyhow::anyhow!("pair public reference account: {error:?}"))?;
+    ensure!(
+        Message::AccountPairingEnvelopeV1(Box::new(reference_pairing)).encode()? == bytes,
+        "canonical pairing does not match the app E2E public BIP39 reference wallet"
+    );
+    // The canonical 40/96 mainnet measurement is 201 bytes above the common
+    // envelope limit when rebuilt with longer Testnet unified addresses. Keep
+    // the same builder and 3/2-signature distribution, dropping only the last
+    // two-signature member so the request remains a valid production envelope.
+    const MEMBERS: usize = TARGET_MEMBERS - 1;
+    const SIGNATURES: usize = TARGET_SIGNATURES - 2;
+    let counts = (0..MEMBERS)
+        .map(|index| if index < 16 { 3 } else { 2 })
+        .collect::<Vec<_>>();
+    let shape = build_shape(
+        &pairing,
+        "source-part",
+        MEMBERS,
+        counts,
+        MEMBERS,
+        SIGNATURES,
+        Some("40/96 Testnet encoding exceeds the common envelope limit".to_owned()),
+    )?;
+    let review_oracle = source_part_review_oracle(&pairing, &shape)?;
+    Ok(PublicSourcePartRound {
+        pairing,
+        request: shape.request,
+        review_oracle,
+        member_count: shape.metadata.actual_members,
+        required_signatures: shape.metadata.actual_signatures,
+    })
+}
+
+fn source_part_review_oracle(
+    pairing: &AccountPairingEnvelopeV1,
+    shape: &GeneratedShape,
+) -> Result<serde_json::Value> {
+    let context = TransparentOperationContext::from_pairing(pairing)
+        .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
+    let prepared = rounds::prepare_round_zero(
+        &context,
+        SpendPolicyV2::provisional(pairing.base_account.network),
+        shape.request.clone(),
+        limits(),
+    )
+    .map_err(|error| anyhow::anyhow!("core round admission: {error:?}"))?;
+    let projection = prepared
+        .response_projection(FRAGMENT_DATA_BYTES)
+        .map_err(|error| anyhow::anyhow!("response projection: {error:?}"))?;
+    let children = shape.request.children();
+    let first_ordinal = children
+        .first()
+        .context("source-part round is empty")?
+        .global_ordinal();
+    let end_ordinal = children
+        .last()
+        .and_then(|child| child.global_ordinal().checked_add(1))
+        .context("source-part round ordinal overflow")?;
+    let members = prepared
+        .member_reviews()
+        .zip(prepared.member_review_hashes())
+        .map(|((global_ordinal, member), (hash_ordinal, review_hash))| {
+            ensure!(
+                global_ordinal == hash_ordinal,
+                "source-part review order changed"
+            );
+            let vault_core::signing_round_verification::SigningMemberReview::Payment(review) =
+                member
+            else {
+                anyhow::bail!("source-part round contains a non-payment member")
+            };
+            Ok(json!({
+                "globalOrdinal": global_ordinal,
+                "requestId": hex::encode(review.request_id),
+                "requestDigest": hex::encode(review.request_digest),
+                "reviewHash": hex::encode(review_hash.as_bytes()),
+                "network": match review.network {
+                    vault_core::ReviewNetwork::Mainnet => "mainnet",
+                    vault_core::ReviewNetwork::Testnet => "testnet",
+                },
+                "accountCommitment": hex::encode(review.account_commitment),
+                "effectHash": hex::encode(review.effect_hash),
+                "shieldedSighash": hex::encode(review.shielded_sighash),
+                "requiredSignatures": review.required_signatures.iter().map(|signature| json!({
+                    "pool": pool_name(match signature.pool {
+                        vault_core::spend_v2::ReviewPoolV2::Transparent => PoolId::Transparent,
+                        vault_core::spend_v2::ReviewPoolV2::Sapling => PoolId::Sapling,
+                        vault_core::spend_v2::ReviewPoolV2::Orchard => PoolId::Orchard,
+                        vault_core::spend_v2::ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                    }),
+                    "actionIndex": signature.action_index,
+                })).collect::<Vec<_>>(),
+            }))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(json!({
+        "schema": "seal.signing-round-review-oracle.v1",
+        "profile": "signing_round_v1",
+        "purpose": "payment",
+        "operationId": hex::encode(shape.request.operation_id().as_bytes()),
+        "manifestDigest": hex::encode(shape.request.manifest_digest().as_bytes()),
+        "roundIndex": shape.request.round_index(),
+        "roundCount": prepared.round_count(),
+        "firstOrdinal": first_ordinal,
+        "endOrdinal": end_ordinal,
+        "expectedPrefixDigest": shape.request.expected_prefix_digest().map(|value| hex::encode(value.as_bytes())),
+        "projectedPrefixDigest": hex::encode(prepared.projected_prefix_digest()),
+        "finalRound": prepared.final_round(),
+        "reviewBinding": hex::encode(prepared.review().binding().as_bytes()),
+        "projectedResponse": {
+            "canonicalBytes": projection.canonical_bytes(),
+            "fragmentCount": projection.fragment_count(),
+        },
+        "feeZat": prepared.review().fee_zat(),
+        "totalLeavingZat": prepared.review().total_leaving_zat(),
+        "pools": prepared.review().pools().iter().map(|pool| json!({
+            "pool": pool_name(pool.pool()),
+            "inputZat": pool.input_zat(),
+            "ownedOutputZat": pool.owned_output_zat(),
+            "externalOutputZat": pool.external_output_zat(),
+            "netZat": pool.net_zat().to_string(),
+        })).collect::<Vec<_>>(),
+        "verifiedIntermediates": prepared.review().verified_intermediates().iter().map(|value| json!({
+            "parentOrdinal": value.parent_ordinal(),
+            "pool": pool_name(value.pool()),
+            "actionIndex": value.action_index(),
+            "valueZat": value.value_zat(),
+        })).collect::<Vec<_>>(),
+        "members": members,
+    }))
+}
+
+fn pool_name(pool: PoolId) -> &'static str {
+    match pool {
+        PoolId::Transparent => "transparent",
+        PoolId::Sapling => "sapling",
+        PoolId::Orchard => "orchard",
+        PoolId::Ironwood => "ironwood",
+    }
 }
 
 pub fn read_private_pairing(
@@ -1159,6 +1341,67 @@ mod tests {
         (0..encoder.fragment_count())
             .map(|_| encoder.next_fragment().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn source_part_round_uses_the_public_testnet_reference_pairing_and_payment_oracle() {
+        let source = public_testnet_source_part_round().unwrap();
+        assert_eq!(source.pairing.base_account.network, NetworkId::Testnet);
+        assert_eq!(source.pairing.base_account.account_index, 0);
+        assert_eq!(
+            hex::encode(source.pairing.base_account.account_commitment.as_bytes()),
+            "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
+        );
+        assert_eq!(source.member_count, 39);
+        assert_eq!(source.required_signatures, 94);
+        let oracle = source.review_oracle.as_object().unwrap();
+        assert_eq!(oracle["schema"], "seal.signing-round-review-oracle.v1");
+        assert_eq!(oracle["profile"], "signing_round_v1");
+        assert_eq!(oracle["purpose"], "payment");
+        assert_eq!(oracle["roundIndex"], 0);
+        assert_eq!(oracle["roundCount"], 1);
+        assert_eq!(oracle["firstOrdinal"], 0);
+        assert_eq!(oracle["endOrdinal"], 39);
+        let members = oracle["members"].as_array().unwrap();
+        assert_eq!(members.len(), 39);
+        assert_eq!(
+            members
+                .iter()
+                .map(|member| member["requiredSignatures"].as_array().unwrap().len())
+                .sum::<usize>(),
+            94
+        );
+        assert!(members.iter().all(|member| {
+            member["network"] == "testnet"
+                && member["accountCommitment"]
+                    == "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
+                && member["requiredSignatures"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|signature| signature["pool"] == "ironwood")
+        }));
+
+        let counts = (0..TARGET_MEMBERS)
+            .map(|index| if index < 16 { 3 } else { 2 })
+            .collect::<Vec<_>>();
+        let exact = build_shape(
+            &source.pairing,
+            "source-part-exact",
+            TARGET_MEMBERS,
+            counts,
+            TARGET_MEMBERS,
+            TARGET_SIGNATURES,
+            None,
+        );
+        let error = match exact {
+            Ok(_) => panic!("40/96 Testnet shape unexpectedly fit the envelope"),
+            Err(error) => error,
+        };
+        assert!(
+            format!("{error:#}").contains("EnvelopeTooLarge(71881)"),
+            "unexpected 40/96 obstruction: {error:#}"
+        );
     }
 
     #[test]
