@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/account_avatar.dart';
 import 'package:vault/data/app_appearance.dart';
 import 'package:vault/data/qr_auto_close_service.dart';
 import 'package:vault/data/recovery_service.dart';
@@ -14,6 +15,7 @@ import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/account_avatar_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/uiux_round1_capture.dart';
 
@@ -132,6 +134,7 @@ void main() {
         signer,
         qrAutoCloseService: _Qr(),
         accountDisplayNameStore: _Names(),
+        accountAvatarStore: MemoryAvatarStore()..stored = AccountAvatar.moon,
         passphraseService: PassphraseFake(),
         vaultService: MemoryVaultService(
           state: VaultState.locked,
@@ -161,7 +164,10 @@ void main() {
                 theme: buildAppTheme(Brightness.light),
                 darkTheme: buildAppTheme(Brightness.dark),
                 themeMode: appearance.themeMode,
-                home: ProductShell(controller: app),
+                home: ListenableBuilder(
+                  listenable: app,
+                  builder: (context, _) => ProductShell(controller: app),
+                ),
               ),
             ),
           ),
@@ -172,19 +178,58 @@ void main() {
         Theme.of(tester.element(find.byType(Scaffold).first)).brightness,
         view.brightness,
       );
-      Future<void> capture(String id) => captureDesignSurface(
-        tester,
-        boundaryKey: boundary,
-        scenario: id,
-        viewport: view,
-        primaryControls: const ['Theme'],
-        devicePixelRatio: 3,
-        evidence: {
-          'osBrightness': os.name,
-          'selectedAppearance': appearance.value.name,
-          'nativeRuntime': false,
-        },
-      );
+      Future<String> captureFrame(String id) async {
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: id,
+          viewport: view,
+          primaryControls: const ['Theme'],
+          devicePixelRatio: 3,
+          evidence: {
+            'osBrightness': os.name,
+            'selectedAppearance': appearance.value.name,
+            'nativeRuntime': false,
+          },
+        );
+        return '$id-${view.name}.png';
+      }
+
+      Future<void> capture(String id) async {
+        final isSheet = find.byType(BottomSheet).evaluate().isNotEmpty;
+        if (isSheet) {
+          await captureCatalogDetailsSheets(
+            tester,
+            screenId: id,
+            viewportSize: view.size,
+            devicePixelRatio: 3,
+            snapshot: captureFrame,
+          );
+        } else {
+          final states =
+              tester
+                  .stateList<ScrollableState>(find.byType(Scrollable))
+                  .map((s) => s.position)
+                  .toList()
+                ..sort(
+                  (a, b) => b.maxScrollExtent.compareTo(a.maxScrollExtent),
+                );
+          final position = states.firstOrNull;
+          final max = position?.maxScrollExtent ?? 0;
+          final stride = (position?.viewportDimension ?? view.size.height) * .7;
+          final offsets = <double>[0];
+          for (var x = stride; stride > 0 && x < max; x += stride) {
+            offsets.add(x);
+          }
+          if (max > .5) offsets.add(max);
+          for (var i = 0; i < offsets.length; i++) {
+            position?.jumpTo(offsets[i]);
+            await tester.pumpAndSettle();
+            await captureFrame('$id-s${i + 1}');
+          }
+        }
+      }
+
       await capture('settings-appearance');
       await tester.ensureVisible(find.text('Theme'));
       await tester.pumpAndSettle();

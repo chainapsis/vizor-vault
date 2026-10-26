@@ -33,11 +33,11 @@ manifest = {
     'note': raw['note'], 'entries': [],
 }
 primary_states = {'home-ready': 'selected-fern', 'settings': 'selected-fern',
-                  'settings-name-edit': 'open', 'settings-avatar-picker': 'open-fern'}
+                  'settings-name-edit': 'open', 'settings-avatar-picker': 'open-fern', 'settings-theme-sheet': 'open'}
 sections = []
 for (flow, screen_id), variants in groups.items():
     entry = {'flow': flow, 'screen_id': screen_id, 'state': primary_states[screen_id],
-             'title': {'home-ready': 'Home', 'settings': 'Settings', 'settings-name-edit': 'Account name', 'settings-avatar-picker': 'Profile image'}[screen_id],
+             'title': {'home-ready': 'Home', 'settings': 'Settings', 'settings-name-edit': 'Account name', 'settings-avatar-picker': 'Profile image', 'settings-theme-sheet': 'Theme'}[screen_id],
              'note': 'Changed surface only; native channel and OS keyboard substituted.', 'variants': variants}
     for item in variants:
         if item['state'] == primary_states[screen_id] and item['bottom_view_padding'] == 34:

@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_avatar.dart';
+import 'package:vault/data/app_appearance.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/passphrase_service.dart';
 import 'package:vault/data/qr_auto_close_service.dart';
@@ -16,6 +17,7 @@ import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_appearance_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -62,6 +64,21 @@ final output = Directory(
   ),
 );
 
+final class _CaptureAppearance implements AppAppearanceStore {
+  _CaptureAppearance(this.value);
+  AppAppearance value;
+  bool fails = false;
+  Completer<void>? pending;
+  @override
+  Future<AppAppearance> read() async => value;
+  @override
+  Future<void> write(AppAppearance next) async {
+    await pending?.future;
+    if (fails) throw StateError('Synthetic theme ACK failure');
+    value = next;
+  }
+}
+
 final class _CatalogQrSetting implements QrAutoCloseService {
   @override
   Future<QrAutoClosePreference> read() async => const QrAutoClosePreference(
@@ -107,14 +124,14 @@ void main() {
       File('${output.path}/manifest.json').writeAsStringSync(
         const JsonEncoder.withIndent('  ').convert({
           'schema': 'vizor-vault.profile-capture-records.v1',
-          'scope': 'changed Settings name/avatar sheets and Home artwork only',
+          'scope': 'combined Home and Settings Theme/name/avatar changed surfaces only',
           'source': const String.fromEnvironment(
             'VAULT_CAPTURE_SOURCE_REVISION',
             defaultValue: 'working-tree',
           ),
           'synthetic_only': true,
           'native_visual': 'NOT_RUN',
-          'substitutes': 'Memory avatar/name/inventory/passphrase; QR preference OFF fixture; native version unavailable.',
+          'substitutes': 'Memory avatar/name/inventory/passphrase and appearance ACK; QR preference OFF fixture; native version unavailable.',
           'fixture_selected_network': 'mainnet via host networkState admission',
           'note': 'Host inset simulation only; no OS keyboard, native channel or device rendering.',
           'viewports': [
@@ -181,21 +198,45 @@ void main() {
       }
 
       await refreshVerified();
+      final appearanceStore = _CaptureAppearance(
+        view.brightness == Brightness.light
+            ? AppAppearance.light
+            : AppAppearance.dark,
+      );
+      final appearance = AppAppearanceController(appearanceStore);
+      await appearance.load();
+      addTearDown(appearance.dispose);
+      t.platformDispatcher.platformBrightnessTestValue =
+          view.brightness == Brightness.light
+          ? Brightness.dark
+          : Brightness.light;
       final boundary = GlobalKey();
       await t.pumpWidget(
         RepaintBoundary(
           key: boundary,
-          child: MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: buildAppTheme(view.brightness),
-            home: ListenableBuilder(
-              listenable: app,
-              builder: (c, _) => ProductShell(controller: app),
+          child: ListenableBuilder(
+            listenable: appearance,
+            builder: (context, _) => AppAppearanceScope(
+              controller: appearance,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(Brightness.light),
+                darkTheme: buildAppTheme(Brightness.dark),
+                themeMode: appearance.themeMode,
+                home: ListenableBuilder(
+                  listenable: app,
+                  builder: (c, _) => ProductShell(controller: app),
+                ),
+              ),
             ),
           ),
         ),
       );
       await t.pumpAndSettle();
+      expect(
+        Theme.of(t.element(find.byType(Scaffold).first)).brightness,
+        view.brightness,
+      );
       Future<void> snapshot(
         String id,
         String state, {
@@ -294,6 +335,10 @@ void main() {
             'offsets': offsets,
             'files': files,
             'fake_native': true,
+            'selected_appearance': appearance.value.name,
+            'rendered_brightness': Theme.of(
+              t.element(find.byType(Scaffold).first),
+            ).brightness.name,
             'name_saves': names.saves,
             'avatar_saves': avatars.saves,
           });
@@ -322,6 +367,31 @@ void main() {
       app.selectSection(AppSection.settings);
       await t.pumpAndSettle();
       await snapshot('settings', 'selected-fern');
+      expect(find.text('Theme'), findsOneWidget);
+      await openRow('Theme');
+      await snapshot('settings-theme-sheet', 'open', sheet: true);
+      appearanceStore.pending = Completer<void>();
+      appearanceStore.fails = true;
+      await t.ensureVisible(find.text('System'));
+      await t.tap(find.text('System'));
+      await t.pump();
+      await snapshot('settings-theme-sheet', 'saving', sheet: true);
+      appearanceStore.pending!.complete();
+      await t.pumpAndSettle();
+      await snapshot('settings-theme-sheet', 'save-error', sheet: true);
+      appearanceStore.pending = null;
+      appearanceStore.fails = false;
+      t.platformDispatcher.platformBrightnessTestValue = view.brightness;
+      await t.ensureVisible(find.text('System'));
+      await t.tap(find.text('System'));
+      await t.pumpAndSettle();
+      expect(appearance.value, AppAppearance.system);
+      expect(
+        Theme.of(t.element(find.byType(Scaffold).first)).brightness,
+        view.brightness,
+      );
+      await snapshot('settings', 'theme-system-saved');
+
       await openRow('Name');
       await snapshot('settings-name-edit', 'open', sheet: true);
       await t.enterText(find.byType(TextField), 'Travel wallet');
