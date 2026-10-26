@@ -737,15 +737,20 @@ final class PlatformUnifiedScanService implements UnifiedScanService {
       return await _channel.invokeMethod<Object?>(method, arguments);
     } on PlatformException catch (failure) {
       throw NativeFailure(
-        _stableUnifiedFailureCodes.contains(failure.code)
-            ? failure.code
-            : 'unified_scan_unavailable',
+        _platformUnifiedFailureCode(failure.code) ?? 'unified_scan_unavailable',
         diagnostic: NativeSupportDiagnostic.tryParse(failure.details),
       );
     } catch (_) {
       throw const NativeFailure('unified_scan_unavailable');
     }
   }
+}
+
+String? _platformUnifiedFailureCode(String value) {
+  final code = value.startsWith('vault_')
+      ? value.substring('vault_'.length)
+      : value;
+  return _stableUnifiedFailureCodes.contains(code) ? code : null;
 }
 
 Map<String, dynamic> _exactMap(Object? value, Set<String> keys) {

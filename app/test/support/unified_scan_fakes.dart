@@ -25,6 +25,8 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
       <({String id, String handle, String selection})>[];
   final cancellations = <String>[];
   final cancelledHidden = <String>[];
+  Object? adoptFailure;
+  Completer<UnifiedScanSelection>? adoptReply;
   Object? cancelFailure;
   Object? selectedReadFailure;
   Object? selectedConsumeFailure;
@@ -109,7 +111,10 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
   Future<UnifiedScanSelection> adopt(
     UnifiedScanSession session,
     QrLifetime maximumLifetime,
-  ) async => selected;
+  ) async {
+    if (adoptFailure case final failure?) throw failure;
+    return adoptReply?.future ?? selected;
+  }
 
   @override
   Future<void> acknowledgeSelection(

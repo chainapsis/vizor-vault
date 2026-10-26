@@ -8,6 +8,7 @@ import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/qr_lifetime.dart';
 import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/ui/private_operation.dart';
+import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
 
 const _neutral =
@@ -359,6 +360,7 @@ void main() {
     bool timed = true,
     String requestState = 'scanning',
     Duration Function()? now,
+    Completer<void>? hiddenFrameGate,
   }) {
     final service = _Service(timed: timed, requestState: requestState);
     final camera = _Camera();
@@ -368,7 +370,10 @@ void main() {
       service,
       camera: camera,
       now: now,
-      waitForHiddenFrame: () async => log.add('hidden-frame'),
+      waitForHiddenFrame: () async {
+        log.add('hidden-frame');
+        await hiddenFrameGate?.future;
+      },
       prepareSelection: (selection) {
         log.add('prepare');
         final value = _Prepared(
@@ -878,6 +883,89 @@ void main() {
       expect(value.controller.terminalFailure, isNull);
     },
   );
+
+  for (final directFailureFirst in [true, false]) {
+    test(
+      'privacy revoke then ${directFailureFirst ? 'direct failure' : 'raw event'} retains resource limit through one cleanup',
+      () async {
+        final hiddenFrameGate = Completer<void>();
+        final value = rig(hiddenFrameGate: hiddenFrameGate);
+        value.service.hiddenReply = Completer<UnifiedScanSelection>();
+        await value.controller.start();
+        value.service.eventsController.add(
+          _event(value.service.session, 'candidate'),
+        );
+        await _flush();
+
+        value.service.privacyController.add(value.service.session.id);
+        await _flush();
+        expect(value.log, contains('hidden-frame'));
+
+        if (directFailureFirst) {
+          value.service.hiddenReply!.completeError(
+            const NativeFailure('resource_limit'),
+          );
+          await _flush();
+          expect(
+            value.controller.terminalFailure?.supportCode,
+            'resource_limit',
+          );
+          value.service.eventsController.add(
+            _event(
+              value.service.session,
+              'error',
+              errorCode: 'resource_limit',
+            ),
+          );
+        } else {
+          value.service.eventsController.add(
+            _event(
+              value.service.session,
+              'error',
+              errorCode: 'resource_limit',
+            ),
+          );
+          await _flush();
+          expect(
+            value.controller.terminalFailure?.supportCode,
+            'resource_limit',
+          );
+          value.service.hiddenReply!.completeError(
+            const NativeFailure('resource_limit'),
+          );
+        }
+        await _flush();
+        expect(
+          value.controller.terminalFailure?.supportCode,
+          'resource_limit',
+        );
+
+        hiddenFrameGate.complete();
+        await _flush();
+
+        expect(value.controller.phase, UnifiedScanPhase.idle);
+        expect(value.controller.settledOutcome, PrivateCloseOutcome.released);
+        expect(
+          value.controller.terminalFailure?.message,
+          SharedRequestController.resourceLimitMessage,
+        );
+        expect(value.controller.terminalFailure?.supportCode, 'resource_limit');
+        expect(value.prepared, isEmpty);
+        expect(value.service.cancels, hasLength(1));
+        expect(value.service.cancelledHidden, hasLength(1));
+        expect(value.service.passiveOwner, isFalse);
+        expect(
+          value.log.where(
+            (entry) =>
+                entry == 'unified-cancel' ||
+                entry == 'hidden-frame' ||
+                entry == 'unified-cancel-hidden-ack',
+          ),
+          ['unified-cancel', 'hidden-frame', 'unified-cancel-hidden-ack'],
+        );
+      },
+    );
+  }
 
   test('unknown failure text is normalized instead of exposed', () async {
     final value = rig();

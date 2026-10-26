@@ -503,6 +503,20 @@ void main() {
         ),
       );
 
+      platformCode = 'vault_resource_limit';
+      await expectLater(
+        service.start(_id),
+        throwsA(
+          isA<NativeFailure>()
+              .having((failure) => failure.code, 'code', 'resource_limit')
+              .having(
+                (failure) => failure.diagnostic?.phase,
+                'diagnostic phase',
+                'signing-admission',
+              ),
+        ),
+      );
+
       platformCode = 'vendor-secret-code';
       await expectLater(
         service.start(_id),
@@ -523,6 +537,18 @@ void main() {
                 'native status',
                 5,
               ),
+        ),
+      );
+
+      platformCode = 'vault_vendor-secret-code';
+      await expectLater(
+        service.start(_id),
+        throwsA(
+          isA<NativeFailure>().having(
+            (failure) => failure.code,
+            'code',
+            'unified_scan_unavailable',
+          ),
         ),
       );
 

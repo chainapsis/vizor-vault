@@ -8,6 +8,7 @@ import '../data/privacy_events.dart';
 import '../data/qr_lifetime.dart';
 import '../data/unified_scan_service.dart';
 import 'private_operation.dart';
+import 'shared_request_controller.dart';
 
 enum UnifiedScanPhase {
   idle,
@@ -54,6 +55,7 @@ final class _UnifiedOperation {
   Duration? deadline;
   PreparedUnifiedSelection? prepared;
   bool preparedCommitted = false;
+  bool privacyRevoked = false;
   NativeFailure? preparedCleanupFailure;
   Future<void>? cleanup;
 }
@@ -88,7 +90,11 @@ final class UnifiedScanController extends ChangeNotifier {
     _events = _service.events.listen(_acceptEvent, onError: _acceptEventError);
     _selectedHints = _service.selectedStateHints.listen(_acceptSelectedHint);
     _privacy = _service.privacyRevocations.listen((id) {
-      if (_operation?.id == id) unawaited(close());
+      final current = _operation;
+      if (current?.id == id) {
+        current!.privacyRevoked = true;
+        unawaited(close());
+      }
     });
   }
 
@@ -214,11 +220,23 @@ final class UnifiedScanController extends ChangeNotifier {
     _resume = null;
   }
 
-  bool _current(_UnifiedOperation operation, int generation) =>
+  bool _matchesCurrent(_UnifiedOperation operation, int generation) =>
       !_disposed &&
       identical(_operation, operation) &&
-      _generation == generation &&
-      operation.cleanup == null;
+      _generation == generation;
+
+  bool _current(_UnifiedOperation operation, int generation) =>
+      _matchesCurrent(operation, generation) && operation.cleanup == null;
+
+  bool _acceptsTerminalFailure(
+    _UnifiedOperation operation,
+    int generation,
+  ) =>
+      _matchesCurrent(operation, generation) ||
+      (!_disposed &&
+          identical(_operation, operation) &&
+          operation.privacyRevoked &&
+          operation.cleanup != null);
 
   Future<void> start() async {
     if (!canStart) return;
@@ -332,10 +350,15 @@ final class UnifiedScanController extends ChangeNotifier {
     if (_disposed ||
         current == null ||
         session == null ||
-        current.cleanup != null ||
         event.id != current.id ||
         event.handle != session.handle ||
         event.generation != session.generation) {
+      return;
+    }
+    if (current.cleanup != null) {
+      if (current.privacyRevoked && event is UnifiedScanError) {
+        unawaited(_closeForFailure(current, event.failure));
+      }
       return;
     }
     if (!_active) {
@@ -518,7 +541,7 @@ final class UnifiedScanController extends ChangeNotifier {
       message = null;
       _notify();
     } catch (failure) {
-      if (_current(current, generation)) {
+      if (_acceptsTerminalFailure(current, generation)) {
         await _closeForFailure(current, failure);
       }
     }
@@ -854,9 +877,11 @@ final class UnifiedScanController extends ChangeNotifier {
     String? supportCode,
     String? message,
   }) {
-    if (_disposed ||
-        !identical(_operation, operation) ||
-        operation.cleanup != null) {
+    if (_disposed || !identical(_operation, operation)) {
+      return Future<void>.value();
+    }
+    final pendingCleanup = operation.cleanup;
+    if (pendingCleanup != null && !operation.privacyRevoked) {
       return Future<void>.value();
     }
     final code = _normalizeSupportCode(supportCode ?? failure);
@@ -864,13 +889,18 @@ final class UnifiedScanController extends ChangeNotifier {
       message: message ?? _failureMessage(code),
       supportCode: code,
     );
+    _terminalFailure ??= notice;
+    if (pendingCleanup != null) {
+      this.message = _terminalFailure!.message;
+      _notify();
+      return pendingCleanup;
+    }
     if (operation.preparedCommitted) {
       operation.preparedCleanupFailure = failure is NativeFailure
           ? failure
           : const NativeFailure(_genericSupportCode);
     }
-    _terminalFailure = notice;
-    return _close(message: notice.message);
+    return _close(message: _terminalFailure!.message);
   }
 
   String _normalizeSupportCode(Object failure) {
@@ -887,7 +917,8 @@ final class UnifiedScanController extends ChangeNotifier {
     'camera_permission' =>
       'Camera permission is required. Allow it in settings and retry.',
     'network_mismatch' => networkMismatchMessage,
-    'resource_limit' || 'busy' => 'The scanner is unavailable because another scan is active. Close the other scan, then try again.',
+    'resource_limit' => SharedRequestController.resourceLimitMessage,
+    'busy' => 'The scanner is unavailable because another scan is active. Close the other scan, then try again.',
     'inactive' || 'cancelled' => 'The scan stopped before it could finish. Start a new scan when you are ready.',
     'denied' =>
       'The scan was not approved. Start a new scan when you are ready.',

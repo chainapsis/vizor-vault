@@ -89,7 +89,10 @@ final class _Rig {
       addressCameraService: addressCamera,
       unifiedScanService: unified,
       unifiedCameraService: unifiedCamera,
-      waitForHiddenFrame: () async {},
+      waitForHiddenFrame: () async {
+        hiddenFrames++;
+        await hiddenFrameGate?.future;
+      },
     );
   }
 
@@ -106,6 +109,8 @@ final class _Rig {
   final addressCamera = RequestCamera();
   final unifiedCamera = RequestCamera();
   final RecordingUnifiedScanService unified;
+  int hiddenFrames = 0;
+  Completer<void>? hiddenFrameGate;
   late final AppController app;
 
   Future<void> ready() async {
@@ -714,6 +719,70 @@ void main() {
     expect(rig.app.unifiedScanFailureNotice?.supportCode, 'native');
     expect(rig.app.recoveryMessage, isNull);
   });
+
+  for (final directFailure in [true, false]) {
+    test(
+      'privacy revoke then ${directFailure ? 'direct failure' : 'raw event'} closes to the same Home notice',
+      () async {
+        final rig = _Rig(selectionKind: 'request');
+        rigs.add(rig);
+        await rig.ready();
+        await rig.app.openUnifiedScan();
+        rig.hiddenFrameGate = Completer<void>();
+        rig.unified.adoptReply = Completer<UnifiedScanSelection>();
+        rig.unified.emitCandidate();
+        await _flush();
+
+        rig.unified.privacyController.add(rig.unified.session.id);
+        await _flush();
+        expect(rig.hiddenFrames, 1);
+
+        if (directFailure) {
+          rig.unified.adoptReply!.completeError(
+            const NativeFailure('resource_limit'),
+          );
+          await _flush();
+          expect(
+            rig.app.unified.terminalFailure?.supportCode,
+            'resource_limit',
+          );
+          rig.emitUnifiedError('resource_limit');
+        } else {
+          rig.emitUnifiedError('resource_limit');
+          await _flush();
+          expect(
+            rig.app.unified.terminalFailure?.supportCode,
+            'resource_limit',
+          );
+          rig.unified.adoptReply!.completeError(
+            const NativeFailure('resource_limit'),
+          );
+        }
+        await _flush();
+        expect(
+          rig.app.unified.terminalFailure?.supportCode,
+          'resource_limit',
+        );
+
+        rig.hiddenFrameGate!.complete();
+        await _flush();
+
+        expect(rig.app.stage, AppStage.shell);
+        expect(
+          rig.app.unifiedScanFailureNotice?.message,
+          SharedRequestController.resourceLimitMessage,
+        );
+        expect(rig.app.unifiedScanFailureNotice?.supportCode, 'resource_limit');
+        expect(rig.app.recoveryMessage, isNull);
+        expect(rig.app.requests.hasOwner, isFalse);
+        expect(rig.request.starts, isEmpty);
+        expect(rig.unified.selections, isEmpty);
+        expect(rig.unified.cancellations, hasLength(1));
+        expect(rig.unified.cancelledHidden, hasLength(1));
+        expect(rig.hiddenFrames, 1);
+      },
+    );
+  }
 
   test(
     'explicit Back stays notice-free and retry clears an old failure',
