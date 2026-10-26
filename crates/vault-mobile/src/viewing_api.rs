@@ -1535,16 +1535,27 @@ mod tests {
         begun.context
     }
 
+    // Observe selection under the mutex without constructing an admitted snapshot.
+    fn assert_pending_base_selection(base: &ViewingSnapshot) -> u64 {
+        assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
+        let owner = owner().lock().unwrap();
+        assert_eq!(selected_origin(&owner), Some(SelectedOrigin::Base));
+        assert!(owner.base_ready.as_deref().unwrap().matches(&base.identity));
+        owner.generation
+    }
+
     #[test]
     fn base_prepare_cancel_commit_and_invalidate_never_publish_stale_data() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = payload();
         let first = vault_viewing_install_begin();
         assert_eq!(first.status, VaultNativeStatus::Ok);
-        assert_eq!(
-            snapshot().err(),
-            Some(VaultNativeStatus::ViewingUnavailable)
-        );
+        assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
+        {
+            let owner = owner().lock().unwrap();
+            assert!(owner.base_ready.is_none());
+            assert!(owner.active_hidden.is_none());
+        }
         assert_eq!(
             unsafe {
                 vault_custody_viewing_install_prepare(
@@ -1555,10 +1566,12 @@ mod tests {
             },
             VaultNativeStatus::Ok
         );
-        assert_eq!(
-            snapshot().err(),
-            Some(VaultNativeStatus::ViewingUnavailable)
-        );
+        assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
+        {
+            let owner = owner().lock().unwrap();
+            assert!(owner.base_ready.is_none());
+            assert!(owner.active_hidden.is_none());
+        }
         assert_eq!(
             vault_viewing_install_cancel(first.install),
             VaultNativeStatus::Ok
@@ -1673,7 +1686,7 @@ mod tests {
             .as_ref()
             .unwrap()
             .opened_at;
-        assert_eq!(snapshot().unwrap().generation, base.generation);
+        assert_eq!(assert_pending_base_selection(&base), base.generation);
         assert_eq!(
             submit(begun.context, b"Cafe\xcc\x81", b"typo"),
             VaultNativeStatus::PassphraseMismatch
@@ -1712,7 +1725,7 @@ mod tests {
             },
             VaultNativeStatus::Ok
         );
-        assert_eq!(snapshot().unwrap().generation, base.generation);
+        assert_eq!(assert_pending_base_selection(&base), base.generation);
         assert_eq!(
             vault_passphrase_context_commit(begun.context),
             VaultNativeStatus::Ok
@@ -1792,7 +1805,7 @@ mod tests {
             },
             VaultNativeStatus::BindingMismatch
         );
-        assert!(snapshot().unwrap().identity.matches(&base.identity));
+        assert_eq!(assert_pending_base_selection(&base), base.generation);
         assert_eq!(
             vault_passphrase_context_commit(begun.context),
             VaultNativeStatus::Pending
@@ -1844,9 +1857,7 @@ mod tests {
             vault_passphrase_context_commit(begun.context),
             VaultNativeStatus::Pending
         );
-        let still_base = snapshot().unwrap();
-        assert_eq!(still_base.generation, base.generation);
-        assert!(still_base.identity.matches(&base.identity));
+        assert_eq!(assert_pending_base_selection(&base), base.generation);
         {
             let owner = owner().lock().unwrap();
             let pending = owner.pending_hidden.as_ref().unwrap();
@@ -1882,7 +1893,7 @@ mod tests {
         assert_ne!(held_snapshot.generation, 0);
         let close = vault_passphrase_context_close_begin();
         assert_eq!(close.status, VaultNativeStatus::Ok);
-        assert!(snapshot().unwrap().identity.matches(&base.identity));
+        assert_pending_base_selection(&base);
         assert!(
             !with_publication_fence(held_snapshot.generation, |_owner, current| current).unwrap()
         );
@@ -2098,9 +2109,7 @@ mod tests {
             crate::vault_native_cancel_handle(address.lease),
             VaultNativeStatus::InvalidHandle
         );
-        let selected = snapshot().unwrap();
-        assert!(selected.identity.matches(&base.identity));
-        assert_ne!(selected.generation, hidden.generation);
+        assert_ne!(assert_pending_base_selection(&base), hidden.generation);
         assert_eq!(
             vault_passphrase_context_close_commit(closing.close),
             VaultNativeStatus::Pending

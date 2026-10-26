@@ -196,7 +196,8 @@ void main() {
         expect(_scanRequestAppBarTitle, findsOneWidget);
         expect(service.approvals, isEmpty);
 
-        service.emitProgress(firstId, uniqueFragments: 4, expectedFragments: 4);
+        // Adoption seeds one of nine fragments; the total must stay unchanged.
+        service.emitProgress(firstId, uniqueFragments: 9, expectedFragments: 9);
         await _pumpSharedRoute(tester);
         expect(
           find.text('Receiving request… 95% estimated', skipOffstage: false),

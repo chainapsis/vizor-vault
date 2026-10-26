@@ -2073,11 +2073,15 @@ void main() {
         expect(find.byType(ReviewApprovalDock), findsNothing);
         expect(value.controller.message, testCase.message);
         expect(value.controller.responseFailureCode, testCase.support);
-        if (testCase.message == SharedRequestController.resourceLimitMessage) {
+        if (testCase.source == 'camera_resource_limit') {
           expect(find.text('Request exceeds supported limits'), findsOneWidget);
           expect(
             find.text('Return to your wallet app to prepare a new request.'),
             findsOneWidget,
+          );
+          expect(
+            find.text(controllerMessageText(value.controller.message!)),
+            findsNothing,
           );
         } else {
           expect(
