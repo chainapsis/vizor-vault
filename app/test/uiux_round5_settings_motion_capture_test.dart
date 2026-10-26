@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -25,7 +26,7 @@ import 'support/uiux_round1_capture.dart';
 const _enabled = bool.fromEnvironment('UIUX_ROUND5_CAPTURE');
 const _filter = String.fromEnvironment('UIUX_ROUND5_MOTION_FILTER');
 const _viewportFilter = String.fromEnvironment('UIUX_ROUND5_VIEWPORT_FILTER');
-const _source = '94f6b92a262642021c284ac6422c11b9689534d1';
+const _source = String.fromEnvironment('VAULT_CAPTURE_SOURCE_REVISION');
 const _views = <CaptureViewport>[
   (
     name: '375x812-light',
@@ -54,6 +55,7 @@ const _views = <CaptureViewport>[
 ];
 final _frames = <Map<String, Object?>>[];
 var _network = 1, _epoch = 2;
+var _networkCalls = 0;
 Completer<Object?>? _pendingNetwork;
 
 final class _Names implements AccountDisplayNameStore {
@@ -70,6 +72,7 @@ final class _DelayedQr implements QrAutoCloseService {
   _DelayedQr(this.enabled);
   bool enabled, cancelled = false;
   int revision = 1;
+  int setCalls = 0;
   Completer<void>? pending;
   @override
   Future<QrAutoClosePreference> read() async => QrAutoClosePreference(
@@ -83,6 +86,7 @@ final class _DelayedQr implements QrAutoCloseService {
     required bool enabled,
     required int expectedRevision,
   }) async {
+    setCalls++;
     pending = Completer<void>();
     await pending!.future;
     if (!cancelled) {
@@ -107,6 +111,7 @@ Future<Object?> _platform(MethodCall call) async {
     return {'version': 1, 'network': _network, 'epoch': _epoch};
   }
   if (call.method == 'networkSwitch') {
+    _networkCalls++;
     _pendingNetwork = Completer<Object?>();
     return _pendingNetwork!.future;
   }
@@ -182,7 +187,14 @@ void main() {
     );
     return;
   }
-  setUpAll(loadCaptureFonts);
+  setUpAll(() async {
+    expect(
+      RegExp(r'^[0-9a-f]{40}$').hasMatch(_source),
+      isTrue,
+      reason: 'Captures require an explicit immutable source revision.',
+    );
+    await loadCaptureFonts();
+  });
   const cases = [
     'qr-enable-success',
     'qr-disable-success',
@@ -215,6 +227,7 @@ void main() {
         _network = scenario.startsWith('network-mainnet') ? 2 : 1;
         _epoch++;
         _pendingNetwork = null;
+        _networkCalls = 0;
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         messenger.setMockMethodCallHandler(
@@ -277,6 +290,12 @@ void main() {
         await tester.ensureVisible(toggle);
         await tester.pumpAndSettle();
         expect(app.busy, isFalse);
+        final semantics = tester.ensureSemantics();
+        addTearDown(semantics.dispose);
+        final idleLabels = tester
+            .widgetList<HazeSettingsRow>(find.byType(HazeSettingsRow))
+            .map((row) => row.label)
+            .toSet();
         final start = binding.clock.now();
         for (var frame = 0; frame <= 35; frame++) {
           if (frame == 1) await tester.tap(toggle);
@@ -302,6 +321,38 @@ void main() {
             }
           }
           if (frame > 0) await tester.pump(const Duration(milliseconds: 16));
+          if (frame >= 1 && frame <= 10) {
+            expect(app.busy, isTrue);
+            expect(
+              tester.widget<IconButton>(find.byTooltip('Back')).onPressed,
+              isNull,
+            );
+            final rows = tester.widgetList<HazeSettingsRow>(
+              find.byType(HazeSettingsRow),
+            );
+            expect(
+              rows.map((row) => row.label).toSet(),
+              containsAll(idleLabels),
+            );
+            for (final row in rows) {
+              if (row.showChevron == true && row.onTap == null) {
+                final data = tester
+                    .getSemantics(find.byWidget(row))
+                    .getSemanticsData();
+                expect(data.flagsCollection.isEnabled, Tristate.isFalse);
+                expect(data.hasAction(SemanticsAction.tap), isFalse);
+              }
+            }
+            if (frame == 2) {
+              // Repeated input must be rejected by the rendered controls, not
+              // an enabled callback that silently returns on controller busy.
+              await tester.tap(toggle, warnIfMissed: false);
+              await tester.tap(find.byTooltip('Back'), warnIfMissed: false);
+              expect(app.section, AppSection.settings);
+              expect(qr.setCalls, scenario.startsWith('qr-') ? 1 : 0);
+              expect(_networkCalls, scenario.startsWith('qr-') ? 0 : 1);
+            }
+          }
           final stem = 'r5-$scenario-f${frame.toString().padLeft(3, '0')}';
           final evidence = <String, Object?>{
             'productSource': _source,

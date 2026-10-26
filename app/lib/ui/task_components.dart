@@ -361,14 +361,22 @@ class HazeSettingsRow extends StatelessWidget {
     this.value,
     this.onTap,
     this.destructive = false,
+    this.showChevron,
   });
   final String label;
   final String? value;
   final VoidCallback? onTap;
   final bool destructive;
 
+  /// Retains the action marker while a temporary input fence disables the row.
+  final bool? showChevron;
+
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) => onTap == null && showChevron == true
+      ? Semantics(button: true, enabled: false, child: _content(context))
+      : _content(context);
+
+  Widget _content(BuildContext context) => Material(
     color: Colors.transparent,
     child: InkWell(
       onTap: onTap,
@@ -421,7 +429,7 @@ class HazeSettingsRow extends StatelessWidget {
                   const SizedBox(width: HazeSpacing.xs),
                   SizedBox(
                     width: HazeSizing.icon,
-                    child: onTap == null
+                    child: !(showChevron ?? (onTap != null))
                         ? null
                         : Padding(
                             padding: EdgeInsets.only(

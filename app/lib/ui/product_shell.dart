@@ -33,6 +33,27 @@ import 'haze_components.dart';
 import 'task_components.dart';
 import 'vault_entry_transition.dart';
 
+WidgetStateProperty<Color?>? _steadyPendingColor(
+  WidgetStateProperty<Color?>? color,
+) => color == null
+    ? null
+    : WidgetStateProperty.resolveWith(
+        (states) => color.resolve({...states}..remove(WidgetState.disabled)),
+      );
+
+ButtonStyle? _settingsBackStyle(
+  BuildContext context,
+  AppController controller,
+) {
+  if (!controller.qrAutoClose.changing && !controller.networkBusy) return null;
+  final style = Theme.of(context).iconButtonTheme.style;
+  return (style ?? const ButtonStyle()).copyWith(
+    foregroundColor:
+        _steadyPendingColor(style?.foregroundColor) ??
+        WidgetStatePropertyAll(Theme.of(context).colorScheme.onSurface),
+  );
+}
+
 class ProductShell extends StatefulWidget {
   const ProductShell({
     super.key,
@@ -638,6 +659,7 @@ class MainShell extends StatelessWidget {
               context,
               leading: IconButton(
                 tooltip: 'Back',
+                style: _settingsBackStyle(context, controller),
                 onPressed: controller.busy || controller.accountNames.busy
                     ? null
                     : () => controller.selectSection(AppSection.home),
@@ -1010,6 +1032,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _editingName = false;
+  _SettingsVisuals? _idleVisuals;
   late final Future<AppVersionMetadata?> _version = AppVersionService().read();
   AppController get controller => widget.controller;
 
@@ -1021,11 +1044,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
-  Widget _qrAutoCloseSetting(BuildContext context) {
+  Widget _qrAutoCloseSetting(BuildContext context) => Stack(
+    children: [
+      _qrAutoCloseControl(context),
+      if (controller.qrAutoClose.changing)
+        PositionedDirectional(
+          end: 14,
+          bottom: 14,
+          child: Semantics(
+            label: 'Changing QR setting',
+            liveRegion: true,
+            child: const SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        ),
+    ],
+  );
+
+  Widget _qrAutoCloseControl(BuildContext context) {
     const title = 'Close QR screens automatically';
     const description = 'Applies to new QR exchanges.';
     final value = controller.qrAutoClose.enabled;
-    final switchTheme = SwitchTheme.of(context);
+    final switchTheme = _switchPaint(
+      context,
+      preserve: controller.networkBusy && !controller.qrAutoClose.changing,
+    );
     final onChanged =
         !controller.busy &&
             !controller.qrAutoClose.busy &&
@@ -1176,7 +1221,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => HazePage(
+  Widget build(BuildContext context) {
+    final pending = controller.qrAutoClose.changing || controller.networkBusy;
+    final visuals = pending
+        ? (_idleVisuals ?? _SettingsVisuals(controller))
+        : (_idleVisuals = _SettingsVisuals(controller));
+    final switchPaint = _switchPaint(
+      context,
+      preserve: controller.qrAutoClose.changing && !controller.networkBusy,
+    );
+    return _buildPage(context, visuals, switchPaint);
+  }
+
+  Widget _buildPage(
+    BuildContext context,
+    _SettingsVisuals visuals,
+    SwitchThemeData switchPaint,
+  ) => HazePage(
     child: ScrollAffordance(
       builder: (scroll) => ListView(
         controller: scroll,
@@ -1194,15 +1255,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             else
               HazeSettingsRow(
                 label: 'Name',
-                value: controller.hasPassphraseWallet
-                    ? controller.accountDisplayName.signingLabel
-                    : controller.accountNames.busy
-                    ? 'Loading…'
-                    : controller.accountNameAvailable
-                    ? controller.accountDisplayName.customLabel ?? 'Account 0'
-                    : controller.hasLockedVault
-                    ? 'Couldn’t load. Tap to retry.'
-                    : 'No wallet',
+                value: visuals.name,
+                showChevron: visuals.nameAction,
                 onTap:
                     controller.busy ||
                         controller.accountNames.busy ||
@@ -1219,9 +1273,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ? null
                   : const Text('Create or restore your wallet first.'),
               value: kSignerNetwork == 'testnet',
-              thumbColor: SwitchTheme.of(context).thumbColor,
-              trackColor: SwitchTheme.of(context).trackColor,
-              trackOutlineColor: SwitchTheme.of(context).trackOutlineColor,
+              thumbColor: switchPaint.thumbColor,
+              trackColor: switchPaint.trackColor,
+              trackOutlineColor: switchPaint.trackOutlineColor,
               onChanged: controller.canSwitchNetwork
                   ? (value) => unawaited(controller.switchNetwork(value))
                   : null,
@@ -1283,10 +1337,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : () => unawaited(controller.qrAutoClose.load()),
               ),
           ]),
-          if (controller.hasLockedVault) ...[
+          if (visuals.hasVault) ...[
             _group(context, null, [
               HazeSettingsRow(
                 label: 'View recovery words',
+                showChevron: visuals.wordsAction,
                 onTap:
                     controller.canViewRecoveryWords &&
                         !controller.accountNames.busy
@@ -1296,9 +1351,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ]),
             _group(context, null, [
               HazeSettingsRow(
-                label: controller.hasPassphraseWallet
+                label: visuals.passphraseSelected
                     ? 'Close passphrase wallet'
                     : 'Open a passphrase wallet',
+                showChevron: visuals.passphraseAction,
                 onTap:
                     controller.canManagePassphraseWallet &&
                         !controller.accountNames.busy
@@ -1327,12 +1383,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ]),
-          if (controller.canOpenRetirement)
+          if (visuals.retirementVisible)
             _group(context, 'Danger', [
               HazeSettingsRow(
                 label: 'Remove wallet from this phone',
                 destructive: true,
-                onTap: controller.accountNames.busy
+                showChevron: visuals.retirementAction,
+                onTap:
+                    controller.accountNames.busy ||
+                        !controller.canOpenRetirement
                     ? null
                     : controller.openRetirement,
               ),
@@ -1341,6 +1400,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     ),
   );
+
+  SwitchThemeData _switchPaint(BuildContext context, {required bool preserve}) {
+    final theme = SwitchTheme.of(context);
+    if (!preserve) return theme;
+    return theme.copyWith(
+      thumbColor: _steadyPendingColor(theme.thumbColor),
+      trackColor: _steadyPendingColor(theme.trackColor),
+      trackOutlineColor: _steadyPendingColor(theme.trackOutlineColor),
+    );
+  }
+}
+
+/// Public paint only. Every callback still uses the current admission guards.
+final class _SettingsVisuals {
+  _SettingsVisuals(AppController controller)
+    : hasVault = controller.hasLockedVault,
+      passphraseSelected = controller.hasPassphraseWallet,
+      nameAction =
+          !controller.busy &&
+          !controller.accountNames.busy &&
+          !controller.hasPassphraseWallet &&
+          controller.hasLockedVault,
+      wordsAction =
+          controller.canViewRecoveryWords && !controller.accountNames.busy,
+      passphraseAction =
+          controller.canManagePassphraseWallet && !controller.accountNames.busy,
+      retirementVisible = controller.canOpenRetirement,
+      retirementAction =
+          controller.canOpenRetirement && !controller.accountNames.busy,
+      name = controller.hasPassphraseWallet
+          ? controller.accountDisplayName.signingLabel
+          : controller.accountNames.busy
+          ? 'Loading…'
+          : controller.accountNameAvailable
+          ? controller.accountDisplayName.customLabel ?? 'Account 0'
+          : controller.hasLockedVault
+          ? 'Couldn’t load. Tap to retry.'
+          : 'No wallet';
+
+  final bool hasVault,
+      passphraseSelected,
+      nameAction,
+      wordsAction,
+      passphraseAction,
+      retirementVisible,
+      retirementAction;
+  final String name;
 }
 
 class _CapabilityReport extends StatelessWidget {
