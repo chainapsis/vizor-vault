@@ -19,6 +19,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "scripts/fixtures/native-copy-catalog-v1.json"
+R5_MANIFEST = ROOT / "scripts/fixtures/native-copy-catalog-r5.json"
 ANDROID_CATALOG = ROOT / "app/android/app/src/main/res/values/strings.xml"
 IOS_CATALOG = ROOT / "app/ios/Runner/Localizable.xcstrings"
 IOS_BINDINGS = ROOT / "app/ios/Runner/NativeCopy.swift"
@@ -161,6 +162,7 @@ def check_platform(
     section: dict[str, Any],
     catalog: dict[str, str],
     base: str,
+    binding_commit: str | None = None,
 ) -> None:
     entries = section["entries"]
     used_keys = section["usedKeys"]
@@ -177,14 +179,30 @@ def check_platform(
         check_base_evidence(entry, base)
         binding_found = False
         for source_file in entry["sourceFiles"]:
-            source = (ROOT / source_file).read_text()
-            binding_found = binding_found or entry["binding"] in source
+            source = (git_show(binding_commit, source_file) if binding_commit
+                      else (ROOT / source_file).read_text())
+            binding_found = binding_found or re.search(
+                re.escape(entry["binding"]) + r"(?![A-Za-z0-9_])", source
+            ) is not None
         if not binding_found:
             fail(f"{platform} {key}: binding is absent from all mapped source files")
 
 
 def main() -> int:
     manifest = json.loads(MANIFEST.read_text())
+    r5 = json.loads(R5_MANIFEST.read_text())
+    if r5.get("schemaVersion") != 1:
+        fail("unsupported R5 copy supplement schema")
+    if sha256(MANIFEST.read_bytes()) != r5["priorManifestSha256"]:
+        fail("original native-copy manifest changed")
+    prior = r5["priorSnapshotCommit"]
+    r5_base = r5["sourceEvidenceCommit"]
+    for commit in (prior, r5_base):
+        resolved = subprocess.check_output(
+            ["git", "rev-parse", f"{commit}^{{commit}}"], cwd=ROOT, text=True
+        ).strip()
+        if resolved != commit:
+            fail("copy supplement must use frozen full source SHAs")
     if manifest.get("schemaVersion") != 1:
         fail("unsupported native-copy manifest schema")
 
@@ -197,7 +215,10 @@ def main() -> int:
 
     android = android_catalog()
     ios = ios_catalog()
-    keys = manifest["sharedKeys"]
+    added_keys = r5["sharedKeys"]
+    if added_keys != sorted(set(added_keys)) or set(added_keys) & set(manifest["sharedKeys"]):
+        fail("R5 shared keys must be unique additions")
+    keys = sorted(set(manifest["sharedKeys"]) | set(added_keys))
     if sorted(android) != keys or sorted(ios) != keys:
         fail("Android/iOS catalogs do not have the exact frozen shared key set")
 
@@ -210,15 +231,44 @@ def main() -> int:
         elif canonical_template(android[key]) != canonical_template(ios[key]):
             fail(f"{key}: platform values differ without an approved exception")
 
-    check_platform("android", manifest["platforms"]["android"], android, base)
-    check_platform("ios", manifest["platforms"]["ios"], ios, base)
+    catalogs = {"android": android, "ios": ios}
+    supplement_entries = set().union(
+        *(set(section["entries"]) for section in r5["platforms"].values())
+    )
+    if not set(added_keys) <= supplement_entries:
+        fail("every R5 shared key requires frozen source evidence")
+    for platform, catalog in catalogs.items():
+        original = manifest["platforms"][platform]
+        supplemental = r5["platforms"][platform]
+        # Preserve every original value/base oracle and its actual old binding.
+        check_platform(platform, original, catalog, base, binding_commit=prior)
+        check_platform(platform, supplemental, catalog, r5_base)
+        retired = r5["supersededBindings"][platform]
+        for old_key, replacement in retired.items():
+            if old_key not in original["entries"] or replacement not in supplemental["entries"]:
+                fail(f"{platform}: invalid explicitly superseded binding")
+        # Unchanged bindings still have to exist in the integrated source.
+        # A longer identifier is not evidence of the old binding's survival.
+        for key, entry in original["entries"].items():
+            if key in retired:
+                continue
+            pattern = re.escape(entry["binding"]) + r"(?![A-Za-z0-9_])"
+            if not any(re.search(pattern, (ROOT / path).read_text())
+                       for path in entry["sourceFiles"]):
+                fail(f"{platform} {key}: original active binding is absent")
 
     native_copy = IOS_BINDINGS.read_text()
-    for key in manifest["platforms"]["ios"]["usedKeys"]:
+    for key in set(manifest["platforms"]["ios"]["usedKeys"]) | set(r5["platforms"]["ios"]["usedKeys"]):
         if f'"{key}"' not in native_copy:
             fail(f"iOS resource key {key} is absent from NativeCopy.swift")
 
+    if set(r5["currentSourceSha256"]) != set(manifest["currentSourceSha256"]):
+        fail("R5 current source inventory must retain every frozen path")
     for path, expected in manifest["currentSourceSha256"].items():
+        snapshot = subprocess.check_output(["git", "show", f"{prior}:{path}"], cwd=ROOT)
+        if sha256(snapshot) != expected:
+            fail(f"original source snapshot differs from the frozen manifest: {path}")
+    for path, expected in r5["currentSourceSha256"].items():
         actual = sha256((ROOT / path).read_bytes())
         if actual != expected:
             fail(f"migrated source changed after review fixture was frozen: {path}")
@@ -230,7 +280,8 @@ def main() -> int:
         "native copy catalog verified: "
         f"{len(keys)} shared keys, "
         f"{len(manifest['platforms']['android']['usedKeys'])} Android bindings, "
-        f"{len(manifest['platforms']['ios']['usedKeys'])} iOS bindings"
+        f"{len(manifest['platforms']['ios']['usedKeys']) - len(r5['supersededBindings']['ios']) + len(r5['platforms']['ios']['usedKeys'])} iOS active bindings; "
+        "original 111-key byte oracles preserved"
     )
     return 0
 

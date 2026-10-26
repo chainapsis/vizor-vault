@@ -4,15 +4,41 @@ import '../data/account_display_name.dart';
 import 'copy/screen_copy.dart';
 import 'task_components.dart';
 
+Future<bool?> showAccountNameEditorSheet(
+  BuildContext context, {
+  required AccountDisplayNameController controller,
+}) async {
+  final saving = ValueNotifier(false);
+  try {
+    return await showHazeDetailsSheet<bool>(
+      context,
+      title: ScreenCopy.accountNameTitle,
+      dismissalListenable: Listenable.merge([controller, saving]),
+      canDismiss: () => !controller.busy && !saving.value,
+      child: Builder(
+        builder: (context) => AccountNameEditor(
+          controller: controller,
+          onSavingChanged: (value) => saving.value = value,
+          onFinished: (saved) => Navigator.of(context).pop(saved),
+        ),
+      ),
+    );
+  } finally {
+    saving.dispose();
+  }
+}
+
 final class AccountNameEditor extends StatefulWidget {
   const AccountNameEditor({
     super.key,
     required this.controller,
     required this.onFinished,
+    this.onSavingChanged,
   });
 
   final AccountDisplayNameController controller;
   final ValueChanged<bool> onFinished;
+  final ValueChanged<bool>? onSavingChanged;
 
   @override
   State<AccountNameEditor> createState() => _AccountNameEditorState();
@@ -24,6 +50,8 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
   String? _error;
 
   bool get _busy => _saving || widget.controller.busy;
+  String get _counter =>
+      ScreenCopy.accountNameCounter(_text.text.runes.length, AccountDisplayName.maximumCodePoints);
 
   @override
   void initState() {
@@ -52,20 +80,21 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
     setState(() => _error = null);
   }
 
-  Future<void> _save({String? value}) async {
+  Future<void> _save() async {
     if (_busy) return;
     setState(() {
       _saving = true;
       _error = null;
     });
+    widget.onSavingChanged?.call(true);
     try {
-      await widget.controller.saveLocalInput(value ?? _text.text);
+      await widget.controller.saveLocalInput(_text.text);
       if (!mounted) return;
-      setState(() => _saving = false);
       await WidgetsBinding.instance.endOfFrame;
       if (mounted) widget.onFinished(true);
     } on FormatException catch (error) {
       if (!mounted) return;
+      widget.onSavingChanged?.call(false);
       setState(() {
         _saving = false;
         _error = error.message == AccountDisplayName.tooLongFormatError
@@ -74,6 +103,7 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
       });
     } catch (_) {
       if (!mounted) return;
+      widget.onSavingChanged?.call(false);
       setState(() {
         _saving = false;
         _error = ScreenCopy.accountNameSaveFailed;
@@ -104,19 +134,32 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
           helperMaxLines: 4,
           errorText: _error,
           errorMaxLines: 6,
-          counterText: ScreenCopy.accountNameCounter(
-            _text.text.runes.length,
-            AccountDisplayName.maximumCodePoints,
-          ),
+          counterText: MediaQuery.textScalerOf(context).scale(14) > 18
+              ? ''
+              : _counter,
         ),
       ),
+      if (MediaQuery.textScalerOf(context).scale(14) > 18)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: Text(
+              _counter,
+              key: const ValueKey('account-name-counter'),
+              style: Theme.of(context).textTheme.bodySmall,
+              semanticsLabel:
+                  ScreenCopy.accountNameCounterSemantics(_text.text.runes.length, AccountDisplayName.maximumCodePoints),
+            ),
+          ),
+        ),
       const SizedBox(height: 8),
       if (!widget.controller.value.isDefault)
         HazeButton(
           key: const ValueKey('account-name-reset'),
           label: ScreenCopy.useDefaultAccountName,
           kind: HazeButtonKind.secondary,
-          onPressed: _busy ? null : () => _save(value: ''),
+          onPressed: _busy ? null : _text.clear,
         ),
       HazeButton(
         key: const ValueKey('account-name-save'),

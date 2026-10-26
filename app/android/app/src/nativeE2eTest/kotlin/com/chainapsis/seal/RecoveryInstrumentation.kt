@@ -28,6 +28,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var polishProfile: String? = null
     private var polishCredential = false
     private var polishChangedWords = false
+    private var polishAppearance: AppAppearance.Theme? = null
     private var retirementAuthPath = false
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
@@ -85,6 +86,10 @@ class RecoveryInstrumentation : Instrumentation() {
         val lane = arguments?.getString("lane")
         if (lane == "polish-catalog" || lane == "polish-credential") {
             polishCredential = lane == "polish-credential"
+            if (arguments.containsKey("polishAppearance")) {
+                polishAppearance = checkNotNull(AppAppearance.Theme.parse(arguments.getString("polishAppearance")))
+                check(!polishCredential && arguments.getString("polishChangedWords") != "true")
+            }
             polishChangedWords = arguments.getString("polishChangedWords") == "true"
             polishProfile = checkNotNull(arguments.getString("polishProfile"))
             check(polishProfile in setOf("light", "dark", "dense-light", "dense-dark"))
@@ -7902,6 +7907,8 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun runPolishCatalog(profile: String, report: Bundle) {
         check(targetContext.packageName == "com.chainapsis.seal.e2e")
+        polishAppearance?.let { AppAppearance.write(targetContext, it) }
+        val fileProfile = polishAppearance?.let { "${it.wire}-$profile" } ?: profile
         val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
@@ -7909,11 +7916,42 @@ class RecoveryInstrumentation : Instrumentation() {
         val metrics = JSONArray()
         fun record(id: String) {
             if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "dice-base-words", "recovery-words")) return
+            if (polishAppearance != null && id !in setOf("restore-entry", "restore-invalid", "passphrase-entry", "recovery-words", "remove-native-confirmation")) return
             stage = "native catalog $profile $id"
             waitForIdleSync()
             Thread.sleep(100)
             mainNow {
                 val view = activity.window.decorView
+                val activityIdentity = System.identityHashCode(activity)
+                val gate = AndroidVaultStorageGate.process
+                val ownerBefore = Triple(activity.nativeVault.isBusy, gate.hasForeignOwner(null), gate.removalPending)
+                val secureBefore = activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0
+                val appearance = polishAppearance
+                val appearanceMetrics = JSONObject()
+                if (appearance != null) {
+                    check(secureBefore)
+                    val overlays = descendants(view).filter { it is AndroidRecoveryOverlay || it is AndroidPassphraseOverlay ||
+                        it is AndroidPhraseOverlay || it is AndroidRetirementOverlay }.toList()
+                    check(overlays.isNotEmpty())
+                    val osMode = activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+                    check(osMode == if (profile.endsWith("dark")) android.content.res.Configuration.UI_MODE_NIGHT_YES else
+                        android.content.res.Configuration.UI_MODE_NIGHT_NO)
+                    val expectedDark = AppAppearance.isDark(activity, appearance)
+                    val contexts = JSONArray()
+                    overlays.forEach { overlay ->
+                        val dark = overlay.context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                            android.content.res.Configuration.UI_MODE_NIGHT_YES
+                        check(dark == expectedDark) { "Scoped native palette differs from acknowledged theme" }
+                        val background = overlay.background as android.graphics.drawable.ColorDrawable
+                        check(android.graphics.Color.alpha(background.color) == 255 && overlay.alpha == 1f)
+                        contexts.put(JSONObject().put("overlay", overlay.javaClass.simpleName).put("dark", dark)
+                            .put("background_alpha", android.graphics.Color.alpha(background.color)).put("view_alpha", overlay.alpha.toDouble()))
+                    }
+                    appearanceMetrics.put("theme", appearance.wire).put("os_night_mode",
+                        activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                        .put("contexts", contexts).put("activity_identity", activityIdentity)
+                        .put("flag_secure", true).put("owner_before", JSONArray(listOf(ownerBefore.first, ownerBefore.second, ownerBefore.third)))
+                }
                 val words = descendants(view).filterIsInstance<NativeSecretWordCell>().map {
                     it.createAccessibilityNodeInfo().text?.toString()
                 }.toList()
@@ -7922,6 +7960,18 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(words.isEmpty() || publicPhrases.any { phrase -> words.withIndex().all {
                     it.value.isNullOrEmpty() || it.index < phrase.size && it.value == phrase[it.index]
                 } }) { "Non-public recovery-word screenshot refused" }
+                if (appearance != null && (id == "recovery-words" || words.any { !it.isNullOrEmpty() })) {
+                    val ownerAfter = Triple(activity.nativeVault.isBusy, gate.hasForeignOwner(null), gate.removalPending)
+                    check(ownerBefore == ownerAfter)
+                    check(System.identityHashCode(activity) == activityIdentity &&
+                        activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+                    appearanceMetrics.put("owner_after", JSONArray(listOf(ownerAfter.first, ownerAfter.second, ownerAfter.third)))
+                        .put("same_activity", true)
+                    metrics.put(JSONObject().put("screen_id", id).put("profile", profile)
+                        .put("missing", "not captured for security: recovery words are visible")
+                        .put("appearance", appearanceMetrics).put("rendered", false))
+                    return@mainNow
+                }
                 val scroll = descendants(view).filterIsInstance<android.widget.ScrollView>().firstOrNull()
                 val original = scroll?.scrollY ?: 0
                 val bottom = maxOf(0, (scroll?.getChildAt(0)?.height ?: 0) - (scroll?.height ?: 0))
@@ -7933,12 +7983,20 @@ class RecoveryInstrumentation : Instrumentation() {
                         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
                         try {
                             view.draw(android.graphics.Canvas(bitmap))
-                            java.io.FileOutputStream(java.io.File(directory, "polish-android-$id-$profile-s${page + 1}.png")).use {
+                            java.io.FileOutputStream(java.io.File(directory, "polish-android-$id-$fileProfile-s${page + 1}.png")).use {
                                 check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
                             }
                         } finally { bitmap.recycle() }
                     }
                 } finally { scroll?.scrollTo(0, original) }
+                if (appearance != null) {
+                    check(System.identityHashCode(activity) == activityIdentity)
+                    val ownerAfter = Triple(activity.nativeVault.isBusy, gate.hasForeignOwner(null), gate.removalPending)
+                    check(ownerBefore == ownerAfter)
+                    check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+                    appearanceMetrics.put("owner_after", JSONArray(listOf(ownerAfter.first, ownerAfter.second, ownerAfter.third)))
+                        .put("same_activity", true).put("flag_secure_before_after", true)
+                }
                 val density = activity.resources.displayMetrics.density.toDouble()
                 val insets = view.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.systemBars())
                 val headers = JSONArray()
@@ -7956,7 +8014,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     .put("pixel_width", view.width).put("pixel_height", view.height)
                     .put("safe_area_top", (insets?.top ?: 0) / density)
                     .put("safe_area_bottom", (insets?.bottom ?: 0) / density)
-                    .put("pixel_ratio", density).put("actual_body_text_scale", activity.resources.configuration.fontScale.toDouble())
+                    .put("pixel_ratio", density).put(if (appearance == null) "actual_body_text_scale" else "configured_font_scale", activity.resources.configuration.fontScale.toDouble())
+                    .put("appearance", if (appearance != null) appearanceMetrics else null)
                     .put("scroll_content_height", (scroll?.getChildAt(0)?.height ?: 0) / density)
                     .put("scroll_viewport_height", (scroll?.height ?: 0) / density)
                     .put("segments", pages).put("keyboard_included", false).put("public_fixture_only", true)
@@ -7968,37 +8027,39 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { recovery()?.close() }
             await { recovery() == null && !activity.nativeVault.isBusy }
         }
-        stage = "public native create screenshots"
-        mainNow {
-            val direct = DirectRecoveryNative { false }
-            activity.recoveryNativeOverride = object : RecoveryNative by direct {
-                // Keep the native creation phase; replace only the display
-                // packet before any generated word can reach a screenshot.
-                override fun words(token: ByteArray) = ByteArray(52).also { it[51] = 102 }
-            }
-            activity.beginCreate()
-        }
-        await { recovery() != null }
-        record("create-words")
-        click(activity, "I've written all 24 words")
-        await { recovery() != null && descendants(recovery()!!).filterIsInstance<TextView>()
-            .any { it.text.toString().startsWith("Enter word ") } }
-        record("create-confirm")
-        if (polishChangedWords) {
-            repeat(3) { enterWord(activity, "abandon") }
-            await { descendants(recovery()!!).filterIsInstance<TextView>().any { it.text.toString() == "Backup confirmed" } }
+        if (polishAppearance == null) {
+            stage = "public native create screenshots"
             mainNow {
-                val labels = descendants(recovery()!!).filterIsInstance<Button>().map { it.text.toString() }.toList()
-                check("Save wallet" in labels && "Confirm backup" !in labels)
+                val direct = DirectRecoveryNative { false }
+                activity.recoveryNativeOverride = object : RecoveryNative by direct {
+                    // Keep the native creation phase; replace only the display
+                    // packet before any generated word can reach a screenshot.
+                    override fun words(token: ByteArray) = ByteArray(52).also { it[51] = 102 }
+                }
+                activity.beginCreate()
             }
-            record("create-save")
-        }
-        closeRecovery()
-        if (polishChangedWords) {
-            mainNow { activity.recoveryNativeOverride = PublicDiceRecoveryNative(); activity.beginCreateDice() }
             await { recovery() != null }
-            record("dice-base-words")
+            record("create-words")
+            click(activity, "I've written all 24 words")
+            await { recovery() != null && descendants(recovery()!!).filterIsInstance<TextView>()
+                .any { it.text.toString().startsWith("Enter word ") } }
+            record("create-confirm")
+            if (polishChangedWords) {
+                repeat(3) { enterWord(activity, "abandon") }
+                await { descendants(recovery()!!).filterIsInstance<TextView>().any { it.text.toString() == "Backup confirmed" } }
+                mainNow {
+                    val labels = descendants(recovery()!!).filterIsInstance<Button>().map { it.text.toString() }.toList()
+                    check("Save wallet" in labels && "Confirm backup" !in labels)
+                }
+                record("create-save")
+            }
             closeRecovery()
+            if (polishChangedWords) {
+                mainNow { activity.recoveryNativeOverride = PublicDiceRecoveryNative(); activity.beginCreateDice() }
+                await { recovery() != null }
+                record("dice-base-words")
+                closeRecovery()
+            }
         }
         mainNow { activity.recoveryNativeOverride = null; activity.beginRestore() }
         await { recovery() != null }
@@ -8030,26 +8091,39 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { activity.presentPassphrase("97".repeat(32)) { passDone = it } }
             await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
             record("passphrase-entry")
-            var masked = false
-            mainNow {
-                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
-                val fields = descendants(overlay).filterIsInstance<EditText>().toList()
-                masked = fields.size == 2 && fields.all { it.transformationMethod is android.text.method.PasswordTransformationMethod }
-                if (masked) fields.forEach { it.setText("public capture fixture") }
-                else metrics.put(JSONObject().put("screen_id", "passphrase-masked").put("profile", profile)
-                    .put("missing", "Capture refused: native passphrase fields did not expose the expected password transformation")
-                    .put("field_count", fields.size).put("transformation_classes", JSONArray(fields.map {
-                        it.transformationMethod?.javaClass?.simpleName ?: "none"
-                    })).put("fixed_public_probe_unchanged", JSONArray(fields.map { field ->
-                        val publicProbe = "public-capture-probe"
-                        field.transformationMethod?.getTransformation(publicProbe, field)?.toString() == publicProbe
-                    })))
+            if (polishAppearance == null) {
+                var masked = false
+                mainNow {
+                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
+                    val fields = descendants(overlay).filterIsInstance<EditText>().toList()
+                    masked = fields.size == 2 && fields.all { it.transformationMethod is android.text.method.PasswordTransformationMethod }
+                    if (masked) fields.forEach { it.setText("public capture fixture") }
+                    else metrics.put(JSONObject().put("screen_id", "passphrase-masked").put("profile", profile)
+                        .put("missing", "Capture refused: native passphrase fields did not expose the expected password transformation")
+                        .put("field_count", fields.size).put("transformation_classes", JSONArray(fields.map {
+                            it.transformationMethod?.javaClass?.simpleName ?: "none"
+                        })).put("fixed_public_probe_unchanged", JSONArray(fields.map { field ->
+                            val publicProbe = "public-capture-probe"
+                            field.transformationMethod?.getTransformation(publicProbe, field)?.toString() == publicProbe
+                        })))
+                }
+                if (masked) record("passphrase-masked")
             }
-            if (masked) record("passphrase-masked")
             mainNow { descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single().close() }
             await { passDone != null }
         }
-        java.io.File(directory, "metrics-$profile.json").writeText(metrics.toString(2))
+        if (polishAppearance != null) {
+            await { !activity.nativeVault.isBusy && !AndroidVaultStorageGate.process.hasForeignOwner(null) &&
+                !AndroidVaultStorageGate.process.removalPending }
+            var retirementDone: Result<VaultRetirementOutcome>? = null
+            mainNow { activity.presentRetirement("96".repeat(32)) { retirementDone = it } }
+            await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
+            record("remove-native-confirmation")
+            click(activity, "Keep wallet")
+            await { retirementDone != null && descendants(activity.window.decorView).none { it is AndroidRetirementOverlay } }
+            check(retirementDone!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
+        }
+        java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
         report.putString("polishCatalogDirectory", directory.absolutePath)
         report.putBoolean("publicFixtureOnly", true)
         report.putBoolean("osAuthenticationEstablished", false)

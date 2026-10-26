@@ -6,11 +6,13 @@ class ScrollAffordance extends StatefulWidget {
     this.controller,
     required this.builder,
     this.fadeEnabled = true,
+    this.expand = true,
   });
 
   final ScrollController? controller;
   final Widget Function(ScrollController) builder;
   final bool fadeEnabled;
+  final bool expand;
 
   @override
   State<ScrollAffordance> createState() => _ScrollAffordanceState();
@@ -102,7 +104,7 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
         },
         child: Stack(
           key: _viewportKey,
-          fit: StackFit.expand,
+          fit: widget.expand ? StackFit.expand : StackFit.loose,
           children: [
             Scrollbar(
               controller: _controller,

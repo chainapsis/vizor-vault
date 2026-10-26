@@ -92,6 +92,10 @@ enum IOSVaultAccountName {
   }
 }
 
+enum IOSVaultAvatar: String, CaseIterable {
+  case pine, mountain, moon, reeds, cairn, fern
+}
+
 /// Display-only metadata. `bindFresh` replaces the vault generation before an
 /// old alias is removed, so interrupted cleanup cannot attach it to a new vault.
 final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
@@ -101,6 +105,7 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
   private let qrFault: (IOSQrAutoCloseStoreFaultPoint) throws -> Void
   private var identityURL: URL { directory.appendingPathComponent("identity.v1") }
   private var aliasURL: URL { directory.appendingPathComponent("account-name.v1") }
+  private var avatarURL: URL { directory.appendingPathComponent("account-avatar") }
   private var setupURL: URL { directory.appendingPathComponent("setup-metadata.v1") }
   private var qrAutoCloseURL: URL { directory.appendingPathComponent("qr-auto-close.v1") }
 
@@ -121,6 +126,7 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
     let identity = try IOSVaultPresentationIdentity(network: .mainnet, generation: random())
     try write(identityURL, bytes: IdentityCodec.encode(identity))
     try? removeItem(aliasURL)
+    try? removeItem(avatarURL)
     try? removeItem(setupURL)
     if let setup { try write(setupURL, bytes: SetupCodec.encode(identity, metadata: setup)) }
     try syncDirectory()
@@ -152,6 +158,35 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
     }
     try write(aliasURL, bytes: AliasCodec.encode(identity, name: name))
     return name
+  }
+
+  func avatarIdentity() throws -> IOSVaultPresentationIdentity? {
+    var info = stat()
+    if lstat(directory.path, &info) != 0 {
+      if errno == ENOENT { return nil }
+      throw IOSPresentationFailure.storage
+    }
+    try validateDirectoryForQrPreference()
+    return try openExisting()
+  }
+
+  func readAvatar(identity: IOSVaultPresentationIdentity) throws -> IOSVaultAvatar? {
+    try validateDirectoryForQrPreference()
+    try requireCurrent(identity)
+    guard let bytes = try read(avatarURL, maximum: AvatarCodec.bytes) else { return nil }
+    return try AvatarCodec.decode(bytes, identity: identity)
+  }
+
+  func writeAvatar(identity: IOSVaultPresentationIdentity, value: IOSVaultAvatar) throws -> IOSVaultAvatar {
+    try validateDirectoryForQrPreference()
+    try requireCurrent(identity)
+    var info = stat()
+    if lstat(avatarURL.path, &info) == 0 {
+      guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+            info.st_nlink == 1, info.st_mode & 0o077 == 0 else { throw IOSPresentationFailure.storage }
+    } else if errno != ENOENT { throw IOSPresentationFailure.storage }
+    try write(avatarURL, bytes: AvatarCodec.encode(identity, avatar: value))
+    return value
   }
 
   func readSetup(identity: IOSVaultPresentationIdentity) throws -> IOSVaultSetupMetadata? {
@@ -206,6 +241,7 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
     // a leftover generation-bound setup record cannot attach to another vault.
     if FileManager.default.fileExists(atPath: identityURL.path) { try removeItem(identityURL) }
     if FileManager.default.fileExists(atPath: aliasURL.path) { try removeItem(aliasURL) }
+    try? removeItem(avatarURL)
     if FileManager.default.fileExists(atPath: setupURL.path) { try? removeItem(setupURL) }
     if FileManager.default.fileExists(atPath: directory.path) { try syncDirectory() }
   }
@@ -363,6 +399,22 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
             let name = String(data: data.subdata(in: 43..<(43 + length)), encoding: .utf8),
             IOSVaultAccountName.canonical(name) == name else { throw IOSPresentationFailure.storage }
       return name
+    }
+  }
+
+  private enum AvatarCodec {
+    static let magic = Data("VZPREFV1".utf8), bytes = 74
+    static func encode(_ identity: IOSVaultPresentationIdentity, avatar: IOSVaultAvatar) -> Data {
+      let ordinal = UInt8(IOSVaultAvatar.allCases.firstIndex(of: avatar)!)
+      var body = magic + Data([1]) + identity.generation + Data([ordinal])
+      body += Data(SHA256.hash(data: body)); return body
+    }
+    static func decode(_ data: Data, identity: IOSVaultPresentationIdentity) throws -> IOSVaultAvatar? {
+      guard data.count == bytes, data.prefix(8) == magic, data[8] == 1,
+            Data(SHA256.hash(data: data.prefix(bytes - 32))) == data.suffix(32),
+            Int(data[41]) < IOSVaultAvatar.allCases.count else { throw IOSPresentationFailure.storage }
+      guard data.subdata(in: 9..<41) == identity.generation else { return nil }
+      return IOSVaultAvatar.allCases[Int(data[41])]
     }
   }
 
@@ -532,6 +584,11 @@ enum IOSPresentationRequest {
           let name = source["name"] as? String else { return nil }
     return IOSVaultAccountName.canonical(name)
   }
+  static func avatarWrite(_ value: Any?) -> IOSVaultAvatar? {
+    guard let source = value as? [String: Any], Set(source.keys) == ["version", "avatar"],
+          isVersionOne(source["version"]), let raw = source["avatar"] as? String else { return nil }
+    return IOSVaultAvatar(rawValue: raw)
+  }
   static func beginQR(_ value: Any?) -> (String, Bool)? {
     guard let source = value as? [String: Any], Set(source.keys) == ["version", "id", "boostBrightness"],
           isVersionOne(source["version"]),
@@ -558,5 +615,162 @@ enum IOSPresentationRequest {
   }
   private static func isId(_ id: String) -> Bool {
     id.count == 64 && id.unicodeScalars.allSatisfy { (48...57).contains($0.value) || (97...102).contains($0.value) }
+  }
+}
+
+
+/// App-wide, non-secret appearance. Independent of custody and selected account.
+enum IOSAppAppearance: String, CaseIterable {
+  case system, light, dark
+  var style: UIUserInterfaceStyle {
+    switch self { case .system: .unspecified; case .light: .light; case .dark: .dark }
+  }
+}
+
+enum IOSAppAppearanceCommand {
+  case read
+  case write(IOSAppAppearance)
+
+  static func parse(method: String, arguments: Any?) -> IOSAppAppearanceCommand? {
+    guard let map = arguments as? [String: Any],
+          let version = map["version"] as? NSNumber,
+          CFGetTypeID(version) != CFBooleanGetTypeID(),
+          !CFNumberIsFloatType(version), version.int64Value == 1 else { return nil }
+    switch method {
+    case "appAppearanceRead":
+      return Set(map.keys) == ["version"] ? .read : nil
+    case "appAppearanceWrite":
+      guard Set(map.keys) == ["version", "theme"],
+            let raw = map["theme"] as? String,
+            let theme = IOSAppAppearance(rawValue: raw) else { return nil }
+      return .write(theme)
+    default: return nil
+    }
+  }
+}
+
+final class IOSAppAppearanceStore {
+  static let shared = IOSAppAppearanceStore(defaults: .standard)
+  static let key = "vault_ui_theme"
+  private let defaults: UserDefaults
+
+  init(defaults: UserDefaults) { self.defaults = defaults }
+
+  func read() -> IOSAppAppearance {
+    defaults.string(forKey: Self.key).flatMap(IOSAppAppearance.init(rawValue:)) ?? .system
+  }
+
+  func write(_ theme: IOSAppAppearance) -> Bool {
+    defaults.set(theme.rawValue, forKey: Self.key)
+    return read() == theme
+  }
+
+  func apply(to window: UIWindow) {
+    precondition(Thread.isMainThread)
+    let style = read().style
+    if window.overrideUserInterfaceStyle != style { window.overrideUserInterfaceStyle = style }
+    window.backgroundColor = IOSRecoveryStyle.ground
+  }
+
+  func applyToWindows() {
+    precondition(Thread.isMainThread)
+    for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+      scene.windows.forEach { apply(to: $0) }
+    }
+  }
+}
+
+
+struct IOSAvatarContext: Equatable {
+  enum Kind: Equatable { case base, hidden }
+  let network: IOSVaultNetwork
+  let networkEpoch: UInt64
+  let kind: Kind
+  let foreground: IOSLifecycleGate.Ticket
+  let admission: IOSRustAdmission.Ticket
+}
+
+/// Bounded display metadata; hidden reads never obtain the base store or inventory.
+final class IOSVaultAvatarChannel {
+  typealias Completion = (Result<[String: Any], IOSPresentationFailure>) -> Void
+  private let capture: () -> IOSAvatarContext?
+  private let admission: IOSRustAdmission
+  private let gate: IOSVaultStorageGate
+  private let inventoryLocked: () -> Bool
+  private let store: () -> IOSVaultPresentationStore
+  private let worker: (@escaping () -> Void) -> Void
+  private let main: (@escaping () -> Void) -> Void
+
+  init(capture: @escaping () -> IOSAvatarContext?, admission: IOSRustAdmission,
+       gate: IOSVaultStorageGate, inventoryLocked: @escaping () -> Bool,
+       store: @escaping () -> IOSVaultPresentationStore,
+       worker: @escaping (@escaping () -> Void) -> Void,
+       main: @escaping (@escaping () -> Void) -> Void) {
+    self.capture = capture; self.admission = admission; self.gate = gate
+    self.inventoryLocked = inventoryLocked; self.store = store; self.worker = worker; self.main = main
+  }
+
+  @discardableResult
+  func handle(method: String, arguments: Any?, completion: @escaping Completion) -> Bool {
+    guard method == "vaultAvatarRead" || method == "vaultAvatarWrite" else { return false }
+    let writing = method == "vaultAvatarWrite"
+    let requested = writing ? IOSPresentationRequest.avatarWrite(arguments) : nil
+    guard writing ? requested != nil : IOSPresentationRequest.read(arguments) else {
+      completion(.failure(.invalid)); return true
+    }
+    do {
+      guard let context = capture() else { completion(.failure(.unavailable)); return true }
+      let observation = try gate.acquireObservation()
+      func current() -> Bool {
+        observation.isCurrent && admission.isCurrent(context.admission) && capture() == context
+      }
+      guard current() else { observation.close(); completion(.failure(.unavailable)); return true }
+      if context.kind == .hidden {
+        defer { observation.close() }
+        if writing { completion(.failure(.unavailable)) }
+        else { completion(.success(reply(context, avatar: nil))) }
+        return true
+      }
+      let selectedStore: IOSVaultPresentationStore
+      let generation: Data?
+      do {
+        selectedStore = store()
+        generation = try selectedStore.avatarIdentity()?.generation
+      } catch {
+        observation.close(); completion(.failure(.storage)); return true
+      }
+      worker {
+        let locked = observation.isCurrent && self.inventoryLocked()
+        self.main {
+          defer { observation.close() }
+          do {
+            guard current(), locked else { completion(.failure(.unavailable)); return }
+            let value: Result<(IOSVaultAvatar?, Data), Error>? = self.admission.dispatch(context.admission) {
+              Result {
+                let identity = try selectedStore.avatarIdentity()
+                guard identity?.generation == generation else { throw IOSPresentationFailure.unavailable }
+                let bound = try identity ?? selectedStore.bootstrapExisting()
+                let avatar: IOSVaultAvatar?
+                if let requested { avatar = try selectedStore.writeAvatar(identity: bound, value: requested) }
+                else { avatar = try selectedStore.readAvatar(identity: bound) }
+                return (avatar, bound.generation)
+              }
+            }
+            guard let value else { completion(.failure(.unavailable)); return }
+            let (avatar, boundGeneration) = try value.get()
+            guard current(), try selectedStore.avatarIdentity()?.generation == boundGeneration else {
+              completion(.failure(.unavailable)); return
+            }
+            completion(.success(self.reply(context, avatar: avatar)))
+          } catch let failure as IOSPresentationFailure { completion(.failure(failure)) }
+          catch { completion(.failure(.storage)) }
+        }
+      }
+    } catch { completion(.failure(.storage)) }
+    return true
+  }
+
+  private func reply(_ context: IOSAvatarContext, avatar: IOSVaultAvatar?) -> [String: Any] {
+    ["version": 1, "network": context.network == .mainnet ? 0 : 1, "avatar": avatar?.rawValue ?? NSNull()]
   }
 }

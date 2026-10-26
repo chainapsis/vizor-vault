@@ -9,6 +9,8 @@ import 'package:flutter/widgets.dart';
 
 import '../data/account_service.dart';
 import '../data/account_display_name.dart';
+import '../data/account_avatar.dart';
+import 'account_avatar_controller.dart';
 import '../data/address_service.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
@@ -215,6 +217,7 @@ class AppController extends ChangeNotifier {
     RetirementService? retirementService,
     AccountService? accountService,
     AccountDisplayNameStore? accountDisplayNameStore,
+    AccountAvatarStore? accountAvatarStore,
     SetupMetadataService? setupMetadataService,
     SharedSpendService? sharedSpendService,
     CameraService? requestCameraService,
@@ -268,6 +271,12 @@ class AppController extends ChangeNotifier {
         _accountNameMutationFailed,
       ),
     )..addListener(_forwardAccountNameChange);
+    accountAvatars = AccountAvatarController(
+      accountAvatarStore ?? PlatformAccountAvatarStore(),
+      canUse: () =>
+          !_disposed && _active && hasLockedVault &&
+          _walletContext == WalletContextKind.base,
+    )..addListener(_forwardAccountNameChange);
     signer.addListener(_forwardSignerChange);
     qrAutoClose.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
@@ -286,6 +295,7 @@ class AppController extends ChangeNotifier {
   final VaultController signer;
   final QrAutoCloseController qrAutoClose;
   late final AccountDisplayNameController accountNames;
+  late final AccountAvatarController accountAvatars;
   final SharedRequestController requests;
   final AddressController addresses;
   late final UnifiedScanController unified;
@@ -503,6 +513,7 @@ class AppController extends ChangeNotifier {
     networkTargetLabel = target == 2
         ? AppNetworkTarget.testnet
         : AppNetworkTarget.mainnet;
+    _settingsNamePresentation = null;
     ++_inventoryEpoch;
     inventoryBusy = false;
     ++_walletContextEpoch;
@@ -665,6 +676,8 @@ class AppController extends ChangeNotifier {
   var _inventoryEpoch = 0;
   var _accountNameEpoch = 0;
   var _accountNameAvailable = false;
+  ({AccountDisplayName name, int networkEpoch})?
+      _settingsNamePresentation;
   VaultSetupMetadata? setupMetadata;
   bool setupMetadataKnown = false;
   bool connectionIntroductionPending = false;
@@ -714,6 +727,30 @@ class AppController extends ChangeNotifier {
       stage == AppStage.shell &&
       !addresses.hasOwner &&
       _walletContext != WalletContextKind.unavailable;
+  AccountAvatar? get accountAvatar => accountAvatars.value;
+  bool get canEditAccountAvatar =>
+      !busy && !accountNames.busy && !accountAvatars.saving &&
+      stage == AppStage.shell && accountAvatars.allowed;
+
+  Future<void> refreshAccountAvatar() async {
+    if (canEditAccountAvatar) await accountAvatars.load();
+  }
+
+  /// Acknowledged Settings paint only; never an edit or signing admission.
+  AccountDisplayName? get settingsAccountNamePresentation {
+    final snapshot = _settingsNamePresentation;
+    if (snapshot == null || _disposed || !_active ||
+        stage != AppStage.shell || !hasLockedVault ||
+        _walletContext != WalletContextKind.base ||
+        snapshot.networkEpoch != signerNetworkState.epoch ||
+        accountNames.busy || inventoryBusy || networkBusy ||
+        passphraseBusy || recoveryBusy || _retirementAttempt != null ||
+        custodyFault != null || _setupCleanupFault || _establishedInventoryFault) {
+      return null;
+    }
+    return snapshot.name;
+  }
+
   bool get accountNameAvailable =>
       _accountNameAvailable && hasViewingContext && !hasPassphraseWallet;
   AccountDisplayName get accountDisplayName => hasPassphraseWallet
@@ -1143,6 +1180,7 @@ class AppController extends ChangeNotifier {
     bool authenticate = false,
   }) async {
     final route = _state.stamp;
+    _settingsNamePresentation = null;
     final epoch = ++_inventoryEpoch;
     final routeOnLoad =
         stage == AppStage.loading || stage == AppStage.storageBlocked;
@@ -1364,11 +1402,13 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> _loadPresentationForVerifiedVault() async {
+    _settingsNamePresentation = null;
     final epoch = ++_accountNameEpoch;
     _accountNameAvailable = false;
     setupMetadataKnown = false;
     setupMetadata = null;
     notifyListeners();
+    unawaited(accountAvatars.load());
     var loaded = false;
     try {
       await accountNames.load();
@@ -1401,7 +1441,18 @@ class AppController extends ChangeNotifier {
   void _invalidateAccountName({
     bool notify = false,
     bool preserveHomePresentation = false,
+    bool preserveAvatarPresentation = false,
+    bool preserveSettingsNamePresentation = false,
   }) {
+    if (!preserveSettingsNamePresentation) {
+      _settingsNamePresentation = null;
+    } else if (_accountNameAvailable && !accountNames.busy) {
+      _settingsNamePresentation = (
+        name: accountNames.value,
+        networkEpoch: signerNetworkState.epoch,
+      );
+    }
+    accountAvatars.invalidate(preservePresentation: preserveAvatarPresentation);
     if (!preserveHomePresentation) _clearHomePresentation();
     ++_accountNameEpoch;
     _accountNameAvailable = false;
@@ -1475,6 +1526,10 @@ class AppController extends ChangeNotifier {
       // No base label or viewing action follows an unavailable native result.
     }
     if (!_disposed && epoch == _walletContextEpoch) {
+      if (context != _walletContext || context != WalletContextKind.base) {
+        _settingsNamePresentation = null;
+        accountAvatars.invalidate();
+      }
       _walletContext = context;
       if (_passphraseMessageContext != null &&
           _passphraseMessageContext != context) {
@@ -1503,6 +1558,8 @@ class AppController extends ChangeNotifier {
     var readReturn = ProtectedReadReturn.notAttempted;
 
     _walletContext = WalletContextKind.unavailable;
+    _settingsNamePresentation = null;
+    accountAvatars.invalidate();
     passphraseMessage = null;
     _passphraseMessageContext = null;
     _newPrivateRoute();
@@ -1922,7 +1979,20 @@ class AppController extends ChangeNotifier {
         endsPassphraseContext: actualBackground,
       );
       _backgrounded |= actualBackground;
-      _invalidateAccountName(preserveHomePresentation: true);
+      _invalidateAccountName(
+        preserveHomePresentation: true,
+        preserveAvatarPresentation:
+            credentialPause && !actualBackground &&
+            _walletContext == WalletContextKind.base &&
+            !passphraseBusy && !recoveryBusy && _retirementAttempt == null &&
+            custodyFault == null && !_setupCleanupFault,
+        preserveSettingsNamePresentation:
+            credentialPause && !actualBackground && stage == AppStage.shell &&
+            _walletContext == WalletContextKind.base &&
+            !networkBusy && !inventoryBusy && !accountNames.busy &&
+            !passphraseBusy && !recoveryBusy && _retirementAttempt == null &&
+            custodyFault == null && !_setupCleanupFault,
+      );
       if (!networkBusy &&
           !qrAutoClose.hasCredentialHandoff &&
           !_inventoryAuthenticating &&
@@ -3014,6 +3084,7 @@ class AppController extends ChangeNotifier {
   }
 
   void _forwardAccountNameChange() {
+    if (accountNames.busy) _settingsNamePresentation = null;
     if (!_disposed) notifyListeners();
   }
 
@@ -3076,6 +3147,8 @@ class AppController extends ChangeNotifier {
     signer.removeListener(_forwardSignerChange);
     qrAutoClose.removeListener(_forwardAccountNameChange);
     qrAutoClose.dispose();
+    accountAvatars.removeListener(_forwardAccountNameChange);
+    accountAvatars.dispose();
     accountNames.removeListener(_forwardAccountNameChange);
     accountNames.dispose();
     requests.removeListener(_forwardSignerChange);

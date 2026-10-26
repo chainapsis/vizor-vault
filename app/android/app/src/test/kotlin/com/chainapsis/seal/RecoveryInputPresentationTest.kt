@@ -42,6 +42,12 @@ class RecoveryInputPresentationTest {
     @Test fun invalidConfirmationInputReturnsToOrdinaryGuidanceAfterEditing() = checkPresentation(true, false)
     @Test fun invalidConfirmationInputUsesDarkErrorInk() = checkPresentation(true, true)
 
+    @Test fun selectedLightInputPaletteOverridesDarkSystemWithoutLosingPrivacy() =
+        checkPresentation(false, true, AppAppearance.Theme.LIGHT)
+
+    @Test fun selectedDarkInputPaletteOverridesLightSystemWithoutLosingPrivacy() =
+        checkPresentation(false, false, AppAppearance.Theme.DARK)
+
     @Test fun passphraseOverlayUsesAlignedCopySurfaceAndPrivateFields() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
@@ -216,7 +222,7 @@ class RecoveryInputPresentationTest {
         assertEquals(parent.indexOfChild(timer) + 1, parent.indexOfChild(anchor))
     }
 
-    private fun checkPresentation(confirming: Boolean, dark: Boolean) {
+    private fun checkPresentation(confirming: Boolean, dark: Boolean, selectedTheme: AppAppearance.Theme? = null) {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
         val fontAssets = repositoryFontAssets()
@@ -226,6 +232,8 @@ class RecoveryInputPresentationTest {
             uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
                 if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
         }, activity.resources.displayMetrics)
+        selectedTheme?.let { AppAppearance.write(activity, it) }
+        val displayedDark = selectedTheme?.let { it == AppAppearance.Theme.DARK } ?: dark
         val native = SyntheticRecoveryNative()
         val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime,
             if (confirming) AndroidRecoverySession.Mode.CREATE else AndroidRecoverySession.Mode.RESTORE)
@@ -243,6 +251,10 @@ class RecoveryInputPresentationTest {
         overlay.present(root)
         try {
             val input = descendants(overlay).filterIsInstance<EditText>().single()
+            assertEquals(if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO,
+                activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
+            assertEquals(if (displayedDark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO,
+                input.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
             val initialTitle = descendants(overlay).filterIsInstance<TextView>().single {
                 if (confirming) it.text.startsWith("Enter word ") else it.text.startsWith("0 of 24")
             }
@@ -259,7 +271,7 @@ class RecoveryInputPresentationTest {
                     .single { it.text.toString() == "Confirm backup" }
                 assertFalse(protect.isEnabled)
                 assertEquals(1f, protect.alpha)
-                assertEquals(Color.parseColor(if (dark) "#98A5A5" else "#5E6C6F"),
+                assertEquals(Color.parseColor(if (displayedDark) "#98A5A5" else "#5E6C6F"),
                     protect.currentTextColor)
             }
             val ordinal = initialTitle.text.toString()
@@ -269,7 +281,7 @@ class RecoveryInputPresentationTest {
             assertEquals(ordinal, initialTitle.text.toString())
             val message = descendants(overlay).filterIsInstance<TextView>().single { it.text == errorCopy }
             assertEquals(View.VISIBLE, message.parent.let { it as View }.visibility)
-            assertEquals(Color.parseColor(if (dark) "#ED9FA7" else "#963E49"), message.currentTextColor)
+            assertEquals(Color.parseColor(if (displayedDark) "#ED9FA7" else "#963E49"), message.currentTextColor)
             val row = message.parent as ViewGroup
             assertSame(input.parent, row.parent)
             assertEquals((input.parent as ViewGroup).indexOfChild(input) + 1,

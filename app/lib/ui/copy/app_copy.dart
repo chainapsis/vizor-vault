@@ -13,6 +13,9 @@ abstract final class AppCopy {
   };
 
   static String message(AppMessage message) => switch (message) {
+    AppMessage.appearanceLoadFailed => 'Theme could not be loaded. Choose it again.',
+    AppMessage.appearanceSaveFailed => 'Theme could not be saved. Try again.',
+
     AppMessage.previewNativeCapabilityInspectionIsUnavailable =>
       'Native capability inspection is unavailable.',
     AppMessage.previewRequestRejectedOrNativeSessionUnavailable =>

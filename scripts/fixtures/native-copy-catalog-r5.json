@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Preserve the original 111-key byte oracle and add the exact accepted R5 native copy; no compatibility path or build-gate change.",
+  "priorManifestSha256": "3f4b94a11d3a33cf78279347cb881a4d06abc39c39f2daef4fd1039d32890729",
+  "priorSnapshotCommit": "6fe917560cff7afeba0a33e7431d14f668d06f44",
+  "sourceEvidenceCommit": "f0dcc01585215eb7b5408f06faae95af8dd7d066",
+  "sharedKeys": [
+    "native_passphrase_too_long_retry",
+    "native_passphrase_unlock_denied_retry",
+    "native_passphrase_unlock_unavailable"
+  ],
+  "platforms": {
+    "android": {
+      "usedKeys": [],
+      "entries": {}
+    },
+    "ios": {
+      "usedKeys": [
+        "native_close",
+        "native_passphrase_too_long_retry",
+        "native_passphrase_unlock_denied_retry",
+        "native_passphrase_unlock_unavailable"
+      ],
+      "entries": {
+        "native_passphrase_too_long_retry": {
+          "key": "native_passphrase_too_long_retry",
+          "value": "This passphrase is too long. Enter a shorter passphrase.",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "binding": "IOSNativeCopy.passphraseTooLongRetry",
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "This passphrase is too long. Enter a shorter passphrase."
+              }
+            ]
+          }
+        },
+        "native_passphrase_unlock_denied_retry": {
+          "key": "native_passphrase_unlock_denied_retry",
+          "value": "Your phone did not unlock this wallet. Try your passcode again.",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "binding": "IOSNativeCopy.passphraseUnlockDeniedRetry",
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Your phone did not unlock this wallet. Try your passcode again."
+              }
+            ]
+          }
+        },
+        "native_passphrase_unlock_unavailable": {
+          "key": "native_passphrase_unlock_unavailable",
+          "value": "Passcode access is unavailable. Close this screen and try again.",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "binding": "IOSNativeCopy.passphraseUnlockUnavailable",
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Passcode access is unavailable. Close this screen and try again."
+              }
+            ]
+          }
+        },
+        "native_close": {
+          "key": "native_close",
+          "value": "Close",
+          "sourceFiles": [
+            "app/ios/Runner/PassphraseViewController.swift"
+          ],
+          "binding": "IOSNativeCopy.close",
+          "publicArguments": [],
+          "baseEvidence": {
+            "mode": "literal",
+            "literals": [
+              {
+                "path": "app/ios/Runner/PassphraseViewController.swift",
+                "value": "Close"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "supersededBindings": {
+    "android": {},
+    "ios": {
+      "native_passphrase_too_long": "native_passphrase_too_long_retry"
+    }
+  },
+  "currentSourceSha256": {
+    "app/android/app/build.gradle.kts": "285306677dd4e921a5deec08ca20e6d7cdc857fd93ad5bed7b31489eec367fb4",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/MainActivity.kt": "743201bd35ab0a4f5a3bca68b9ddc69c7ffa44aa0ef470d192c6fb3fc7fc3e72",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/NativeCopy.kt": "25e7f3808a056b5b6b32171f4a1c7a0a47e2089465327dff8d1d911a8e9c348f",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/NativeSecretWordGrid.kt": "1f4fbf5d0e89ca22c2b9875d7ce2837250753d4a8b1e0333b5e957f1e549f441",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/PassphraseOverlay.kt": "57c71100cee0c784ba356811d05b3ab95c8f619cf223860f896c618c7c42c7cd",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/PhraseOverlay.kt": "694bb680a7d3cb6b6ae2f05713a9b8edef407ac718172932c1781dd8d401e91f",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/QrAutoClosePreferenceTransaction.kt": "424a972df8f047956a2c16a37b53a77b332a31f27d0e80eab3f87b44ac8b7523",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/RecoveryOverlay.kt": "c7d25da71788d367d3b7a3f3e4aa2cdd71b97dd4619a8102aafb0b6c1e4ccce2",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/RetirementOverlay.kt": "af1f0f6bc41dfdccdc0471b1e43c07ad0dd3da25969e05eea6e37876daf86592",
+    "app/android/app/src/main/kotlin/com/chainapsis/seal/VaultCoordinator.kt": "0b504456814d9449bc75f27806c8a002dda3c7d11deca5118cd6a6de18d8658c",
+    "app/android/app/src/main/res/values/strings.xml": "6d279c26731ea96e44bd51b1f01ab573fefd928b7338e7e2ceecf1ed7f810948",
+    "app/ios/Runner.xcodeproj/project.pbxproj": "9c338981afc3af21f1c130622039225a7546a11f3ac055c61b57d52423771fba",
+    "app/ios/Runner/Localizable.xcstrings": "0bbacee0d77ad4ee018c25d27238975de04b9c4bb9ede231000183503e2a3572",
+    "app/ios/Runner/NativeBridge.swift": "b1696c200ab277b4551d7863a74d2e88475a4ef601f338e8bfab51eabec99f13",
+    "app/ios/Runner/NativeCopy.swift": "e4adb672c4d6b10d0f5c57d00a5516523ad93d566607d297cd9d5554c588acd9",
+    "app/ios/Runner/PassphraseViewController.swift": "ef9947c9645069b2803097ae2eebb8bfec37e64a747fe8e727ed67b6ebb7784c",
+    "app/ios/Runner/PhraseViewController.swift": "1fca1e1b48342db9639745c91e71ed11c5154b3508c7c7f109eff5ab4e4efa26",
+    "app/ios/Runner/QrAutoClosePreferenceTransaction.swift": "8753c2ca848c2d8dfee12b94086e5cdf489158b5251e4ec7ae1695e36ac2e28a",
+    "app/ios/Runner/RecoveryViewController.swift": "30ca0ac45a276bbb16ca09e8fb7e54b30bfec2870456c6b3e48550a879c09eca",
+    "app/ios/Runner/RetirementViewController.swift": "95bb13744b745153669d7e31e7eb0e48130613c6caad6fc91e79253798a63eda",
+    "app/ios/Runner/VaultRetirement.swift": "b61506be906c0e0818a562ae7b886391b97460352375600e8a890feaeb95a96c",
+    "app/ios/Runner/VaultStore.swift": "ad25dd2b67c9dbf785c6fb55fdb18e95cfc2b05f53c8c91d1e1c0cb95054f0dd"
+  }
+}

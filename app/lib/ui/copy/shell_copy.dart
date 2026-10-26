@@ -5,6 +5,13 @@ import 'controller_messages.dart';
 
 /// Product-shell labels and templates. Preserve spacing and punctuation here.
 abstract final class ShellCopy {
+  static const changingQRSetting = 'Changing QR setting';
+  static const profileImage = 'Profile image';
+  static const defaultProfileImage = 'Default';
+  static const imageUnavailableTapToRetry = 'Image unavailable. Tap to retry.';
+  static const appearance = 'Appearance';
+  static const theme = 'Theme';
+
   static const vizorVault = 'Vizor Vault';
   static String? homeNotice(ControllerMessage? scan, AppMessage? recovery) =>
       scan != null

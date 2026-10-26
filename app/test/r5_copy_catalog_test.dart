@@ -1,0 +1,61 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_avatar.dart';
+import 'package:vault/data/app_appearance.dart';
+import 'package:vault/ui/copy/vault_copy.dart';
+
+void main() {
+  test(
+    'R5 avatar and appearance labels retain their accepted literal bytes',
+    () {
+      expect(AccountAvatar.values.map(ModelCopy.accountAvatarLabel).toList(), [
+        'Pine',
+        'Mountain',
+        'Moon',
+        'Reeds',
+        'Cairn',
+        'Fern',
+      ]);
+      expect(AppAppearance.values.map(ModelCopy.appAppearanceLabel).toList(), [
+        'System',
+        'Light',
+        'Dark',
+      ]);
+    },
+  );
+
+  test('R5 profile and theme copy retains the accepted screen literals', () {
+    expect(ScreenCopy.accountNameTitle, 'Account name');
+    expect(ScreenCopy.profileImage, 'Profile image');
+    expect(ShellCopy.profileImage, 'Profile image');
+    expect(
+      ScreenCopy.profileImageSaveFailed,
+      'Profile image could not be saved. Try again.',
+    );
+    expect(
+      ScreenCopy.profileImagesUnavailable,
+      'Profile images are unavailable in this wallet. Close this sheet to continue.',
+    );
+    expect(ScreenCopy.theme, 'Theme');
+    expect(ScreenCopy.savingTheme, 'Saving theme');
+    expect(ShellCopy.defaultProfileImage, 'Default');
+    expect(
+      ShellCopy.imageUnavailableTapToRetry,
+      'Image unavailable. Tap to retry.',
+    );
+    expect(ShellCopy.appearance, 'Appearance');
+    expect(ShellCopy.changingQRSetting, 'Changing QR setting');
+    expect(
+      AppCopy.message(AppMessage.appearanceLoadFailed),
+      'Theme could not be loaded. Choose it again.',
+    );
+    expect(
+      AppCopy.message(AppMessage.appearanceSaveFailed),
+      'Theme could not be saved. Try again.',
+    );
+  });
+
+  test('R5 name counter keeps both visible and accessibility text', () {
+    expect(ScreenCopy.accountNameCounter(5, 48), '5/48');
+    expect(ScreenCopy.accountNameCounterSemantics(5, 48), '5 of 48 characters');
+  });
+}

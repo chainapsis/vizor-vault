@@ -21,7 +21,7 @@ internal class AndroidRetirementOverlay(
     private val activity: Activity,
     private var confirm: (() -> Unit)?,
     private var cancel: (() -> Unit)?,
-) : FrameLayout(activity) {
+) : FrameLayout(AppAppearance.themedContext(activity)) {
     private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val ground = Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
     private val ink = Color.parseColor(if (dark) "#F2F1EA" else "#1F2B2D")
@@ -30,11 +30,11 @@ internal class AndroidRetirementOverlay(
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
-    private val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(24), dp(24), dp(32)) }
-    private val acknowledgment = CheckBox(activity)
-    private val primary = Button(activity)
-    private val cancelButton = Button(activity)
-    private val status = TextView(activity)
+    private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(24), dp(24), dp(32)) }
+    private val acknowledgment = CheckBox(context)
+    private val primary = Button(context)
+    private val cancelButton = Button(context)
+    private val status = TextView(context)
     private val title = text(resources.getString(R.string.native_retirement_title), 28f, semibold, ink).apply {
         isAccessibilityHeading = true
     }
@@ -55,7 +55,7 @@ internal class AndroidRetirementOverlay(
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
             setPadding(bars.left, bars.top, bars.right, bars.bottom); insets
         }
-        val scroll = ScrollView(activity).apply { isFillViewport = true; isSaveEnabled = false
+        val scroll = ScrollView(context).apply { isFillViewport = true; isSaveEnabled = false
             addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         column.addView(title)
@@ -158,7 +158,7 @@ internal class AndroidRetirementOverlay(
         cancelButton.background = nativeRecoveryControl(fill, ink, dp(14).toFloat(), dp(2))
     }
 
-    private fun text(value: String, size: Float, font: Typeface, color: Int) = TextView(activity).apply {
+    private fun text(value: String, size: Float, font: Typeface, color: Int) = TextView(context).apply {
         text = value; setTextSize(TypedValue.COMPLEX_UNIT_SP, size); typeface = font; setTextColor(color)
         gravity = Gravity.START; isSaveEnabled = false
     }

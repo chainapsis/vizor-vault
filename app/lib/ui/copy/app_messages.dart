@@ -1,5 +1,8 @@
 /// Presentation codes only; no authentication, custody or route authority.
 enum AppMessage {
+  appearanceLoadFailed,
+  appearanceSaveFailed,
+
   previewNativeCapabilityInspectionIsUnavailable,
   previewRequestRejectedOrNativeSessionUnavailable,
   previewCameraPermissionIsRequiredAllowItIn,

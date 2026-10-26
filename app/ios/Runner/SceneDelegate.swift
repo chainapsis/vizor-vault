@@ -11,6 +11,12 @@ class SceneDelegate: FlutterSceneDelegate {
     if let displayRevokedObserver { NotificationCenter.default.removeObserver(displayRevokedObserver) }
   }
 
+  override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+                      options connectionOptions: UIScene.ConnectionOptions) {
+    super.scene(scene, willConnectTo: session, options: connectionOptions)
+    if let window { IOSAppAppearanceStore.shared.apply(to: window) }
+  }
+
   override func sceneWillResignActive(_ scene: UIScene) {
     installPrivacyCover()
     NativeBridge.shared.willResignActive()

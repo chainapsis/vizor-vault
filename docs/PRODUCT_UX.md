@@ -4,6 +4,17 @@ This specification defines the proposed product experience of the Android/iOS of
 
 Ordinary single-transaction signing and basic wallet tasks are primary. [CORE_TRANSACTION_CONTRACT.md](CORE_TRANSACTION_CONTRACT.md) includes native ZIP-317 Max, self payments, multiple inputs, zero/multiple change and Immediate Orchard-to-Ironwood migration. Private scheduled migration and its Orchard denomination split are deferred pending phone-to-phone QR measurements; no standalone split entry is included in this MVP. Multiple recipients share that transaction contract. Independent batches and linked TEX remain separate, with TEX lower priority. Prototype routes never grant native capabilities or establish app acceptance.
 
+## Appearance setting
+
+Settings includes **Theme** with System (default), Light and Dark. One non-secret
+app-wide preference survives reopening and is shared across networks and wallet
+contexts. A selection changes Flutter only after native storage acknowledges it;
+a failed save keeps the previous acknowledged mode and offers retry. System
+follows the phone's appearance. Native private views and the opaque privacy
+cover use the app's selected colors without another authentication or a new
+private operation. Capture, concealment and cleanup rules are unchanged. OS
+credential prompts and keyboards are not app-owned color surfaces.
+
 ## QR screen setting
 
 **Close QR screens automatically** is OFF by default and applies to new QR
@@ -271,3 +282,8 @@ The current single-request schema, singular external-output review, mobile owner
 ### Native recovery-word presentation
 
 Recovery entry pins the active word above a numbered 24-word grid and keeps local suggestions beside the system keyboard. A unique prefix shows a dim completion that still needs Return or Space; ambiguous prefixes never advance automatically. After word 24, the same grid becomes an editable review with one bottom Restore wallet action. Checksum errors stay there for correction. Restore does not repeat the creation backup challenge. Creation, dice-base display and protected word viewing reuse the native grid, with fewer columns at large text and no smaller words. Authentication points, native-only custody, keyboard privacy, paste/capture handling and original expiry/cleanup rules remain unchanged.
+
+
+### Name and profile image
+
+Name and Profile image open the shared Settings bottom sheet. Edits stay in a local draft until Save succeeds; Cancel, Close or Back keeps the saved value. Use Account 0 updates only the name draft, and Save applies it. Profile image offers six bundled choices, with no image import. The base wallet shares its choice across Mainnet and Testnet. A passphrase wallet uses the default image and cannot select a base-wallet image. Home and Settings render the acknowledged choice; profile metadata never enters a QR payload.

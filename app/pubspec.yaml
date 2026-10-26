@@ -24,6 +24,7 @@ flutter:
     - assets/artwork/welcome-night.webp
     - assets/artwork/home-horizon-paper.webp
     - assets/artwork/home-horizon-night.webp
+    - assets/artwork/profile-avatars/
     - assets/marks/zcash-seal.webp
   fonts:
     - family: Geist

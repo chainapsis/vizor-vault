@@ -6,6 +6,11 @@ import Foundation
 /// out of this catalog. Template arguments are bounded public presentation
 /// values only.
 enum IOSNativeCopy {
+  static var close: String { text("native_close") }
+  static var passphraseTooLongRetry: String { text("native_passphrase_too_long_retry") }
+  static var passphraseUnlockDeniedRetry: String { text("native_passphrase_unlock_denied_retry") }
+  static var passphraseUnlockUnavailable: String { text("native_passphrase_unlock_unavailable") }
+
   private static func text(_ key: String) -> String {
     Bundle.main.localizedString(forKey: key, value: nil, table: "Localizable")
   }

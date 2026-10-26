@@ -1,3 +1,4 @@
+import 'copy/screen_copy.dart';
 import 'copy/shell_copy.dart';
 import 'copy/app_copy.dart';
 import 'copy/controller_copy.dart';
@@ -17,9 +18,12 @@ import '../data/signer_network.dart';
 import '../data/setup_metadata_service.dart';
 import 'account_screen.dart';
 import 'account_name_editor.dart';
+import 'account_avatar_picker.dart';
 import 'action_dock.dart';
 import 'address_screen.dart';
 import 'app_controller.dart';
+import 'app_appearance_controller.dart';
+import 'app_appearance_sheet.dart';
 import 'connection_state_controller.dart';
 import 'app_theme.dart';
 import 'qr_camera.dart';
@@ -38,6 +42,27 @@ import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'task_components.dart';
 import 'vault_entry_transition.dart';
+
+WidgetStateProperty<Color?>? _steadyPendingColor(
+  WidgetStateProperty<Color?>? color,
+) => color == null
+    ? null
+    : WidgetStateProperty.resolveWith(
+        (states) => color.resolve({...states}..remove(WidgetState.disabled)),
+      );
+
+ButtonStyle? _settingsBackStyle(
+  BuildContext context,
+  AppController controller,
+) {
+  if (!controller.qrAutoClose.changing && !controller.networkBusy) return null;
+  final style = Theme.of(context).iconButtonTheme.style;
+  return (style ?? const ButtonStyle()).copyWith(
+    foregroundColor:
+        _steadyPendingColor(style?.foregroundColor) ??
+        WidgetStatePropertyAll(Theme.of(context).colorScheme.onSurface),
+  );
+}
 
 class ProductShell extends StatefulWidget {
   const ProductShell({
@@ -296,7 +321,7 @@ class _ProductShellState extends State<ProductShell> {
             trailing: controller.requests.remainingRoundExitFence == null
                 ? null
                 : IconButton(
-                    tooltip: 'Close',
+                    tooltip: ScreenCopy.close,
                     onPressed: () =>
                         _requestRequestExit(controller.closeRequestReview),
                     icon: const Icon(Icons.close),
@@ -668,6 +693,7 @@ class MainShell extends StatelessWidget {
               context,
               leading: IconButton(
                 tooltip: ShellCopy.back,
+                style: _settingsBackStyle(context, controller),
                 onPressed: controller.busy || controller.accountNames.busy
                     ? null
                     : () => controller.selectSection(AppSection.home),
@@ -753,20 +779,33 @@ class HomeScreen extends StatelessWidget {
   );
 
   List<Widget> _content(BuildContext context) => [
-    HazeScopeLine(
-      labels: [
-        controller.hasLockedVault
-            ? (controller.homeAccountLabel ?? AppCopy.walletUnavailable)
-                  .replaceAll(ShellCopy.account0, ShellCopy.account0NonBreaking)
-            : ShellCopy.noWallet,
-        signerNetworkState.signerNetworkLabel,
-        if (controller.hasLockedVault && controller.homeAccessUnavailable)
-          ShellCopy.accessUnavailable,
+    Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (controller.hasLockedVault) ...[
+          AccountAvatarImage(avatar: controller.accountAvatar, size: 36),
+          const SizedBox(width: 12),
+        ],
+        Expanded(
+          child: HazeScopeLine(
+            labels: [
+              controller.hasLockedVault
+                  ? (controller.homeAccountLabel ?? AppCopy.walletUnavailable).replaceAll(
+                      ShellCopy.account0,
+                      ShellCopy.account0NonBreaking,
+                    )
+                  : ShellCopy.noWallet,
+              signerNetworkState.signerNetworkLabel,
+              if (controller.hasLockedVault && controller.homeAccessUnavailable)
+                ShellCopy.accessUnavailable,
+            ],
+            cautionLabels: {
+              if (kSignerNetwork == 'testnet') signerNetworkState.signerNetworkLabel,
+              if (controller.homeAccessUnavailable) ShellCopy.accessUnavailable,
+            },
+          ),
+        ),
       ],
-      cautionLabels: {
-        if (kSignerNetwork == 'testnet') signerNetworkState.signerNetworkLabel,
-        if (controller.homeAccessUnavailable) ShellCopy.accessUnavailable,
-      },
     ),
     const SizedBox(height: 16),
     _ConnectionWarning(state: connectionState),
@@ -1045,6 +1084,8 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _editingName = false;
+  bool _editingAvatar = false;
+  _SettingsVisuals? _idleVisuals;
   late final Future<AppVersionMetadata?> _version = AppVersionService().read();
   AppController get controller => widget.controller;
 
@@ -1056,11 +1097,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
-  Widget _qrAutoCloseSetting(BuildContext context) {
+  Widget _qrAutoCloseSetting(BuildContext context) => Stack(
+    children: [
+      _qrAutoCloseControl(context),
+      if (controller.qrAutoClose.changing)
+        PositionedDirectional(
+          end: 14,
+          bottom: 14,
+          child: Semantics(
+            label: ShellCopy.changingQRSetting,
+            liveRegion: true,
+            child: const SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        ),
+    ],
+  );
+
+  Widget _qrAutoCloseControl(BuildContext context) {
     const title = ShellCopy.closeQRScreensAutomatically;
     const description = ShellCopy.appliesToNewQRExchanges;
     final value = controller.qrAutoClose.enabled;
-    final switchTheme = SwitchTheme.of(context);
+    final switchTheme = _switchPaint(
+      context,
+      preserve: controller.networkBusy && !controller.qrAutoClose.changing,
+    );
     final onChanged =
         !controller.busy &&
             !controller.qrAutoClose.busy &&
@@ -1124,6 +1187,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     if (!mounted ||
         controller.busy ||
+        _editingName ||
         controller.accountNames.busy ||
         !controller.accountNameAvailable ||
         !controller.hasViewingContext ||
@@ -1133,6 +1197,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
     setState(() => _editingName = true);
+    try {
+      final saved = await showAccountNameEditorSheet(
+        context,
+        controller: controller.accountNames,
+      );
+      await _finishName(saved == true);
+    } finally {
+      if (mounted) setState(() => _editingName = false);
+    }
+  }
+
+  Future<void> _editAvatar() async {
+    if (!controller.canEditAccountAvatar || _editingAvatar) return;
+    _editingAvatar = true;
+    final version = controller.accountAvatars.contextVersion;
+    try {
+      if (!controller.accountAvatars.available) {
+        await controller.refreshAccountAvatar();
+      }
+      if (!mounted ||
+          !controller.canEditAccountAvatar ||
+          version != controller.accountAvatars.contextVersion ||
+          !controller.accountAvatars.available) {
+        return;
+      }
+      await showAccountAvatarSheet(
+        context,
+        controller: controller.accountAvatars,
+      );
+    } finally {
+      _editingAvatar = false;
+    }
   }
 
   Future<void> _finishName(bool saved) async {
@@ -1209,42 +1305,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => HazePage(
+  Widget build(BuildContext context) {
+    final pending = controller.qrAutoClose.changing || controller.networkBusy;
+    final visuals = pending
+        ? (_idleVisuals ?? _SettingsVisuals(controller))
+        : (_idleVisuals = _SettingsVisuals(controller));
+    final switchPaint = _switchPaint(
+      context,
+      preserve: controller.qrAutoClose.changing && !controller.networkBusy,
+    );
+    return _buildPage(context, visuals, switchPaint);
+  }
+
+  Widget _buildPage(
+    BuildContext context,
+    _SettingsVisuals visuals,
+    SwitchThemeData switchPaint,
+  ) => HazePage(
     child: ScrollAffordance(
       builder: (scroll) => ListView(
         controller: scroll,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         children: [
           _group(context, ShellCopy.account, [
-            if (_editingName &&
-                controller.hasLockedVault &&
-                controller.hasViewingContext &&
-                !controller.hasPassphraseWallet)
-              AccountNameEditor(
-                controller: controller.accountNames,
-                onFinished: _finishName,
-              )
-            else
-              HazeSettingsRow(
-                label: ShellCopy.name,
-                value: controller.hasPassphraseWallet
-                    ? controller.accountDisplayName.signingLabel
-                    : controller.accountNames.busy
-                    ? ShellCopy.loading
-                    : controller.accountNameAvailable
-                    ? controller.accountDisplayName.customLabel ??
-                          ShellCopy.account0
-                    : controller.hasLockedVault
-                    ? ShellCopy.couldnTLoadTapToRetry
-                    : ShellCopy.noWallet,
-                onTap:
-                    controller.busy ||
-                        controller.accountNames.busy ||
-                        controller.hasPassphraseWallet ||
-                        !controller.hasLockedVault
-                    ? null
-                    : _editName,
+            HazeSettingsRow(
+              label: ShellCopy.name,
+              value: visuals.name,
+              showChevron: visuals.nameAction,
+              onTap:
+                  controller.busy ||
+                      controller.accountNames.busy ||
+                      controller.hasPassphraseWallet ||
+                      !controller.hasLockedVault
+                  ? null
+                  : _editName,
+            ),
+            HazeSettingsRow(
+              key: const ValueKey('account-avatar-setting'),
+              label: ShellCopy.profileImage,
+              value: !controller.accountAvatars.allowed
+                  ? controller.hasPassphraseWallet
+                        ? ShellCopy.defaultProfileImage
+                        : controller.hasLockedVault
+                        ? ShellCopy.unavailable
+                        : ShellCopy.noWallet
+                  : controller.accountAvatars.available
+                  ? controller.accountAvatar?.label ?? ShellCopy.defaultProfileImage
+                  : controller.accountAvatars.loading
+                  ? ShellCopy.loading
+                  : ShellCopy.imageUnavailableTapToRetry,
+              trailing: AccountAvatarImage(
+                avatar: controller.accountAvatar,
+                size: 36,
               ),
+              showChevron: visuals.avatarAction,
+              onTap: controller.canEditAccountAvatar ? _editAvatar : null,
+            ),
             SwitchListTile.adaptive(
               key: const ValueKey('testnet-switch'),
               contentPadding: EdgeInsets.zero,
@@ -1253,9 +1369,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ? null
                   : const Text(ShellCopy.createOrRestoreYourWalletFirst),
               value: kSignerNetwork == 'testnet',
-              thumbColor: SwitchTheme.of(context).thumbColor,
-              trackColor: SwitchTheme.of(context).trackColor,
-              trackOutlineColor: SwitchTheme.of(context).trackOutlineColor,
+              thumbColor: switchPaint.thumbColor,
+              trackColor: switchPaint.trackColor,
+              trackOutlineColor: switchPaint.trackOutlineColor,
               onChanged: controller.canSwitchNetwork
                   ? (value) => unawaited(controller.switchNetwork(value))
                   : null,
@@ -1296,6 +1412,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
           ]),
+          if (AppAppearanceScope.maybeOf(context) case final appearance?)
+            _group(context, ShellCopy.appearance, [
+              HazeSettingsRow(
+                label: ShellCopy.theme,
+                value: appearance.label,
+                showChevron: true,
+                onTap:
+                    controller.busy ||
+                        controller.accountNames.busy ||
+                        appearance.busy
+                    ? null
+                    : () => showAppAppearanceSheet(context, appearance),
+              ),
+            ]),
           _group(context, ShellCopy.protection, [
             HazeSettingsRow(
               label: ShellCopy.protectedBy,
@@ -1324,10 +1454,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : () => unawaited(controller.qrAutoClose.load()),
               ),
           ]),
-          if (controller.hasLockedVault) ...[
+          if (visuals.hasVault) ...[
             _group(context, null, [
               HazeSettingsRow(
                 label: ShellCopy.viewRecoveryWords,
+                showChevron: visuals.wordsAction,
                 onTap:
                     controller.canViewRecoveryWords &&
                         !controller.accountNames.busy
@@ -1337,9 +1468,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ]),
             _group(context, null, [
               HazeSettingsRow(
-                label: controller.hasPassphraseWallet
+                label: visuals.passphraseSelected
                     ? ShellCopy.closePassphraseWallet
                     : ShellCopy.openAPassphraseWallet,
+                showChevron: visuals.passphraseAction,
                 onTap:
                     controller.canManagePassphraseWallet &&
                         !controller.accountNames.busy
@@ -1368,12 +1500,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ]),
-          if (controller.canOpenRetirement)
+          if (visuals.retirementVisible)
             _group(context, ShellCopy.danger, [
               HazeSettingsRow(
                 label: ShellCopy.removeWalletFromThisPhone,
                 destructive: true,
-                onTap: controller.accountNames.busy
+                showChevron: visuals.retirementAction,
+                onTap:
+                    controller.accountNames.busy ||
+                        !controller.canOpenRetirement
                     ? null
                     : controller.openRetirement,
               ),
@@ -1382,6 +1517,58 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     ),
   );
+
+  SwitchThemeData _switchPaint(BuildContext context, {required bool preserve}) {
+    final theme = SwitchTheme.of(context);
+    if (!preserve) return theme;
+    return theme.copyWith(
+      thumbColor: _steadyPendingColor(theme.thumbColor),
+      trackColor: _steadyPendingColor(theme.trackColor),
+      trackOutlineColor: _steadyPendingColor(theme.trackOutlineColor),
+    );
+  }
+}
+
+/// Public paint only. Every callback still uses the current admission guards.
+final class _SettingsVisuals {
+  _SettingsVisuals(AppController controller)
+    : hasVault = controller.hasLockedVault,
+      passphraseSelected = controller.hasPassphraseWallet,
+      nameAction =
+          !controller.busy &&
+          !controller.accountNames.busy &&
+          !controller.hasPassphraseWallet &&
+          controller.hasLockedVault,
+      avatarAction = controller.canEditAccountAvatar,
+      wordsAction =
+          controller.canViewRecoveryWords && !controller.accountNames.busy,
+      passphraseAction =
+          controller.canManagePassphraseWallet && !controller.accountNames.busy,
+      retirementVisible = controller.canOpenRetirement,
+      retirementAction =
+          controller.canOpenRetirement && !controller.accountNames.busy,
+      name = controller.hasPassphraseWallet
+          ? ModelCopy.accountLabel(controller.accountDisplayName)
+          : controller.accountNames.busy
+          ? ShellCopy.loading
+          : controller.accountNameAvailable
+          ? controller.accountDisplayName.customLabel ?? ShellCopy.account0
+          : (controller.settingsAccountNamePresentation == null
+                  ? null
+                  : controller.settingsAccountNamePresentation!.customLabel ?? ModelCopy.account0) ??
+              (controller.hasLockedVault
+                  ? ShellCopy.couldnTLoadTapToRetry
+                  : ShellCopy.noWallet);
+
+  final bool hasVault,
+      passphraseSelected,
+      nameAction,
+      avatarAction,
+      wordsAction,
+      passphraseAction,
+      retirementVisible,
+      retirementAction;
+  final String name;
 }
 
 class _CapabilityReport extends StatelessWidget {

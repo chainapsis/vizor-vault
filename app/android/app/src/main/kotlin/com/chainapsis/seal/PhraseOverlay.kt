@@ -27,7 +27,7 @@ internal class AndroidPhraseOverlay(
     private val coordinator: AndroidVaultCoordinator,
     private val foreground: () -> Boolean,
     private var completion: ((Result<Unit>) -> Unit)?,
-) : FrameLayout(activity), AutoCloseable {
+) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     private val deadline = SystemClock.elapsedRealtime() + 120_000
     private val dictionary = consumeRecoveryDictionary(NativeBridge.vaultDictionary())
     private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -41,9 +41,9 @@ internal class AndroidPhraseOverlay(
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
-    private val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
-    private val scroll = ScrollView(activity)
+    private val scroll = ScrollView(context)
     private var words: AndroidPhraseWords? = null
     private var phraseHeading: TextView? = null
     private var closing = false
@@ -170,7 +170,7 @@ internal class AndroidPhraseOverlay(
         override fun word(): String? = words?.wordIndex(position)?.let { dictionary[it] }
     }
 
-    private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = TextView(activity).apply {
+    private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = TextView(context).apply {
         text = value; textSize = size; typeface = face; setTextColor(ink)
         setPadding(0, dp(top), 0, 0); setLineSpacing(0f, 1.2f)
         isSaveEnabled = false; setTextIsSelectable(false)
@@ -178,7 +178,7 @@ internal class AndroidPhraseOverlay(
     private fun heading(value: String) = text(value, 28f, semibold, heading, 0).apply {
         isAccessibilityHeading = true
     }
-    private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(activity).apply {
+    private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(context).apply {
         text = label; textSize = 16f; typeface = medium; isAllCaps = false
         setTextColor(if (filled) buttonInk else heading)
         backgroundTintList = null

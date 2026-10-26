@@ -1,8 +1,102 @@
 import Flutter
 import XCTest
+import CryptoKit
 @testable import Runner
 
 final class PresentationPreferencesTests: XCTestCase {
+  func testAvatarAllSixChoicesReopenWithoutChangingNameSetupOrQrPreference() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root, random: { Data(repeating: 1, count: 32) })
+    let identity = try store.bindFresh(setup: IOSVaultSetupMetadata(origin: .created, month: "2026-10"))
+    _ = try store.writeName(identity: identity, value: "Public wallet")
+    _ = store.enableQrAutoClose()
+    let preserved = try ["identity.v1", "account-name.v1", "setup-metadata.v1", "qr-auto-close.v1"].map {
+      ($0, try Data(contentsOf: root.appendingPathComponent($0)))
+    }
+    XCTAssertNil(try store.readAvatar(identity: identity))
+    for avatar in IOSVaultAvatar.allCases {
+      XCTAssertEqual(try store.writeAvatar(identity: identity, value: avatar), avatar)
+      XCTAssertEqual(try IOSVaultPresentationStore(directory: root).readAvatar(identity: identity), avatar)
+    }
+    for (name, data) in preserved { XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(name)), data) }
+    XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: root.path).contains { $0.hasSuffix(".tmp") })
+  }
+
+  func testAvatarUnlinkFailureCannotBlockFreshIdentityOrRemoval() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    var generation: UInt8 = 1
+    let store = IOSVaultPresentationStore(directory: root, removeItem: { url in
+      if url.lastPathComponent == "account-avatar" { throw IOSPresentationFailure.storage }
+      try FileManager.default.removeItem(at: url)
+    }, random: { Data(repeating: generation, count: 32) })
+    let first = try store.bindFresh(); _ = try store.writeAvatar(identity: first, value: .moon)
+    generation = 2; let second = try store.bindFresh()
+    XCTAssertNil(try store.readAvatar(identity: second))
+    XCTAssertThrowsError(try store.readAvatar(identity: first))
+    XCTAssertThrowsError(try store.writeAvatar(identity: first, value: .pine))
+    _ = try store.writeAvatar(identity: second, value: .fern)
+    try store.clear(); XCTAssertNil(try store.openExisting())
+    generation = 3; let third = try store.bindFresh()
+    XCTAssertNil(try store.readAvatar(identity: third))
+  }
+
+  func testAvatarRejectsMalformedOversizedAndUnknownChoicesButCanReplaceCorruptMetadata() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root)
+    let identity = try store.bindFresh(); _ = try store.writeAvatar(identity: identity, value: .pine)
+    let path = root.appendingPathComponent("account-avatar")
+    let valid = try Data(contentsOf: path)
+    var unknown = valid; unknown[41] = 255
+    unknown.replaceSubrange(42..<74, with: Data(SHA256.hash(data: unknown.prefix(42))))
+    var corrupt = valid; corrupt[5] ^= 1
+    for bytes in [Data(), Data(valid.dropLast()), valid + Data([0]), corrupt, unknown] {
+      try bytes.write(to: path)
+      XCTAssertThrowsError(try store.readAvatar(identity: identity))
+    }
+    _ = try store.writeAvatar(identity: identity, value: .cairn)
+    XCTAssertEqual(try store.readAvatar(identity: identity), .cairn)
+  }
+
+  func testAvatarRejectsASymlinkedPresentationRootBeforeReadingIdentity() throws {
+    let outer = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: outer) }
+    let real = outer.appendingPathComponent("real"), proxy = outer.appendingPathComponent("proxy")
+    let store = IOSVaultPresentationStore(directory: real)
+    let identity = try store.bindFresh(); _ = try store.writeAvatar(identity: identity, value: .pine)
+    try FileManager.default.createSymbolicLink(at: proxy, withDestinationURL: real)
+    let unsafe = IOSVaultPresentationStore(directory: proxy)
+    XCTAssertThrowsError(try unsafe.avatarIdentity())
+    XCTAssertThrowsError(try unsafe.readAvatar(identity: identity))
+    XCTAssertThrowsError(try unsafe.writeAvatar(identity: identity, value: .moon))
+    XCTAssertEqual(try store.readAvatar(identity: identity), .pine)
+  }
+
+  func testAvatarRejectsSymlinksDirectoriesAndUnsafePermissions() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root)
+    let identity = try store.bindFresh()
+    let path = root.appendingPathComponent("account-avatar")
+    let sentinel = root.appendingPathComponent("sentinel")
+    try Data([7]).write(to: sentinel)
+    try FileManager.default.createSymbolicLink(at: path, withDestinationURL: sentinel)
+    XCTAssertThrowsError(try store.readAvatar(identity: identity))
+    XCTAssertThrowsError(try store.writeAvatar(identity: identity, value: .pine))
+    XCTAssertEqual(try Data(contentsOf: sentinel), Data([7]))
+    try FileManager.default.removeItem(at: path)
+    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+    XCTAssertThrowsError(try store.readAvatar(identity: identity))
+    XCTAssertThrowsError(try store.writeAvatar(identity: identity, value: .pine))
+    try FileManager.default.removeItem(at: path)
+    _ = try store.writeAvatar(identity: identity, value: .pine)
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
+    XCTAssertThrowsError(try store.readAvatar(identity: identity))
+    XCTAssertThrowsError(try store.writeAvatar(identity: identity, value: .pine))
+  }
+
   func testOneCustodyPresentationPreservesNameBackupAndUnownedDirectories() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -252,4 +346,136 @@ private final class FakeEffects: IOSQrPresentationEffects {
   var begins = 0, ends = 0
   func begin(id: String, boostBrightness: Bool) throws -> Snapshot { begins += 1; return Snapshot() }
   func end(_ snapshot: Snapshot) { ends += 1 }
+}
+
+
+private final class AvatarChannelFixture {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let admission = IOSRustAdmission(), gate = IOSVaultStorageGate(), lifecycle = IOSLifecycleGate()
+  let store: IOSVaultPresentationStore
+  var context: IOSAvatarContext?
+  var inventory = true, storeCalls = 0, inventoryCalls = 0
+  var jobs: [() -> Void] = [], replies: [() -> Void] = []
+  var outcomes: [Result<[String: Any], IOSPresentationFailure>] = []
+  lazy var channel = IOSVaultAvatarChannel(capture: { [unowned self] in
+    guard let context, lifecycle.isCurrent(context.foreground) else { return nil }
+    return context
+  }, admission: admission, gate: gate, inventoryLocked: { [unowned self] in
+    inventoryCalls += 1; return inventory
+  }, store: { [unowned self] in storeCalls += 1; return store },
+    worker: { [unowned self] in jobs.append($0) }, main: { [unowned self] in replies.append($0) })
+  init() throws {
+    store = IOSVaultPresentationStore(directory: root, random: { Data(repeating: 1, count: 32) })
+    _ = try store.bindFresh()
+    lifecycle.didBecomeActive(); setContext()
+  }
+  deinit { try? FileManager.default.removeItem(at: root) }
+  func setContext(network: IOSVaultNetwork = .mainnet, epoch: UInt64 = 1, kind: IOSAvatarContext.Kind = .base) {
+    context = IOSAvatarContext(network: network, networkEpoch: epoch, kind: kind,
+      foreground: lifecycle.ticketIfActive()!, admission: admission.ticket())
+  }
+  @discardableResult func call(_ method: String = "vaultAvatarRead", _ arguments: Any = ["version": 1]) -> Bool {
+    channel.handle(method: method, arguments: arguments) { [unowned self] in outcomes.append($0) }
+  }
+  func finish() { jobs.removeFirst()(); replies.removeFirst()() }
+}
+
+final class AvatarChannelTests: XCTestCase {
+  func testExactArgumentsAreValidatedBeforeAnyNativeContextOrStoreWork() throws {
+    let fixture = try AvatarChannelFixture()
+    XCTAssertFalse(fixture.call("other"))
+    for arguments: [String: Any] in [
+      ["version": true, "avatar": "pine"], ["version": 1.0, "avatar": "pine"],
+      ["version": 1, "avatar": "../pine"], ["version": 1, "avatar": ""],
+      ["version": 1, "avatar": NSNull()], ["version": 1, "avatar": "other"],
+      ["version": 1, "avatar": "pine", "network": 0],
+    ] {
+      XCTAssertTrue(fixture.call("vaultAvatarWrite", arguments))
+      if case .failure(.invalid)? = fixture.outcomes.last {} else { XCTFail("Expected invalid arguments") }
+    }
+    XCTAssertEqual(fixture.storeCalls, 0); XCTAssertEqual(fixture.inventoryCalls, 0)
+  }
+
+  func testAllSixChoicesAcknowledgeOnlyAfterPersistenceAndShareTheBaseGenerationAcrossNetworks() throws {
+    let fixture = try AvatarChannelFixture()
+    for avatar in IOSVaultAvatar.allCases {
+      fixture.call("vaultAvatarWrite", ["version": 1, "avatar": avatar.rawValue])
+      let before = fixture.outcomes.count
+      XCTAssertEqual(fixture.jobs.count, 1); XCTAssertFalse(fixture.gate.hasForeignOwner(nil))
+      XCTAssertThrowsError(try fixture.gate.reserveRemoval())
+      fixture.finish(); XCTAssertEqual(fixture.outcomes.count, before + 1)
+      let reply = try fixture.outcomes.last!.get()
+      XCTAssertEqual(Set(reply.keys), ["version", "network", "avatar"])
+      XCTAssertEqual(reply["version"] as? Int, 1); XCTAssertEqual(reply["network"] as? Int, 0)
+      XCTAssertEqual(reply["avatar"] as? String, avatar.rawValue)
+      fixture.setContext(network: .testnet, epoch: 2)
+      fixture.call(); fixture.finish()
+      let testnet = try fixture.outcomes.last!.get()
+      XCTAssertEqual(testnet["network"] as? Int, 1); XCTAssertEqual(testnet["avatar"] as? String, avatar.rawValue)
+      fixture.setContext()
+    }
+    XCTAssertFalse(fixture.gate.hasCleanupFault)
+    let owner = try fixture.gate.reserveOwner(); owner.close()
+  }
+
+  func testHiddenAndUnavailableNeverObtainBaseStoreOrInspectInventory() throws {
+    let fixture = try AvatarChannelFixture(); fixture.setContext(network: .testnet, kind: .hidden)
+    fixture.call(); let value = try fixture.outcomes.last!.get()
+    XCTAssertTrue(value["avatar"] is NSNull); XCTAssertEqual(value["network"] as? Int, 1)
+    fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "pine"])
+    if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Hidden write must fail") }
+    fixture.context = nil; fixture.call()
+    if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Unavailable must fail") }
+    XCTAssertEqual(fixture.storeCalls, 0); XCTAssertEqual(fixture.inventoryCalls, 0); XCTAssertTrue(fixture.jobs.isEmpty)
+    XCTAssertFalse(fixture.gate.hasCleanupFault)
+  }
+
+  func testLateContextNetworkForegroundAndAdmissionCannotPublishOrWrite() throws {
+    for mutation in 0..<4 {
+      let fixture = try AvatarChannelFixture()
+      let identity = try XCTUnwrap(fixture.store.openExisting())
+      _ = try fixture.store.writeAvatar(identity: identity, value: .pine)
+      fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "moon"])
+      fixture.jobs.removeFirst()()
+      switch mutation {
+      case 0: fixture.setContext(kind: .hidden)
+      case 1: fixture.setContext(network: .testnet, epoch: 2)
+      case 2: fixture.lifecycle.didBecomeInactive()
+      default: fixture.admission.transition { }
+      }
+      fixture.replies.removeFirst()()
+      if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Late state must reject") }
+      XCTAssertEqual(try fixture.store.readAvatar(identity: identity), .pine)
+      XCTAssertFalse(fixture.gate.hasCleanupFault)
+      let owner = try fixture.gate.reserveOwner(); owner.close()
+    }
+  }
+
+  func testLateGenerationDoesNotMutateTheReplacementAndInventoryFailureRemainsPresentationOnly() throws {
+    let fixture = try AvatarChannelFixture()
+    fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "moon"])
+    fixture.jobs.removeFirst()()
+    let replacement = IOSVaultPresentationStore(directory: fixture.root, random: { Data(repeating: 2, count: 32) })
+    let identity = try replacement.bindFresh(); _ = try replacement.writeAvatar(identity: identity, value: .fern)
+    fixture.replies.removeFirst()()
+    if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Generation must reject") }
+    XCTAssertEqual(try replacement.readAvatar(identity: identity), .fern)
+    fixture.inventory = false; fixture.call(); fixture.finish()
+    if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Unlocked inventory must reject") }
+    XCTAssertFalse(fixture.gate.hasCleanupFault)
+    let owner = try fixture.gate.reserveOwner(); owner.close()
+  }
+
+  func testAbsentGenerationBootstrapsAndCorruptionNeverPoisonsCustody() throws {
+    let fixture = try AvatarChannelFixture(); try fixture.store.clear()
+    fixture.call(); fixture.finish()
+    XCTAssertTrue(try fixture.outcomes.last!.get()["avatar"] is NSNull)
+    let identity = try XCTUnwrap(fixture.store.openExisting())
+    _ = try fixture.store.writeAvatar(identity: identity, value: .pine)
+    try Data([0]).write(to: fixture.root.appendingPathComponent("account-avatar"))
+    fixture.call(); fixture.finish()
+    if case .failure(.storage)? = fixture.outcomes.last {} else { XCTFail("Corruption must reject") }
+    XCTAssertFalse(fixture.gate.hasCleanupFault)
+    let owner = try fixture.gate.reserveOwner(); owner.close()
+  }
 }

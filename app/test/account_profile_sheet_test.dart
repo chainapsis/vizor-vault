@@ -1,0 +1,356 @@
+import 'dart:ui' show Tristate, SemanticsAction;
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_avatar.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/ui/account_avatar_controller.dart';
+import 'package:vault/ui/account_avatar_picker.dart';
+import 'package:vault/ui/account_name_editor.dart';
+import 'package:vault/ui/app_theme.dart';
+
+import 'account_name_editor_test.dart' show EditorStore;
+import 'support/account_avatar_fakes.dart';
+
+Future<void> settleProfile(WidgetTester t) async {
+  await t.runAsync(() => Future<void>.delayed(Duration.zero));
+  await t.pumpAndSettle();
+}
+
+Future<void> hostProfile(
+  WidgetTester t,
+  VoidCallback Function(BuildContext) open,
+) async {
+  await t.pumpWidget(
+    MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      home: Scaffold(
+        body: Builder(
+          builder: (c) =>
+              TextButton(onPressed: open(c), child: const Text('Edit')),
+        ),
+      ),
+    ),
+  );
+  await t.tap(find.text('Edit'));
+  await settleProfile(t);
+}
+
+void main() {
+  testWidgets('name sheet cancel barrier Back and reopen discard drafts', (
+    t,
+  ) async {
+    final store = EditorStore();
+    final ctrl = AccountDisplayNameController(store);
+    addTearDown(ctrl.dispose);
+    Future<void> open() => hostProfile(
+      t,
+      (c) =>
+          () => unawaited(showAccountNameEditorSheet(c, controller: ctrl)),
+    );
+    await open();
+    await t.enterText(find.byType(TextField), 'Discard me');
+    await t.tapAt(const Offset(10, 10));
+    await settleProfile(t);
+    expect(find.byType(AccountNameEditor), findsNothing);
+    await t.tap(find.text('Edit'));
+    await settleProfile(t);
+    expect(t.widget<TextField>(find.byType(TextField)).controller!.text, '');
+    await t.enterText(find.byType(TextField), 'Another draft');
+    await t.binding.handlePopRoute();
+    await settleProfile(t);
+    expect(find.byType(AccountNameEditor), findsNothing);
+    expect(store.saves, 0);
+    expect(store.clears, 0);
+  });
+  testWidgets('default-name draft is discarded when the sheet is cancelled', (
+    t,
+  ) async {
+    final store = EditorStore()
+      ..stored = AccountDisplayName.fromLocalInput('Travel');
+    final ctrl = AccountDisplayNameController(store);
+    addTearDown(ctrl.dispose);
+    final loading = ctrl.load();
+    await t.pump();
+    await loading;
+    await hostProfile(
+      t,
+      (c) =>
+          () => unawaited(showAccountNameEditorSheet(c, controller: ctrl)),
+    );
+    await t.tap(find.text('Use Account 0'));
+    await t.pump();
+    expect(store.clears, 0);
+    await t.ensureVisible(find.text('Cancel'));
+    await t.tap(find.text('Cancel'));
+    await settleProfile(t);
+    expect(store.clears, 0);
+    expect(ctrl.value.customLabel, 'Travel');
+    await t.tap(find.text('Edit'));
+    await settleProfile(t);
+    expect(
+      t.widget<TextField>(find.byType(TextField)).controller!.text,
+      'Travel',
+    );
+  });
+  testWidgets('pending name Save blocks barrier Back Close and repeated taps', (
+    t,
+  ) async {
+    final store = EditorStore();
+    final ctrl = AccountDisplayNameController(store);
+    addTearDown(ctrl.dispose);
+    final pending = Completer<void>();
+    store.onSave = (_) => pending.future;
+    await hostProfile(
+      t,
+      (c) =>
+          () => unawaited(showAccountNameEditorSheet(c, controller: ctrl)),
+    );
+    await t.enterText(find.byType(TextField), 'Travel');
+    await t.tap(find.text('Save'));
+    await t.binding.handlePopRoute();
+    expect(find.byType(AccountNameEditor), findsOneWidget);
+    await t.pump();
+    await t.tapAt(const Offset(10, 10));
+    await t.binding.handlePopRoute();
+    await t.pump();
+    expect(find.byType(AccountNameEditor), findsOneWidget);
+    expect(
+      t
+          .widget<IconButton>(
+            find.byWidgetPredicate(
+              (w) => w is IconButton && w.tooltip == 'Close',
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
+    await t.tap(find.text('Saving'));
+    expect(store.saves, 1);
+    pending.complete();
+    await settleProfile(t);
+    await t.pump();
+    await settleProfile(t);
+    expect(ctrl.value.customLabel, 'Travel');
+    expect(find.byType(AccountNameEditor), findsNothing);
+  });
+  testWidgets(
+    'large-text name counter occupies a separate line below the helper',
+    (t) async {
+      t.view.physicalSize = const Size(320, 568);
+      t.view.devicePixelRatio = 1;
+      t.view.viewInsets = const FakeViewPadding(bottom: 260);
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      addTearDown(t.view.resetViewInsets);
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      final store = EditorStore();
+      final ctrl = AccountDisplayNameController(store);
+      addTearDown(ctrl.dispose);
+      await hostProfile(
+        t,
+        (c) =>
+            () => unawaited(showAccountNameEditorSheet(c, controller: ctrl)),
+      );
+      await t.enterText(find.byType(TextField), 'Travel wallet');
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('13/48'));
+      await t.pumpAndSettle();
+      final helper = t.getRect(find.text('Leave blank to use Account 0.'));
+      final counter = t.getRect(find.text('13/48'));
+      expect(counter.top, greaterThanOrEqualTo(helper.bottom + 4));
+      expect(store.saves, 0);
+    },
+  );
+  testWidgets('avatar draft cancel does not save; reopen uses committed ID', (
+    t,
+  ) async {
+    final store = MemoryAvatarStore()..stored = AccountAvatar.pine;
+    final ctrl = AccountAvatarController(store, canUse: () => true);
+    addTearDown(ctrl.dispose);
+    await ctrl.load();
+    await hostProfile(
+      t,
+      (c) =>
+          () => unawaited(showAccountAvatarSheet(c, controller: ctrl)),
+    );
+    await t.tap(find.byKey(const ValueKey('avatar-choice-moon')));
+    expect(ctrl.value, AccountAvatar.pine);
+    await t.ensureVisible(find.byKey(const ValueKey('avatar-cancel')));
+    await t.tap(find.byKey(const ValueKey('avatar-cancel')));
+    await settleProfile(t);
+    expect(store.saves, 0);
+    await t.tap(find.text('Edit'));
+    await settleProfile(t);
+    final selected = t.getSemantics(find.bySemanticsLabel('Pine'));
+    expect(
+      selected.getSemanticsData().flagsCollection.isSelected,
+      Tristate.isTrue,
+    );
+    final moon = t.getSemantics(find.bySemanticsLabel('Moon'));
+    expect(moon.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    t.semantics.performAction(
+      find.semantics.byLabel('Moon'),
+      SemanticsAction.tap,
+    );
+    await t.pump();
+    expect(
+      t
+          .getSemantics(find.bySemanticsLabel('Moon'))
+          .getSemanticsData()
+          .flagsCollection
+          .isSelected,
+      Tristate.isTrue,
+    );
+    expect(store.saves, 0);
+  });
+  testWidgets(
+    'avatar pending ACK is exactly once and native failure keeps draft',
+    (t) async {
+      final store = MemoryAvatarStore()..stored = AccountAvatar.pine;
+      final ctrl = AccountAvatarController(store, canUse: () => true);
+      addTearDown(ctrl.dispose);
+      await ctrl.load();
+      final pending = Completer<void>();
+      store.onSave = (_) => pending.future;
+      await hostProfile(
+        t,
+        (c) =>
+            () => unawaited(showAccountAvatarSheet(c, controller: ctrl)),
+      );
+      await t.tap(find.byKey(const ValueKey('avatar-choice-moon')));
+      await t.ensureVisible(find.byKey(const ValueKey('avatar-save')));
+      await t.tap(find.byKey(const ValueKey('avatar-save')));
+      await t.pump();
+      await t.tap(find.text('Saving'));
+      await t.binding.handlePopRoute();
+      await t.pump();
+      expect(find.byType(AccountAvatarPicker), findsOneWidget);
+      expect(store.saves, 1);
+      expect(ctrl.value, AccountAvatar.pine);
+      pending.completeError(StateError('synthetic ACK failure'));
+      await settleProfile(t);
+      expect(
+        find.text('Profile image could not be saved. Try again.'),
+        findsOneWidget,
+      );
+      expect(ctrl.value, AccountAvatar.pine);
+      store.onSave = null;
+      await t.ensureVisible(find.byKey(const ValueKey('avatar-save')));
+      await t.tap(find.byKey(const ValueKey('avatar-save')));
+      await settleProfile(t);
+      expect(ctrl.value, AccountAvatar.moon);
+      expect(find.byType(AccountAvatarPicker), findsNothing);
+    },
+  );
+  testWidgets(
+    'hidden transition removes all cached base choices from an open sheet',
+    (t) async {
+      var allowed = true;
+      final store = MemoryAvatarStore()..stored = AccountAvatar.fern;
+      final ctrl = AccountAvatarController(store, canUse: () => allowed);
+      addTearDown(ctrl.dispose);
+      await ctrl.load();
+      await hostProfile(
+        t,
+        (c) =>
+            () => unawaited(showAccountAvatarSheet(c, controller: ctrl)),
+      );
+      allowed = false;
+      ctrl.invalidate();
+      await t.pump();
+      expect(find.byType(AccountAvatarImage), findsNothing);
+      expect(find.byKey(const ValueKey('avatar-save')), findsNothing);
+      expect(store.saves, 0);
+    },
+  );
+  testWidgets('all choices and controls reachable at 320x568 200 percent', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(320, 568);
+    t.view.devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    final store = MemoryAvatarStore();
+    final ctrl = AccountAvatarController(store, canUse: () => true);
+    addTearDown(ctrl.dispose);
+    await ctrl.load();
+    await hostProfile(
+      t,
+      (c) =>
+          () => unawaited(showAccountAvatarSheet(c, controller: ctrl)),
+    );
+    for (final id in AccountAvatar.values) {
+      final f = find.byKey(ValueKey('avatar-choice-${id.name}'));
+      await t.ensureVisible(f);
+      await t.pump();
+      await t.tap(f);
+      expect(t.takeException(), isNull);
+    }
+    await t.ensureVisible(find.byKey(const ValueKey('avatar-save')));
+    expect(
+      find.byKey(const ValueKey('avatar-save')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(store.saves, 0);
+  });
+  testWidgets(
+    'a short profile sheet wraps its content instead of filling the screen',
+    (t) async {
+      t.view.physicalSize = const Size(375, 812);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final store = MemoryAvatarStore();
+      final ctrl = AccountAvatarController(store, canUse: () => true);
+      addTearDown(ctrl.dispose);
+      await ctrl.load();
+      await hostProfile(
+        t,
+        (c) =>
+            () => unawaited(showAccountAvatarSheet(c, controller: ctrl)),
+      );
+      expect(t.getSize(find.byType(BottomSheet)).height, lessThan(650));
+      await t.ensureVisible(find.byKey(const ValueKey('avatar-cancel')));
+      expect(
+        find.byKey(const ValueKey('avatar-cancel')).hitTestable(),
+        findsOneWidget,
+      );
+    },
+  );
+  testWidgets('avatar decoder uses display DPR and fixed maximum dimensions', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(devicePixelRatio: 3),
+          child: const AccountAvatarImage(avatar: AccountAvatar.fern, size: 40),
+        ),
+      ),
+    );
+    final image = t.widget<Image>(find.byType(Image)).image as ResizeImage;
+    expect(image.width, 120);
+    expect(image.height, 120);
+    expect(
+      (image.imageProvider as AssetImage).assetName,
+      AccountAvatar.fern.assetPath,
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(devicePixelRatio: 8),
+          child: const AccountAvatarImage(size: 200),
+        ),
+      ),
+    );
+    expect(
+      (t.widget<Image>(find.byType(Image)).image as ResizeImage).width,
+      512,
+    );
+  });
+}

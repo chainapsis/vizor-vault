@@ -364,6 +364,17 @@
         }
       }
     },
+    "native_passphrase_too_long_retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This passphrase is too long. Enter a shorter passphrase."
+          }
+        }
+      }
+    },
     "native_passphrase_try_passcode_again": {
       "extractionState": "manual",
       "localizations": {
@@ -408,6 +419,17 @@
         }
       }
     },
+    "native_passphrase_unlock_denied_retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your phone did not unlock this wallet. Try your passcode again."
+          }
+        }
+      }
+    },
     "native_passphrase_unlock_retry": {
       "extractionState": "manual",
       "localizations": {
@@ -415,6 +437,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Try unlocking again"
+          }
+        }
+      }
+    },
+    "native_passphrase_unlock_unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passcode access is unavailable. Close this screen and try again."
           }
         }
       }
