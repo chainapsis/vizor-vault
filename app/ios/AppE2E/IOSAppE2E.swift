@@ -143,6 +143,19 @@ private enum IOSUnifiedScanE2E {
     appendLifecycle(rejected ? "nativeAdoptionRejected" : "nativeAdoptionProgress")
   }
 
+  static func sourcePartTerminalClosedObserved() {
+    precondition(Thread.isMainThread && IOSAppE2E.isSourcePartBoundaryEnabled)
+    appendLifecycle("nativeTerminalClosedObserved")
+  }
+
+  static func sourcePartRootAcknowledged() {
+    precondition(Thread.isMainThread && IOSAppE2E.isSourcePartBoundaryEnabled
+      && records.last?["rootReleaseCallbackObserved"] as? Bool == true
+      && records.last?["rootReleased"] == nil)
+    records[records.count - 1]["rootReleased"] = true
+    appendLifecycle("captureRootReleased")
+  }
+
   static func stopped(confirmed: Bool) {
     precondition(Thread.isMainThread && confirmed && !records.isEmpty)
     precondition(records[records.count - 1]["closedCount"] == nil)
@@ -284,9 +297,15 @@ private enum IOSUnifiedScanE2E {
       records[records.count - 1]["captureConsumerAtRelease"] = "source_unselected"
       appendLifecycle("unselectedSourceRenderedHiddenAcknowledged")
     }
-    records[records.count - 1]["rootReleased"] = true
     records[records.count - 1]["releasedCaptureToken"] = record.identity.token
-    appendLifecycle("captureRootReleased")
+    if IOSAppE2E.isSourcePartBoundaryEnabled {
+      precondition(records.last?["rootReleaseCallbackObserved"] == nil)
+      records[records.count - 1]["rootReleaseCallbackObserved"] = true
+      appendLifecycle("captureRootReleaseCallback")
+    } else {
+      records[records.count - 1]["rootReleased"] = true
+      appendLifecycle("captureRootReleased")
+    }
   }
 }
 
@@ -1262,7 +1281,7 @@ enum IOSAppE2E {
       var scanReady: [String: Any]?
       var review: [String: Any]?
       var error: [String: Any]?
-      var revoked: [String: Any]?
+      var terminalReply: [String: Any]?
       var terminal = false
 
       func object() -> [String: Any] {
@@ -1271,7 +1290,7 @@ enum IOSAppE2E {
           "eventCount": count, "phaseCounts": phases,
           "firstProgress": firstProgress ?? NSNull(), "lastProgress": lastProgress ?? NSNull(),
           "scanReady": scanReady ?? NSNull(), "review": review ?? NSNull(),
-          "error": error ?? NSNull(), "revoked": revoked ?? NSNull(),
+          "error": error ?? NSNull(), "terminalReply": terminalReply ?? NSNull(),
           "terminal": terminal,
         ]
       }
@@ -1471,10 +1490,13 @@ enum IOSAppE2E {
       ]
       precondition(IOSAppE2E.keychain.reads == intakes[index]["protectedReadsAtStart"] as? Int
         && IOSAppE2E.authenticationEvents.count == intakes[index]["authenticationEventsAtStart"] as? Int)
-      if index == 1 { precondition(result.status == 13 && !hasScan) }
+      if index == 1 {
+        precondition(result.status == 13 && !hasScan && result.lifetime_kind == 0 && result.remaining_ms == 0)
+      }
       else {
         precondition(result.status == 4 && result.frame_state == 1 && hasScan
-          && result.unique_fragments == 1 && Int(result.expected_fragments) == Self.specs[index].count)
+          && result.unique_fragments == 1 && Int(result.expected_fragments) == Self.specs[index].count
+          && result.lifetime_kind == 2 && result.remaining_ms == 0)
       }
       precondition((intakes[index]["neutralResponses"] as? [[String: Any]])?.count == 1
         && IOSUnifiedScanE2E.records.last?["sourceFenced"] as? Bool == true)
@@ -1495,6 +1517,9 @@ enum IOSAppE2E {
       switch event["phase"] as? String {
       case "candidate":
         precondition(intakes[index]["candidateEvent"] is NSNull)
+        precondition((event["result"] as? [String: Any]).map {
+          Set($0.keys) == Set(["lifetime"]) && Self.isUntimedLifetime($0["lifetime"])
+        } == true)
         intakes[index]["candidateEvent"] = event
       case "error":
         precondition(index == 1 && neutralLimitRejected && owners[index].handle == nil
@@ -1519,6 +1544,7 @@ enum IOSAppE2E {
         && reply["selection"] as? String == "request" && reply["requestState"] as? String == "scanning"
         && reply["handle"] as? String == intakes[index]["neutralHandle"] as? String
         && session["id"] as? String == owners[index].id
+        && Self.isUntimedLifetime(session["lifetime"])
         && Self.isDigest(session["handle"] as? String ?? "")
         && progress["uniqueFragments"] as? UInt32 == 1
         && progress["expectedFragments"] as? UInt32 == UInt32(Self.specs[index].count))
@@ -1568,23 +1594,19 @@ enum IOSAppE2E {
       switch phase {
       case "scanProgress":
         precondition(Set(result.keys) == Set(["uniqueFragments", "expectedFragments", "lifetime"])
-          && result["lifetime"] is [String: Any])
+          && Self.isUntimedLifetime(result["lifetime"]))
         if owners[index].firstProgress == nil { owners[index].firstProgress = result }
         owners[index].lastProgress = result
       case "scanReady":
         precondition(owners[index].scanReady == nil
           && Set(result.keys) == Set(["handle", "lifetime"])
-          && result["lifetime"] is [String: Any])
+          && Self.isUntimedLifetime(result["lifetime"]))
         owners[index].scanReady = result
       case "error":
         precondition(owners[index].caseName == "over-source-limit"
           && owners[index].error == nil && Set(result.keys) == Set(["code"])
           && result["code"] as? String == "resource_limit")
         owners[index].error = result
-        owners[index].terminal = true
-      case "revoked":
-        precondition(owners[index].revoked == nil)
-        owners[index].revoked = result
         owners[index].terminal = true
       default: preconditionFailure("Unexpected source-part shared-spend phase")
       }
@@ -1604,7 +1626,7 @@ enum IOSAppE2E {
         && response["phase"] as? String == "reviewing" && id == owners[index].id
         && response["ownerId"] as? String == id && Self.isDigest(response["reviewId"] as? String ?? "")
         && Self.isDigest(binding ?? "") && review?["review_binding"] as? String == binding
-        && response["lifetime"] is [String: Any])
+        && Self.isUntimedLifetime(response["lifetime"]))
       let projected = Self.projectReview(review!)
       precondition(Self.canonicalJSON(projected) == Self.canonicalJSON(expectedReview))
       let content = review!["content"] as! [String: Any]
@@ -1615,20 +1637,41 @@ enum IOSAppE2E {
         "operationId": review!["operation_id"]!,
         "reviewBinding": binding!,
         "memberCount": (content["members"] as! [[String: Any]]).count,
+        "lifetime": response["lifetime"]!,
       ]
     }
 
-    func recordReviewCancellation(_ response: [String: Any]) {
+    func recordTermination(_ response: [String: Any]) {
       precondition(Thread.isMainThread && !owners.isEmpty)
       let index = owners.count - 1
-      precondition(!owners[index].terminal && owners[index].review != nil
-        && Set(response.keys) == Set(["version", "id", "status", "retained"])
+      precondition(index != 1 && !owners[index].terminal && owners[index].review != nil
+        && Self.isDigest(owners[index].handle ?? "") && owners[index].terminalReply == nil
+        && Set(response.keys) == Set(["version", "id", "status"])
         && response["version"] as? Int == 1 && response["id"] as? String == owners[index].id
-        && response["status"] as? String == "cancelled" && response["retained"] as? Bool == false)
+        && response["status"] as? String == "closed")
       owners[index].count += 1
-      owners[index].phases["revoked", default: 0] += 1
-      owners[index].revoked = ["status": "cancelled"]
+      owners[index].phases["closedReply", default: 0] += 1
+      owners[index].terminalReply = response
       owners[index].terminal = true
+    }
+
+    func recordRootAcknowledgement(_ response: [String: Any]) {
+      precondition(Thread.isMainThread && !owners.isEmpty)
+      let index = owners.count - 1
+      precondition(response["version"] as? Int == 1 && response["id"] as? String == owners[index].id
+        && intakes[index]["rootReleaseReply"] == nil)
+      if index == 1 {
+        let candidate = intakes[index]["candidateEvent"] as! [String: Any]
+        precondition(Set(response.keys) == Set(["version", "id", "handle", "generation", "status"])
+          && response["handle"] as? String == intakes[index]["neutralHandle"] as? String
+          && response["generation"] as? Int64 == candidate["generation"] as? Int64
+          && response["status"] as? String == "closed" && owners[index].handle == nil)
+      } else {
+        precondition(Set(response.keys) == Set(["version", "id", "handle", "selection", "status"])
+          && response["handle"] as? String == owners[index].handle
+          && response["selection"] as? String == "request" && response["status"] as? String == "hidden")
+      }
+      intakes[index]["rootReleaseReply"] = response
     }
 
     func recordCameraStop(handle: String, confirmed: Bool) {
@@ -1642,7 +1685,7 @@ enum IOSAppE2E {
       guard let baseline else { return nil }
       let current = counters()
       return [
-        "schema": "seal.ios-source-part-boundary.v2",
+        "schema": "seal.ios-source-part-boundary.v3",
         "captureBoundary": "native-unified-adoption-and-completion",
         "fixture": manifest,
         "reviewOracleSha256": manifest["reviewOracleSha256"]!,
@@ -1691,6 +1734,11 @@ enum IOSAppE2E {
         "approveCalls": value.approveCalls, "finishCalls": value.finishCalls,
         "generatedResponses": value.generatedResponses,
       ]
+    }
+
+    private static func isUntimedLifetime(_ value: Any?) -> Bool {
+      guard let value = value as? [String: Any] else { return false }
+      return Set(value.keys) == Set(["kind"]) && value["kind"] as? String == "untimed"
     }
 
     private static func readResource(name: String, subdirectory: String, maximum: Int) -> Data {
@@ -2876,9 +2924,17 @@ enum IOSAppE2E {
     writeEvidence()
   }
 
-  static func recordSourcePartSigningRoundCancellation(_ response: [String: Any]) {
+  static func recordSourcePartSigningRoundTermination(_ response: [String: Any]) {
     guard let sourcePartBoundary else { return }
-    sourcePartBoundary.recordReviewCancellation(response)
+    sourcePartBoundary.recordTermination(response)
+    IOSUnifiedScanE2E.sourcePartTerminalClosedObserved()
+    writeEvidence()
+  }
+
+  static func recordSourcePartRootAcknowledgement(_ response: [String: Any]) {
+    guard let sourcePartBoundary else { return }
+    sourcePartBoundary.recordRootAcknowledgement(response)
+    IOSUnifiedScanE2E.sourcePartRootAcknowledged()
     writeEvidence()
   }
 

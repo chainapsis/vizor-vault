@@ -40,23 +40,24 @@ def progress(handle, unique, expected):
     return {
         "ok": True, "handle": handle, "status": "incomplete",
         "uniqueFragments": unique, "expectedFragments": expected,
-        "lifetime": {"kind": "timed", "remainingMs": 100_000},
+        "lifetime": {"kind": "untimed"},
     }
 
 
 def owner(case, handle, identifier, expected, review):
     first = {"uniqueFragments": 1, "expectedFragments": expected,
-             "lifetime": {"kind": "timed", "remainingMs": 100_000}}
+             "lifetime": {"kind": "untimed"}}
     last = {"uniqueFragments": expected - 1, "expectedFragments": expected,
-            "lifetime": {"kind": "timed", "remainingMs": 90_000}}
+            "lifetime": {"kind": "untimed"}}
     return {
         "case": case, "handle": handle, "id": identifier, "eventCount": expected + 2,
-        "phaseCounts": {"scanProgress": expected - 1, "scanReady": 1, "review": 1, "revoked": 1},
+        "phaseCounts": {"scanProgress": expected - 1, "scanReady": 1, "review": 1, "closedReply": 1},
         "firstProgress": first, "lastProgress": last,
-        "scanReady": {"handle": handle, "lifetime": {"kind": "timed", "remainingMs": 80_000}},
+        "scanReady": {"handle": handle, "lifetime": {"kind": "untimed"}},
         "review": {"matchedOracle": True, "operationId": review["operationId"],
-                   "reviewBinding": review["reviewBinding"], "memberCount": len(review["members"])},
-        "error": None, "revoked": {"status": "cancelled"}, "terminal": True,
+                   "reviewBinding": review["reviewBinding"], "memberCount": len(review["members"]),
+                   "lifetime": {"kind": "untimed"}},
+        "error": None, "terminalReply": {"version": 1, "id": identifier, "status": "closed"}, "terminal": True,
     }
 
 
@@ -79,13 +80,13 @@ def evidence(manifest, review):
         handle, identifier = selected[index], identifiers[index]
         reads = baseline["protectedReads"]
         auth = baseline["authenticationEvents"]
-        lifetime = {"kind": "timed", "remainingMs": 100_000}
+        lifetime = {"kind": "untimed"}
         candidate = {"version": 1, "id": identifier, "handle": neutral[index],
                      "generation": index + 1, "phase": "candidate", "result": {"lifetime": lifetime}}
         raw = {"status": 4 if accepted else 13, "frameState": 1 if accepted else 0,
                "scanPresent": accepted, "uniqueFragments": 1 if accepted else 0,
-               "expectedFragments": count if accepted else 0, "lifetimeKind": 1 if accepted else 0,
-               "remainingMs": 100_000 if accepted else 0,
+               "expectedFragments": count if accepted else 0, "lifetimeKind": 2 if accepted else 0,
+               "remainingMs": 0,
                "protectedReads": reads, "authenticationEvents": auth}
         intake = {"case": case, "neutralHandle": neutral[index],
                   "neutralResponses": [{"ok": True, "handle": neutral[index], "status": "unifiedCandidate"}],
@@ -105,7 +106,7 @@ def evidence(manifest, review):
                   "sourcePreview": f"preview-{index}", "sourceFenced": True,
                   "firstFragmentReinjected": False, "captureFactsClosed": True, "wasRunning": True,
                   "closedCount": 1, "stopConfirmed": True, "stopEvidence": "CLOSED",
-                  "rootReleased": True, "releasedCaptureToken": index + 10}
+                  "rootReleased": True, "releasedCaptureToken": index + 10, "rootReleaseCallbackObserved": True}
         order = ["captureInstalled", "sourceFenced"]
         if accepted:
             value = owner(case, handle, identifier, count, review)
@@ -136,12 +137,17 @@ def evidence(manifest, review):
             owners.append({"case": case, "handle": None, "id": identifier, "eventCount": 1,
                            "phaseCounts": {"unifiedError": 1}, "firstProgress": None, "lastProgress": None,
                            "scanReady": None, "review": None, "error": {"code": "resource_limit"},
-                           "revoked": None, "terminal": True})
+                           "terminalReply": None, "terminal": True})
             record["captureConsumerAtRelease"] = "source_unselected"
             order += ["nativeAdoptionRejected"]
-        order += ["captureClosedAppDrained", "syntheticCameraClosed",
-                  "transferredRequestRenderedHiddenAcknowledged" if accepted else
-                  "unselectedSourceRenderedHiddenAcknowledged", "captureRootReleased", "homeOwnerZeroObserved"]
+        order += ["captureClosedAppDrained", "syntheticCameraClosed"]
+        if accepted: order.append("nativeTerminalClosedObserved")
+        order += ["transferredRequestRenderedHiddenAcknowledged" if accepted else
+                  "unselectedSourceRenderedHiddenAcknowledged", "captureRootReleaseCallback",
+                  "captureRootReleased", "homeOwnerZeroObserved"]
+        intake["rootReleaseReply"] = ({"version": 1, "id": identifier, "handle": handle,
+            "selection": "request", "status": "hidden"} if accepted else
+            {"version": 1, "id": identifier, "handle": neutral[index], "generation": index + 1, "status": "closed"})
         record["logicalLifecycleOrder"] = order
         intakes.append(intake); handoffs.append(record)
         exits.append({"canonicalOwnerPresent": False, "addressOwnerPresent": False,
@@ -149,7 +155,7 @@ def evidence(manifest, review):
                       "cameraOwnerPresent": False, "vaultBusy": False, "additionalProtectedReads": 0,
                       "storageOwnerPresent": False, "cleanupFault": False,
                       "responseRetained": False, "framesRetained": False})
-    return {"schema": "seal.ios-source-part-boundary.v2",
+    return {"schema": "seal.ios-source-part-boundary.v3",
         "captureBoundary": "native-unified-adoption-and-completion", "fixture": copy.deepcopy(manifest),
         "reviewOracleSha256": LANE["REVIEW_ORACLE_SHA256"], "baseline": baseline, "totals": totals,
         "deltas": deltas, "captures": captures, "owners": owners, "intakes": intakes,
@@ -323,7 +329,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
         self.assertIn("intakeFault != nil || sourcePartBoundary != nil", source)
         self.assertIn("recordSourcePartSigningRoundReview(value)", bridge)
-        self.assertIn("recordSourcePartSigningRoundCancellation(value)", bridge)
+        self.assertIn("recordSourcePartSigningRoundTermination(value)", bridge)
         handler = bridge.split("private func handleSigningRoundEvent", 1)[1].split(
             "var hasPrivateAccountDisplay", 1,
         )[0]
@@ -384,7 +390,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assert_mutation_rejected(lambda value: value["owners"][2].__setitem__("id", value["owners"][0]["id"]))
 
     def test_expiry_reordering_and_zero_action_mutations_are_rejected(self):
-        self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("remainingMs", 0))
+        self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("remainingMs", 1))
         self.assert_mutation_rejected(lambda value: value["owners"][2]["scanReady"]["lifetime"].__setitem__("remainingMs", 0))
         self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][0]["logicalLifecycleOrder"].reverse())
         self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][1].__setitem__("selectedTailCount", 1))
@@ -475,6 +481,61 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         self.assertIn('"nativeActionsAtStart": nativeActionSnapshot()', context)
         self.assertIn('intakes[index]["nativeActionsAtHome"] = actions', context)
         self.assertIn("present: display || acknowledgement", source)
+
+    def test_actual_closed_terminal_reply_and_root_ack_are_required(self):
+        for status in ("absent", "cancelled", "revoked"):
+            with self.subTest(status=status):
+                self.assert_mutation_rejected(lambda value: value["owners"][0]["terminalReply"].__setitem__("status", status))
+        self.assert_mutation_rejected(lambda value: value["owners"][2]["terminalReply"].__setitem__("id", "f" * 64))
+        self.assert_mutation_rejected(lambda value: value["owners"][0]["terminalReply"].__setitem__("retained", False))
+        self.assert_mutation_rejected(lambda value: value["owners"][0].__setitem__("terminalReply", None))
+        for index in range(3):
+            self.assert_mutation_rejected(lambda value: value["intakes"][index]["rootReleaseReply"].__setitem__("status", "absent"))
+            self.assert_mutation_rejected(lambda value: value["intakes"][index]["rootReleaseReply"].__setitem__("handle", "f" * 64))
+            self.assert_mutation_rejected(lambda value: value["unifiedHandoffs"][index].__setitem__("rootReleaseCallbackObserved", False))
+        self.assert_mutation_rejected(lambda value: value["intakes"][1]["rootReleaseReply"].__setitem__("generation", 999))
+
+    def test_each_channel_lifetime_is_strictly_default_off_untimed(self):
+        paths = [
+            lambda v: (v["intakes"][0]["candidateEvent"]["result"], "lifetime"),
+            lambda v: (v["intakes"][0]["adoptionReply"]["session"], "lifetime"),
+            lambda v: (v["captures"][0]["responses"][0], "lifetime"),
+            lambda v: (v["captures"][1]["responses"][-2], "lifetime"),
+            lambda v: (v["owners"][0]["firstProgress"], "lifetime"),
+            lambda v: (v["owners"][2]["lastProgress"], "lifetime"),
+            lambda v: (v["owners"][0]["scanReady"], "lifetime"),
+            lambda v: (v["owners"][2]["review"], "lifetime"),
+        ]
+        invalid = [{"kind": "timed", "remainingMs": 100_000},
+                   {"kind": "untimed", "remainingMs": 0}, {}, {"kind": "unknown"},
+                   {"kind": 2}, {"kind": True}, {"kind": None}, "untimed"]
+        for position, locate in enumerate(paths):
+            for lifetime in invalid:
+                with self.subTest(position=position, lifetime=lifetime):
+                    self.assert_mutation_rejected(lambda value: locate(value)[0].__setitem__(locate(value)[1], copy.deepcopy(lifetime)))
+        self.assert_mutation_rejected(lambda value: value["owners"][0]["review"].pop("lifetime"))
+        self.assert_mutation_rejected(lambda value: value["intakes"][0]["nativeAdoption"].__setitem__("lifetimeKind", 1))
+        self.assert_mutation_rejected(lambda value: value["intakes"][2]["nativeAdoption"].__setitem__("remainingMs", 1))
+        self.assert_mutation_rejected(lambda value: value["intakes"][1]["nativeAdoption"].__setitem__("lifetimeKind", 2))
+
+    def test_terminal_observer_runs_after_real_cleanup_before_reply_and_flushes_actual_root_ack(self):
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
+        block = bridge.split('case "terminateSigningOperation":', 1)[1].split('case "acknowledgeSharedSpendHidden":', 1)[0]
+        self.assertLess(block.index("completeUnifiedSelectedCleanup"), block.index("if closed {"))
+        self.assertLess(block.index("if closed {"), block.index("recordSourcePartSigningRoundTermination(value)"))
+        self.assertLess(block.index("recordSourcePartSigningRoundTermination(value)"), block.index("result(value)"))
+        self.assertIn("#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)", block)
+        hook = source.split("static func recordSourcePartSigningRoundTermination", 1)[1].split("static func", 1)[0]
+        self.assertIn("guard let sourcePartBoundary else { return }", hook)
+        self.assertIn("sourcePartBoundary.recordTermination(response)", hook)
+        self.assertNotIn("recordSourcePartSigningRoundCancellation", source + bridge)
+        self.assertIn("sourcePartBoundary.recordTermination(response)", source)
+        hook = source.split("static func recordSourcePartRootAcknowledgement", 1)[1].split("static func", 1)[0]
+        self.assertLess(hook.index("recordRootAcknowledgement(response)"), hook.index("sourcePartRootAcknowledged()"))
+        self.assertLess(hook.index("sourcePartRootAcknowledged()"), hook.index("writeEvidence()"))
+        release = bridge.split('case "acknowledgeScanPresentation":', 1)[1].split('case "cancelUnifiedScan":', 1)[0]
+        self.assertLess(release.index("unifiedScans.acknowledgePresentation(command)"), release.index("recordSourcePartRootAcknowledgement(value)"))
 
     def test_ui_and_controller_share_frozen_resource_limit_copy(self):
         controller = (ROOT / "app/lib/ui/shared_request_controller.dart").read_text()

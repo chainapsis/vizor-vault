@@ -1590,8 +1590,12 @@ final class NativeBridge {
             unifiedScans.acknowledgePresentation(command) else {
         result(Self.flutterError(code: "vault_cancelled", message: "Scan presentation is no longer current.")); return
       }
-      result(["version": 1, "id": command.id, "handle": command.handle,
-              "selection": command.selection, "status": "hidden"])
+      let value: [String: Any] = ["version": 1, "id": command.id, "handle": command.handle,
+                                  "selection": command.selection, "status": "hidden"]
+      #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+      IOSAppE2E.recordSourcePartRootAcknowledgement(value)
+      #endif
+      result(value)
     case "cancelUnifiedScan":
       guard let request = IOSUnifiedScanCommand.parse(
         method: call.method, arguments: call.arguments) else {
@@ -1609,6 +1613,9 @@ final class NativeBridge {
           if !self.requiresPrivacyCover {
             NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
           }
+          #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+          IOSAppE2E.recordSourcePartRootAcknowledgement(value)
+          #endif
           result(value)
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Unified cleanup was not confirmed."))
@@ -1975,9 +1982,6 @@ final class NativeBridge {
       let alias = signingRounds.reviewScanAlias(id: request.id, reviewId: request.reviewId)
       switch signingRounds.cancelReview(id: request.id, reviewId: request.reviewId) {
       case .success(let value):
-        #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-        IOSAppE2E.recordSourcePartSigningRoundCancellation(value)
-        #endif
         if let alias {
           scanPreviewPresentation.clearAndDrain(id: request.id, handle: alias) { result(value) }
         } else { result(value) }
@@ -2012,8 +2016,12 @@ final class NativeBridge {
         switch completion {
         case .success(let value):
           self.completeUnifiedSelectedCleanup(.request, id: id) { closed in
-            if closed { result(value) }
-            else { result(Self.sharedSpendError(id: id, failure: .storage)) }
+            if closed {
+              #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+              IOSAppE2E.recordSourcePartSigningRoundTermination(value)
+              #endif
+              result(value)
+            } else { result(Self.sharedSpendError(id: id, failure: .storage)) }
           }
         case .failure(let failure): result(Self.sharedSpendError(id: id, failure: failure))
         }

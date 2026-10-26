@@ -214,13 +214,9 @@ def verify_build_command(command):
     return sha256(definitions[0].encode())
 
 
-def _remaining(value, maximum):
-    return type(value) is int and 1 <= value <= maximum
-
-
-def _lifetime(value, maximum=300_000):
-    return (isinstance(value, dict) and set(value) == {"kind", "remainingMs"}
-            and value.get("kind") == "timed" and _remaining(value.get("remainingMs"), maximum))
+def _lifetime(value):
+    # This fresh-install lane exercises the captured default-OFF policy only.
+    return isinstance(value, dict) and set(value) == {"kind"} and value["kind"] == "untimed"
 
 
 def _progress(value, handle, unique, expected):
@@ -238,7 +234,7 @@ def verify_evidence(evidence, manifest, expected_review):
         "sharedSpendCameraStops", "sharedSpendRenderEvents", "authenticationEvents", "cameraAuthorization",
     }
     if not isinstance(evidence, dict) or set(evidence) != required \
-            or evidence.get("schema") != "seal.ios-source-part-boundary.v2" \
+            or evidence.get("schema") != "seal.ios-source-part-boundary.v3" \
             or evidence.get("captureBoundary") != "native-unified-adoption-and-completion" \
             or evidence.get("fixture") != manifest \
             or evidence.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256:
@@ -292,12 +288,12 @@ def verify_evidence(evidence, manifest, expected_review):
             raise RuntimeError("Accepted source-part terminal response changed")
 
     owner_keys = {"case", "handle", "id", "eventCount", "phaseCounts", "firstProgress", "lastProgress",
-                  "scanReady", "review", "error", "revoked", "terminal"}
+                  "scanReady", "review", "error", "terminalReply", "terminal"}
     for index, (case, count) in enumerate((("at-source-limit", 180), ("over-source-limit", 181),
                                          ("recovery-request", 88))):
         accepted = index != 1
         owner, intake, record, home = owners[index], intakes[index], handoffs[index], exits[index]
-        phases = {"scanProgress": count - 2, "scanReady": 1, "review": 1, "revoked": 1} if accepted \
+        phases = {"scanProgress": count - 2, "scanReady": 1, "review": 1, "closedReply": 1} if accepted \
             else {"unifiedError": 1}
         if set(owner) != owner_keys or owner.get("case") != case or not is_hex64(owner.get("id")) \
                 or owner.get("eventCount") != (count + 1 if accepted else 1) \
@@ -306,7 +302,7 @@ def verify_evidence(evidence, manifest, expected_review):
         intake_keys = {"case", "neutralHandle", "neutralResponses", "nativeAdoption", "candidateEvent",
                        "errorEvent", "homeObserved", "selectedCaptureIndex", "protectedReadsAtStart",
                        "authenticationEventsAtStart", "protectedReadsAtHome", "authenticationEventsAtHome",
-                       "nativeActionsAtStart", "nativeActionsAtHome"}
+                       "nativeActionsAtStart", "nativeActionsAtHome", "rootReleaseReply"}
         if accepted: intake_keys.add("adoptionReply")
         if set(intake) != intake_keys or intake.get("case") != case or intake.get("homeObserved") is not True:
             raise RuntimeError("Invalid unified intake or missing Home witness")
@@ -337,12 +333,11 @@ def verify_evidence(evidence, manifest, expected_review):
         raw_expected = {"status": 4 if accepted else 13, "frameState": 1 if accepted else 0,
                         "scanPresent": accepted, "uniqueFragments": 1 if accepted else 0,
                         "expectedFragments": count if accepted else 0,
-                        "lifetimeKind": 1 if accepted else 0, "remainingMs": raw.get("remainingMs") if isinstance(raw, dict) else None,
+                        "lifetimeKind": 2 if accepted else 0, "remainingMs": 0,
                         "protectedReads": reads, "authenticationEvents": auth}
         if not isinstance(raw, dict) or set(raw) != set(raw_expected) or raw != raw_expected \
                 or raw.get("scanPresent") is not accepted \
-                or any(type(raw[key]) is not int for key in raw if key != "scanPresent") \
-                or (not _remaining(raw["remainingMs"], 300_000) if accepted else raw["remainingMs"] != 0):
+                or any(type(raw[key]) is not int for key in raw if key != "scanPresent"):
             raise RuntimeError("Raw native unified adoption result does not match the case")
         if accepted:
             reply = intake["adoptionReply"]
@@ -364,7 +359,7 @@ def verify_evidence(evidence, manifest, expected_review):
         else:
             if intake["errorEvent"] != dict(candidate, phase="error", result={"code": "resource_limit"}) \
                     or any(owner[key] is not None for key in
-                           ("firstProgress", "lastProgress", "scanReady", "review", "revoked")) \
+                           ("firstProgress", "lastProgress", "scanReady", "review", "terminalReply")) \
                     or owner["error"] != {"code": "resource_limit"}:
                 raise RuntimeError("Over-limit request crossed the unified rejection boundary")
 
@@ -373,7 +368,7 @@ def verify_evidence(evidence, manifest, expected_review):
                   "captureGeneration", "sourceEpoch", "sourceHandle", "sourceRoot", "sourceSession",
                   "sourcePreview", "sourceFenced", "firstFragmentReinjected", "captureFactsClosed", "wasRunning",
                   "closedCount", "stopConfirmed", "stopEvidence", "captureConsumerAtRelease", "rootReleased",
-                  "releasedCaptureToken"}
+                  "releasedCaptureToken", "rootReleaseCallbackObserved"}
         selected_keys = {"hiddenAdoptionObserved", "selection", "terminalCapture", "selectedHandle", "selectedAckObserved",
                          "sameCaptureTransferred", "sameStableSessionAttested", "selectedEpoch", "selectedCaptureToken",
                          "selectedCaptureViewId", "selectedCaptureGeneration", "selectedRoot", "selectedSession",
@@ -386,7 +381,7 @@ def verify_evidence(evidence, manifest, expected_review):
                 or record.get("releasedCaptureToken") != record.get("captureToken"):
             raise RuntimeError("Invalid unified capture identity, replay or cleanup evidence")
         for key in ("cameraAuthorized", "captureInstalled", "sourceFenced", "captureFactsClosed", "wasRunning",
-                    "stopConfirmed", "rootReleased"):
+                    "stopConfirmed", "rootReleased", "rootReleaseCallbackObserved"):
             if record[key] is not True: raise RuntimeError("Missing exact unified capture cleanup")
         for key in ("captureToken", "captureGeneration", "sourceEpoch"):
             if type(record[key]) is not int or record[key] <= 0: raise RuntimeError("Invalid source capture identity")
@@ -414,18 +409,26 @@ def verify_evidence(evidence, manifest, expected_review):
                    or not _lifetime(value.get("lifetime")) for value, unique in ((first, 2), (last, count - 1))):
                 raise RuntimeError("Invalid selected-tail progress receipts")
             expected_summary = {"matchedOracle": True, "operationId": expected_review["operationId"],
-                                "reviewBinding": expected_review["reviewBinding"], "memberCount": len(expected_review["members"])}
+                                "reviewBinding": expected_review["reviewBinding"], "memberCount": len(expected_review["members"]),
+                                "lifetime": {"kind": "untimed"}}
             ready = owner["scanReady"]
             if not isinstance(ready, dict) or set(ready) != {"handle", "lifetime"} \
                     or ready.get("handle") != handles[index] or not _lifetime(ready.get("lifetime")) \
                     or owner["review"] != expected_summary or owner["error"] is not None \
-                    or owner["revoked"] != {"status": "cancelled"}:
+                    or owner["terminalReply"] != {"version": 1, "id": owner["id"], "status": "closed"}:
                 raise RuntimeError("Selected request did not cancel the verified review")
         else: order += ["nativeAdoptionRejected"]
         consumer = "selected_request" if accepted else "source_unselected"
-        order += ["captureClosedAppDrained", "syntheticCameraClosed",
-                  "transferredRequestRenderedHiddenAcknowledged" if accepted else "unselectedSourceRenderedHiddenAcknowledged",
-                  "captureRootReleased", "homeOwnerZeroObserved"]
+        order += ["captureClosedAppDrained", "syntheticCameraClosed"]
+        if accepted: order.append("nativeTerminalClosedObserved")
+        order += ["transferredRequestRenderedHiddenAcknowledged" if accepted else "unselectedSourceRenderedHiddenAcknowledged",
+                  "captureRootReleaseCallback", "captureRootReleased", "homeOwnerZeroObserved"]
+        expected_root_reply = ({"version": 1, "id": owner["id"], "handle": handles[index],
+                                "selection": "request", "status": "hidden"} if accepted else
+                               {"version": 1, "id": owner["id"], "handle": neutral[index],
+                                "generation": candidate["generation"], "status": "closed"})
+        if intake["rootReleaseReply"] != expected_root_reply:
+            raise RuntimeError("Missing exact native rendered-hidden/root-release acknowledgement")
         if record["captureConsumerAtRelease"] != consumer or record["logicalLifecycleOrder"] != order:
             raise RuntimeError("Unified hidden/transfer/drain/root-release order changed")
         expected_home = {key: False for key in ("canonicalOwnerPresent", "addressOwnerPresent", "sharedOwnerPresent",
@@ -593,7 +596,7 @@ def main():
         raise RuntimeError("Source or generated fixture identity changed during execution")
     verify_resource_manifest_unchanged(args.resource_manifest, resource_sha)
     report = {
-        "schema": "seal.ios-source-part-report.v2", "status": "pass", "head": head,
+        "schema": "seal.ios-source-part-report.v3", "status": "pass", "head": head,
         "simulator": simulator, "network": "testnet", "dartDefinesSha256": define_sha256,
         "resourceManifestSha256": resource_sha, "resourceOwner": args.resource_owner,
         "sourceHashesBefore": source_before, "sourceHashesAfter": source_identity(),
