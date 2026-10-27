@@ -765,6 +765,9 @@ class AppController extends ChangeNotifier {
     return snapshot.name;
   }
 
+  /// The existing lifecycle decision, observed only to retire public paint.
+  bool get accountPresentationBackgrounded => _backgrounded;
+
   /// Display refresh observation only; grants no editing or custody authority.
   bool get accountPresentationRefreshing =>
       !_disposed &&

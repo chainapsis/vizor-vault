@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_avatar.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/passphrase_service.dart';
+import 'package:vault/data/privacy_events.dart';
 import 'package:vault/data/qr_auto_close_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
@@ -30,6 +31,9 @@ enum _Outcome {
   nameFirst,
   avatarFirst,
   metadataDelay,
+  credential,
+  background,
+  detached,
   nameFailure,
   cancel,
   failure,
@@ -92,6 +96,42 @@ final class _Names implements AccountDisplayNameStore {
 
   @override
   Future<void> clear() async => stored = AccountDisplayName.defaultAccount0;
+}
+
+final class _AvatarBundle extends CachingAssetBundle {
+  _AvatarBundle(this.holdTarget);
+  final bool holdTarget;
+  Completer<ByteData>? requested;
+  @override
+  Future<ByteData> load(String key) {
+    if (holdTarget && key == AccountAvatar.profile03.assetPath) {
+      return (requested ??= Completer<ByteData>()).future;
+    }
+    return rootBundle.load(key);
+  }
+
+  Future<void> release() async {
+    final bytes = await rootBundle.load(AccountAvatar.profile03.assetPath);
+    requested!.complete(bytes);
+  }
+}
+
+final class _Handoffs implements CredentialHandoffEvents {
+  final events = StreamController<CredentialHandoffEvent>.broadcast(sync: true);
+  @override
+  Stream<CredentialHandoffEvent> get credentialHandoffs => events.stream;
+  void send(bool begin) {
+    final event = CredentialHandoffEvent.parse({
+      'version': 1,
+      'phase': begin ? 'begin' : 'end',
+      'purpose': 'entry',
+      'id': null,
+      'token': 'ab' * 32,
+      if (begin) 'remainingMs': 120000 else 'reason': 'completed',
+    })!;
+    events.add(event);
+    expect(event.accepted, isTrue);
+  }
 }
 
 final class _Metadata implements SetupMetadataService {
@@ -192,6 +232,8 @@ void main() {
               profile: RecoveryProfile.androidStrongBox.wireId,
             );
             final passphrase = PassphraseFake();
+            final handoffs = _Handoffs();
+            addTearDown(handoffs.events.close);
             final names = _Names();
             final metadata = _Metadata();
             final avatars = MemoryAvatarStore()
@@ -201,6 +243,7 @@ void main() {
               vaultService: vault,
               passphraseService: passphrase,
               accountDisplayNameStore: names,
+              credentialHandoffEvents: handoffs,
               accountAvatarStore: avatars,
               setupMetadataService: metadata,
               qrAutoCloseService: _Qr(),
@@ -216,15 +259,21 @@ void main() {
             app.selectSection(AppSection.settings);
 
             final boundary = GlobalKey();
+            final bundle = _AvatarBundle(
+              outcome == _Outcome.background || outcome == _Outcome.detached,
+            );
             await tester.pumpWidget(
               MaterialApp(
                 debugShowCheckedModeBanner: false,
                 theme: buildAppTheme(viewport.brightness),
-                home: RepaintBoundary(
-                  key: boundary,
-                  child: ListenableBuilder(
-                    listenable: app,
-                    builder: (context, _) => ProductShell(controller: app),
+                home: DefaultAssetBundle(
+                  bundle: bundle,
+                  child: RepaintBoundary(
+                    key: boundary,
+                    child: ListenableBuilder(
+                      listenable: app,
+                      builder: (context, _) => ProductShell(controller: app),
+                    ),
                   ),
                 ),
               ),
@@ -294,6 +343,9 @@ void main() {
               _Outcome.nameFirst,
               _Outcome.avatarFirst,
               _Outcome.metadataDelay,
+              _Outcome.credential,
+              _Outcome.background,
+              _Outcome.detached,
             }.contains(outcome)) {
               vault.onInventory = () => inventoryReply.future;
               passphrase.onContext = () => contextReply.future;
@@ -340,6 +392,25 @@ void main() {
               _expectTransitionPaint(tester, app, idleGeometry);
             }
 
+            if (outcome == _Outcome.credential) {
+              handoffs.send(true);
+              for (final state in [
+                AppLifecycleState.inactive,
+                AppLifecycleState.hidden,
+                AppLifecycleState.paused,
+              ]) {
+                binding.handleAppLifecycleStateChanged(state);
+                app.onLifecycle(state);
+                binding.scheduleForcedFrame();
+                await pumpFrame();
+                _expectTransitionPaint(tester, app, idleGeometry);
+              }
+              handoffs.send(false);
+              binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+              app.onLifecycle(AppLifecycleState.resumed);
+              await pumpFrame();
+              _expectTransitionPaint(tester, app, idleGeometry);
+            }
             await capture('switch-pending');
             switch (outcome) {
               case _Outcome.cancel:
@@ -363,6 +434,9 @@ void main() {
               case _Outcome.nameFirst:
               case _Outcome.avatarFirst:
               case _Outcome.metadataDelay:
+              case _Outcome.credential:
+              case _Outcome.background:
+              case _Outcome.detached:
                 network = startsOnTestnet ? 1 : 2;
                 nativeReply.complete({
                   'version': 1,
@@ -430,6 +504,41 @@ void main() {
               metadataReply.complete(null);
             }
 
+            if (outcome == _Outcome.background ||
+                outcome == _Outcome.detached) {
+              for (var frame = 0; frame < 4; frame++) {
+                await pumpFrame();
+                _expectTransitionPaint(tester, app, idleGeometry);
+              }
+              expect(bundle.requested, isNotNull);
+              await operation;
+              app.onLifecycle(
+                outcome == _Outcome.detached
+                    ? AppLifecycleState.detached
+                    : AppLifecycleState.paused,
+              );
+              expect(app.accountPresentationBackgrounded, isTrue);
+              await tester.pump(const Duration(milliseconds: 16));
+              expect(find.text('Travel'), findsNothing);
+              expect(
+                tester
+                    .widgetList<AccountAvatarImage>(
+                      find.byType(AccountAvatarImage),
+                    )
+                    .every((image) => image.avatar != AccountAvatar.profile06),
+                isTrue,
+              );
+              await tester.runAsync(bundle.release);
+              for (var frame = 0; frame < 4; frame++) {
+                await tester.pump(const Duration(milliseconds: 16));
+                expect(find.text('Travel'), findsNothing);
+                expect(app.accountNameAvailable, isFalse);
+                expect(tester.takeException(), isNull);
+              }
+              await tester.pumpWidget(const SizedBox.shrink());
+              return;
+            }
+
             for (var frame = 0; frame < 20 && !completed; frame++) {
               await pumpFrame();
               if (!completed) {
@@ -466,6 +575,7 @@ void main() {
                   _Outcome.nameFirst,
                   _Outcome.avatarFirst,
                   _Outcome.metadataDelay,
+                  _Outcome.credential,
                 }.contains(outcome) ||
                 outcome == _Outcome.prepaintCommit) {
               expect(_row(tester, 'Name').value, 'Target');

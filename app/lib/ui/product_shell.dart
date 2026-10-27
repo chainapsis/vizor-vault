@@ -1138,6 +1138,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _observeNetworkPaintStart() {
+    if (controller.accountPresentationBackgrounded) {
+      _idleVisuals = null;
+      _clearNetworkPaint();
+      return;
+    }
     if (controller.networkBusy) {
       _networkPaintOriginEpoch ??= signerNetworkState.epoch;
     }
@@ -1382,11 +1387,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   bool _networkPaintPending() {
-    if (const {
-          AppLifecycleState.hidden,
-          AppLifecycleState.paused,
-          AppLifecycleState.detached,
-        }.contains(WidgetsBinding.instance.lifecycleState) ||
+    if (controller.accountPresentationBackgrounded ||
         controller.stage != AppStage.shell ||
         controller.custodyFault != null) {
       _idleVisuals = null;
