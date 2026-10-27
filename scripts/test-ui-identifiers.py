@@ -30,6 +30,18 @@ def enum_body(text, name):
     raise AssertionError("unterminated enum " + name)
 
 
+def untyped_ios_tap_calls(text):
+    """Find app helper calls while leaving native XCTest member taps alone."""
+    violations = []
+    for match in re.finditer(r"\b(?:self\s*\.\s*)?tap\s*\(", text):
+        # A receiver's member call is not this class's bare/self helper.
+        if text[:match.start()].rstrip().endswith("."):
+            continue
+        if not re.match(r"\s*identifier\s*:", text[match.end():]):
+            violations.append(text.count("\n", 0, match.start()) + 1)
+    return violations
+
+
 class UiIdentifierContractTests(unittest.TestCase):
     def test_flutter_roles_are_closed_unique_and_have_no_private_values(self):
         text = source("app/lib/ui/vault_semantic_ids.dart")
@@ -80,7 +92,8 @@ class UiIdentifierContractTests(unittest.TestCase):
         self.assertIn('NSPredicate(format: "identifier == %@", identifier)', ios)
         self.assertNotIn('private func tap(_ label: String)', ios)
         self.assertNotIn('tapLegacyFixtureAction', ios)
-        self.assertNotRegex(ios, r'\btap\(\s*"')
+        self.assertEqual(untyped_ios_tap_calls(ios), [],
+                         'App helper actions require tap(identifier:), including dynamic/self calls')
         action = ios.split('private func tap(identifier: String)', 1)[1].split(
             '\n  private func', 1)[0]
         self.assertIn('uniqueAction(identifier: identifier)', action)
@@ -94,6 +107,39 @@ class UiIdentifierContractTests(unittest.TestCase):
                 self.assertNotRegex(android, r'private fun clickFlutter\(labels?: String')
                 self.assertIn('node.viewIdResourceName == id.value', android)
                 self.assertTrue('root.packageName' in android, name)
+
+
+    def test_untyped_ios_action_mutations_are_rejected(self):
+        ios = source("app/ios/RunnerAppUITests/AppFlowUITests.swift")
+        anchor = r'      let summaryIdentifier = "vault.review.output.\(index).summary"'
+        self.assertEqual(ios.count(anchor), 1)
+        self.assertEqual(untyped_ios_tap_calls(ios), [])
+        for call in (
+            'tap("Recipient 2")',
+            'tap(summary)',
+            'tap(prefix + summary)',
+            'tap(\n        summary\n      )',
+            'self.tap(summary)',
+            'self . tap (summary)',
+            'self.tap(\n        summary\n      )',
+        ):
+            with self.subTest(call=call):
+                mutated = ios.replace(anchor, anchor + "\n      " + call, 1)
+                self.assertEqual(len(untyped_ios_tap_calls(mutated)), 1)
+
+    def test_typed_ids_and_native_fixture_member_taps_remain_allowed(self):
+        for call in (
+            'tap(identifier: summaryIdentifier)',
+            'self.tap(identifier: "vault.action.close")',
+            'tap(\n identifier : role\n)',
+            'native.tap()',
+            'native . tap ()',
+            'app.buttons["Allow"].tap()',
+            'app.alerts["vault.test.auth.dialog"].buttons["Cancel"].tap()',
+            'self.app.buttons["Allow"].tap()',
+        ):
+            with self.subTest(call=call):
+                self.assertEqual(untyped_ios_tap_calls(call), [])
 
 
 if __name__ == "__main__":

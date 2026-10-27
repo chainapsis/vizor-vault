@@ -361,10 +361,11 @@ final class AppFlowUITests: XCTestCase {
       reveal("From Account 0, selected input \(semanticAmount(expected.input)), input pool Ironwood")
     }
     for (index, recipient) in expected.recipients.enumerated() {
-      let role = expected.recipients.count == 1 ? "To recipient" : "Recipient \(index + 1)"
+      let role = expected.recipients.count == 1 ? "To recipient" : "Recipient \(index + 1) of \(expected.recipients.count)"
       let summary = "\(role), \(semanticAmount(recipient.amount))"
-      reveal(summary)
-      if expected.recipients.count > 1 && index > 0 { tap(summary) }
+      let summaryIdentifier = "vault.review.output.\(index).summary"
+      reveal(identifier: summaryIdentifier)
+      XCTAssertEqual(element(identifier: summaryIdentifier).label, summary)
       if sharedFields && index == 0 { reveal("Recipient output, Ironwood") }
       reveal("Full address, \(recipient.address)")
       if index == 0, let capturePrefix {
