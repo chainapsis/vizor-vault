@@ -3548,6 +3548,7 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testSubmitButton.isDescendant(of: controller.testScrollView))
       XCTAssertTrue(controller.testCancelButton.isDescendant(of: controller.testScrollView))
       XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Open wallet")
+      XCTAssertFalse(controller.testSubmitButton.isEnabled)
       XCTAssertTrue(controller.testSubmitButton.superview === controller.testCancelButton.superview)
       if let stack = controller.testSubmitButton.superview as? UIStackView {
         XCTAssertLessThan(stack.arrangedSubviews.firstIndex(of: controller.testSubmitButton)!,
@@ -3556,8 +3557,27 @@ final class VaultTests: XCTestCase {
         XCTFail("Passphrase actions must share the vertical stack")
       }
       XCTAssertGreaterThan(controller.testScrollView.contentSize.height, 0)
+      controller.testSubmit()
+      XCTAssertEqual(controller.testError, "Finish entering both passphrases before continuing.")
+      XCTAssertEqual(sessions.passphraseSubmits, 0)
+      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
+      XCTAssertFalse(controller.testSubmitButton.isEnabled)
+      XCTAssertFalse(controller.textFieldShouldReturn(controller.testConfirmationField))
+      XCTAssertEqual(sessions.passphraseSubmits, 0)
+      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
+      controller.testFirstField.text = "public passphrase"
+      controller.testFirstField.sendActions(for: .editingChanged)
+      XCTAssertFalse(controller.testSubmitButton.isEnabled)
+      controller.testConfirmationField.text = "public passphrase"
+      controller.testConfirmationField.sendActions(for: .editingChanged)
+      XCTAssertTrue(controller.testSubmitButton.isEnabled)
+      controller.testConfirmationField.text = ""
+      controller.testConfirmationField.sendActions(for: .editingChanged)
+      XCTAssertFalse(controller.testSubmitButton.isEnabled)
       controller.testFirstField.text = "unfinished"
       controller.testConfirmationField.text = "unfinished"
+      controller.testConfirmationField.sendActions(for: .editingChanged)
+      XCTAssertTrue(controller.testSubmitButton.isEnabled)
       controller.testMarkedText = { true }
       controller.testSubmit()
       XCTAssertEqual(controller.testError, "Finish entering both passphrases before continuing.")
@@ -3568,6 +3588,75 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
     XCTAssertEqual(sessions.passphraseCancels, 1)
     onMain { window.isHidden = true; previous?.makeKey() }
+  }
+
+  func testPassphraseOverlayKeepsWhitespaceValidAndAuthenticationRetryIndependentFromClearedFields() throws {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let baselineReads = keychain.readPolicies.count
+    keychain.copyFailure = errSecUserCanceled
+    let shown = expectation(description: "passphrase overlay presented")
+    let opened = expectation(description: "retained passphrase owner opens after retry")
+    var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      let presenter = UIViewController()
+      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
+      controller = IOSPassphraseViewController(
+        id: "passphrase-whitespace-retry", coordinator: coordinator,
+        storageOwner: try! coordinator.storageGate.reserveOwner()
+      ) { result in
+        XCTAssertNil(result.failure)
+        opened.fulfill()
+      }
+      controller.setTestCapture { .safe }
+      controller.testFocus = { _ in }
+      presenter.present(controller, animated: false) { shown.fulfill() }
+    }
+    wait(for: [shown], timeout: 8)
+    onMain {
+      controller.testFirstField.text = " "
+      controller.testConfirmationField.text = " "
+      controller.testFirstField.sendActions(for: .editingChanged)
+      controller.testConfirmationField.sendActions(for: .editingChanged)
+      XCTAssertTrue(controller.testSubmitButton.isEnabled, "Whitespace is a valid, untrimmed passphrase")
+      controller.testSubmit()
+      XCTAssertFalse(controller.testSubmitButton.isEnabled, "Pending authentication disables resubmission")
+    }
+    let retryReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      var ready = false
+      self.onMain {
+        ready = controller.testError == "Unlock was cancelled. Try again to open this wallet." &&
+          controller.testSubmitButton.isEnabled
+      }
+      return ready
+    }, object: nil)
+    wait(for: [retryReady], timeout: 8)
+    onMain {
+      XCTAssertTrue(controller.testFirstField.isHidden)
+      XCTAssertTrue(controller.testConfirmationField.isHidden)
+      XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
+      XCTAssertTrue(controller.testConfirmationField.text?.isEmpty == true)
+      XCTAssertEqual(sessions.passphraseSubmits, 1)
+      XCTAssertEqual(keychain.readPolicies.count, baselineReads + 1)
+      keychain.copyFailure = nil
+      controller.testSubmitButton.sendActions(for: .touchUpInside)
+      XCTAssertFalse(controller.testSubmitButton.isEnabled, "Pending retry authentication stays single-use")
+    }
+    wait(for: [opened], timeout: 8)
+    XCTAssertEqual(sessions.passphraseSubmits, 1, "Authentication retry must not resubmit cleared UI input")
+    XCTAssertEqual(keychain.readPolicies.count, baselineReads + 2)
+    onMain { XCTAssertEqual(coordinator.passphraseContextKind(), .passphrase) }
+    let closed = expectation(description: "selected passphrase context closed")
+    onMain { coordinator.closePassphraseContext { result in
+      XCTAssertNil(result.failure); closed.fulfill()
+    } }
+    wait(for: [closed], timeout: 8)
+    onMain { window.isHidden = true; previous?.makeKeyAndVisible() }
   }
 
   func testAppAppearanceAcceptsOnlyTheExactPublicContract() {
