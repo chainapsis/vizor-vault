@@ -165,7 +165,8 @@ void main() {
             );
             final passphrase = PassphraseFake();
             final names = _Names();
-            final avatars = MemoryAvatarStore()..stored = AccountAvatar.profile06;
+            final avatars = MemoryAvatarStore()
+              ..stored = AccountAvatar.profile06;
             final app = AppController(
               signer,
               vaultService: vault,

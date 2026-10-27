@@ -134,9 +134,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (widget.controller.replacementRequired) ...[
-          const Text(
-            ScreenCopy.replaceUnavailableProfileMetadata,
-          ),
+          const Text(ScreenCopy.replaceUnavailableProfileMetadata),
           const SizedBox(height: HazeSpacing.md),
         ],
         LayoutBuilder(
