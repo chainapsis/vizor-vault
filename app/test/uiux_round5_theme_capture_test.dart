@@ -267,11 +267,15 @@ void main() {
       }
 
       await capture('settings-appearance');
-      await tester.scrollUntilVisible(
-        vaultControl(VaultSemanticIds.settingsTheme),
-        160,
-      );
-      await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsTheme));
+      // Keep the original label's scroll geometry while locating its row by ID.
+      final themeLabel = find
+          .descendant(
+            of: vaultControl(VaultSemanticIds.settingsTheme),
+            matching: find.byType(Text),
+          )
+          .first;
+      await tester.scrollUntilVisible(themeLabel, 160);
+      await tester.ensureVisible(themeLabel);
       await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.settingsTheme));
       await tester.pumpAndSettle();
