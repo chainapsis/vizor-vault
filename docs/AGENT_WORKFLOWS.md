@@ -36,6 +36,38 @@ exchange remain separate acceptance gates.
 - Report validation by layer: core, transport, Android build/device/distribution, iOS build/device/distribution, and Vizor integration. A pass in one layer or platform must not become an overall readiness claim.
 - Before committing, inspect `git status --short` and staged diff. PR titles must not include `[codex]`, `[desktop]`, or `[mobile]`. Set an assignee to the user's account only when an issue/PR workflow is requested and the identity is known.
 
+### Proportional validation
+
+Choose validation from the boundary changed, not from the size of the existing
+test inventory.
+
+- Display-only UI, copy, layout and design changes run the affected
+  unit/widget/JVM tests and analysis. Validate the stated acceptance criteria on
+  the changed surface. Do not add a 16 ms frame audit, full catalog recapture,
+  independent re-review or artifact hash receipt unless a reproduced defect or
+  the active task specifically requires it. The user's check on the target
+  phone is sufficient physical acceptance for these visible changes.
+- A candidate that changes signing, custody, authentication or QR transport
+  runs the full host gate, iOS native gate and eight signing UI executions once
+  on the integrated source immediately before `main`, rather than once per
+  constituent commit. Do not repeat a completed source-bound gate for a later
+  display-only follow-up whose boundary bytes are unchanged.
+- Signing, custody and authentication changes retain the signing UI gate and
+  the existing two-phone real Companion send acceptance. QR transport changes
+  retain their applicable optical and physical acceptance. Host or Simulator
+  evidence does not replace either requirement.
+- Keep the cross-platform native UI compile preflight below and the existing
+  accessibility semantic-identifier checks. Validation scoping does not
+  authorize missing targets, text fallbacks or identifier rollback.
+- Do not create a new verifier, harness, matrix or test seam merely to increase
+  evidence for code without a reproduced defect. If a real failure exposes a
+  test defect, establish its cause, make the smallest test-only repair and
+  include that repair in the next planned execution; a separate independent
+  review is unnecessary unless the repair changes a product boundary.
+- The stop-on-first-runtime-failure rule applies to the expensive signing UI
+  gate. Other scoped checks may collect their independent results; always
+  preserve and classify every observed failure before retrying it.
+
 ### Native UI compile preflight
 
 Before a coordinated Android and iOS native UI runtime gate, compile every
@@ -71,10 +103,11 @@ artifact is absent. Do not weaken selectors, assertions, signing checks or
 artifact checks to obtain a compile pass.
 
 Only after all compile preflights pass may the gate execute its existing
-runtime manifest and selectors. Runtime keeps the normal first-failure rule:
-stop on the first actual UI failure, preserve its artifacts and classify it
-before deciding whether a new source or retry is justified. Do not continue
-through later UI cases merely to collect more runtime failures.
+runtime manifest and selectors. The signing UI runtime stops on its first
+actual failure, preserves its artifacts and classifies it before deciding
+whether a new source or retry is justified. Other scoped runtime checks follow
+the proportional rules above rather than inheriting this expensive-gate stop
+policy.
 
 This cross-platform preflight applies when preparing a coordinated native UI
 runtime gate or candidate acceptance run. A separately authorized, bounded

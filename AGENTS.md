@@ -72,6 +72,14 @@ runtime network selection, pinned tools, reference commands, platform
 acceptance limits and commit checks. Read the relevant workflow before changing
 its boundary; a documented command is not evidence of a successful run.
 
+Match validation cost to the boundary changed. Display-only UI, copy, layout and
+design work uses the affected unit/widget/JVM tests plus analysis; it does not
+require frame-by-frame capture, a full catalog, an independent re-review or hash
+receipts by default. Candidates that change signing, custody, authentication or
+QR transport keep the native compile preflight and run the full host, iOS native
+and signing UI gates once on the integrated source immediately before `main`.
+Follow the detailed [proportional validation rules](docs/AGENT_WORKFLOWS.md#proportional-validation).
+
 Before a cross-platform native UI runtime gate, run the linked
 [native UI compile preflight](docs/AGENT_WORKFLOWS.md#native-ui-compile-preflight).
 Collect the iOS `RunnerTests` and `RunnerAppUITests` build results and the
