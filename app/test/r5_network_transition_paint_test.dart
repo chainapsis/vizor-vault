@@ -21,7 +21,14 @@ import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 
-enum _Outcome { success, cancel, failure, cached, presentationFailure }
+enum _Outcome {
+  success,
+  cancel,
+  failure,
+  cached,
+  presentationFailure,
+  prepaintCommit,
+}
 
 typedef _Viewport = ({
   String name,
@@ -201,6 +208,9 @@ void main() {
               passphrase.onContext = () => contextReply.future;
               names.onLoad = () => nameReply.future;
               avatars.onLoad = () => avatarReply.future;
+            } else if (outcome == _Outcome.prepaintCommit) {
+              names.onLoad = () => nameReply.future;
+              avatars.onLoad = () => avatarReply.future;
             } else if (outcome == _Outcome.presentationFailure) {
               avatars.onLoad = () =>
                   Future.error(StateError('Synthetic avatar read failure'));
@@ -210,9 +220,20 @@ void main() {
             final operation = app
                 .switchNetwork(!startsOnTestnet)
                 .whenComplete(() => completed = true);
+            if (outcome == _Outcome.prepaintCommit) {
+              network = startsOnTestnet ? 1 : 2;
+              nativeReply.complete({
+                'version': 1,
+                'network': network,
+                'epoch': ++epoch,
+              });
+            }
             for (var frame = 0; frame < 4; frame++) {
               await tester.pump(const Duration(milliseconds: 16));
-              expect(app.networkBusy, isTrue);
+              expect(
+                app.networkBusy,
+                outcome == _Outcome.prepaintCommit ? isFalse : isTrue,
+              );
               _expectTransitionPaint(tester, app, idleGeometry);
             }
 
@@ -257,6 +278,9 @@ void main() {
                 _expectTransitionPaint(tester, app, idleGeometry);
                 nameReply.complete(AccountDisplayName.fromLocalInput('Target'));
                 avatarReply.complete(AccountAvatar.profile03);
+              case _Outcome.prepaintCommit:
+                nameReply.complete(AccountDisplayName.fromLocalInput('Target'));
+                avatarReply.complete(AccountAvatar.profile03);
             }
 
             for (var frame = 0; frame < 20 && !completed; frame++) {
@@ -276,7 +300,8 @@ void main() {
             expect(find.text('No wallet'), findsNothing);
             expect(tester.takeException(), isNull);
 
-            if (outcome == _Outcome.success) {
+            if (outcome == _Outcome.success ||
+                outcome == _Outcome.prepaintCommit) {
               expect(_row(tester, 'Name').value, 'Target');
               expect(_row(tester, 'Profile image').value, 'Profile 03');
             } else if (outcome == _Outcome.presentationFailure) {
