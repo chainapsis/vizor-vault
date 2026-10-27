@@ -36,6 +36,7 @@ internal class AndroidRetirementOverlay(
     private val cancelButton = Button(context)
     private val status = TextView(context)
     private val title = text(resources.getString(R.string.native_retirement_title), 28f, semibold, ink).apply {
+        id = R.id.vault_native_retirement_title
         isAccessibilityHeading = true
     }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
@@ -44,6 +45,7 @@ internal class AndroidRetirementOverlay(
     private var detached = false
 
     init {
+        id = R.id.vault_native_retirement_overlay
         isSaveEnabled = false; isSaveFromParentEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
@@ -63,6 +65,7 @@ internal class AndroidRetirementOverlay(
         column.addView(text(resources.getString(R.string.native_retirement_exposure_warning), 16f, regular, body), row(16))
         column.addView(text(resources.getString(R.string.native_retirement_scope), 14f, regular, body), row(16))
         acknowledgment.apply {
+            id = R.id.vault_native_retirement_acknowledge
             setText(R.string.native_retirement_acknowledgment)
             setTextColor(ink); typeface = regular; setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             minHeight = dp(56); isSaveEnabled = false; filterTouchesWhenObscured = true
@@ -71,6 +74,7 @@ internal class AndroidRetirementOverlay(
         }
         column.addView(acknowledgment, row(28))
         primary.apply {
+            id = R.id.vault_native_retirement_confirm
             setText(R.string.native_retirement_remove); isAllCaps = false; typeface = medium
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); setTextColor(danger)
             minHeight = dp(56); isEnabled = false; alpha = 0.5f; filterTouchesWhenObscured = true
@@ -80,6 +84,7 @@ internal class AndroidRetirementOverlay(
         }
         column.addView(primary, row(20))
         cancelButton.apply {
+            id = R.id.vault_native_retirement_keep
             isAllCaps = false; typeface = medium
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             minHeight = dp(56); filterTouchesWhenObscured = true
@@ -89,6 +94,7 @@ internal class AndroidRetirementOverlay(
         updateDismissPresentation(false)
         column.addView(cancelButton, row(12))
         status.apply {
+            id = R.id.vault_native_retirement_status
             typeface = regular; setTextColor(body); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             setPadding(dp(12), dp(12), dp(12), dp(12))

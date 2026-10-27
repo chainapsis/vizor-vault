@@ -13,6 +13,9 @@ import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
 import 'package:vault/ui/qr_frame_player.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
+
+import 'support/vault_semantic_finders.dart';
 
 class _LoadCall {
   _LoadCall(this.index);
@@ -288,10 +291,10 @@ void main() {
       source.calls.single.completer.complete(first);
       await tester.pump();
       await tester.pump();
-      await tester.tap(find.text('Pause'));
+      await tester.tap(vaultControl(VaultSemanticIds.qrPause));
       await tester.pump(const Duration(milliseconds: 500));
       expect(source.calls, hasLength(1));
-      await tester.tap(find.text('Next'));
+      await tester.tap(vaultControl(VaultSemanticIds.qrNextFrame));
       await tester.pump();
       expect(source.calls, hasLength(2));
       final second = _frame(1);
@@ -301,7 +304,7 @@ void main() {
       expect(first.isDark(0, 0), isFalse);
       await tester.pump(const Duration(milliseconds: 500));
       expect(source.calls, hasLength(2));
-      await tester.tap(find.text('Play'));
+      await tester.tap(vaultControl(VaultSemanticIds.qrPlay));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
       expect(source.calls, hasLength(3));
@@ -329,7 +332,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(source.calls.map((call) => call.index), [0, 1]);
 
-    await tester.tap(find.text('Pause'));
+    await tester.tap(vaultControl(VaultSemanticIds.qrPause));
     await tester.pump();
     expect(find.text('Play'), findsOneWidget);
     final late = _frame(1);
@@ -472,8 +475,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(source.calls.map((call) => call.index), [0, 1]);
 
-    await tester.tap(find.text('Next'));
-    await tester.tap(find.text('Next'));
+    await tester.tap(vaultControl(VaultSemanticIds.qrNextFrame));
+    await tester.tap(vaultControl(VaultSemanticIds.qrNextFrame));
     await tester.pump();
     expect(source.calls.length, 2);
     final staleAuto = _frame(1);
@@ -483,8 +486,8 @@ void main() {
     expect(source.calls.map((call) => call.index), [0, 1, 1]);
     expect(source.maximumActiveLoads, 1);
 
-    await tester.tap(find.text('Next'));
-    await tester.tap(find.text('Next'));
+    await tester.tap(vaultControl(VaultSemanticIds.qrNextFrame));
+    await tester.tap(vaultControl(VaultSemanticIds.qrNextFrame));
     await tester.pump();
     expect(source.calls.length, 3);
     final manual = _frame(1);

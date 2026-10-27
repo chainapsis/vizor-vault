@@ -75,18 +75,22 @@ final class IOSRetirementViewController: UIViewController {
       column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -32),
       column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
     ])
-    addText(IOSNativeCopy.retirementTitle, size: 28, weight: "SemiBold")
+    let heading = addText(IOSNativeCopy.retirementTitle, size: 28, weight: "SemiBold")
+    heading.accessibilityIdentifier = IOSNativeAccessibilityID.retirementScreen
     addText(IOSNativeCopy.retirementDetail)
     addText(IOSNativeCopy.retirementExposureWarning)
     addText(IOSNativeCopy.retirementCopiesDetail, size: 14)
     configureAcknowledgment()
+    acknowledgment.accessibilityIdentifier = IOSNativeAccessibilityID.retirementAcknowledge
     acknowledgment.accessibilityValue = IOSNativeCopy.unchecked
     acknowledgment.addTarget(self, action: #selector(toggleAcknowledgment), for: .touchUpInside)
     configure(primary, title: IOSNativeCopy.removeWallet, filled: false)
+    primary.accessibilityIdentifier = IOSNativeAccessibilityID.retirementConfirm
     // Destructive meaning remains readable without color; Keep wallet is filled.
     primary.addTarget(self, action: #selector(confirmRemoval), for: .touchUpInside)
     primary.isEnabled = false; primary.alpha = 0.5
     configure(keep, title: IOSNativeCopy.keepWallet, filled: true)
+    keep.accessibilityIdentifier = IOSNativeAccessibilityID.retirementKeep
     keep.addTarget(self, action: #selector(keepWallet), for: .touchUpInside)
     status.numberOfLines = 0; status.font = IOSRecoveryStyle.font(14, "Regular")
     status.adjustsFontForContentSizeCategory = true; status.textColor = IOSRecoveryStyle.body
@@ -246,12 +250,14 @@ final class IOSRetirementViewController: UIViewController {
     confirm?()
   }
   @objc private func keepWallet() { cancel?() }
-  private func addText(_ text: String, size: CGFloat = 16, weight: String = "Regular") {
+  @discardableResult
+  private func addText(_ text: String, size: CGFloat = 16, weight: String = "Regular") -> UILabel {
     let label = UILabel(); label.text = text; label.numberOfLines = 0
     label.font = IOSRecoveryStyle.font(size, weight); label.adjustsFontForContentSizeCategory = true
     label.textColor = size == 28 ? IOSRecoveryStyle.heading : IOSRecoveryStyle.body
     if size == 28 { label.accessibilityTraits.insert(.header) }
     column.addArrangedSubview(label)
+    return label
   }
   private func refreshBorderColors() {
     guard isViewLoaded else { return }

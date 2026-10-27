@@ -14,10 +14,12 @@ import 'package:vault/data/native_service.dart';
 import 'package:vault/data/review.dart';
 import 'package:vault/main.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/request_fakes.dart';
 
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/passphrase_fakes.dart';
 
@@ -392,7 +394,7 @@ void main() {
       );
       await tester.ensureVisible(find.text('Inspect all 512 memo bytes'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Inspect all 512 memo bytes'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewMemoExpand));
       await tester.pumpAndSettle();
       await tester.dragUntilVisible(
         find.text(controller.review!.memoHex),

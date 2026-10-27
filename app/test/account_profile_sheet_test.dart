@@ -11,7 +11,9 @@ import 'package:vault/ui/account_avatar_picker.dart';
 import 'package:vault/ui/account_name_editor.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'account_name_editor_test.dart' show EditorStore;
 import 'support/account_avatar_fakes.dart';
 
@@ -29,17 +31,35 @@ Future<void> hostProfile(
       theme: buildAppTheme(Brightness.light),
       home: Scaffold(
         body: Builder(
-          builder: (c) =>
-              TextButton(onPressed: open(c), child: const Text('Edit')),
+          builder: (c) => TextButton(
+            key: const ValueKey('profile-host-open'),
+            onPressed: open(c),
+            child: const Text('Edit'),
+          ),
         ),
       ),
     ),
   );
-  await t.tap(find.text('Edit'));
+  await t.tap(find.byKey(const ValueKey('profile-host-open')));
   await settleProfile(t);
 }
 
 void main() {
+  test('profile image identifiers admit only the shipped choices', () {
+    expect(
+      AccountAvatar.values
+          .map(
+            (avatar) => VaultSemanticIds.settingsProfileImageOption(avatar.id),
+          )
+          .toSet(),
+      hasLength(15),
+    );
+    expect(
+      () => VaultSemanticIds.settingsProfileImageOption('16'),
+      throwsArgumentError,
+    );
+  });
+
   testWidgets('name sheet cancel barrier Back and reopen discard drafts', (
     t,
   ) async {
@@ -56,7 +76,7 @@ void main() {
     await t.tapAt(const Offset(10, 10));
     await settleProfile(t);
     expect(find.byType(AccountNameEditor), findsNothing);
-    await t.tap(find.text('Edit'));
+    await t.tap(find.byKey(const ValueKey('profile-host-open')));
     await settleProfile(t);
     expect(t.widget<TextField>(find.byType(TextField)).controller!.text, '');
     await t.enterText(find.byType(TextField), 'Another draft');
@@ -81,15 +101,15 @@ void main() {
       (c) =>
           () => unawaited(showAccountNameEditorSheet(c, controller: ctrl)),
     );
-    await t.tap(find.text('Use Account 0'));
+    await t.tap(vaultControl(VaultSemanticIds.settingsNameReset));
     await t.pump();
     expect(store.clears, 0);
     await t.ensureVisible(find.text('Cancel'));
-    await t.tap(find.text('Cancel'));
+    await t.tap(vaultControl(VaultSemanticIds.settingsNameCancel));
     await settleProfile(t);
     expect(store.clears, 0);
     expect(ctrl.value.customLabel, 'Travel');
-    await t.tap(find.text('Edit'));
+    await t.tap(find.byKey(const ValueKey('profile-host-open')));
     await settleProfile(t);
     expect(
       t.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -110,7 +130,7 @@ void main() {
           () => unawaited(showAccountNameEditorSheet(c, controller: ctrl)),
     );
     await t.enterText(find.byType(TextField), 'Travel');
-    await t.tap(find.text('Save'));
+    await t.tap(vaultControl(VaultSemanticIds.settingsNameSave));
     await t.binding.handlePopRoute();
     expect(find.byType(AccountNameEditor), findsOneWidget);
     await t.pump();
@@ -128,7 +148,7 @@ void main() {
           .onPressed,
       isNull,
     );
-    await t.tap(find.text('Saving'));
+    await t.tap(vaultControl(VaultSemanticIds.settingsNameSave));
     expect(store.saves, 1);
     pending.complete();
     await settleProfile(t);
@@ -184,7 +204,7 @@ void main() {
     await t.tap(find.byKey(const ValueKey('avatar-cancel')));
     await settleProfile(t);
     expect(store.saves, 0);
-    await t.tap(find.text('Edit'));
+    await t.tap(find.byKey(const ValueKey('profile-host-open')));
     await settleProfile(t);
     final selected = t.getSemantics(find.bySemanticsLabel('Profile 01'));
     expect(
@@ -194,7 +214,7 @@ void main() {
     final profile03 = t.getSemantics(find.bySemanticsLabel('Profile 03'));
     expect(profile03.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
     t.semantics.performAction(
-      find.semantics.byLabel('Profile 03'),
+      vaultSemanticsControl(VaultSemanticIds.settingsProfileImageOption('03')),
       SemanticsAction.tap,
     );
     await t.pump();
@@ -226,7 +246,7 @@ void main() {
       await t.ensureVisible(find.byKey(const ValueKey('avatar-save')));
       await t.tap(find.byKey(const ValueKey('avatar-save')));
       await t.pump();
-      await t.tap(find.text('Saving'));
+      await t.tap(vaultControl(VaultSemanticIds.settingsProfileImageSave));
       await t.binding.handlePopRoute();
       await t.pump();
       expect(find.byType(AccountAvatarPicker), findsOneWidget);
@@ -315,6 +335,12 @@ void main() {
       await t.pump();
       expect(find.byType(AccountAvatarImage), findsNothing);
       expect(find.byKey(const ValueKey('avatar-save')), findsNothing);
+      expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.actionPageClose), findsOneWidget);
+      expect(store.saves, 0);
+      await t.tap(vaultControl(VaultSemanticIds.actionPageClose));
+      await settleProfile(t);
+      expect(find.byType(AccountAvatarPicker), findsNothing);
       expect(store.saves, 0);
     },
   );

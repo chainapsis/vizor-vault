@@ -1,12 +1,21 @@
 import 'package:vault/ui/copy/model_copy.dart';
 
 import 'dart:async';
+import 'dart:ui' show SemanticsAction;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/ui/account_name_editor.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
+
+import 'support/vault_semantic_finders.dart';
+
+Finder _identified(String identifier) => find.byWidgetPredicate(
+  (widget) => widget is Semantics && widget.properties.identifier == identifier,
+);
 
 final class EditorStore implements AccountDisplayNameStore {
   AccountDisplayName? stored;
@@ -82,15 +91,30 @@ void main() {
   }
 
   testWidgets('inline name starts from the committed alias', (tester) async {
-    await tester.runAsync(() => controller.saveLocalInput('로완 금고'));
-    await host(tester);
-    final input = tester.widget<TextField>(
-      find.byKey(const ValueKey('account-name-input')),
-    );
-    expect(input.controller!.text, '로완 금고');
-    expect(find.text('Leave blank to use Account 0.'), findsOneWidget);
-    expect(find.text('Use Account 0'), findsOneWidget);
-    expect(find.byType(BottomSheet), findsNothing);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.runAsync(() => controller.saveLocalInput('로완 금고'));
+      await host(tester);
+      final input = tester.widget<TextField>(
+        find.byKey(const ValueKey('account-name-input')),
+      );
+      final container = find.bySemanticsIdentifier(
+        VaultSemanticIds.settingsNameInput,
+      );
+      final fieldSemantics = tester.getSemantics(container).getSemanticsData();
+      expect(container, findsOneWidget);
+      expect(input.controller!.text, '로완 금고');
+      expect(fieldSemantics.flagsCollection.isTextField, isTrue);
+      expect(fieldSemantics.label, ScreenCopy.accountNameField);
+      expect(fieldSemantics.value, '로완 금고');
+      expect(fieldSemantics.hasAction(SemanticsAction.tap), isTrue);
+      expect(fieldSemantics.hasAction(SemanticsAction.setText), isTrue);
+      expect(find.text('Leave blank to use Account 0.'), findsOneWidget);
+      expect(find.text('Use Account 0'), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets('pending inline save is exactly once and cannot be cancelled', (
@@ -103,13 +127,13 @@ void main() {
       find.byKey(const ValueKey('account-name-input')),
       '여행용 금고',
     );
-    await tester.tap(find.text('Save'));
+    await tester.tap(_identified(VaultSemanticIds.settingsNameSave));
     await tester.pump();
-    await tester.tap(find.text('Saving'));
+    await tester.tap(_identified(VaultSemanticIds.settingsNameSave));
     await flushEditor(tester);
     expect(store.saves, 1);
     expect(outcomes, isEmpty);
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(_identified(VaultSemanticIds.settingsNameCancel));
     await tester.pump();
     expect(outcomes, isEmpty);
     expect(controller.homeLabel, 'Account 0');
@@ -125,7 +149,7 @@ void main() {
       store.onSave = (_) async => throw StateError('synthetic failure');
       await host(tester);
       await tester.enterText(find.byType(TextField), 'Travel');
-      await tester.tap(find.text('Save'));
+      await tester.tap(_identified(VaultSemanticIds.settingsNameSave));
       await flushEditor(tester);
       expect(
         find.text('Account name could not be saved. Try again.'),
@@ -143,7 +167,7 @@ void main() {
   testWidgets('invalid names are rejected before persistence', (tester) async {
     await host(tester);
     await tester.enterText(find.byType(TextField), 'x' * 49);
-    await tester.tap(find.text('Save'));
+    await tester.tap(_identified(VaultSemanticIds.settingsNameSave));
     await flushEditor(tester);
     expect(
       find.text('This name is too long. Try a shorter name.'),
@@ -152,7 +176,7 @@ void main() {
     expect(store.saves, 0);
     expect(outcomes, isEmpty);
     await tester.enterText(find.byType(TextField), 'wallet\u202e');
-    await tester.tap(find.text('Save'));
+    await tester.tap(_identified(VaultSemanticIds.settingsNameSave));
     await flushEditor(tester);
     expect(
       find.text('Use a single line without control characters.'),
@@ -168,7 +192,7 @@ void main() {
     final pending = Completer<void>();
     store.onClear = () => pending.future;
     await host(tester);
-    await tester.tap(find.text('Use Account 0'));
+    await tester.tap(vaultControl(VaultSemanticIds.settingsNameReset));
     await flushEditor(tester);
     expect(store.clears, 0);
     expect(
@@ -177,7 +201,7 @@ void main() {
     );
     expect(controller.homeLabel, 'Travel (Account 0)');
     expect(outcomes, isEmpty);
-    await tester.tap(find.text('Save'));
+    await tester.tap(_identified(VaultSemanticIds.settingsNameSave));
     await flushEditor(tester);
     expect(store.clears, 1);
     expect(controller.homeLabel, 'Travel (Account 0)');
@@ -191,7 +215,7 @@ void main() {
   testWidgets('cancel discards input without persisting', (tester) async {
     await host(tester);
     await tester.enterText(find.byType(TextField), 'Draft');
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(_identified(VaultSemanticIds.settingsNameCancel));
     await tester.pumpAndSettle();
     expect(outcomes, [false]);
     expect(store.saves, 0);

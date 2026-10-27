@@ -12,10 +12,12 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 
 void main() {
   setUpAll(() async {
@@ -89,7 +91,7 @@ void main() {
               find.text('Remove wallet from this phone'),
             );
             await tester.pumpAndSettle();
-            await tester.tap(find.text('Remove wallet from this phone'));
+            await tester.tap(vaultControl(VaultSemanticIds.retirementEntry));
             await tester.pumpAndSettle();
             expect(find.text('Remove this wallet?'), findsOneWidget);
             expect(find.bySemanticsLabel('Keep wallet'), findsOneWidget);
@@ -127,7 +129,9 @@ void main() {
             });
             final receipt = Completer<RetirementStatus>();
             service.onLaunch = (_) => receipt.future;
-            tester.semantics.tap(find.semantics.byLabel('Slide to remove'));
+            tester.semantics.tap(
+              vaultSemanticsControl(VaultSemanticIds.retirementApprove),
+            );
             await tester.pump();
             expect(service.launches, hasLength(1));
             expect(app.retirementBusy, isTrue);

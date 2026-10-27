@@ -1,9 +1,12 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/qr_frame.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/qr_frame_player.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
 
@@ -28,6 +31,8 @@ Widget _host(List<QrFrame> frames, {double maxWidth = 300, double scale = 1}) =>
                     frames: frames,
                     isClosed: () => false,
                     label: 'Signed response QR',
+                    semanticsIdentifierForPosition:
+                        VaultSemanticIds.qrResponseFrame,
                   ),
                 ),
               ),
@@ -88,8 +93,12 @@ void main() {
           final label =
               'Signed response QR frame $index of 3. Scan with your wallet app.';
           expect(find.bySemanticsLabel(label), findsOneWidget);
+          final frame = find.bySemanticsIdentifier(
+            VaultSemanticIds.qrResponseFrame(index),
+          );
+          expect(frame, findsOneWidget);
           expect(find.bySemanticsLabel('Part $index of 3'), findsOneWidget);
-          final image = tester.getSemantics(find.bySemanticsLabel(label));
+          final image = tester.getSemantics(frame);
           final counter = tester.getSemantics(
             find.bySemanticsLabel('Part $index of 3'),
           );
@@ -99,20 +108,45 @@ void main() {
         }
 
         expectPosition(1);
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.qrPause),
+          findsOneWidget,
+        );
+        final pauseAction = find.descendant(
+          of: find.bySemanticsIdentifier(VaultSemanticIds.qrPause),
+          matching: find.bySemanticsLabel('Pause QR'),
+        );
+        expect(
+          tester
+              .getSemantics(pauseAction)
+              .getSemanticsData()
+              .hasAction(SemanticsAction.tap),
+          isTrue,
+        );
         expect(find.bySemanticsLabel('Pause QR'), findsOneWidget);
         expect(find.bySemanticsLabel('Next frame'), findsOneWidget);
         await tester.pump(const Duration(milliseconds: 500));
         expectPosition(2);
-        await tester.tap(find.text('Pause'));
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.qrResponseFrame(1)),
+          findsNothing,
+        );
+        await tester.tap(pauseAction);
         await tester.pump();
         expect(find.text('Play'), findsOneWidget);
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.qrPlay),
+          findsOneWidget,
+        );
         expect(find.bySemanticsLabel('Play QR'), findsOneWidget);
         await tester.pump(const Duration(seconds: 1));
         expectPosition(2);
-        await tester.tap(find.text('Next'));
+        await tester.tap(
+          find.bySemanticsIdentifier(VaultSemanticIds.qrNextFrame),
+        );
         await tester.pump();
         expectPosition(3);
-        await tester.tap(find.text('Play'));
+        await tester.tap(find.bySemanticsIdentifier(VaultSemanticIds.qrPlay));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         expectPosition(1);

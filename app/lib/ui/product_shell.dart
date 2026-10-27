@@ -43,6 +43,8 @@ import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'task_components.dart';
 import 'vault_entry_transition.dart';
+import 'vault_semantic_ids.dart';
+import 'vault_identified_semantics.dart';
 
 WidgetStateProperty<Color?>? _steadyPendingColor(
   WidgetStateProperty<Color?>? color,
@@ -198,10 +200,12 @@ class _ProductShellState extends State<ProductShell> {
                 const SizedBox(height: 16),
                 HazeButton(
                   label: ShellCopy.keepSigning,
+                  semanticsIdentifier: VaultSemanticIds.requestKeepSigning,
                   onPressed: () => Navigator.of(promptContext).pop(false),
                 ),
                 HazeButton(
                   label: ShellCopy.cancelRemainingRequestsContinuation,
+                  semanticsIdentifier: VaultSemanticIds.requestCancelRemaining,
                   kind: HazeButtonKind.destructive,
                   onPressed: () => Navigator.of(promptContext).pop(true),
                 ),
@@ -259,12 +263,15 @@ class _ProductShellState extends State<ProductShell> {
           Scaffold(
             appBar: AppBar(
               title: const Text(ShellCopy.settings),
-              leading: IconButton(
-                tooltip: ShellCopy.back,
-                onPressed: controller.busy
-                    ? null
-                    : () => controller.selectSection(AppSection.home),
-                icon: const Icon(Icons.arrow_back),
+              leading: VaultIdentifiedSemantics(
+                identifier: VaultSemanticIds.actionBack,
+                child: IconButton(
+                  tooltip: ShellCopy.back,
+                  onPressed: controller.busy
+                      ? null
+                      : () => controller.selectSection(AppSection.home),
+                  icon: const Icon(Icons.arrow_back),
+                ),
               ),
             ),
             body: SettingsScreen(
@@ -382,6 +389,7 @@ class StorageScreen extends StatelessWidget {
                     children: [
                       HazeSettingsRow(
                         label: ShellCopy.settings,
+                        semanticsIdentifier: VaultSemanticIds.settingsEntry,
                         onTap: controller.busy
                             ? null
                             : () =>
@@ -390,6 +398,7 @@ class StorageScreen extends StatelessWidget {
                       if (controller.inventory?.recoveryEligible == true)
                         HazeSettingsRow(
                           label: ShellCopy.viewRecoveryWords,
+                          semanticsIdentifier: VaultSemanticIds.phraseEntry,
                           onTap: controller.canViewRecoveryWords
                               ? controller.openPhraseView
                               : null,
@@ -399,6 +408,7 @@ class StorageScreen extends StatelessWidget {
                           label: locked
                               ? ShellCopy.troubleUnlocking
                               : ShellCopy.reviewRecoverySteps,
+                          semanticsIdentifier: VaultSemanticIds.recoverySteps,
                           onTap: controller.canOpenRecoveryGuide
                               ? () => controller.openRecoveryGuide(
                                   topic: locked
@@ -432,6 +442,7 @@ class StorageScreen extends StatelessWidget {
                     : controller.canOpenRecoveryGuide
                     ? controller.openRecoveryGuide
                     : null,
+                semanticsIdentifier: VaultSemanticIds.settingsRecheck,
               ),
             ),
     );
@@ -451,10 +462,13 @@ class PreparationScreen extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: hazeAppBar(
       context,
-      leading: IconButton(
-        tooltip: ShellCopy.back,
-        onPressed: controller.goBack,
-        icon: const Icon(Icons.arrow_back),
+      leading: VaultIdentifiedSemantics(
+        identifier: VaultSemanticIds.actionBack,
+        child: IconButton(
+          tooltip: ShellCopy.back,
+          onPressed: controller.goBack,
+          icon: const Icon(Icons.arrow_back),
+        ),
       ),
       title: const Text(ShellCopy.prepareThisPhone),
     ),
@@ -484,6 +498,7 @@ class PreparationScreen extends StatelessWidget {
               const SizedBox(height: 24),
               const HazeDetailsRow(
                 label: ShellCopy.details,
+                semanticsIdentifier: VaultSemanticIds.setupProtectionDetails,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -512,6 +527,7 @@ class PreparationScreen extends StatelessWidget {
       key: const ValueKey('preparation-primary-action-dock'),
       child: HazeButton(
         label: ShellCopy.checkDeviceProtection,
+        semanticsIdentifier: VaultSemanticIds.setupCheckProtection,
         onPressed: controller.inspectProtection,
       ),
     ),
@@ -536,10 +552,12 @@ class ProtectionScreen extends StatelessWidget {
         children: [
           HazeSettingsRow(
             label: ShellCopy.restoreWallet,
+            semanticsIdentifier: VaultSemanticIds.setupRestore,
             onTap: () => Navigator.of(context).pop(RecoveryMode.restore),
           ),
           HazeSettingsRow(
             label: ShellCopy.createWithPhysicalDice,
+            semanticsIdentifier: VaultSemanticIds.setupCreateWithDice,
             onTap: () => Navigator.of(context).pop(RecoveryMode.createDice),
           ),
         ],
@@ -563,11 +581,13 @@ class ProtectionScreen extends StatelessWidget {
         const SizedBox(height: 16),
         HazeButton(
           label: ShellCopy.checkProtectionAgain,
+          semanticsIdentifier: VaultSemanticIds.settingsRecheck,
           kind: HazeButtonKind.secondary,
           onPressed: controller.busy ? null : controller.runCapabilityProbe,
         ),
         HazeButton(
           label: ShellCopy.openLimitedPreview,
+          semanticsIdentifier: VaultSemanticIds.setupOpenLimitedPreview,
           kind: HazeButtonKind.secondary,
           onPressed: controller.busy
               ? null
@@ -588,10 +608,13 @@ class ProtectionScreen extends StatelessWidget {
     return Scaffold(
       appBar: hazeAppBar(
         context,
-        leading: IconButton(
-          tooltip: ShellCopy.back,
-          onPressed: controller.goBack,
-          icon: const Icon(Icons.arrow_back),
+        leading: VaultIdentifiedSemantics(
+          identifier: VaultSemanticIds.actionBack,
+          child: IconButton(
+            tooltip: ShellCopy.back,
+            onPressed: controller.goBack,
+            icon: const Icon(Icons.arrow_back),
+          ),
         ),
         title: const Text(ShellCopy.deviceProtection),
       ),
@@ -631,11 +654,13 @@ class ProtectionScreen extends StatelessWidget {
                 ],
                 HazeDetailsRow(
                   label: ShellCopy.details,
+                  semanticsIdentifier: VaultSemanticIds.setupProtectionDetails,
                   child: _details(context),
                 ),
                 if (available && setupMode == RecoveryMode.create)
                   HazeSettingsRow(
                     label: ShellCopy.otherOptions,
+                    semanticsIdentifier: VaultSemanticIds.setupOtherOptions,
                     onTap: controller.canAttemptRecovery
                         ? () => _otherOptions(context)
                         : null,
@@ -669,6 +694,11 @@ class ProtectionScreen extends StatelessWidget {
               : controller.busy
               ? null
               : controller.runCapabilityProbe,
+          semanticsIdentifier: available
+              ? setupMode == RecoveryMode.create
+                    ? VaultSemanticIds.setupCreate
+                    : VaultSemanticIds.setupRestore
+              : VaultSemanticIds.setupCheckProtection,
         ),
       ),
     );
@@ -692,13 +722,16 @@ class MainShell extends StatelessWidget {
           ? null
           : hazeAppBar(
               context,
-              leading: IconButton(
-                tooltip: ShellCopy.back,
-                style: _settingsBackStyle(context, controller),
-                onPressed: controller.busy || controller.accountNames.busy
-                    ? null
-                    : () => controller.selectSection(AppSection.home),
-                icon: const Icon(Icons.arrow_back),
+              leading: VaultIdentifiedSemantics(
+                identifier: VaultSemanticIds.actionBack,
+                child: IconButton(
+                  tooltip: ShellCopy.back,
+                  style: _settingsBackStyle(context, controller),
+                  onPressed: controller.busy || controller.accountNames.busy
+                      ? null
+                      : () => controller.selectSection(AppSection.home),
+                  icon: const Icon(Icons.arrow_back),
+                ),
               ),
               title: const Text(ShellCopy.settings),
             ),
@@ -718,65 +751,74 @@ class HomeScreen extends StatelessWidget {
   final ConnectionStateController? connectionState;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, bounds) {
-      final width = bounds.maxWidth
-          .clamp(0, HazeSizing.contentWidth)
-          .toDouble();
-      final side = (bounds.maxWidth - width) / 2 + HazeSpacing.pageInset(width);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(side, 12, side, 16),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: HazeLockup(),
+  Widget build(BuildContext context) => Semantics(
+    identifier: VaultSemanticIds.screenHome,
+    container: true,
+    child: LayoutBuilder(
+      builder: (context, bounds) {
+        final width = bounds.maxWidth
+            .clamp(0, HazeSizing.contentWidth)
+            .toDouble();
+        final side =
+            (bounds.maxWidth - width) / 2 + HazeSpacing.pageInset(width);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(side, 12, side, 16),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: HazeLockup(),
+                      ),
                     ),
                   ),
-                ),
-                IconButton(
-                  tooltip: ShellCopy.settings,
-                  onPressed: controller.busy
-                      ? null
-                      : () => controller.selectSection(AppSection.settings),
-                  icon: const Icon(Icons.settings_outlined),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ScrollAffordance(
-              builder: (scroll) => CustomScrollView(
-                controller: scroll,
-                slivers: [
-                  SliverPadding(
-                    padding: EdgeInsets.symmetric(horizontal: side),
-                    sliver: SliverList.list(children: _content(context)),
+                  VaultIdentifiedSemantics(
+                    identifier: VaultSemanticIds.settingsEntry,
+                    child: IconButton(
+                      tooltip: ShellCopy.settings,
+                      onPressed: controller.busy
+                          ? null
+                          : () => controller.selectSection(AppSection.settings),
+                      icon: const Icon(Icons.settings_outlined),
+                    ),
                   ),
-                  if (controller.hasLockedVault) const _HomeHorizon(),
                 ],
               ),
             ),
-          ),
-          if (controller.hasLockedVault)
-            HazeActionDock(
-              key: const ValueKey('home-primary-action-dock'),
-              child: HazeButton(
-                label: ShellCopy.scanRequest,
-                onPressed: controller.busy || !controller.hasViewingContext
-                    ? null
-                    : controller.openUnifiedScan,
+            Expanded(
+              child: ScrollAffordance(
+                builder: (scroll) => CustomScrollView(
+                  controller: scroll,
+                  slivers: [
+                    SliverPadding(
+                      padding: EdgeInsets.symmetric(horizontal: side),
+                      sliver: SliverList.list(children: _content(context)),
+                    ),
+                    if (controller.hasLockedVault) const _HomeHorizon(),
+                  ],
+                ),
               ),
             ),
-        ],
-      );
-    },
+            if (controller.hasLockedVault)
+              HazeActionDock(
+                key: const ValueKey('home-primary-action-dock'),
+                child: HazeButton(
+                  label: ShellCopy.scanRequest,
+                  semanticsIdentifier: VaultSemanticIds.actionScanRequest,
+                  onPressed: controller.busy || !controller.hasViewingContext
+                      ? null
+                      : controller.openUnifiedScan,
+                ),
+              ),
+          ],
+        );
+      },
+    ),
   );
 
   List<Widget> _content(BuildContext context) => [
@@ -823,6 +865,7 @@ class HomeScreen extends StatelessWidget {
     if (controller.unifiedScanFailureNotice case final notice?) ...[
       HazeDetailsRow(
         label: ShellCopy.detailsForSupport,
+        semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
         child: Text(ShellCopy.supportCode(notice.supportCode)),
       ),
       const SizedBox(height: 16),
@@ -848,6 +891,7 @@ class HomeScreen extends StatelessWidget {
         HazeButton(
           label: ShellCopy.checkWallet,
           kind: HazeButtonKind.secondary,
+          semanticsIdentifier: VaultSemanticIds.settingsRecheck,
           onPressed: controller.busy ? null : controller.refreshInventory,
         ),
       ] else
@@ -887,6 +931,7 @@ class HomeScreen extends StatelessWidget {
           children: [
             HazeSettingsRow(
               label: ShellCopy.connectAWalletApp,
+              semanticsIdentifier: VaultSemanticIds.homeConnectWallet,
               onTap: controller.busy || !controller.hasViewingContext
                   ? null
                   : controller.openAccountReveal,
@@ -1025,6 +1070,7 @@ class _ConnectionChecklist extends StatelessWidget {
           if (showSettingsAction && state != null) ...[
             HazeSettingsRow(
               label: ShellCopy.openConnectionSettings,
+              semanticsIdentifier: VaultSemanticIds.actionOpenSettings,
               onTap: state!.openSettings,
             ),
             if (state?.settingsFailure case final failure?)
@@ -1055,6 +1101,7 @@ class _ConnectionWarning extends StatelessWidget {
           ),
           HazeSettingsRow(
             label: ShellCopy.openConnectionSettings,
+            semanticsIdentifier: VaultSemanticIds.actionOpenSettings,
             onTap: state!.openSettings,
           ),
           if (state?.settingsFailure case final failure?)
@@ -1192,25 +1239,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ? (bool enabled) => unawaited(controller.setQrAutoClose(enabled))
         : null;
     if (MediaQuery.textScalerOf(context).scale(16) <= 24) {
-      return SwitchListTile.adaptive(
-        key: const ValueKey('qr-auto-close-switch'),
-        contentPadding: EdgeInsets.zero,
-        title: Text(title, style: Theme.of(context).textTheme.bodyMedium),
-        subtitle: Text(
-          description,
-          style: Theme.of(context).textTheme.bodySmall,
+      return VaultIdentifiedSemantics(
+        identifier: VaultSemanticIds.settingsQrAutoClose,
+        child: SwitchListTile.adaptive(
+          key: const ValueKey('qr-auto-close-switch'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(title, style: Theme.of(context).textTheme.bodyMedium),
+          subtitle: Text(
+            description,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          value: value,
+          onChanged: onChanged,
+          thumbColor: switchTheme.thumbColor,
+          trackColor: switchTheme.trackColor,
+          trackOutlineColor: switchTheme.trackOutlineColor,
         ),
-        value: value,
-        onChanged: onChanged,
-        thumbColor: switchTheme.thumbColor,
-        trackColor: switchTheme.trackColor,
-        trackOutlineColor: switchTheme.trackOutlineColor,
       );
     }
     // At large text the label owns the full row width. Reserving a trailing
     // switch beside it would split the word "automatically" mid-word.
     return Semantics(
       key: const ValueKey('qr-auto-close-switch'),
+      identifier: VaultSemanticIds.settingsQrAutoClose,
       container: true,
       label: ShellCopy.autoCloseSemantics(title, description),
       toggled: value,
@@ -1352,6 +1403,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 16),
               HazeButton(
                 label: ShellCopy.checkDeviceProtection,
+                semanticsIdentifier: VaultSemanticIds.setupCheckProtection,
                 kind: HazeButtonKind.secondary,
                 onPressed: controller.busy
                     ? null
@@ -1478,195 +1530,215 @@ class _SettingsScreenState extends State<SettingsScreen> {
     SwitchThemeData switchPaint, {
     required bool networkPaintPending,
     required _SettingsVisuals avatarVisuals,
-  }) => HazePage(
-    child: ScrollAffordance(
-      builder: (scroll) => ListView(
-        controller: scroll,
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        children: [
-          _group(context, ShellCopy.account, [
-            HazeSettingsRow(
-              label: ShellCopy.name,
-              value: visuals.name,
-              showChevron: visuals.nameAction,
-              onTap:
-                  networkPaintPending ||
-                      controller.busy ||
-                      controller.accountNames.busy ||
-                      controller.hasPassphraseWallet ||
-                      !controller.hasLockedVault
-                  ? null
-                  : _editName,
-            ),
-            HazeSettingsRow(
-              key: const ValueKey('account-avatar-setting'),
-              label: ShellCopy.profileImage,
-              valueLayoutReferences: AccountAvatar.values
-                  .map(ModelCopy.accountAvatarLabel)
-                  .toList(growable: false),
-              value: avatarVisuals.avatarLabel,
-              trailing: AccountAvatarImage(
-                avatar: avatarVisuals.avatar,
-                size: 36,
-              ),
-              showChevron: visuals.avatarAction,
-              onTap: !networkPaintPending && controller.canEditAccountAvatar
-                  ? _editAvatar
-                  : null,
-            ),
-            SwitchListTile.adaptive(
-              key: const ValueKey('testnet-switch'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text(ShellCopy.testnet),
-              subtitle: visuals.hasVault
-                  ? null
-                  : const Text(ShellCopy.createOrRestoreYourWalletFirst),
-              value: kSignerNetwork == 'testnet',
-              thumbColor: switchPaint.thumbColor,
-              trackColor: switchPaint.trackColor,
-              trackOutlineColor: switchPaint.trackOutlineColor,
-              onChanged: !networkPaintPending && controller.canSwitchNetwork
-                  ? (value) => unawaited(controller.switchNetwork(value))
-                  : null,
-            ),
-            if (controller.networkMessage case final message?)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(AppCopy.message(message)),
-              ),
-            if (controller.networkFailure case final failure?)
+  }) => Semantics(
+    identifier: VaultSemanticIds.screenSettings,
+    container: true,
+    child: HazePage(
+      child: ScrollAffordance(
+        builder: (scroll) => ListView(
+          controller: scroll,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          children: [
+            _group(context, ShellCopy.account, [
               HazeSettingsRow(
-                label: ShellCopy.detailsForSupport,
-                onTap: () => unawaited(
-                  showHazeDetailsSheet<void>(
-                    context,
-                    title: ShellCopy.networkSwitch,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          ShellCopy.targetNetwork(
-                            AppCopy.networkName(controller.networkTargetLabel),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(ShellCopy.vaultError(failure.code)),
-                        if (failure.diagnostic case final diagnostic?)
+                label: ShellCopy.name,
+                semanticsIdentifier: VaultSemanticIds.settingsName,
+                value: visuals.name,
+                showChevron: visuals.nameAction,
+                onTap:
+                    networkPaintPending ||
+                        controller.busy ||
+                        controller.accountNames.busy ||
+                        controller.hasPassphraseWallet ||
+                        !controller.hasLockedVault
+                    ? null
+                    : _editName,
+              ),
+              HazeSettingsRow(
+                key: const ValueKey('account-avatar-setting'),
+                label: ShellCopy.profileImage,
+                semanticsIdentifier: VaultSemanticIds.settingsProfileImage,
+                valueLayoutReferences: AccountAvatar.values
+                    .map(ModelCopy.accountAvatarLabel)
+                    .toList(growable: false),
+                value: avatarVisuals.avatarLabel,
+                trailing: AccountAvatarImage(
+                  avatar: avatarVisuals.avatar,
+                  size: 36,
+                ),
+                showChevron: visuals.avatarAction,
+                onTap: !networkPaintPending && controller.canEditAccountAvatar
+                    ? _editAvatar
+                    : null,
+              ),
+              VaultIdentifiedSemantics(
+                identifier: VaultSemanticIds.settingsNetworkTestnet,
+                child: SwitchListTile.adaptive(
+                  key: const ValueKey('testnet-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(ShellCopy.testnet),
+                  subtitle: visuals.hasVault
+                      ? null
+                      : const Text(ShellCopy.createOrRestoreYourWalletFirst),
+                  value: kSignerNetwork == 'testnet',
+                  thumbColor: switchPaint.thumbColor,
+                  trackColor: switchPaint.trackColor,
+                  trackOutlineColor: switchPaint.trackOutlineColor,
+                  onChanged: !networkPaintPending && controller.canSwitchNetwork
+                      ? (value) => unawaited(controller.switchNetwork(value))
+                      : null,
+                ),
+              ),
+              if (controller.networkMessage case final message?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(AppCopy.message(message)),
+                ),
+              if (controller.networkFailure case final failure?)
+                HazeSettingsRow(
+                  label: ShellCopy.detailsForSupport,
+                  onTap: () => unawaited(
+                    showHazeDetailsSheet<void>(
+                      context,
+                      title: ShellCopy.networkSwitch,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                           Text(
-                            ShellCopy.diagnostic(
-                              diagnostic.phase,
-                              diagnostic.reason,
+                            ShellCopy.targetNetwork(
+                              AppCopy.networkName(
+                                controller.networkTargetLabel,
+                              ),
                             ),
                           ),
-                      ],
+                          const SizedBox(height: 12),
+                          Text(ShellCopy.vaultError(failure.code)),
+                          if (failure.diagnostic case final diagnostic?)
+                            Text(
+                              ShellCopy.diagnostic(
+                                diagnostic.phase,
+                                diagnostic.reason,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-          ]),
-          if (AppAppearanceScope.maybeOf(context) case final appearance?)
-            _group(context, ShellCopy.appearance, [
-              HazeSettingsRow(
-                label: ShellCopy.theme,
-                value: appearance.label,
-                showChevron: true,
-                onTap:
-                    controller.busy ||
-                        controller.accountNames.busy ||
-                        appearance.busy
-                    ? null
-                    : () => showAppAppearanceSheet(context, appearance),
-              ),
             ]),
-          _group(context, ShellCopy.protection, [
-            HazeSettingsRow(
-              label: ShellCopy.protectedBy,
-              value: switch (controller.inventory?.profile) {
-                'android-strongbox' || 'android-tee' => ShellCopy.secureChip,
-                'ios-keychain-device-passcode' => ShellCopy.devicePasscode,
-                _ => ShellCopy.notSetUp,
-              },
-              onTap: () => _showProtection(context),
-            ),
-            _qrAutoCloseSetting(context),
-            if (controller.qrAutoClose.message case final message?)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  message.code == ControllerMessageCode.qrSettingUnlockRequired
-                      ? ShellCopy.useYourScreenLockToTurnAutomaticClosingOff
-                      : controllerMessageText(message),
+            if (AppAppearanceScope.maybeOf(context) case final appearance?)
+              _group(context, ShellCopy.appearance, [
+                HazeSettingsRow(
+                  label: ShellCopy.theme,
+                  semanticsIdentifier: VaultSemanticIds.settingsTheme,
+                  value: appearance.label,
+                  showChevron: true,
+                  onTap:
+                      controller.busy ||
+                          controller.accountNames.busy ||
+                          appearance.busy
+                      ? null
+                      : () => showAppAppearanceSheet(context, appearance),
+                ),
+              ]),
+            _group(context, ShellCopy.protection, [
+              HazeSettingsRow(
+                label: ShellCopy.protectedBy,
+                semanticsIdentifier: VaultSemanticIds.settingsProtection,
+                value: switch (controller.inventory?.profile) {
+                  'android-strongbox' || 'android-tee' => ShellCopy.secureChip,
+                  'ios-keychain-device-passcode' => ShellCopy.devicePasscode,
+                  _ => ShellCopy.notSetUp,
+                },
+                onTap: () => _showProtection(context),
+              ),
+              _qrAutoCloseSetting(context),
+              if (controller.qrAutoClose.message case final message?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    message.code ==
+                            ControllerMessageCode.qrSettingUnlockRequired
+                        ? ShellCopy.useYourScreenLockToTurnAutomaticClosingOff
+                        : controllerMessageText(message),
+                  ),
+                ),
+              if (controller.qrAutoClose.retryRequired)
+                HazeSettingsRow(
+                  label: ShellCopy.checkSettingAgain,
+                  semanticsIdentifier: VaultSemanticIds.settingsRecheck,
+                  onTap: controller.busy
+                      ? null
+                      : () => unawaited(controller.qrAutoClose.load()),
+                ),
+            ]),
+            if (visuals.hasVault) ...[
+              _group(context, null, [
+                HazeSettingsRow(
+                  label: ShellCopy.viewRecoveryWords,
+                  semanticsIdentifier: VaultSemanticIds.phraseEntry,
+                  showChevron: visuals.wordsAction,
+                  onTap:
+                      controller.canViewRecoveryWords &&
+                          !controller.accountNames.busy
+                      ? controller.openPhraseView
+                      : null,
+                ),
+              ]),
+              _group(context, null, [
+                HazeSettingsRow(
+                  label: visuals.passphraseSelected
+                      ? ShellCopy.closePassphraseWallet
+                      : ShellCopy.openAPassphraseWallet,
+                  showChevron: visuals.passphraseAction,
+                  semanticsIdentifier: visuals.passphraseSelected
+                      ? VaultSemanticIds.passphraseClose
+                      : VaultSemanticIds.passphraseEntry,
+                  onTap:
+                      controller.canManagePassphraseWallet &&
+                          !controller.accountNames.busy
+                      ? () => unawaited(
+                          controller.hasPassphraseWallet
+                              ? controller.closePassphraseWallet()
+                              : controller.openPassphraseWallet(),
+                        )
+                      : null,
+                ),
+              ]),
+              if (controller.passphraseMessage case final message?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Text(AppCopy.message(message)),
+                ),
+            ],
+            _group(context, null, [
+              FutureBuilder<AppVersionMetadata?>(
+                future: _version,
+                builder: (context, snapshot) => HazeSettingsRow(
+                  label: ShellCopy.version,
+                  value: snapshot.connectionState == ConnectionState.done
+                      ? snapshot.data?.label ?? ShellCopy.unavailable
+                      : ShellCopy.loading,
                 ),
               ),
-            if (controller.qrAutoClose.retryRequired)
-              HazeSettingsRow(
-                label: ShellCopy.checkSettingAgain,
-                onTap: controller.busy
-                    ? null
-                    : () => unawaited(controller.qrAutoClose.load()),
-              ),
-          ]),
-          if (visuals.hasVault) ...[
-            _group(context, null, [
-              HazeSettingsRow(
-                label: ShellCopy.viewRecoveryWords,
-                showChevron: visuals.wordsAction,
-                onTap:
-                    controller.canViewRecoveryWords &&
-                        !controller.accountNames.busy
-                    ? controller.openPhraseView
-                    : null,
-              ),
             ]),
-            _group(context, null, [
-              HazeSettingsRow(
-                label: visuals.passphraseSelected
-                    ? ShellCopy.closePassphraseWallet
-                    : ShellCopy.openAPassphraseWallet,
-                showChevron: visuals.passphraseAction,
-                onTap:
-                    controller.canManagePassphraseWallet &&
-                        !controller.accountNames.busy
-                    ? () => unawaited(
-                        controller.hasPassphraseWallet
-                            ? controller.closePassphraseWallet()
-                            : controller.openPassphraseWallet(),
-                      )
-                    : null,
-              ),
-            ]),
-            if (controller.passphraseMessage case final message?)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: Text(AppCopy.message(message)),
-              ),
+            if (visuals.retirementVisible)
+              _group(context, ShellCopy.danger, [
+                HazeSettingsRow(
+                  label: ShellCopy.removeWalletFromThisPhone,
+                  semanticsIdentifier: VaultSemanticIds.retirementEntry,
+                  destructive: true,
+                  showChevron: visuals.retirementAction,
+                  onTap:
+                      controller.accountNames.busy ||
+                          !controller.canOpenRetirement
+                      ? null
+                      : controller.openRetirement,
+                ),
+              ]),
           ],
-          _group(context, null, [
-            FutureBuilder<AppVersionMetadata?>(
-              future: _version,
-              builder: (context, snapshot) => HazeSettingsRow(
-                label: ShellCopy.version,
-                value: snapshot.connectionState == ConnectionState.done
-                    ? snapshot.data?.label ?? ShellCopy.unavailable
-                    : ShellCopy.loading,
-              ),
-            ),
-          ]),
-          if (visuals.retirementVisible)
-            _group(context, ShellCopy.danger, [
-              HazeSettingsRow(
-                label: ShellCopy.removeWalletFromThisPhone,
-                destructive: true,
-                showChevron: visuals.retirementAction,
-                onTap:
-                    controller.accountNames.busy ||
-                        !controller.canOpenRetirement
-                    ? null
-                    : controller.openRetirement,
-              ),
-            ]),
-        ],
+        ),
       ),
     ),
   );

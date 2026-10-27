@@ -222,6 +222,7 @@ void main() {
                           child: Align(
                             alignment: Alignment.topCenter,
                             child: TextButton(
+                              key: const ValueKey('open-details-test-control'),
                               child: const Text('Open details'),
                               onPressed: () async {
                                 result = await showHazeDetailsSheet<bool>(
@@ -254,7 +255,9 @@ void main() {
                   ),
                 ),
               );
-              await tester.tap(find.text('Open details'));
+              await tester.tap(
+                find.byKey(const ValueKey('open-details-test-control')),
+              );
               await tester.pumpAndSettle();
               final scroll = find.descendant(
                 of: find.byType(BottomSheet),

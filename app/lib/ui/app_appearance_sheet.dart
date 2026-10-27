@@ -6,6 +6,13 @@ import 'package:flutter/material.dart';
 import '../data/app_appearance.dart';
 import 'app_appearance_controller.dart';
 import 'task_components.dart';
+import 'vault_semantic_ids.dart';
+
+String _themeIdentifier(AppAppearance appearance) => switch (appearance) {
+  AppAppearance.system => VaultSemanticIds.settingsThemeSystem,
+  AppAppearance.light => VaultSemanticIds.settingsThemeLight,
+  AppAppearance.dark => VaultSemanticIds.settingsThemeDark,
+};
 
 Future<void> showAppAppearanceSheet(
   BuildContext context,
@@ -21,6 +28,7 @@ Future<void> showAppAppearanceSheet(
       children: [
         for (final value in AppAppearance.values)
           Semantics(
+            identifier: _themeIdentifier(value),
             selected: controller.value == value,
             enabled: !controller.busy,
             child: ListTile(

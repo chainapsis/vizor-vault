@@ -6,7 +6,9 @@ import 'package:vault/data/transparent_operation_review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/transparent_operation_review_body.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 
 const _transparentTestnet = 'tmHQF7bVtsvvFHtLjR2SWUAhKQTSbpNozsc';
@@ -123,6 +125,7 @@ Widget _frame(
         child: TransparentOperationReviewBody(
           review: review,
           accountName: accountName,
+          detailsSemanticsIdentifier: VaultSemanticIds.reviewTransactionDetails,
         ),
       ),
     ),
@@ -383,7 +386,7 @@ void main() {
       240,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Transaction details'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Spending from'), findsOneWidget);
     expect(find.text('Payment transaction'), findsOneWidget);
@@ -409,7 +412,7 @@ void main() {
       240,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Transaction details'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Two linked transactions'), findsOneWidget);
     expect(find.text('1. Create temporary output'), findsOneWidget);
@@ -436,7 +439,7 @@ void main() {
     expect(find.text('For the orchard'), findsOneWidget);
     expect(find.text('Raw memo bytes'), findsNothing);
     await tester.ensureVisible(find.text('Transaction details'));
-    await tester.tap(find.text('Transaction details'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Raw memo bytes'), findsOneWidget);
     expect(find.text('Public recipient'), findsNothing);
@@ -461,7 +464,7 @@ void main() {
     expect(find.text('Binary memo'), findsOneWidget);
     expect(find.text('Raw memo bytes'), findsNothing);
     await tester.ensureVisible(find.text('Transaction details'));
-    await tester.tap(find.text('Transaction details'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Raw memo bytes'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -487,7 +490,7 @@ void main() {
       findsWidgets,
     );
     await tester.ensureVisible(find.text('Transaction details'));
-    await tester.tap(find.text('Transaction details'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Spending from'), findsOneWidget);
     expect(find.text('Back to you'), findsOneWidget);

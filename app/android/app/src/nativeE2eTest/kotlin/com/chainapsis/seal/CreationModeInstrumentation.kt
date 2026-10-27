@@ -110,15 +110,15 @@ class CreationModeInstrumentation : Instrumentation() {
     private fun runCreate(owned: E2EMainActivity) {
         stage = "create preparation"
         revealFlutter("Create wallet")
-        clickFlutter("Create wallet")
+        clickFlutter(FlutterControlId.SETUP_CREATE)
         completePreparation()
-        clickFlutter(listOf("Check device protection", "Check protection again"))
-        clickFlutter("Create wallet")
+        clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
+        clickFlutter(FlutterControlId.SETUP_CREATE)
         awaitOverlay(owned)
 
         stage = "public creation words"
-        awaitNativeText(owned, "Write down your recovery words")
-        assertNativeFocusTarget(owned, "Write down your recovery words")
+        awaitNativeText(owned, R.id.vault_native_recovery_title, "Write down your recovery words")
+        assertNativeFocusTarget(owned, R.id.vault_native_recovery_title, "Write down your recovery words")
         mainValue {
             val cells = descendants(owned.window.decorView).filterIsInstance<NativeSecretWordCell>().toList()
             check(cells.size == 24)
@@ -128,7 +128,7 @@ class CreationModeInstrumentation : Instrumentation() {
                 check(node.text == null && node.contentDescription == "Recovery word ${position + 1}")
             }
         }
-        click(owned, "I've written all 24 words")
+        click(owned, R.id.vault_native_recovery_primary)
         backupChallengePositions = answerChallenge(owned)
         commit(owned)
         captureAccountQr(owned)
@@ -154,10 +154,10 @@ class CreationModeInstrumentation : Instrumentation() {
         captureAccountQr(owned)
 
         stage = "remove isolated e2e vault"
-        clickFlutter("Settings")
-        clickFlutter("Remove wallet from this phone")
+        clickFlutter(FlutterControlId.SETTINGS_ENTRY)
+        clickFlutter(FlutterControlId.RETIREMENT_ENTRY)
         awaitFlutter("Remove this wallet?")
-        clickFlutter("Slide to remove")
+        clickFlutter(FlutterControlId.RETIREMENT_APPROVE)
         await { descendants(owned.window.decorView).any { it is AndroidRetirementOverlay } }
         stage = "relaunch native removal acknowledgement"
         mainNow {
@@ -167,7 +167,7 @@ class CreationModeInstrumentation : Instrumentation() {
             checkBox.performClick()
             check(checkBox.isChecked)
         }
-        click(owned, "Remove wallet")
+        click(owned, R.id.vault_native_retirement_confirm)
         revealFlutter("Wallet removed from this phone. Any other copies are unchanged.")
         revealFlutter("Create wallet")
         mainNow {
@@ -179,11 +179,11 @@ class CreationModeInstrumentation : Instrumentation() {
     private fun runRestore(owned: E2EMainActivity) {
         stage = "restore preparation"
         awaitFlutter("Restore wallet")
-        clickFlutter("Restore wallet")
+        clickFlutter(FlutterControlId.SETUP_RESTORE)
         awaitOverlay(owned)
         repeat(23) { enterWord(owned, "abandon") }
         enterWord(owned, "art")
-        click(owned, "Restore wallet")
+        click(owned, R.id.vault_native_recovery_primary)
         allow(owned)
         awaitLockedHome(owned, "Connect your wallet app")
         mainNow {
@@ -195,7 +195,7 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun completePreparation() {
-        clickFlutter("Check device protection")
+        clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
     }
 
     private fun answerChallenge(owned: E2EMainActivity): List<Int> {
@@ -212,13 +212,13 @@ class CreationModeInstrumentation : Instrumentation() {
             positions += position
             enterWord(owned, if (position == 24) "art" else "abandon")
         }
-        awaitNativeText(owned, "Backup confirmed")
+        awaitNativeText(owned, R.id.vault_native_recovery_title, "Backup confirmed")
         return positions.toList()
     }
 
     private fun commit(owned: E2EMainActivity) {
         stage = "$phase protect vault"
-        click(owned, "Save wallet")
+        click(owned, R.id.vault_native_recovery_primary)
         allow(owned)
         awaitLockedHome(owned, "Connect your wallet app")
         mainNow {
@@ -229,13 +229,13 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun captureAccountQr(owned: E2EMainActivity) {
         stage = "$phase account QR"
-        clickFlutter("Connect a wallet app")
+        clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutterFromTop("Your wallet app can see payments, amounts and messages, and create and track public receiving addresses and refunds for this account. Signing keys stay on this phone.")
         awaitFlutter("Slide to show QR")
-        clickFlutter("Slide to show QR")
+        clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         allow(owned)
         accountQrFrameCount = awaitAccountQrFrameCount()
-        clickFlutter("Pause QR")
+        clickFlutter(FlutterControlId.QR_PAUSE)
         awaitFlutter("Play QR")
 
         mainNow { owned.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
@@ -244,15 +244,17 @@ class CreationModeInstrumentation : Instrumentation() {
                 val index = zeroBased + 1
                 val label = "Account QR frame $index of $accountQrFrameCount. Scan with your wallet app."
                 var advances = 0
-                while (flutterNode(label) == null && advances < accountQrFrameCount) {
+                while (flutterNode(FlutterIndexedControlId.accountQrFrame(index)) == null &&
+                    advances < accountQrFrameCount) {
                     val before = currentAccountQrFrame()
-                    clickFlutter("Next frame")
+                    clickFlutter(FlutterControlId.QR_NEXT_FRAME)
                     awaitAccountQrFrameChange(before)
                     advances += 1
                 }
                 scrollFlutterToTop()
                 awaitFlutter(label)
-                val qrNode = checkNotNull(flutterNode(label))
+                val qrNode = checkNotNull(flutterNode(FlutterIndexedControlId.accountQrFrame(index)))
+                checkNotNull(flutterTextNode(label))
                 check(qrNode.isVisibleToUser)
                 val bounds = android.graphics.Rect().also(qrNode::getBoundsInScreen)
                 check(!bounds.isEmpty && bounds.width() == bounds.height())
@@ -277,17 +279,17 @@ class CreationModeInstrumentation : Instrumentation() {
         } finally {
             mainNow { owned.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         }
-        clickFlutter("Hide account QR")
+        clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitLockedHome(owned, "Ready to sign")
     }
 
     private fun verifyRotatedAddressOwnership(owned: E2EMainActivity) {
         stage = "restore native rotated-address ownership"
-        clickFlutter("Check receive address")
-        awaitFlutter("Check a receiving address")
+        clickFlutter(FlutterTestOnlyControlId.ADDRESS_ENTRY)
+        awaitFlutterScreenText(FlutterScreenId.ADDRESS_SCAN, "Check a receiving address")
         val authenticationBefore = owned.testAuth.snapshot().length()
         val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
-        clickFlutter("Scan address")
+        clickFlutter(FlutterTestOnlyControlId.ACTION_SCAN_ADDRESS)
         awaitFlutterFromTop("Receive address verified")
         check(owned.testAuth.snapshot().length() == authenticationBefore)
         check(E2EVaultKeys.protectedReads.get() == protectedReadsBefore)
@@ -302,7 +304,7 @@ class CreationModeInstrumentation : Instrumentation() {
         for (fact in listOf("Account 0", "Zcash testnet", "Unified address")) {
             revealFlutter(fact)
         }
-        clickFlutter("Hide and return home")
+        clickFlutter(FlutterControlId.RESPONSE_HIDE_HOME)
         awaitLockedHome(owned, "Ready to sign")
         val captures = owned.addressCaptures.snapshot()
         check(captures.length() == 1)
@@ -329,7 +331,9 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun enterWord(owned: E2EMainActivity, word: String) {
         mainNow {
-            val input = descendants(owned.window.decorView).filterIsInstance<EditText>().single()
+            val input = descendants(owned.window.decorView).filterIsInstance<EditText>().single {
+                it.id == R.id.vault_native_recovery_word_input
+            }
             check(input.isEnabled)
             check(input.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
             check(input.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
@@ -343,11 +347,11 @@ class CreationModeInstrumentation : Instrumentation() {
         waitForIdleSync()
     }
 
-    private fun click(owned: E2EMainActivity, label: String) {
+    private fun click(owned: E2EMainActivity, id: Int) {
         mainNow {
-            val view = descendants(owned.window.decorView).single {
-                it.isClickable && ((it is TextView && it.text.toString() == label) || it.contentDescription?.toString() == label)
-            }
+            val overlay = currentNativeOverlay(owned)
+            val view = descendants(overlay).single { it.isShown && it.id == id }
+            check(view.isClickable)
             check(view.isEnabled && view.performClick())
         }
         waitForIdleSync()
@@ -361,75 +365,167 @@ class CreationModeInstrumentation : Instrumentation() {
         }
     }
 
-    private fun awaitNativeText(owned: E2EMainActivity, label: String) {
+    private fun awaitNativeText(owned: E2EMainActivity, id: Int, expectedText: String) {
         await {
-            descendants(owned.window.decorView).filterIsInstance<TextView>().any { it.text.toString() == label }
+            currentNativeOverlayOrNull(owned)?.let { overlay -> descendants(overlay) }
+                ?.filterIsInstance<TextView>()?.any {
+                    it.id == id && it.text.toString() == expectedText
+                } == true
         }
     }
 
-    private fun assertNativeFocusTarget(owned: E2EMainActivity, label: String) {
+    private fun assertNativeFocusTarget(owned: E2EMainActivity, id: Int, expectedText: String) {
         mainNow {
-            val target = descendants(owned.window.decorView).filterIsInstance<TextView>().single {
-                it.text.toString() == label
+            val target = descendants(currentNativeOverlay(owned)).filterIsInstance<TextView>().single {
+                it.id == id
             }
+            check(target.text.toString() == expectedText)
             check(target.isShown && target.isImportantForAccessibility)
-            if (label.startsWith("Words ")) check(target.isFocusable)
+            if (expectedText.startsWith("Words ")) check(target.isFocusable)
         }
     }
 
-    private fun flutterNode(label: String, action: Boolean = false): AccessibilityNodeInfo? {
-        fun matches(node: AccessibilityNodeInfo): Boolean =
-            node.text?.toString() == label || node.contentDescription?.toString()?.lineSequence()?.any {
-                it == label || it.startsWith("$label, ")
-            } == true
-        fun actionable(node: AccessibilityNodeInfo): Boolean {
-            var cursor: AccessibilityNodeInfo? = node
-            while (cursor != null) {
-                if (cursor.isVisibleToUser && cursor.isEnabled && cursor.isClickable) return true
-                cursor = cursor.parent
-            }
-            return false
+    private fun currentNativeOverlay(owned: E2EMainActivity): View =
+        checkNotNull(currentNativeOverlayOrNull(owned))
+
+    private fun currentNativeOverlayOrNull(owned: E2EMainActivity): View? {
+        val matches = descendants(owned.window.decorView).filter {
+            it.isShown && (it is AndroidRecoveryOverlay || it is AndroidRetirementOverlay ||
+                it is AndroidPhraseOverlay || it is AndroidPassphraseOverlay)
+        }.toList()
+        check(matches.size <= 1) { "Multiple visible native overlays: ${matches.size}" }
+        return matches.singleOrNull()
+    }
+
+    private fun flutterNode(id: FlutterControlRole, action: Boolean = false): AccessibilityNodeInfo? {
+        val root = uiAutomation.rootInActiveWindow ?: return null
+        check(root.packageName?.toString() == targetContext.packageName) {
+            "Unexpected accessibility owner for ${id.value}: ${root.packageName}"
         }
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        fun visit(node: AccessibilityNodeInfo) {
+            if (node.isVisibleToUser && node.viewIdResourceName == id.value) matches.add(node)
+            repeat(node.childCount) { node.getChild(it)?.let(::visit) }
+        }
+        visit(root)
+        check(matches.size <= 1) { "Duplicate visible Flutter role ${id.value}: ${matches.size}" }
+        val role = matches.singleOrNull() ?: return null
+        if (!action) return role
+        return flutterActionTarget(role, id)
+    }
+
+    private fun flutterActionTarget(
+        role: AccessibilityNodeInfo,
+        id: FlutterControlRole,
+    ): AccessibilityNodeInfo? {
+        fun isAction(node: AccessibilityNodeInfo) =
+            node.packageName?.toString() == targetContext.packageName &&
+                node.isVisibleToUser && node.isEnabled && node.isClickable
+        val descendants = mutableListOf<AccessibilityNodeInfo>()
+        fun visit(node: AccessibilityNodeInfo) {
+            if (isAction(node)) descendants.add(node)
+            repeat(node.childCount) { node.getChild(it)?.let(::visit) }
+        }
+        repeat(role.childCount) { role.getChild(it)?.let(::visit) }
+        check(descendants.size <= 1) {
+            "Ambiguous clickable descendants for ${id.value}: ${descendants.size}"
+        }
+        descendants.singleOrNull()?.let { return it }
+        if (isAction(role)) return role
+        val ancestors = mutableListOf<AccessibilityNodeInfo>()
+        var cursor = role.parent
+        while (cursor != null) {
+            if (cursor.packageName?.toString() != targetContext.packageName) break
+            if (isAction(cursor)) ancestors.add(cursor)
+            cursor = cursor.parent
+        }
+        check(ancestors.size <= 1) {
+            "Ambiguous clickable ancestors for ${id.value}: ${ancestors.size}"
+        }
+        return ancestors.singleOrNull()
+    }
+
+    private fun flutterTextNode(expectedText: String): AccessibilityNodeInfo? {
+        fun matches(node: AccessibilityNodeInfo): Boolean =
+            node.text?.toString() == expectedText ||
+                node.contentDescription?.toString()?.lineSequence()?.any {
+                    it == expectedText || it.startsWith("$expectedText, ")
+                } == true
         fun visit(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-            if (matches(node) && (!action || actionable(node))) return node
+            if (matches(node)) return node
             repeat(node.childCount) { node.getChild(it)?.let { child -> visit(child)?.let { return it } } }
             return null
         }
         return uiAutomation.rootInActiveWindow?.let(::visit)
     }
 
-    private fun clickFlutter(label: String) = clickFlutter(listOf(label))
-
-    private fun clickFlutter(labels: List<String>) {
-        stage = "$phase Flutter action: ${labels.joinToString(" or ")}"
+    private fun clickFlutter(id: FlutterControlRole) {
+        stage = "$phase Flutter action: ${id.value}"
         repeat(40) {
-            var node = labels.firstNotNullOfOrNull { flutterNode(it, action = true) }
-            while (node != null) {
-                if (node.isVisibleToUser && node.isEnabled && node.isClickable &&
-                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    Thread.sleep(150)
-                    return
-                }
-                node = node.parent
+            val node = flutterNode(id, action = true)
+            if (node != null && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                Thread.sleep(150)
+                return
             }
             if (!scrollForward()) swipeFlutter(forward = true)
             Thread.sleep(200)
         }
-        error("Flutter action unavailable")
+        error("Flutter action unavailable: ${id.value}")
     }
 
     private fun awaitFlutter(label: String) {
         repeat(300) {
-            if (flutterNode(label) != null) return
+            if (flutterTextNode(label) != null) return
             Thread.sleep(50)
         }
         error("Flutter screen deadline exceeded: $label")
     }
 
+    private fun awaitFlutterScreenText(id: FlutterScreenId, expectedText: String) {
+        repeat(300) {
+            val screen = flutterScreenNode(id)
+            if (screen != null && scopedFlutterTextNode(screen, expectedText) != null) return
+            Thread.sleep(50)
+        }
+        error("Flutter screen text deadline exceeded: ${id.value} / $expectedText")
+    }
+
+    private fun flutterScreenNode(id: FlutterScreenId): AccessibilityNodeInfo? {
+        val root = uiAutomation.rootInActiveWindow ?: return null
+        check(root.packageName?.toString() == targetContext.packageName)
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        fun visit(node: AccessibilityNodeInfo) {
+            if (node.isVisibleToUser && node.viewIdResourceName == id.value) matches.add(node)
+            repeat(node.childCount) { node.getChild(it)?.let(::visit) }
+        }
+        visit(root)
+        check(matches.size <= 1) { "Duplicate visible Flutter screen ${id.value}: ${matches.size}" }
+        return matches.singleOrNull()
+    }
+
+    private fun scopedFlutterTextNode(
+        root: AccessibilityNodeInfo,
+        expectedText: String,
+    ): AccessibilityNodeInfo? {
+        fun matches(node: AccessibilityNodeInfo): Boolean =
+            node.text?.toString() == expectedText ||
+                node.contentDescription?.toString()?.lineSequence()?.any {
+                    it == expectedText || it.startsWith("$expectedText, ")
+                } == true
+        fun visit(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (matches(node)) return node
+            repeat(node.childCount) {
+                node.getChild(it)?.let { child -> visit(child)?.let { found -> return found } }
+            }
+            return null
+        }
+        return visit(root)
+    }
+
     private fun revealFlutter(label: String) {
         stage = "$phase Flutter content: $label"
         repeat(40) {
-            if (flutterNode(label)?.isVisibleToUser == true) return
+            if (flutterTextNode(label)?.isVisibleToUser == true) return
             if (!scrollForward()) swipeFlutter(forward = true)
             Thread.sleep(150)
         }
@@ -438,7 +534,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun awaitFlutterFromTop(label: String) {
         repeat(300) { attempt ->
-            if (flutterNode(label) != null) return
+            if (flutterTextNode(label) != null) return
             if (attempt % 20 == 19) scrollFlutterToTop()
             Thread.sleep(50)
         }
@@ -451,18 +547,8 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun awaitAccountQrFrameCount(): Int {
-        val pattern = Regex("^Account QR frame [1-6] of ([1-6])\\. Scan with your wallet app\\.$")
         repeat(300) { attempt ->
-            fun inspect(node: AccessibilityNodeInfo): Int? {
-                sequenceOf(node.text, node.contentDescription).filterNotNull().forEach { value ->
-                    value.toString().lineSequence().forEach { line ->
-                        pattern.matchEntire(line)?.groupValues?.get(1)?.toInt()?.let { return it }
-                    }
-                }
-                repeat(node.childCount) { node.getChild(it)?.let { child -> inspect(child)?.let { return it } } }
-                return null
-            }
-            uiAutomation.rootInActiveWindow?.let(::inspect)?.let { return it }
+            currentAccountQrFrame()?.second?.let { return it }
             if (attempt % 20 == 19) scrollFlutterToTop()
             Thread.sleep(50)
         }
@@ -471,16 +557,25 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun currentAccountQrFrame(): Pair<Int, Int>? {
         val pattern = Regex("^Account QR frame ([1-6]) of ([1-6])\\. Scan with your wallet app\\.$")
-        fun inspect(node: AccessibilityNodeInfo): Pair<Int, Int>? {
+        val root = uiAutomation.rootInActiveWindow ?: return null
+        check(root.packageName?.toString() == targetContext.packageName)
+        val matches = mutableListOf<Pair<Pair<Int, Int>, AccessibilityNodeInfo>>()
+        fun inspect(node: AccessibilityNodeInfo) {
+            val id = node.viewIdResourceName.orEmpty()
+            val idIndex = id.removePrefix("vault.qr.account.frame.").toIntOrNull()
             sequenceOf(node.text, node.contentDescription).filterNotNull().forEach { value ->
                 value.toString().lineSequence().forEach { line ->
-                    pattern.matchEntire(line)?.groupValues?.let { return it[1].toInt() to it[2].toInt() }
+                    pattern.matchEntire(line)?.groupValues?.let {
+                        val position = it[1].toInt() to it[2].toInt()
+                        if (node.isVisibleToUser && idIndex == position.first) matches.add(position to node)
+                    }
                 }
             }
-            repeat(node.childCount) { node.getChild(it)?.let { child -> inspect(child)?.let { return it } } }
-            return null
+            repeat(node.childCount) { node.getChild(it)?.let(::inspect) }
         }
-        return uiAutomation.rootInActiveWindow?.let(::inspect)
+        inspect(root)
+        check(matches.size <= 1) { "Duplicate visible account QR frames: ${matches.size}" }
+        return matches.singleOrNull()?.first
     }
 
     private fun awaitAccountQrFrameChange(before: Pair<Int, Int>?) {

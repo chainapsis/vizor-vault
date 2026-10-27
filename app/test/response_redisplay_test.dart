@@ -13,7 +13,9 @@ import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
@@ -461,17 +463,17 @@ void main() {
       expect(find.text('Done'), findsNothing);
       expect(find.byTooltip('Close'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Close'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();
       expect(find.text('Cancel remaining requests?'), findsOneWidget);
-      await tester.tap(find.text('Keep signing'));
+      await tester.tap(vaultControl(VaultSemanticIds.requestKeepSigning));
       await tester.pumpAndSettle();
       expect(app.stage, AppStage.requestReview);
       expect(app.requests.operationId, id);
       expect(app.requests.phase, RequestPhase.responded);
       expect(service.terminated, isEmpty);
 
-      await tester.tap(find.text('Scan next request'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionScanNextRequest));
       await tester.pump();
 
       expect(app.stage, AppStage.requestReview);
@@ -480,10 +482,10 @@ void main() {
       expect(service.starts, [id, id]);
       expect(service.terminated, isEmpty);
 
-      await tester.tap(find.text('Cancel'));
+      await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
       await tester.pumpAndSettle();
       expect(find.text('Cancel remaining requests?'), findsOneWidget);
-      await tester.tap(find.text('Keep signing'));
+      await tester.tap(vaultControl(VaultSemanticIds.requestKeepSigning));
       await tester.pumpAndSettle();
       expect(app.requests.phase, RequestPhase.scanning);
       expect(app.requests.operationId, id);
@@ -494,7 +496,7 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('Cancel remaining requests?'), findsOneWidget);
-      await tester.tap(find.text('Cancel remaining requests'));
+      await tester.tap(vaultControl(VaultSemanticIds.requestCancelRemaining));
       await tester.pump();
       expect(app.stage, AppStage.requestReview);
       expect(service.terminated, [id]);
@@ -570,7 +572,7 @@ void main() {
         await tester.runAsync(_flush);
         await app.requests.approve();
         await tester.pump();
-        await tester.tap(find.text('Scan next request'));
+        await tester.tap(vaultControl(VaultSemanticIds.actionScanNextRequest));
         await tester.pump();
         service.emitError(id, recovery.code);
         await tester.runAsync(_flush);
@@ -580,7 +582,13 @@ void main() {
         expect(app.requests.hasOwner, isTrue);
         final terminate = Completer<void>();
         service.onTerminate = (_) => terminate.future;
-        await tester.tap(find.text(recovery.action));
+        await tester.tap(
+          vaultControl(
+            recovery.opensVaultSettings
+                ? VaultSemanticIds.settingsEntry
+                : VaultSemanticIds.actionOpenSettings,
+          ),
+        );
         await tester.pump();
 
         expect(app.stage, AppStage.requestReview);
@@ -640,7 +648,7 @@ void main() {
       );
       await app.openRequestReview();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Open Settings'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionOpenSettings));
       await tester.pumpAndSettle();
 
       expect(applicationSettings.calls, 1);
@@ -691,7 +699,7 @@ void main() {
     await app.openRequestReview();
     await tester.pump();
 
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
     await tester.pumpAndSettle();
 
     expect(find.text('Cancel remaining requests?'), findsNothing);
@@ -742,7 +750,7 @@ void main() {
     await app.requests.approve();
     await tester.pump();
 
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pumpAndSettle();
     expect(find.text('Cancel remaining requests?'), findsOneWidget);
 

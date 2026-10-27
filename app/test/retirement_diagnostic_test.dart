@@ -12,7 +12,9 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/retirement_screen.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_problem_details.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
@@ -193,7 +195,7 @@ void main() {
         findsNothing,
       );
       await tester.ensureVisible(find.text('Details for support'));
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
       expect(
         find.text('Removal phase: retirement-cancel-presentation'),
@@ -256,11 +258,19 @@ void main() {
       );
       expect(find.byType(VaultProblemDetails), findsOneWidget);
       expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.actionClose),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.actionPageClose),
+        findsOneWidget,
+      );
+      expect(
         find.text('Removal phase: retirement-keychain-delete'),
         findsNothing,
       );
       await tester.ensureVisible(find.text('Details for support'));
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
       expect(
         find.text('Removal phase: retirement-keychain-delete'),

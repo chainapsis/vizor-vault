@@ -7,6 +7,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
+
+import 'vault_semantic_finders.dart';
 
 typedef CaptureViewport = ({
   String name,
@@ -342,7 +345,7 @@ Future<List<Map<String, Object?>>> captureCatalogDetailsSheets(
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(BottomSheet), findsOneWidget);
       await captureOpenSheet(row.label, capturedLabels.length);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(BottomSheet), findsNothing);

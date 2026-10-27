@@ -17,6 +17,7 @@ import 'package:vault/ui/account_screen.dart';
 import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'account_service_test.dart' show fixture;
 import 'support/approval_gesture.dart';
@@ -217,140 +218,163 @@ void main() {
     testWidgets(
       'account warning, animated QR, hide and unmount work at $size',
       (tester) async {
-        tester.view.physicalSize = size;
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final narrow = size.width == 320;
-        tester.platformDispatcher.platformBrightnessTestValue = narrow
-            ? Brightness.light
-            : Brightness.dark;
-        tester.platformDispatcher.textScaleFactorTestValue = narrow ? 2 : 1;
-        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-        final captureKey = GlobalKey();
-        final suffix = narrow
-            ? (size.height == 568 ? '320-short-200-light' : '320-200-light')
-            : '390-dark';
-        final account = RecordingAccountService();
-        final display = AccountDisplay.fromNative(
-          fixture(),
-          lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-        );
-        account.onReveal = () async => display;
-        final signer = VaultController(CustodyObservationNative());
-        addTearDown(signer.dispose);
-        await tester.pumpWidget(
-          RepaintBoundary(
-            key: captureKey,
-            child: VaultApp(
-              passphraseService: PassphraseFake(),
-              controller: signer,
-              accountService: account,
-              vaultService: MemoryVaultService(
-                state: VaultState.locked,
-                profile: RecoveryProfile.androidStrongBox.wireId,
+        final semantics = tester.ensureSemantics();
+        try {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final narrow = size.width == 320;
+          tester.platformDispatcher.platformBrightnessTestValue = narrow
+              ? Brightness.light
+              : Brightness.dark;
+          tester.platformDispatcher.textScaleFactorTestValue = narrow ? 2 : 1;
+          addTearDown(
+            tester.platformDispatcher.clearPlatformBrightnessTestValue,
+          );
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          final captureKey = GlobalKey();
+          final suffix = narrow
+              ? (size.height == 568 ? '320-short-200-light' : '320-200-light')
+              : '390-dark';
+          final account = RecordingAccountService();
+          final display = AccountDisplay.fromNative(
+            fixture(),
+            lifetime: const TimedQrLifetime(Duration(seconds: 120)),
+          );
+          account.onReveal = () async => display;
+          final signer = VaultController(CustodyObservationNative());
+          addTearDown(signer.dispose);
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: captureKey,
+              child: VaultApp(
+                passphraseService: PassphraseFake(),
+                controller: signer,
+                accountService: account,
+                vaultService: MemoryVaultService(
+                  state: VaultState.locked,
+                  profile: RecoveryProfile.androidStrongBox.wireId,
+                ),
               ),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(find.text('Connect a wallet app'), 200);
-        await Scrollable.ensureVisible(
-          tester.element(find.text('Connect a wallet app')),
-          alignment: 0.5,
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Connect a wallet app'));
-        await tester.pumpAndSettle();
-        await _captureScreen(tester, captureKey, 'account-warning-$suffix');
-        await tester.scrollUntilVisible(
-          find.textContaining('Anyone who copies this QR'),
-          150,
-        );
-        await tester.pump();
-        expect(
-          find.textContaining(
-            'Anyone who copies this QR keeps the same viewing access',
-          ),
-          findsOneWidget,
-        );
-        expect(find.text('Unified full viewing key'), findsNothing);
-        expect(find.byType(CheckboxListTile), findsNothing);
-        expect(find.byTooltip('Close account QR'), findsNothing);
-        final reveal = find.byType(SlideToApprove);
-        expect(reveal.hitTestable(), findsOneWidget);
-        expect(account.reveals, isEmpty);
-        final before = tester.getRect(reveal);
-        await tester.drag(find.byType(Scrollable).first, const Offset(0, -240));
-        await tester.pumpAndSettle();
-        expect(tester.getRect(reveal), before);
-        final gesture = await dragApprovalPastVisualTrack(tester);
-        expect(account.reveals, isEmpty);
-        await gesture.up();
-        await tester.pumpAndSettle();
-        expect(account.reveals, hasLength(1));
-        expect(find.byType(QrFramePlayer), findsOneWidget);
-        await tester.drag(find.byType(Scrollable).first, const Offset(0, 1000));
-        await tester.pumpAndSettle();
-        final qrPlate = find.descendant(
-          of: find.byType(QrFramePlayer),
-          matching: find.byWidgetPredicate(
-            (widget) =>
-                widget is CustomPaint && widget.painter is QrMatrixPainter,
-          ),
-        );
-        await tester.ensureVisible(
-          find.byKey(const ValueKey('qr-plate-square')),
-        );
-        await tester.pumpAndSettle();
-        final qrRect = tester.getRect(
-          find.byKey(const ValueKey('qr-plate-square')),
-        );
-        final qrViewport = tester.getRect(
-          find.ancestor(of: qrPlate, matching: find.byType(Scrollable)).first,
-        );
-        expect(qrRect.width, qrRect.height);
-        expect(qrRect.top, greaterThanOrEqualTo(qrViewport.top));
-        expect(qrRect.bottom, lessThanOrEqualTo(qrViewport.bottom));
-        final plateRect = tester.getRect(
-          find.byKey(const ValueKey('qr-plate-square')),
-        );
-        expect(plateRect.size, qrRect.size);
-        expect(find.byKey(const ValueKey('qr-frame-controls')), findsNothing);
-        expect(find.textContaining('Part '), findsNothing);
-        expect(
-          find.text(
-            'Use your wallet app to scan this QR and connect your account.',
-            skipOffstage: false,
-          ),
-          findsNothing,
-        );
-        await tester.drag(find.byType(Scrollable).first, const Offset(0, 1000));
-        await tester.pumpAndSettle();
-        await _captureScreen(tester, captureKey, 'account-display-$suffix');
-        await tester.scrollUntilVisible(
-          find.textContaining(
-            'does not know when this wallet was first created',
-          ),
-          150,
-        );
-        expect(
-          find.textContaining(
-            'does not know when this wallet was first created',
-          ),
-          findsOneWidget,
-        );
-        expect(find.text('Viewing key · shielded account'), findsNothing);
-        await tester.scrollUntilVisible(find.text('Hide account QR'), 200);
-        await tester.tap(find.text('Hide account QR'));
-        await tester.pumpAndSettle();
-        expect(display.isClosed, isTrue);
-        expect(account.cancellations, account.reveals);
-        expect(find.text('Ready to sign'), findsOneWidget);
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump();
-        await account.privacy.close();
+          );
+          await tester.pumpAndSettle();
+          await tester.scrollUntilVisible(
+            find.text('Connect a wallet app'),
+            200,
+          );
+          await Scrollable.ensureVisible(
+            tester.element(find.text('Connect a wallet app')),
+            alignment: 0.5,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.bySemanticsIdentifier(VaultSemanticIds.homeConnectWallet),
+          );
+          await tester.pumpAndSettle();
+          await _captureScreen(tester, captureKey, 'account-warning-$suffix');
+          await tester.scrollUntilVisible(
+            find.textContaining('Anyone who copies this QR'),
+            150,
+          );
+          await tester.pump();
+          expect(
+            find.textContaining(
+              'Anyone who copies this QR keeps the same viewing access',
+            ),
+            findsOneWidget,
+          );
+          expect(find.text('Unified full viewing key'), findsNothing);
+          expect(find.byType(CheckboxListTile), findsNothing);
+          expect(find.byTooltip('Close account QR'), findsNothing);
+          final reveal = find.byType(SlideToApprove);
+          expect(reveal.hitTestable(), findsOneWidget);
+          expect(account.reveals, isEmpty);
+          final before = tester.getRect(reveal);
+          await tester.drag(
+            find.byType(Scrollable).first,
+            const Offset(0, -240),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.getRect(reveal), before);
+          final gesture = await dragApprovalPastVisualTrack(tester);
+          expect(account.reveals, isEmpty);
+          await gesture.up();
+          await tester.pumpAndSettle();
+          expect(account.reveals, hasLength(1));
+          expect(find.byType(QrFramePlayer), findsOneWidget);
+          await tester.drag(
+            find.byType(Scrollable).first,
+            const Offset(0, 1000),
+          );
+          await tester.pumpAndSettle();
+          final qrPlate = find.descendant(
+            of: find.byType(QrFramePlayer),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is CustomPaint && widget.painter is QrMatrixPainter,
+            ),
+          );
+          await tester.ensureVisible(
+            find.byKey(const ValueKey('qr-plate-square')),
+          );
+          await tester.pumpAndSettle();
+          final qrRect = tester.getRect(
+            find.byKey(const ValueKey('qr-plate-square')),
+          );
+          final qrViewport = tester.getRect(
+            find.ancestor(of: qrPlate, matching: find.byType(Scrollable)).first,
+          );
+          expect(qrRect.width, qrRect.height);
+          expect(qrRect.top, greaterThanOrEqualTo(qrViewport.top));
+          expect(qrRect.bottom, lessThanOrEqualTo(qrViewport.bottom));
+          final plateRect = tester.getRect(
+            find.byKey(const ValueKey('qr-plate-square')),
+          );
+          expect(plateRect.size, qrRect.size);
+          expect(find.byKey(const ValueKey('qr-frame-controls')), findsNothing);
+          expect(find.textContaining('Part '), findsNothing);
+          expect(
+            find.text(
+              'Use your wallet app to scan this QR and connect your account.',
+              skipOffstage: false,
+            ),
+            findsNothing,
+          );
+          await tester.drag(
+            find.byType(Scrollable).first,
+            const Offset(0, 1000),
+          );
+          await tester.pumpAndSettle();
+          await _captureScreen(tester, captureKey, 'account-display-$suffix');
+          await tester.scrollUntilVisible(
+            find.textContaining(
+              'does not know when this wallet was first created',
+            ),
+            150,
+          );
+          expect(
+            find.textContaining(
+              'does not know when this wallet was first created',
+            ),
+            findsOneWidget,
+          );
+          expect(find.text('Viewing key · shielded account'), findsNothing);
+          await tester.scrollUntilVisible(find.text('Hide account QR'), 200);
+          await tester.tap(
+            find.bySemanticsIdentifier(VaultSemanticIds.accountExportHide),
+          );
+          await tester.pumpAndSettle();
+          expect(display.isClosed, isTrue);
+          expect(account.cancellations, account.reveals);
+          expect(find.text('Ready to sign'), findsOneWidget);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          await account.privacy.close();
+        } finally {
+          semantics.dispose();
+        }
       },
     );
   }

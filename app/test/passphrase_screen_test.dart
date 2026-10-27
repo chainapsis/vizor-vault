@@ -6,7 +6,9 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -116,7 +118,7 @@ void main() {
         },
       );
       native.selected = WalletContextKind.base;
-      await tester.tap(find.text('Check wallet'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
       await tester.pumpAndSettle();
       expect(app.hasViewingContext, isTrue);
       expect(find.text('Wallet unavailable'), findsNothing);
@@ -177,7 +179,13 @@ void main() {
               'contextAuthority': 'fake-native',
             },
           );
-          await tester.tap(find.text(label));
+          await tester.tap(
+            vaultControl(
+              derived
+                  ? VaultSemanticIds.passphraseClose
+                  : VaultSemanticIds.passphraseEntry,
+            ),
+          );
           await tester.pumpAndSettle();
           expect(derived ? native.closures.length : native.launches.length, 1);
           expect(tester.takeException(), isNull);

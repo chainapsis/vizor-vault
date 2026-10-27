@@ -7,7 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/slide_to_approve.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 import 'support/approval_caption_visibility.dart';
 
@@ -40,6 +42,7 @@ void main() {
               onCompleted: onCompleted,
               enabled: enabled,
               tone: tone,
+              semanticsIdentifier: VaultSemanticIds.reviewApprove,
             ),
           ),
           if (otherFocus != null)
@@ -643,7 +646,7 @@ void main() {
       tester.getSemantics(control),
       isSemantics(isButton: true, isEnabled: true, hasTapAction: true),
     );
-    tester.semantics.tap(find.semantics.byLabel('Slide to sign'));
+    tester.semantics.tap(vaultSemanticsControl(VaultSemanticIds.reviewApprove));
     await tester.pump();
     expect(
       tester.getSemantics(control),
@@ -721,6 +724,8 @@ void main() {
               binding: 'review-a',
               onCompleted: () {},
               onCancel: () => cancellations++,
+              approvalSemanticsIdentifier: VaultSemanticIds.reviewApprove,
+              cancelSemanticsIdentifier: VaultSemanticIds.requestCancel,
             ),
           ),
         ),
@@ -772,7 +777,7 @@ void main() {
       tester.getSemantics(find.bySemanticsLabel('Cancel request')),
       isSemantics(isButton: true, hasTapAction: true),
     );
-    tester.semantics.tap(find.semantics.byLabel('Cancel request'));
+    tester.semantics.tap(vaultSemanticsControl(VaultSemanticIds.requestCancel));
     await tester.pump();
     expect(cancellations, 1);
     await captureDesignSurface(

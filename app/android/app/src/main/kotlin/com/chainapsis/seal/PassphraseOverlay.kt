@@ -42,19 +42,22 @@ internal class AndroidPassphraseOverlay(
     private val first = SecretEditText(
         resources.getString(R.string.native_passphrase_field),
         resources.getString(R.string.native_passphrase_hint),
-    )
+    ).apply { id = R.id.vault_native_passphrase_input }
     private val confirmation = SecretEditText(
         resources.getString(R.string.native_passphrase_confirmation_field),
         resources.getString(R.string.native_passphrase_confirmation_hint),
-    )
+    ).apply { id = R.id.vault_native_passphrase_confirmation }
     private val status = TextView(context).apply {
+        id = R.id.vault_native_passphrase_status
         textSize = 14f
         typeface = regular
         setTextColor(bodyInk)
         isSaveEnabled = false
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private val submit = button(resources.getString(R.string.native_passphrase_open)) { submit() }
+    private val submit = button(resources.getString(R.string.native_passphrase_open)) { submit() }.apply {
+        id = R.id.vault_native_passphrase_open
+    }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var closing = false
     private var accepted = false
@@ -62,6 +65,7 @@ internal class AndroidPassphraseOverlay(
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
 
     init {
+        setId(R.id.vault_native_passphrase_overlay)
         isSaveEnabled = false
         isSaveFromParentEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -94,6 +98,7 @@ internal class AndroidPassphraseOverlay(
         column.addView(status, rowParams(12))
         column.addView(submit, rowParams(20))
         column.addView(button(resources.getString(R.string.native_cancel), primary = false) { close() }.apply {
+            id = R.id.vault_native_passphrase_cancel
             gravity = Gravity.CENTER
         }, rowParams(12))
     }
@@ -235,7 +240,6 @@ internal class AndroidPassphraseOverlay(
 
     private inner class SecretEditText(private val purpose: String, placeholder: String) : EditText(this@AndroidPassphraseOverlay.context) {
         init {
-            id = View.generateViewId()
             hint = placeholder
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS

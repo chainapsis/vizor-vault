@@ -13,6 +13,8 @@ import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'task_components.dart';
+import 'vault_semantic_ids.dart';
+import 'vault_identified_semantics.dart';
 
 class AddressScreen extends StatelessWidget {
   const AddressScreen({
@@ -39,125 +41,141 @@ class AddressScreen extends StatelessWidget {
       return ScanPresentationCommit(
         binding: controller.presentationPending ? result : null,
         onRendered: () => controller.acknowledgeRenderedResult(result!),
-        child: Scaffold(
-          appBar: hazeAppBar(
-            context,
-            title: const Text(ScreenCopy.checkReceiveAddress),
-            trailing: verifying
-                ? null
-                : IconButton(
-                    tooltip: ScreenCopy.closeAddressCheck,
-                    onPressed: onExit,
-                    icon: const Icon(Icons.close),
-                  ),
-          ),
-          body: AbsorbPointer(
-            absorbing: controller.presentationPending,
-            child: SafeArea(
-              child: HazePage(
-                child: LayoutBuilder(
-                  builder: (context, bounds) => SingleChildScrollView(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: bounds.maxHeight),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (result != null) ...[
-                            HazeScopeLine(
-                              labels: [
-                                accountName.signingLabel,
-                                signerNetworkState.signerNetworkLabel,
-                              ],
-                              cautionLabels: kSignerNetwork == 'testnet'
-                                  ? {signerNetworkState.signerNetworkLabel}
-                                  : const {},
-                            ),
-                            const SizedBox(height: 20),
-                            HazeNotice(
-                              tone:
-                                  result.verdict == AddressVerdict.ownedReceive
-                                  ? HazeNoticeTone.verified
-                                  : result.verdict ==
-                                            AddressVerdict.ownedChange ||
-                                        result.verdict ==
-                                            AddressVerdict.ownedMixed
-                                  ? HazeNoticeTone.info
-                                  : HazeNoticeTone.caution,
-                              title: _verdictTitle(
-                                result,
-                                accountName.signingLabel,
+        child: Semantics(
+          identifier: VaultSemanticIds.screenAddressScan,
+          container: true,
+          child: Scaffold(
+            appBar: hazeAppBar(
+              context,
+              title: const Text(ScreenCopy.checkReceiveAddress),
+              trailing: verifying
+                  ? null
+                  : VaultIdentifiedSemantics(
+                      identifier: VaultSemanticIds.actionClose,
+                      child: IconButton(
+                        tooltip: ScreenCopy.closeAddressCheck,
+                        onPressed: onExit,
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
+            ),
+            body: AbsorbPointer(
+              absorbing: controller.presentationPending,
+              child: SafeArea(
+                child: HazePage(
+                  child: LayoutBuilder(
+                    builder: (context, bounds) => SingleChildScrollView(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: bounds.maxHeight,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (result != null) ...[
+                              HazeScopeLine(
+                                labels: [
+                                  accountName.signingLabel,
+                                  signerNetworkState.signerNetworkLabel,
+                                ],
+                                cautionLabels: kSignerNetwork == 'testnet'
+                                    ? {signerNetworkState.signerNetworkLabel}
+                                    : const {},
                               ),
-                              body: _verdictBody(
-                                result,
-                                accountName.signingLabel,
-                              ),
-                            ),
-                            if (_componentLines(result) case final lines
-                                when lines.isNotEmpty) ...[
-                              const SizedBox(height: 12),
-                              for (final line in lines)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  child: Text(line),
+                              const SizedBox(height: 20),
+                              HazeNotice(
+                                tone:
+                                    result.verdict ==
+                                        AddressVerdict.ownedReceive
+                                    ? HazeNoticeTone.verified
+                                    : result.verdict ==
+                                              AddressVerdict.ownedChange ||
+                                          result.verdict ==
+                                              AddressVerdict.ownedMixed
+                                    ? HazeNoticeTone.info
+                                    : HazeNoticeTone.caution,
+                                title: _verdictTitle(
+                                  result,
+                                  accountName.signingLabel,
                                 ),
+                                body: _verdictBody(
+                                  result,
+                                  accountName.signingLabel,
+                                ),
+                              ),
+                              if (_componentLines(result) case final lines
+                                  when lines.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                for (final line in lines)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 4),
+                                    child: Text(line),
+                                  ),
+                              ],
+                              const SizedBox(height: 20),
+                              _AddressWell(
+                                address: result.address,
+                                kind: _addressKindLabel(result.kind),
+                              ),
+                              const SizedBox(height: 12),
+                              HazeDetailsRow(
+                                label: ScreenCopy.addressCheckConfirms,
+                                child: Text(_details(result)),
+                              ),
+                            ] else if (verifying) ...[
+                              HazeScanViewport(
+                                camera: const ColoredBox(color: Colors.black),
+                                verifying: true,
+                                message: ScreenCopy.checkingAddress,
+                              ),
+                            ] else ...[
+                              const HazeStatusBlock(
+                                icon: Icons.shield_outlined,
+                                title: ScreenCopy.addressCheckUnavailable,
+                                body: ScreenCopy.scanAddressAgain,
+                              ),
                             ],
-                            const SizedBox(height: 20),
-                            _AddressWell(
-                              address: result.address,
-                              kind: _addressKindLabel(result.kind),
-                            ),
-                            const SizedBox(height: 12),
-                            HazeDetailsRow(
-                              label: ScreenCopy.addressCheckConfirms,
-                              child: Text(_details(result)),
-                            ),
-                          ] else if (verifying) ...[
-                            HazeScanViewport(
-                              camera: const ColoredBox(color: Colors.black),
-                              verifying: true,
-                              message: ScreenCopy.checkingAddress,
-                            ),
-                          ] else ...[
-                            const HazeStatusBlock(
-                              icon: Icons.shield_outlined,
-                              title: ScreenCopy.addressCheckUnavailable,
-                              body: ScreenCopy.scanAddressAgain,
-                            ),
+                            if (controller.message case final message?) ...[
+                              const SizedBox(height: 16),
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(controllerMessageText(message)),
+                              ),
+                            ],
                           ],
-                          if (controller.message case final message?) ...[
-                            const SizedBox(height: 16),
-                            Semantics(
-                              liveRegion: true,
-                              child: Text(controllerMessageText(message)),
-                            ),
-                          ],
-                        ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-          bottomNavigationBar: HazeActionDock(
-            key: ValueKey(
-              result != null
-                  ? 'address-result-decision-dock'
-                  : 'address-check-action-dock',
+            bottomNavigationBar: HazeActionDock(
+              key: ValueKey(
+                result != null
+                    ? 'address-result-decision-dock'
+                    : 'address-check-action-dock',
+              ),
+              child: result != null
+                  ? HazeButton(
+                      label: ScreenCopy.hideAndReturnHome,
+                      onPressed: controller.presentationPending ? null : onExit,
+                      semanticsIdentifier: VaultSemanticIds.responseHideHome,
+                    )
+                  : verifying || controller.busy
+                  ? HazeButton(
+                      label: ScreenCopy.cancel,
+                      kind: HazeButtonKind.secondary,
+                      onPressed: onExit,
+                      semanticsIdentifier: VaultSemanticIds.actionCancel,
+                    )
+                  : HazeButton(
+                      label: ScreenCopy.close,
+                      onPressed: onExit,
+                      semanticsIdentifier: VaultSemanticIds.actionPageClose,
+                    ),
             ),
-            child: result != null
-                ? HazeButton(
-                    label: ScreenCopy.hideAndReturnHome,
-                    onPressed: controller.presentationPending ? null : onExit,
-                  )
-                : verifying || controller.busy
-                ? HazeButton(
-                    label: ScreenCopy.cancel,
-                    kind: HazeButtonKind.secondary,
-                    onPressed: onExit,
-                  )
-                : HazeButton(label: ScreenCopy.close, onPressed: onExit),
           ),
         ),
       );

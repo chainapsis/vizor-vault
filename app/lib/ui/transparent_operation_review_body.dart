@@ -17,11 +17,13 @@ class TransparentOperationReviewBody extends StatelessWidget {
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
     this.showSigningAccount = true,
+    this.detailsSemanticsIdentifier,
   });
 
   final TransparentOperationReview review;
   final AccountDisplayName accountName;
   final bool showSigningAccount;
+  final String? detailsSemanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
@@ -54,6 +56,7 @@ class TransparentOperationReviewBody extends StatelessWidget {
           ],
           VerifiedValueFlow(
             compact: !showSigningAccount,
+            detailsSemanticsIdentifier: detailsSemanticsIdentifier,
             supportDetails: _SupportDetails(review: review),
             facts: VerifiedValueFlowFacts(
               source: VerifiedValueSource(

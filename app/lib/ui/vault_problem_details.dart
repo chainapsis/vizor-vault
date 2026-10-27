@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'copy/screen_copy.dart';
 import 'vault_problem.dart';
 import 'task_components.dart';
+import 'vault_semantic_ids.dart';
 
 /// Fixed support codes stay separate from the explanation and recovery steps.
 class VaultProblemDetails extends StatelessWidget {
@@ -15,7 +16,11 @@ class VaultProblemDetails extends StatelessWidget {
     final details = content(problem);
     return details == null
         ? const SizedBox.shrink()
-        : HazeDetailsRow(label: ScreenCopy.detailsForSupport, child: details);
+        : HazeDetailsRow(
+            label: ScreenCopy.detailsForSupport,
+            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
+            child: details,
+          );
   }
 
   static Widget? content(VaultProblem problem) {

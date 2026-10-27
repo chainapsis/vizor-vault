@@ -12,6 +12,8 @@ import 'slide_to_approve.dart';
 import 'task_components.dart';
 import 'vault_problem.dart';
 import 'vault_problem_details.dart';
+import 'vault_semantic_ids.dart';
+import 'vault_identified_semantics.dart';
 
 class RetirementScreen extends StatefulWidget {
   const RetirementScreen({
@@ -46,104 +48,118 @@ class _RetirementScreenState extends State<RetirementScreen> {
         : controller.canCheckRetirement
         ? ScreenCopy.removalUnconfirmed
         : ScreenCopy.removeWalletDescription(widget.accountName.signingLabel);
-    return Scaffold(
-      appBar: controller.canLaunchRetirement
-          ? null
-          : hazeAppBar(
-              context,
-              title: const Text(ScreenCopy.removeWallet),
-              trailing: controller.canLaunchRetirement
-                  ? null
-                  : IconButton(
-                      tooltip: ScreenCopy.close,
-                      onPressed: controller.closeRetirement,
-                      icon: const Icon(Icons.close),
-                    ),
-            ),
-      body: SafeArea(
-        child: HazePage(
-          child: HazeShortStatusLayout(
-            child: Column(
-              key: const ValueKey('retirement-decision-content'),
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(title, style: Theme.of(context).textTheme.headlineMedium),
-                const SizedBox(height: 16),
-                Text(description),
-                if (!controller.retirementBusy) ...[
-                  const SizedBox(height: 20),
-                  const HazeNotice(
-                    tone: HazeNoticeTone.caution,
-                    title: ScreenCopy.confirmRecoveryWordsFirst,
+    return Semantics(
+      identifier: VaultSemanticIds.screenRetirement,
+      container: true,
+      child: Scaffold(
+        appBar: controller.canLaunchRetirement
+            ? null
+            : hazeAppBar(
+                context,
+                title: const Text(ScreenCopy.removeWallet),
+                trailing: controller.canLaunchRetirement
+                    ? null
+                    : VaultIdentifiedSemantics(
+                        identifier: VaultSemanticIds.actionClose,
+                        child: IconButton(
+                          tooltip: ScreenCopy.close,
+                          onPressed: controller.closeRetirement,
+                          icon: const Icon(Icons.close),
+                        ),
+                      ),
+              ),
+        body: SafeArea(
+          child: HazePage(
+            child: HazeShortStatusLayout(
+              child: Column(
+                key: const ValueKey('retirement-decision-content'),
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    title,
+                    style: Theme.of(context).textTheme.headlineMedium,
                   ),
-                  const SizedBox(height: 12),
-                  HazeSettingsRow(
-                    label: ScreenCopy.exposedWordsMoveFunds,
-                    onTap: controller.canOpenRecoveryGuide
-                        ? () => controller.openRecoveryGuide(
-                            topic: RecoveryTopic.phraseExposure,
-                          )
-                        : null,
-                  ),
-                ],
-                if (controller.retirementBusy) ...[
                   const SizedBox(height: 16),
-                  const LinearProgressIndicator(),
-                ],
-                if (controller.retirementMessage case final message?) ...[
-                  const SizedBox(height: 16),
-                  Semantics(
-                    liveRegion: true,
-                    child: message == AppMessage.removalCancelled
-                        ? const HazeNotice(
-                            tone: HazeNoticeTone.info,
-                            title: ScreenCopy.removalCancelled,
-                            body: ScreenCopy.walletRemains,
-                          )
-                        : HazeNotice(
-                            tone: HazeNoticeTone.caution,
-                            title: ScreenCopy.removalNeedsAttention,
-                            body: AppCopy.message(message),
-                          ),
-                  ),
-                ],
-                if (controller.retirementDiagnostic case final diagnostic?)
-                  VaultProblemDetails(
-                    problem: VaultProblem.cleanup(
-                      retirementDiagnostic: diagnostic,
+                  Text(description),
+                  if (!controller.retirementBusy) ...[
+                    const SizedBox(height: 20),
+                    const HazeNotice(
+                      tone: HazeNoticeTone.caution,
+                      title: ScreenCopy.confirmRecoveryWordsFirst,
                     ),
-                  ),
-                if (controller.canCheckRetirement)
-                  HazeButton(
-                    label: ScreenCopy.checkRemovalAgain,
-                    kind: HazeButtonKind.secondary,
-                    onPressed: controller.checkRetirementAgain,
-                  ),
-              ],
+                    const SizedBox(height: 12),
+                    HazeSettingsRow(
+                      label: ScreenCopy.exposedWordsMoveFunds,
+                      semanticsIdentifier: VaultSemanticIds.recoveryExposure,
+                      onTap: controller.canOpenRecoveryGuide
+                          ? () => controller.openRecoveryGuide(
+                              topic: RecoveryTopic.phraseExposure,
+                            )
+                          : null,
+                    ),
+                  ],
+                  if (controller.retirementBusy) ...[
+                    const SizedBox(height: 16),
+                    const LinearProgressIndicator(),
+                  ],
+                  if (controller.retirementMessage case final message?) ...[
+                    const SizedBox(height: 16),
+                    Semantics(
+                      liveRegion: true,
+                      child: message == AppMessage.removalCancelled
+                          ? const HazeNotice(
+                              tone: HazeNoticeTone.info,
+                              title: ScreenCopy.removalCancelled,
+                              body: ScreenCopy.walletRemains,
+                            )
+                          : HazeNotice(
+                              tone: HazeNoticeTone.caution,
+                              title: ScreenCopy.removalNeedsAttention,
+                              body: AppCopy.message(message),
+                            ),
+                    ),
+                  ],
+                  if (controller.retirementDiagnostic case final diagnostic?)
+                    VaultProblemDetails(
+                      problem: VaultProblem.cleanup(
+                        retirementDiagnostic: diagnostic,
+                      ),
+                    ),
+                  if (controller.canCheckRetirement)
+                    HazeButton(
+                      label: ScreenCopy.checkRemovalAgain,
+                      kind: HazeButtonKind.secondary,
+                      onPressed: controller.checkRetirementAgain,
+                    ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-      bottomNavigationBar: controller.canLaunchRetirement
-          ? ReviewApprovalDock(
-              key: const ValueKey('retirement-primary-action-dock'),
-              binding: 'wallet-removal-$_attempt',
-              label: ScreenCopy.slideToRemove,
-              compactLabel: ScreenCopy.removeWallet,
-              cancelLabel: ScreenCopy.keepWallet,
-              tone: ApprovalTone.destructive,
-              onCompleted: _approve,
-              onCancel: controller.closeRetirement,
-            )
-          : HazeActionDock(
-              key: const ValueKey('retirement-primary-action-dock'),
-              child: HazeButton(
-                label: ScreenCopy.close,
-                kind: HazeButtonKind.secondary,
-                onPressed: controller.closeRetirement,
+        bottomNavigationBar: controller.canLaunchRetirement
+            ? ReviewApprovalDock(
+                key: const ValueKey('retirement-primary-action-dock'),
+                binding: 'wallet-removal-$_attempt',
+                label: ScreenCopy.slideToRemove,
+                compactLabel: ScreenCopy.removeWallet,
+                cancelLabel: ScreenCopy.keepWallet,
+                tone: ApprovalTone.destructive,
+                onCompleted: _approve,
+                onCancel: controller.closeRetirement,
+                approvalSemanticsIdentifier: VaultSemanticIds.retirementApprove,
+                cancelSemanticsIdentifier: VaultSemanticIds.retirementKeep,
+              )
+            : HazeActionDock(
+                key: const ValueKey('retirement-primary-action-dock'),
+                child: HazeButton(
+                  label: ScreenCopy.close,
+                  kind: HazeButtonKind.secondary,
+                  onPressed: controller.closeRetirement,
+                  semanticsIdentifier: VaultSemanticIds.actionPageClose,
+                ),
               ),
-            ),
+      ),
     );
   }
 }

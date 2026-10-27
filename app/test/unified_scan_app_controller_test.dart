@@ -14,7 +14,9 @@ import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -265,7 +267,7 @@ void main() {
       expect(find.text('Request closed'), findsOneWidget);
       expect(find.text('Try again'), findsOneWidget);
       expect(find.text('Details for support'), findsOneWidget);
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pump();
       expect(find.text('Failure code: inactive'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -326,7 +328,7 @@ void main() {
       expect(find.text("Couldn't verify this request"), findsOneWidget);
       expect(find.text('Try again'), findsOneWidget);
       expect(find.text('Details for support'), findsOneWidget);
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pump();
       expect(
         find.text('Failure code: invalid_selected_scan_state'),

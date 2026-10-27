@@ -10,6 +10,7 @@ import 'package:vault/data/recovery_service.dart';
 import 'package:vault/main.dart';
 import 'package:vault/ui/vault_controller.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'account_name_product_test.dart'
@@ -20,6 +21,7 @@ import 'package:vault/ui/app_appearance_controller.dart';
 import 'package:vault/ui/app_appearance_sheet.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'account_name_editor_test.dart' show EditorStore;
 
@@ -59,6 +61,7 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
+              key: const ValueKey('open-theme-test-control'),
               onPressed: () =>
                   unawaited(showAppAppearanceSheet(context, appearance)),
               child: const Text('Open theme'),
@@ -67,7 +70,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Open theme'));
+    await tester.tap(find.byKey(const ValueKey('open-theme-test-control')));
     await tester.pumpAndSettle();
     final pending = Completer<void>();
     store.pending = pending;
@@ -76,7 +79,7 @@ void main() {
     expect(appearance.busy, isTrue);
     final sheetElement = tester.element(find.widgetWithText(ListTile, 'Dark'));
     final sheetRoute = ModalRoute.of(sheetElement)!;
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pump(const Duration(milliseconds: 16));
     debugPrint(
       'F1_ROUTE_TIMING ${jsonEncode({'sheetElementMounted': sheetElement.mounted, 'sheetRouteCurrent': sheetRoute.isCurrent, 'animationValue': sheetRoute.animation?.value, 'popsBeforeAck': observer.pops})}',
@@ -114,24 +117,24 @@ void main() {
         ),
       );
       await pumpProductFrames(tester);
-      await tester.tap(find.byTooltip('Settings'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await pumpProductFrames(tester);
       await Scrollable.ensureVisible(
         tester.element(find.text('Name')),
         alignment: .3,
       );
       await tester.pump();
-      await tester.tap(find.text('Name'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsName));
       await pumpProductFrames(tester);
       await tester.enterText(find.byType(TextField), 'Public name');
-      await tester.tap(find.byTooltip('Close'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await pumpProductFrames(tester);
       await Scrollable.ensureVisible(
         tester.element(find.text('Theme')),
         alignment: .3,
       );
       await tester.pump();
-      await tester.tap(find.text('Theme'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsTheme));
       await pumpProductFrames(tester);
       var popCount = 0;
       final rootRoute = ModalRoute.of(tester.element(find.text('Settings')))!;
@@ -152,7 +155,7 @@ void main() {
       store.pending = pending;
       await tester.tap(find.widgetWithText(ListTile, 'Dark'));
       await tester.pump();
-      await tester.tap(find.byTooltip('Close'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pump(const Duration(milliseconds: 16));
       pending.complete();
       await pumpProductFrames(tester);
@@ -161,7 +164,7 @@ void main() {
       expect(find.text('Theme'), findsOneWidget);
       expect(popCount, 1);
       expect(rootRoute.isCurrent, isTrue);
-      await tester.tap(find.byTooltip('Back'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionBack));
       await pumpProductFrames(tester);
       expect(find.text('Scan request'), findsOneWidget);
     },
@@ -198,7 +201,7 @@ void main() {
           ),
         );
         await pumpProductFrames(tester);
-        await tester.tap(find.byTooltip('Settings'));
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await pumpProductFrames(tester);
         final rootContext = tester.element(find.text('Settings'));
         final rootRoute = ModalRoute.of(rootContext)!;
@@ -208,7 +211,7 @@ void main() {
           alignment: .3,
         );
         await tester.pump();
-        await tester.tap(find.text('Theme'));
+        await tester.tap(vaultControl(VaultSemanticIds.settingsTheme));
         await pumpProductFrames(tester);
         final outgoingElement = tester.element(
           find.widgetWithText(ListTile, 'Dark'),
@@ -229,7 +232,7 @@ void main() {
         store.pending = pending;
         await tester.tap(find.widgetWithText(ListTile, 'Dark'));
         await tester.pump();
-        await tester.tap(find.byTooltip('Close'));
+        await tester.tap(vaultControl(VaultSemanticIds.actionClose));
         await tester.pump(const Duration(milliseconds: 16));
         expect(outgoingElement.mounted, isTrue);
         // Model a caller opening a replacement before the exit transition ends.
@@ -275,7 +278,7 @@ void main() {
         navigator.pop();
         await pumpProductFrames(tester);
         expect(find.text('Settings'), findsOneWidget);
-        await tester.tap(find.byTooltip('Back'));
+        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
         await pumpProductFrames(tester);
         expect(find.text('Scan request'), findsOneWidget);
       },
@@ -309,7 +312,7 @@ void main() {
         ),
       );
       await pumpProductFrames(tester);
-      await tester.tap(find.byTooltip('Settings'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await pumpProductFrames(tester);
       for (var round = 0; round < 6; round++) {
         await Scrollable.ensureVisible(
@@ -317,7 +320,7 @@ void main() {
           alignment: .3,
         );
         await tester.pump();
-        await tester.tap(find.text('Name'));
+        await tester.tap(vaultControl(VaultSemanticIds.settingsName));
         await pumpProductFrames(tester);
         expect(find.byType(AccountNameEditor), findsOneWidget);
         await tester.enterText(find.byType(TextField), 'Public name $round');
@@ -334,7 +337,7 @@ void main() {
           alignment: .3,
         );
         await tester.pump();
-        await tester.tap(find.text('Theme'));
+        await tester.tap(vaultControl(VaultSemanticIds.settingsTheme));
         await pumpProductFrames(tester);
         final value = ['Dark', 'Light', 'System'][round % 3];
         await tester.tap(find.widgetWithText(ListTile, value));
@@ -367,12 +370,14 @@ void main() {
                 builder: (context) => Column(
                   children: [
                     TextButton(
+                      key: const ValueKey('open-name-test-control'),
                       onPressed: () => unawaited(
                         showAccountNameEditorSheet(context, controller: names),
                       ),
                       child: const Text('Name editor'),
                     ),
                     TextButton(
+                      key: const ValueKey('open-theme-test-control'),
                       onPressed: () => unawaited(
                         showAppAppearanceSheet(context, appearance),
                       ),
@@ -387,10 +392,10 @@ void main() {
       ),
     );
     for (var round = 0; round < 3; round++) {
-      await tester.tap(find.text('Name editor'));
+      await tester.tap(find.byKey(const ValueKey('open-name-test-control')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Public name $round');
-      await tester.tap(find.text('Cancel'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsNameCancel));
       await tester.pump();
       // The route's pop Future completes before its exit transition does.
       await appearance.select(
@@ -399,9 +404,9 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Theme editor'));
+      await tester.tap(find.byKey(const ValueKey('open-theme-test-control')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('System'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsThemeSystem));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('Name editor'), findsOneWidget);

@@ -24,7 +24,9 @@ import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/slide_to_approve.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 import 'support/linked_tex_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
@@ -1139,7 +1141,9 @@ void main() {
           );
         }
         final semantics = tester.ensureSemantics();
-        tester.semantics.tap(find.semantics.byLabel(approval));
+        tester.semantics.tap(
+          vaultSemanticsControl(VaultSemanticIds.reviewApprove),
+        );
         await value.flush();
         await _pumpFrames(tester, count: 6);
         expect(value.controller.phase, RequestPhase.responded);
@@ -1294,7 +1298,7 @@ void main() {
       );
       expect(find.text('Native status: 8'), findsNothing);
 
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await _pumpFrames(tester);
 
       expect(find.text('Response boundary: response frame'), findsOneWidget);
@@ -1321,6 +1325,10 @@ void main() {
     final semantics = tester.ensureSemantics();
     await _reachReview(tester, value);
     expect(value.controller.phase, RequestPhase.reviewing);
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.screenReview),
+      findsOneWidget,
+    );
     expect(find.text('Review migration'), findsOneWidget);
     expect(find.text('Review payment'), findsNothing);
     expect(
@@ -1331,21 +1339,17 @@ void main() {
     );
     expect(find.text('Spending from'), findsNothing);
     await tester.ensureVisible(find.text('Transaction details'));
-    await tester.tap(find.text('Transaction details'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Spending from'), findsOneWidget);
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pumpAndSettle();
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Migration complete in'), findsNothing);
     expect(find.textContaining('after broadcast'), findsNothing);
     final frozen = value.controller.review;
 
-    tester.semantics.tap(
-      find.semantics.byLabel(
-        tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-      ),
-    );
+    tester.semantics.tap(vaultSemanticsControl(VaultSemanticIds.reviewApprove));
     await value.flush();
     await _pumpFrames(tester);
     expect(value.controller.phase, RequestPhase.authorizing);
@@ -1413,7 +1417,7 @@ void main() {
       expect(find.text('Signing phase: signing-round-finish'), findsNothing);
       expect(find.text('Native status: 8'), findsNothing);
 
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await _pumpFrames(tester);
       expect(find.text('Signing phase: signing-round-finish'), findsOneWidget);
       expect(find.text('Failure reason: native'), findsOneWidget);
@@ -1462,7 +1466,7 @@ void main() {
       expect(find.text('Details for support'), findsOneWidget);
       expect(find.text('Failure reason: IOS-A03'), findsNothing);
 
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await _pumpFrames(tester);
       expect(find.text('Signing phase: signing-admission'), findsOneWidget);
       expect(find.text('Failure reason: IOS-A03'), findsOneWidget);
@@ -1488,9 +1492,7 @@ void main() {
       );
       expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
       tester.semantics.tap(
-        find.semantics.byLabel(
-          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-        ),
+        vaultSemanticsControl(VaultSemanticIds.reviewApprove),
       );
       await value.flush();
       await _pumpFrames(tester, count: 6);
@@ -1585,6 +1587,18 @@ void main() {
       find.byKey(const ValueKey('verified-value-output-address-0')),
       findsOneWidget,
     );
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.reviewOutputSummary(0)),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.reviewOutputAddress(0)),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.reviewTransactionDetails),
+      findsOneWidget,
+    );
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Not shown on your wallet app'), findsNothing);
     expect(find.text('Two linked transactions'), findsNothing);
@@ -1629,19 +1643,27 @@ void main() {
     expect(find.textContaining('review hash'), findsNothing);
 
     final frozen = value.controller.review;
-    tester.semantics.tap(
-      find.semantics.byLabel(
-        tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-      ),
-    );
+    tester.semantics.tap(vaultSemanticsControl(VaultSemanticIds.reviewApprove));
     await value.flush();
     await _pumpFrames(tester, count: 6);
 
     expect(value.controller.phase, RequestPhase.responded);
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.screenResponse),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.screenReview),
+      findsNothing,
+    );
     expect(value.controller.review, same(frozen));
     expect(find.text('Step 2 of 2'), findsOneWidget);
     expect(find.text('0.00075000\u00a0ZEC'), findsOneWidget);
     expect(find.text('Done'), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.responseDone),
+      findsOneWidget,
+    );
     await tester.drag(find.byType(Scrollable).first, const Offset(0, -800));
     await _pumpFrames(tester);
     expect(find.text('Transaction details'), findsOneWidget);
@@ -1687,9 +1709,7 @@ void main() {
         final ready =
             value.controller.review! as SharedTransparentOperationReviewReady;
         tester.semantics.tap(
-          find.semantics.byLabel(
-            tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-          ),
+          vaultSemanticsControl(VaultSemanticIds.reviewApprove),
         );
         await value.flush();
         await _pumpFrames(tester, count: 6);
@@ -1794,9 +1814,7 @@ void main() {
           evidence: const {'decisionDockReachable': true},
         );
         tester.semantics.tap(
-          find.semantics.byLabel(
-            tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-          ),
+          vaultSemanticsControl(VaultSemanticIds.reviewApprove),
         );
         await value.flush();
         await _pumpFrames(tester, count: 6);
@@ -1828,9 +1846,7 @@ void main() {
       await _reachReview(tester, value);
       final semantics = tester.ensureSemantics();
       tester.semantics.tap(
-        find.semantics.byLabel(
-          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-        ),
+        vaultSemanticsControl(VaultSemanticIds.reviewApprove),
       );
       await value.flush();
       await _pumpFrames(tester, count: 6);
@@ -1910,7 +1926,7 @@ void main() {
         240,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('Transaction details'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Funding fee'),
@@ -1956,6 +1972,10 @@ void main() {
       await _mountScreen(tester, value);
 
       expect(find.byType(SharedScanPresentation), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.screenRequestScan),
+        findsOneWidget,
+      );
       expect(find.text('Scan request'), findsOneWidget);
       expect(
         find.text('Scan the request shown in your wallet app.'),
@@ -2091,7 +2111,7 @@ void main() {
         }
         expect(find.text('Details for support'), findsOneWidget);
         expect(find.text('Failure code: ${testCase.support}'), findsNothing);
-        await tester.tap(find.text('Details for support'));
+        await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
         await _pumpFrames(tester);
         expect(find.text('Failure code: ${testCase.support}'), findsOneWidget);
         expect(
@@ -2140,7 +2160,7 @@ void main() {
         expect(find.textContaining('private camera data'), findsNothing);
         expect(find.text('Details for support'), findsOneWidget);
         expect(find.text('Failure code: invalid_camera_result'), findsNothing);
-        await tester.tap(find.text('Details for support'));
+        await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
         await _pumpFrames(tester);
         expect(
           find.text('Failure code: invalid_camera_result'),
@@ -2237,9 +2257,7 @@ void main() {
       final frozen = value.controller.review;
 
       tester.semantics.tap(
-        find.semantics.byLabel(
-          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-        ),
+        vaultSemanticsControl(VaultSemanticIds.reviewApprove),
       );
       await value.flush();
       await _pumpFrames(tester);
@@ -2265,7 +2283,7 @@ void main() {
       expect(find.text('Done'), findsOneWidget);
       expect(value.presentation.beginIds, [_display]);
 
-      await tester.tap(find.text('Done'));
+      await tester.tap(vaultControl(VaultSemanticIds.responseDone));
       await value.flush();
       for (var frame = 0; frame < 20 && !value.exitCompleted; frame++) {
         await tester.pump(const Duration(milliseconds: 1));
@@ -2396,9 +2414,7 @@ void main() {
       expect(tester.takeException(), isNull);
 
       tester.semantics.tap(
-        find.semantics.byLabel(
-          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-        ),
+        vaultSemanticsControl(VaultSemanticIds.reviewApprove),
       );
       await value.flush();
       await _pumpFrames(tester, count: 6);

@@ -30,6 +30,8 @@ import 'slide_to_approve.dart';
 import 'spend_review_body.dart';
 import 'task_components.dart';
 import 'transparent_operation_review_body.dart';
+import 'vault_semantic_ids.dart';
+import 'vault_identified_semantics.dart';
 
 /// The single native-owned signing flow. QR callbacks never supply a review.
 class SharedRequestScreen extends StatefulWidget {
@@ -103,10 +105,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
   Widget? _remainingRoundClose(SharedRequestController controller) =>
       controller.remainingRoundExitFence == null
       ? null
-      : IconButton(
-          tooltip: ScreenCopy.close,
-          onPressed: widget.onExit,
-          icon: const Icon(Icons.close),
+      : VaultIdentifiedSemantics(
+          identifier: VaultSemanticIds.actionClose,
+          child: IconButton(
+            tooltip: ScreenCopy.close,
+            onPressed: widget.onExit,
+            icon: const Icon(Icons.close),
+          ),
         );
 
   Widget _scanPage(
@@ -141,6 +146,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
     if (pending) {
       return _ReviewPhaseSemantics(
         phase: controller.phase,
+        ownsScreenIdentifier: false,
         child: SharedScanPresentation(
           camera: receiving && !verifying
               ? _camera(id, handle)
@@ -188,11 +194,13 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
               if (wrongNetwork && widget.onOpenVaultSettings != null)
                 HazeButton(
                   label: ScreenCopy.openVaultSettings,
+                  semanticsIdentifier: VaultSemanticIds.settingsEntry,
                   onPressed: widget.onOpenVaultSettings,
                 ),
               if (cameraSettings && widget.onOpenApplicationSettings != null)
                 HazeButton(
                   label: ScreenCopy.openSettings,
+                  semanticsIdentifier: VaultSemanticIds.actionOpenSettings,
                   onPressed: widget.onOpenApplicationSettings,
                 ),
               if (controller.canStart &&
@@ -205,9 +213,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                       ? ScreenCopy.scanNewRequest
                       : ScreenCopy.tryAgain,
                   onPressed: controller.start,
+                  semanticsIdentifier:
+                      controller.message ==
+                          SharedRequestController.expiredMessage
+                      ? VaultSemanticIds.actionScanNewRequest
+                      : VaultSemanticIds.actionRetry,
                 ),
               HazeButton(
                 label: ScreenCopy.closeRequest,
+                semanticsIdentifier: VaultSemanticIds.actionCloseRequest,
                 kind:
                     _needsNewPreparation(controller) &&
                         !(wrongNetwork && widget.onOpenVaultSettings != null)
@@ -512,6 +526,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                               ),
                                               maxSide: 280,
                                               preparing: true,
+                                              semanticsIdentifierForPosition:
+                                                  VaultSemanticIds
+                                                      .qrResponseFrame,
                                               onUnavailable: (failure) =>
                                                   _qrUnavailable(
                                                     response.id,
@@ -536,6 +553,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                     ? 250
                                                     : 500,
                                               ),
+                                              semanticsIdentifierForPosition:
+                                                  VaultSemanticIds
+                                                      .qrResponseFrame,
                                               onUnavailable: (failure) =>
                                                   _qrUnavailable(
                                                     response.id,
@@ -592,6 +612,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                           label: votingRound == null
                                               ? ScreenCopy.transactionDetails
                                               : ScreenCopy.delegationDetails,
+                                          semanticsIdentifier:
+                                              votingRound == null
+                                              ? VaultSemanticIds
+                                                    .reviewTransactionDetails
+                                              : VaultSemanticIds
+                                                    .reviewDelegationDetails,
                                           child: Column(
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.stretch,
@@ -665,23 +691,38 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                 review: roundReview,
                                                 accountName: widget.accountName,
                                                 showSigningAccount: false,
+                                                detailsSemanticsIdentifier:
+                                                    votingRound == null
+                                                    ? VaultSemanticIds
+                                                          .reviewTransactionDetails
+                                                    : VaultSemanticIds
+                                                          .reviewDelegationDetails,
                                               )
                                             : linkedReview != null
                                             ? LinkedTexReviewBody(
                                                 review: linkedReview,
                                                 accountName: widget.accountName,
                                                 showSigningAccount: false,
+                                                detailsSemanticsIdentifier:
+                                                    VaultSemanticIds
+                                                        .reviewTransactionDetails,
                                               )
                                             : operationReview != null
                                             ? TransparentOperationReviewBody(
                                                 review: operationReview,
                                                 accountName: widget.accountName,
                                                 showSigningAccount: false,
+                                                detailsSemanticsIdentifier:
+                                                    VaultSemanticIds
+                                                        .reviewTransactionDetails,
                                               )
                                             : SpendReviewBody(
                                                 review: review!,
                                                 accountName: widget.accountName,
                                                 showSigningAccount: false,
+                                                detailsSemanticsIdentifier:
+                                                    VaultSemanticIds
+                                                        .reviewTransactionDetails,
                                               ),
                                       ),
                                     ],
@@ -704,6 +745,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                           ? ScreenCopy.scanNextRequest
                           : ScreenCopy.done,
                       onPressed: widget.onResponseDone ?? widget.onExit,
+                      semanticsIdentifier: controller.responseHasNextRound
+                          ? VaultSemanticIds.actionScanNextRequest
+                          : VaultSemanticIds.responseDone,
                     ),
                   )
                 : showingReview && id != null
@@ -722,16 +766,21 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                     },
                     onCompleted: () => _approve(id, frozen),
                     onCancel: () => unawaited(widget.onExit()),
+                    approvalSemanticsIdentifier: VaultSemanticIds.reviewApprove,
+                    cancelSemanticsIdentifier: VaultSemanticIds.requestCancel,
                   )
                 : controller.hasOwner ||
                       controller.phase == RequestPhase.permission
                 ? HazeActionDock(
-                    child: OutlinedButton(
-                      onPressed: widget.onExit,
-                      child: Text(
-                        controller.phase == RequestPhase.scanning
-                            ? ScreenCopy.cancelScan
-                            : ScreenCopy.cancelRequest,
+                    child: VaultIdentifiedSemantics(
+                      identifier: VaultSemanticIds.requestCancel,
+                      child: OutlinedButton(
+                        onPressed: widget.onExit,
+                        child: Text(
+                          controller.phase == RequestPhase.scanning
+                              ? ScreenCopy.cancelScan
+                              : ScreenCopy.cancelRequest,
+                        ),
                       ),
                     ),
                   )
@@ -913,9 +962,14 @@ class _PhaseTime extends StatelessWidget {
 }
 
 class _ReviewPhaseSemantics extends StatelessWidget {
-  const _ReviewPhaseSemantics({required this.phase, required this.child});
+  const _ReviewPhaseSemantics({
+    required this.phase,
+    required this.child,
+    this.ownsScreenIdentifier = true,
+  });
   final RequestPhase phase;
   final Widget child;
+  final bool ownsScreenIdentifier;
 
   @override
   Widget build(BuildContext context) {
@@ -926,13 +980,26 @@ class _ReviewPhaseSemantics extends StatelessWidget {
       RequestPhase.responded => ScreenCopy.signedResponseAnnouncement,
       _ => null,
     };
-    if (announcement == null) return child;
+    final identifier = switch (phase) {
+      RequestPhase.reviewing ||
+      RequestPhase.authorizing => VaultSemanticIds.screenReview,
+      RequestPhase.responded => VaultSemanticIds.screenResponse,
+      _ => VaultSemanticIds.screenRequestScan,
+    };
+    if (announcement == null) {
+      return Semantics(
+        identifier: ownsScreenIdentifier ? identifier : null,
+        container: true,
+        child: child,
+      );
+    }
     return Semantics(
       key: ValueKey('shared-request-phase-${phase.name}'),
       container: true,
       liveRegion: true,
       explicitChildNodes: true,
       label: announcement,
+      identifier: ownsScreenIdentifier ? identifier : null,
       child: child,
     );
   }

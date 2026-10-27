@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stable structural identifiers. Display copy and secret values never enter these IDs. -->
+    <item name="vault_native_phrase_overlay" type="id" />
+    <item name="vault_native_phrase_title" type="id" />
+    <item name="vault_native_phrase_done" type="id" />
+    <item name="vault_native_phrase_close" type="id" />
+
+    <item name="vault_native_passphrase_overlay" type="id" />
+    <item name="vault_native_passphrase_input" type="id" />
+    <item name="vault_native_passphrase_confirmation" type="id" />
+    <item name="vault_native_passphrase_open" type="id" />
+    <item name="vault_native_passphrase_cancel" type="id" />
+    <item name="vault_native_passphrase_status" type="id" />
+
+    <item name="vault_native_recovery_overlay" type="id" />
+    <item name="vault_native_recovery_title" type="id" />
+    <item name="vault_native_recovery_word_input" type="id" />
+    <item name="vault_native_recovery_input_error" type="id" />
+    <item name="vault_native_recovery_primary" type="id" />
+    <item name="vault_native_recovery_close" type="id" />
+    <item name="vault_native_recovery_word" type="id" />
+    <item name="vault_native_recovery_suggestion_0" type="id" />
+    <item name="vault_native_recovery_suggestion_1" type="id" />
+    <item name="vault_native_recovery_suggestion_2" type="id" />
+    <item name="vault_native_recovery_suggestion_3" type="id" />
+    <item name="vault_native_recovery_suggestion_4" type="id" />
+    <item name="vault_native_recovery_keep_word" type="id" />
+    <item name="vault_native_recovery_dice_face" type="id" />
+    <item name="vault_native_recovery_dice_undo" type="id" />
+    <item name="vault_native_recovery_dice_finish" type="id" />
+
+    <item name="vault_native_retirement_overlay" type="id" />
+    <item name="vault_native_retirement_title" type="id" />
+    <item name="vault_native_retirement_acknowledge" type="id" />
+    <item name="vault_native_retirement_confirm" type="id" />
+    <item name="vault_native_retirement_keep" type="id" />
+    <item name="vault_native_retirement_status" type="id" />
+</resources>

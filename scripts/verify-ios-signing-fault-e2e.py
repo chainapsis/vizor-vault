@@ -508,8 +508,10 @@ def verify_producer_linkage(
     replay_test_end = ui_test.index("try proveSigningFaultReplacement(fromHome: true)", replay_test_start)
     replay_test = ui_test[replay_test_start:replay_test_end]
     replay_ui_markers = (
-        'wait("Show to Vizor")', '"Signed response QR frame "',
-        'try captureSigningFaultObservation("response-visible")', 'tap("Done")',
+        'waitForScreen(identifier: "vault.screen.response", expectedText: "Step 2 of 2")',
+        'let responseQr = waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")',
+        'XCTAssertTrue(responseQr.label.hasPrefix("Signed response QR frame "))',
+        'try captureSigningFaultObservation("response-visible")', 'tap(identifier: "vault.response.done")',
         "waitForLockedHome()", 'try captureSigningFaultObservation("response-closed")',
     )
     if (any(replay_test.count(marker) != 1 for marker in replay_ui_markers)

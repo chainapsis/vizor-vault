@@ -5,7 +5,9 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
@@ -64,7 +66,7 @@ void main() {
       expect(find.text('Create with physical dice'), findsNothing);
       await tester.scrollUntilVisible(find.text('Other options'), 180);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Other options'));
+      await tester.tap(vaultControl(VaultSemanticIds.setupOtherOptions));
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
       await tester.scrollUntilVisible(
@@ -72,7 +74,7 @@ void main() {
         180,
         scrollable: find.byType(Scrollable).last,
       );
-      await tester.tap(find.text('Create with physical dice'));
+      await tester.tap(vaultControl(VaultSemanticIds.setupCreateWithDice));
       await tester.pumpAndSettle();
       expect(recovery.calls, [
         (RecoveryMode.createDice, RecoveryProfile.androidStrongBox),
@@ -106,7 +108,7 @@ void main() {
       await pumpEntry(tester, viewport: viewport, captureKey: key);
       await tester.scrollUntilVisible(find.text('Other options'), 120);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Other options'));
+      await tester.tap(vaultControl(VaultSemanticIds.setupOtherOptions));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Create with physical dice').hitTestable(),

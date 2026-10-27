@@ -281,7 +281,21 @@ class AndroidSigningFaultVerifierTest(unittest.TestCase):
         self.assertIn("NativeBridge.spendPhase(lease)", activity)
         self.assertIn("SystemClock.elapsedRealtime()", instrumentation)
         self.assertIn("heldAt + 120_250L", instrumentation)
-        self.assertIn("activateFlutterAssistive(currentSharedSigningAction())", instrumentation)
+        self.assertIn("activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)", instrumentation)
+        self.assertNotIn("activateFlutterAssistive(currentSharedSigningAction())", instrumentation)
+        assistive = instrumentation.split(
+            "private fun activateFlutterAssistive(id: FlutterControlRole)", 1,
+        )[1].split("private fun assistiveApprovalCopy(", 1)[0]
+        self.assertIn("flutterNode(id, action = true)", assistive)
+        self.assertIn("assistiveApprovalCopy(id, role)", assistive)
+        self.assertLess(assistive.index("assistiveApprovalCopy(id, role)"),
+                        assistive.index("performAction(AccessibilityNodeInfo.ACTION_CLICK)"))
+        oracle = instrumentation.split("private fun assistiveApprovalCopy(", 1)[1].split(
+            "private fun clickFlutter(ids:", 1)[0]
+        for role in ("REVIEW_APPROVE", "ACCOUNT_EXPORT_APPROVE", "PHRASE_APPROVE", "RETIREMENT_APPROVE"):
+            self.assertIn("FlutterControlId." + role, oracle)
+        self.assertIn("check(matches.size == 1)", oracle)
+        self.assertIn("|shield|move funds|delegate|keep in wallet)$", oracle)
         self.assertIn("permissioncontroller", instrumentation)
         self.assertNotIn("Thread.sleep(120_000)", activity)
 

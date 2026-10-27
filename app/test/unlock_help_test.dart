@@ -8,7 +8,9 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
@@ -29,7 +31,7 @@ void main() {
       expect(rig.vault.authenticatedInspections, 0);
       expect(rig.native.calls, isEmpty);
 
-      await tester.tap(find.text('Trouble unlocking?'));
+      await tester.tap(vaultControl(VaultSemanticIds.recoverySteps));
       await tester.pumpAndSettle();
       expect(rig.app.stage, AppStage.recoveryGuide);
       expect(rig.app.recoveryTopic, RecoveryTopic.unlockHelp);
@@ -45,7 +47,7 @@ void main() {
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -500));
       await tester.pumpAndSettle();
       expect(find.text('Recovery options'), findsOneWidget);
-      await tester.tap(find.text('Recovery options'));
+      await tester.tap(vaultControl(VaultSemanticIds.recoveryExposure));
       await tester.pumpAndSettle();
       expect(
         find.textContaining('restore this wallet with your recovery words'),
@@ -72,7 +74,7 @@ void main() {
       addTearDown(rig.dispose);
       await _pumpShell(tester, rig);
 
-      await tester.tap(find.text('Unlock wallet'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
       await tester.pumpAndSettle();
       expect(rig.app.stage, AppStage.storageBlocked);
       expect(
@@ -86,10 +88,10 @@ void main() {
       expect(find.text('Remove wallet from this phone'), findsNothing);
       expect(rig.vault.authenticatedInspections, 1);
 
-      await tester.tap(find.text('Trouble unlocking?'));
+      await tester.tap(vaultControl(VaultSemanticIds.recoverySteps));
       await tester.pumpAndSettle();
       expect(rig.app.recoveryTopic, RecoveryTopic.unlockHelp);
-      await tester.tap(find.text('Unlock wallet'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
       await tester.pumpAndSettle();
 
       expect(attempts, 2);
@@ -102,7 +104,7 @@ void main() {
       expect(find.text('Remove wallet from this phone'), findsNothing);
       expect(rig.native.calls, isEmpty);
 
-      await tester.tap(find.text('Unlock wallet'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
       await tester.pumpAndSettle();
 
       expect(attempts, 3);
@@ -126,7 +128,7 @@ void main() {
     addTearDown(rig.dispose);
     await _pumpShell(tester, rig);
 
-    await tester.tap(find.text('Unlock wallet'));
+    await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
     await tester.pumpAndSettle();
 
     expect(rig.vault.authenticatedInspections, 1);
@@ -154,7 +156,7 @@ void main() {
     addTearDown(rig.dispose);
     await _pumpShell(tester, rig);
 
-    await tester.tap(find.text('Unlock wallet'));
+    await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
     await tester.pumpAndSettle();
     expect(rig.app.stage, AppStage.storageBlocked);
     expect(
@@ -166,11 +168,11 @@ void main() {
     expect(find.text('Review recovery steps'), findsNothing);
     expect(find.text('Remove wallet from this phone'), findsNothing);
 
-    await tester.tap(find.text('Trouble unlocking?'));
+    await tester.tap(vaultControl(VaultSemanticIds.recoverySteps));
     await tester.pumpAndSettle();
     expect(rig.app.recoveryTopic, RecoveryTopic.unlockHelp);
     expect(rig.app.canOpenRetirement, isFalse);
-    await tester.tap(find.text('Unlock wallet'));
+    await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
     await tester.pumpAndSettle();
     expect(attempts, 2);
     expect(rig.app.stage, AppStage.shell);
@@ -184,10 +186,10 @@ void main() {
     final rig = await _UnlockHelpRig.create();
     addTearDown(rig.dispose);
     await _pumpShell(tester, rig);
-    await tester.tap(find.text('Trouble unlocking?'));
+    await tester.tap(vaultControl(VaultSemanticIds.recoverySteps));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Back'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionBack));
     await tester.pumpAndSettle();
     expect(rig.app.stage, AppStage.storageBlocked);
     expect(find.text('Wallet locked'), findsOneWidget);

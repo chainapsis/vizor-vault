@@ -5,6 +5,7 @@ import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'review_presentation.dart';
+import 'vault_identified_semantics.dart';
 
 AppBar hazeAppBar(
   BuildContext context, {
@@ -237,6 +238,7 @@ class HazeFactRow extends StatelessWidget {
     this.labelChild,
     this.labelStyle,
     this.valueStyle,
+    this.semanticsIdentifier,
     super.key,
   }) : assert(value != null || valueChild != null);
   final String label;
@@ -248,6 +250,7 @@ class HazeFactRow extends StatelessWidget {
   final Widget? labelChild;
   final TextStyle? labelStyle;
   final TextStyle? valueStyle;
+  final String? semanticsIdentifier;
 
   static bool stacks(BuildContext context, double width) =>
       width < 280 || MediaQuery.textScalerOf(context).scale(14) >= 21;
@@ -266,7 +269,7 @@ class HazeFactRow extends StatelessWidget {
             textAlign: stacked ? TextAlign.start : TextAlign.end,
             style: valueStyle ?? Theme.of(context).textTheme.labelLarge,
           );
-      return MergeSemantics(
+      final row = MergeSemantics(
         child: stacked
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -289,6 +292,10 @@ class HazeFactRow extends StatelessWidget {
                   ),
                 ],
               ),
+      );
+      return VaultIdentifiedSemantics(
+        identifier: semanticsIdentifier,
+        child: row,
       );
     },
   );

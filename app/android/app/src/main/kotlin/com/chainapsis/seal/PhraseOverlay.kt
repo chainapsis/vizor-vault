@@ -50,6 +50,7 @@ internal class AndroidPhraseOverlay(
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
 
     init {
+        setId(R.id.vault_native_phrase_overlay)
         isSaveEnabled = false
         isSaveFromParentEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -69,7 +70,9 @@ internal class AndroidPhraseOverlay(
         scroll.isFillViewport = true
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        column.addView(button(resources.getString(R.string.native_cancel), false) { close() })
+        column.addView(button(resources.getString(R.string.native_cancel), false) { close() }.apply {
+            id = R.id.vault_native_phrase_close
+        })
         column.addView(heading(resources.getString(R.string.native_phrase_unlock_title)))
         column.addView(text(resources.getString(R.string.native_phrase_unlock_body), 16f, regular, body, 12))
     }
@@ -118,7 +121,9 @@ internal class AndroidPhraseOverlay(
             finish(Result.failure(VaultFailure(VaultFailureCode.EXPIRED))); return
         }
         column.removeAllViews()
-        phraseHeading = heading(resources.getString(R.string.native_phrase_title))
+        phraseHeading = heading(resources.getString(R.string.native_phrase_title)).apply {
+            id = R.id.vault_native_phrase_title
+        }
         val close = nativeSecretWordClose(
             activity,
             resources.getString(R.string.native_phrase_hide),
@@ -132,7 +137,7 @@ internal class AndroidPhraseOverlay(
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
         column.addView(button(resources.getString(R.string.native_phrase_done), true) {
             finish(Result.success(Unit))
-        }, rowParams(16))
+        }.apply { id = R.id.vault_native_phrase_done }, rowParams(16))
     }
 
     private fun finish(result: Result<Unit>) {

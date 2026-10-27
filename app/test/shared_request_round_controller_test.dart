@@ -10,7 +10,9 @@ import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/shared_spend_fixture_service.dart';
 
 final class _AllowedCamera implements CameraService {
@@ -479,7 +481,7 @@ void main() {
 
     expect(find.text('Show response'), findsOneWidget);
     expect(find.byType(LazyQrFramePlayer), findsOneWidget);
-    await tester.tap(find.text('Scan next request'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionScanNextRequest));
     await tester.pump();
     expect(controller.phase, RequestPhase.idle);
 

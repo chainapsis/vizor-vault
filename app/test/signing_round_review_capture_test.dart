@@ -13,7 +13,9 @@ import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
@@ -194,15 +196,14 @@ void main() {
             },
           );
           if (scenario == 'payment-batch') {
-            await tester.tap(find.byTooltip('Close'));
+            await tester.tap(vaultControl(VaultSemanticIds.actionClose));
             await tester.pumpAndSettle();
           }
         }
-        final approval = tester
-            .widget<SlideToApprove>(find.byType(SlideToApprove))
-            .label;
         final semantics = tester.ensureSemantics();
-        tester.semantics.tap(find.semantics.byLabel(approval));
+        tester.semantics.tap(
+          vaultSemanticsControl(VaultSemanticIds.reviewApprove),
+        );
         await tester.pumpAndSettle();
         expect(controller.phase, RequestPhase.responded);
         expect(service.approvalBindings, hasLength(1));

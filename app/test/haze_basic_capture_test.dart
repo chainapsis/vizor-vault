@@ -7,7 +7,9 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
@@ -80,7 +82,7 @@ void main() {
           await tester.ensureVisible(find.text('Restore wallet'));
           await tester.pumpAndSettle();
           expect(find.text('Restore wallet').hitTestable(), findsOneWidget);
-          await tester.tap(find.text('Restore wallet'));
+          await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
           await tester.pumpAndSettle();
           if (scenario != 'gallery-preparation') {
             await tester.pumpAndSettle();

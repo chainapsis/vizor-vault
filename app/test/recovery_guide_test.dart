@@ -14,7 +14,9 @@ import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
@@ -174,7 +176,7 @@ void main() {
               await tester.ensureVisible(find.text('Details'));
               await tester.pumpAndSettle();
               expect(find.text('Details').hitTestable(), findsOneWidget);
-              await tester.tap(find.text('Details'));
+              await tester.tap(vaultControl(VaultSemanticIds.recoveryDetails));
               await tester.pumpAndSettle();
               expect(find.byType(BottomSheet), findsOneWidget);
               await tester.scrollUntilVisible(
@@ -186,7 +188,7 @@ void main() {
                 find.textContaining('Otherwise, restore the old wallet'),
                 findsOneWidget,
               );
-              await tester.tap(find.byTooltip('Close'));
+              await tester.tap(vaultControl(VaultSemanticIds.actionClose));
               await tester.pumpAndSettle();
             }
             if (surface == 'device-guide' && !compact) {

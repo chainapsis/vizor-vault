@@ -302,10 +302,11 @@ class OutputBoundaryTests(unittest.TestCase):
         """
         ui = """
         XCTAssertEqual(scenario, "consumed_lease_replay")
-        wait("Show to Vizor")
-        "Signed response QR frame "
+        waitForScreen(identifier: "vault.screen.response", expectedText: "Step 2 of 2")
+        let responseQr = waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
+        XCTAssertTrue(responseQr.label.hasPrefix("Signed response QR frame "))
         try captureSigningFaultObservation("response-visible")
-        tap("Done")
+        tap(identifier: "vault.response.done")
         waitForLockedHome()
         try captureSigningFaultObservation("response-closed")
         try proveSigningFaultReplacement(fromHome: true)
@@ -314,6 +315,16 @@ class OutputBoundaryTests(unittest.TestCase):
         DarwinSignal.post(prefix + action)
         """
         verifier.verify_producer_linkage(source, adapter, consumer, ui)
+        for original, replacement in (
+            ('XCTAssertTrue(responseQr.label.hasPrefix("Signed response QR frame "))', ''),
+            ('Signed response QR frame ', 'Account QR frame '),
+            ('vault.qr.response.frame.', 'vault.qr.account.frame.'),
+        ):
+            with self.subTest(response_witness=replacement):
+                self.assertIn(original, ui)
+                with self.assertRaises(RuntimeError):
+                    verifier.verify_producer_linkage(
+                        source, adapter, consumer, ui.replace(original, replacement))
         with self.assertRaises(RuntimeError):
             verifier.verify_producer_linkage(source.replace(
                 "IOSSigningFaultE2E.observeFinishDelivery(", "observeSomethingElse("), adapter, consumer, ui)

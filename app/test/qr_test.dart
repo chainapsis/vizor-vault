@@ -11,7 +11,9 @@ import 'package:vault/data/native_service.dart';
 import 'package:vault/ui/qr_camera.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_screen.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/request_fakes.dart';
 
 String handle(int generation) => List.filled(64, '$generation').join();
@@ -315,7 +317,7 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('Scan QR request'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionStartScan));
       await tester.pump();
       await tester.pump();
       expect(controller.scanHandle, isNotNull);
@@ -324,7 +326,7 @@ void main() {
       await tester.pump();
       expect(find.text('Waiting for QR frames…'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.text('Cancel scan'));
+      await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
       await tester.pump();
       expect(controller.scanHandle, isNull);
       await controller.startScan();

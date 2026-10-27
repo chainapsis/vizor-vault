@@ -8,6 +8,7 @@ import '../data/account_avatar.dart';
 import 'account_avatar_controller.dart';
 import 'design_tokens.dart';
 import 'task_components.dart';
+import 'vault_semantic_ids.dart';
 
 /// Bundled assets decode at their actual display scale, never full source size.
 class AccountAvatarImage extends StatelessWidget {
@@ -139,6 +140,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
           ],
           HazeButton(
             label: ScreenCopy.close,
+            semanticsIdentifier: VaultSemanticIds.actionPageClose,
             onPressed: _busy ? null : () => widget.onFinished(false),
           ),
         ],
@@ -197,11 +199,13 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
         HazeButton(
           key: const ValueKey('avatar-save'),
           label: _saving ? ScreenCopy.saving : ScreenCopy.save,
+          semanticsIdentifier: VaultSemanticIds.settingsProfileImageSave,
           onPressed: _busy || _draft == null ? null : _save,
         ),
         HazeButton(
           key: const ValueKey('avatar-cancel'),
           label: ScreenCopy.cancel,
+          semanticsIdentifier: VaultSemanticIds.settingsProfileImageCancel,
           kind: HazeButtonKind.secondary,
           onPressed: _busy ? null : () => widget.onFinished(false),
         ),
@@ -258,6 +262,7 @@ class _AvatarChoice extends StatelessWidget {
       style: Theme.of(context).textTheme.labelLarge,
     );
     return Semantics(
+      identifier: VaultSemanticIds.settingsProfileImageOption(avatar.id),
       selected: selected,
       button: true,
       label: avatar.label,

@@ -21,6 +21,7 @@ class LazyQrFramePlayer extends StatefulWidget {
     this.preparing = false,
     this.maximumFrameCount = 12,
     this.frameInterval = const Duration(milliseconds: 500),
+    this.semanticsIdentifierForPosition,
   });
 
   final QrFrameSource source;
@@ -28,6 +29,7 @@ class LazyQrFramePlayer extends StatefulWidget {
   final void Function(NativeFailure failure) onUnavailable;
   final double maxSide;
   final bool preparing;
+  final String Function(int position)? semanticsIdentifierForPosition;
 
   /// Admission limit from the already validated response profile.
   final int maximumFrameCount;
@@ -400,6 +402,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
         return QrPresentationLayout(
           maxSide: side,
           plate: Semantics(
+            identifier: widget.semanticsIdentifierForPosition?.call(_index + 1),
             container: true,
             label: visible
                 ? ScreenCopy.qrFrameSemantics(

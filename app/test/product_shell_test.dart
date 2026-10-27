@@ -20,7 +20,9 @@ import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_problem.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/connection_state_fake.dart';
 import 'support/design_capture.dart';
@@ -134,7 +136,7 @@ Future<void> _reachProtection(
   expect(find.text('Keep this phone offline'), findsOneWidget);
   expect(find.text('Install current OS updates'), findsNothing);
   expect(find.text('Prepare a private space'), findsNothing);
-  await tester.tap(find.text('Check device protection'));
+  await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
   await tester.pumpAndSettle();
   expect(find.text('Device protection'), findsOneWidget);
 }
@@ -170,7 +172,7 @@ void main() {
       240,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Create wallet'));
+    await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
     await tester.pumpAndSettle();
 
     expect(
@@ -188,7 +190,7 @@ void main() {
       180,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Check device protection'));
+    await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
@@ -228,7 +230,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await _reachProtection(tester);
-      await tester.tap(find.text('Check device protection'));
+      await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
       await tester.pumpAndSettle();
 
       expect(native.probeCalls, 1);
@@ -240,7 +242,7 @@ void main() {
       );
       await tester.scrollUntilVisible(find.text('Create wallet'), 200);
       expect(find.text('Create wallet'), findsOneWidget);
-      await tester.tap(find.text('Details'));
+      await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Open limited preview').hitTestable(),
@@ -249,7 +251,7 @@ void main() {
       );
       await tester.ensureVisible(find.text('Open limited preview'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Open limited preview'));
+      await tester.tap(vaultControl(VaultSemanticIds.setupOpenLimitedPreview));
       await tester.pumpAndSettle();
 
       expect(find.text('No wallet on this phone'), findsOneWidget);
@@ -288,7 +290,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await _reachProtection(tester);
-    await tester.tap(find.text('Check device protection'));
+    await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
     await tester.pumpAndSettle();
 
     expect(find.text('This phone can’t protect a wallet yet'), findsOneWidget);
@@ -296,7 +298,7 @@ void main() {
     expect(find.text('Create wallet'), findsNothing);
     expect(find.text('Open limited preview'), findsNothing);
     expect(find.text('Check protection again'), findsOneWidget);
-    await tester.tap(find.text('Details'));
+    await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Open limited preview'), findsOneWidget);
     expect(
@@ -359,7 +361,7 @@ void main() {
           ),
         );
         await _reachProtection(tester);
-        await tester.tap(find.text('Check device protection'));
+        await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
         await tester.pumpAndSettle();
         expect(find.byType(ChoiceChip), findsNothing);
         expect(find.text('This phone can protect your wallet'), findsOneWidget);
@@ -369,16 +371,16 @@ void main() {
           findsNothing,
         );
         expect(find.text('Open limited preview'), findsNothing);
-        await tester.tap(find.text('Details'));
+        await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
         await tester.pumpAndSettle();
         expect(
           find.text(tee ? 'Android trusted environment' : 'Android StrongBox'),
           findsOneWidget,
         );
         expect(find.text('Check protection again'), findsOneWidget);
-        await tester.tap(find.byTooltip('Close'));
+        await tester.tap(vaultControl(VaultSemanticIds.actionClose));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Create wallet'));
+        await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
         await tester.pumpAndSettle();
         expect(recovery.calls, [
           (
@@ -408,22 +410,22 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Create wallet'));
+    await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Back'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionBack));
     await tester.pumpAndSettle();
     expect(find.text('Create wallet'), findsOneWidget);
 
     await _reachProtection(tester);
-    await tester.tap(find.byTooltip('Back'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionBack));
     await tester.pumpAndSettle();
     expect(find.text('Prepare this phone'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Check device protection'), 200);
-    await tester.tap(find.text('Check device protection'));
+    await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Check device protection'));
+    await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Details'));
+    await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Open limited preview').hitTestable(),
@@ -432,7 +434,7 @@ void main() {
     );
     await tester.ensureVisible(find.text('Open limited preview'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Open limited preview'));
+    await tester.tap(vaultControl(VaultSemanticIds.setupOpenLimitedPreview));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -457,7 +459,7 @@ void main() {
         startInSyntheticReview: true,
       ),
     );
-    await tester.tap(find.byTooltip('Back to preview'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionBackToPreview));
     await native.resetStarted.future;
     await tester.pumpWidget(const SizedBox.shrink());
     native.releaseReset.complete();
@@ -501,7 +503,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Restore wallet'));
+        await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
         await tester.pumpAndSettle();
         expect(native.probeCalls, 1);
         expect(recovery.calls, [(RecoveryMode.restore, profile)]);
@@ -555,7 +557,7 @@ void main() {
     );
     expect(find.text(signerNetworkState.signerNetworkLabel), findsOneWidget);
     expect(find.text('Create wallet'), findsNothing);
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsNothing);
     expect(find.text('Account'), findsOneWidget);
@@ -563,7 +565,7 @@ void main() {
     expect(find.text('Recovery backup'), findsNothing);
     expect(find.text('Connection'), findsNothing);
     expect(find.text('Privacy'), findsNothing);
-    await tester.tap(find.text('Protected by'));
+    await tester.tap(vaultControl(VaultSemanticIds.settingsProtection));
     await tester.pumpAndSettle();
     expect(find.text('Protection details'), findsOneWidget);
     await tester.scrollUntilVisible(
@@ -572,10 +574,12 @@ void main() {
       scrollable: find.byType(Scrollable).last,
     );
     final probesBeforeRetry = native.probeCalls;
-    await tester.tap(find.text('Check device protection').hitTestable());
+    await tester.tap(
+      vaultControl(VaultSemanticIds.setupCheckProtection).hitTestable(),
+    );
     await tester.pumpAndSettle();
     expect(native.probeCalls, probesBeforeRetry + 1);
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsScreen), findsOneWidget);
     vault.profile = null;
@@ -691,14 +695,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('Code:'), findsNothing);
-    await tester.tap(find.text('Details for support'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
     await tester.pumpAndSettle();
     expect(find.text('Code: IOS-A04'), findsOneWidget);
     expect(find.text('Create wallet'), findsNothing);
     expect(find.text('Scan request'), findsNothing);
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Check again'));
+    await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
     await tester.pumpAndSettle();
     expect(vault.inspections, 2);
     expect(find.text('Details for support'), findsOneWidget);
@@ -754,7 +758,7 @@ void main() {
     expect(find.text('Details for support'), findsOneWidget);
     expect(find.text('Code: camera_unavailable'), findsNothing);
 
-    await tester.tap(find.text('Details for support'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
     await tester.pumpAndSettle();
     expect(find.text('Code: camera_unavailable'), findsOneWidget);
     expect(find.textContaining(session.id), findsNothing);
@@ -786,7 +790,7 @@ void main() {
           ),
         );
         await _reachProtection(tester);
-        await tester.tap(find.text('Check device protection'));
+        await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
         await tester.pumpAndSettle();
         expect(find.byType(ChoiceChip), findsNothing);
         expect(find.text('Secure chip'), findsOneWidget);
@@ -865,7 +869,7 @@ void main() {
         expect(find.text('Scan request'), findsNothing);
         expect(native.calls, isEmpty);
         await tester.scrollUntilVisible(find.text('Details for support'), 180);
-        await tester.tap(find.text('Details for support'));
+        await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
         await tester.pumpAndSettle();
         expect(find.text('Code: APP-I03'), findsOneWidget);
         await tester.ensureVisible(find.text('Code: APP-I03'));
@@ -913,7 +917,7 @@ void main() {
       expect(find.text('Wallet setup could not be confirmed'), findsNothing);
       expect(find.textContaining('Code:'), findsNothing);
       expect(vault.authenticatedInspections, 0);
-      await tester.tap(find.text('Unlock wallet'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
       await tester.pumpAndSettle();
       expect(vault.authenticatedInspections, 1);
       expect(find.text('Ready to sign'), findsOneWidget);
@@ -957,7 +961,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Scan request').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsNothing);
     await tester.scrollUntilVisible(find.text('View recovery words'), 180);
@@ -990,7 +994,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
     final title = find.text('View recovery words');
     await tester.scrollUntilVisible(title.hitTestable(), 160);
@@ -1166,7 +1170,7 @@ void main() {
       tester,
     ) async {
       await pumpLockedHome(tester);
-      await tester.tap(find.byTooltip('Settings'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pumpAndSettle();
       expect(find.text('Account'), findsOneWidget);
       expect(find.byKey(const ValueKey('testnet-switch')), findsOneWidget);
@@ -1303,7 +1307,7 @@ void main() {
               find.widgetWithText(HazeSettingsRow, 'Open connection settings'),
               findsOneWidget,
             );
-            await tester.tap(find.text('Open connection settings'));
+            await tester.tap(vaultControl(VaultSemanticIds.actionOpenSettings));
             await tester.pump();
             expect(service.opens, 1);
           }
@@ -1335,7 +1339,7 @@ void main() {
         await mount(tester, service, locked: false, scale: 2);
         await tester.ensureVisible(find.text('Create wallet'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Create wallet'));
+        await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
         await tester.pumpAndSettle();
         for (final (name, value) in [
           ('Airplane Mode', 'Off'),
@@ -1381,7 +1385,7 @@ void main() {
               .onPressed,
           isNotNull,
         );
-        await tester.tap(find.text('Check device protection'));
+        await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
         await tester.pumpAndSettle();
         expect(find.text('Device protection'), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -1412,7 +1416,7 @@ void main() {
             );
             await tester.ensureVisible(find.text('Create wallet'));
             await tester.pumpAndSettle();
-            await tester.tap(find.text('Create wallet'));
+            await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
             await tester.pumpAndSettle();
             for (final (name, risky) in [
               (
@@ -1463,7 +1467,7 @@ void main() {
       await mount(tester, service, locked: false);
       await tester.ensureVisible(find.text('Create wallet'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Create wallet'));
+      await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
       await tester.pumpAndSettle();
       expect(
         find.text(
@@ -1514,11 +1518,11 @@ void main() {
       'Protection details keep ADB manual and remove duplicate claims',
       (tester) async {
         await mount(tester, ConnectionFake());
-        await tester.tap(find.byTooltip('Settings'));
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('Protected by'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Protected by'));
+        await tester.tap(vaultControl(VaultSemanticIds.settingsProtection));
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
           find.text('USB debugging'),
@@ -1582,7 +1586,7 @@ void main() {
               160,
             );
             await tester.pumpAndSettle();
-            await tester.tap(find.text('Create wallet'));
+            await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
             await tester.pumpAndSettle();
           }
           final action = home ? 'Scan request' : 'Check device protection';

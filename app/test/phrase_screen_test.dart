@@ -17,7 +17,9 @@ import 'package:vault/ui/phrase_screen.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/address_fakes.dart';
 import 'support/approval_gesture.dart';
 import 'support/custody_fakes.dart';
@@ -202,7 +204,7 @@ void main() {
 
       await tester.scrollUntilVisible(find.text('Details for support'), 200);
       await tester.ensureVisible(find.text('Details for support'));
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
       expect(
         find.text('Phrase error code: phrase_unavailable'),

@@ -600,7 +600,8 @@ class E2EMainActivity : MainActivity() {
     internal fun answerDirectDiceConfirmation(): Int {
         check(directDiceLane && directDiceRelay.hasWords())
         val title = e2eViews(window.decorView).filterIsInstance<android.widget.TextView>()
-            .map { it.text.toString() }.single { it.matches(Regex("Enter word [0-9]+")) }
+            .single { it.id == R.id.vault_native_recovery_title }.text.toString()
+        check(title.matches(Regex("Enter word [0-9]+")))
         val position = title.substringAfterLast(' ').toInt() - 1
         directDiceRelay.withWordAt(position, ::enterDirectDiceWord)
         return position + 1
@@ -609,7 +610,8 @@ class E2EMainActivity : MainActivity() {
     internal fun enterDirectDiceRestoreWord(position: Int) {
         check(directDiceLane && directDiceRelay.hasWords())
         val title = e2eViews(window.decorView).filterIsInstance<android.widget.TextView>()
-            .map { it.text.toString() }.single { it.matches(Regex("Enter word [0-9]+ of 24")) }
+            .single { it.id == R.id.vault_native_recovery_title }.text.toString()
+        check(title.matches(Regex("Enter word [0-9]+ of 24")))
         check(title == "Enter word ${position + 1} of 24")
         directDiceRelay.withWordAt(position, ::enterDirectDiceWord)
     }
@@ -623,12 +625,51 @@ class E2EMainActivity : MainActivity() {
     )
 
     private fun enterDirectDiceWord(word: String) {
-        word.forEach { letter -> check(e2eClickable(letter.toString()).performClick()) }
-        check(e2eClickable(word).performClick())
+        check(word.isNotEmpty() && word.all { it in 'a'..'z' })
+        word.forEach { letter -> check(e2eTestOnlyKeyboardKey(letter).performClick()) }
+        val suggestion = e2eViews(window.decorView).filterIsInstance<android.widget.Button>()
+            .single { it.id == R.id.vault_native_recovery_suggestion_0 }
+        check(suggestion.text.toString() == word)
+        check(suggestion.isEnabled && suggestion.performClick())
     }
 
-    private fun e2eClickable(label: String): android.view.View = e2eViews(window.decorView).single {
-        it.isClickable && it.isEnabled && it is android.widget.TextView && it.text.toString() == label
+    // Production recovery uses the OS IME. This excluded legacy harness keeps
+    // a closed expectation for its retired app-owned key controls so a missing
+    // control fails instead of falling back to visible text.
+    private fun e2eTestOnlyKeyboardKey(letter: Char): android.view.View {
+        val id = when (letter) {
+            'a' -> R.id.vault_test_recovery_key_a
+            'b' -> R.id.vault_test_recovery_key_b
+            'c' -> R.id.vault_test_recovery_key_c
+            'd' -> R.id.vault_test_recovery_key_d
+            'e' -> R.id.vault_test_recovery_key_e
+            'f' -> R.id.vault_test_recovery_key_f
+            'g' -> R.id.vault_test_recovery_key_g
+            'h' -> R.id.vault_test_recovery_key_h
+            'i' -> R.id.vault_test_recovery_key_i
+            'j' -> R.id.vault_test_recovery_key_j
+            'k' -> R.id.vault_test_recovery_key_k
+            'l' -> R.id.vault_test_recovery_key_l
+            'm' -> R.id.vault_test_recovery_key_m
+            'n' -> R.id.vault_test_recovery_key_n
+            'o' -> R.id.vault_test_recovery_key_o
+            'p' -> R.id.vault_test_recovery_key_p
+            'q' -> R.id.vault_test_recovery_key_q
+            'r' -> R.id.vault_test_recovery_key_r
+            's' -> R.id.vault_test_recovery_key_s
+            't' -> R.id.vault_test_recovery_key_t
+            'u' -> R.id.vault_test_recovery_key_u
+            'v' -> R.id.vault_test_recovery_key_v
+            'w' -> R.id.vault_test_recovery_key_w
+            'x' -> R.id.vault_test_recovery_key_x
+            'y' -> R.id.vault_test_recovery_key_y
+            'z' -> R.id.vault_test_recovery_key_z
+            else -> error("Recovery test keys are limited to lowercase ASCII")
+        }
+        return e2eViews(window.decorView).single { it.id == id }.also { key ->
+            check(key.isClickable && key.isEnabled && key is android.widget.TextView)
+            check((key as android.widget.TextView).text.toString() == letter.toString())
+        }
     }
 
     private fun e2eViews(root: android.view.View): Sequence<android.view.View> = sequence {

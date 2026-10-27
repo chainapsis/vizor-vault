@@ -377,7 +377,7 @@ final class AppFlowUITests: XCTestCase {
     reveal("Change output, Ironwood")
     reveal("Full address, \(expected.changeAddress)")
     if sharedFields {
-      tap("Details for support")
+      tap(identifier: "vault.review.support_details")
       reveal("Expires at block")
       reveal(String(expected.expiryHeight))
     }
@@ -641,7 +641,7 @@ final class AppFlowUITests: XCTestCase {
     // The one wallet is ready on Mainnet. Its first Testnet derivation uses
     // the real Settings action and one synthetic device-credential read.
     openSettings()
-    let toggle = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Testnet")).firstMatch
+    let toggle = element(identifier: "vault.settings.network.testnet")
     XCTAssertTrue(toggle.waitForExistence(timeout: 10))
     XCTAssertTrue(toggle.isEnabled)
     toggle.tap()
@@ -651,7 +651,7 @@ final class AppFlowUITests: XCTestCase {
     }, object: nil)
     wait(for: [switched], timeout: 15)
     // Switching stays in Settings; the network badge belongs to Home.
-    tap("Back")
+    tap(identifier: "vault.action.back")
     wait("Zcash testnet")
     waitForLockedHome()
   }
@@ -666,19 +666,19 @@ final class AppFlowUITests: XCTestCase {
 
     for _ in 0..<6 { app.swipeDown() }
     recordDesignScreen("two-app-home-before-signing.png")
-    tap("Scan request")
-    wait("Review before you sign")
+    tap(identifier: "vault.action.scan_request")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review before you sign")
     recordDesignScreen("two-app-scan-handoff.png")
-    tap("Start scan")
+    tap(identifier: "vault.action.start_scan")
     allowCameraIfPrompted()
     authenticate("Allow")
-    wait("Review payment")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
     recordDesignScreen("two-app-dynamic-review-top.png")
     for label in ["From Account 0", "To recipient", "Network fee", "Change retained",
                   "Expiry height", "Technical bindings", "Total leaving Account 0"] {
       reveal(label)
     }
-    tap("Memo")
+    tap(identifier: "vault.review.memo.expand")
     reveal("Memo contents")
     let reviewScreenshot = XCTAttachment(screenshot: app.screenshot())
     reviewScreenshot.name = "two-app-dynamic-review.png"
@@ -688,9 +688,10 @@ final class AppFlowUITests: XCTestCase {
     let handoff = DarwinSignal(test: self, name: signalPrefix + "handoff-accepted")
     holdApproval()
     authenticate("Allow")
-    wait("Signed response")
+    waitForScreen(identifier: "vault.screen.response", expectedText: "Signed response")
     let qr = "Signed response QR frame 1 of 1. Scan with your wallet app."
-    reveal(qr)
+    waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
+    XCTAssertEqual(qrFrame(identifierPrefix: "vault.qr.response.frame.").label, qr)
     let screenshot = XCTAttachment(screenshot: app.screenshot())
     screenshot.name = "two-app-signed-response.png"
     screenshot.lifetime = .keepAlways
@@ -701,11 +702,11 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [visible.expectation], timeout: 10)
     wait(for: [handoff.expectation], timeout: 118)
 
-    tap("My wallet scanned it")
-    wait("Signed locally")
+    tap(identifier: "vault.response.done")
+    waitForScreen(identifier: "vault.screen.response", expectedText: "Signed locally")
     recordDesignScreen("two-app-signed-locally.png")
-    XCTAssertFalse(element(qr).exists)
-    tap("Back to home")
+    XCTAssertFalse(qrFrame(identifierPrefix: "vault.qr.response.frame.").exists)
+    tap(identifier: "vault.action.close")
     waitForLockedHome()
     recordDesignScreen("two-app-home-after-signing.png")
 
@@ -742,31 +743,37 @@ final class AppFlowUITests: XCTestCase {
     // Public synthetic custody; production Dart and native presentation metadata.
     fixtureNetworkActivationPending = false
     restoreFixture()
-    wait("Scan request")
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
     openSettings()
     for round in 0..<6 {
-      let nameRow = element("Name")
+      let nameRow = element(identifier: "vault.settings.name")
       for _ in 0..<5 where !nameRow.isHittable { app.swipeDown() }
       XCTAssertTrue(nameRow.isHittable)
       nameRow.tap()
-      let field = app.textFields.firstMatch
+      let field = textField(identifier: "vault.settings.name.input")
       XCTAssertTrue(field.waitForExistence(timeout: 8))
       XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
       field.tap()
       field.typeText(" public\(round)")
-      tap(round % 2 == 0 ? "Save" : "Cancel")
-      let themeRow = element("Theme")
+      tap(identifier: round % 2 == 0
+        ? "vault.settings.name.save"
+        : "vault.settings.name.cancel")
+      let themeRow = element(identifier: "vault.settings.theme")
       for _ in 0..<5 where !themeRow.isHittable { app.swipeUp() }
       XCTAssertTrue(themeRow.isHittable)
       themeRow.tap()
-      tap(["Dark", "Light", "System"][round % 3])
-      XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 8))
-      XCTAssertTrue(element("Theme").exists)
+      tap(identifier: [
+        "vault.settings.theme.dark",
+        "vault.settings.theme.light",
+        "vault.settings.theme.system",
+      ][round % 3])
+      XCTAssertTrue(element(identifier: "vault.screen.settings").waitForExistence(timeout: 8))
+      XCTAssertTrue(element(identifier: "vault.settings.theme").exists)
       let frame = XCTAttachment(screenshot: app.screenshot())
       frame.name = "r5-f1-after-theme-\(round).png"; frame.lifetime = .keepAlways; add(frame)
     }
-    tap("Back")
-    wait("Scan request")
+    tap(identifier: "vault.action.back")
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
   }
 
   func testR5NameThemeReentryNativeMetadata() throws {
@@ -778,20 +785,20 @@ final class AppFlowUITests: XCTestCase {
     // This does not create, remove, or open any user wallet.
     fixtureNetworkActivationPending = false
     authenticate("Allow")
-    wait("Scan request")
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
     openSettings()
     for round in 0..<4 {
-      let nameRow = element("Name")
+      let nameRow = element(identifier: "vault.settings.name")
       for _ in 0..<5 where !nameRow.isHittable { app.swipeDown() }
       XCTAssertTrue(nameRow.isHittable)
       nameRow.tap()
-      let field = app.textFields.firstMatch
+      let field = textField(identifier: "vault.settings.name.input")
       XCTAssertTrue(field.waitForExistence(timeout: 8))
       XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
       field.tap()
       field.typeText(" draft")
       if round.isMultiple(of: 2) {
-        tap("Close")
+        tap(identifier: "vault.action.close")
       } else {
         let heading = app.staticTexts["Account name"].firstMatch
         XCTAssertTrue(heading.exists)
@@ -801,10 +808,10 @@ final class AppFlowUITests: XCTestCase {
           .withOffset(CGVector(dx: app.frame.width / 2, dy: 54)).tap()
       }
       let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-        !self.app.textFields.firstMatch.exists
+        !self.element(identifier: "vault.settings.name.input").exists
       }, object: nil)
       wait(for: [closed], timeout: 8)
-      let themeRow = element("Theme")
+      let themeRow = element(identifier: "vault.settings.theme")
       for _ in 0..<5 where !themeRow.isHittable { app.swipeUp() }
       XCTAssertTrue(themeRow.isHittable)
       themeRow.tap()
@@ -815,38 +822,46 @@ final class AppFlowUITests: XCTestCase {
       origin.withOffset(CGVector(dx: app.frame.width / 2, dy: themeHeading.frame.midY))
         .press(forDuration: 0.05, thenDragTo: origin.withOffset(
           CGVector(dx: app.frame.width / 2, dy: app.frame.maxY - 50)))
-      XCTAssertTrue(element("Theme").isHittable)
-      element("Theme").tap()
+      XCTAssertTrue(element(identifier: "vault.settings.theme").isHittable)
+      element(identifier: "vault.settings.theme").tap()
       let choice = ["Light", "Dark", "System", "Dark"][round]
-      tap(choice)
-      let row = element("Theme")
+      let choiceIdentifier = [
+        "vault.settings.theme.light",
+        "vault.settings.theme.dark",
+        "vault.settings.theme.system",
+        "vault.settings.theme.dark",
+      ][round]
+      tap(identifier: choiceIdentifier)
+      let row = element(identifier: "vault.settings.theme")
       XCTAssertTrue(row.isHittable)
       XCTAssertTrue(row.label.contains(choice))
-      XCTAssertTrue(app.staticTexts["Settings"].isHittable)
+      XCTAssertTrue(element(identifier: "vault.screen.settings").isHittable)
       let frame = XCTAttachment(screenshot: app.screenshot())
       frame.name = "r5-f1-dismiss-theme-\(round).png"
       frame.lifetime = .keepAlways
       add(frame)
     }
-    tap("Back")
-    XCTAssertTrue(element("Scan request").isHittable)
+    tap(identifier: "vault.action.back")
+    XCTAssertTrue(element(identifier: "vault.action.scan_request").isHittable)
   }
 
   func testR5ThemeLateAckNativeMetadata() throws {
     fixtureNetworkActivationPending = false
     authenticate("Allow")
-    wait("Scan request")
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
     openSettings()
-    let themeRow = element("Theme")
+    let themeRow = element(identifier: "vault.settings.theme")
     for _ in 0..<5 where !themeRow.isHittable { app.swipeUp() }
     XCTAssertTrue(themeRow.isHittable)
     let next = themeRow.label.contains("Dark") ? "Light" : "Dark"
     themeRow.tap()
     // The test-only Dart store holds delivery after the real native write ACK.
-    tap(next)
-    tap("Close")
+    tap(identifier: next == "Dark"
+      ? "vault.settings.theme.dark"
+      : "vault.settings.theme.light")
+    tap(identifier: "vault.action.close")
     let saved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      let row = self.element("Theme")
+      let row = self.element(identifier: "vault.settings.theme")
       return row.exists && row.label.contains(next) && row.isHittable
     }, object: nil)
     let result = XCTWaiter.wait(for: [saved], timeout: 8)
@@ -855,15 +870,17 @@ final class AppFlowUITests: XCTestCase {
     frame.lifetime = .keepAlways
     add(frame)
     XCTAssertEqual(result, .completed)
-    XCTAssertTrue(app.staticTexts["Settings"].isHittable)
+    XCTAssertTrue(element(identifier: "vault.screen.settings").isHittable)
     // The next write is not gated: a current Theme sheet must still close.
-    element("Theme").tap()
+    element(identifier: "vault.settings.theme").tap()
     let normal = next == "Dark" ? "Light" : "Dark"
-    tap(normal)
-    XCTAssertTrue(element("Theme").isHittable)
-    XCTAssertTrue(element("Theme").label.contains(normal))
-    tap("Back")
-    XCTAssertTrue(element("Scan request").isHittable)
+    tap(identifier: normal == "Dark"
+      ? "vault.settings.theme.dark"
+      : "vault.settings.theme.light")
+    XCTAssertTrue(element(identifier: "vault.settings.theme").isHittable)
+    XCTAssertTrue(element(identifier: "vault.settings.theme").label.contains(normal))
+    tap(identifier: "vault.action.back")
+    XCTAssertTrue(element(identifier: "vault.action.scan_request").isHittable)
   }
 
   func testSharedSpendV2SigningFlow() throws {
@@ -871,20 +888,20 @@ final class AppFlowUITests: XCTestCase {
 
     // First owner: review uses the process viewing identity. The fresh read is
     // denied only after the deliberate signing gesture.
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    wait("Review payment")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove(currentSharedSigningAction())
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    slideToApprove(identifier: "vault.review.approve")
     authenticate("Deny")
     wait("Signing stopped. Scan a new request when you are ready.")
-    tap("Try again")
+    tap(identifier: "vault.action.retry")
 
     // Second owner: background cancellation wins while a delayed synthetic
     // authorization is still pending. Its later success must be ignored.
-    wait("Review payment")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove(currentSharedSigningAction())
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    slideToApprove(identifier: "vault.review.approve")
     authenticate("Allow after delay")
     XCUIDevice.shared.press(.home)
     Thread.sleep(forTimeInterval: 2.2)
@@ -893,9 +910,9 @@ final class AppFlowUITests: XCTestCase {
 
     // Third owner: review remains viewing-only. One fresh protected read after
     // Slide revalidates and signs the exact request.
-    tap("Scan request")
-    wait("Review payment")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap(identifier: "vault.action.scan_request")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     verifySharedSpendValueFlow(ExpectedFlow(
       input: 1_000_000,
       recipients: [ExpectedOutput(
@@ -908,18 +925,15 @@ final class AppFlowUITests: XCTestCase {
       expiryHeight: 10_000_040
     ))
     recordDesignScreen("shared-spend-v2-review.png")
-    slideToApprove(currentSharedSigningAction())
+    slideToApprove(identifier: "vault.review.approve")
     authenticate("Allow")
-    wait("Step 2 of 2")
-    let response = app.images.matching(
-      NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")
-    ).firstMatch
-    XCTAssertTrue(response.waitForExistence(timeout: 15), "Missing shared-spend response QR")
+    waitForScreen(identifier: "vault.screen.response", expectedText: "Step 2 of 2")
+    waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
     let screenshot = XCTAttachment(screenshot: app.screenshot())
     screenshot.name = "shared-spend-v2-response.png"
     screenshot.lifetime = .keepAlways
     add(screenshot)
-    tap("Done")
+    tap(identifier: "vault.response.done")
     waitForLockedHome()
   }
 
@@ -933,42 +947,47 @@ final class AppFlowUITests: XCTestCase {
     }
     reveal("Network fee, \(semanticAmount(expected.fee))")
     reveal("Total leaving Account 0\n\(semanticAmount(expected.recipients.reduce(expected.fee) { $0 + $1.amount }))")
-    tap("Transaction details")
+    tap(identifier: "vault.review.transaction_details")
     reveal("Back to you, \(semanticAmount(expected.change))")
     reveal("Back to Account 0 · verified by this phone")
     reveal("Change pool, Ironwood")
     reveal("Full address, \(expected.changeAddress)")
     reveal("Expires at block\n\(expected.expiryHeight)")
-    tap("Close")
+    tap(identifier: "vault.action.close")
   }
 
   private func currentSharedSigningAction() -> String {
-    let action = app.buttons.matching(NSPredicate(
-      format: "label MATCHES %@",
-      #"^Slide to (send [0-9]+(?:\.[0-9]{1,8})? ZEC|shield|move funds|delegate|keep in wallet)$"#
-    )).firstMatch
-    XCTAssertTrue(action.waitForExistence(timeout: 10), "Missing bound result-labelled approval")
-    return action.label
+    let action = element(identifier: "vault.review.approve")
+    let expression = try! NSRegularExpression(
+      pattern: #"^Slide to (send [0-9]+(?:\.[0-9]{1,8})? ZEC|shield|move funds|delegate|keep in wallet)$"#
+    )
+    let label = action.label
+    let range = NSRange(label.startIndex..<label.endIndex, in: label)
+    XCTAssertNotNil(
+      expression.firstMatch(in: label, range: range),
+      "Missing bound result-labelled approval"
+    )
+    return label
   }
 
   func testCanonicalSigningRoundOrdinaryDone() throws {
     prepareCanonicalSigningRoundWallet()
 
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    wait("Review payment")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     recordDesignScreen("signing-round-w15-review.png")
-    slideToApprove(currentSharedSigningAction())
+    slideToApprove(identifier: "vault.review.approve")
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-ordinary", suffix: "signed-response")
 
     // Final-round Done terminally retires the exact owner before Home.
-    tap("Done")
+    tap(identifier: "vault.response.done")
     waitForLockedHome()
     assertFinalSigningHomeHasNoResponseCard()
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   func testCanonicalSigningRoundVotingSingle() throws {
@@ -993,10 +1012,10 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertEqual(expected["feeZat"] as? Int, 0)
     XCTAssertEqual(expected["totalLeavingZat"] as? Int, 0)
     prepareCanonicalSigningRoundWallet()
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    wait("Delegate voting power")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Delegate voting power")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     reveal("Account 0")
     reveal("Zcash testnet")
     reveal("Delegate \(semanticAmount(delegated))")
@@ -1004,7 +1023,7 @@ final class AppFlowUITests: XCTestCase {
     reveal("Round\n" + (try XCTUnwrap(expected["roundName"] as? String)))
     reveal("Delegation recipient, " + (try XCTUnwrap(expected["hotkeyAddress"] as? String)))
     recordDesignScreen("\(profile)-review.png")
-    tap("Delegation details")
+    tap(identifier: "vault.review.delegation_details")
     reveal("Amount before rounding\n\(semanticAmount(raw))")
     reveal("Snapshot height\n" + String(try XCTUnwrap(expected["snapshotHeight"] as? Int)))
     if members > 1 {
@@ -1015,44 +1034,44 @@ final class AppFlowUITests: XCTestCase {
       }
     }
     recordDesignScreen("\(profile)-details.png")
-    tap("Close")
-    slideToApprove("Slide to delegate")
+    tap(identifier: "vault.action.close")
+    slideToApprove(identifier: "vault.review.approve", expectedLabel: "Slide to delegate")
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(profile: profile, suffix: "signed-response")
-    tap("Done")
+    tap(identifier: "vault.response.done")
     waitForLockedHome()
     assertFinalSigningHomeHasNoResponseCard()
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   func testCanonicalSigningRoundReviewBackgroundDrain() throws {
     prepareCanonicalSigningRoundWallet()
 
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    wait("Review payment")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
 
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
       app.state == .runningBackgroundSuspended)
     app.activate()
     waitForLockedHome()
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   func testCanonicalSigningRoundRetainedResponseBackgroundDrain() throws {
     prepareCanonicalSigningRoundWallet()
 
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    wait("Review payment")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove(currentSharedSigningAction())
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    slideToApprove(identifier: "vault.review.approve")
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-ordinary", suffix: "lifecycle-signed-response")
-    tap("Done")
+    tap(identifier: "vault.response.done")
     waitForLockedHome()
 
     XCUIDevice.shared.press(.home)
@@ -1060,80 +1079,83 @@ final class AppFlowUITests: XCTestCase {
       app.state == .runningBackgroundSuspended)
     app.activate()
     waitForLockedHome()
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   func testCanonicalSigningRoundTwoRoundContinuation() throws {
     prepareCanonicalSigningRoundWallet()
 
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    wait("Review transfer")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review transfer")
     wait("Request 1 of 2")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove(currentSharedSigningAction())
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    slideToApprove(identifier: "vault.review.approve")
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-two-round", suffix: "round-0-response", multiRound: true)
 
     // Keep the request flow open while retaining the accepted prefix, then
     // admit the exact child with the response-specific continuation action.
-    tap("Scan next request")
-    wait("Review payment")
+    tap(identifier: "vault.action.scan_next_request")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
     wait("Request 2 of 2")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove(currentSharedSigningAction())
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    slideToApprove(identifier: "vault.review.approve")
     authenticate("Allow")
     captureCanonicalSigningRoundResponse(
       profile: "signing-round-two-round", suffix: "round-1-response", multiRound: true)
     // Final-round Done retires the exact owner before returning Home.
-    tap("Done")
+    tap(identifier: "vault.response.done")
     waitForLockedHome()
     assertFinalSigningHomeHasNoResponseCard()
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   func testCanonicalSigningRoundHiddenContextLifecycle() throws {
     prepareCanonicalSigningRoundWallet()
 
     openSettings()
-    tap("Open a passphrase wallet")
+    tap(identifier: "vault.passphrase.entry")
     wait("Open a passphrase wallet")
     let fill = "com.chainapsis.seal.signing-round-e2e.fill-nfkd-passphrase"
     let filled = DarwinSignal(test: self, name: fill + "-written")
     DarwinSignal.post(fill)
     wait(for: [filled.expectation], timeout: 10)
-    tap("Open wallet")
+    tap(identifier: "vault.native.passphrase.open")
     authenticate("Allow")
     wait("Passphrase wallet opened.")
     wait("Close passphrase wallet")
 
-    tap("Back")
-    tap("Back")
+    tap(identifier: "vault.action.back")
+    tap(identifier: "vault.action.back")
     waitForPassphraseHome()
-    tap("Connect a wallet app")
-    slideToApprove("Slide to show QR")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    wait("To your wallet app")
+    tap(identifier: "vault.home.connect_wallet")
+    slideToApprove(identifier: "vault.account_export.approve")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
     let accountFrames = captureAccountQrFrames(
       attachmentPrefix: "signing-round-hidden-account")
     XCTAssertTrue((1...6).contains(accountFrames))
-    tap("Hide account QR")
+    tap(identifier: "vault.account_export.hide")
     waitForPassphraseHome()
 
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
     for round in 0..<2 {
-      wait(round == 0 ? "Review transfer" : "Review payment")
-      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-      slideToApprove(currentSharedSigningAction())
+      waitForScreen(
+        identifier: "vault.screen.review",
+        expectedText: round == 0 ? "Review transfer" : "Review payment"
+      )
+      XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+      slideToApprove(identifier: "vault.review.approve")
       authenticate("Allow")
       captureCanonicalSigningRoundResponse(
         profile: "signing-round-hidden", suffix: "round-\(round)-response", multiRound: true)
       if round == 0 {
-        tap("Scan next request")
+        tap(identifier: "vault.action.scan_next_request")
       } else {
-        tap("Done")
+        tap(identifier: "vault.response.done")
         waitForPassphraseHome()
       }
     }
@@ -1147,11 +1169,12 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [backgroundDrain.expectation], timeout: 20)
     app.activate()
     waitForLockedHome()
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   private func assertFinalSigningHomeHasNoResponseCard() {
-    XCTAssertTrue(element("Scan request").isHittable && element("Scan request").isEnabled)
+    let scan = element(identifier: "vault.action.scan_request")
+    XCTAssertTrue(scan.isHittable && scan.isEnabled)
     XCTAssertFalse(app.descendants(matching: .any).matching(
       NSPredicate(format: "label BEGINSWITH %@", "Response shown")).firstMatch.exists)
     XCTAssertFalse(element("Show response again").exists)
@@ -1169,15 +1192,22 @@ final class AppFlowUITests: XCTestCase {
 
   @discardableResult
   private func captureCanonicalSigningRoundResponse(profile: String, suffix: String, multiRound: Bool = false) -> Int {
-    wait(multiRound ? "Show response" : "Step 2 of 2")
+    waitForScreen(
+      identifier: "vault.screen.response",
+      expectedText: multiRound ? "Show response" : "Step 2 of 2"
+    )
     return captureNativeProducerQr(
-      profile: profile, label: "Signed response QR", suffix: suffix)
+      profile: profile,
+      label: "Signed response QR",
+      frameIdentifierPrefix: "vault.qr.response.frame.",
+      suffix: suffix
+    )
   }
 
   func testIOSSigningFaultCameraPermissionDenied() throws {
     XCTAssertEqual(iosSigningFaultCase, "camera_permission_denied")
     prepareSigningFaultWallet()
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     denyOwnedCameraPrompt()
     wait("Camera permission is required. Allow it in settings and retry.")
     try captureSigningFaultDrain()
@@ -1212,7 +1242,7 @@ final class AppFlowUITests: XCTestCase {
     app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_NONCE"] = signingFaultNonce(baseNonce, scenario)
     launchOnFixtureNetwork()
     prepareSigningFaultWallet()
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
     if scenario == "review_auth_denied" {
       authenticate("Deny")
@@ -1221,16 +1251,16 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     authenticate("Allow")
-    wait("Review payment")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
     if scenario == "custody_missing_at_sign" {
-      slideToApprove(currentSharedSigningAction())
+      slideToApprove(identifier: "vault.review.approve")
       wait("Protected storage is missing")
-      XCTAssertFalse(element("Scan request").exists)
-      XCTAssertFalse(element("Try again").exists)
+      XCTAssertFalse(element(identifier: "vault.action.scan_request").exists)
+      XCTAssertFalse(element(identifier: "vault.action.retry").exists)
       try captureSigningFaultDrain()
       return
     }
-    slideToApprove(currentSharedSigningAction())
+    slideToApprove(identifier: "vault.review.approve")
     if scenario == "sign_auth_denied" {
       authenticate("Deny")
       wait("Request closed")
@@ -1263,8 +1293,8 @@ final class AppFlowUITests: XCTestCase {
     }
     if scenario == "custody_corrupt_at_sign" {
       wait("Your wallet data didn't pass its check")
-      XCTAssertFalse(element("Scan request").exists)
-      XCTAssertFalse(element("Try again").exists)
+      XCTAssertFalse(element(identifier: "vault.action.scan_request").exists)
+      XCTAssertFalse(element(identifier: "vault.action.retry").exists)
       try captureSigningFaultDrain()
       return
     }
@@ -1274,21 +1304,24 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     XCTAssertEqual(scenario, "consumed_lease_replay")
-    wait("Step 2 of 2")
-    let responseQr = app.images
-      .matching(NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")).firstMatch
-    XCTAssertTrue(responseQr.waitForExistence(timeout: 15))
+    waitForScreen(identifier: "vault.screen.response", expectedText: "Step 2 of 2")
+    let responseQr = waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
+    XCTAssertTrue(responseQr.label.hasPrefix("Signed response QR frame "))
     try captureSigningFaultObservation("response-visible")
-    tap("Done")
+    tap(identifier: "vault.response.done")
     waitForLockedHome()
     try captureSigningFaultObservation("response-closed")
     try proveSigningFaultReplacement(fromHome: true)
   }
 
   private func proveSigningFaultReplacement(fromHome: Bool = false, expired: Bool = false) throws {
-    tap(fromHome ? "Scan request" : (expired ? "Scan new request" : "Try again"))
-    wait("Receiving request… 20% estimated")
-    tap("Cancel")
+    tap(identifier: fromHome
+      ? "vault.action.scan_request"
+      : expired
+        ? "vault.action.scan_new_request"
+        : "vault.action.retry")
+    waitForScreen(identifier: "vault.screen.request_scan", expectedText: "Receiving request… 20% estimated")
+    tap(identifier: "vault.request.cancel")
     waitForLockedHome()
     try captureSigningFaultDrain()
   }
@@ -1315,9 +1348,27 @@ final class AppFlowUITests: XCTestCase {
     restoreFixture()
   }
 
-  private func slideToApprove(_ label: String) {
-    let slide = element(label)
-    XCTAssertTrue(slide.isEnabled && waitForStableAction(label))
+  private func slideToApprove(identifier: String, expectedLabel: String? = nil) {
+    let slide = element(identifier: identifier)
+    let copy: String
+    if let expectedLabel {
+      copy = expectedLabel
+    } else {
+      switch identifier {
+      case "vault.review.approve": copy = currentSharedSigningAction()
+      case "vault.account_export.approve": copy = "Slide to show QR"
+      case "vault.phrase.approve": copy = "Slide to view words"
+      case "vault.retirement.approve": copy = "Slide to remove"
+      default:
+        XCTFail("Unknown approval identifier: \(identifier)")
+        return
+      }
+    }
+    XCTAssertTrue(
+      slide.label.contains(copy),
+      "Approval identifier \(identifier) did not preserve expected copy: \(copy)"
+    )
+    XCTAssertTrue(slide.isEnabled && waitForStableAction(identifier: identifier))
     slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
       .press(forDuration: 0.15, thenDragTo:
         slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
@@ -1343,30 +1394,30 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(isIOSSourcePartBoundaryTest)
     restoreFixture()
 
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    wait("Review transactions")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    tap("Cancel request")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review transactions")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    tap(identifier: "vault.request.cancel")
     waitForLockedHome()
     observeUnifiedExit()
 
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     wait("This request exceeds the supported limits. Return to your wallet app to prepare a new request.")
     waitForLockedHome()
-    XCTAssertTrue(element("Scan request").isEnabled)
-    XCTAssertFalse(app.buttons["Close request"].exists)
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    tap("Details for support")
+    XCTAssertTrue(element(identifier: "vault.action.scan_request").isEnabled)
+    XCTAssertFalse(element(identifier: "vault.action.close_request").exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    tap(identifier: "vault.review.support_details")
     wait("Code: resource_limit")
-    tap("Close")
+    tap(identifier: "vault.action.close")
     waitForLockedHome()
     observeUnifiedExit()
 
-    tap("Scan request")
-    wait("Review transactions")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    tap("Cancel request")
+    tap(identifier: "vault.action.scan_request")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review transactions")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    tap(identifier: "vault.request.cancel")
     waitForLockedHome()
     observeUnifiedExit()
   }
@@ -1376,15 +1427,15 @@ final class AppFlowUITests: XCTestCase {
     restoreFixture()
 
     for index in 0..<4 {
-      tap("Scan request")
+      tap(identifier: "vault.action.scan_request")
       if index == 0 { allowCameraIfPrompted() }
       wait("Return to your wallet app to prepare a new request.")
-      tap("Close request")
+      tap(identifier: "vault.action.close_request")
       waitForLockedHome()
-      tap("Scan request")
+      tap(identifier: "vault.action.scan_request")
       authenticate("Allow", timeout: 30)
-      wait("Review migration")
-      tap("Cancel request")
+      waitForScreen(identifier: "vault.screen.review", expectedText: "Review migration")
+      tap(identifier: "vault.request.cancel")
       waitForLockedHome()
     }
   }
@@ -1393,11 +1444,11 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(isIOSByteBoundaryTest)
     restoreFixture()
 
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
     authenticate("Allow", timeout: 30)
-    wait("Review migration")
-    tap("Cancel request")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review migration")
+    tap(identifier: "vault.request.cancel")
     waitForLockedHome()
 
     let failureMessages = [
@@ -1406,18 +1457,18 @@ final class AppFlowUITests: XCTestCase {
       "Return to your wallet app to prepare a new request.",
     ]
     for message in failureMessages {
-      tap("Scan request")
+      tap(identifier: "vault.action.scan_request")
       wait(message)
       if message == "Return to your wallet app to prepare a new request." {
-        tap("Close request")
+        tap(identifier: "vault.action.close_request")
         waitForLockedHome()
-        tap("Scan request")
+        tap(identifier: "vault.action.scan_request")
       } else {
-        tap("Try again")
+        tap(identifier: "vault.action.retry")
       }
       authenticate("Allow", timeout: 30)
-      wait("Review migration")
-      tap("Cancel request")
+      waitForScreen(identifier: "vault.screen.review", expectedText: "Review migration")
+      tap(identifier: "vault.request.cancel")
       waitForLockedHome()
     }
   }
@@ -1426,24 +1477,24 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertEqual(iosIntakeFaultCase, caseName)
     restoreFixture()
 
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
     if caseName == "wrong-account" || caseName == "valid-review-cancel" {
       authenticate("Allow")
     }
 
     if caseName == "valid-review-cancel" {
-      wait("Review payment")
-      tap("Cancel request")
+      waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+      tap(identifier: "vault.request.cancel")
       waitForLockedHome()
-      tap("Scan request")
+      tap(identifier: "vault.action.scan_request")
     } else {
       wait("Couldn't verify this request")
-      tap("Try again")
+      tap(identifier: "vault.action.retry")
     }
 
-    wait("Receiving request… 20% estimated")
-    tap("Cancel")
+    waitForScreen(identifier: "vault.screen.request_scan", expectedText: "Receiving request… 20% estimated")
+    tap(identifier: "vault.request.cancel")
     waitForLockedHome()
   }
 
@@ -1471,9 +1522,12 @@ final class AppFlowUITests: XCTestCase {
 
     restoreFixture()
 
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    wait(shielding ? "Review shielding" : "Review payment")
+    waitForScreen(
+      identifier: "vault.screen.review",
+      expectedText: shielding ? "Review shielding" : "Review payment"
+    )
     for label in [
       "From Account 0, validated value in 0.0025 ZEC",
       "Network fee, \(fee)",
@@ -1488,24 +1542,22 @@ final class AppFlowUITests: XCTestCase {
       reveal("Change retained, \(retained)")
     }
     reveal("Total leaving Account 0\n\(debit)")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    reveal(currentSharedSigningAction())
-    let slide = element(currentSharedSigningAction())
-    XCTAssertTrue(slide.isEnabled && waitForStableAction(currentSharedSigningAction()))
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    reveal(identifier: "vault.review.approve")
+    let slide = element(identifier: "vault.review.approve")
+    XCTAssertTrue(slide.label.contains(currentSharedSigningAction()))
+    XCTAssertTrue(slide.isEnabled && waitForStableAction(identifier: "vault.review.approve"))
     slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
       .press(forDuration: 0.15, thenDragTo:
         slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
     authenticate("Allow")
-    wait("Step 2 of 2")
-    let response = app.images.matching(
-      NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")
-    ).firstMatch
-    XCTAssertTrue(response.waitForExistence(timeout: 15))
+    waitForScreen(identifier: "vault.screen.response", expectedText: "Step 2 of 2")
+    waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
     let responseCapture = XCTAttachment(screenshot: app.screenshot())
     responseCapture.name = "shared-route-\(fixture)-response.png"
     responseCapture.lifetime = .keepAlways
     add(responseCapture)
-    tap("Done")
+    tap(identifier: "vault.response.done")
     waitForLockedHome()
     XCTAssertFalse(element("Step 2 of 2").exists)
   }
@@ -1525,10 +1577,10 @@ final class AppFlowUITests: XCTestCase {
     let prefix = "com.chainapsis.seal.canonical-paired.\(namespace)."
     prepareCanonicalSigningRoundWallet()
 
-    tap("Connect a wallet app")
-    slideToApprove("Slide to show QR")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    wait("To your wallet app")
+    tap(identifier: "vault.home.connect_wallet")
+    slideToApprove(identifier: "vault.account_export.approve")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
     let pairingVisible = DarwinSignal(test: self, name: prefix + "pairing-visible-written")
     let pairingConsumed = DarwinSignal(test: self, name: prefix + "pairing-consumed")
     _ = try captureCanonicalPairedQr(
@@ -1536,23 +1588,23 @@ final class AppFlowUITests: XCTestCase {
     DarwinSignal.post(prefix + "pairing-visible")
     wait(for: [pairingVisible.expectation], timeout: 10)
     wait(for: [pairingConsumed.expectation], timeout: 125)
-    tap("Hide account QR")
+    tap(identifier: "vault.account_export.hide")
     waitForLockedHome()
 
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    wait("Review payment")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    slideToApprove(currentSharedSigningAction())
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    slideToApprove(identifier: "vault.review.approve")
     authenticate("Allow")
-    wait("Step 2 of 2")
+    waitForScreen(identifier: "vault.screen.response", expectedText: "Step 2 of 2")
     let responseConsumed = DarwinSignal(test: self, name: prefix + "response-consumed")
     _ = try captureCanonicalPairedQr(
       namespace: namespace, label: "Signed response QR", phase: "response")
     DarwinSignal.post(prefix + "response-visible")
     wait(for: [responseConsumed.expectation], timeout: 125)
 
-    tap("Done")
+    tap(identifier: "vault.response.done")
     waitForLockedHome()
     let completed = DarwinSignal(test: self, name: prefix + "complete-written")
     DarwinSignal.post(prefix + "complete")
@@ -1565,37 +1617,46 @@ final class AppFlowUITests: XCTestCase {
     let prefix = "com.chainapsis.seal.current-shared.\(namespace)."
     restoreFixture()
 
-    tap("Connect a wallet app")
-    slideToApprove("Slide to show QR")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    wait("To your wallet app")
+    tap(identifier: "vault.home.connect_wallet")
+    slideToApprove(identifier: "vault.account_export.approve")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
     let pairingFrames = captureCurrentSharedQr(
-      namespace: namespace, label: "Account QR", suffix: "pairing")
+      namespace: namespace,
+      label: "Account QR",
+      frameIdentifierPrefix: "vault.qr.account.frame.",
+      suffix: "pairing"
+    )
     captureCurrentShared(prefix: prefix, label: "pairing")
-    tap("Hide account QR")
+    tap(identifier: "vault.account_export.hide")
     waitForLockedHome()
 
     let oracle = try awaitCurrentSharedUIOracle(namespace: namespace)
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
     authenticate("Allow", timeout: 100)
     wait(profile == "immediate" ? "Review migration" : "Review payment")
     verifyCurrentSharedReview(oracle.expected)
     captureCurrentShared(prefix: prefix, label: "review")
-    reveal(currentSharedSigningAction())
-    let slide = element(currentSharedSigningAction())
-    XCTAssertTrue(slide.isEnabled && waitForStableAction(currentSharedSigningAction()))
+    reveal(identifier: "vault.review.approve")
+    let slide = element(identifier: "vault.review.approve")
+    XCTAssertTrue(slide.label.contains(currentSharedSigningAction()))
+    XCTAssertTrue(slide.isEnabled && waitForStableAction(identifier: "vault.review.approve"))
     slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
       .press(forDuration: 0.15, thenDragTo:
         slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
     authenticate("Allow")
-    wait("Step 2 of 2")
+    waitForScreen(identifier: "vault.screen.response", expectedText: "Step 2 of 2")
     let responseFrames = captureCurrentSharedQr(
-      namespace: namespace, label: "Signed response QR", suffix: "response")
+      namespace: namespace,
+      label: "Signed response QR",
+      frameIdentifierPrefix: "vault.qr.response.frame.",
+      suffix: "response"
+    )
     let consumed = DarwinSignal(test: self, name: prefix + "response-consumed")
     captureCurrentShared(prefix: prefix, label: "response")
     wait(for: [consumed.expectation], timeout: 118)
-    tap("Done")
+    tap(identifier: "vault.response.done")
     waitForLockedHome()
     captureCurrentShared(prefix: prefix, label: "complete")
     try recordPublicDesignReceipt([
@@ -1850,7 +1911,10 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertEqual(output.pool, "ironwood")
       revealCurrentSharedReview("Belongs to Account 0 · verified by this phone")
       revealCurrentSharedReview("Ironwood")
-      guard let fullAddress = revealCurrentSharedReview("Full address") else { return }
+      let fullAddressIdentifier = "vault.review.output.\(display.payments.count).address"
+      reveal(identifier: fullAddressIdentifier)
+      let fullAddress = element(identifier: fullAddressIdentifier)
+      XCTAssertTrue(fullAddress.label.contains("Full address"))
       XCTAssertTrue(fullAddress.isHittable)
       fullAddress.tap()
       revealCurrentSharedReview(output.address)
@@ -1861,6 +1925,7 @@ final class AppFlowUITests: XCTestCase {
         let heading = display.ownedOutputs.count == 1
           ? "Change" : "Change \(index + 1) of \(display.ownedOutputs.count)"
         verifyNativeProducerInternalOutput(
+          outputIndex: display.payments.count + index,
           heading: heading, pool: output.pool.capitalized,
           amount: corpusZec(output.amountZat), address: output.address,
           hasPayments: !display.payments.isEmpty,
@@ -2088,14 +2153,15 @@ final class AppFlowUITests: XCTestCase {
     try FileManager.default.createDirectory(
       at: phaseRoot, withIntermediateDirectories: false,
       attributes: [.posixPermissions: 0o700])
-    let frame = app.images.matching(
-      NSPredicate(format: "label BEGINSWITH %@", label + " frame ")).firstMatch
-    XCTAssertTrue(frame.waitForExistence(timeout: 15))
+    let frameIdentifierPrefix = phase == "account"
+      ? "vault.qr.account.frame."
+      : "vault.qr.response.frame."
+    waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
     func position() -> (Int, Int)? {
       let pattern = "^" + NSRegularExpression.escapedPattern(for: label)
         + #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#
       let expression = try! NSRegularExpression(pattern: pattern)
-      let text = frame.label
+      let text = qrFrame(identifierPrefix: frameIdentifierPrefix).label
       guard let match = expression.firstMatch(
         in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
         let first = Range(match.range(at: 1), in: text),
@@ -2107,13 +2173,19 @@ final class AppFlowUITests: XCTestCase {
     }
     let count = initial.1
     if count > 1 {
-      XCTAssertTrue(waitForStableAction("Pause QR"))
-      tap("Pause QR"); wait("Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
+      XCTAssertTrue(waitForStableAction(identifier: "vault.qr.pause"))
+      tap(identifier: "vault.qr.pause")
+      wait(identifier: "vault.qr.play")
+      XCTAssertEqual(element(identifier: "vault.qr.play").label, "Play QR")
+      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
     }
     var captured: [[String: Any]] = []
     for index in 1...count {
-      wait("\(label) frame \(index) of \(count). Scan with your wallet app.")
+      waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
+      XCTAssertEqual(
+        qrFrame(identifierPrefix: frameIdentifierPrefix).label,
+        "\(label) frame \(index) of \(count). Scan with your wallet app."
+      )
       XCTAssertEqual(position()?.0, index)
       XCTAssertEqual(position()?.1, count)
       let screenshot = app.screenshot(), png = screenshot.pngRepresentation
@@ -2127,7 +2199,7 @@ final class AppFlowUITests: XCTestCase {
       let attachment = XCTAttachment(screenshot: screenshot)
       attachment.name = "canonical-paired-\(namespace)-\(phase)-\(index).png"
       attachment.lifetime = .keepAlways; add(attachment)
-      if index < count { tap("Next frame") }
+      if index < count { tap(identifier: "vault.qr.next_frame") }
     }
     let receipt: [String: Any] = [
       "schema": "seal.canonical-paired-ios-capture.v1", "syntheticOnly": true,
@@ -2139,14 +2211,18 @@ final class AppFlowUITests: XCTestCase {
     return count
   }
 
-  private func captureCurrentSharedQr(namespace: String, label: String, suffix: String) -> Int {
-    let frame = app.images.matching(NSPredicate(format: "label BEGINSWITH %@", label + " frame ")).firstMatch
-    XCTAssertTrue(frame.waitForExistence(timeout: 15))
+  private func captureCurrentSharedQr(
+    namespace: String,
+    label: String,
+    frameIdentifierPrefix: String,
+    suffix: String
+  ) -> Int {
+    waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
     func position() -> (Int, Int)? {
       let pattern = "^" + NSRegularExpression.escapedPattern(for: label)
         + #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#
       let expression = try! NSRegularExpression(pattern: pattern)
-      let text = frame.label
+      let text = qrFrame(identifierPrefix: frameIdentifierPrefix).label
       guard let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
             let first = Range(match.range(at: 1), in: text),
             let second = Range(match.range(at: 2), in: text) else { return nil }
@@ -2158,14 +2234,19 @@ final class AppFlowUITests: XCTestCase {
     }
     let count = initial.1
     if count > 1 {
-      XCTAssertTrue(waitForStableAction("Pause QR"))
-      tap("Pause QR")
-      wait("Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
+      XCTAssertTrue(waitForStableAction(identifier: "vault.qr.pause"))
+      tap(identifier: "vault.qr.pause")
+      wait(identifier: "vault.qr.play")
+      XCTAssertEqual(element(identifier: "vault.qr.play").label, "Play QR")
+      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
     }
     var captured: [[String: Any]] = []
     for index in 1...count {
-      wait("\(label) frame \(index) of \(count). Scan with your wallet app.")
+      waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
+      XCTAssertEqual(
+        qrFrame(identifierPrefix: frameIdentifierPrefix).label,
+        "\(label) frame \(index) of \(count). Scan with your wallet app."
+      )
       XCTAssertEqual(position()?.0, index)
       let screenshot = app.screenshot()
       let file = String(format: "frame-%03d.png", index)
@@ -2184,7 +2265,7 @@ final class AppFlowUITests: XCTestCase {
                                namespace, suffix, index)
       attachment.lifetime = .keepAlways
       add(attachment)
-      if index < count { tap("Next frame") }
+      if index < count { tap(identifier: "vault.qr.next_frame") }
     }
     do { try publishCurrentSharedCapture(namespace: namespace, phase: suffix,
                                          frameCount: count, frames: captured) }
@@ -2244,20 +2325,25 @@ final class AppFlowUITests: XCTestCase {
       observed("restored-public-vault")
 
       // The native ACCOUNT scope belongs to this actual reveal flow.
-      tap("Connect a wallet app")
+      tap(identifier: "vault.home.connect_wallet")
       observed("account-consent")
-      slideToApprove("Slide to show QR")
-      XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+      slideToApprove(identifier: "vault.account_export.approve")
+      XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
       observed("account-viewing-ready")
-      wait("To your wallet app")
-      let accountFrames = captureNativeProducerQr(profile: profile, label: "Account QR", suffix: "account")
+      waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
+      let accountFrames = captureNativeProducerQr(
+        profile: profile,
+        label: "Account QR",
+        frameIdentifierPrefix: "vault.qr.account.frame.",
+        suffix: "account"
+      )
       observed("account-qr-visible")
       captureNativeProducer(profile, "account")
-      tap("Hide account QR")
+      tap(identifier: "vault.account_export.hide")
       waitForLockedHome()
       observed("account-hidden-home")
 
-      tap("Scan request")
+      tap(identifier: "vault.action.scan_request")
       observed("request-scanned")
       allowCameraIfPrompted()
       wait(Self.nativeCorpusDescriptor?.schema == "seal.ios-native-immediate-ui.v1"
@@ -2265,25 +2351,30 @@ final class AppFlowUITests: XCTestCase {
       verifyNativeProducerReview(profile)
       observed("review-visible-without-key-access")
       captureNativeProducer(profile, "review")
-      reveal(currentSharedSigningAction())
-      let slide = element(currentSharedSigningAction())
-      XCTAssertTrue(slide.isEnabled && waitForStableAction(currentSharedSigningAction()))
+      reveal(identifier: "vault.review.approve")
+      let slide = element(identifier: "vault.review.approve")
+      XCTAssertTrue(slide.label.contains(currentSharedSigningAction()))
+      XCTAssertTrue(slide.isEnabled && waitForStableAction(identifier: "vault.review.approve"))
       slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
         .press(forDuration: 0.15, thenDragTo:
           slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
       observed("slide-approved")
       authenticate("Allow")
       observed("finish-authenticated")
-      wait("Step 2 of 2")
+      waitForScreen(identifier: "vault.screen.response", expectedText: "Step 2 of 2")
       if Self.nativeCorpusDescriptor?.schema == "seal.ios-native-immediate-ui.v1",
          let expected = Self.nativeCorpusDescriptor?.cases.first(where: { $0.profile == profile }) {
         verifyNativeImmediateResponse(expected)
       }
       let responseFrames = captureNativeProducerQr(
-        profile: profile, label: "Signed response QR", suffix: "signed-response")
+        profile: profile,
+        label: "Signed response QR",
+        frameIdentifierPrefix: "vault.qr.response.frame.",
+        suffix: "signed-response"
+      )
       observed("response-visible")
       captureNativeProducer(profile, "response")
-      tap("Done")
+      tap(identifier: "vault.response.done")
       waitForLockedHome()
       XCTAssertFalse(element("Step 2 of 2").exists)
       observed("response-hidden-home")
@@ -2345,14 +2436,18 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [written.expectation], timeout: 10)
   }
 
-  private func captureNativeProducerQr(profile: String, label: String, suffix: String) -> Int {
-    let frame = app.images.matching(NSPredicate(format: "label BEGINSWITH %@", label + " frame ")).firstMatch
-    XCTAssertTrue(frame.waitForExistence(timeout: 15))
+  private func captureNativeProducerQr(
+    profile: String,
+    label: String,
+    frameIdentifierPrefix: String,
+    suffix: String
+  ) -> Int {
+    waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
     func position() -> (Int, Int)? {
       let expression = try! NSRegularExpression(pattern:
         "^" + NSRegularExpression.escapedPattern(for: label) +
         #" frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#)
-      let text = frame.label
+      let text = qrFrame(identifierPrefix: frameIdentifierPrefix).label
       guard let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
             let first = Range(match.range(at: 1), in: text),
             let second = Range(match.range(at: 2), in: text) else { return nil }
@@ -2364,17 +2459,25 @@ final class AppFlowUITests: XCTestCase {
     }
     let count = initial.1
     if count > 1 {
-      XCTAssertTrue(waitForStableAction("Pause QR"), "Pause QR did not settle before capture")
-      tap("Pause QR")
-      wait("Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
+      XCTAssertTrue(
+        waitForStableAction(identifier: "vault.qr.pause"),
+        "Pause QR did not settle before capture"
+      )
+      tap(identifier: "vault.qr.pause")
+      wait(identifier: "vault.qr.play")
+      XCTAssertEqual(element(identifier: "vault.qr.play").label, "Play QR")
+      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
     }
     for index in 1...count {
-      wait("\(label) frame \(index) of \(count). Scan with your wallet app.")
+      waitForQrFrame(identifierPrefix: frameIdentifierPrefix)
+      XCTAssertEqual(
+        qrFrame(identifierPrefix: frameIdentifierPrefix).label,
+        "\(label) frame \(index) of \(count). Scan with your wallet app."
+      )
       XCTAssertEqual(position()?.0, index)
       XCTAssertEqual(position()?.1, count)
       recordDesignScreen(String(format: "native-producer-%@-%@-frame-%03d.png", profile, suffix, index))
-      if index < count { tap("Next frame") }
+      if index < count { tap(identifier: "vault.qr.next_frame") }
     }
     return count
   }
@@ -2445,7 +2548,7 @@ final class AppFlowUITests: XCTestCase {
       reveal("Raw memo bytes, \(output.memoHex)")
     }
     reveal("Expires at block\n\(review.expiryHeight)")
-    tap("Close")
+    tap(identifier: "vault.action.close")
     XCTAssertFalse(element("Expires at block\n\(review.expiryHeight)").exists)
     _ = revealNativeProducerOutputForCapture(nativeCorpusSourceLabel(review))
     recordDesignScreen("native-producer-\(expected.profile)-review.png")
@@ -2473,10 +2576,9 @@ final class AppFlowUITests: XCTestCase {
 
   private func nativeCorpusSupportControl() -> XCUIElement? {
     let label = "Transaction details"
-    reveal(label)
-    let query = app.buttons.matching(NSPredicate(format: "label == %@", label))
-    XCTAssertEqual(query.count, 1, "Expected one exact support disclosure")
-    let control = query.firstMatch
+    reveal(identifier: "vault.review.transaction_details")
+    let control = element(identifier: "vault.review.transaction_details")
+    XCTAssertEqual(control.label, label)
     let scroll = app.scrollViews.firstMatch
     XCTAssertTrue(scroll.exists)
     // The collapsed disclosure ends the scroll content and cannot be moved
@@ -2485,7 +2587,7 @@ final class AppFlowUITests: XCTestCase {
       let viewport = scroll.frame
       let frame = control.frame
       if control.isHittable && frame.height >= 44 && viewport.contains(frame) {
-        guard waitForStableAction(label) else {
+        guard waitForStableAction(identifier: "vault.review.transaction_details") else {
           XCTFail("Support disclosure did not settle before the tap")
           return nil
         }
@@ -2521,14 +2623,13 @@ final class AppFlowUITests: XCTestCase {
       "Immediate response must not present the zero external-payment amount")
     reveal("Details")
     XCTAssertTrue(element("Details").isHittable)
-    tap("Details")
+    tap(identifier: "vault.review.details")
     reveal("Fees")
-    tap("Close")
+    tap(identifier: "vault.action.close")
 
-    let qr = app.images
-      .matching(NSPredicate(format: "label BEGINSWITH %@", "Signed response QR frame ")).firstMatch
     let viewport = app.frame
     for _ in 0..<16 {
+      let qr = qrFrame(identifierPrefix: "vault.qr.response.frame.")
       let frame = qr.frame
       if qr.exists && !frame.isEmpty && frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }
       app.swipeDown(velocity: .slow)
@@ -2537,6 +2638,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func verifyNativeProducerInternalOutput(
+    outputIndex: Int,
     heading: String, pool: String, amount: String, address: String,
     hasPayments: Bool,
     currentSharedReview: Bool = false
@@ -2557,21 +2659,18 @@ final class AppFlowUITests: XCTestCase {
         observations.append("attempt=\(attempt) heading left capture band: \(titleFrame)")
         continue
       }
-      let candidates = app.buttons.matching(NSPredicate(format: "label == %@", "Full address"))
-        .allElementsBoundByIndex.compactMap { element -> (XCUIElement, CGRect)? in
-          guard element.exists, element.isHittable else { return nil }
-          let frame = element.frame
-          return !frame.isEmpty && frame.minY >= titleFrame.maxY
-            ? (element, frame) : nil
-        }.sorted { $0.1.minY < $1.1.minY }
-      guard let (expand, expandFrame) = candidates.first else {
+      let expand = element(identifier: "vault.review.output.\(outputIndex).address")
+      let expandFrame = expand.frame
+      guard expand.exists, expand.isHittable,
+            !expandFrame.isEmpty, expandFrame.minY >= titleFrame.maxY else {
         if title.frame != titleFrame {
           observations.append("attempt=\(attempt) heading moved while locating its button")
           continue
         }
-        XCTFail("Missing exact Full address button under native-producer internal output")
+        XCTFail("Missing identified Full address control under native-producer internal output")
         return
       }
+      XCTAssertTrue(expand.label.contains("Full address"))
       let facts = [amount, ownershipLabel, pool].map { fact -> (String, Int) in
         let matches = app.descendants(matching: .any)
           .matching(NSPredicate(format: "label == %@", fact)).allElementsBoundByIndex
@@ -2761,19 +2860,19 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertNil(twoAppNamespace)
     restoreFixture()
     recordDesignScreen("basic-home.png")
-    tap("Settings")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap(identifier: "vault.settings.entry")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     recordDesignScreen("basic-settings.png")
-    tap("Protected by")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap(identifier: "vault.settings.protection")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     recordDesignScreen("basic-protection-details.png")
-    tap("Close")
-    wait("Settings")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap(identifier: "vault.action.close")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     recordDesignScreen("basic-settings-after-back.png")
-    tap("Back")
+    tap(identifier: "vault.action.back")
     waitForLockedHome()
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     recordDesignScreen("basic-home-after-back.png")
   }
 
@@ -2788,14 +2887,14 @@ final class AppFlowUITests: XCTestCase {
     let reason = "Confirm your device passcode to keep QR screens open"
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     func toggle() -> XCUIElement {
-      app.switches.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+      element(identifier: "vault.settings.qr_auto_close")
     }
     func assertNoGlobalTransition() {
       for label in ["Opening your wallet…", "Storage could not be checked",
                     "Your wallet data didn't pass its check", "Trouble unlocking?"] {
         XCTAssertFalse(element(label).exists, "Settings must not enter a global storage/lock surface")
       }
-      XCTAssertFalse(app.alerts["Synthetic key access"].exists,
+      XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists,
                      "Preference authentication must not use synthetic wallet key access")
     }
     func waitForReadyValue(_ value: String) {
@@ -2820,6 +2919,7 @@ final class AppFlowUITests: XCTestCase {
     // An existing ON preference is not reset: this one-shot lane requires an
     // observed OFF setting in the separately authorized isolated app sandbox.
     waitForReadyValue("0")
+    XCTAssertTrue(toggle().label.contains(title))
     XCTAssertFalse(springboard.alerts.firstMatch.exists)
     XCTAssertFalse(app.alerts.firstMatch.exists)
     recordDesignScreen("qr-auto-close-settings-read-off.png")
@@ -2856,7 +2956,7 @@ final class AppFlowUITests: XCTestCase {
     assertNoGlobalTransition()
     recordDesignScreen("qr-auto-close-settings-off-not-completed.png")
 
-    tap("Back")
+    tap(identifier: "vault.action.back")
     waitForLockedHome()
     assertNoGlobalTransition()
     // A new controller has no cached preference. Reuse the existing durable
@@ -2873,7 +2973,7 @@ final class AppFlowUITests: XCTestCase {
     waitForReadyValue("1")
     XCTAssertFalse(element("Check setting again").exists)
     XCTAssertFalse(element(rejection).exists, "Reopening Settings must perform a fresh authoritative read")
-    tap("Back")
+    tap(identifier: "vault.action.back")
     waitForLockedHome()
 
     // The product intentionally shares one message for denied/unavailable.
@@ -2904,26 +3004,26 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(multipleRecipient || independentBatch)
     restoreFixture()
 
-    tap("Settings")
-    tap("Name")
-    let input = app.textFields.firstMatch
+    tap(identifier: "vault.settings.entry")
+    tap(identifier: "vault.settings.name")
+    let input = textField(identifier: "vault.settings.name.input")
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     input.tap()
     input.typeText(String(repeating: "n", count: 49))
-    tap("Save")
+    tap(identifier: "vault.settings.name.save")
     wait("This name is too long. Try a shorter name.")
-    tap("Cancel")
-    wait("Settings")
+    tap(identifier: "vault.settings.name.cancel")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     reveal("Account 0")
 
-    tap("Name")
-    let validInput = app.textFields.firstMatch
+    tap(identifier: "vault.settings.name")
+    let validInput = textField(identifier: "vault.settings.name.input")
     XCTAssertTrue(validInput.waitForExistence(timeout: 10))
     validInput.tap()
     validInput.typeText("Field signer")
-    tap("Save")
+    tap(identifier: "vault.settings.name.save")
     wait("Field signer")
-    tap("Back")
+    tap(identifier: "vault.action.back")
     wait("Field signer (Account\u{00A0}0)")
 
     app.terminate()
@@ -2940,7 +3040,7 @@ final class AppFlowUITests: XCTestCase {
     )
     DarwinSignal.post("com.chainapsis.seal.presentation-e2e.manual-brightness")
     wait(for: [brightnessApplied.expectation], timeout: 10)
-    tap("Done")
+    tap(identifier: "vault.response.done")
     waitForNamedHome()
 
     revealAccountQr()
@@ -2963,7 +3063,7 @@ final class AppFlowUITests: XCTestCase {
       "--seal-presentation-resume", "--seal-cold-entry-e2e",
     ]
     launchOnFixtureNetwork()
-    XCTAssertTrue(app.alerts["Synthetic key access"].waitForExistence(timeout: 15))
+    XCTAssertTrue(app.alerts["vault.test.auth.dialog"].waitForExistence(timeout: 15))
     captureColdEntrySnapshot("cold-pending")
     authenticate("Allow")
     waitForLockedHome()
@@ -2974,7 +3074,7 @@ final class AppFlowUITests: XCTestCase {
                   app.state == .runningBackgroundSuspended)
     app.activate()
     waitForLockedHome()
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     captureColdEntrySnapshot("resume-ready")
   }
 
@@ -2986,32 +3086,32 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func waitForNamedHome() {
-    wait("Scan request")
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
     wait("Field signer (Account\u{00A0}0)")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   private func revealAccountQr() {
-    tap("Connect a wallet app")
-    slideToApprove("Slide to show QR")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    wait("To your wallet app")
+    tap(identifier: "vault.home.connect_wallet")
+    slideToApprove(identifier: "vault.account_export.approve")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
   }
 
   func testWelcomeEntryCopy() {
-    wait("Privacy by default")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
     XCTAssertTrue(element("Create wallet").exists)
     XCTAssertTrue(element("Restore wallet").exists)
   }
 
   func testRuntimeNetworkWalletSwitching() throws {
-    wait("Privacy by default")
-    tap("Settings")
-    let toggle = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Testnet")).firstMatch
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
+    tap(identifier: "vault.settings.entry")
+    let toggle = app.switches["vault.settings.network.testnet"]
     XCTAssertTrue(toggle.waitForExistence(timeout: 10))
     XCTAssertFalse(toggle.isEnabled)
     XCTAssertTrue(element("Create or restore your wallet first.").exists)
-    tap("Back")
+    tap(identifier: "vault.action.back")
     restoreFixture()
     waitForLockedHome()
     XCTAssertTrue(element("Zcash mainnet").exists)
@@ -3032,11 +3132,11 @@ final class AppFlowUITests: XCTestCase {
     switchNetwork()
     waitForLockedHome()
     XCTAssertTrue(element("Zcash mainnet").exists)
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     switchNetwork()
     waitForLockedHome()
     XCTAssertTrue(element("Zcash testnet").exists)
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
 
     // A new process reads the same canonical record on Mainnet. Testnet is
     // uncached again and cancellation cannot change selection or that wallet.
@@ -3055,7 +3155,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(element("Zcash testnet").exists)
     switchNetwork()
     waitForLockedHome()
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     XCTAssertTrue(element("Zcash mainnet").exists)
   }
 
@@ -3078,29 +3178,36 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func verifyRevealSlideOvershoot() {
-    tap("Connect a wallet app")
-    dragRevealSlidePastTrack("Slide to show QR")
-    wait("To your wallet app")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    tap("Hide account QR")
+    tap(identifier: "vault.home.connect_wallet")
+    dragRevealSlidePastTrack(
+      identifier: "vault.account_export.approve",
+      expectedLabel: "Slide to show QR"
+    )
+    waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    tap(identifier: "vault.account_export.hide")
     waitForLockedHome()
 
     openSettings()
-    tap("View recovery words")
-    dragRevealSlidePastTrack("Slide to view words")
+    tap(identifier: "vault.phrase.entry")
+    dragRevealSlidePastTrack(
+      identifier: "vault.phrase.approve",
+      expectedLabel: "Slide to view words"
+    )
     authenticate("Deny")
     wait("Phrase viewing cancelled.")
     XCTAssertFalse(element("Your recovery words").exists)
-    tap("Close phrase viewing")
-    wait("Settings")
-    tap("Back")
+    tap(identifier: "vault.phrase.close")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    tap(identifier: "vault.action.back")
     waitForLockedHome()
   }
 
-  private func dragRevealSlidePastTrack(_ label: String) {
-    let slide = element(label)
-    XCTAssertTrue(slide.isEnabled && waitForStableAction(label))
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+  private func dragRevealSlidePastTrack(identifier: String, expectedLabel: String) {
+    let slide = element(identifier: identifier)
+    XCTAssertTrue(slide.label.contains(expectedLabel))
+    XCTAssertTrue(slide.isEnabled && waitForStableAction(identifier: identifier))
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     // Start near the knob, then release beyond both visual track edges.
     slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.4))
       .press(forDuration: 0.15, thenDragTo:
@@ -3114,7 +3221,7 @@ final class AppFlowUITests: XCTestCase {
       ProcessInfo.processInfo.environment["VAULT_EXPECTED_SOURCE_REVISION"]
     )
     XCTAssertNotNil(revision.range(of: "^[0-9a-f]{40}$", options: .regularExpression))
-    wait("Privacy by default")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
     // Restore the known public mnemonic without entering create preparation.
     restoreFixture(captureDesign: true)
     return revision
@@ -3123,9 +3230,9 @@ final class AppFlowUITests: XCTestCase {
   func testPublicPersistedEntryDesign() throws {
     let revision = try restorePublicFixtureForDesign()
     assertPublicHomeAfterEntry()
-    tap("Settings")
+    tap(identifier: "vault.settings.entry")
     recordDesignScreen("haze-entry-settings.png")
-    tap("Back")
+    tap(identifier: "vault.action.back")
     assertPublicHomeAfterEntry()
     recordDesignScreen("haze-entry-home-after-back.png")
     XCUIDevice.shared.press(.home)
@@ -3150,26 +3257,29 @@ final class AppFlowUITests: XCTestCase {
     let revision = try restorePublicFixtureForDesign()
     assertPublicHomeAfterEntry()
     openSettings()
-    tap("Protection")
+    tap(identifier: "vault.settings.protection")
     recordDesignScreen("haze-recovery-security.png")
-    tap("Back")
-    tap("View recovery words")
+    tap(identifier: "vault.action.back")
+    tap(identifier: "vault.phrase.entry")
     wait("View in private")
     recordDesignScreen("haze-recovery-consent.png")
-    slideToApprove("Slide to view words")
+    slideToApprove(identifier: "vault.phrase.approve")
     authenticate("Allow")
-    wait("Your recovery words")
-    _ = readNativeWordGrid(expectedPublic: true)
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words")
+    _ = readNativeWordGrid(
+      identifierNamespace: "vault.native.phrase.word",
+      expectedPublic: true
+    )
     recordDesignScreen("haze-recovery-grid.png")
-    reveal("Done viewing")
-    XCTAssertTrue(element("Done viewing").isHittable && element("Done viewing").isEnabled)
-    tap("Done viewing")
+    reveal(identifier: "vault.native.phrase.done"); XCTAssertEqual(element(identifier: "vault.native.phrase.done").label, "Done viewing")
+    XCTAssertTrue(element(identifier: "vault.native.phrase.done").isHittable && element(identifier: "vault.native.phrase.done").isEnabled)
+    tap(identifier: "vault.native.phrase.done")
     wait("Recovery words hidden.")
     XCTAssertFalse(element("Your recovery words").exists)
     recordDesignScreen("haze-recovery-hidden.png")
-    tap("Close phrase viewing")
-    reveal("View recovery words")
-    tap("Back")
+    tap(identifier: "vault.phrase.close")
+    reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
+    tap(identifier: "vault.action.back")
     assertPublicHomeAfterEntry()
 
     try recordPublicDesignReceipt([
@@ -3217,21 +3327,21 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     XCTAssertFalse(element("Wallet ready").exists)
     XCTAssertFalse(app.buttons["Continue"].exists)
-    XCTAssertTrue(element("Settings").isHittable)
+    XCTAssertTrue(element(identifier: "vault.screen.settings").isHittable)
   }
 
   private func assertPhraseViewClosesToHome() {
     openSettings()
-    tap("View recovery words")
-    slideToApprove("Slide to view words")
+    tap(identifier: "vault.phrase.entry")
+    slideToApprove(identifier: "vault.phrase.approve")
     authenticate("Allow")
-    wait("Your recovery words")
-    tap("Hide recovery words")
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words")
+    tap(identifier: "vault.native.phrase.close")
     wait("Recovery words hidden.")
-    tap("Close phrase viewing")
-    wait("View recovery words")
-    XCTAssertTrue(element("View recovery words").isHittable)
-    tap("Back")
+    tap(identifier: "vault.phrase.close")
+    wait(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
+    XCTAssertTrue(element(identifier: "vault.phrase.entry").isHittable)
+    tap(identifier: "vault.action.back")
     waitForLockedHome()
     XCTAssertFalse(element("Vault storage needs attention").exists)
     XCTAssertFalse(element("Check again").exists)
@@ -3257,8 +3367,8 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(multipleRecipient || independentBatch)
     restoreFixture()
     openSettings()
-    tap("View recovery words")
-    slideToApprove("Slide to view words")
+    tap(identifier: "vault.phrase.entry")
+    slideToApprove(identifier: "vault.phrase.approve")
     let held = DarwinSignal(test: self,
       name: "com.chainapsis.seal.phrase-lifecycle-e2e.held", oneShot: true)
     authenticate("Hold public read")
@@ -3292,7 +3402,8 @@ final class AppFlowUITests: XCTestCase {
       actualOrder.append("protectedReadReturned")
     }
 
-    let wordsVisible = element("Your recovery words").waitForExistence(timeout: 10)
+    let wordsVisible = element(identifier: "vault.native.phrase.screen")
+      .waitForExistence(timeout: 10)
     let unavailableVisible = element("Phrase viewing is unavailable on this device.").exists
     attachPhraseLifecycleTrace(order: actualOrder, returnBeforeActive: returnBeforeActive,
       wordsVisible: wordsVisible, unavailableVisible: unavailableVisible)
@@ -3355,19 +3466,19 @@ final class AppFlowUITests: XCTestCase {
     let source = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
     let cases = source["cases"] as! [[String: String]]
     for name in ["rotated_external", "internal_change", "other_account"] {
-      tap("Scan request")
+      tap(identifier: "vault.action.scan_request")
       allowCameraIfPrompted()
       let title = name == "rotated_external" ? "Receive address verified" :
         name == "internal_change" ? "This is a change address" : "Not from Account 0"
       wait(title)
       reveal(cases.first { $0["name"] == name }!["address"]!)
-      tap("Hide and return home")
+      tap(identifier: "vault.response.hide_home")
       waitForLockedHome()
       observeUnifiedExit()
     }
     let unknown = DarwinSignal(test: self,
       name: "com.chainapsis.seal.unified-scan-e2e.unknown-observed", oneShot: true)
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     wait(for: [unknown.expectation], timeout: 15)
     // A Home CTA shares the title: require a non-button scan heading,
     // Cancel, and the actual native unsupported-frame observation above.
@@ -3375,18 +3486,18 @@ final class AppFlowUITests: XCTestCase {
       format: "label == %@ AND elementType != %d", "Scan request",
       Int(XCUIElement.ElementType.button.rawValue))).firstMatch
     XCTAssertTrue(scanHeading.waitForExistence(timeout: 10))
-    XCTAssertTrue(element("Cancel").exists)
+    XCTAssertTrue(element(identifier: "vault.request.cancel").exists)
     wait("This QR isn't a request or address from your wallet app.")
-    tap("Cancel")
+    tap(identifier: "vault.request.cancel")
     waitForLockedHome()
     observeUnifiedExit()
     openSettings()
-    let toggle = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Testnet")).firstMatch
+    let toggle = app.switches["vault.settings.network.testnet"]
     XCTAssertTrue(toggle.waitForExistence(timeout: 10) && toggle.isEnabled)
-    tap("Back")
+    tap(identifier: "vault.action.back")
     waitForLockedHome()
     observeUnifiedExit()
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   private func observeUnifiedExit() {
@@ -3407,22 +3518,22 @@ final class AppFlowUITests: XCTestCase {
     restorePublicFixtureForPassphraseTest()
     waitForLockedHome()
     openSettings(); openRemoval()
-    tap("I have a recovery copy or have verified that my funds moved")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    tap("Remove wallet")
-    wait("Synthetic key access")
+    tap(identifier: "vault.native.retirement.acknowledge")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    tap(identifier: "vault.native.retirement.confirm")
+    XCTAssertTrue(app.alerts["vault.test.auth.dialog"].waitForExistence(timeout: 15))
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate()
     wait("Removal cancelled. Your wallet has not been removed by this attempt.")
-    tap("Keep wallet")
+    tap(identifier: "vault.native.retirement.keep")
     openRemoval()
-    tap("I have a recovery copy or have verified that my funds moved")
-    tap("Remove wallet"); authenticate("Deny")
-    wait("Remove wallet from this phone")
-    XCTAssertTrue(app.buttons["Remove wallet"].isEnabled)
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    tap("Remove wallet"); authenticate("Allow")
+    tap(identifier: "vault.native.retirement.acknowledge")
+    tap(identifier: "vault.native.retirement.confirm"); authenticate("Deny")
+    waitForScreen(identifier: "vault.native.retirement.screen", expectedText: "Remove wallet from this phone")
+    XCTAssertTrue(element(identifier: "vault.native.retirement.confirm").isEnabled)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    tap(identifier: "vault.native.retirement.confirm"); authenticate("Allow")
     wait("Wallet removed from this phone. Any other copies are unchanged.")
     wait("Create wallet")
     let result = XCTAttachment(data: try JSONSerialization.data(withJSONObject: [
@@ -3435,9 +3546,9 @@ final class AppFlowUITests: XCTestCase {
   // Public-fixture semantic audit only. Do not call restoreFixture: that helper
   // deliberately retains a word-grid screenshot, which this lane forbids.
   func testPassphraseWalletNativeFlowAccessibilityBaseline() throws {
-    wait("Privacy by default")
-    tap("Restore wallet")
-    let input = app.secureTextFields["Recovery word input"]
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
+    tap(identifier: "vault.setup.restore")
+    let input = element(identifier: "vault.native.recovery.word_input")
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     input.tap()
     input.typeText("aban")
@@ -3446,21 +3557,19 @@ final class AppFlowUITests: XCTestCase {
     input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
     for position in 0..<24 { enterRecoveryWord(position == 23 ? "art" : "abandon") }
     wait("Check your 24 words")
-    let cells = app.descendants(matching: .any).matching(NSPredicate(
-      format: "label MATCHES %@", "^Recovery word [0-9]+$"))
-    XCTAssertTrue(cells.count == 24, "Frozen-source ordinal grid must remain accessible")
     var exposed = 0
     for position in 1...24 {
-      let cell = cells.matching(NSPredicate(format: "label == %@", "Recovery word \(position)")).firstMatch
+      let cell = element(identifier: "vault.native.recovery.word.\(position)")
+      XCTAssertEqual(cell.label, "Recovery word \(position)")
       if (cell.value as? String) == (position == 24 ? "art" : "abandon") { exposed += 1 }
     }
     XCTAssertTrue(exposed == 24, "This is the existing iOS VoiceOver word-reading baseline, not an isolation guarantee")
-    tap("Restore wallet")
+    tap(identifier: "vault.native.recovery.restore")
     waitForLockedHome()
     openSettings()
-    tap("Open a passphrase wallet")
-    let first = app.secureTextFields["Passphrase"]
-    let confirmation = app.secureTextFields["Confirm passphrase"]
+    tap(identifier: "vault.passphrase.entry")
+    let first = element(identifier: "vault.native.passphrase.input")
+    let confirmation = element(identifier: "vault.native.passphrase.confirmation")
     XCTAssertTrue(first.waitForExistence(timeout: 10) && confirmation.exists)
     let filled = DarwinSignal(test: self, name: "com.chainapsis.seal.passphrase-e2e.fill-public-fixture-written")
     DarwinSignal.post("com.chainapsis.seal.passphrase-e2e.fill-public-fixture")
@@ -3475,7 +3584,7 @@ final class AppFlowUITests: XCTestCase {
       "securePassphrasePlaintext": fieldsPublishPlain, "rawValuesRetained": false,
       "screenshotsTaken": false, "productPolicyChanged": false,
     ]
-    tap("Cancel")
+    tap(identifier: "vault.native.passphrase.cancel")
     wait("Open a passphrase wallet")
     XCTAssertFalse(first.exists || confirmation.exists)
     let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: receipt),
@@ -3491,46 +3600,46 @@ final class AppFlowUITests: XCTestCase {
     restorePublicFixtureForPassphraseTest()
     waitForLockedHome()
 
-    tap("Connect a wallet app")
-    slideToApprove("Slide to show QR")
-    wait("To your wallet app")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap(identifier: "vault.home.connect_wallet")
+    slideToApprove(identifier: "vault.account_export.approve")
+    waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     XCTAssertTrue((1...6).contains(captureAccountQrFrames(attachmentPrefix: "viewing-only-base")))
-    tap("Hide account QR")
+    tap(identifier: "vault.account_export.hide")
     waitForLockedHome()
 
     openSettings()
-    tap("Open a passphrase wallet")
+    tap(identifier: "vault.passphrase.entry")
     wait("Open a passphrase wallet")
     let filled = DarwinSignal(test: self, name: "com.chainapsis.seal.passphrase-e2e.fill-public-fixture-written")
     DarwinSignal.post("com.chainapsis.seal.passphrase-e2e.fill-public-fixture")
     wait(for: [filled.expectation], timeout: 10)
-    tap("Open wallet")
+    tap(identifier: "vault.native.passphrase.open")
     authenticate("Allow")
     wait("Passphrase wallet opened.")
     wait("Close passphrase wallet")
-    tap("Back")
+    tap(identifier: "vault.action.back")
     waitForPassphraseHome()
 
-    tap("Connect a wallet app")
-    slideToApprove("Slide to show QR")
-    wait("To your wallet app")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap(identifier: "vault.home.connect_wallet")
+    slideToApprove(identifier: "vault.account_export.approve")
+    waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     XCTAssertTrue((1...6).contains(captureAccountQrFrames(attachmentPrefix: "viewing-only-hidden")))
     XCUIDevice.shared.press(.home)
     app.activate()
     waitForLockedHome()
     XCTAssertFalse(element("To your wallet app").exists)
     XCTAssertFalse(element("Passphrase wallet (Account\u{00A0}0)").exists)
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
 
-    tap("Connect a wallet app")
-    wait("Share viewing access")
+    tap(identifier: "vault.home.connect_wallet")
+    waitForScreen(identifier: "vault.screen.account_export", expectedText: "Share viewing access")
     XCTAssertFalse(element("To your wallet app").exists)
-    slideToApprove("Slide to show QR")
-    wait("To your wallet app")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    tap("Hide account QR")
+    slideToApprove(identifier: "vault.account_export.approve")
+    waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    tap(identifier: "vault.account_export.hide")
     waitForLockedHome()
   }
 
@@ -3541,19 +3650,19 @@ final class AppFlowUITests: XCTestCase {
     capturePassphraseEvidence("restored")
 
     openSettings()
-    tap("Open a passphrase wallet")
+    tap(identifier: "vault.passphrase.entry")
     wait("Open a passphrase wallet")
     recordDesignScreen("passphrase-overlay-light.png")
 
-    let first = app.secureTextFields["Passphrase"]
-    let confirmation = app.secureTextFields["Confirm passphrase"]
+    let first = element(identifier: "vault.native.passphrase.input")
+    let confirmation = element(identifier: "vault.native.passphrase.confirmation")
     XCTAssertTrue(first.waitForExistence(timeout: 10))
     XCTAssertTrue(confirmation.exists)
     first.tap(); first.typeText(" public café passphrase ")
     confirmation.tap(); confirmation.typeText(" public cafe passphrase ")
-    tap("Open wallet")
+    tap(identifier: "vault.native.passphrase.open")
     wait("The passphrases do not match.")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     capturePassphraseEvidence("mismatch")
 
     XCTAssertTrue(first.waitForExistence(timeout: 10))
@@ -3561,67 +3670,67 @@ final class AppFlowUITests: XCTestCase {
     let filled = DarwinSignal(test: self, name: fill + "-written")
     DarwinSignal.post(fill)
     wait(for: [filled.expectation], timeout: 10)
-    tap("Open wallet")
+    tap(identifier: "vault.native.passphrase.open")
     authenticate("Deny")
     wait("Unlock was cancelled. Try again to open this wallet.")
     wait("Try passcode again")
     recordDesignScreen("passphrase-overlay-retry.png")
     capturePassphraseEvidence("denied")
 
-    tap("Try passcode again")
+    tap(identifier: "vault.native.passphrase.open")
     authenticate("Allow")
     wait("Passphrase wallet opened.")
     wait("Close passphrase wallet")
     capturePassphraseEvidence("opened")
 
-    tap("Back")
-    tap("Back")
+    tap(identifier: "vault.action.back")
+    tap(identifier: "vault.action.back")
     wait("Passphrase wallet (Account\u{00A0}0)")
-    tap("Connect a wallet app")
-    slideToApprove("Slide to show QR")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    wait("To your wallet app")
+    tap(identifier: "vault.home.connect_wallet")
+    slideToApprove(identifier: "vault.account_export.approve")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
     let accountQrFrames = captureAccountQrFrames(attachmentPrefix: "passphrase-account")
     XCTAssertTrue((1...6).contains(accountQrFrames))
     capturePassphraseEvidence("account")
-    tap("Hide account QR")
+    tap(identifier: "vault.account_export.hide")
     waitForPassphraseHome()
 
-    tap("Scan request")
+    tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    wait("Review payment")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     try verifyPassphraseHiddenReview()
     capturePassphraseEvidence("firstReview")
-    slideToApprove(currentSharedSigningAction())
+    slideToApprove(identifier: "vault.review.approve")
     authenticate("Deny")
     wait("Signing stopped. Scan a new request when you are ready.")
     XCTAssertFalse(element("Step 2 of 2").exists)
     capturePassphraseEvidence("signingDenied")
 
-    tap("Try again")
-    wait("Review payment")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap(identifier: "vault.action.retry")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     try verifyPassphraseHiddenReview()
     capturePassphraseEvidence("secondReview")
-    slideToApprove(currentSharedSigningAction())
+    slideToApprove(identifier: "vault.review.approve")
     authenticate("Allow")
-    wait("Step 2 of 2")
+    waitForScreen(identifier: "vault.screen.response", expectedText: "Step 2 of 2")
     capturePassphraseEvidence("signed")
     let responseQrFrames = captureExpandedResponse(profile: "passphrase-hidden")
-    tap("Done")
+    tap(identifier: "vault.response.done")
     waitForPassphraseHome()
 
     openSettings()
-    tap("Close passphrase wallet")
+    tap(identifier: "vault.passphrase.close")
     wait("Passphrase wallet closed.")
     wait("Open a passphrase wallet")
     capturePassphraseEvidence("closed")
-    tap("Back")
-    tap("Back")
+    tap(identifier: "vault.action.back")
+    tap(identifier: "vault.action.back")
     waitForLockedHome()
     XCTAssertFalse(element("Passphrase wallet (Account\u{00A0}0)").exists)
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
 
     try recordPublicDesignReceipt([
       "schema": "seal.ios-passphrase-ui.v1",
@@ -3645,21 +3754,21 @@ final class AppFlowUITests: XCTestCase {
   func testPassphraseOverlayVisualOnly() {
     restorePublicFixtureForPassphraseTest()
     openSettings()
-    tap("Open a passphrase wallet")
+    tap(identifier: "vault.passphrase.entry")
     wait("Open a passphrase wallet")
-    let first = app.secureTextFields["Passphrase"]
+    let first = element(identifier: "vault.native.passphrase.input")
     XCTAssertTrue(first.waitForExistence(timeout: 10))
     first.tap()
-    let open = app.buttons["Open wallet"]
+    let open = element(identifier: "vault.native.passphrase.open")
     for _ in 0..<4 where !open.isHittable { app.swipeUp() }
     XCTAssertTrue(open.isHittable)
-    XCTAssertTrue(app.buttons["Cancel"].exists)
+    XCTAssertTrue(element(identifier: "vault.native.passphrase.cancel").exists)
     recordDesignScreen("passphrase-overlay-visual.png")
-    if !app.buttons["Cancel"].isHittable { app.swipeUp() }
-    XCTAssertTrue(app.buttons["Cancel"].isHittable)
-    app.buttons["Cancel"].tap()
+    if !element(identifier: "vault.native.passphrase.cancel").isHittable { app.swipeUp() }
+    XCTAssertTrue(element(identifier: "vault.native.passphrase.cancel").isHittable)
+    element(identifier: "vault.native.passphrase.cancel").tap()
     reveal("Opening cancelled.")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   func testNativeRecoveryAccountSigningAndReceiveAddressOwnership() throws {
@@ -3677,7 +3786,7 @@ final class AppFlowUITests: XCTestCase {
   private func runNativeRecoveryAccountAddressPhraseAndRetirement(
     includeExpandedSigning: Bool
   ) throws {
-    wait("Privacy by default")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
     recordDesignScreen("haze-welcome.png")
     restoreFixture(captureDesign: true, exerciseEditReturn: true)
     if !includeExpandedSigning {
@@ -3689,25 +3798,25 @@ final class AppFlowUITests: XCTestCase {
       authenticate("Allow")
       waitForLockedHome()
     }
-    tap("Connect a wallet app")
-    slideToApprove("Slide to show QR")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
-    wait("To your wallet app")
+    tap(identifier: "vault.home.connect_wallet")
+    slideToApprove(identifier: "vault.account_export.approve")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app")
     if !includeExpandedSigning {
       captureAccountQrFrames(attachmentPrefix: "app-account")
     }
-    tap("Hide account QR")
+    tap(identifier: "vault.account_export.hide")
     waitForLockedHome()
     if includeExpandedSigning {
       for _ in 0..<6 { app.swipeDown() }
-      tap("Scan request")
-      wait("Review before you sign")
+      tap(identifier: "vault.action.scan_request")
+      waitForScreen(identifier: "vault.screen.review", expectedText: "Review before you sign")
       if independentBatch {
-        tap("Multiple transactions")
-        tap("Start scan")
+        tap(identifier: "vault.review.multiple_transactions")
+        tap(identifier: "vault.action.start_scan")
         allowCameraIfPrompted()
         authenticate("Allow")
-        wait("Review transactions")
+        waitForScreen(identifier: "vault.screen.review", expectedText: "Review transactions")
         recordDesignScreen("haze-independent-review-top.png")
         let flows = independentBatchFlows()
         let recipientTotal = flows.reduce(Int64(0)) {
@@ -3728,30 +3837,30 @@ final class AppFlowUITests: XCTestCase {
         }
         holdApproval(capture: "haze-independent-review-approval.png")
         authenticate("Allow")
-        wait("Signed response")
+        waitForScreen(identifier: "vault.screen.response", expectedText: "Signed response")
         captureExpandedResponse(profile: "independent-transaction-batch")
-        tap("My wallet scanned it")
-        wait("Signed locally")
-        tap("Back to home")
+        tap(identifier: "vault.response.done")
+        waitForScreen(identifier: "vault.screen.response", expectedText: "Signed locally")
+        tap(identifier: "vault.action.close")
         waitForLockedHome()
         return
       }
-      tap("Multiple recipients")
-      tap("Start scan")
+      tap(identifier: "vault.review.multiple_recipients")
+      tap(identifier: "vault.action.start_scan")
       allowCameraIfPrompted()
       authenticate("Allow")
-      wait("Review recipients")
+      waitForScreen(identifier: "vault.screen.review", expectedText: "Review recipients")
       recordDesignScreen("haze-multiple-review-top.png")
       verifyTransactionValueFlow(
         multipleRecipientFlow(), capturePrefix: "haze-multiple"
       )
       holdApproval(capture: "haze-multiple-review-approval.png")
       authenticate("Allow")
-      wait("Signed response")
+      waitForScreen(identifier: "vault.screen.response", expectedText: "Signed response")
       captureExpandedResponse(profile: "multiple-recipient")
-      tap("My wallet scanned it")
-      wait("Signed locally")
-      tap("Back to home")
+      tap(identifier: "vault.response.done")
+      waitForScreen(identifier: "vault.screen.response", expectedText: "Signed locally")
+      tap(identifier: "vault.action.close")
       waitForLockedHome()
       return
     }
@@ -3759,9 +3868,9 @@ final class AppFlowUITests: XCTestCase {
     let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: addressesURL)) as! [String: Any]
     let cases = fixture["cases"] as! [[String: String]]
     for (index, name) in ["rotated_external", "rotated_external", "internal_change", "other_account"].enumerated() {
-      tap("Check receive address")
+      tap(identifier: "vault.address.entry")
       wait("Check a receiving address")
-      tap("Scan address")
+      tap(identifier: "vault.action.scan_address")
       allowCameraIfPrompted()
       let title = name == "rotated_external" ? "Receive address verified" :
         name == "internal_change" ? "This is a change address" : "Not from Account 0"
@@ -3779,30 +3888,33 @@ final class AppFlowUITests: XCTestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
       }
-      tap("Hide and return home")
+      tap(identifier: "vault.response.hide_home")
       waitForLockedHome()
       XCTAssertFalse(element("Checked address").exists)
     }
     openSettings()
-    tap("View recovery words")
-    slideToApprove("Slide to view words"); authenticate("Deny")
+    tap(identifier: "vault.phrase.entry")
+    slideToApprove(identifier: "vault.phrase.approve"); authenticate("Deny")
     wait("Phrase viewing cancelled.")
     var pageCounts: [Int] = []
-    slideToApprove("Slide to view words"); authenticate("Allow")
-    wait("Your recovery words")
-    let words = readNativeWordGrid(expectedPublic: true)
+    slideToApprove(identifier: "vault.phrase.approve"); authenticate("Allow")
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words")
+    let words = readNativeWordGrid(
+      identifierNamespace: "vault.native.phrase.word",
+      expectedPublic: true
+    )
     pageCounts.append(words.count)
     XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
     let screenshot = XCTAttachment(screenshot: app.screenshot())
     screenshot.name = "app-phrase-view.png"; screenshot.lifetime = .keepAlways; add(screenshot)
-    tap("Done viewing")
+    tap(identifier: "vault.native.phrase.done")
     wait("Recovery words hidden.")
     XCTAssertFalse(element("Your recovery words").exists)
-    slideToApprove("Slide to view words"); authenticate("Allow")
-    wait("Your recovery words"); tap("Hide recovery words")
+    slideToApprove(identifier: "vault.phrase.approve"); authenticate("Allow")
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words"); tap(identifier: "vault.native.phrase.close")
     wait("Recovery words hidden.")
-    slideToApprove("Slide to view words"); authenticate("Allow")
-    wait("Your recovery words")
+    slideToApprove(identifier: "vault.phrase.approve"); authenticate("Allow")
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your recovery words")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate()
@@ -3812,24 +3924,24 @@ final class AppFlowUITests: XCTestCase {
       "cases": ["denied", "allWords", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
     let record = XCTAttachment(data: phraseCases, uniformTypeIdentifier: "public.json")
     record.name = "app-phrase-cases.json"; record.lifetime = .keepAlways; add(record)
-    tap("Close phrase viewing"); reveal("View recovery words")
+    tap(identifier: "vault.phrase.close"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
     openRemoval()
-    reveal("Remove wallet")
-    XCTAssertFalse(app.buttons["Remove wallet"].isEnabled)
+    reveal(identifier: "vault.native.retirement.confirm"); XCTAssertEqual(element(identifier: "vault.native.retirement.confirm").label, "Remove wallet")
+    XCTAssertFalse(element(identifier: "vault.native.retirement.confirm").isEnabled)
     let removalScreenshot = XCTAttachment(screenshot: app.screenshot())
     removalScreenshot.name = "app-retirement-confirm.png"; removalScreenshot.lifetime = .keepAlways; add(removalScreenshot)
-    tap("Keep wallet")
+    tap(identifier: "vault.native.retirement.keep")
     wait("Removal cancelled. Your wallet has not been removed by this attempt.")
-    tap("Keep wallet"); reveal("View recovery words")
+    tap(identifier: "vault.native.retirement.keep"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
     openRemoval()
-    tap("I have a recovery copy or have verified that my funds moved")
-    XCTAssertTrue(app.buttons["Remove wallet"].isEnabled)
+    tap(identifier: "vault.native.retirement.acknowledge")
+    XCTAssertTrue(element(identifier: "vault.native.retirement.confirm").isEnabled)
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate()
     wait("Removal cancelled. Your wallet has not been removed by this attempt.")
-    tap("Keep wallet"); reveal("View recovery words")
-    tap("View recovery words"); slideToApprove("Slide to view words")
+    tap(identifier: "vault.native.retirement.keep"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
+    tap(identifier: "vault.phrase.entry"); slideToApprove(identifier: "vault.phrase.approve")
     authenticate("Return corrupt fixture")
     wait("Your wallet data didn't pass its check")
     XCTAssertFalse(element("Your recovery words").exists)
@@ -3837,12 +3949,12 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element("Create wallet").exists)
     let faultScreenshot = XCTAttachment(screenshot: app.screenshot())
     faultScreenshot.name = "app-custody-fault-view.png"; faultScreenshot.lifetime = .keepAlways; add(faultScreenshot)
-    tap("Review recovery steps"); wait("Recover on another signer")
-    tap("My recovery words may be exposed"); wait("Protect a fresh wallet")
+    tap(identifier: "vault.recovery.steps"); wait("Recover on another signer")
+    tap(identifier: "vault.recovery.exposure"); wait("Protect a fresh wallet")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate(); wait("Protect a fresh wallet")
-    tap("Back to wallet check"); wait("Your wallet data didn't pass its check")
+    tap(identifier: "vault.setup.back_to_check"); wait("Your wallet data didn't pass its check")
     XCTAssertFalse(element("Check again").exists)
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
@@ -3855,10 +3967,10 @@ final class AppFlowUITests: XCTestCase {
     removeFixture()
     XCTAssertFalse(element("Your wallet data didn't pass its check").exists)
     restoreFixture()
-    openSettings(); reveal("View recovery words")
+    openSettings(); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View recovery words")
     removeFixture()
     XCTAssertFalse(element("Your wallet data didn't pass its check").exists)
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     let retirementCases = try JSONSerialization.data(withJSONObject: ["schema": "seal.ios-retirement-app.v1", "syntheticOnly": true,
       "cases": ["nativeCheckbox", "cancelledHealthy", "preconfirmBackground", "corruptVault", "freshEmptyAfterRemoval",
         "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"]], options: [.sortedKeys])
@@ -3867,7 +3979,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func openSettings() {
-    tap("Settings")
+    tap(identifier: "vault.settings.entry")
   }
 
   /// Generated provenance, the native editor, backup challenge, commit,
@@ -3875,17 +3987,17 @@ final class AppFlowUITests: XCTestCase {
   func testSuccessfulCreationModeRestartAndRestore() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
-    wait("Privacy by default")
-    tap("Create wallet")
-    tap("Check device protection"); tap("Check device protection")
-    wait("Create wallet"); tap("Create wallet")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
+    tap(identifier: "vault.setup.create")
+    tap(identifier: "vault.setup.check_protection"); tap(identifier: "vault.setup.check_protection")
+    wait("Create wallet"); tap(identifier: "vault.setup.create")
     var pages: [Int] = []
     var generatedWords = [String](repeating: "", count: 24)
     wait("Write down your recovery words")
     generatedWords = readNativeWordGrid()
     pages.append(generatedWords.count)
     XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
-    tap("I've written all 24 words")
+    tap(identifier: "vault.native.recovery.backup_written")
     var challenges: [Int] = []
     for _ in 0..<3 {
       let challenge = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^Enter word [0-9]+$")).firstMatch
@@ -3896,7 +4008,7 @@ final class AppFlowUITests: XCTestCase {
       enterRecoveryWord(generatedWords[position - 1])
     }
     XCTAssertEqual(Set(challenges).count, 3)
-    wait("Backup confirmed"); tap("Save wallet")
+    wait("Backup confirmed"); tap(identifier: "vault.native.recovery.save")
     waitForLockedHome()
     XCTAssertFalse(element("Write down your recovery words").exists)
     let createdQrFrames = captureCreationModeAccount("created")
@@ -3914,14 +4026,14 @@ final class AppFlowUITests: XCTestCase {
     openSettings(); removeFixture()
     restoreFixture(exerciseEditReturn: true)
     let restoredQrFrames = captureCreationModeAccount("restored")
-    tap("Check receive address"); tap("Scan address")
+    tap(identifier: "vault.address.entry"); tap(identifier: "vault.action.scan_address")
     allowCameraIfPrompted()
     wait("Receive address verified")
     let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
     let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: source)) as! [String: Any]
     let cases = fixture["cases"] as! [[String: String]]
     reveal(try XCTUnwrap(cases.first { $0["name"] == "rotated_external" }?["address"]))
-    tap("Hide and return home"); waitForLockedHome()
+    tap(identifier: "vault.response.hide_home"); waitForLockedHome()
     let receipt = try JSONSerialization.data(withJSONObject: [
       "schema": "seal.ios-create-mode-ui.v1", "syntheticCustodyOnly": true,
       "productionCreateExercised": true, "wordCounts": pages,
@@ -3940,31 +4052,33 @@ final class AppFlowUITests: XCTestCase {
   func testSuccessfulDiceCreationWithPublicUIAdapter() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
-    wait("Privacy by default")
-    tap("Create wallet")
-    tap("Check device protection"); tap("Check device protection")
-    tap("Other options"); reveal("Create with physical dice"); tap("Create with physical dice")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
+    tap(identifier: "vault.setup.create")
+    tap(identifier: "vault.setup.check_protection"); tap(identifier: "vault.setup.check_protection")
+    tap(identifier: "vault.setup.other_options"); reveal("Create with physical dice"); tap(identifier: "vault.setup.create_with_dice")
 
     var basePages: [Int] = []
     wait("Words before mixing")
     let baseWords = readNativeWordGrid(labelPrefix: "Starting word")
     basePages.append(baseWords.count)
     XCTAssertEqual(app.textFields.count, 0); XCTAssertEqual(app.textViews.count, 0)
-    tap("I've written all 24 starting words")
+    tap(identifier: "vault.native.recovery.starting_words_written")
 
     wait("Enter physical dice rolls")
-    for index in 0..<50 { tap("Dice face \(index % 6 + 1)") }
+    for index in 0..<50 {
+      tap(identifier: "vault.native.recovery.dice_face.\(index % 6 + 1)")
+    }
     wait("50 of at least 50 rolls")
-    tap("Undo last roll"); wait("49 of at least 50 rolls")
-    tap("Dice face 6"); wait("50 of at least 50 rolls")
-    tap("Mix and show wallet backup")
+    tap(identifier: "vault.native.recovery.dice_undo"); wait("49 of at least 50 rolls")
+    tap(identifier: "vault.native.recovery.dice_face.6"); wait("50 of at least 50 rolls")
+    tap(identifier: "vault.native.recovery.dice_finish")
 
     var walletPages: [Int] = []
     var diceWalletWords = [String](repeating: "", count: 24)
     wait("Write down your recovery words")
     diceWalletWords = readNativeWordGrid()
     walletPages.append(diceWalletWords.count)
-    tap("I've written all 24 words")
+    tap(identifier: "vault.native.recovery.backup_written")
     var challenges: [Int] = []
     for _ in 0..<3 {
       let challenge = app.staticTexts.matching(
@@ -3980,11 +4094,11 @@ final class AppFlowUITests: XCTestCase {
       enterRecoveryWord(diceWalletWords[position - 1])
     }
     XCTAssertEqual(Set(challenges).count, 3)
-    wait("Backup confirmed"); tap("Save wallet")
+    wait("Backup confirmed"); tap(identifier: "vault.native.recovery.save")
     waitForLockedHome()
 
-    tap("Connect a wallet app")
-    slideToApprove("Slide to show QR"); wait("To your wallet app"); XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap(identifier: "vault.home.connect_wallet")
+    slideToApprove(identifier: "vault.account_export.approve"); waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app"); XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     let frames = captureAccountQrFrames(attachmentPrefix: "dice-created-account")
     let createdGuidance = app.staticTexts.matching(NSPredicate(
       format: "label MATCHES %@",
@@ -3994,7 +4108,7 @@ final class AppFlowUITests: XCTestCase {
       app.swipeUp(velocity: .slow)
     }
     XCTAssertTrue(createdGuidance.exists && createdGuidance.isHittable)
-    tap("Hide account QR"); waitForLockedHome()
+    tap(identifier: "vault.account_export.hide"); waitForLockedHome()
 
     let receipt = try JSONSerialization.data(withJSONObject: [
       "schema": "seal.ios-dice-create-ui.v1", "syntheticCustodyOnly": true,
@@ -4012,24 +4126,21 @@ final class AppFlowUITests: XCTestCase {
 
   @discardableResult
   private func captureCreationModeAccount(_ stage: String) -> Int {
-    tap("Connect a wallet app")
-    slideToApprove("Slide to show QR"); wait("To your wallet app"); XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    tap(identifier: "vault.home.connect_wallet")
+    slideToApprove(identifier: "vault.account_export.approve"); waitForScreen(identifier: "vault.screen.account_qr", expectedText: "To your wallet app"); XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     let frames = captureAccountQrFrames(attachmentPrefix: "creation-\(stage)-account")
-    tap("Hide account QR"); waitForLockedHome()
+    tap(identifier: "vault.account_export.hide"); waitForLockedHome()
     return frames
   }
 
   @discardableResult
   private func captureAccountQrFrames(attachmentPrefix: String) -> Int {
-    let frame = app.images.matching(
-      NSPredicate(format: "label BEGINSWITH %@", "Account QR frame ")
-    ).firstMatch
-    XCTAssertTrue(frame.waitForExistence(timeout: 15))
+    waitForQrFrame(identifierPrefix: "vault.qr.account.frame.")
     func position() -> (Int, Int)? {
       let expression = try! NSRegularExpression(
         pattern: #"^Account QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#
       )
-      let label = frame.label
+      let label = qrFrame(identifierPrefix: "vault.qr.account.frame.").label
       let range = NSRange(label.startIndex..<label.endIndex, in: label)
       guard let match = expression.firstMatch(in: label, range: range),
             let first = Range(match.range(at: 1), in: label),
@@ -4042,19 +4153,24 @@ final class AppFlowUITests: XCTestCase {
     }
     let count = initial.1
     if count > 1 {
-      tap("Pause QR")
-      wait("Play QR")
-      for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
+      tap(identifier: "vault.qr.pause")
+      wait(identifier: "vault.qr.play")
+      XCTAssertEqual(element(identifier: "vault.qr.play").label, "Play QR")
+      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
     }
     for index in 1...count {
-      wait("Account QR frame \(index) of \(count). Scan with your wallet app.")
+      waitForQrFrame(identifierPrefix: "vault.qr.account.frame.")
+      XCTAssertEqual(
+        qrFrame(identifierPrefix: "vault.qr.account.frame.").label,
+        "Account QR frame \(index) of \(count). Scan with your wallet app."
+      )
       XCTAssertEqual(position()?.0, index)
       XCTAssertEqual(position()?.1, count)
       let capture = XCTAttachment(screenshot: app.screenshot())
       capture.name = "\(attachmentPrefix)-\(index).png"
       capture.lifetime = .keepAlways
       add(capture)
-      if index < count { tap("Next frame") }
+      if index < count { tap(identifier: "vault.qr.next_frame") }
     }
     return count
   }
@@ -4067,21 +4183,22 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func restorePublicFixtureForPassphraseTest() {
-    wait("Privacy by default")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
     restoreFixture()
   }
 
   private func waitForPassphraseHome() {
-    wait("Scan request")
+    wait(identifier: "vault.screen.home")
+    XCTAssertTrue(element(identifier: "vault.action.scan_request").isHittable)
     XCTAssertTrue(element("Passphrase wallet (Account\u{00A0}0)").exists)
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   private func restoreFixture(
     captureDesign: Bool = false,
     exerciseEditReturn: Bool = false
   ) {
-    tap("Restore wallet")
+    tap(identifier: "vault.setup.restore")
     wait("Restore wallet")
     if captureDesign { recordDesignScreen("haze-native-restore.png") }
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "Restore must show the actual system keyboard")
@@ -4095,8 +4212,9 @@ final class AppFlowUITests: XCTestCase {
       !self.app.keyboards.firstMatch.exists
     }, object: nil)
     wait(for: [keyboardHidden], timeout: 10)
-    XCTAssertFalse(app.secureTextFields["Recovery word input"].exists)
-    XCTAssertTrue(app.buttons["Restore wallet"].isHittable && app.buttons["Restore wallet"].isEnabled)
+    XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
+    let restore = element(identifier: "vault.native.recovery.restore")
+    XCTAssertTrue(restore.isHittable && restore.isEnabled)
     // The N2 signing control retains response pixels only, never word grids.
     if !name.contains("testCanonicalSigningRoundOrdinaryDone") && !name.contains("testR5NameThemeReentry") {
       let reviewCapture = XCTAttachment(screenshot: app.screenshot())
@@ -4104,41 +4222,45 @@ final class AppFlowUITests: XCTestCase {
       reviewCapture.lifetime = .keepAlways; add(reviewCapture)
     }
     if exerciseEditReturn {
-      tap("Recovery word 2")
-      tap("Keep current word")
+      tap(identifier: "vault.native.recovery.word.2")
+      tap(identifier: "vault.native.recovery.keep_current")
       wait("Check your 24 words")
       let unchanged = app.descendants(matching: .any)
         .matching(NSPredicate(format: "label == %@", "Recovery word 2")).firstMatch
       XCTAssertTrue(unchanged.exists)
       XCTAssertEqual(unchanged.value as? String, "abandon")
     }
-    tap("Restore wallet")
+    tap(identifier: "vault.native.recovery.restore")
     waitForLockedHome()
     if captureDesign { recordDesignScreen("haze-persisted-home.png") }
   }
 
   private func openRemoval() {
-    tap("Remove wallet from this phone"); slideToApprove("Slide to remove")
-    wait("This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing.")
+    tap(identifier: "vault.retirement.entry"); slideToApprove(identifier: "vault.retirement.approve")
+    waitForScreen(
+      identifier: "vault.native.retirement.screen",
+      expectedText: "This phone will stop signing for this wallet. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing."
+    )
   }
   private func removeFixture() {
-    openRemoval(); tap("I have a recovery copy or have verified that my funds moved"); tap("Remove wallet")
+    openRemoval(); tap(identifier: "vault.native.retirement.acknowledge"); tap(identifier: "vault.native.retirement.confirm")
     authenticate("Allow")
     wait("Wallet removed from this phone. Any other copies are unchanged.")
     wait("Create wallet")
-    XCTAssertFalse(element("Remove wallet").exists)
+    XCTAssertFalse(element(identifier: "vault.native.retirement.confirm").exists)
   }
 
-  private func readNativeWordGrid(labelPrefix: String = "Recovery word", expectedPublic: Bool = false) -> [String] {
-    let words = app.descendants(matching: .any).matching(NSPredicate(
-      format: "label MATCHES %@", "^" + labelPrefix + " [0-9]+$"))
-    guard words.count == 24 else {
-      failAfterConcealingUnverifiedPhrase(); return []
-    }
+  private func readNativeWordGrid(
+    labelPrefix: String = "Recovery word",
+    identifierNamespace: String = "vault.native.recovery.word",
+    expectedPublic: Bool = false
+  ) -> [String] {
     var result: [String] = []
     for position in 1...24 {
-      let item = words.matching(NSPredicate(format: "label == %@", "\(labelPrefix) \(position)")).firstMatch
-      guard item.exists, let value = item.value as? String, !value.isEmpty,
+      let item = app.descendants(matching: .any)["\(identifierNamespace).\(position)"]
+      guard item.exists,
+            item.label == "\(labelPrefix) \(position)",
+            let value = item.value as? String, !value.isEmpty,
             !expectedPublic || value == (position == 24 ? "art" : "abandon") else {
         failAfterConcealingUnverifiedPhrase(); return []
       }
@@ -4148,13 +4270,13 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func enterRecoveryWord(_ word: String) {
-    let input = app.secureTextFields["Recovery word input"]
+    let input = element(identifier: "vault.native.recovery.word_input")
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     input.tap()
     input.typeText(word + "\n")
   }
   private func authenticate(_ action: String, timeout: TimeInterval = 15) {
-    let alert = app.alerts["Synthetic key access"]
+    let alert = app.alerts["vault.test.auth.dialog"]
     XCTAssertTrue(alert.waitForExistence(timeout: timeout))
     alert.buttons[action].tap()
   }
@@ -4175,7 +4297,7 @@ final class AppFlowUITests: XCTestCase {
   }
   private func allowCameraIfPrompted() {
     for _ in 0..<50 {
-      if app.alerts["Synthetic key access"].exists { return }
+      if app.alerts["vault.test.auth.dialog"].exists { return }
       if allowOwnedCameraPromptIfPresent() { return }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
@@ -4211,6 +4333,80 @@ final class AppFlowUITests: XCTestCase {
     if button.exists { return button }
     return app.descendants(matching: .any).matching(predicate).firstMatch
   }
+
+  private func qrFrame(identifierPrefix: String) -> XCUIElement {
+    XCTAssertTrue(
+      identifierPrefix == "vault.qr.account.frame." ||
+        identifierPrefix == "vault.qr.response.frame.",
+      "QR frame lookup requires a closed app-owned identifier prefix"
+    )
+    let candidates = app.images.matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", identifierPrefix)
+    ).allElementsBoundByIndex.filter { candidate in
+      guard candidate.exists else { return false }
+      let frame = candidate.frame
+      return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
+    }
+    XCTAssertLessThanOrEqual(
+      candidates.count, 1,
+      "QR frame prefix must resolve to at most one visible frame: \(identifierPrefix)"
+    )
+    return candidates.first ?? app.images.matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", identifierPrefix)
+    ).firstMatch
+  }
+
+  @discardableResult
+  private func waitForQrFrame(identifierPrefix: String) -> XCUIElement {
+    let deadline = Date().addingTimeInterval(15)
+    while Date() < deadline {
+      let frame = qrFrame(identifierPrefix: identifierPrefix)
+      if frame.exists {
+        let bounds = frame.frame
+        if !bounds.isEmpty && !bounds.isNull && !bounds.isInfinite && app.frame.intersects(bounds) {
+          return frame
+        }
+      }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    XCTFail("Missing visible QR frame identifier prefix: \(identifierPrefix)")
+    return qrFrame(identifierPrefix: identifierPrefix)
+  }
+
+  private func element(identifier: String) -> XCUIElement {
+    let query = app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier == %@", identifier)
+    )
+    let visible = query.allElementsBoundByIndex.filter { candidate in
+      guard candidate.exists else { return false }
+      let frame = candidate.frame
+      return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
+    }
+    XCTAssertLessThanOrEqual(
+      visible.count, 1,
+      "Identifier must resolve to at most one visible app-owned element: \(identifier)"
+    )
+    return visible.first ?? query.firstMatch
+  }
+  // The fixed identifier names the unmodified Flutter input container. Select
+  // its unique editable descendant without replacing EditableText semantics.
+  private func textField(identifier: String) -> XCUIElement {
+    wait(identifier: identifier)
+    let owner = element(identifier: identifier)
+    let fields = owner.elementType == .textField
+      ? [owner]
+      : owner.descendants(matching: .textField).allElementsBoundByIndex
+    let visible = fields.filter { candidate in
+      guard candidate.exists else { return false }
+      let frame = candidate.frame
+      return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
+    }
+    XCTAssertEqual(visible.count, 1, "Input identifier must contain one visible text field: \(identifier)")
+    guard visible.count == 1 else { return owner }
+    XCTAssertTrue(visible[0].isEnabled && visible[0].isHittable,
+      "Identified text field must remain editable: \(identifier)")
+    return visible[0]
+  }
   private func wait(_ label: String) {
     guard element(label).waitForExistence(timeout: 15) else {
       let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -4225,7 +4421,7 @@ final class AppFlowUITests: XCTestCase {
          label == "Delegate voting power",
          app.state == .runningForeground {
         let failure = element("Couldn't verify this request")
-        let supportDetails = element("Details for support")
+        let supportDetails = element(identifier: "vault.review.support_details")
         if failure.exists, supportDetails.exists, supportDetails.isHittable {
           supportDetails.tap()
           RunLoop.current.run(until: Date().addingTimeInterval(0.5))
@@ -4243,16 +4439,52 @@ final class AppFlowUITests: XCTestCase {
       return
     }
   }
+  private func wait(identifier: String) {
+    let deadline = Date().addingTimeInterval(15)
+    while Date() < deadline {
+      let field = element(identifier: identifier)
+      if field.exists {
+        let frame = field.frame
+        if !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame) {
+          return
+        }
+      }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    XCTFail("Missing UI identifier: \(identifier)")
+  }
+  private func waitForScreen(identifier: String, expectedText: String) {
+    wait(identifier: identifier)
+    let screen = element(identifier: identifier)
+    let predicate = NSPredicate(
+      format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@ OR label ENDSWITH %@ OR label CONTAINS %@",
+      expectedText, expectedText + "\n", expectedText + ", ", "\n" + expectedText,
+      "\n" + expectedText + "\n"
+    )
+    var candidates = screen.descendants(matching: .any).matching(predicate).allElementsBoundByIndex
+    let screenLabel = screen.label
+    if screenLabel == expectedText || screenLabel.hasPrefix(expectedText + "\n") ||
+        screenLabel.hasPrefix(expectedText + ", ") || screenLabel.hasSuffix("\n" + expectedText) ||
+        screenLabel.contains("\n" + expectedText + "\n") {
+      candidates.append(screen)
+    }
+    let active = candidates.filter { candidate in
+      guard candidate.exists, candidate.isHittable else { return false }
+      let frame = candidate.frame
+      return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
+    }
+    XCTAssertEqual(
+      active.count, 1,
+      "Active screen \(identifier) must contain one hittable copy witness: \(expectedText)"
+    )
+  }
   @discardableResult
   private func captureExpandedResponse(profile: String) -> Int {
-    let prefix = "Signed response QR frame "
-    let frame = app.images
-      .matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
-    XCTAssertTrue(frame.waitForExistence(timeout: 15), "Missing expanded response QR")
+    waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
     func position() -> (Int, Int)? {
       let expression = try! NSRegularExpression(
         pattern: #"^Signed response QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\. Scan with your wallet app\.$"#)
-      let label = frame.label
+      let label = qrFrame(identifierPrefix: "vault.qr.response.frame.").label
       let range = NSRange(label.startIndex..<label.endIndex, in: label)
       guard let match = expression.firstMatch(in: label, range: range), match.numberOfRanges == 3,
             let first = Range(match.range(at: 1), in: label),
@@ -4260,27 +4492,32 @@ final class AppFlowUITests: XCTestCase {
       return (Int(label[first])!, Int(label[second])!)
     }
     guard let initial = position(), (1...6).contains(initial.1) else {
-      let observation = XCTAttachment(string: String(frame.label.prefix(1024)))
+      let label = qrFrame(identifierPrefix: "vault.qr.response.frame.").label
+      let observation = XCTAttachment(string: String(label.prefix(1024)))
       observation.name = "expanded-response-frame-label.txt"
       observation.lifetime = .keepAlways
       add(observation)
-      XCTFail("Invalid expanded response frame position: \(String(frame.label.prefix(1024)))")
+      XCTFail("Invalid expanded response frame position: \(String(label.prefix(1024)))")
       return 0
     }
     let count = initial.1
     if count > 1 {
-      tap("Pause QR")
-      for _ in 0..<count where position()?.0 != 1 { tap("Next frame") }
+      tap(identifier: "vault.qr.pause")
+      for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
       XCTAssertEqual(position()?.0, 1)
     }
     for index in 1...count {
-      wait("Signed response QR frame \(index) of \(count). Scan with your wallet app.")
+      waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
+      XCTAssertEqual(
+        qrFrame(identifierPrefix: "vault.qr.response.frame.").label,
+        "Signed response QR frame \(index) of \(count). Scan with your wallet app."
+      )
       Thread.sleep(forTimeInterval: 0.1)
       let screenshot = XCTAttachment(screenshot: app.screenshot())
       screenshot.name = String(format: "%@-signed-response-frame-%03d.png", profile, index)
       screenshot.lifetime = .keepAlways
       add(screenshot)
-      if index < count { tap("Next frame") }
+      if index < count { tap(identifier: "vault.qr.next_frame") }
     }
     return count
   }
@@ -4362,50 +4599,104 @@ final class AppFlowUITests: XCTestCase {
     add(state)
     XCTFail("Public UI field is not visible: \(label)")
   }
+  private func reveal(identifier: String) {
+    func isVisible() -> Bool {
+      let field = element(identifier: identifier)
+      guard field.exists else { return false }
+      let frame = field.frame
+      guard !frame.isEmpty, !frame.isNull, !frame.isInfinite,
+            app.frame.intersects(frame) else { return false }
+      return field.isHittable
+    }
+    for _ in 0..<16 {
+      if isVisible() { return }
+      app.swipeUp(velocity: .slow)
+    }
+    for _ in 0..<16 {
+      if isVisible() { return }
+      app.swipeDown(velocity: .slow)
+    }
+    XCTFail("UI field is not visible: \(identifier)")
+  }
   private func waitForLockedHome() {
+    wait(identifier: "vault.screen.home")
     reveal("Account\u{00A0}0")
     XCTAssertTrue(element("Account\u{00A0}0").isHittable)
-    reveal("Scan request")
-    XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+    reveal(identifier: "vault.action.scan_request")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     selectFixtureNetworkAfterWalletReady()
   }
 
   private func holdApproval(capture name: String? = nil) {
     let label = "Hold to sign"
-    reveal(label)
-    XCTAssertTrue(element(label).isEnabled && waitForStableAction(label))
+    reveal(identifier: "vault.review.approve")
+    let approval = element(identifier: "vault.review.approve")
+    XCTAssertTrue(approval.label.contains(label))
+    XCTAssertTrue(approval.isEnabled && waitForStableAction(identifier: "vault.review.approve"))
     if let name { recordDesignScreen(name) }
-    element(label).press(forDuration: 1.3)
+    approval.press(forDuration: 1.3)
   }
 
-  private func tap(_ label: String) {
+  private func tap(identifier: String) {
     var scrolled = false
     for _ in 0..<16 {
-      let value = element(label)
-      if value.exists && value.isHittable && value.isEnabled {
-        if !scrolled || waitForStableAction(label) { element(label).tap(); return }
+      if let value = uniqueAction(identifier: identifier) {
+        if !scrolled || waitForStableAction(identifier: identifier) {
+          (uniqueAction(identifier: identifier) ?? value).tap()
+          return
+        }
       }
       app.swipeUp()
       scrolled = true
     }
     for _ in 0..<16 {
-      let value = element(label)
-      if value.exists && value.isHittable && value.isEnabled {
-        if waitForStableAction(label) { element(label).tap(); return }
+      if let value = uniqueAction(identifier: identifier) {
+        if waitForStableAction(identifier: identifier) {
+          (uniqueAction(identifier: identifier) ?? value).tap()
+          return
+        }
       }
       app.swipeDown()
     }
-    XCTFail("Public UI action is not available: \(label)")
+    XCTFail("UI action is not available: \(identifier)")
   }
 
-  private func waitForStableAction(_ label: String) -> Bool {
+  private func uniqueAction(identifier: String) -> XCUIElement? {
+    func visible(_ candidate: XCUIElement) -> Bool {
+      guard candidate.exists else { return false }
+      let frame = candidate.frame
+      return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
+    }
+    let roles = app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier == %@", identifier)
+    ).allElementsBoundByIndex.filter(visible)
+    XCTAssertLessThanOrEqual(
+      roles.count, 1,
+      "Identifier must resolve to at most one visible app-owned role: \(identifier)"
+    )
+    guard roles.count == 1 else { return nil }
+    let role = roles[0]
+    // A plain identifier wrapper may retain the original button as a child.
+    // Resolve that unique button, including its original disabled state. Ink
+    // controls that expose their action on the identified node keep that node.
+    let buttons = (role.elementType == .button ? [role] :
+      role.descendants(matching: .button).allElementsBoundByIndex).filter(visible)
+    XCTAssertLessThanOrEqual(
+      buttons.count, 1,
+      "Identified role must not contain ambiguous buttons: \(identifier)"
+    )
+    guard buttons.count <= 1 else { return nil }
+    let action = buttons.first ?? role
+    return action.isHittable && action.isEnabled ? action : nil
+  }
+
+  private func waitForStableAction(identifier: String) -> Bool {
     let deadline = Date().addingTimeInterval(5)
     var previous: CGRect?
     var unchanged = 0
     var samples: [String] = []
     while Date() < deadline {
-      let current = element(label)
-      guard current.exists && current.isHittable && current.isEnabled else { return false }
+      guard let current = uniqueAction(identifier: identifier) else { return false }
       let frame = current.frame
       samples.append("type=\(current.elementType.rawValue) " +
         [frame.origin.x, frame.origin.y, frame.width, frame.height]
@@ -4415,8 +4706,10 @@ final class AppFlowUITests: XCTestCase {
       previous = frame
       RunLoop.current.run(until: Date().addingTimeInterval(0.2))
     }
-    let geometry = XCTAttachment(string: "Action: \(label)\n" + samples.joined(separator: "\n"))
-    geometry.name = "public-ui-action-stability"
+    let geometry = XCTAttachment(
+      string: "Action identifier: \(identifier)\n" + samples.joined(separator: "\n")
+    )
+    geometry.name = "ui-action-stability"
     geometry.lifetime = .keepAlways
     add(geometry)
     return false

@@ -18,6 +18,7 @@ import 'qr_presentation_surface.dart';
 import 'scroll_affordance.dart';
 import 'reveal_consent.dart';
 import 'task_components.dart';
+import 'vault_semantic_ids.dart';
 
 class AccountScreen extends StatelessWidget {
   const AccountScreen({
@@ -70,6 +71,10 @@ class AccountScreen extends StatelessWidget {
                 liveRegion: true,
                 child: Text(AppCopy.message(controller.accountMessage!)),
               ),
+        screenSemanticsIdentifier: VaultSemanticIds.screenAccountExport,
+        approvalSemanticsIdentifier: VaultSemanticIds.accountExportApprove,
+        cancelSemanticsIdentifier: VaultSemanticIds.actionClose,
+        detailsSemanticsIdentifier: VaultSemanticIds.reviewDetails,
       );
     }
     final qrFirst =
@@ -84,95 +89,108 @@ class AccountScreen extends StatelessWidget {
         if (kSignerNetwork == 'testnet') signerNetworkState.signerNetworkLabel,
       },
     );
-    return Scaffold(
-      appBar: hazeAppBar(
-        context,
-        title: const Text(ScreenCopy.connectWalletApp),
-      ),
-      body: SafeArea(
-        child: HazePage(
-          child: LayoutBuilder(
-            builder: (context, bodyBounds) => ScrollAffordance(
-              fadeEnabled: false,
-              builder: (scroll) => SingleChildScrollView(
-                controller: scroll,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: bodyBounds.maxHeight),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (!qrFirst) ...[scope, const SizedBox(height: 12)],
-                      Center(
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxWidth: bodyBounds.maxHeight
-                                .clamp(0.0, 360.0)
-                                .toDouble(),
+    return Semantics(
+      identifier: VaultSemanticIds.screenAccountQr,
+      container: true,
+      child: Scaffold(
+        appBar: hazeAppBar(
+          context,
+          title: const Text(ScreenCopy.connectWalletApp),
+        ),
+        body: SafeArea(
+          child: HazePage(
+            child: LayoutBuilder(
+              builder: (context, bodyBounds) => ScrollAffordance(
+                fadeEnabled: false,
+                builder: (scroll) => SingleChildScrollView(
+                  controller: scroll,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: bodyBounds.maxHeight,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (!qrFirst) ...[scope, const SizedBox(height: 12)],
+                        Center(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: bodyBounds.maxHeight
+                                  .clamp(0.0, 360.0)
+                                  .toDouble(),
+                            ),
+                            child: displayId == null
+                                ? const SizedBox.shrink()
+                                : QrPresentationSurface(
+                                    key: ObjectKey(display),
+                                    service:
+                                        presentationService ??
+                                        _platformPresentation,
+                                    id: displayId,
+                                    preparing: QrFramePlayer(
+                                      key: const ValueKey(
+                                        'account-qr-preparing',
+                                      ),
+                                      frames: display.frames,
+                                      isClosed: () => display.isClosed,
+                                      label: ScreenCopy.accountQr,
+                                      preparing: true,
+                                      semanticsIdentifierForPosition:
+                                          VaultSemanticIds.qrAccountFrame,
+                                      maxSide: 280,
+                                      showControls: display.frameCount > 1,
+                                    ),
+                                    onUnavailable: (_) {
+                                      if (controller.accountDisplayId ==
+                                              displayId &&
+                                          identical(
+                                            controller.accountDisplay,
+                                            display,
+                                          )) {
+                                        unawaited(
+                                          controller.closeAccountReveal(),
+                                        );
+                                      }
+                                    },
+                                    child: QrFramePlayer(
+                                      frames: display.frames,
+                                      isClosed: () => display.isClosed,
+                                      label: ScreenCopy.accountQr,
+                                      maxSide: 280,
+                                      showControls: display.frameCount > 1,
+                                      semanticsIdentifierForPosition:
+                                          VaultSemanticIds.qrAccountFrame,
+                                    ),
+                                  ),
                           ),
-                          child: displayId == null
-                              ? const SizedBox.shrink()
-                              : QrPresentationSurface(
-                                  key: ObjectKey(display),
-                                  service:
-                                      presentationService ??
-                                      _platformPresentation,
-                                  id: displayId,
-                                  preparing: QrFramePlayer(
-                                    key: const ValueKey('account-qr-preparing'),
-                                    frames: display.frames,
-                                    isClosed: () => display.isClosed,
-                                    label: ScreenCopy.accountQr,
-                                    preparing: true,
-                                    maxSide: 280,
-                                    showControls: display.frameCount > 1,
-                                  ),
-                                  onUnavailable: (_) {
-                                    if (controller.accountDisplayId ==
-                                            displayId &&
-                                        identical(
-                                          controller.accountDisplay,
-                                          display,
-                                        )) {
-                                      unawaited(
-                                        controller.closeAccountReveal(),
-                                      );
-                                    }
-                                  },
-                                  child: QrFramePlayer(
-                                    frames: display.frames,
-                                    isClosed: () => display.isClosed,
-                                    label: ScreenCopy.accountQr,
-                                    maxSide: 280,
-                                    showControls: display.frameCount > 1,
-                                  ),
-                                ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (qrFirst) ...[scope, const SizedBox(height: 12)],
-                      _AccountAside(
-                        icon: Icons.info_outline,
-                        text: _birthdayGuidance(controller.setupMetadata),
-                      ),
-                      const SizedBox(height: 12),
-                      const HazeDetailsRow(
-                        label: ScreenCopy.details,
-                        child: Text(ScreenCopy.accountQrDetails),
-                      ),
-                    ],
+                        const SizedBox(height: 12),
+                        if (qrFirst) ...[scope, const SizedBox(height: 12)],
+                        _AccountAside(
+                          icon: Icons.info_outline,
+                          text: _birthdayGuidance(controller.setupMetadata),
+                        ),
+                        const SizedBox(height: 12),
+                        const HazeDetailsRow(
+                          label: ScreenCopy.details,
+                          child: Text(ScreenCopy.accountQrDetails),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
           ),
         ),
-      ),
-      bottomNavigationBar: HazeActionDock(
-        key: const ValueKey('account-primary-action-dock'),
-        child: HazeButton(
-          onPressed: controller.closeAccountReveal,
-          label: ScreenCopy.hideAccountQr,
+        bottomNavigationBar: HazeActionDock(
+          key: const ValueKey('account-primary-action-dock'),
+          child: HazeButton(
+            onPressed: controller.closeAccountReveal,
+            label: ScreenCopy.hideAccountQr,
+            semanticsIdentifier: VaultSemanticIds.accountExportHide,
+          ),
         ),
       ),
     );

@@ -8,6 +8,8 @@ import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'task_components.dart';
+import 'vault_identified_semantics.dart';
+import 'vault_semantic_ids.dart';
 
 class QrFramePlayer extends StatefulWidget {
   const QrFramePlayer({
@@ -18,12 +20,14 @@ class QrFramePlayer extends StatefulWidget {
     this.maxSide = 360,
     this.preparing = false,
     this.showControls,
+    this.semanticsIdentifierForPosition,
   });
   final List<QrFrame> frames;
   final bool Function() isClosed;
   final String label;
   final double maxSide;
   final bool preparing;
+  final String Function(int position)? semanticsIdentifierForPosition;
 
   /// Overrides the default multipart-only control policy for a caller whose
   /// authoritative frame count is owned outside this widget.
@@ -70,6 +74,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
         return QrPresentationLayout(
           maxSide: side,
           plate: Semantics(
+            identifier: widget.semanticsIdentifierForPosition?.call(_index + 1),
             container: true,
             label: widget.preparing
                 ? ScreenCopy.preparingQr
@@ -173,26 +178,34 @@ class QrPlaybackControls extends StatelessWidget {
             spacing: HazeSpacing.xxs,
             runSpacing: HazeSpacing.xxs,
             children: [
-              TextButton.icon(
-                key: const ValueKey('qr-frame-play-pause'),
-                style: style,
-                onPressed: onTogglePlaying,
-                icon: Icon(playing ? Icons.pause : Icons.play_arrow),
-                label: Text(
-                  playing ? ScreenCopy.pause : ScreenCopy.play,
-                  semanticsLabel: playing
-                      ? ScreenCopy.pauseQr
-                      : ScreenCopy.playQr,
+              VaultIdentifiedSemantics(
+                identifier: playing
+                    ? VaultSemanticIds.qrPause
+                    : VaultSemanticIds.qrPlay,
+                child: TextButton.icon(
+                  key: const ValueKey('qr-frame-play-pause'),
+                  style: style,
+                  onPressed: onTogglePlaying,
+                  icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+                  label: Text(
+                    playing ? ScreenCopy.pause : ScreenCopy.play,
+                    semanticsLabel: playing
+                        ? ScreenCopy.pauseQr
+                        : ScreenCopy.playQr,
+                  ),
                 ),
               ),
-              TextButton.icon(
-                key: const ValueKey('qr-frame-next'),
-                style: style,
-                onPressed: onNext,
-                icon: const Icon(Icons.skip_next),
-                label: const Text(
-                  ScreenCopy.next,
-                  semanticsLabel: ScreenCopy.nextFrame,
+              VaultIdentifiedSemantics(
+                identifier: VaultSemanticIds.qrNextFrame,
+                child: TextButton.icon(
+                  key: const ValueKey('qr-frame-next'),
+                  style: style,
+                  onPressed: onNext,
+                  icon: const Icon(Icons.skip_next),
+                  label: const Text(
+                    ScreenCopy.next,
+                    semanticsLabel: ScreenCopy.nextFrame,
+                  ),
                 ),
               ),
             ],

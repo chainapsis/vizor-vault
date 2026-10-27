@@ -16,6 +16,7 @@ import 'support/custody_fakes.dart';
 import 'package:vault/ui/app_appearance_controller.dart';
 import 'package:vault/ui/app_appearance_sheet.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 class _Store implements AppAppearanceStore {
   AppAppearance value = AppAppearance.system;
@@ -142,89 +143,108 @@ void main() {
   testWidgets('pending theme ACK disables real and accessible option actions', (
     tester,
   ) async {
-    final store = _Store()..pending = Completer<void>();
-    final controller = AppAppearanceController(store);
-    await controller.load();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => showAppAppearanceSheet(context, controller),
-              child: const Text('Choose theme'),
+    final semanticsHandle = tester.ensureSemantics();
+    try {
+      final store = _Store()..pending = Completer<void>();
+      final controller = AppAppearanceController(store);
+      await controller.load();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                key: const ValueKey('open-theme-test-control'),
+                onPressed: () => showAppAppearanceSheet(context, controller),
+                child: const Text('Choose theme'),
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('Choose theme'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Dark'));
-    await tester.pump();
-    expect(controller.value, AppAppearance.system);
-    final light = find.widgetWithText(ListTile, 'Light');
-    final semantics = tester.getSemantics(light).getSemanticsData();
-    expect(semantics.flagsCollection.isEnabled, Tristate.isFalse);
-    expect(semantics.hasAction(SemanticsAction.tap), isFalse);
-    await tester.tap(find.text('Light'));
-    await tester.pump();
-    expect(store.writes, 1);
-    store.pending!.complete();
-    await tester.pumpAndSettle();
-    expect(controller.value, AppAppearance.dark);
-    await tester.pumpWidget(const SizedBox.shrink());
-    controller.dispose();
+      );
+      await tester.tap(find.byKey(const ValueKey('open-theme-test-control')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(VaultSemanticIds.settingsThemeDark),
+      );
+      await tester.pump();
+      expect(controller.value, AppAppearance.system);
+      final light = find.widgetWithText(ListTile, 'Light');
+      final semantics = tester.getSemantics(light).getSemanticsData();
+      expect(semantics.flagsCollection.isEnabled, Tristate.isFalse);
+      expect(semantics.hasAction(SemanticsAction.tap), isFalse);
+      await tester.tap(
+        find.bySemanticsIdentifier(VaultSemanticIds.settingsThemeLight),
+      );
+      await tester.pump();
+      expect(store.writes, 1);
+      store.pending!.complete();
+      await tester.pumpAndSettle();
+      expect(controller.value, AppAppearance.dark);
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    } finally {
+      semanticsHandle.dispose();
+    }
   });
 
   testWidgets('sheet applies explicit modes and System follows OS brightness', (
     tester,
   ) async {
-    final store = _Store();
-    final controller = AppAppearanceController(store);
-    await controller.load();
-    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
-    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-    await tester.pumpWidget(
-      ListenableBuilder(
-        listenable: controller,
-        builder: (context, _) => AppAppearanceScope(
-          controller: controller,
-          child: MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            darkTheme: buildAppTheme(Brightness.dark),
-            themeMode: controller.themeMode,
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: TextButton(
-                  onPressed: () => showAppAppearanceSheet(context, controller),
-                  child: const Text('Choose theme'),
+    final semanticsHandle = tester.ensureSemantics();
+    try {
+      final store = _Store();
+      final controller = AppAppearanceController(store);
+      await controller.load();
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      await tester.pumpWidget(
+        ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) => AppAppearanceScope(
+            controller: controller,
+            child: MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              darkTheme: buildAppTheme(Brightness.dark),
+              themeMode: controller.themeMode,
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: TextButton(
+                    key: const ValueKey('open-theme-test-control'),
+                    onPressed: () =>
+                        showAppAppearanceSheet(context, controller),
+                    child: const Text('Choose theme'),
+                  ),
                 ),
               ),
             ),
           ),
         ),
-      ),
-    );
-    Brightness rendered() =>
-        Theme.of(tester.element(find.byType(Scaffold).first)).brightness;
-    expect(rendered(), Brightness.light);
-    await tester.tap(find.text('Choose theme'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Dark'));
-    await tester.pumpAndSettle();
-    expect(rendered(), Brightness.dark);
-    expect(store.value, AppAppearance.dark);
-    await controller.select(AppAppearance.light);
-    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
-    await tester.pumpAndSettle();
-    expect(rendered(), Brightness.light);
-    await controller.select(AppAppearance.system);
-    await tester.pumpAndSettle();
-    expect(rendered(), Brightness.dark);
-    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
-    await tester.pumpAndSettle();
-    expect(rendered(), Brightness.light);
-    await tester.pumpWidget(const SizedBox.shrink());
-    controller.dispose();
+      );
+      Brightness rendered() =>
+          Theme.of(tester.element(find.byType(Scaffold).first)).brightness;
+      expect(rendered(), Brightness.light);
+      await tester.tap(find.byKey(const ValueKey('open-theme-test-control')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(VaultSemanticIds.settingsThemeDark),
+      );
+      await tester.pumpAndSettle();
+      expect(rendered(), Brightness.dark);
+      expect(store.value, AppAppearance.dark);
+      await controller.select(AppAppearance.light);
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      await tester.pumpAndSettle();
+      expect(rendered(), Brightness.light);
+      await controller.select(AppAppearance.system);
+      await tester.pumpAndSettle();
+      expect(rendered(), Brightness.dark);
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      await tester.pumpAndSettle();
+      expect(rendered(), Brightness.light);
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    } finally {
+      semanticsHandle.dispose();
+    }
   });
 }

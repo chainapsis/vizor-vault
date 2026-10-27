@@ -10,7 +10,9 @@ import 'package:vault/main.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
@@ -313,7 +315,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
-    await tester.tap(find.byTooltip('Settings').hitTestable());
+    await tester.tap(
+      vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
+    );
     await tester.pumpAndSettle();
     await precacheVisibleImages(tester);
     await tester.pumpAndSettle();

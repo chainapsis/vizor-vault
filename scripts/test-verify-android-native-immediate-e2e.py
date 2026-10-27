@@ -183,13 +183,17 @@ class AndroidNativeImmediateEvidenceTests(unittest.TestCase):
         self.assertIn('review.getLong("external_debit_zat")', visibility)
         for fact in (
             'revealFlutter("Network fee, ${formatZat(review.getLong("fee_zat"))} ZEC")',
-            'clickFlutter("Details for support")',
+            'clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)',
             'internal.forEach { output ->',
             'revealFlutter("Back to you, ${formatZat(output.getLong("amount_zat"))} ZEC")',
             'revealFlutter("Change pool, ${poolLabel(output.getString("pool"))}")',
             'revealFlutter("Full address, ${output.getString("address")}")',
         ):
             self.assertIn(fact, visibility)
+        # Successful review opens its transaction disclosure, not an error's
+        # support sheet. Keep the callback distinction explicit after P3.
+        self.assertNotIn('clickFlutter("Details for support")', visibility)
+        self.assertNotIn('clickFlutter(FlutterControlId.REVIEW_SUPPORT_DETAILS)', visibility)
         self.assertIn("nativeImmediateTargetAmount(reviewPacket)", instrumentation)
 
     def test_accepts_fee_only_debit_and_full_owned_internal_target(self):

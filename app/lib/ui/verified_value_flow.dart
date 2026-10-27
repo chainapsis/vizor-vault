@@ -5,6 +5,8 @@ import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'task_components.dart';
 import 'review_route.dart';
+import 'vault_semantic_ids.dart';
+import 'vault_identified_semantics.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 
@@ -91,10 +93,12 @@ class VerifiedValueFlow extends StatelessWidget {
     super.key,
     required this.facts,
     this.supportDetails,
+    this.detailsSemanticsIdentifier,
     this.compact = false,
   });
   final VerifiedValueFlowFacts facts;
   final Widget? supportDetails;
+  final String? detailsSemanticsIdentifier;
   final bool compact;
 
   @override
@@ -188,6 +192,7 @@ class VerifiedValueFlow extends StatelessWidget {
           SizedBox(height: compact ? HazeSpacing.xxs : HazeSpacing.lg),
           Semantics(
             key: const ValueKey('verified-value-source'),
+            identifier: VaultSemanticIds.reviewSource,
             container: true,
             label: ScreenCopy.sourceSemantics(
               facts.source.accountLabel,
@@ -276,10 +281,12 @@ class VerifiedValueFlow extends StatelessWidget {
           if (facts.externalDebitZat case final debit?)
             HazeFactRow(
               label: ScreenCopy.totalLeaving(facts.source.accountLabel),
+              semanticsIdentifier: VaultSemanticIds.reviewTotalDebit,
               valueChild: HazeAmountText(debit, style: HazeType.value),
             ),
           HazeDetailsRow(
             label: ScreenCopy.transactionDetails,
+            semanticsIdentifier: detailsSemanticsIdentifier,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -331,14 +338,18 @@ class VerifiedValueFlow extends StatelessWidget {
                   if (output.ownershipNote case final note?) Text(note),
                   if (output.address case final address?
                       when output.ownership == VerifiedOutputOwnership.retained)
-                    HazeChunkedValue(
-                      address,
-                      semanticsLabel: ScreenCopy.fullAddress(address),
+                    VaultIdentifiedSemantics(
+                      identifier: VaultSemanticIds.reviewOutputAddress(i),
+                      child: HazeChunkedValue(
+                        address,
+                        semanticsLabel: ScreenCopy.fullAddress(address),
+                      ),
                     ),
                   if (output.memo case final memo?) ...[
                     const Text(ScreenCopy.rawMemoBytes),
                     ReviewMemoBytes(
                       rawHex: memo.rawHex,
+                      outputIndex: i,
                       key: ValueKey('verified-value-output-memo-bytes-$i'),
                     ),
                   ],
@@ -378,6 +389,7 @@ class VerifiedRecipient extends StatelessWidget {
       children: [
         Semantics(
           key: ValueKey('verified-value-output-summary-$index'),
+          identifier: VaultSemanticIds.reviewOutputSummary(index),
           label: ScreenCopy.amountSemantics(
             count == 1
                 ? ScreenCopy.toRecipient
@@ -396,6 +408,7 @@ class VerifiedRecipient extends StatelessWidget {
           Semantics(
             container: true,
             explicitChildNodes: true,
+            identifier: VaultSemanticIds.reviewOutputPool(index),
             label: output.poolLabel == null
                 ? null
                 : ScreenCopy.poolSemantics(
@@ -412,17 +425,20 @@ class VerifiedRecipient extends StatelessWidget {
           ),
         if (output.ownershipNote case final note?) Text(note),
         if (output.address case final address?)
-          Container(
-            key: ValueKey('verified-value-output-address-$index'),
-            margin: const EdgeInsets.only(top: 6),
-            padding: EdgeInsets.all(compact ? 8 : 12),
-            decoration: BoxDecoration(
-              color: context.groupedSurface,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: HazeChunkedValue(
-              address,
-              semanticsLabel: ScreenCopy.fullAddress(address),
+          VaultIdentifiedSemantics(
+            identifier: VaultSemanticIds.reviewOutputAddress(index),
+            child: Container(
+              key: ValueKey('verified-value-output-address-$index'),
+              margin: const EdgeInsets.only(top: 6),
+              padding: EdgeInsets.all(compact ? 8 : 12),
+              decoration: BoxDecoration(
+                color: context.groupedSurface,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: HazeChunkedValue(
+                address,
+                semanticsLabel: ScreenCopy.fullAddress(address),
+              ),
             ),
           ),
         if (output.memo case final memo?)
@@ -449,9 +465,10 @@ class VerifiedRecipient extends StatelessWidget {
 
 /// Keeps the exact memo available while folding only its trailing zero padding.
 class ReviewMemoBytes extends StatelessWidget {
-  const ReviewMemoBytes({super.key, required this.rawHex});
+  const ReviewMemoBytes({super.key, required this.rawHex, this.outputIndex});
 
   final String rawHex;
+  final int? outputIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -487,16 +504,21 @@ class ReviewMemoBytes extends StatelessWidget {
             ],
           ),
         ),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          title: Text(ScreenCopy.showAllMemoBytes(byteCount)),
-          children: [
-            HazeChunkedValue(
-              rawHex,
-              key: const ValueKey('review-memo-bytes-full'),
-              semanticsLabel: ScreenCopy.rawMemoBytesSemantics(rawHex),
-            ),
-          ],
+        VaultIdentifiedSemantics(
+          identifier: outputIndex == null
+              ? VaultSemanticIds.reviewMemoExpand
+              : VaultSemanticIds.reviewOutputMemoExpand(outputIndex!),
+          child: ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(ScreenCopy.showAllMemoBytes(byteCount)),
+            children: [
+              HazeChunkedValue(
+                rawHex,
+                key: const ValueKey('review-memo-bytes-full'),
+                semanticsLabel: ScreenCopy.rawMemoBytesSemantics(rawHex),
+              ),
+            ],
+          ),
         ),
       ],
     );

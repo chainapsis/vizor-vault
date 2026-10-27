@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'vault_identified_semantics.dart';
+import 'vault_semantic_ids.dart';
 
 /// A one-shot reveal of public Home after confirmed native vault persistence.
 /// The caller replaces private routes directly; this widget keeps no old page.
@@ -145,23 +147,26 @@ class _VaultEntryTransitionState extends State<VaultEntryTransition>
                     alignment: Alignment.bottomRight,
                     child: SafeArea(
                       minimum: const EdgeInsets.all(16),
-                      child: TextButton(
-                        onPressed: _finish,
-                        style: TextButton.styleFrom(
-                          backgroundColor: Theme.of(context)
-                              .scaffoldBackgroundColor
-                              .withValues(alpha: .95),
-                          side: BorderSide(
-                            color: Theme.of(context).colorScheme.outline,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              HazeRadii.control,
+                      child: VaultIdentifiedSemantics(
+                        identifier: VaultSemanticIds.actionContinue,
+                        child: TextButton(
+                          onPressed: _finish,
+                          style: TextButton.styleFrom(
+                            backgroundColor: Theme.of(context)
+                                .scaffoldBackgroundColor
+                                .withValues(alpha: .95),
+                            side: BorderSide(
+                              color: Theme.of(context).colorScheme.outline,
                             ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                HazeRadii.control,
+                              ),
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
                           ),
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: const Text(ScreenCopy.continueAction),
                         ),
-                        child: const Text(ScreenCopy.continueAction),
                       ),
                     ),
                   ),

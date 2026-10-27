@@ -7,6 +7,8 @@ import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'scroll_affordance.dart';
+import 'vault_identified_semantics.dart';
+import 'vault_semantic_ids.dart';
 
 enum HazeButtonKind { primary, secondary, destructive }
 
@@ -17,33 +19,41 @@ class HazeButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.kind = HazeButtonKind.primary,
+    this.semanticsIdentifier,
   });
   final String label;
   final VoidCallback? onPressed;
   final HazeButtonKind kind;
+  final String? semanticsIdentifier;
 
   @override
-  Widget build(BuildContext context) => switch (kind) {
-    HazeButtonKind.secondary => TextButton(
-      style: TextButton.styleFrom(
-        minimumSize: const Size.fromHeight(HazeSizing.action),
+  Widget build(BuildContext context) {
+    final button = switch (kind) {
+      HazeButtonKind.secondary => TextButton(
+        style: TextButton.styleFrom(
+          minimumSize: const Size.fromHeight(HazeSizing.action),
+        ),
+        onPressed: onPressed,
+        child: Text(label, textAlign: TextAlign.center),
       ),
-      onPressed: onPressed,
-      child: Text(label, textAlign: TextAlign.center),
-    ),
-    HazeButtonKind.primary => FilledButton(
-      onPressed: onPressed,
-      child: Text(label, textAlign: TextAlign.center),
-    ),
-    HazeButtonKind.destructive => FilledButton(
-      style: FilledButton.styleFrom(
-        backgroundColor: Theme.of(context).colorScheme.error,
-        foregroundColor: Theme.of(context).colorScheme.onError,
+      HazeButtonKind.primary => FilledButton(
+        onPressed: onPressed,
+        child: Text(label, textAlign: TextAlign.center),
       ),
-      onPressed: onPressed,
-      child: Text(label, textAlign: TextAlign.center),
-    ),
-  };
+      HazeButtonKind.destructive => FilledButton(
+        style: FilledButton.styleFrom(
+          backgroundColor: Theme.of(context).colorScheme.error,
+          foregroundColor: Theme.of(context).colorScheme.onError,
+        ),
+        onPressed: onPressed,
+        child: Text(label, textAlign: TextAlign.center),
+      ),
+    };
+    return VaultIdentifiedSemantics(
+      identifier: semanticsIdentifier,
+      child: button,
+    );
+  }
 }
 
 /// One status hierarchy for recoverable failures and blocked actions.
@@ -83,7 +93,11 @@ class HazeStatusPanel extends StatelessWidget {
         secondary,
       ],
       if (supportDetails case final details?)
-        HazeDetailsRow(label: ScreenCopy.detailsForSupport, child: details),
+        HazeDetailsRow(
+          label: ScreenCopy.detailsForSupport,
+          semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
+          child: details,
+        ),
     ];
     if (centerContent) {
       return HazeShortStatusLayout(
@@ -209,16 +223,19 @@ Future<T?> showHazeDetailsSheet<T>(
                               style: Theme.of(context).textTheme.titleLarge,
                             ),
                           ),
-                          IconButton(
-                            tooltip: ScreenCopy.close,
-                            onPressed: dismissible
-                                ? () {
-                                    if (canDismiss?.call() ?? true) {
-                                      Navigator.of(context).pop();
+                          VaultIdentifiedSemantics(
+                            identifier: VaultSemanticIds.actionClose,
+                            child: IconButton(
+                              tooltip: ScreenCopy.close,
+                              onPressed: dismissible
+                                  ? () {
+                                      if (canDismiss?.call() ?? true) {
+                                        Navigator.of(context).pop();
+                                      }
                                     }
-                                  }
-                                : null,
-                            icon: const Icon(Icons.close_rounded),
+                                  : null,
+                              icon: const Icon(Icons.close_rounded),
+                            ),
                           ),
                         ],
                       ),
@@ -265,13 +282,20 @@ class _SheetDismissalEntry<T> extends PopEntry<T> {
 }
 
 class HazeDetailsRow extends StatelessWidget {
-  const HazeDetailsRow({super.key, required this.label, required this.child});
+  const HazeDetailsRow({
+    super.key,
+    required this.label,
+    required this.child,
+    this.semanticsIdentifier,
+  });
   final String label;
   final Widget child;
+  final String? semanticsIdentifier;
 
   @override
   Widget build(BuildContext context) => HazeSettingsRow(
     label: label,
+    semanticsIdentifier: semanticsIdentifier,
     onTap: () =>
         showHazeDetailsSheet<void>(context, title: label, child: child),
   );
@@ -429,6 +453,7 @@ class HazeSettingsRow extends StatelessWidget {
     this.destructive = false,
     this.showChevron,
     this.trailing,
+    this.semanticsIdentifier,
   });
   final String label;
   final String? value;
@@ -438,14 +463,21 @@ class HazeSettingsRow extends StatelessWidget {
   final VoidCallback? onTap;
   final bool destructive;
   final Widget? trailing;
+  final String? semanticsIdentifier;
 
   /// Retains the action marker while a temporary input fence disables the row.
   final bool? showChevron;
 
   @override
-  Widget build(BuildContext context) => onTap == null && showChevron == true
-      ? Semantics(button: true, enabled: false, child: _content(context))
-      : _content(context);
+  Widget build(BuildContext context) {
+    final content = onTap == null && showChevron == true
+        ? Semantics(button: true, enabled: false, child: _content(context))
+        : _content(context);
+    return VaultIdentifiedSemantics(
+      identifier: semanticsIdentifier,
+      child: content,
+    );
+  }
 
   Widget _content(BuildContext context) => Material(
     color: Colors.transparent,

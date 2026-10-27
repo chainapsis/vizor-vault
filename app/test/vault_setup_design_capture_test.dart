@@ -10,11 +10,13 @@ import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_problem.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/phrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -119,7 +121,11 @@ void main() {
               : 'Details for support';
           await tester.scrollUntilVisible(find.text(label), 200);
           await tester.pumpAndSettle();
-          await tester.tap(find.text(label));
+          await tester.tap(
+            scene == 'phrase-support'
+                ? vaultControl(VaultSemanticIds.reviewSupportDetails)
+                : find.text(label),
+          );
           await tester.pumpAndSettle();
           expect(find.byType(BottomSheet), findsOneWidget);
           if (scene == 'protection-details') {

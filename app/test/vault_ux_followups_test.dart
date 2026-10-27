@@ -20,7 +20,9 @@ import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_problem_details.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/retirement_fakes.dart';
@@ -199,7 +201,7 @@ void main() {
         'Open Vault Settings',
         'Close request',
       ]);
-      await tester.tap(find.text('Close request'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionCloseRequest));
       await tester.pumpAndSettle();
 
       shared.onStart = (_) async =>
@@ -211,7 +213,7 @@ void main() {
         'Open Settings',
         'Close request',
       ]);
-      await tester.tap(find.text('Open Settings'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionOpenSettings));
       await tester.pumpAndSettle();
 
       expect(applicationSettings.calls, 1);
@@ -366,9 +368,9 @@ void main() {
       await tester.tap(protectionRow.hitTestable());
       await tester.pumpAndSettle();
       await capture('protection', ['Protection details']);
-      await tester.tap(find.byTooltip('Close'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Back'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionBack));
       await tester.pumpAndSettle();
       app.openRetirement();
       await tester.pumpAndSettle();
@@ -481,7 +483,7 @@ void main() {
         primaryControls: ['Check again', 'Details for support'],
         devicePixelRatio: 3,
       );
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
       expect(find.text('Code: IOS-A04'), findsOneWidget);
       await tester.ensureVisible(find.text('Code: IOS-A04'));
@@ -494,7 +496,7 @@ void main() {
         primaryControls: ['Details for support'],
         devicePixelRatio: 3,
       );
-      await tester.tap(find.byTooltip('Close'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();
       app.openRecoveryGuide(topic: RecoveryTopic.deviceFault);
       await tester.pumpAndSettle();
@@ -505,7 +507,9 @@ void main() {
         alignment: 0.5,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Details for support').hitTestable());
+      await tester.tap(
+        vaultControl(VaultSemanticIds.reviewSupportDetails).hitTestable(),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Code: IOS-A04'), findsOneWidget);
       await tester.ensureVisible(find.text('Code: IOS-A04'));
@@ -607,7 +611,7 @@ void main() {
       );
       expect(find.textContaining('APP-I01'), findsNothing);
       expect(find.bySemanticsLabel(RegExp('Code:')), findsNothing);
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
       expect(find.text('Code: APP-I01'), findsOneWidget);
     } finally {
@@ -656,7 +660,7 @@ void main() {
     expect(find.textContaining('protected-attributes'), findsNothing);
     expect(find.textContaining('APP-I05'), findsNothing);
 
-    await tester.tap(find.text('Details for support'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
     await tester.pumpAndSettle();
     expect(
       find.text('Phrase error code: vault_custody_corrupt'),
@@ -701,7 +705,7 @@ void main() {
       expect(find.text('Details for support'), findsOneWidget);
       expect(find.textContaining('vault_denied'), findsNothing);
       expect(find.textContaining('protected-read'), findsNothing);
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
       expect(find.text('Vault inspection error: vault_denied'), findsOneWidget);
       expect(
@@ -728,7 +732,7 @@ void main() {
       );
       expect(find.text('Details for support'), findsOneWidget);
       expect(find.textContaining('IOS-K03'), findsNothing);
-      await tester.tap(find.text('Details for support'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
       expect(find.text('Vault inspection error: IOS-K03'), findsOneWidget);
     },

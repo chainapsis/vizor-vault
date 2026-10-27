@@ -4,6 +4,9 @@ import 'dart:ui' show SemanticsAction;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/reveal_consent.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
+
+import 'support/vault_semantic_finders.dart';
 
 Widget _host(Future<void> Function() approve) => MaterialApp(
   home: RevealConsent(
@@ -19,6 +22,8 @@ Widget _host(Future<void> Function() approve) => MaterialApp(
     onApproved: approve,
     onCancel: () {},
     details: const Text('Public fixture guidance.'),
+    approvalSemanticsIdentifier: VaultSemanticIds.phraseApprove,
+    cancelSemanticsIdentifier: VaultSemanticIds.phraseClose,
   ),
 );
 
@@ -34,7 +39,7 @@ void main() {
         if (approvals == 1) await pending.future;
       }),
     );
-    final slide = find.semantics.byLabel('Slide to view words');
+    final slide = vaultSemanticsControl(VaultSemanticIds.phraseApprove);
     tester.semantics.tap(slide);
     await tester.pump();
     // A repeated assistive action must remain inert while already consumed.
@@ -63,7 +68,7 @@ void main() {
         return pending.future;
       }),
     );
-    tester.semantics.tap(find.semantics.byLabel('Slide to view words'));
+    tester.semantics.tap(vaultSemanticsControl(VaultSemanticIds.phraseApprove));
     await tester.pump();
     await tester.pumpWidget(const SizedBox.shrink());
     pending.complete();

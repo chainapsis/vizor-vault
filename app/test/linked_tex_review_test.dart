@@ -6,7 +6,9 @@ import 'package:vault/data/spend_review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/linked_tex_review_body.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 import 'support/linked_tex_fixtures.dart';
 
@@ -112,6 +114,8 @@ void main() {
             child: LinkedTexReviewBody(
               review: review,
               accountName: accountName,
+              detailsSemanticsIdentifier:
+                  VaultSemanticIds.reviewTransactionDetails,
             ),
           ),
         ),
@@ -138,7 +142,7 @@ void main() {
     expect(fee, findsOneWidget);
 
     await tester.ensureVisible(find.text('Transaction details'));
-    await tester.tap(find.text('Transaction details'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Two linked transactions'), findsOneWidget);
     expect(find.text('Funding fee'), findsOneWidget);

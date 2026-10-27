@@ -100,11 +100,14 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
     ])
     let heading = label(IOSNativeCopy.passphraseTitle, size: 28, weight: "SemiBold")
+    heading.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseScreen
     heading.accessibilityTraits.insert(.header)
     column.addArrangedSubview(heading)
     column.addArrangedSubview(label(IOSNativeCopy.passphraseExplanation))
     configure(first, label: IOSNativeCopy.passphrase, placeholder: IOSNativeCopy.enterPassphrase)
     configure(confirmation, label: IOSNativeCopy.confirmPassphrase, placeholder: IOSNativeCopy.enterPassphraseAgain)
+    first.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseInput
+    confirmation.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseConfirmation
     column.addArrangedSubview(firstGroup)
     column.addArrangedSubview(confirmationGroup)
     errorLabel.numberOfLines = 0
@@ -115,6 +118,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     column.addArrangedSubview(errorLabel)
     submitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
     cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+    submitButton.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseOpen
+    cancelButton.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseCancel
     submitButton.addAction(UIAction { [weak self] _ in
       guard let self else { return }
       self.retryOnly ? self.retryAuthentication() : self.submit()

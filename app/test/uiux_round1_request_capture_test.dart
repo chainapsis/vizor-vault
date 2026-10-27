@@ -22,7 +22,9 @@ import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/review_route.dart' show ReviewMotion;
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/approval_caption_visibility.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart'
@@ -1090,7 +1092,7 @@ void main() {
             '${scene.shieldingInputs} transparent input(s) in one transaction / support details',
             note: 'Actual production shielding support sheet; input counts and the owned Shielded output are visible, individual source addresses are not disclosed by this model.',
           );
-          await tester.tap(find.byTooltip('Close').last);
+          await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
           await tester.pumpAndSettle();
           expect(find.byType(BottomSheet), findsNothing);
         }
@@ -1106,7 +1108,7 @@ void main() {
             scene.round == 0 ? 'voting-multi-bundle' : '${scene.id}-details',
             'expanded voting support facts and all bundle members',
           );
-          await tester.tap(find.byTooltip('Close').last);
+          await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
           await tester.pumpAndSettle();
           expect(find.byType(BottomSheet), findsNothing);
         }
@@ -1161,7 +1163,13 @@ void main() {
           note: 'Actual response UI; non-blank frozen public native-vault QR illustrates geometry, not a generated response or successful native signature for this request. Auto-close off.',
         );
         final continues = rig.app.requests.responseHasNextRound;
-        await tester.tap(find.text(continues ? 'Scan next request' : 'Done'));
+        await tester.tap(
+          vaultControl(
+            continues
+                ? VaultSemanticIds.actionScanNextRequest
+                : VaultSemanticIds.responseDone,
+          ),
+        );
         await _pump(tester);
         expect(rig.app.requests.hasUnconfirmedResponse, isFalse);
         if (continues) {

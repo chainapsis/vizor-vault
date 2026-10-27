@@ -10,6 +10,8 @@ import 'haze_components.dart';
 import 'verified_value_flow.dart';
 import 'review_route.dart';
 import 'task_components.dart';
+import 'vault_identified_semantics.dart';
+import 'vault_semantic_ids.dart';
 
 class SigningRoundReviewBody extends StatelessWidget {
   const SigningRoundReviewBody({
@@ -17,10 +19,12 @@ class SigningRoundReviewBody extends StatelessWidget {
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
     this.showSigningAccount = true,
+    this.detailsSemanticsIdentifier,
   });
   final NativeSigningRoundReview review;
   final AccountDisplayName accountName;
   final bool showSigningAccount;
+  final String? detailsSemanticsIdentifier;
   @override
   Widget build(BuildContext context) {
     if (review.voting case final voting?) {
@@ -30,6 +34,7 @@ class SigningRoundReviewBody extends StatelessWidget {
         requestCount: review.roundCount,
         accountName: accountName,
         showSigningAccount: showSigningAccount,
+        detailsSemanticsIdentifier: detailsSemanticsIdentifier,
       );
     }
     if (review.members.length == 1) {
@@ -47,6 +52,7 @@ class SigningRoundReviewBody extends StatelessWidget {
             accountName: accountName,
             showSigningAccount: showSigningAccount,
             actionOverride: multiRoundMove ? ScreenCopy.move : null,
+            detailsSemanticsIdentifier: detailsSemanticsIdentifier,
           ),
           if (review.intermediates.isNotEmpty)
             _RoundDependencies(review: review),
@@ -165,6 +171,7 @@ class SigningRoundReviewBody extends StatelessWidget {
           ],
         HazeDetailsRow(
           label: ScreenCopy.transactionDetails,
+          semanticsIdentifier: detailsSemanticsIdentifier,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -283,6 +290,7 @@ class _RoundDependencies extends StatelessWidget {
   @override
   Widget build(BuildContext context) => HazeDetailsRow(
     label: ScreenCopy.linkedTransactionDetails,
+    semanticsIdentifier: VaultSemanticIds.reviewLinkedTransactionDetails,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -309,11 +317,13 @@ class _VotingRoundReviewBody extends StatelessWidget {
     required this.requestCount,
     required this.accountName,
     required this.showSigningAccount,
+    required this.detailsSemanticsIdentifier,
   });
   final NativeVotingRoundContent review;
   final int requestIndex, requestCount;
   final AccountDisplayName accountName;
   final bool showSigningAccount;
+  final String? detailsSemanticsIdentifier;
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -353,6 +363,7 @@ class _VotingRoundReviewBody extends StatelessWidget {
       ),
       HazeDetailsRow(
         label: ScreenCopy.delegationDetails,
+        semanticsIdentifier: detailsSemanticsIdentifier,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -396,6 +407,7 @@ class SpendReviewBody extends StatelessWidget {
     this.showDebit = true,
     this.showSigningAccount = true,
     this.actionOverride,
+    this.detailsSemanticsIdentifier,
   });
 
   final SpendReview review;
@@ -403,6 +415,7 @@ class SpendReviewBody extends StatelessWidget {
   final bool showValueFlow;
   final bool showResult, showFee, showDebit, showSigningAccount;
   final String? actionOverride;
+  final String? detailsSemanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
@@ -446,6 +459,7 @@ class SpendReviewBody extends StatelessWidget {
           if (showValueFlow) ...[
             VerifiedValueFlow(
               compact: !showSigningAccount,
+              detailsSemanticsIdentifier: detailsSemanticsIdentifier,
               supportDetails: _Section(
                 children: [
                   if (!showFee)
@@ -476,37 +490,40 @@ class SpendReviewBody extends StatelessWidget {
                     const Text(ScreenCopy.scheduleDetail),
                   ],
                   const SizedBox(height: HazeSpacing.sm),
-                  ExpansionTile(
-                    key: const ValueKey('spend-funding-details'),
-                    tilePadding: EdgeInsets.zero,
-                    title: const Text(ScreenCopy.howFunded),
-                    children: [
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(_requiredInputCount(review)),
-                            for (final balance in activePoolBalances) ...[
-                              _SupportAmount(
-                                label: ScreenCopy.poolInputs(
-                                  _poolLabel(balance.pool),
+                  VaultIdentifiedSemantics(
+                    identifier: VaultSemanticIds.reviewFundingDetails,
+                    child: ExpansionTile(
+                      key: const ValueKey('spend-funding-details'),
+                      tilePadding: EdgeInsets.zero,
+                      title: const Text(ScreenCopy.howFunded),
+                      children: [
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(_requiredInputCount(review)),
+                              for (final balance in activePoolBalances) ...[
+                                _SupportAmount(
+                                  label: ScreenCopy.poolInputs(
+                                    _poolLabel(balance.pool),
+                                  ),
+                                  amount: balance.inputZat,
                                 ),
-                                amount: balance.inputZat,
-                              ),
-                              _SupportAmount(
-                                label: ScreenCopy.poolOutputs(
-                                  _poolLabel(balance.pool),
+                                _SupportAmount(
+                                  label: ScreenCopy.poolOutputs(
+                                    _poolLabel(balance.pool),
+                                  ),
+                                  amount: balance.outputZat,
                                 ),
-                                amount: balance.outputZat,
-                              ),
-                              _PoolNet(balance: balance),
+                                _PoolNet(balance: balance),
+                              ],
+                              const Text(ScreenCopy.poolNetDetail),
                             ],
-                            const Text(ScreenCopy.poolNetDetail),
-                          ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   const SizedBox(height: HazeSpacing.sm),
                   _HashFact(

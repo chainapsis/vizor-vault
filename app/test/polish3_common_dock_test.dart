@@ -11,7 +11,9 @@ import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/design_tokens.dart';
 import 'package:vault/data/review.dart' show formatZat;
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
 import 'support/approval_caption_visibility.dart';
 
@@ -99,6 +101,8 @@ void main() {
               compactLabel: 'Send',
               onCompleted: () => completions++,
               onCancel: () => cancellations++,
+              approvalSemanticsIdentifier: VaultSemanticIds.reviewApprove,
+              cancelSemanticsIdentifier: VaultSemanticIds.requestCancel,
             ),
           ),
         );
@@ -136,7 +140,9 @@ void main() {
         await tester.pumpWidget(subject('assistive'));
         await tester.pump();
         checkIntent();
-        tester.semantics.tap(find.semantics.byLabel(full));
+        tester.semantics.tap(
+          vaultSemanticsControl(VaultSemanticIds.reviewApprove),
+        );
         await tester.pumpAndSettle();
         expect(completions, 2);
         await tester.tap(find.byKey(const ValueKey('review-cancel-request')));

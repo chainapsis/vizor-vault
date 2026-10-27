@@ -6,6 +6,7 @@ import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'task_components.dart';
+import 'vault_semantic_ids.dart';
 
 const _sharedScanGeometryMessage = ScreenCopy.sharedScanGuidance;
 const _sharedScanProgressHeight = 6.0;
@@ -39,62 +40,67 @@ class SharedScanPresentation extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final compactHeight = usesCompactConsentLayout(context);
-    return Scaffold(
-      appBar: hazeAppBar(
-        context,
-        title: compactHeight
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(ScreenCopy.scanRequest),
-                  ExcludeSemantics(
-                    child: SizedBox(
-                      key: const ValueKey('shared-scan-context-slot'),
-                      width: double.infinity,
-                      child: Text(
-                        contextLabel ?? ' ',
-                        maxLines: 1,
-                        style: Theme.of(context).textTheme.labelSmall,
+    return Semantics(
+      identifier: VaultSemanticIds.screenRequestScan,
+      container: true,
+      child: Scaffold(
+        appBar: hazeAppBar(
+          context,
+          title: compactHeight
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(ScreenCopy.scanRequest),
+                    ExcludeSemantics(
+                      child: SizedBox(
+                        key: const ValueKey('shared-scan-context-slot'),
+                        width: double.infinity,
+                        child: Text(
+                          contextLabel ?? ' ',
+                          maxLines: 1,
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              )
-            : const Text(ScreenCopy.scanRequest),
-        trailing: trailing,
-      ),
-      body: SafeArea(
-        child: HazePage(
-          verticalInset: compactHeight ? 0 : HazeSpacing.md,
-          child: LayoutBuilder(
-            builder: (context, bounds) => SingleChildScrollView(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: bounds.maxHeight),
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: SharedScanViewport(
-                    maxSide: bounds.maxWidth,
-                    maxHeight: bounds.maxHeight,
-                    compactHeight: compactHeight,
-                    camera: camera,
-                    message: message,
-                    contextLabel: contextLabel,
-                    progress: progress,
-                    verifying: verifying,
+                  ],
+                )
+              : const Text(ScreenCopy.scanRequest),
+          trailing: trailing,
+        ),
+        body: SafeArea(
+          child: HazePage(
+            verticalInset: compactHeight ? 0 : HazeSpacing.md,
+            child: LayoutBuilder(
+              builder: (context, bounds) => SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: bounds.maxHeight),
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: SharedScanViewport(
+                      maxSide: bounds.maxWidth,
+                      maxHeight: bounds.maxHeight,
+                      compactHeight: compactHeight,
+                      camera: camera,
+                      message: message,
+                      contextLabel: contextLabel,
+                      progress: progress,
+                      verifying: verifying,
+                    ),
                   ),
                 ),
               ),
             ),
           ),
         ),
-      ),
-      bottomNavigationBar: HazeActionDock(
-        key: const ValueKey('shared-scan-action-dock'),
-        child: HazeButton(
-          label: ScreenCopy.cancel,
-          kind: HazeButtonKind.secondary,
-          onPressed: cancelEnabled ? onCancel : null,
+        bottomNavigationBar: HazeActionDock(
+          key: const ValueKey('shared-scan-action-dock'),
+          child: HazeButton(
+            label: ScreenCopy.cancel,
+            kind: HazeButtonKind.secondary,
+            onPressed: cancelEnabled ? onCancel : null,
+            semanticsIdentifier: VaultSemanticIds.requestCancel,
+          ),
         ),
       ),
     );

@@ -21,7 +21,9 @@ import 'package:vault/ui/app_appearance_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'account_name_editor_test.dart' show EditorStore;
 import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
@@ -383,17 +385,17 @@ void main() {
         await t.pump();
       }
 
-      Future<void> openRow(String label) async {
+      Future<void> openRow(String label, String identifier) async {
         await t.scrollUntilVisible(find.text(label), 160);
         await t.ensureVisible(find.text(label));
         await t.pump();
-        await t.tap(find.text(label));
+        await t.tap(vaultControl(identifier));
         await t.pumpAndSettle();
         expect(find.byType(BottomSheet), findsOneWidget);
       }
 
       Future<void> closeSheet() async {
-        await t.tap(find.byTooltip('Close').last);
+        await t.tap(vaultControl(VaultSemanticIds.actionClose).last);
         await t.pumpAndSettle();
       }
 
@@ -401,12 +403,12 @@ void main() {
       app.selectSection(AppSection.settings);
       await t.pumpAndSettle();
       await snapshot('settings', 'selected-06');
-      await openRow('Theme');
+      await openRow('Theme', VaultSemanticIds.settingsTheme);
       await snapshot('settings-theme-sheet', 'open', sheet: true);
       appearanceStore.pending = Completer<void>();
       appearanceStore.fails = true;
       await t.ensureVisible(find.text('System'));
-      await t.tap(find.text('System'));
+      await t.tap(vaultControl(VaultSemanticIds.settingsThemeSystem));
       await t.pump();
       await snapshot('settings-theme-sheet', 'saving', sheet: true);
       appearanceStore.pending!.complete();
@@ -416,7 +418,7 @@ void main() {
       appearanceStore.fails = false;
       t.platformDispatcher.platformBrightnessTestValue = view.brightness;
       await t.ensureVisible(find.text('System'));
-      await t.tap(find.text('System'));
+      await t.tap(vaultControl(VaultSemanticIds.settingsThemeSystem));
       await t.pumpAndSettle();
       expect(appearance.value, AppAppearance.system);
       expect(
@@ -425,7 +427,7 @@ void main() {
       );
       await snapshot('settings', 'theme-system-saved');
 
-      await openRow('Name');
+      await openRow('Name', VaultSemanticIds.settingsName);
       await snapshot('settings-name-edit', 'open', sheet: true);
       await t.enterText(find.byType(TextField), 'Travel wallet');
       await snapshot(
@@ -451,10 +453,10 @@ void main() {
       await t.pumpAndSettle();
       await t.pump();
       await t.pumpAndSettle();
-      await openRow('Name');
+      await openRow('Name', VaultSemanticIds.settingsName);
       await snapshot('settings-name-edit', 'reopened-saved', sheet: true);
       await closeSheet();
-      await openRow('Profile image');
+      await openRow('Profile image', VaultSemanticIds.settingsProfileImage);
       await snapshot('settings-avatar-picker', 'open-06', sheet: true);
       for (final avatar in AccountAvatar.values) {
         final choice = find.byKey(ValueKey('avatar-choice-${avatar.id}'));

@@ -17,11 +17,13 @@ import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_problem.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 import 'support/request_fakes.dart';
 import 'support/retirement_fakes.dart';
 
@@ -126,7 +128,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         if (scene == 'name') {
-          await tester.tap(find.text('Name'));
+          await tester.tap(vaultControl(VaultSemanticIds.settingsName));
           await tester.pumpAndSettle();
           await tester.enterText(find.byType(TextField), 'Travel');
           await tester.pumpAndSettle();

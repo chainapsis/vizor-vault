@@ -11,7 +11,9 @@ import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
@@ -152,7 +154,9 @@ void main() {
 
         await tester.ensureVisible(find.text('Scan request'));
         await _pumpSharedRoute(tester);
-        await tester.tap(find.text('Scan request').hitTestable());
+        await tester.tap(
+          vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+        );
         await _pumpSharedRoute(tester);
         unified.emitCandidate();
         await _pumpSharedRoute(tester);
@@ -168,7 +172,9 @@ void main() {
         expect(find.text('Review payment'), findsOneWidget);
 
         final semantics = tester.ensureSemantics();
-        tester.semantics.tap(find.semantics.byLabel('Slide to send 0.002 ZEC'));
+        tester.semantics.tap(
+          vaultSemanticsControl(VaultSemanticIds.reviewApprove),
+        );
         semantics.dispose();
         await _pumpSharedRoute(tester);
         expect(service.approvals, [firstId]);
@@ -182,7 +188,7 @@ void main() {
         expect(find.byType(LazyQrFramePlayer), findsOneWidget);
         expect(find.text('Done').hitTestable(), findsOneWidget);
 
-        await tester.tap(find.text('Done'));
+        await tester.tap(vaultControl(VaultSemanticIds.responseDone));
         await _pumpSharedRoute(tester);
         expect(find.text('Ready to sign'), findsOneWidget);
         expect(find.text('Show response again'), findsNothing);
@@ -215,7 +221,9 @@ void main() {
 
         await tester.ensureVisible(find.text('Scan request'));
         await _pumpSharedRoute(tester);
-        await tester.tap(find.text('Scan request').hitTestable());
+        await tester.tap(
+          vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+        );
         await _pumpSharedRoute(tester);
         unified.emitCandidate();
         await _pumpSharedRoute(tester);
@@ -227,7 +235,7 @@ void main() {
           find.text('Response shown. Finish in your wallet app.'),
           findsNothing,
         );
-        await tester.tap(find.text('Cancel'));
+        await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
         await _pumpSharedRoute(tester);
         expect(find.text('Ready to sign'), findsOneWidget);
         expect(find.text('Show response again'), findsNothing);
@@ -283,7 +291,9 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.ensureVisible(find.text('Scan request'));
-      await tester.tap(find.text('Scan request').hitTestable());
+      await tester.tap(
+        vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+      );
       await _pumpSharedRoute(tester);
       unified.emitCandidate();
       await _pumpSharedRoute(tester);
@@ -307,7 +317,9 @@ void main() {
       expect(find.text('Ready to sign'), findsOneWidget);
       expect(find.text('Show response again'), findsNothing);
       await tester.ensureVisible(find.text('Scan request'));
-      await tester.tap(find.text('Scan request').hitTestable());
+      await tester.tap(
+        vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+      );
       await _pumpSharedRoute(tester);
       unified.emitCandidate();
       await _pumpSharedRoute(tester);
@@ -320,7 +332,9 @@ void main() {
       await _pumpSharedRoute(tester);
       expect(find.text('Review payment'), findsOneWidget);
       final semantics = tester.ensureSemantics();
-      tester.semantics.tap(find.semantics.byLabel('Slide to send 0.002 ZEC'));
+      tester.semantics.tap(
+        vaultSemanticsControl(VaultSemanticIds.reviewApprove),
+      );
       semantics.dispose();
       await _pumpSharedRoute(tester);
       await _pumpSharedRoute(tester);
@@ -347,7 +361,9 @@ void main() {
         hasLength(2),
       );
       await tester.ensureVisible(find.text('Scan request'));
-      await tester.tap(find.text('Scan request').hitTestable());
+      await tester.tap(
+        vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+      );
       await _pumpSharedRoute(tester);
       unified.emitCandidate();
       await _pumpSharedRoute(tester);
@@ -355,7 +371,7 @@ void main() {
       expect(service.starts, isEmpty);
       expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
       expect(find.text('Start scan'), findsNothing);
-      await tester.tap(find.text('Cancel'));
+      await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
       await _pumpSharedRoute(tester);
       expect(find.text('Ready to sign'), findsOneWidget);
       expect(find.text('Show response again'), findsNothing);

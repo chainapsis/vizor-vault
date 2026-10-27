@@ -26,6 +26,10 @@ class RevealConsent extends StatefulWidget {
     this.body,
     this.status,
     this.supportDetails,
+    this.screenSemanticsIdentifier,
+    this.approvalSemanticsIdentifier,
+    this.cancelSemanticsIdentifier,
+    this.detailsSemanticsIdentifier,
   });
 
   final String title, heading, warning, binding;
@@ -39,6 +43,10 @@ class RevealConsent extends StatefulWidget {
   final VoidCallback onCancel;
   final Widget details;
   final Widget? body, status, supportDetails;
+  final String? screenSemanticsIdentifier;
+  final String? approvalSemanticsIdentifier;
+  final String? cancelSemanticsIdentifier;
+  final String? detailsSemanticsIdentifier;
 
   @override
   State<RevealConsent> createState() => _RevealConsentState();
@@ -57,60 +65,67 @@ class _RevealConsentState extends State<RevealConsent> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: hazeAppBar(context, title: Text(widget.title)),
-    body: SafeArea(
-      child: HazePage(
-        child:
-            widget.body ??
-            HazeShortStatusLayout(
-              child: Column(
-                key: const ValueKey('reveal-consent-content'),
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    widget.heading,
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  HazeScopeLine(
-                    labels: widget.scopeLabels,
-                    cautionLabels: widget.cautionLabels,
-                  ),
-                  const SizedBox(height: 12),
-                  if (widget.description case final description?) ...[
-                    Text(description),
-                    const SizedBox(height: 20),
-                  ],
-                  HazeNotice(
-                    tone: HazeNoticeTone.caution,
-                    title: widget.warning,
-                  ),
-                  const SizedBox(height: 12),
-                  HazeDetailsRow(
-                    label: ScreenCopy.details,
-                    child: widget.details,
-                  ),
-                  if (widget.status case final status?) ...[
+  Widget build(BuildContext context) => Semantics(
+    identifier: widget.screenSemanticsIdentifier,
+    container: true,
+    child: Scaffold(
+      appBar: hazeAppBar(context, title: Text(widget.title)),
+      body: SafeArea(
+        child: HazePage(
+          child:
+              widget.body ??
+              HazeShortStatusLayout(
+                child: Column(
+                  key: const ValueKey('reveal-consent-content'),
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      widget.heading,
+                      style: Theme.of(context).textTheme.headlineMedium,
+                    ),
                     const SizedBox(height: 12),
-                    status,
+                    HazeScopeLine(
+                      labels: widget.scopeLabels,
+                      cautionLabels: widget.cautionLabels,
+                    ),
+                    const SizedBox(height: 12),
+                    if (widget.description case final description?) ...[
+                      Text(description),
+                      const SizedBox(height: 20),
+                    ],
+                    HazeNotice(
+                      tone: HazeNoticeTone.caution,
+                      title: widget.warning,
+                    ),
+                    const SizedBox(height: 12),
+                    HazeDetailsRow(
+                      label: ScreenCopy.details,
+                      semanticsIdentifier: widget.detailsSemanticsIdentifier,
+                      child: widget.details,
+                    ),
+                    if (widget.status case final status?) ...[
+                      const SizedBox(height: 12),
+                      status,
+                    ],
+                    ?widget.supportDetails,
                   ],
-                  ?widget.supportDetails,
-                ],
+                ),
               ),
-            ),
+        ),
       ),
-    ),
-    bottomNavigationBar: ReviewApprovalDock(
-      binding: '${widget.binding}-$_attempt',
-      label: widget.label,
-      compactLabel: widget.compactLabel,
-      cancelLabel: widget.cancelLabel,
-      tone: ApprovalTone.neutral,
-      enabled: widget.enabled,
-      onCompleted: _approve,
-      onCancel: widget.onCancel,
+      bottomNavigationBar: ReviewApprovalDock(
+        binding: '${widget.binding}-$_attempt',
+        label: widget.label,
+        compactLabel: widget.compactLabel,
+        cancelLabel: widget.cancelLabel,
+        tone: ApprovalTone.neutral,
+        enabled: widget.enabled,
+        onCompleted: _approve,
+        onCancel: widget.onCancel,
+        approvalSemanticsIdentifier: widget.approvalSemanticsIdentifier,
+        cancelSemanticsIdentifier: widget.cancelSemanticsIdentifier,
+      ),
     ),
   );
 }

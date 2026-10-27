@@ -16,7 +16,9 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/request_fakes.dart';
@@ -98,6 +100,14 @@ void main() {
 
     expect(find.text('Travel vault (Account 0)'), findsOneWidget);
     expect(find.text('Receive address verified'), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.actionClose),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.responseHideHome),
+      findsOneWidget,
+    );
     expect(find.text('This address belongs to Account 0.'), findsNothing);
     await controller.close();
     await tester.pumpWidget(const SizedBox.shrink());
@@ -223,7 +233,7 @@ void main() {
           );
           expect(clearDecision.top, greaterThanOrEqualTo(47));
           expect(clearDecision.bottom, lessThanOrEqualTo(viewportHeight - 34));
-          await tester.tap(find.text('Hide and return home'));
+          await tester.tap(vaultControl(VaultSemanticIds.responseHideHome));
           await tester.pumpAndSettle();
           expect(controller.verification, isNull);
           expect(service.acknowledgements, hasLength(1));
@@ -405,7 +415,9 @@ void main() {
         ),
       );
       await tester.ensureVisible(find.text('Scan request'));
-      await tester.tap(find.text('Scan request').hitTestable());
+      await tester.tap(
+        vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Injected camera'), findsOneWidget);
       expect(service.verifications, isEmpty);
@@ -423,7 +435,7 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Hide and return home'));
+      await tester.tap(vaultControl(VaultSemanticIds.responseHideHome));
       await tester.pumpAndSettle();
       expect(app.stage, AppStage.shell);
       expect(find.byType(HomeScreen), findsOneWidget);

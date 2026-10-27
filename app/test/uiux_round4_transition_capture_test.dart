@@ -32,7 +32,9 @@ import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
@@ -997,7 +999,7 @@ Future<void> _captureResponseExit(
   }
   expect(find.text('Scan next request'), findsOneWidget);
   expect(find.byTooltip('Close'), findsOneWidget);
-  await tester.tap(find.byTooltip('Close'));
+  await tester.tap(vaultControl(VaultSemanticIds.actionClose));
   await tester.pumpAndSettle();
   expect(find.text('Cancel remaining requests?'), findsOneWidget);
   expect(find.text('Keep signing'), findsOneWidget);

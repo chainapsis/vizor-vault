@@ -113,7 +113,8 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertLess(rejection.index("awaitFlutter("), rejection.index("awaitSharedSpendHome()"))
         self.assertNotIn("clickFlutter(", rejection)
         home = source.split("private fun awaitSharedSpendHome(", 1)[1].split("\n    private fun", 1)[0]
-        self.assertIn('awaitFlutterActions("Scan request", "Connect a wallet app")', home)
+        self.assertIn('awaitFlutterActions(FlutterControlId.ACTION_SCAN_REQUEST, FlutterControlId.HOME_CONNECT_WALLET)', home)
+        self.assertNotIn('awaitFlutterActions("Scan request", "Connect a wallet app")', home)
         self.assertIn("activity.lastInventoryState == VaultInventoryState.LOCKED", home)
         self.assertIn('runtime.getInt("ownerCount") == 0', home)
         self.assertIn('!runtime.getBoolean("cleanupFault")', home)
@@ -204,9 +205,11 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertIn('runtime.getInt("cameraOwnersAfter") == 0', boundary)
         self.assertIn('expectedClosure.forEachIndexed', boundary)
         self.assertIn('Return to your wallet app to prepare a new request.', boundary)
-        self.assertIn('awaitFlutter("Review transactions")', boundary)
+        self.assertIn('awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review transactions")', boundary)
         self.assertIn("activity::signingRoundReviewSnapshot", boundary)
         self.assertIn('runtime.getInt("reviewNativeCalls") == 0', boundary)
+        self.assertNotIn('awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review migration")', boundary)
+        self.assertNotIn('awaitFlutter("Review transactions")', boundary)
         self.assertNotIn('awaitFlutter("Review migration")', boundary)
 
 

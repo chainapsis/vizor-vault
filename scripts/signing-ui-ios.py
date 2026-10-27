@@ -504,8 +504,8 @@ def completion_source_evidence(leaf_id: str) -> dict:
     body = method_body(source, leaf_id)
     if leaf_id in {"testCanonicalSigningRoundVotingSingle", "testCanonicalSigningRoundVotingMulti"}:
         body += "\n" + method_body(source, "runCanonicalVotingReview")
-    required = ['captureCanonicalSigningRoundResponse(', 'tap("Done")', "waitForLockedHome()", "assertFinalSigningHomeHasNoResponseCard()",
-                'XCTAssertFalse(app.alerts["Synthetic key access"].exists)']
+    required = ['captureCanonicalSigningRoundResponse(', 'tap(identifier: "vault.response.done")', "waitForLockedHome()", "assertFinalSigningHomeHasNoResponseCard()",
+                'XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)']
     position = 0
     for marker in required:
         position = body.find(marker, position)

@@ -449,13 +449,16 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         source = (ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift").read_text()
         case = source.split("func testIOSSourcePartBoundaryRecovery()", 1)[1].split(
             "func testIOSIntakeBudgetRecovery()", 1)[0]
-        self.assertEqual(case.count('tap("Scan request")'), 3)
+        self.assertEqual(case.count('tap(identifier: "vault.action.scan_request")'), 3)
         self.assertEqual(case.count("observeUnifiedExit()"), 3)
         self.assertNotIn('authenticate("Allow"', case)
-        self.assertEqual(case.count('XCTAssertFalse(app.alerts["Synthetic key access"].exists)'), 3)
+        self.assertEqual(case.count('XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)'), 3)
         self.assertIn('wait("Code: resource_limit")', case)
+        self.assertNotIn('tap(identifier: "vault.action.close_request")', case)
+        self.assertIn('XCTAssertFalse(element(identifier: "vault.action.close_request").exists)', case)
+        self.assertNotIn('tap("Scan request")', case)
         self.assertNotIn('tap("Close request")', case)
-        self.assertIn('XCTAssertFalse(app.buttons["Close request"].exists)', case)
+        self.assertNotIn('app.alerts["Synthetic key access"]', case)
 
     def test_review_authentication_or_protected_access_is_forbidden_for_every_case(self):
         for index in range(3):

@@ -10,7 +10,9 @@ import 'package:vault/data/review.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/spend_review_body.dart';
 import 'package:vault/ui/verified_value_flow.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
 
@@ -48,7 +50,9 @@ void main() {
       expect(review.intermediates, isNotEmpty);
       await tester.pumpWidget(_frame(review));
       await tester.ensureVisible(find.text('Linked transaction details'));
-      await tester.tap(find.text('Linked transaction details'));
+      await tester.tap(
+        vaultControl(VaultSemanticIds.reviewLinkedTransactionDetails),
+      );
       await tester.pumpAndSettle();
       expect(find.text('From transaction 1'), findsOneWidget);
       expect(
@@ -91,10 +95,10 @@ void main() {
     );
     expect(find.text('Transaction details'), findsOneWidget);
     await tester.ensureVisible(find.text('Transaction details'));
-    await tester.tap(find.text('Transaction details'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('How this is funded'));
-    await tester.tap(find.text('How this is funded'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewFundingDetails));
     await tester.pumpAndSettle();
     expect(find.text('2 inputs'), findsOneWidget);
   });
@@ -159,7 +163,7 @@ void main() {
 
     expect(find.text('Transaction details'), findsOneWidget);
     await tester.ensureVisible(find.text('Transaction details'));
-    await tester.tap(find.text('Transaction details'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Request digest'), findsNWidgets(2));
     expect(find.text('Transaction fee'), findsNWidgets(2));
@@ -276,7 +280,7 @@ void main() {
       expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
       expect(find.byType(VerifiedRecipient), findsNWidgets(2));
       await tester.ensureVisible(find.text('Transaction details'));
-      await tester.tap(find.text('Transaction details'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
       await tester.pumpAndSettle();
       expect(find.text('Linked transaction details'), findsOneWidget);
       expect(find.text('Transaction fee'), findsNWidgets(2));
@@ -318,7 +322,7 @@ void main() {
     expect(find.byType(VerifiedValueFlow), findsNothing);
     expect(find.text('Network fee'), findsOneWidget);
     await tester.ensureVisible(find.text('Transaction details'));
-    await tester.tap(find.text('Transaction details'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Change pool'), findsNWidgets(4));
     expect(find.text('Transaction fee'), findsNWidgets(2));
@@ -433,7 +437,7 @@ void main() {
           findsWidgets,
         );
       }
-      await tester.tap(find.byTooltip('Close'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();
       expect(find.text('Network fee'), findsOneWidget);
       expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
@@ -476,7 +480,7 @@ void main() {
       expect(_chunkedValue(review.voting!.hotkeyAddress), findsOneWidget);
 
       await tester.ensureVisible(find.text('Delegation details'));
-      await tester.tap(find.text('Delegation details'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewDelegationDetails));
       await tester.pumpAndSettle();
       expect(find.text('Amount before rounding'), findsOneWidget);
       expect(
@@ -504,7 +508,7 @@ void main() {
 
     await tester.pumpWidget(_frame(review));
     await tester.ensureVisible(find.text('Delegation details'));
-    await tester.tap(find.text('Delegation details'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewDelegationDetails));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Part '), findsNothing);
@@ -514,7 +518,14 @@ void main() {
 
 Widget _frame(NativeSigningRoundReview review) => MaterialApp(
   home: Scaffold(
-    body: SingleChildScrollView(child: SigningRoundReviewBody(review: review)),
+    body: SingleChildScrollView(
+      child: SigningRoundReviewBody(
+        review: review,
+        detailsSemanticsIdentifier: review.voting == null
+            ? VaultSemanticIds.reviewTransactionDetails
+            : VaultSemanticIds.reviewDelegationDetails,
+      ),
+    ),
   ),
 );
 

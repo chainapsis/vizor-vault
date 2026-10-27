@@ -5,7 +5,9 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/verified_value_flow.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 
 void main() {
@@ -95,7 +97,7 @@ void main() {
       expect(find.text('For the field guide'), findsOneWidget);
       expect(find.text('Raw memo bytes'), findsNothing);
       await tester.ensureVisible(find.text('Transaction details'));
-      await tester.tap(find.text('Transaction details'));
+      await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
       await tester.pumpAndSettle();
       expect(find.text('Raw memo bytes'), findsOneWidget);
       expect(find.bySemanticsLabel('Recipient 1, 0.002 ZEC'), findsOneWidget);
@@ -366,9 +368,7 @@ void main() {
           find.byKey(const ValueKey('review-memo-bytes-full')),
           findsNothing,
         );
-        await tester.tap(
-          find.text('Show all ${memoCase.rawHex.length ~/ 2} memo bytes'),
-        );
+        await tester.tap(vaultControl(VaultSemanticIds.reviewMemoExpand));
         await tester.pumpAndSettle();
         expect(
           tester
@@ -416,7 +416,11 @@ Future<void> pump(
       body: SingleChildScrollView(
         child: Padding(
           padding: const EdgeInsets.all(20),
-          child: VerifiedValueFlow(facts: facts),
+          child: VerifiedValueFlow(
+            facts: facts,
+            detailsSemanticsIdentifier:
+                VaultSemanticIds.reviewTransactionDetails,
+          ),
         ),
       ),
     ),

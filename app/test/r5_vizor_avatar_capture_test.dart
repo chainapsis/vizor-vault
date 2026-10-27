@@ -111,6 +111,7 @@ void main() {
               home: Scaffold(
                 body: Builder(
                   builder: (context) => TextButton(
+                    key: const ValueKey('avatar-host-open'),
                     onPressed: () =>
                         showAccountAvatarSheet(context, controller: controller),
                     child: const Text('Edit'),
@@ -120,7 +121,7 @@ void main() {
             ),
           ),
         );
-        await t.tap(find.text('Edit'));
+        await t.tap(find.byKey(const ValueKey('avatar-host-open')));
         await t.pumpAndSettle();
         expect(find.byType(AccountAvatarPicker), findsOneWidget);
         for (final avatar in AccountAvatar.values) {

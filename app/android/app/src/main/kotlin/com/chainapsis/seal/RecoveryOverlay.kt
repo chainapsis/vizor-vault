@@ -96,6 +96,7 @@ internal class AndroidRecoveryOverlay(
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
 
     init {
+        id = R.id.vault_native_recovery_overlay
         isSaveEnabled = false
         isSaveFromParentEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -191,7 +192,7 @@ internal class AndroidRecoveryOverlay(
                 scroll.scrollTo(0, 0)
                 requestAccessibilityFocus(revealHeading, session.phase)
             }
-        }, rowParams(16))
+        }.apply { id = R.id.vault_native_recovery_primary }, rowParams(16))
     }
 
     private fun renderDiceEntry() {
@@ -226,6 +227,7 @@ internal class AndroidRecoveryOverlay(
                         updateDiceEntryState()
                     }
                 }.apply {
+                    id = R.id.vault_native_recovery_dice_face
                     contentDescription = resources.nativeFormat(R.string.native_recovery_dice_face, face)
                 }.also(diceFaceControls::add)
                 row.addView(key, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -240,7 +242,8 @@ internal class AndroidRecoveryOverlay(
                 session.undoDice()
                 updateDiceEntryState()
             }
-        }.also { column.addView(it, rowParams(12)) }
+        }.apply { id = R.id.vault_native_recovery_dice_undo }
+            .also { column.addView(it, rowParams(12)) }
         diceFinishControl = button(resources.getString(R.string.native_recovery_dice_finish), true) {
             mutate {
                 diceMessage = when (session.finishDice()) {
@@ -260,7 +263,8 @@ internal class AndroidRecoveryOverlay(
                     requestAccessibilityFocus(revealHeading, session.phase)
                 }
             }
-        }.also { column.addView(it, rowParams(20)) }
+        }.apply { id = R.id.vault_native_recovery_dice_finish }
+            .also { column.addView(it, rowParams(20)) }
         column.addView(text(
             resources.getString(R.string.native_recovery_dice_disclaimer),
             14f, regular, secondary, 16,
@@ -304,7 +308,7 @@ internal class AndroidRecoveryOverlay(
                 render()
                 scroll.scrollTo(0, 0)
             }
-        }, rowParams(16))
+        }.apply { id = R.id.vault_native_recovery_primary }, rowParams(16))
     }
 
     private fun renderInput() {
@@ -319,7 +323,7 @@ internal class AndroidRecoveryOverlay(
                 16f, regular, body, 12))
             column.addView(button(resources.getString(R.string.native_recovery_save_wallet), true) {
                 mutate { protectVault() }
-            }, rowParams(20))
+            }.apply { id = R.id.vault_native_recovery_primary }, rowParams(20))
             addShowWordsAgain()
             return
         }
@@ -353,11 +357,13 @@ internal class AndroidRecoveryOverlay(
             column
         }
         inputTitle = text("", if (restoring) 13f else 16f, semibold, heading, 8).apply {
+            id = R.id.vault_native_recovery_title
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         }.also { inputColumn.addView(it) }
         if (restoring) selectedWords?.let(column::addView)
         if (restoreError) column.addView(recoveryErrorNotice(), rowParams(12))
         prefixInput = SecureRecoveryEditText(context).apply {
+            id = R.id.vault_native_recovery_word_input
             keyListener = DigitsKeyListener.getInstance("abcdefghijklmnopqrstuvwxyz ")
             setSingleLine(true)
             setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
@@ -425,7 +431,7 @@ internal class AndroidRecoveryOverlay(
                         resources.nativeFormat(R.string.native_recovery_word_kept, position + 1),
                     )
                 }
-            }.also {
+            }.apply { id = R.id.vault_native_recovery_keep_word }.also {
                 it.visibility = if (editing) View.VISIBLE else View.GONE
                 matches?.addView(it)
             }
@@ -433,7 +439,7 @@ internal class AndroidRecoveryOverlay(
         if (!restoring) {
             primary = button(resources.getString(R.string.native_recovery_confirm_backup), true) {
                 mutate { protectVault() }
-            }
+            }.apply { id = R.id.vault_native_recovery_primary }
                 .also { column.addView(it, rowParams(20)) }
         }
         if (!restoring) addShowWordsAgain()
@@ -467,7 +473,7 @@ internal class AndroidRecoveryOverlay(
                         } else throw error
                     }
                 }
-        }.also {
+        }.apply { id = R.id.vault_native_recovery_primary }.also {
             it.isEnabled = !restoreError
             it.alpha = if (it.isEnabled) 1f else 0.45f
             addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
@@ -493,6 +499,7 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun recoveryInputError() = LinearLayout(context).apply {
+        id = R.id.vault_native_recovery_input_error
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.TOP
         visibility = View.GONE
@@ -606,6 +613,15 @@ internal class AndroidRecoveryOverlay(
                             resources.nativeFormat(R.string.native_recovery_word_replaced, replaced + 1),
                         )
                     }
+                }
+            }.apply {
+                id = when (ordinal) {
+                    0 -> R.id.vault_native_recovery_suggestion_0
+                    1 -> R.id.vault_native_recovery_suggestion_1
+                    2 -> R.id.vault_native_recovery_suggestion_2
+                    3 -> R.id.vault_native_recovery_suggestion_3
+                    4 -> R.id.vault_native_recovery_suggestion_4
+                    else -> error("Recovery suggestions are bounded to five entries")
                 }
             }
             SensitiveAccessibility.protect(suggestion) {
@@ -760,7 +776,7 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun addTaskHeading(value: String): TextView {
-        val label = heading(value)
+        val label = heading(value).apply { id = R.id.vault_native_recovery_title }
         val close = makeCloseControl().also { closeControl = it }
         column.addView(NativeSecretWordHeader(activity, label, close))
         return label
@@ -773,7 +789,7 @@ internal class AndroidRecoveryOverlay(
         heading,
     ) {
         if (!closed) close()
-    }
+    }.apply { id = R.id.vault_native_recovery_close }
 
     private inner class WordView(private val position: Int, editable: Boolean = false) :
         NativeSecretWordCell(activity, position, medium, base, heading, secondary) {

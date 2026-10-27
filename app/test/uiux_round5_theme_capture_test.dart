@@ -15,7 +15,9 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/account_avatar_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -268,13 +270,13 @@ void main() {
       await tester.scrollUntilVisible(find.text('Theme'), 160);
       await tester.ensureVisible(find.text('Theme'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Theme'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsTheme));
       await tester.pumpAndSettle();
       await capture('settings-theme-sheet');
       expect(find.text('System'), findsOneWidget);
       expect(find.text('Light').evaluate().isNotEmpty, isTrue);
       expect(find.text('Dark').evaluate().isNotEmpty, isTrue);
-      await tester.tap(find.byTooltip('Close'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Remove wallet from this phone'),

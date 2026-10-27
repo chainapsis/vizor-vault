@@ -5,7 +5,9 @@ import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 
 void main() {
@@ -362,16 +364,17 @@ void main() {
         home: const Scaffold(
           body: HazeDetailsRow(
             label: 'Details for support',
+            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
             child: Text('Public support code TEST-01'),
           ),
         ),
       ),
     );
     expect(find.text('Public support code TEST-01'), findsNothing);
-    await tester.tap(find.text('Details for support'));
+    await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
     await tester.pumpAndSettle();
     expect(find.text('Public support code TEST-01'), findsOneWidget);
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pumpAndSettle();
     expect(find.text('Public support code TEST-01'), findsNothing);
   });

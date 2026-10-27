@@ -4450,6 +4450,7 @@ private final class IOSAppE2EAuthentication {
             !presenter.isBeingDismissed else { self.finish(errSecNotAvailable); return }
       let alert = UIAlertController(title: "Synthetic key access",
         message: "Public test fixture only. This is not OS authentication.", preferredStyle: .alert)
+      alert.view.accessibilityIdentifier = "vault.test.auth.dialog"
       self.sequence = IOSAppE2E.beginAuthentication()
       alert.addAction(UIAlertAction(title: "Allow", style: .default) { _ in
         self.finish(errSecSuccess, source: "allow")

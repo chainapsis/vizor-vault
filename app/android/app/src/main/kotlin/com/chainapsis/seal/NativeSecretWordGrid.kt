@@ -34,6 +34,7 @@ internal abstract class NativeSecretWordCell(
     protected open fun wordLabel(): String =
         resources.nativeFormat(R.string.native_recovery_word_number, position + 1)
     init {
+        id = R.id.vault_native_recovery_word
         isSaveEnabled = false
         isSaveFromParentEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -128,6 +129,7 @@ internal fun nativeSecretWordClose(context: Context, label: String, ground: Int,
         moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f)
     }
     return android.widget.ImageButton(context).apply {
+        id = R.id.vault_native_phrase_close
         contentDescription = label
         isSaveEnabled = false
         filterTouchesWhenObscured = true

@@ -17,11 +17,13 @@ class LinkedTexReviewBody extends StatelessWidget {
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
     this.showSigningAccount = true,
+    this.detailsSemanticsIdentifier,
   });
 
   final LinkedTexReview review;
   final AccountDisplayName accountName;
   final bool showSigningAccount;
+  final String? detailsSemanticsIdentifier;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -36,6 +38,7 @@ class LinkedTexReviewBody extends StatelessWidget {
         const SizedBox(height: 12),
         VerifiedValueFlow(
           compact: !showSigningAccount,
+          detailsSemanticsIdentifier: detailsSemanticsIdentifier,
           supportDetails: _Section(
             title: ScreenCopy.twoLinkedTransactions,
             children: [

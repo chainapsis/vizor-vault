@@ -18,7 +18,9 @@ import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/qr_presentation_surface.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -141,7 +143,9 @@ void main() {
       );
       expect(rig.app.accountDisplayId, isNull);
       expect(rig.presentation.begins, isEmpty);
-      tester.semantics.tap(find.semantics.byLabel('Slide to show QR'));
+      tester.semantics.tap(
+        vaultSemanticsControl(VaultSemanticIds.accountExportApprove),
+      );
       await _pump(tester);
       expect(rig.app.accountDisplayId, isNull);
       expect(rig.account.reveals, hasLength(1));
@@ -185,7 +189,7 @@ void main() {
       expect(find.byTooltip('Close account QR'), findsNothing);
       expect(tester.widget<AppBar>(find.byType(AppBar)).actions, isNull);
       final display = rig.app.accountDisplay!;
-      await tester.tap(find.text('Hide account QR'));
+      await tester.tap(vaultControl(VaultSemanticIds.accountExportHide));
       expect(rig.app.accountDisplayId, isNull);
       expect(display.isClosed, isTrue);
       await _pump(tester);

@@ -267,11 +267,14 @@ final class IOSPhraseViewController: UIViewController {
     let header = IOSSecretWordHeader(title: IOSNativeCopy.phraseTitle, closeLabel: IOSNativeCopy.hideRecoveryWords) { [weak self] in
       self?.finish(.success(()))
     }
+    header.closeButton.accessibilityIdentifier = IOSNativeAccessibilityID.phraseClose
     column.addArrangedSubview(header)
     let heading = header.titleLabel
+    heading.accessibilityIdentifier = IOSNativeAccessibilityID.phraseScreen
     addText(IOSNativeCopy.phraseWarning)
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSPhraseWordView(words, dictionary, $0) }))
-    addButton(IOSNativeCopy.doneViewing, filled: true) { self.finish(.success(())) }
+    let done = addButton(IOSNativeCopy.doneViewing, filled: true) { self.finish(.success(())) }
+    done.accessibilityIdentifier = IOSNativeAccessibilityID.phraseDone
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
     guard words.wordIndex(at: 23) != nil else { finish(.failure(.cancelled)); return }
     guard !closed, coordinator.phrasePresentationState(id: id).current else {
@@ -370,6 +373,7 @@ private final class IOSPhraseWordView: IOSSecretWordCell {
     super.init(position: position, label: IOSNativeCopy.recoveryWord(position + 1), readWord: {
       guard let index = words.wordIndex(at: position) else { return nil }; return dictionary[index]
     })
+    accessibilityIdentifier = IOSNativeAccessibilityID.phraseWord(position + 1)
   }
   required init?(coder: NSCoder) { nil }
 }

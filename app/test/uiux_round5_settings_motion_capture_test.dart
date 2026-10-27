@@ -18,7 +18,9 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/uiux_round1_capture.dart';
@@ -349,7 +351,10 @@ void main() {
               // Repeated input must be rejected by the rendered controls, not
               // an enabled callback that silently returns on controller busy.
               await tester.tap(toggle, warnIfMissed: false);
-              await tester.tap(find.byTooltip('Back'), warnIfMissed: false);
+              await tester.tap(
+                vaultControl(VaultSemanticIds.actionBack),
+                warnIfMissed: false,
+              );
               expect(app.section, AppSection.settings);
               expect(qr.setCalls, scenario.startsWith('qr-') ? 1 : 0);
               expect(_networkCalls, scenario.startsWith('qr-') ? 0 : 1);

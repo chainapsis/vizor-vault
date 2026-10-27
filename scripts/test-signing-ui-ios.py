@@ -366,10 +366,10 @@ class SigningUiIosTest(unittest.TestCase):
         valid = '''
           func testCanonicalSigningRoundTwoRoundContinuation() throws {
             captureCanonicalSigningRoundResponse(profile: "signing-round-two-round", suffix: "round-1-response")
-            tap("Done")
+            tap(identifier: "vault.response.done")
             waitForLockedHome()
             assertFinalSigningHomeHasNoResponseCard()
-            XCTAssertFalse(app.alerts["Synthetic key access"].exists)
+            XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
           }
         '''
         with tempfile.TemporaryDirectory() as directory:
@@ -380,10 +380,35 @@ class SigningUiIosTest(unittest.TestCase):
                 receipt = MODULE["completion_source_evidence"](
                     "testCanonicalSigningRoundTwoRoundContinuation")
                 self.assertRegex(receipt["bodySha256"], r"^[0-9a-f]{64}$")
-                source.write_text(valid.replace('tap("Done")\n', ""))
+                source.write_text(valid.replace('tap(identifier: "vault.response.done")\n', ""))
                 with self.assertRaises(AdapterError):
                     MODULE["completion_source_evidence"](
                         "testCanonicalSigningRoundTwoRoundContinuation")
+                required = (
+                    'captureCanonicalSigningRoundResponse(',
+                    'tap(identifier: "vault.response.done")',
+                    'waitForLockedHome()',
+                    'assertFinalSigningHomeHasNoResponseCard()',
+                    'XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)',
+                )
+                for marker in required:
+                    with self.subTest(missing=marker):
+                        source.write_text(valid.replace(marker, ""))
+                        with self.assertRaises(AdapterError):
+                            MODULE["completion_source_evidence"](
+                                "testCanonicalSigningRoundTwoRoundContinuation")
+                for original, replacement in (
+                    ('vault.response.done', 'vault.action.close_request'),
+                    ('vault.test.auth.dialog', 'vault.test.auth.unrelated'),
+                    ('tap(identifier: "vault.response.done")\n            waitForLockedHome()',
+                     'waitForLockedHome()\n            tap(identifier: "vault.response.done")'),
+                ):
+                    with self.subTest(replacement=replacement):
+                        self.assertIn(original, valid)
+                        source.write_text(valid.replace(original, replacement))
+                        with self.assertRaises(AdapterError):
+                            MODULE["completion_source_evidence"](
+                                "testCanonicalSigningRoundTwoRoundContinuation")
 
     @staticmethod
     def final_home():

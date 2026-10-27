@@ -9,6 +9,7 @@ import 'copy/screen_copy.dart';
 import 'reveal_consent.dart';
 import 'task_components.dart';
 import 'vault_problem_details.dart';
+import 'vault_semantic_ids.dart';
 
 class PhraseScreen extends StatelessWidget {
   const PhraseScreen({
@@ -68,5 +69,9 @@ class PhraseScreen extends StatelessWidget {
         ? const Text(ScreenCopy.finishPhraseViewing)
         : null,
     supportDetails: VaultProblemDetails(problem: controller.storageProblem),
+    screenSemanticsIdentifier: VaultSemanticIds.screenPhrase,
+    approvalSemanticsIdentifier: VaultSemanticIds.phraseApprove,
+    cancelSemanticsIdentifier: VaultSemanticIds.phraseClose,
+    detailsSemanticsIdentifier: VaultSemanticIds.reviewDetails,
   );
 }

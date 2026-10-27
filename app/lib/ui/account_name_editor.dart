@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/account_display_name.dart';
 import 'copy/screen_copy.dart';
 import 'task_components.dart';
+import 'vault_semantic_ids.dart';
 
 Future<bool?> showAccountNameEditorSheet(
   BuildContext context, {
@@ -122,23 +123,26 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     mainAxisSize: MainAxisSize.min,
     children: [
-      TextField(
-        key: const ValueKey('account-name-input'),
-        controller: _text,
-        autofocus: true,
-        enabled: !_busy,
-        maxLines: 1,
-        textInputAction: TextInputAction.done,
-        onSubmitted: (_) => _save(),
-        decoration: InputDecoration(
-          labelText: ScreenCopy.accountNameField,
-          helperText: ScreenCopy.accountNameHelper,
-          helperMaxLines: 4,
-          errorText: _error,
-          errorMaxLines: 6,
-          counterText: MediaQuery.textScalerOf(context).scale(14) > 18
-              ? ''
-              : _counter,
+      Semantics(
+        identifier: VaultSemanticIds.settingsNameInput,
+        child: TextField(
+          key: const ValueKey('account-name-input'),
+          controller: _text,
+          autofocus: true,
+          enabled: !_busy,
+          maxLines: 1,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _save(),
+          decoration: InputDecoration(
+            labelText: ScreenCopy.accountNameField,
+            helperText: ScreenCopy.accountNameHelper,
+            helperMaxLines: 4,
+            errorText: _error,
+            errorMaxLines: 6,
+            counterText: MediaQuery.textScalerOf(context).scale(14) > 18
+                ? ''
+                : _counter,
+          ),
         ),
       ),
       if (MediaQuery.textScalerOf(context).scale(14) > 18)
@@ -162,17 +166,20 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
         HazeButton(
           key: const ValueKey('account-name-reset'),
           label: ScreenCopy.useDefaultAccountName,
+          semanticsIdentifier: VaultSemanticIds.settingsNameReset,
           kind: HazeButtonKind.secondary,
           onPressed: _busy ? null : _text.clear,
         ),
       HazeButton(
         key: const ValueKey('account-name-save'),
         label: _saving ? ScreenCopy.saving : ScreenCopy.save,
+        semanticsIdentifier: VaultSemanticIds.settingsNameSave,
         onPressed: _busy ? null : _save,
       ),
       HazeButton(
         key: const ValueKey('account-name-cancel'),
         label: ScreenCopy.cancel,
+        semanticsIdentifier: VaultSemanticIds.settingsNameCancel,
         kind: HazeButtonKind.secondary,
         onPressed: _busy ? null : _close,
       ),

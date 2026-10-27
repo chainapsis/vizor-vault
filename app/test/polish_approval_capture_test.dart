@@ -19,7 +19,9 @@ import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/slide_to_approve.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -99,7 +101,7 @@ void main() {
             renderPath: 'ProductShell storage inventory failure',
           );
           await tester.ensureVisible(find.text('Details for support'));
-          await tester.tap(find.text('Details for support'));
+          await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
           await tester.pumpAndSettle();
           expect(find.text('Code: APP-I03'), findsOneWidget);
           expect(vault.inspections, 1);

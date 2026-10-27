@@ -4,6 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
 import 'package:vault/ui/vault_entry_transition.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
+
+import 'support/vault_semantic_finders.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -20,6 +23,7 @@ void main() {
             child: Scaffold(
               body: Center(
                 child: FilledButton(
+                  key: const ValueKey('scan-request-test-action'),
                   onPressed: onScan ?? () {},
                   child: const Text('Scan request'),
                 ),
@@ -46,11 +50,11 @@ void main() {
     await tester.pumpWidget(page(onScan: () => ++scans));
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsOneWidget);
     expect(find.bySemanticsLabel('Scan request'), findsNothing);
-    await tester.tap(find.text('Continue'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionContinue));
     await tester.pump();
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
     expect(find.bySemanticsLabel('Scan request'), findsOneWidget);
-    await tester.tap(find.text('Scan request'));
+    await tester.tap(find.byKey(const ValueKey('scan-request-test-action')));
     expect(scans, 1);
     await tester.pumpWidget(page(onScan: () => ++scans));
     expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);

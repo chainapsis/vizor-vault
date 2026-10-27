@@ -6,6 +6,8 @@ import 'copy/app_copy.dart';
 import 'copy/screen_copy.dart';
 import 'haze_components.dart';
 import 'task_components.dart';
+import 'vault_identified_semantics.dart';
+import 'vault_semantic_ids.dart';
 
 /// Authentication help is separate from device-fault recovery and removal.
 class UnlockHelpScreen extends StatelessWidget {
@@ -47,10 +49,13 @@ class UnlockHelpScreen extends StatelessWidget {
     return Scaffold(
       appBar: hazeAppBar(
         context,
-        leading: IconButton(
-          tooltip: ScreenCopy.back,
-          onPressed: controller.closeRecoveryGuide,
-          icon: const Icon(Icons.arrow_back),
+        leading: VaultIdentifiedSemantics(
+          identifier: VaultSemanticIds.actionBack,
+          child: IconButton(
+            tooltip: ScreenCopy.back,
+            onPressed: controller.closeRecoveryGuide,
+            icon: const Icon(Icons.arrow_back),
+          ),
         ),
         title: const Text(ScreenCopy.troubleUnlocking),
       ),
@@ -73,6 +78,7 @@ class UnlockHelpScreen extends StatelessWidget {
                   HazeDetailsRow(label: title, child: Text(detail)),
                 const HazeDetailsRow(
                   label: ScreenCopy.recoveryOptions,
+                  semanticsIdentifier: VaultSemanticIds.recoveryExposure,
                   child: Text(ScreenCopy.recoveryOptionsDetail),
                 ),
               ],
@@ -83,6 +89,7 @@ class UnlockHelpScreen extends StatelessWidget {
       bottomNavigationBar: HazeActionDock(
         child: HazeButton(
           label: ScreenCopy.unlockWallet,
+          semanticsIdentifier: VaultSemanticIds.settingsRecheck,
           onPressed: controller.canOpenRecoveryGuide
               ? controller.unlockFromHelp
               : null,

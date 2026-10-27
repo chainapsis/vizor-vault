@@ -9,7 +9,9 @@ import 'package:vault/main.dart';
 import 'package:vault/ui/account_name_editor.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 
@@ -76,10 +78,10 @@ Future<void> pumpProductFrames(WidgetTester tester) async {
 }
 
 Future<void> openAccountNameEditor(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('Settings'));
+  await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
   await pumpProductFrames(tester);
   await tester.scrollUntilVisible(find.text('Name'), 180);
-  await tester.tap(find.text('Name'));
+  await tester.tap(vaultControl(VaultSemanticIds.settingsName));
   await pumpProductFrames(tester);
   expect(find.byType(AccountNameEditor), findsOneWidget);
 }
@@ -87,7 +89,7 @@ Future<void> openAccountNameEditor(WidgetTester tester) async {
 Future<void> closeEditorAndReturnHome(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('account-name-cancel')));
   await pumpProductFrames(tester);
-  await tester.tap(find.byTooltip('Back'));
+  await tester.tap(vaultControl(VaultSemanticIds.actionBack));
   await pumpProductFrames(tester);
 }
 
@@ -119,7 +121,7 @@ void main() {
       );
       final native = PassphraseFake()..selected = WalletContextKind.passphrase;
       await pumpLockedProduct(tester, names, passphrase: native);
-      await tester.tap(find.byTooltip('Settings'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await pumpProductFrames(tester);
       await tester.scrollUntilVisible(find.text('Name'), 180);
       expect(find.text('Passphrase wallet (Account 0)'), findsOneWidget);
@@ -133,7 +135,7 @@ void main() {
       );
       expect(row.onTap, isNull);
       final loads = names.loads;
-      await tester.tap(find.text('Name'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsName));
       await pumpProductFrames(tester);
       expect(names.loads, loads);
       expect(find.byType(AccountNameEditor), findsNothing);
@@ -159,7 +161,7 @@ void main() {
     expect(names.lastSaved?.customLabel, 'Main');
     expect(find.text('Main'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Back'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionBack));
     await pumpProductFrames(tester);
     expect(find.text('Main (Account\u00A00)'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -176,14 +178,14 @@ void main() {
 
       expect(find.text('Account\u00A00'), findsOneWidget);
       expect(find.textContaining('Main'), findsNothing);
-      await tester.tap(find.byTooltip('Settings'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await pumpProductFrames(tester);
       expect(find.text('Couldn’t load. Tap to retry.'), findsOneWidget);
       expect(find.textContaining('Main'), findsNothing);
 
       names.failLoads = false;
       await tester.scrollUntilVisible(find.text('Name'), 180);
-      await tester.tap(find.text('Name'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsName));
       await pumpProductFrames(tester);
 
       expect(names.loads, 2);
@@ -227,7 +229,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('account-name-cancel')));
       await pumpProductFrames(tester);
       expect(find.text('Couldn’t load. Tap to retry.'), findsOneWidget);
-      await tester.tap(find.byTooltip('Back'));
+      await tester.tap(vaultControl(VaultSemanticIds.actionBack));
       await pumpProductFrames(tester);
       expect(find.text('Account\u00A00'), findsOneWidget);
       expect(find.textContaining('Main'), findsNothing);
@@ -270,7 +272,7 @@ void main() {
     await pumpProductFrames(tester);
     expect(find.byType(AccountNameEditor), findsNothing);
     expect(names.loads, 2);
-    await tester.tap(find.byTooltip('Back'));
+    await tester.tap(vaultControl(VaultSemanticIds.actionBack));
     await pumpProductFrames(tester);
     expect(find.text('Travel (Account\u00A00)'), findsOneWidget);
     expect(find.text('Account\u00A00'), findsNothing);

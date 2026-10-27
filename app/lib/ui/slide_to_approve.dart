@@ -26,6 +26,7 @@ class SlideToApprove extends StatefulWidget {
     this.label = ScreenCopy.slideToSign,
     this.compactLabel,
     this.tone = ApprovalTone.signing,
+    this.semanticsIdentifier,
   });
 
   final String binding;
@@ -37,6 +38,7 @@ class SlideToApprove extends StatefulWidget {
   final String? compactLabel;
   final ApprovalTone tone;
   final ValueChanged<double>? onProgressChanged;
+  final String? semanticsIdentifier;
 
   @override
   State<SlideToApprove> createState() => _SlideToApproveState();
@@ -351,6 +353,7 @@ class _SlideToApproveState extends State<SlideToApprove>
       ApprovalTone.destructive => scheme.onError,
     };
     return Semantics(
+      identifier: widget.semanticsIdentifier,
       button: true,
       enabled: interactive,
       label: widget.label,
@@ -528,6 +531,8 @@ class ReviewApprovalDock extends StatelessWidget {
     this.compactLabel,
     this.cancelLabel = ScreenCopy.cancelRequest,
     this.tone = ApprovalTone.signing,
+    this.approvalSemanticsIdentifier,
+    this.cancelSemanticsIdentifier,
   });
 
   final String binding;
@@ -541,10 +546,13 @@ class ReviewApprovalDock extends StatelessWidget {
   final String cancelLabel;
   final ApprovalTone tone;
   final ValueChanged<double>? onProgressChanged;
+  final String? approvalSemanticsIdentifier;
+  final String? cancelSemanticsIdentifier;
 
   @override
   Widget build(BuildContext context) {
     final cancel = Semantics(
+      identifier: cancelSemanticsIdentifier,
       button: true,
       label: cancelLabel,
       onTap: onCancel,
@@ -573,6 +581,7 @@ class ReviewApprovalDock extends StatelessWidget {
             compactLabel: compactLabel,
             tone: tone,
             onProgressChanged: onProgressChanged,
+            semanticsIdentifier: approvalSemanticsIdentifier,
           )
         : LayoutBuilder(
             builder: (context, bounds) => SizedBox(
