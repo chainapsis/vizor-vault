@@ -21,6 +21,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private let shield = UIView()
   private let scroll = UIScrollView()
   private let column = UIStackView()
+  private let dock = UIStackView()
   private let first = IOSPrivateTextField()
   private let confirmation = IOSPrivateTextField()
   private lazy var firstLabel = inputLabel(IOSNativeCopy.passphrase)
@@ -86,13 +87,23 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     column.translatesAutoresizingMaskIntoConstraints = false
     scroll.translatesAutoresizingMaskIntoConstraints = false
     scroll.alwaysBounceVertical = true
+    dock.axis = .vertical
+    dock.spacing = column.spacing
+    dock.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(scroll)
+    view.addSubview(dock)
     scroll.addSubview(column)
+    let restingBottom = dock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
+    restingBottom.priority = .defaultHigh
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
       scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-      scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+      scroll.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -16),
+      dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
+      dock.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+      dock.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -16),
+      restingBottom,
       column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
       column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
       column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
@@ -125,8 +136,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       self.retryOnly ? self.retryAuthentication() : self.submit()
     }, for: .touchUpInside)
     cancelButton.addAction(UIAction { [weak self] _ in self?.cancel() }, for: .touchUpInside)
-    column.addArrangedSubview(submitButton)
-    column.addArrangedSubview(cancelButton)
+    dock.addArrangedSubview(submitButton)
+    dock.addArrangedSubview(cancelButton)
     updateSubmitAvailability()
     shield.backgroundColor = .black
     shield.translatesAutoresizingMaskIntoConstraints = false
@@ -139,7 +150,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       shield.topAnchor.constraint(equalTo: view.topAnchor),
       shield.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
-    column.accessibilityElementsHidden = true
+    setContentAccessibilityHidden(true)
     observers.append(NotificationCenter.default.addObserver(
       forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.cancel() })
@@ -182,7 +193,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   func willResignActive(protectedReadHandoff: Bool) {
     precondition(Thread.isMainThread)
     shield.isHidden = false
-    column.accessibilityElementsHidden = true
+    setContentAccessibilityHidden(true)
     if !authenticating || !protectedReadHandoff { cancel() }
   }
 
@@ -312,7 +323,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     errorLabel.isHidden = true
     first.resignFirstResponder(); confirmation.resignFirstResponder()
     shield.isHidden = false
-    column.accessibilityElementsHidden = true
+    setContentAccessibilityHidden(true)
   }
 
   private func attemptFinished(_ result: Result<Void, IOSVaultFailure>) {
@@ -379,9 +390,14 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     submitButton.configuration = configuration
   }
 
+  private func setContentAccessibilityHidden(_ hidden: Bool) {
+    column.accessibilityElementsHidden = hidden
+    dock.accessibilityElementsHidden = hidden
+  }
+
   private func revealInput(focus: UIView? = nil, restoreKeyboard: Bool = false) {
     guard !closed, displayIsSafe() else { cancel(); return }
-    column.accessibilityElementsHidden = false
+    setContentAccessibilityHidden(false)
     shield.isHidden = true
     DispatchQueue.main.async { [weak self] in
       guard let self, !self.closed, self.displayIsSafe() else { return }
@@ -413,7 +429,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     closed = true
     authenticating = false
     shield.isHidden = false
-    column.accessibilityElementsHidden = true
+    setContentAccessibilityHidden(true)
     clearFields()
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     coordinator.cancelPassphrase(id: id) { [weak self] cleanup in
@@ -431,7 +447,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     closed = true
     authenticating = false
     shield.isHidden = false
-    column.accessibilityElementsHidden = true
+    setContentAccessibilityHidden(true)
     clearFields()
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     let callback = completion

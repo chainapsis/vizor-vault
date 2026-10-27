@@ -3513,6 +3513,19 @@ final class VaultTests: XCTestCase {
     }
     wait(for: [shown], timeout: 8)
     onMain {
+      controller.view.layoutIfNeeded()
+      let scroll = controller.testScrollView
+      let submit = controller.testSubmitButton
+      let cancel = controller.testCancelButton
+      let submitRect = submit.convert(submit.bounds, to: controller.view)
+      let cancelRect = cancel.convert(cancel.bounds, to: controller.view)
+      XCTAssertGreaterThanOrEqual(submitRect.minY, scroll.frame.maxY + 15)
+      XCTAssertLessThanOrEqual(cancelRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)
+      XCTAssertLessThanOrEqual(cancelRect.maxY, controller.view.safeAreaLayoutGuide.layoutFrame.maxY - 15)
+      scroll.setContentOffset(CGPoint(x: 0, y: 60), animated: false)
+      controller.view.layoutIfNeeded()
+      XCTAssertEqual(submit.convert(submit.bounds, to: controller.view), submitRect)
+      XCTAssertEqual(cancel.convert(cancel.bounds, to: controller.view), cancelRect)
       for field in [controller.testFirstField, controller.testConfirmationField] {
         XCTAssertTrue(field.isSecureTextEntry)
         XCTAssertNil(field.textContentType)
@@ -3545,8 +3558,8 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testFirstLabel.isDescendant(of: controller.testScrollView))
       XCTAssertTrue(controller.testConfirmationLabel.isDescendant(of: controller.testScrollView))
       XCTAssertTrue(controller.testFirstField.isDescendant(of: controller.testScrollView))
-      XCTAssertTrue(controller.testSubmitButton.isDescendant(of: controller.testScrollView))
-      XCTAssertTrue(controller.testCancelButton.isDescendant(of: controller.testScrollView))
+      XCTAssertFalse(controller.testSubmitButton.isDescendant(of: controller.testScrollView))
+      XCTAssertFalse(controller.testCancelButton.isDescendant(of: controller.testScrollView))
       XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Open wallet")
       XCTAssertTrue(controller.testSubmitButton.isEnabled)
       XCTAssertTrue(controller.testSubmitButton.superview === controller.testCancelButton.superview)
@@ -3598,6 +3611,8 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(sessions.passphraseSubmits, 0)
       XCTAssertEqual(keychain.readPolicies.count, baselineReads)
       controller.close()
+      XCTAssertTrue(submit.superview!.accessibilityElementsHidden)
+      XCTAssertFalse(controller.view.subviews.last!.isHidden)
     }
     wait(for: [done], timeout: 8)
     XCTAssertEqual(sessions.passphraseCancels, 1)
@@ -3614,6 +3629,7 @@ final class VaultTests: XCTestCase {
     let shown = expectation(description: "passphrase overlay presented")
     let opened = expectation(description: "retained passphrase owner opens after retry")
     var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?
+    var lastFocus: UIView?
     onMain {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }!
@@ -3628,7 +3644,7 @@ final class VaultTests: XCTestCase {
         opened.fulfill()
       }
       controller.setTestCapture { .safe }
-      controller.testFocus = { _ in }
+      controller.testFocus = { lastFocus = $0 }
       presenter.present(controller, animated: false) { shown.fulfill() }
     }
     wait(for: [shown], timeout: 8)
@@ -3640,17 +3656,22 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testSubmitButton.isEnabled, "Whitespace is a valid, untrimmed passphrase")
       controller.testSubmit()
       XCTAssertFalse(controller.testSubmitButton.isEnabled, "Pending authentication disables resubmission")
+      XCTAssertTrue(controller.testSubmitButton.superview!.accessibilityElementsHidden)
     }
     let retryReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       var ready = false
       self.onMain {
         ready = controller.testError == "Unlock was cancelled. Try again to open this wallet." &&
-          controller.testSubmitButton.isEnabled
+          controller.testSubmitButton.isEnabled && lastFocus === controller.testSubmitButton
       }
       return ready
     }, object: nil)
     wait(for: [retryReady], timeout: 8)
     onMain {
+      controller.view.layoutIfNeeded()
+      XCTAssertFalse(controller.testSubmitButton.isDescendant(of: controller.testScrollView))
+      XCTAssertFalse(controller.testSubmitButton.superview!.accessibilityElementsHidden)
+      XCTAssertTrue(lastFocus === controller.testSubmitButton)
       XCTAssertTrue(controller.testFirstField.isHidden)
       XCTAssertTrue(controller.testConfirmationField.isHidden)
       XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
@@ -3855,6 +3876,10 @@ final class VaultTests: XCTestCase {
     wait(for: [mismatch], timeout: 8)
     onMain {
       controller.view.layoutIfNeeded()
+      let submitRect = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
+      let cancelRect = controller.testCancelButton.convert(controller.testCancelButton.bounds, to: controller.view)
+      XCTAssertGreaterThanOrEqual(submitRect.minY, controller.testScrollView.frame.maxY + 15)
+      XCTAssertLessThanOrEqual(cancelRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)
       XCTAssertTrue(controller.testFirstField.isFirstResponder)
       XCTAssertFalse(controller.testConfirmationField.isFirstResponder)
       XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
