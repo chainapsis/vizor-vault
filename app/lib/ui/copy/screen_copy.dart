@@ -358,9 +358,10 @@ abstract final class ScreenCopy {
     String account,
     String amountLabel,
     String amount,
-    String? pool,
-  ) =>
-      'From $account, ${amountLabel.toLowerCase()} $amount${pool == null ? '' : ', input pool $pool'}';
+    String? pool, [
+    String? addressSource,
+  ]) =>
+      'From $account, ${amountLabel.toLowerCase()} $amount${pool == null ? '' : ', input pool $pool'}${addressSource == null ? '' : ', $addressSource'}';
   static const recipient = 'Recipient';
   static String recipients(int count) => '$count recipients';
   static const changePool = 'Change pool';
@@ -434,6 +435,12 @@ abstract final class ScreenCopy {
   static const scheduleDetail =
       'The schedule is separate from the time available to review. Returning the response does not broadcast or complete the operation.';
   static const howFunded = 'How this is funded';
+  static const oneTimeAddress = 'One-time address';
+  static const refundAddress = 'Refund address';
+  static const standardAddress = 'Standard address';
+  static const mixedAddresses = 'Mixed addresses';
+  static String inputAddressSource(int index, String pool, String source) =>
+      'Input $index · $pool · $source';
   static const poolNetDetail =
       'Pool net is inputs minus outputs. The sum of pool nets equals the verified network fee.';
   static String staysInAccountVerified(String account) =>

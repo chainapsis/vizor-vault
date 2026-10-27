@@ -23,6 +23,9 @@ const _reviewPools = <SpendPool>{
 
 enum SpendInputAuthorization { required, preauthorizedDummy }
 
+/// Native-verified address derivation purpose, not an economic refund claim.
+enum SpendInputAddressSource { standard, oneTime, refund }
+
 enum SpendOutputRole { externalPayment, ownedExternalPayment, ownedInternal }
 
 enum SpendAddressKind { unified, sapling, transparent, tex }
@@ -102,6 +105,7 @@ final class SpendInput {
     required this.nullifier,
     required this.randomizedKey,
     required this.authorization,
+    required this.addressSource,
   });
 
   final SpendPool pool;
@@ -110,6 +114,7 @@ final class SpendInput {
   final List<int> nullifier;
   final List<int> randomizedKey;
   final SpendInputAuthorization authorization;
+  final SpendInputAddressSource addressSource;
 }
 
 enum SpendTransparentInputScope { external, internal, ephemeral }
@@ -506,6 +511,7 @@ SpendInput _input(Object? value) {
     'nullifier',
     'randomized_key',
     'authorization',
+    'address_source',
   });
   final pool = _pool(map['pool']);
   if (pool != SpendPool.orchard && pool != SpendPool.ironwood) {
@@ -513,8 +519,13 @@ SpendInput _input(Object? value) {
   }
   final amount = _uint(map['value_zat'], _maximumMoney);
   final authorization = _inputAuthorization(map['authorization']);
+  final addressSource = _inputAddressSource(map['address_source']);
+  if (addressSource != SpendInputAddressSource.standard &&
+      pool != SpendPool.ironwood) {
+    throw const FormatException();
+  }
   if (authorization == SpendInputAuthorization.preauthorizedDummy &&
-      amount != 0) {
+      (amount != 0 || addressSource != SpendInputAddressSource.standard)) {
     throw const FormatException();
   }
   return SpendInput._(
@@ -524,6 +535,7 @@ SpendInput _input(Object? value) {
     nullifier: _bytes(map['nullifier'], 32),
     randomizedKey: _bytes(map['randomized_key'], 32),
     authorization: authorization,
+    addressSource: addressSource,
   );
 }
 
@@ -1046,6 +1058,13 @@ SpendPool _pool(Object? value) => switch (value) {
   'sapling' => SpendPool.sapling,
   'orchard' => SpendPool.orchard,
   'ironwood' => SpendPool.ironwood,
+  _ => throw const FormatException(),
+};
+
+SpendInputAddressSource _inputAddressSource(Object? value) => switch (value) {
+  'standard' => SpendInputAddressSource.standard,
+  'one_time' => SpendInputAddressSource.oneTime,
+  'refund' => SpendInputAddressSource.refund,
   _ => throw const FormatException(),
 };
 

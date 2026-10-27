@@ -148,10 +148,12 @@ class ReviewRouteNode {
     required this.label,
     this.pool,
     this.poolSemanticsLabel,
+    this.addressSourceLabel,
   });
   final String label;
   final String? pool;
   final String? poolSemanticsLabel;
+  final String? addressSourceLabel;
 }
 
 /// Pool tags come from the verified projection, never an address prefix.
@@ -161,6 +163,7 @@ class ReviewRoute extends StatelessWidget {
     required this.source,
     required this.destinations,
     this.sourcePool,
+    this.sourceAddressSourceLabel,
     this.sourceCaution = false,
     this.voting = false,
     this.internalMove = false,
@@ -168,6 +171,7 @@ class ReviewRoute extends StatelessWidget {
   });
   final String source;
   final String? sourcePool;
+  final String? sourceAddressSourceLabel;
   final bool sourceCaution;
   final List<ReviewRouteNode> destinations;
   final bool voting;
@@ -205,7 +209,11 @@ class ReviewRoute extends StatelessWidget {
           return width;
         }
 
-        final fromNode = ReviewRouteNode(label: source, pool: sourcePool);
+        final fromNode = ReviewRouteNode(
+          label: source,
+          pool: sourcePool,
+          addressSourceLabel: sourceAddressSourceLabel,
+        );
         final labelWidth = (bounds.maxWidth - HazeSpacing.md) / 2;
         final stacked = [fromNode, ...destinations].any(
           (node) =>
@@ -286,6 +294,12 @@ class ReviewRoute extends StatelessWidget {
                     style: theme.labelSmall?.copyWith(color: color),
                   ),
                 ),
+              ),
+            if (node.addressSourceLabel case final source?)
+              Text(
+                source,
+                textAlign: trailing ? TextAlign.end : TextAlign.start,
+                style: theme.labelSmall?.copyWith(color: color),
               ),
           ];
           if (!verticalLabels) {

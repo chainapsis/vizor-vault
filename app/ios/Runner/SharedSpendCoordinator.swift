@@ -546,12 +546,35 @@ final class IOSSharedSpendReview {
             })
       else { return false }
     }
-    guard let outputs = review["outputs"] as? [[String: Any]] else { return false }
+    guard validShieldedInputs(review["inputs"]),
+          let outputs = review["outputs"] as? [[String: Any]] else { return false }
     return outputs.allSatisfy { output in
       let addressKind = output["address_kind"] as? String
       let receiverKind = output["receiver_kind"] as? String
       return (addressKind.map { ["unified", "transparent", "tex"].contains($0) } ?? true) &&
         (receiverKind.map { ["transparent", "orchard"].contains($0) } ?? true)
+    }
+  }
+
+  /// Only native-verified public provenance crosses into review presentation.
+  static func validShieldedInputs(_ value: Any?) -> Bool {
+    guard let inputs = value as? [[String: Any]], inputs.count <= 128 else { return false }
+    let fields: Set<String> = ["pool", "action_index", "value_zat", "nullifier",
+      "randomized_key", "authorization", "address_source"]
+    return inputs.allSatisfy { input in
+      guard Set(input.keys) == fields,
+            let pool = input["pool"] as? String, ["orchard", "ironwood"].contains(pool),
+            let index = integer(input["action_index"]), (0...Int(UInt32.max)).contains(index),
+            let amount = integer(input["value_zat"]), (0...2_100_000_000_000_000).contains(amount),
+            let nullifier = input["nullifier"] as? String, IOSSharedSpendBinding.isDigest(nullifier),
+            let randomizedKey = input["randomized_key"] as? String, IOSSharedSpendBinding.isDigest(randomizedKey),
+            let authorization = input["authorization"] as? String,
+            ["required", "preauthorized_dummy"].contains(authorization),
+            let source = input["address_source"] as? String,
+            ["standard", "one_time", "refund"].contains(source)
+      else { return false }
+      guard source == "standard" || pool == "ironwood" else { return false }
+      return authorization != "preauthorized_dummy" || (amount == 0 && source == "standard")
     }
   }
 
@@ -1643,6 +1666,11 @@ final class IOSSigningRoundReview {
       guard Set(content.keys) == ["fee_zat", "total_leaving_zat", "pools", "verified_intermediates", "members"],
             uint(content["fee_zat"]) != nil, uint(content["total_leaving_zat"]) != nil,
             let pools = content["pools"] as? [[String: Any]], (1...3).contains(pools.count), pools.allSatisfy(validPool),
+            members.allSatisfy({ envelope in
+              guard let member = envelope["review"] as? [String: Any],
+                    Self.integer(member["schema_version"]) == 3 else { return false }
+              return IOSSharedSpendReview.validShieldedInputs(member["inputs"])
+            }),
             let intermediates = content["verified_intermediates"] as? [[String: Any]], intermediates.count <= 64, intermediates.allSatisfy(validIntermediate)
       else { return false }; return true
     case "voting_delegation": return validVotingContent(content, members: members)

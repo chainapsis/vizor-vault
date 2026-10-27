@@ -7,6 +7,7 @@ import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/spend_review.dart';
 
 import 'support/shared_spend_fixture_service.dart';
+import 'support/signing_round_display_fixtures.dart';
 
 const _id = 'abababababababababababababababababababababababababababababababab';
 
@@ -22,6 +23,51 @@ Map<String, dynamic> _ownedTransparentReview() =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('round members preserve mixed sources and reject missing or unknown provenance', () {
+    Map<String, dynamic> fixture() => jsonDecode(
+      jsonEncode(
+        repeatIndependentRoundMembers(
+          RecordingSharedSpendService().defaultRoundReview(_id),
+          count: 2,
+        ),
+      ),
+    ) as Map<String, dynamic>;
+    Map<String, dynamic> member(Map<String, dynamic> source, int index) =>
+        ((source['content'] as Map)['members'] as List)[index]['review']
+            as Map<String, dynamic>;
+    final mixed = fixture();
+    (member(mixed, 0)['inputs'] as List).first['address_source'] = 'one_time';
+    (member(mixed, 1)['inputs'] as List).first['address_source'] = 'refund';
+    final decoded = NativeSigningRoundReview.fromNative(
+      mixed,
+      expectedBinding: mixed['review_binding'] as String,
+    );
+    expect(
+      decoded.members.map(
+        (item) => item.review.review.inputs.first.addressSource,
+      ),
+      [SpendInputAddressSource.oneTime, SpendInputAddressSource.refund],
+    );
+    for (final bad in [null, 'unknown']) {
+      final source = fixture();
+      final input =
+          (member(source, 0)['inputs'] as List).first as Map<String, dynamic>;
+      if (bad == null) {
+        input.remove('address_source');
+      } else {
+        input['address_source'] = bad;
+      }
+      expect(
+        () => NativeSigningRoundReview.fromNative(
+          source,
+          expectedBinding: source['review_binding'] as String,
+        ),
+        throwsFormatException,
+      );
+    }
+  });
+
+
 
   test(
     'decodes unchanged schema-2 JSON from the actual Rust round producer',

@@ -231,6 +231,7 @@ Map<String, dynamic> _input(Object? value) {
     'nullifier',
     'randomized_key',
     'authorization',
+    'address_source',
   });
   return {
     'pool': map['pool'],
@@ -239,6 +240,7 @@ Map<String, dynamic> _input(Object? value) {
     'nullifier': _hexBytes(map['nullifier'], exactBytes: 32),
     'randomized_key': _hexBytes(map['randomized_key'], exactBytes: 32),
     'authorization': map['authorization'],
+    'address_source': map['address_source'],
   };
 }
 

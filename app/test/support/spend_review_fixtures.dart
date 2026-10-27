@@ -23,6 +23,7 @@ Map<String, dynamic> spendReviewFields(String scenario) {
     'nullifier': bytes(index + (pool == 'orchard' ? 50 : 10)),
     'randomized_key': bytes(index + 20),
     'authorization': 'required',
+    'address_source': 'standard',
   };
   Map<String, dynamic> output(
     int value,

@@ -62,6 +62,16 @@ class SigningRoundReviewBody extends StatelessWidget {
     final payments = [
       for (final member in review.members) ...member.review.review.payments,
     ];
+    final roundInputs = [
+      for (final member in review.members) ..._realInputs(member.review.review),
+    ];
+    final roundHasTransparent = review.members.any(
+      (member) => member.review.review.transparentInputs.isNotEmpty,
+    );
+    final addressSource = _inputSourceSummary(
+      roundInputs,
+      hasTransparent: roundHasTransparent,
+    );
     final publicRecipient = payments.any(
       (output) => output.pool == SpendPool.transparent,
     );
@@ -112,6 +122,8 @@ class SigningRoundReviewBody extends StatelessWidget {
             style: HazeType.value,
           ),
         ),
+        if (addressSource != null)
+          HazeFactRow(label: accountName.signingLabel, value: addressSource),
         if (review.externalOutgoingZat > 0)
           HazeFactRow(
             label: ScreenCopy.toRecipients,
@@ -192,7 +204,10 @@ class SigningRoundReviewBody extends StatelessWidget {
                 ),
               for (final (index, member) in review.members.indexed) ...[
                 ReviewStepChips(count: review.members.length, ordinal: index),
-                _RoundMemberDetails(review: member.review.review),
+                _RoundMemberDetails(
+                  review: member.review.review,
+                  showInputSources: addressSource != null,
+                ),
                 const SizedBox(height: HazeSpacing.lg),
               ],
               if (review.intermediates.isNotEmpty)
@@ -206,8 +221,12 @@ class SigningRoundReviewBody extends StatelessWidget {
 }
 
 class _RoundMemberDetails extends StatelessWidget {
-  const _RoundMemberDetails({required this.review});
+  const _RoundMemberDetails({
+    required this.review,
+    this.showInputSources = false,
+  });
   final SpendReview review;
+  final bool showInputSources;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -219,6 +238,7 @@ class _RoundMemberDetails extends StatelessWidget {
         value: '${review.expiryHeight}',
       ),
       Text(_requiredInputCount(review)),
+      _InputSourceRows(review: review, showStandard: showInputSources),
       if (review.internalOutputs.isEmpty)
         const HazeFactRow(
           label: ScreenCopy.backToYou,
@@ -510,6 +530,7 @@ class SpendReviewBody extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Text(_requiredInputCount(review)),
+                              _InputSourceRows(review: review),
                               for (final balance in activePoolBalances) ...[
                                 _SupportAmount(
                                   label: ScreenCopy.poolInputs(
@@ -552,6 +573,10 @@ class SpendReviewBody extends StatelessWidget {
                   accountLabel: accountName.signingLabel,
                   selectedInputZat: selectedInputZat,
                   poolLabel: sourcePools.isEmpty ? null : sourcePools,
+                  addressSourceLabel: _inputSourceSummary(
+                    _realInputs(review),
+                    hasTransparent: review.transparentInputs.isNotEmpty,
+                  ),
                 ),
                 outputs: [
                   for (final payment in review.payments)
@@ -631,6 +656,59 @@ class SpendReviewBody extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+Iterable<SpendInput> _realInputs(SpendReview review) => review.inputs.where(
+  (input) => input.authorization == SpendInputAuthorization.required,
+);
+
+String _addressSourceLabel(SpendInputAddressSource source) => switch (source) {
+  SpendInputAddressSource.standard => ScreenCopy.standardAddress,
+  SpendInputAddressSource.oneTime => ScreenCopy.oneTimeAddress,
+  SpendInputAddressSource.refund => ScreenCopy.refundAddress,
+};
+
+String? _inputSourceSummary(
+  Iterable<SpendInput> inputs, {
+  required bool hasTransparent,
+}) {
+  final sources = inputs.map((input) => input.addressSource).toSet();
+  if (!sources.any((source) => source != SpendInputAddressSource.standard)) {
+    return null;
+  }
+  return sources.length == 1 && !hasTransparent
+      ? _addressSourceLabel(sources.single)
+      : ScreenCopy.mixedAddresses;
+}
+
+class _InputSourceRows extends StatelessWidget {
+  const _InputSourceRows({required this.review, this.showStandard = false});
+  final SpendReview review;
+  final bool showStandard;
+  @override
+  Widget build(BuildContext context) {
+    final inputs = _realInputs(review).toList(growable: false);
+    if (!showStandard &&
+        !inputs.any(
+          (input) => input.addressSource != SpendInputAddressSource.standard,
+        )) {
+      return const SizedBox.shrink();
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (index, input) in inputs.indexed)
+          _SupportAmount(
+            label: ScreenCopy.inputAddressSource(
+              index + 1,
+              _poolLabel(input.pool),
+              _addressSourceLabel(input.addressSource),
+            ),
+            amount: input.valueZat,
+          ),
+      ],
     );
   }
 }

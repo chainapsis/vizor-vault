@@ -22,6 +22,7 @@ class VerifiedValueSource {
     required this.selectedInputZat,
     this.amountLabel = ScreenCopy.spendingFrom,
     this.poolLabel,
+    this.addressSourceLabel,
     this.hasPublicInputs = false,
   });
 
@@ -29,6 +30,7 @@ class VerifiedValueSource {
   final int selectedInputZat;
   final String amountLabel;
   final String? poolLabel;
+  final String? addressSourceLabel;
   final bool hasPublicInputs;
 }
 
@@ -199,11 +201,13 @@ class VerifiedValueFlow extends StatelessWidget {
               facts.source.amountLabel,
               formatZat(facts.source.selectedInputZat),
               facts.source.poolLabel,
+              facts.source.addressSourceLabel,
             ),
             child: ReviewRoute(
               compact: compact,
               source: facts.source.accountLabel,
               sourcePool: facts.source.poolLabel,
+              sourceAddressSourceLabel: facts.source.addressSourceLabel,
               sourceCaution: publicSource,
               internalMove: recipients.isEmpty,
               destinations: [

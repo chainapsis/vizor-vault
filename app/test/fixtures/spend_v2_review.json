@@ -25,6 +25,7 @@
   "inputs": [
     {
       "action_index": 0,
+      "address_source": "standard",
       "authorization": "required",
       "nullifier": "a90041325ace791c86c0625aead440fb8d3bad462fb3279992ebee2765f69b19",
       "pool": "ironwood",
@@ -33,6 +34,7 @@
     },
     {
       "action_index": 1,
+      "address_source": "standard",
       "authorization": "preauthorized_dummy",
       "nullifier": "f75dc1dd1cda992ee6a7cc47a56d7b7e745a7d95d765d3ebb020873c86eefe25",
       "pool": "ironwood",

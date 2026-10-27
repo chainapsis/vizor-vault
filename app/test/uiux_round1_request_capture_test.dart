@@ -86,6 +86,7 @@ Map<String, dynamic> _mainnetReview() {
       {
         ...raw as Map,
         'pool': pool,
+        'address_source': 'standard',
         'authorization': raw['value_zat'] == 0
             ? 'preauthorized_dummy'
             : 'required',
