@@ -305,7 +305,7 @@ internal class AndroidPassphraseOverlay(
         background = nativeRecoveryControl(
             if (primary) buttonFill else ground,
             if (primary) buttonInk else headingInk,
-            dp(14).toFloat(),
+            dp(NativeUiRadii.PILL).toFloat(),
             dp(2),
         )
         minHeight = dp(56)
@@ -325,7 +325,7 @@ internal class AndroidPassphraseOverlay(
     private fun inputSurface() = StateListDrawable().apply {
         fun surface(stroke: Int, width: Int) = GradientDrawable().apply {
             setColor(fieldFill)
-            cornerRadius = dp(14).toFloat()
+            cornerRadius = dp(NativeUiRadii.SURFACE).toFloat()
             setStroke(dp(width), stroke)
         }
         addState(intArrayOf(android.R.attr.state_enabled, android.R.attr.state_focused), surface(headingInk, 2))

@@ -491,7 +491,7 @@ internal class AndroidRecoveryOverlay(
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
         background = GradientDrawable().apply {
             setColor(color(if (dark) "#33272B" else "#F6E8E9"))
-            cornerRadius = dp(14).toFloat()
+            cornerRadius = dp(NativeUiRadii.SURFACE).toFloat()
             setStroke(dp(1), errorInk)
         }
         addView(text(resources.getString(R.string.native_recovery_error_title), 16f, medium, errorInk, 0))
@@ -796,7 +796,7 @@ internal class AndroidRecoveryOverlay(
         init {
             if (editable) {
                 isClickable = true
-                background = nativeRecoveryControl(base, heading, dp(6).toFloat(), dp(2))
+                background = nativeRecoveryControl(base, heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
                 setOnClickListener {
                     mutate {
                         session.beginEdit(position)
@@ -844,7 +844,7 @@ internal class AndroidRecoveryOverlay(
         setTextColor(if (filled) buttonInk else heading)
         backgroundTintList = null
         background = nativeRecoveryControl(if (filled) buttonFill else ground,
-            if (filled) buttonInk else heading, dp(14).toFloat(), dp(2))
+            if (filled) buttonInk else heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
         minHeight = dp(if (filled) 56 else 48)
         minimumWidth = 0
         gravity = Gravity.CENTER
@@ -869,7 +869,7 @@ internal class AndroidRecoveryOverlay(
         val fill = if (enabled) buttonFill else disabledFill
         val ink = if (enabled) buttonInk else secondary
         button.setTextColor(ink)
-        button.background = nativeRecoveryControl(fill, ink, dp(14).toFloat(), dp(2))
+        button.background = nativeRecoveryControl(fill, ink, dp(NativeUiRadii.PILL).toFloat(), dp(2))
     }
 
     private fun rowParams(top: Int) = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
@@ -890,7 +890,7 @@ internal class AndroidRecoveryOverlay(
             announcement?.let(target::announceForAccessibility)
         }
     }
-    private fun surface(ink: Int) = GradientDrawable().apply { setColor(ink); cornerRadius = dp(14).toFloat() }
+    private fun surface(ink: Int) = GradientDrawable().apply { setColor(ink); cornerRadius = dp(NativeUiRadii.SURFACE).toFloat() }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
     private fun color(value: String) = android.graphics.Color.parseColor(value)

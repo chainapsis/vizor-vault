@@ -42,7 +42,7 @@ internal abstract class NativeSecretWordCell(
         isFocusable = true
         filterTouchesWhenObscured = true
         SensitiveAccessibility.protect(this) { wordLabel() }
-        background = GradientDrawable().apply { setColor(surface); cornerRadius = dp(6).toFloat() }
+        background = GradientDrawable().apply { setColor(surface); cornerRadius = dp(NativeUiRadii.SURFACE).toFloat() }
     }
     private val wordX: Float get() = dp(8) + ceil(numberPaint.measureText("24")) + dp(6)
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -135,7 +135,7 @@ internal fun nativeSecretWordClose(context: Context, label: String, ground: Int,
         filterTouchesWhenObscured = true
         setPadding(dp(12), dp(12), dp(12), dp(12))
         backgroundTintList = null; imageTintList = null
-        background = nativeRecoveryControl(ground, ink, dp(24).toFloat(), dp(2))
+        background = nativeRecoveryControl(ground, ink, dp(NativeUiRadii.PILL).toFloat(), dp(2))
         setImageDrawable(android.graphics.drawable.ShapeDrawable(
             android.graphics.drawable.shapes.PathShape(cross, 24f, 24f)).apply {
             intrinsicWidth = dp(24); intrinsicHeight = dp(24)

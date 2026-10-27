@@ -120,7 +120,7 @@ internal class FrozenPreviewView(context: android.content.Context) : View(contex
         val image = image ?: return
         if (image.bitmap.isRecycled) return
         clip.reset()
-        val radius = 16f * resources.displayMetrics.density
+        val radius = NativeUiRadii.SURFACE * resources.displayMetrics.density
         bounds.set(0f, 0f, width.toFloat(), height.toFloat())
         clip.addRoundRect(bounds, radius, radius, Path.Direction.CW)
         canvas.withClip(clip) { drawBitmap(image.bitmap, image.transform, paint) }

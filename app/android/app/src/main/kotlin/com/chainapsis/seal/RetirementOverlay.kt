@@ -79,7 +79,7 @@ internal class AndroidRetirementOverlay(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); setTextColor(danger)
             minHeight = dp(56); isEnabled = false; alpha = 0.5f; filterTouchesWhenObscured = true
             backgroundTintList = null
-            background = nativeRecoveryControl(ground, danger, dp(14).toFloat(), dp(2), outline = danger)
+            background = nativeRecoveryControl(ground, danger, dp(NativeUiRadii.PILL).toFloat(), dp(2), outline = danger)
             setOnClickListener { if (!disabled && !authenticating && acknowledgment.isChecked && isAttachedToWindow) confirm?.invoke() }
         }
         column.addView(primary, row(20))
@@ -100,7 +100,7 @@ internal class AndroidRetirementOverlay(
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor(if (dark) "#1D2527" else "#F0F1ED"))
-                cornerRadius = dp(14).toFloat()
+                cornerRadius = dp(NativeUiRadii.SURFACE).toFloat()
             }
             visibility = View.GONE
         }
@@ -161,7 +161,7 @@ internal class AndroidRetirementOverlay(
         val fill = if (busy) ground else Color.parseColor(if (dark) "#E7ECE8" else "#283334")
         val ink = if (busy) body else Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
         cancelButton.setTextColor(ink)
-        cancelButton.background = nativeRecoveryControl(fill, ink, dp(14).toFloat(), dp(2))
+        cancelButton.background = nativeRecoveryControl(fill, ink, dp(NativeUiRadii.PILL).toFloat(), dp(2))
     }
 
     private fun text(value: String, size: Float, font: Typeface, color: Int) = TextView(context).apply {
