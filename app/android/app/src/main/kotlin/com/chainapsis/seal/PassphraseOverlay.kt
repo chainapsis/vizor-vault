@@ -6,15 +6,14 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Looper
-import android.text.Editable
 import android.text.InputType
-import android.text.TextWatcher
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -104,13 +103,6 @@ internal class AndroidPassphraseOverlay(
             id = R.id.vault_native_passphrase_cancel
             gravity = Gravity.CENTER
         }, rowParams(12))
-        val inputChanges = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) { updateSubmitEnabled() }
-        }
-        first.addTextChangedListener(inputChanges)
-        confirmation.addTextChangedListener(inputChanges)
         updateSubmitEnabled()
     }
 
@@ -119,7 +111,7 @@ internal class AndroidPassphraseOverlay(
 
     private fun updateSubmitEnabled() {
         // A credential-only retry uses retained native input, never the erased visible fields.
-        submit.isEnabled = !closing && (authenticationRetryReady || (!accepted && hasRequiredInput()))
+        submit.isEnabled = !closing && (authenticationRetryReady || !accepted)
     }
 
     fun present(parent: ViewGroup) {
@@ -146,7 +138,16 @@ internal class AndroidPassphraseOverlay(
             finish(Result.failure(VaultFailure(VaultFailureCode.INACTIVE)))
             return
         }
-        if (!hasRequiredInput()) return
+        if (!hasRequiredInput()) {
+            status.setText(R.string.native_passphrase_required)
+            first.requestFocus()
+            first.post {
+                if (!closing && !accepted && foreground() && first.isAttachedToWindow && first.isEnabled && first.isShown) {
+                    activity.getSystemService(InputMethodManager::class.java)?.showSoftInput(first, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+            return
+        }
         if (first.hasComposition() || confirmation.hasComposition()) {
             status.setText(R.string.native_passphrase_finish_typing)
             return
@@ -290,6 +291,10 @@ internal class AndroidPassphraseOverlay(
             minimumWidth = 0
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(12))
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId != EditorInfo.IME_ACTION_DONE || hasRequiredInput()) false
+                else { submit(); true }
+            }
         }
 
         fun hasComposition(): Boolean = editableText.getSpans(

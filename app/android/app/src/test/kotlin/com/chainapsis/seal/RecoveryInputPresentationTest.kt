@@ -11,6 +11,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -68,6 +69,7 @@ class RecoveryInputPresentationTest {
                 arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
             { error("No custody owner") }, {})
         val overlay = AndroidPassphraseOverlay(activity, "presentation", coordinator, { true }) { completions++ }
+        activity.setContentView(overlay)
         try {
             val fields = descendants(overlay).filterIsInstance<EditText>()
             assertEquals(listOf("Enter passphrase", "Enter it again"), fields.map { it.hint.toString() })
@@ -87,15 +89,35 @@ class RecoveryInputPresentationTest {
             val parent = submit.parent as ViewGroup
             assertTrue(parent.indexOfChild(submit) < parent.indexOfChild(cancel))
             assertEquals(android.view.Gravity.CENTER, cancel.gravity)
-            assertFalse(submit.isEnabled)
+            val status = overlay.findViewById<TextView>(R.id.vault_native_passphrase_status)
+            assertTrue(submit.isEnabled)
+            submit.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Enter a passphrase.", status.text.toString())
+            assertTrue(fields[0].hasFocus())
+            assertTrue(shadowOf(activity.getSystemService(InputMethodManager::class.java)).isSoftInputVisible)
+            assertEquals(0, authentications)
+            assertEquals(0, completions)
+            status.text = ""
+            fields[1].requestFocus()
+            fields[1].onEditorAction(EditorInfo.IME_ACTION_DONE)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Enter a passphrase.", status.text.toString())
+            assertTrue(fields[0].hasFocus())
+            assertEquals(0, authentications)
+            assertEquals(0, completions)
+            assertTrue(submit.isEnabled)
             fields[0].setText("alpha")
-            assertFalse(submit.isEnabled)
+            assertTrue(submit.isEnabled)
             fields[1].setText("different")
             assertTrue(submit.isEnabled) // Existing native mismatch policy decides equality.
             fields[0].editableText.clear()
-            assertFalse(submit.isEnabled)
+            assertTrue(submit.isEnabled)
             val directSubmit = AndroidPassphraseOverlay::class.java.getDeclaredMethod("submit").apply { isAccessible = true }
+            status.text = ""
             directSubmit.invoke(overlay)
+            assertEquals("Enter a passphrase.", status.text.toString())
+            assertTrue(fields[0].hasFocus())
             fields[1].onEditorAction(EditorInfo.IME_ACTION_DONE)
             submit.performClick()
             assertEquals(0, authentications)
@@ -106,7 +128,7 @@ class RecoveryInputPresentationTest {
             fields[1].setText(" ")
             assertTrue(submit.isEnabled)
             fields[1].editableText.clear()
-            assertFalse(submit.isEnabled)
+            assertTrue(submit.isEnabled)
             directSubmit.invoke(overlay)
             assertEquals(0, authentications)
             assertEquals(0, completions)
@@ -128,7 +150,11 @@ class RecoveryInputPresentationTest {
             assertEquals(View.INVISIBLE, fields[0].visibility)
             assertEquals(View.VISIBLE, submit.visibility)
             assertTrue(submit.isEnabled)
+            val retryStatus = status.text.toString()
+            fields[1].onEditorAction(EditorInfo.IME_ACTION_DONE)
+            submit.performClick() // The coordinator still owns retry admission, independent of empty fields.
             directSubmit.invoke(overlay) // Accepted input is never resubmitted while pending/retrying.
+            assertEquals(retryStatus, status.text.toString())
             assertEquals(0, authentications)
             assertEquals(0, completions)
             overlay.close()
