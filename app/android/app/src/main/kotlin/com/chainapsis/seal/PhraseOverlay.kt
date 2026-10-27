@@ -28,7 +28,6 @@ internal class AndroidPhraseOverlay(
     private val foreground: () -> Boolean,
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
-    private val deadline = SystemClock.elapsedRealtime() + 120_000
     private val dictionary = consumeRecoveryDictionary(NativeBridge.vaultDictionary())
     private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val ground = color(if (dark) "#151B1D" else "#F8F7F3")
@@ -85,15 +84,13 @@ internal class AndroidPhraseOverlay(
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         requestApplyInsets()
         requestFocus()
-        coordinator.revealPhrase(id, deadline, { code -> finish(Result.failure(VaultFailure(code))) }) { result ->
+        coordinator.revealPhrase(id, SystemClock.elapsedRealtime() + 120_000, { code -> finish(Result.failure(VaultFailure(code))) }) { result ->
             if (closing) { result.getOrNull()?.fill(0); return@revealPhrase }
             val error = result.exceptionOrNull()
             if (error != null) { finish(Result.failure(error)); return@revealPhrase }
             try {
                 if (!foreground()) throw VaultFailure(VaultFailureCode.INACTIVE)
-                if (SystemClock.elapsedRealtime() >= deadline) throw VaultFailure(VaultFailureCode.EXPIRED)
-                words = AndroidPhraseWords(result.getOrThrow() ?: throw VaultFailure(VaultFailureCode.NATIVE),
-                    SystemClock::elapsedRealtime, deadline)
+                words = AndroidPhraseWords(result.getOrThrow() ?: throw VaultFailure(VaultFailureCode.NATIVE))
                 render()
                 requestAccessibilityFocus(phraseHeading)
             } catch (error: Exception) { finish(Result.failure(error as? VaultFailure ?: VaultFailure(VaultFailureCode.NATIVE))) }
@@ -117,7 +114,7 @@ internal class AndroidPhraseOverlay(
 
     private fun render() {
         if (closing) return
-        if (!foreground() || SystemClock.elapsedRealtime() >= deadline) {
+        if (!foreground()) {
             finish(Result.failure(VaultFailure(VaultFailureCode.EXPIRED))); return
         }
         column.removeAllViews()
@@ -136,7 +133,6 @@ internal class AndroidPhraseOverlay(
         column.addView(button(resources.getString(R.string.native_phrase_done), true) {
             finish(Result.success(Unit))
         }, rowParams(16))
-        column.addView(text(resources.getString(R.string.native_phrase_expiry), 14f, regular, secondary, 16))
     }
 
     private fun finish(result: Result<Unit>) {
@@ -194,7 +190,7 @@ internal class AndroidPhraseOverlay(
         target ?: return
         target.post {
             if (!NativePhraseAccessibility.canMoveFocus(
-                    closing, words != null, foreground(), SystemClock.elapsedRealtime(), deadline,
+                    closing, words != null, foreground(),
                     isAttachedToWindow, windowVisibility == View.VISIBLE, hasWindowFocus(),
                     target.isAttachedToWindow, target.isShown,
                 )) return@post
@@ -207,9 +203,8 @@ internal class AndroidPhraseOverlay(
 }
 
 internal object NativePhraseAccessibility {
-    fun canMoveFocus(closing: Boolean, hasWords: Boolean, foreground: Boolean, now: Long,
-                     deadline: Long, overlayAttached: Boolean, windowVisible: Boolean,
+    fun canMoveFocus(closing: Boolean, hasWords: Boolean, foreground: Boolean, overlayAttached: Boolean, windowVisible: Boolean,
                      hasWindowFocus: Boolean, targetAttached: Boolean, targetShown: Boolean): Boolean =
-        !closing && hasWords && foreground && now < deadline && overlayAttached && windowVisible &&
+        !closing && hasWords && foreground && overlayAttached && windowVisible &&
             hasWindowFocus && targetAttached && targetShown
 }

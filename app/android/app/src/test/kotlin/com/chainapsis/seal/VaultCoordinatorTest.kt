@@ -68,6 +68,8 @@ private class ManualVaultAuthenticator : VaultAuthenticator {
     ) : AutoCloseable {
         var cancelled = 0
         var finished = false
+        val queuedSuccess = rawSuccess
+        val queuedFailure = rawFailure
         val success: (Cipher?) -> Unit = { value -> if (!finished) { finished = true; rawSuccess(value) } }
         val failure: (VaultFailureCode) -> Unit = { value -> if (!finished) { finished = true; rawFailure(value) } }
         override fun close() {
@@ -128,6 +130,7 @@ private class SyntheticVaultSessions : VaultNativeSessions {
     var passphraseCancels = 0
     var passphraseCloseBeginStatus = 15
     var passphraseCloseBeginPacketOverride: ByteArray? = null
+    var beforePassphraseClose: () -> Unit = {}
     val passphraseClosePackets = mutableListOf<ByteArray>()
     var passphraseCloseCommitStatus = 0
     var passphraseCloseCommits = 0
@@ -161,11 +164,14 @@ private class SyntheticVaultSessions : VaultNativeSessions {
         passphraseCancels++
         return passphraseCancelStatus
     }
-    override fun beginPassphraseClose(): ByteArray = (passphraseCloseBeginPacketOverride?.copyOf()
+    override fun beginPassphraseClose(): ByteArray {
+        beforePassphraseClose()
+        return (passphraseCloseBeginPacketOverride?.copyOf()
         ?: ByteBuffer.allocate(36)
             .putInt(passphraseCloseBeginStatus)
             .apply { if (passphraseCloseBeginStatus == 0) put(passphraseToken) }
             .array()).also(passphraseClosePackets::add)
+    }
     override fun commitPassphraseClose(token: ByteArray): Int {
         passphraseCloseCommits++
         return passphraseCloseCommitStatus
@@ -519,7 +525,6 @@ class VaultCoordinatorTest {
 
         assertTrue(f.coordinator.beginPassphrase(
             id,
-            f.scheduler.now() + 120_000,
             retries::add,
         ) { final = it })
         assertEquals(1, f.sessions.passphraseBegins)
@@ -553,13 +558,13 @@ class VaultCoordinatorTest {
         assertFalse(f.coordinator.isBusy)
     }
 
-    @Test fun cancelledPassphraseCredentialRetriesTheSameTokenAndDeadline() {
+    @Test fun cancelledPassphraseCredentialRetriesTheSameAcceptedToken() {
         val f = fixture()
         f.existingVault()
         val retries = mutableListOf<VaultFailureCode>()
         var final: Result<ByteArray?>? = null
         val id = "cd".repeat(32)
-        f.coordinator.beginPassphrase(id, f.scheduler.now() + 120_000, retries::add) { final = it }
+        f.coordinator.beginPassphrase(id, retries::add) { final = it }
         val empty = ByteBuffer.allocateDirect(1).apply { limit(0) }
         f.coordinator.submitPassphrase(id, empty, 0, empty.duplicate(), 0) {}
         f.scheduler.drain()
@@ -587,7 +592,7 @@ class VaultCoordinatorTest {
         f.existingVault()
         var final: Result<ByteArray?>? = null
         val id = "ef".repeat(32)
-        f.coordinator.beginPassphrase(id, f.scheduler.now() + 120_000, {}) { final = it }
+        f.coordinator.beginPassphrase(id, {}) { final = it }
         val input = ByteBuffer.allocateDirect(1).put('x'.code.toByte()).apply { flip() }
         f.coordinator.submitPassphrase(id, input, 1, input.duplicate(), 1) {}
         f.scheduler.drain()
@@ -601,6 +606,322 @@ class VaultCoordinatorTest {
         assertEquals(VaultFailureCode.CANCELLED, (final!!.exceptionOrNull() as VaultFailure).code)
         assertEquals(1, f.sessions.passphraseCancels)
         assertEquals(0, f.sessions.passphraseCommits)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun untimedPassphraseEditingHasNoAttemptTimerAndRemainsBusy() {
+        val f = fixture(); f.existingVault()
+        assertTrue(f.coordinator.beginPassphrase("ab".repeat(32), {}) {})
+        assertTrue(f.coordinator.isBusy)
+        assertTrue(f.scheduler.timers.isEmpty())
+        f.scheduler.clock += 901_000
+        assertTrue(f.coordinator.isBusy)
+        f.coordinator.cancel {}
+        f.scheduler.drain()
+        assertEquals(1, f.sessions.passphraseCancels)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun explicitPassphraseSubmitAfterLongEditStartsFreshFiniteAttempt() {
+        val f = fixture(); f.existingVault()
+        val id = "ab".repeat(32)
+        f.coordinator.beginPassphrase(id, {}) {}
+        f.scheduler.clock += 901_000
+        val empty = ByteBuffer.allocateDirect(1).apply { limit(0) }
+        var submitted: Result<AndroidPassphraseSubmitResult>? = null
+        f.coordinator.submitPassphrase(id, empty, 0, empty.duplicate(), 0) { submitted = it }
+        assertEquals(AndroidPassphraseSubmitResult.ACCEPTED, submitted!!.getOrThrow())
+        assertEquals(120_000, f.scheduler.timers.last().milliseconds)
+        f.coordinator.cancel {}
+        f.scheduler.drain()
+        assertEquals(1, f.sessions.passphraseCancels)
+    }
+
+    @Test fun acceptedAuthenticationRetryGetsFreshAttemptWithoutResubmittingInput() {
+        val f = fixture(); f.existingVault()
+        val id = "cd".repeat(32)
+        val retries = mutableListOf<VaultFailureCode>()
+        f.coordinator.beginPassphrase(id, retries::add) {}
+        val empty = ByteBuffer.allocateDirect(1).apply { limit(0) }
+        f.coordinator.submitPassphrase(id, empty, 0, empty.duplicate(), 0) {}
+        f.scheduler.drain()
+        val oldTimer = f.scheduler.timers.last()
+        f.auth.prompts.single().failure(VaultFailureCode.DENIED)
+        f.scheduler.drain()
+        f.scheduler.clock += 901_000
+        assertEquals(listOf(VaultFailureCode.DENIED), retries)
+        assertTrue(f.coordinator.retryPassphraseAuthentication(id))
+        assertFalse(f.coordinator.retryPassphraseAuthentication(id))
+        oldTimer.body() // Simulate an already-queued timeout after cancellation.
+        assertTrue(f.coordinator.isBusy)
+        assertEquals(120_000, f.scheduler.timers.last().milliseconds)
+        f.auth.prompts.last().let { it.success(it.cipher) }
+        f.scheduler.drain()
+        assertEquals(1, f.sessions.passphraseBegins)
+        assertEquals(1, f.sessions.passphraseInputs.size)
+        assertEquals(1, f.native.passphrasePrepares)
+        assertEquals(1, f.sessions.passphraseCommits)
+    }
+
+    @Test fun phraseDisplayIgnoresRetiredReadTimerButKeepsExactOwner() {
+        val f = fixture(); f.existingVault()
+        var concealed = false
+        phrase(f) { concealed = true }
+        f.scheduler.drain()
+        f.success()
+        val packet = f.results.single().getOrThrow()!!
+        val words = AndroidPhraseWords(packet)
+        val oldTimer = f.scheduler.timers.last()
+        f.scheduler.clock += 901_000
+        oldTimer.body()
+        assertFalse(concealed)
+        assertTrue(f.coordinator.isBusy)
+        assertEquals(102, words.wordIndex(23))
+        assertEquals(1, f.native.phraseReveals)
+        assertEquals(1, f.auth.prompts.size)
+        f.coordinator.closePhrase(phraseId) {}
+        f.scheduler.drain()
+        assertTrue(packet.all { it == 0.toByte() })
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun staleAuthenticationCallbacksCannotRetireTheNextExplicitAttempt() {
+        val f = fixture(); f.existingVault()
+        val id = "cd".repeat(32)
+        val retries = mutableListOf<VaultFailureCode>()
+        var final: Result<ByteArray?>? = null
+        f.coordinator.beginPassphrase(id, retries::add) { final = it }
+        val empty = ByteBuffer.allocateDirect(1).apply { limit(0) }
+        f.coordinator.submitPassphrase(id, empty, 0, empty.duplicate(), 0) {}
+        f.scheduler.drain()
+        val first = f.auth.prompts.single()
+        first.failure(VaultFailureCode.CANCELLED)
+        f.scheduler.drain()
+        assertTrue(f.coordinator.retryPassphraseAuthentication(id))
+        first.queuedFailure(VaultFailureCode.DENIED)
+        first.queuedSuccess(first.cipher)
+        assertEquals(listOf(VaultFailureCode.CANCELLED), retries)
+        assertNull(final)
+        assertEquals(0, f.sessions.passphraseCancels)
+        assertEquals(0, f.native.passphrasePrepares)
+        f.auth.prompts.last().let { it.success(it.cipher) }
+        f.scheduler.drain()
+        assertTrue(final!!.isSuccess)
+        assertEquals(1, f.sessions.passphraseCommits)
+    }
+
+    @Test fun untimedEditingAndAcceptedRetryAreBothDrainedBeforeCancelAcknowledgement() {
+        for (accepted in listOf(false, true)) {
+            val f = fixture(); f.existingVault()
+            val id = "ab".repeat(32)
+            f.coordinator.beginPassphrase(id, {}) {}
+            if (accepted) {
+                val empty = ByteBuffer.allocateDirect(1).apply { limit(0) }
+                f.coordinator.submitPassphrase(id, empty, 0, empty.duplicate(), 0) {}
+                f.scheduler.drain()
+                f.auth.prompts.single().failure(VaultFailureCode.DENIED)
+                f.scheduler.drain()
+            }
+            f.scheduler.clock += 901_000
+            f.coordinator.cancel()
+            var closed = false
+            f.coordinator.cancelPassphrase(id) { closed = true }
+            assertFalse(closed)
+            assertTrue(f.coordinator.isBusy)
+            assertEquals(0, f.sessions.passphraseCancels)
+            f.scheduler.drain()
+            assertTrue(closed)
+            assertEquals(1, f.sessions.passphraseCancels)
+            assertFalse(f.coordinator.isBusy)
+        }
+    }
+
+    @Test fun authBudgetExpiryIsTerminalAndNeverOffersAuthenticationRetry() {
+        val f = fixture(); f.existingVault()
+        val id = "ab".repeat(32)
+        val retries = mutableListOf<VaultFailureCode>()
+        var final: Result<ByteArray?>? = null
+        f.coordinator.beginPassphrase(id, retries::add) { final = it }
+        val empty = ByteBuffer.allocateDirect(1).apply { limit(0) }
+        f.coordinator.submitPassphrase(id, empty, 0, empty.duplicate(), 0) {}
+        f.scheduler.drain()
+        f.scheduler.clock += 120_000
+        f.scheduler.timers.last().fire()
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.EXPIRED, (final!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(retries.isEmpty())
+        assertFalse(f.coordinator.retryPassphraseAuthentication(id))
+        assertEquals(1, f.sessions.passphraseCancels)
+        assertEquals(0, f.native.passphrasePrepares)
+    }
+
+    @Test fun inactivityWaitsForExactPendingCancelBeforeSelectedContextClose() {
+        val f = fixture(); f.existingVault()
+        val id = "ab".repeat(32)
+        f.coordinator.beginPassphrase(id, {}) {}
+        f.sessions.beforePassphraseClose = { assertEquals(1, f.sessions.passphraseCancels) }
+        f.coordinator.pause()
+        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertTrue(f.coordinator.isBusy)
+        f.coordinator.stop()
+        f.coordinator.resume()
+        var rejected: Result<ByteArray?>? = null
+        assertFalse(f.coordinator.beginPassphrase("cd".repeat(32), {}) { rejected = it })
+        assertEquals(VaultFailureCode.BUSY, (rejected!!.exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        f.scheduler.workerOne()
+        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        f.scheduler.mainOne()
+        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertTrue(f.coordinator.isBusy)
+        f.scheduler.drain()
+        assertEquals(1, f.sessions.passphraseCancels)
+        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun inactivityDrainCannotMintANewCleanupBudgetAfterOriginalDeadline() {
+        val f = fixture(); f.existingVault()
+        f.coordinator.beginPassphrase("ab".repeat(32), {}) {}
+        f.coordinator.pause()
+        f.scheduler.clock += 120_000
+        f.coordinator.stop()
+        f.coordinator.resume()
+        f.scheduler.drain()
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        assertFalse(f.coordinator.beginPassphrase("cd".repeat(32), {}) {})
+    }
+
+    @Test fun inactivityKeepsCleanupAcknowledgementsUntilSelectedCloseDrains() {
+        val f = fixture(); f.existingVault()
+        val id = "ab".repeat(32)
+        f.coordinator.beginPassphrase(id, {}) {}
+        f.sessions.passphraseCloseBeginStatus = 0
+        f.coordinator.pause()
+        var acknowledged = false
+        f.coordinator.cancelPassphrase(id) { assertTrue(it.isSuccess); acknowledged = true }
+        f.scheduler.workerOne()
+        f.scheduler.mainOne()
+        assertFalse(acknowledged)
+        f.scheduler.mainOne()
+        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertFalse(acknowledged)
+        f.coordinator.stop()
+        f.coordinator.resume()
+        assertFalse(f.coordinator.beginPassphrase("cd".repeat(32), {}) {})
+        f.scheduler.workerOne()
+        assertFalse(acknowledged)
+        f.scheduler.mainOne()
+        assertTrue(acknowledged)
+        assertEquals(1, f.sessions.passphraseCloseCommits)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun inactivitySelectedCloseUsesTheDeadlineFrozenBeforePendingDrain() {
+        val f = fixture(); f.existingVault()
+        f.coordinator.beginPassphrase("ab".repeat(32), {}) {}
+        f.sessions.passphraseCloseBeginStatus = 0
+        f.coordinator.pause()
+        f.scheduler.clock += 80_000
+        f.scheduler.workerOne(); f.scheduler.mainOne(); f.scheduler.mainOne()
+        f.scheduler.clock += 40_000
+        f.scheduler.drain()
+        assertEquals(0, f.sessions.passphraseCloseCommits)
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun inactivityJoinsEarlierSelectedCloseAndDoesNotCloseTwice() {
+        for (status in listOf(0, 5)) {
+            val f = fixture()
+            f.sessions.passphraseCloseBeginStatus = 0
+            f.sessions.passphraseCloseCommitStatus = status
+            var original: Result<Boolean>? = null
+            f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) { original = it }
+            f.coordinator.pause(); f.coordinator.stop(); f.coordinator.resume()
+            var acknowledged: Result<Unit>? = null
+            f.coordinator.cancel { acknowledged = it }
+            f.scheduler.mainOne() // Register the join before the earlier worker delivers.
+            assertNull(acknowledged)
+            f.scheduler.drain()
+            assertNotNull(original)
+            assertEquals(1, f.sessions.passphraseClosePackets.size)
+            assertEquals(status == 0, acknowledged!!.isSuccess)
+            assertEquals(status != 0, f.coordinator.hasCleanupFault)
+            assertFalse(f.coordinator.isBusy)
+        }
+    }
+
+    @Test fun earlierCloseCompletionQueuedBeforeInactivityDrainNeverClosesAgain() {
+        val f = fixture()
+        f.sessions.passphraseCloseBeginStatus = 0
+        f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) {}
+        f.scheduler.workerOne() // Its completion is queued before inactivity starts.
+        f.coordinator.pause()
+        f.scheduler.drain()
+        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertEquals(1, f.sessions.passphraseCloseCommits)
+        assertFalse(f.coordinator.isBusy)
+        assertFalse(f.coordinator.hasCleanupFault)
+    }
+
+    @Test fun expiredInactivityStillWaitsForEarlierSelectedCloseWorkerAcknowledgement() {
+        val f = fixture()
+        f.sessions.passphraseCloseBeginStatus = 0
+        f.coordinator.closePassphraseContext(f.scheduler.now() + 120_000) {}
+        f.coordinator.pause()
+        f.scheduler.clock += 120_000
+        var acknowledged: Result<Unit>? = null
+        f.coordinator.cancel { acknowledged = it }
+        f.scheduler.mainOne()
+        assertNull(acknowledged)
+        assertTrue(f.coordinator.isBusy)
+        f.scheduler.workerOne()
+        assertNull(acknowledged)
+        f.scheduler.drain()
+        assertTrue(acknowledged!!.isFailure)
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertEquals(1, f.sessions.passphraseClosePackets.size)
+    }
+
+    @Test fun failedPendingCancellationNeverStartsSelectedCloseOrAdmitsSuccessor() {
+        val f = fixture(); f.existingVault()
+        f.sessions.passphraseCancelStatus = 2
+        f.coordinator.beginPassphrase("ab".repeat(32), {}) {}
+        f.coordinator.pause()
+        var result: Result<Unit>? = null
+        f.coordinator.cancel { result = it }
+        f.scheduler.drain()
+        assertTrue(result!!.isFailure)
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertTrue(f.sessions.passphraseClosePackets.isEmpty())
+        f.coordinator.resume()
+        assertFalse(f.coordinator.beginPassphrase("cd".repeat(32), {}) {})
+    }
+
+    @Test fun staleAttemptCallbacksCannotCloseASuccessorAfterInactivityDrain() {
+        val f = fixture(); f.existingVault()
+        val id = "ab".repeat(32)
+        f.coordinator.beginPassphrase(id, {}) {}
+        val empty = ByteBuffer.allocateDirect(1).apply { limit(0) }
+        f.coordinator.submitPassphrase(id, empty, 0, empty.duplicate(), 0) {}
+        f.scheduler.drain()
+        val oldTimer = f.scheduler.timers.last()
+        val oldPrompt = f.auth.prompts.single()
+        f.coordinator.pause(); f.coordinator.resume(); f.scheduler.drain()
+        assertTrue(f.coordinator.beginPassphrase("cd".repeat(32), {}) {})
+        oldTimer.body()
+        oldPrompt.queuedSuccess(oldPrompt.cipher)
+        oldPrompt.queuedFailure(VaultFailureCode.DENIED)
+        f.scheduler.drain()
+        assertEquals(1, f.sessions.passphraseCancels)
+        assertEquals(1, f.sessions.passphraseClosePackets.size)
+        assertEquals(0, f.sessions.passphraseCommits)
+        assertTrue(f.coordinator.isBusy)
+        f.coordinator.cancelPassphrase("cd".repeat(32)) {}
+        f.scheduler.drain()
+        assertEquals(2, f.sessions.passphraseCancels)
         assertFalse(f.coordinator.isBusy)
     }
 
@@ -1393,7 +1714,7 @@ class VaultCoordinatorTest {
         assertEquals(VaultAuthReason.PHRASE_REVEAL, f.auth.reasons.single())
         f.success()
         val packet = f.results.single().getOrThrow()!!
-        displayed = AndroidPhraseWords(packet, f.scheduler::now, f.scheduler.now() + 120_000)
+        displayed = AndroidPhraseWords(packet)
         assertEquals(102, displayed.wordIndex(23))
         assertTrue(f.coordinator.isBusy)
         f.sessions.addressCancel = {
@@ -1445,8 +1766,8 @@ class VaultCoordinatorTest {
         assertEquals(0, f.native.exports)
     }
 
-    @Test fun phraseExpiryBeforePromptDuringDerivationAndAfterRevealNeverRenews() {
-        for (stage in 0..2) {
+    @Test fun phraseWorkExpiryBeforePromptOrDuringDerivationDoesNotPublishWords() {
+        for (stage in 0..1) {
             val f = fixture(); f.existingVault()
             val deadline = f.scheduler.now() + 120_000
             var concealed = false
@@ -1459,16 +1780,9 @@ class VaultCoordinatorTest {
                 f.scheduler.drain()
                 if (stage == 1) f.native.afterPhrase = { f.scheduler.clock = deadline }
                 f.success()
-                if (stage == 2) {
-                    val packet = f.results.single().getOrThrow()!!
-                    f.scheduler.clock = deadline
-                    f.scheduler.timers.last().fire()
-                    assertTrue(packet.all { it == 0.toByte() })
-                    f.scheduler.drain()
-                }
             }
             assertTrue(concealed)
-            if (stage != 2) assertEquals(VaultFailureCode.EXPIRED, f.failure())
+            assertEquals(VaultFailureCode.EXPIRED, f.failure())
             assertFalse(f.coordinator.isBusy)
             assertEquals(0, f.sessions.resets)
         }
@@ -1684,7 +1998,7 @@ class VaultCoordinatorTest {
 
             var blockedPassphrase: Result<ByteArray?>? = null
             assertFalse(f.coordinator.beginPassphrase(
-                "ef".repeat(32), f.scheduler.now() + 120_000, {},
+                "ef".repeat(32), {},
             ) { blockedPassphrase = it })
             assertEquals(VaultFailureCode.BUSY,
                 (blockedPassphrase!!.exceptionOrNull() as VaultFailure).code)

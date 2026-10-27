@@ -14,9 +14,7 @@ import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.graphics.drawable.ShapeDrawable
 import android.graphics.drawable.shapes.PathShape
-import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
@@ -27,7 +25,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.accessibility.AccessibilityEvent
@@ -57,7 +54,6 @@ internal class AndroidRecoveryOverlay(
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     private enum class DiceMessage { TOO_FEW, BIASED, RESTART }
-    private val handler = Handler(Looper.getMainLooper())
     private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val ground = color(if (dark) "#151B1D" else "#F8F7F3")
     private val base = color(if (dark) "#1D2527" else "#F0F1ED")
@@ -97,18 +93,7 @@ internal class AndroidRecoveryOverlay(
     private var diceFinishControl: Button? = null
     private var revealHeading: TextView? = null
     private var revealRange: TextView? = null
-    private var timeRemainingView: TextView? = null
-    private var previousKeepScreenOn: Boolean? = null
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
-
-    private val expiry = object : Runnable {
-        override fun run() {
-            if (closed) return
-            updateTimeRemaining()
-            if (SystemClock.elapsedRealtime() >= session.deadline) finish(failure(VaultFailureCode.EXPIRED))
-            else handler.postDelayed(this, 250)
-        }
-    }
 
     init {
         isSaveEnabled = false
@@ -135,12 +120,10 @@ internal class AndroidRecoveryOverlay(
         scroll.addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         render()
-        handler.post(expiry)
     }
 
     fun present(parent: ViewGroup) {
         check(Looper.myLooper() == Looper.getMainLooper())
-        beginKeepingScreenAwake()
         repeat(parent.childCount) { index ->
             val child = parent.getChildAt(index)
             hiddenSiblings.add(child to child.importantForAccessibility)
@@ -188,43 +171,6 @@ internal class AndroidRecoveryOverlay(
             }
             AndroidRecoverySession.Phase.CLOSED -> Unit
         }
-        if (!closed && session.phase != AndroidRecoverySession.Phase.CLOSED) installTimeRemaining()
-    }
-
-    private fun installTimeRemaining() {
-        val label = text("", 14f, medium, secondary, 0).apply {
-            accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        val container = column
-        val gridSlot = (0 until container.childCount).firstOrNull { index ->
-            val child = container.getChildAt(index)
-            child is NativeSecretWordGrid || child === selectedWords
-        } ?: minOf(1, container.childCount)
-        container.addView(label, gridSlot, rowParams(12))
-        timeRemainingView = label
-        updateTimeRemaining()
-    }
-
-    private fun updateTimeRemaining() {
-        val seconds = session.remainingSeconds()
-        timeRemainingView?.text = resources.nativeFormat(
-            R.string.native_recovery_time_remaining,
-            seconds / 60,
-            seconds % 60,
-        )
-    }
-
-    private fun beginKeepingScreenAwake() {
-        if (previousKeepScreenOn != null) return
-        previousKeepScreenOn = activity.window.attributes.flags and
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
-        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    }
-
-    private fun restoreKeepScreenAwake() {
-        val previous = previousKeepScreenOn ?: return
-        previousKeepScreenOn = null
-        if (!previous) activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun renderDiceBase() {
@@ -246,7 +192,6 @@ internal class AndroidRecoveryOverlay(
                 requestAccessibilityFocus(revealHeading, session.phase)
             }
         }, rowParams(16))
-        column.addView(text(resources.getString(R.string.native_phrase_expiry), 14f, regular, secondary, 16))
     }
 
     private fun renderDiceEntry() {
@@ -360,7 +305,6 @@ internal class AndroidRecoveryOverlay(
                 scroll.scrollTo(0, 0)
             }
         }, rowParams(16))
-        column.addView(text(resources.getString(R.string.native_phrase_expiry), 14f, regular, secondary, 16))
     }
 
     private fun renderInput() {
@@ -710,10 +654,8 @@ internal class AndroidRecoveryOverlay(
     private fun finish(result: Result<Unit>) {
         if (closed) return
         closed = true
-        restoreKeepScreenAwake()
         val callback = completion
         completion = null
-        handler.removeCallbacks(expiry)
         // Hide secret views immediately, but retain the modal and its owner
         // until native abort and prepared-key cleanup have both completed.
         clearColumn()
@@ -760,7 +702,6 @@ internal class AndroidRecoveryOverlay(
         keepCurrent = null
         revealHeading = null
         revealRange = null
-        timeRemainingView = null
         diceCountView = null
         diceMessageView = null
         diceFaceControls.clear()
@@ -926,7 +867,7 @@ internal class AndroidRecoveryOverlay(
         target ?: return
         target.post {
             if (!NativeRecoveryAccessibility.canMoveFocus(closed, session.phase, expectedPhase,
-                    SystemClock.elapsedRealtime(), session.deadline, isAttachedToWindow,
+                    isAttachedToWindow,
                     windowVisibility == View.VISIBLE, hasWindowFocus(),
                     target.isAttachedToWindow, target.isShown)) return@post
             target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
@@ -942,11 +883,11 @@ internal class AndroidRecoveryOverlay(
 
 internal object NativeRecoveryAccessibility {
     fun canMoveFocus(closed: Boolean, phase: AndroidRecoverySession.Phase,
-                     expectedPhase: AndroidRecoverySession.Phase, now: Long, deadline: Long,
+                     expectedPhase: AndroidRecoverySession.Phase,
                      overlayAttached: Boolean,
                      windowVisible: Boolean, hasWindowFocus: Boolean, targetAttached: Boolean,
                      targetShown: Boolean): Boolean =
-        !closed && phase == expectedPhase && now < deadline && overlayAttached &&
+        !closed && phase == expectedPhase && overlayAttached &&
             windowVisible && hasWindowFocus && targetAttached && targetShown
 }
 

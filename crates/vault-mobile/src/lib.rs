@@ -925,12 +925,12 @@ impl SessionOwner {
         handle: [u8; HANDLE_BYTES],
         now: Instant,
     ) -> Result<(), StableError> {
+        if self.active_handle() != Some(handle) {
+            return Err(StableError::InvalidHandle);
+        }
         if self.is_expired(now) {
             self.state = SessionState::Idle;
             return Err(StableError::SessionExpired);
-        }
-        if self.active_handle() != Some(handle) {
-            return Err(StableError::InvalidHandle);
         }
         self.state = SessionState::Idle;
         Ok(())
@@ -1006,7 +1006,8 @@ impl SessionOwner {
         match &self.state {
             SessionState::Idle => false,
             SessionState::Phrase(phrase) => {
-                now.saturating_duration_since(phrase.opened_at) >= SESSION_TIMEOUT
+                phrase.stage != phrase_api::PhraseStage::Revealed
+                    && now.saturating_duration_since(phrase.opened_at) >= SESSION_TIMEOUT
             }
             SessionState::Address(address) => address.lifetime.is_expired_at(now),
             SessionState::UnifiedScan(unified) => unified.lifetime.is_expired_at(now),

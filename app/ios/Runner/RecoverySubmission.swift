@@ -42,17 +42,21 @@ struct IOSRecoveryVaultCommitter: IOSRecoveryCommitter {
 /// Records accepted native ownership before any synchronous rejection callback
 /// can close the editor. Rejected recovery cannot cancel another vault read.
 final class IOSRecoverySubmission {
+  private static let workBudget: TimeInterval = 300
   private let session: IOSRecoverySession
   private let committer: IOSRecoveryCommitter
+  private let now: () -> TimeInterval
   private var ownsCustody = false
   private var closing = false
   private var delivered = false
   private var closed: Result<Void, IOSVaultFailure>?
   private var closeWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
 
-  init(session: IOSRecoverySession, committer: IOSRecoveryCommitter) {
+  init(session: IOSRecoverySession, committer: IOSRecoveryCommitter,
+       now: @escaping () -> TimeInterval = IOSMonotonicClock.now) {
     self.session = session
     self.committer = committer
+    self.now = now
   }
 
   func submit(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) throws {
@@ -68,12 +72,13 @@ final class IOSRecoverySubmission {
     func callback(_ result: Result<Void, IOSVaultFailure>) {
       if admissionKnown { deliver(result) } else { early = result }
     }
+    let workDeadline = now() + Self.workBudget
     let accepted = try session.commit(confirmed: { token, answers in
-      committer.protectRecovery(token: token, answers: answers, deadline: session.deadline) { result in
+      committer.protectRecovery(token: token, answers: answers, deadline: workDeadline) { result in
         callback(result)
       }
     }, restored: { token in
-      committer.completeRestoredDraft(token: token, deadline: session.deadline, completion: callback)
+      committer.completeRestoredDraft(token: token, deadline: workDeadline, completion: callback)
     })
     ownsCustody = accepted
     admissionKnown = true

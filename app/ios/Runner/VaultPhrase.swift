@@ -113,19 +113,16 @@ extension IOSVaultFailure {
 final class IOSPhraseWords {
   private let lock = NSLock()
   private let pointer: UnsafeMutablePointer<UInt8>
-  private let deadline: TimeInterval
-  private let now: () -> TimeInterval
   private var closed = false
 
-  private init(deadline: TimeInterval, now: @escaping () -> TimeInterval) {
-    self.deadline = deadline; self.now = now
+  private init() {
     pointer = .allocate(capacity: 48)
     pointer.initialize(repeating: 0, count: 48)
   }
 
   static func reveal(deadline: TimeInterval, now: @escaping () -> TimeInterval,
                      write: (UnsafeMutableBufferPointer<UInt8>) -> UInt32) -> Result<IOSPhraseWords, IOSVaultFailure> {
-    let words = IOSPhraseWords(deadline: deadline, now: now)
+    let words = IOSPhraseWords()
     words.lock.lock()
     let status = write(UnsafeMutableBufferPointer(start: words.pointer, count: 48))
     let result: Result<IOSPhraseWords, IOSVaultFailure>
@@ -144,7 +141,6 @@ final class IOSPhraseWords {
   func wordIndex(at position: Int) -> Int? {
     lock.lock(); defer { lock.unlock() }
     guard !closed else { return nil }
-    guard now() < deadline else { eraseLocked(); return nil }
     return (0..<24).contains(position) ? index(position) : nil
   }
   private func index(_ position: Int) -> Int { Int(pointer[position * 2]) * 256 + Int(pointer[position * 2 + 1]) }

@@ -48,11 +48,10 @@ final class IOSPassphraseUTF8 {
 }
 
 /// Owns exactly one pending passphrase-context token. A successful submit may
-/// retry platform authentication under the same token and original deadline.
+/// retry platform authentication under the same accepted token.
 final class IOSPassphraseContextOwner {
   enum Phase { case input, submitted, prepared, closing, closed }
   let id: String
-  let deadline: TimeInterval
   private let lock = NSLock()
   private let cancelNative: (VaultNativeToken) -> UInt32
   private var token: VaultNativeToken
@@ -62,11 +61,10 @@ final class IOSPassphraseContextOwner {
   private static let retryDelay: TimeInterval = 0.01
 
   init(
-    id: String, deadline: TimeInterval, token: inout VaultNativeToken,
+    id: String, token: inout VaultNativeToken,
     cancel: @escaping (VaultNativeToken) -> UInt32
   ) {
     self.id = id
-    self.deadline = deadline
     self.token = token
     cancelNative = cancel
     withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }

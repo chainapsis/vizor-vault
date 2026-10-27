@@ -6,7 +6,7 @@ use vault_core::native_vault::{PAYLOAD_BYTES, VaultMaterial, WORD_COUNT};
 const WORD_BYTES: usize = WORD_COUNT * 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PhraseStage {
+pub(super) enum PhraseStage {
     Reserved,
     Deriving,
     Revealed,
@@ -15,7 +15,7 @@ enum PhraseStage {
 pub(super) struct PhraseSession {
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) opened_at: Instant,
-    stage: PhraseStage,
+    pub(super) stage: PhraseStage,
 }
 
 impl Drop for PhraseSession {
@@ -51,16 +51,19 @@ impl SessionOwner {
         handle: VaultNativeToken,
         now: Instant,
     ) -> Result<(), VaultNativeStatus> {
-        if self.is_expired(now) {
-            self.state = SessionState::Idle;
-            return Err(VaultNativeStatus::Expired);
-        }
-        let SessionState::Phrase(current) = &mut self.state else {
+        let SessionState::Phrase(current) = &self.state else {
             return Err(VaultNativeStatus::InvalidHandle);
         };
         if current.handle != handle.bytes {
             return Err(VaultNativeStatus::InvalidHandle);
         }
+        if self.is_expired(now) {
+            self.state = SessionState::Idle;
+            return Err(VaultNativeStatus::Expired);
+        }
+        let SessionState::Phrase(current) = &mut self.state else {
+            unreachable!("phrase owner checked above")
+        };
         if current.stage != PhraseStage::Reserved {
             return Err(VaultNativeStatus::Pending);
         }
@@ -74,14 +77,20 @@ impl SessionOwner {
         computed: Result<Zeroizing<[u8; WORD_BYTES]>, VaultNativeStatus>,
         now: Instant,
     ) -> Result<Zeroizing<[u8; WORD_BYTES]>, VaultNativeStatus> {
+        let SessionState::Phrase(current) = &self.state else {
+            return Err(VaultNativeStatus::InvalidHandle);
+        };
+        if current.handle != handle.bytes {
+            return Err(VaultNativeStatus::InvalidHandle);
+        }
         if self.is_expired(now) {
             self.state = SessionState::Idle;
             return Err(VaultNativeStatus::Expired);
         }
         let SessionState::Phrase(current) = &mut self.state else {
-            return Err(VaultNativeStatus::InvalidHandle);
+            unreachable!("phrase owner checked above")
         };
-        if current.handle != handle.bytes || current.stage != PhraseStage::Deriving {
+        if current.stage != PhraseStage::Deriving {
             return Err(VaultNativeStatus::InvalidHandle);
         }
         match computed {
@@ -134,7 +143,8 @@ pub extern "C" fn vault_phrase_reveal_begin() -> VaultPhraseBeginResult {
 /// Writes exactly 24 big-endian word indices to caller-owned native memory.
 /// Claim is one-use; computation releases the owner mutex and a late completion
 /// cannot publish after cancellation or replace a newer owner. The platform
-/// must separately enforce fresh key access, display expiry and buffer erasure.
+/// must separately enforce fresh key access, action expiry and display-buffer
+/// erasure. A successfully revealed owner is untimed until exact cancellation.
 /// # Safety
 /// `output` must be exclusively writable for exactly 48 bytes during this call
 /// and must not overlap `payload` or be accessed concurrently by another caller.
@@ -259,7 +269,7 @@ mod tests {
     }
 
     #[test]
-    fn original_deadline_applies_before_claim_and_after_derivation() {
+    fn original_action_deadline_applies_before_reveal_but_revealed_owner_is_untimed() {
         for at_claim in [true, false] {
             let now = Instant::now();
             let mut owner = SessionOwner::default();
@@ -290,7 +300,11 @@ mod tests {
         owner
             .phrase_commit(token, compute(payload().as_slice()), last)
             .unwrap();
-        assert!(owner.is_expired(now + SESSION_TIMEOUT));
+        assert!(!owner.is_expired(now + SESSION_TIMEOUT));
+        assert_eq!(owner.active_handle(), Some(token.bytes));
+        owner
+            .cancel_handle(token.bytes, now + SESSION_TIMEOUT)
+            .unwrap();
     }
 
     #[test]
@@ -322,6 +336,67 @@ mod tests {
             assert!(owner.cancel_handle(old.bytes, later).is_err());
             assert_eq!(owner.active_handle(), Some(replacement.bytes));
         }
+    }
+
+    #[test]
+    fn stale_phrase_operations_cannot_expire_a_replacement_owner() {
+        let now = Instant::now();
+
+        let mut claim_owner = SessionOwner::default();
+        let old = claim_owner.phrase_begin(now).unwrap();
+        claim_owner.cancel_handle(old.bytes, now).unwrap();
+        let replacement = claim_owner.phrase_begin(now).unwrap();
+        assert_eq!(
+            claim_owner.phrase_claim(old, now + SESSION_TIMEOUT),
+            Err(VaultNativeStatus::InvalidHandle)
+        );
+        assert_eq!(claim_owner.active_handle(), Some(replacement.bytes));
+        assert_eq!(
+            claim_owner.phrase_claim(replacement, now + SESSION_TIMEOUT),
+            Err(VaultNativeStatus::Expired)
+        );
+
+        let mut commit_owner = SessionOwner::default();
+        let old = commit_owner.phrase_begin(now).unwrap();
+        commit_owner.phrase_claim(old, now).unwrap();
+        commit_owner.cancel_handle(old.bytes, now).unwrap();
+        let replacement = commit_owner.phrase_begin(now).unwrap();
+        assert_eq!(
+            commit_owner
+                .phrase_commit(old, compute(payload().as_slice()), now + SESSION_TIMEOUT,)
+                .err(),
+            Some(VaultNativeStatus::InvalidHandle)
+        );
+        assert_eq!(commit_owner.active_handle(), Some(replacement.bytes));
+        assert_eq!(
+            commit_owner.phrase_claim(replacement, now + SESSION_TIMEOUT),
+            Err(VaultNativeStatus::Expired)
+        );
+
+        let mut cancel_owner = SessionOwner::default();
+        let old = cancel_owner.phrase_begin(now).unwrap();
+        cancel_owner.cancel_handle(old.bytes, now).unwrap();
+        let replacement = cancel_owner.phrase_begin(now).unwrap();
+        assert!(matches!(
+            cancel_owner.cancel_handle(old.bytes, now + SESSION_TIMEOUT),
+            Err(StableError::InvalidHandle)
+        ));
+        assert_eq!(cancel_owner.active_handle(), Some(replacement.bytes));
+        assert!(matches!(
+            cancel_owner.cancel_handle(replacement.bytes, now + SESSION_TIMEOUT),
+            Err(StableError::SessionExpired)
+        ));
+        assert_eq!(cancel_owner.active_handle(), None);
+    }
+
+    #[test]
+    fn ownerless_phrase_begin_reaps_only_an_expired_action_owner() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let expired = owner.phrase_begin(now).unwrap();
+        let replacement = owner.phrase_begin(now + SESSION_TIMEOUT).unwrap();
+        assert_ne!(replacement.bytes, expired.bytes);
+        assert_eq!(owner.active_handle(), Some(replacement.bytes));
     }
 
     #[test]

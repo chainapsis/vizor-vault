@@ -42,7 +42,6 @@ final class IOSRecoveryViewController: UIViewController {
   private var dismissalScheduled = false
   private var finishResult: Result<Void, IOSVaultFailure>?
   private var observers: [NSObjectProtocol] = []
-  private var expiry: Timer?
   private weak var attachedWindow: UIWindow?
   private weak var attachedScene: UIWindowScene?
   private let shield = UIView()
@@ -66,8 +65,6 @@ final class IOSRecoveryViewController: UIViewController {
   private var diceFaceControls: [UIButton] = []
   private var diceUndoControl: UIButton?
   private var diceFinishControl: UIButton?
-  private var timeRemainingLabel: UILabel?
-  private var priorIdleTimerDisabled: Bool?
   private var keyboardTopInView: CGFloat?
 
   #if DEBUG
@@ -112,7 +109,7 @@ final class IOSRecoveryViewController: UIViewController {
     restorationIdentifier = nil
   }
   required init?(coder: NSCoder) { nil }
-  deinit { observers.forEach(NotificationCenter.default.removeObserver); expiry?.invalidate() }
+  deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -186,7 +183,6 @@ final class IOSRecoveryViewController: UIViewController {
     }
     guard captureState() == .safe else { finish(.failure(.unavailable)); return }
     guard UIApplication.shared.applicationState == .active else { finish(.failure(.inactive)); return }
-    beginKeepingScreenAwake()
     do {
       try IOSRecoveryStyle.registerFonts()
       let session = try IOSRecoverySession(mode: mode, native: native, cleanupFailure: cleanupFailure)
@@ -200,13 +196,6 @@ final class IOSRecoveryViewController: UIViewController {
       closeControl?.accessibilityElementsHidden = false
       primary?.accessibilityElementsHidden = false
       shield.isHidden = true
-      let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-        guard let self, let session = self.session else { return }
-        self.updateTimeRemaining(session)
-        if IOSMonotonicClock.now() >= session.deadline { self.finish(.failure(.expired)) }
-      }
-      expiry = timer
-      RunLoop.main.add(timer, forMode: .common)
     } catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
   }
 
@@ -269,7 +258,6 @@ final class IOSRecoveryViewController: UIViewController {
           try self.render(); self.scroll.setContentOffset(.zero, animated: false)
         }
       }
-      addText(iosPhraseExpiryMessage, size: 14)
     case .entering, .confirming: focusTarget = try renderInput(session)
     case .readyToProtect:
       // The single Restore wallet action consumes this transient phase
@@ -282,35 +270,7 @@ final class IOSRecoveryViewController: UIViewController {
       addText(IOSNativeCopy.protectingVaultDetail)
     case .closed: focusTarget = nil
     }
-    if !closed { installTimeRemaining(session) }
     if postFocus, let focusTarget { postScreenFocus(focusTarget) }
-  }
-
-  private func installTimeRemaining(_ session: IOSRecoverySession) {
-    let label = makeText("", size: 14, weight: "Medium")
-    label.accessibilityTraits.insert(.updatesFrequently)
-    let gridIndex = column.arrangedSubviews.firstIndex { $0 is IOSSecretWordGrid || $0 === selectedWords }
-    let index = gridIndex ?? (entryHeader == nil ? min(1, column.arrangedSubviews.count) : 0)
-    column.insertArrangedSubview(label, at: index)
-    timeRemainingLabel = label
-    updateTimeRemaining(session)
-  }
-
-  private func updateTimeRemaining(_ session: IOSRecoverySession) {
-    let seconds = session.remainingSeconds()
-    timeRemainingLabel?.text = IOSNativeCopy.timeRemaining(minutes: seconds / 60, seconds: seconds % 60)
-  }
-
-  private func beginKeepingScreenAwake() {
-    guard priorIdleTimerDisabled == nil else { return }
-    priorIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
-    UIApplication.shared.isIdleTimerDisabled = true
-  }
-
-  private func restoreIdleTimer() {
-    guard let previous = priorIdleTimerDisabled else { return }
-    priorIdleTimerDisabled = nil
-    UIApplication.shared.isIdleTimerDisabled = previous
   }
 
   private func renderDiceBase(_ session: IOSRecoverySession) throws -> UIView {
@@ -325,7 +285,6 @@ final class IOSRecoveryViewController: UIViewController {
         self.scroll.setContentOffset(.zero, animated: false)
       }
     }
-    addText(iosPhraseExpiryMessage, size: 14)
     return heading
   }
 
@@ -691,11 +650,9 @@ final class IOSRecoveryViewController: UIViewController {
   private func finish(_ result: Result<Void, IOSVaultFailure>) {
     guard !closed else { return }
     closed = true
-    restoreIdleTimer()
     shield.isHidden = false
     column.accessibilityElementsHidden = true
     clearColumn()
-    expiry?.invalidate(); expiry = nil
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     let complete: (Result<Void, IOSVaultFailure>) -> Void = { cleanup in
       self.session = nil; self.submission = nil
@@ -737,7 +694,7 @@ final class IOSRecoveryViewController: UIViewController {
   private func postReviewFocus(_ target: UIView) {
     DispatchQueue.main.async { [weak self, weak target] in
       guard let self, let target, !self.closed, let session = self.session,
-            session.phase == .entering, IOSMonotonicClock.now() < session.deadline,
+            session.phase == .entering,
             self.viewIfLoaded?.window != nil, target.isDescendant(of: self.view), self.displayIsSafe()
       else { return }
       #if DEBUG
@@ -749,7 +706,7 @@ final class IOSRecoveryViewController: UIViewController {
   private func postScreenFocus(_ target: UIView) {
     DispatchQueue.main.async { [weak self, weak target] in
       guard let self, let target, !self.closed, let session = self.session,
-            session.phase != .closed, IOSMonotonicClock.now() < session.deadline,
+            session.phase != .closed,
             self.viewIfLoaded?.window != nil, target.isDescendant(of: self.view), self.displayIsSafe()
       else { return }
       #if DEBUG
@@ -784,7 +741,6 @@ final class IOSRecoveryViewController: UIViewController {
     scrollTop.isActive = true
     scroll.accessibilityElements = nil
     clear(column); inputTitle = nil; inputError = nil; matches = nil; selectedWords = nil; primary = nil; keepCurrent = nil
-    timeRemainingLabel = nil
     diceCountLabel = nil; diceMessageLabel = nil; diceFaceControls.removeAll()
     diceUndoControl = nil; diceFinishControl = nil
   }

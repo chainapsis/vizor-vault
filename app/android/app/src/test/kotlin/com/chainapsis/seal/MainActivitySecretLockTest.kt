@@ -1,0 +1,139 @@
+package com.chainapsis.seal
+
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
+import java.io.File
+import java.lang.reflect.Proxy
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import javax.crypto.Cipher
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.util.ReflectionHelpers
+
+/** Public synthetic views/packets; no JNI, credential UI or physical lock evidence. */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35], shadows = [LockTestDictionaryBridge::class])
+class MainActivitySecretLockTest {
+    private fun set(activity: MainActivity, field: String, value: Any) {
+        MainActivity::class.java.getDeclaredField(field).apply { isAccessible = true }.set(activity, value)
+    }
+    private fun descendants(view: View): List<View> = listOf(view) +
+        if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+
+    private class Fixture {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val parent = FrameLayout(activity)
+        val scheduler = RoundScheduler()
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            object : VaultAuthenticator {
+                override fun authenticate(cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
+                    failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
+            }, scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+            { error("No custody owner") }, {})
+        var revoked = false
+        val handoff = AndroidCredentialHandoff({ null }, { true }, { revoked = true }, { 100L },
+            { _, reply -> reply?.success(mapOf("version" to 1, "accepted" to true)); true })
+        init {
+            val fonts = File.createTempFile("vault-lock-test-fonts-", ".apk")
+            ZipOutputStream(fonts.outputStream()).use { zip ->
+                for (name in listOf("Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf")) {
+                    zip.putNextEntry(ZipEntry("assets/flutter_assets/assets/fonts/$name"))
+                    File("../../assets/fonts/$name").inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+            }
+            check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+                .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+            activity.setContentView(parent)
+            MainActivity::class.java.getDeclaredField("credentialHandoff\$delegate")
+                .apply { isAccessible = true }.set(activity, lazyOf(handoff))
+            handoff.beginNative("creation", 120_000) { assertTrue(it.isSuccess) }
+            assertTrue(handoff.isActive)
+        }
+        fun lock() {
+            val receiver = MainActivity::class.java.getDeclaredField("screenOffReceiver")
+                .apply { isAccessible = true }.get(activity) as BroadcastReceiver
+            receiver.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
+        }
+    }
+
+    @Test fun screenOffRevokesCredentialThenClearsRecoveryWithoutActivityPause() {
+        val f = Fixture()
+        val native = SyntheticRecoveryNative()
+        val session = AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE)
+        var completions = 0
+        val overlay = AndroidRecoveryOverlay(f.activity, session, AndroidVaultProfile.TEE, f.coordinator) {
+            assertTrue(f.revoked); completions++
+        }
+        overlay.present(f.parent)
+        set(f.activity, "recoveryOverlay", overlay)
+        val input = descendants(overlay).filterIsInstance<EditText>().single()
+        input.setText("aaaa")
+        f.lock()
+        assertTrue(f.revoked)
+        assertEquals("", input.text.toString())
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
+        assertNull(overlay.parent)
+        f.lock()
+        assertEquals(1, completions)
+    }
+
+    @Test fun screenOffClearsBothPassphraseFieldsWithoutActivityPause() {
+        val f = Fixture()
+        var completions = 0
+        val overlay = AndroidPassphraseOverlay(f.activity, "public-lock-test", f.coordinator, { true }) {
+            assertTrue(f.revoked); completions++
+        }
+        f.parent.addView(overlay)
+        set(f.activity, "passphraseOverlay", overlay)
+        val inputs = descendants(overlay).filterIsInstance<EditText>()
+        assertEquals(2, inputs.size)
+        inputs.forEach { it.setText("public synthetic input") }
+        f.lock()
+        assertTrue(inputs.all { it.text.isEmpty() })
+        assertNull(overlay.parent)
+        f.lock()
+        assertEquals(1, completions)
+    }
+
+    @Test fun screenOffConcealsAndErasesDisplayedWordsWithoutActivityPause() {
+        val f = Fixture()
+        val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-test", f.coordinator, { true }) {
+            assertTrue(f.revoked)
+        }
+        val packet = ByteArray(52).also { it[51] = 102 }
+        AndroidPhraseOverlay::class.java.getDeclaredField("words").apply { isAccessible = true }
+            .set(overlay, AndroidPhraseWords(packet))
+        AndroidPhraseOverlay::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(overlay)
+        f.parent.addView(overlay)
+        set(f.activity, "phraseOverlay", overlay)
+        f.lock()
+        assertTrue(packet.all { it == 0.toByte() })
+        assertNull(overlay.parent)
+        f.lock()
+    }
+}
+
+/** Replaces only the native dictionary in this isolated view test. */
+@Implements(value = NativeBridge::class, isInAndroidSdk = false)
+class LockTestDictionaryBridge {
+    @Implementation fun vaultDictionary(): ByteArray = SyntheticRecoveryNative().dictionary()
+    companion object {
+        @JvmStatic @Implementation fun __staticInitializer__() {
+            val constructor = NativeBridge::class.java.getDeclaredConstructor().apply { isAccessible = true }
+            ReflectionHelpers.setStaticField(NativeBridge::class.java, "INSTANCE", constructor.newInstance())
+        }
+    }
+}

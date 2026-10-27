@@ -7,7 +7,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   let id: String
   private let coordinator: IOSVaultCoordinator
   private let storageOwner: IOSVaultStorageGate.Owner
-  private let deadline: TimeInterval
   private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var closeWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var cleanupResult: Result<Void, IOSVaultFailure>?
@@ -17,7 +16,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private var authenticating = false
   private var retryOnly = false
   private var observers: [NSObjectProtocol] = []
-  private var expiry: Timer?
   private weak var attachedWindow: UIWindow?
   private weak var attachedScene: UIWindowScene?
   private let shield = UIView()
@@ -61,7 +59,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     self.coordinator = coordinator
     self.storageOwner = storageOwner
     self.completion = completion
-    deadline = IOSMonotonicClock.now() + 120
     super.init(nibName: nil, bundle: nil)
     modalPresentationStyle = .fullScreen
     isModalInPresentation = true
@@ -71,7 +68,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
 
   deinit {
     observers.forEach(NotificationCenter.default.removeObserver)
-    expiry?.invalidate()
     clearFields()
     if completion != nil { storageOwner.abandon() }
   }
@@ -159,17 +155,11 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     guard displayIsSafe() else { complete(.failure(.unavailable)); return }
     started = true
     let failure = coordinator.withStorageOwner(storageOwner) {
-      coordinator.beginPassphrase(id: id, deadline: deadline) { [weak self] result in
+      coordinator.beginPassphrase(id: id) { [weak self] result in
         self?.complete(result)
       }
     }
     if let failure { complete(.failure(failure)); return }
-    let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-      guard let self else { return }
-      if IOSMonotonicClock.now() >= self.deadline { self.cancel() }
-    }
-    expiry = timer
-    RunLoop.main.add(timer, forMode: .common)
     revealInput()
   }
 
@@ -250,7 +240,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   }
 
   private func submit() {
-    guard !closed, !authenticating, IOSMonotonicClock.now() < deadline else { return }
+    guard !closed, !authenticating else { return }
     let hasMarkedText: Bool
     #if DEBUG
     hasMarkedText = testMarkedText?() ?? (first.markedTextRange != nil || confirmation.markedTextRange != nil)
@@ -286,7 +276,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   }
 
   private func retryAuthentication() {
-    guard !closed, !authenticating, IOSMonotonicClock.now() < deadline else { return }
+    guard !closed, !authenticating else { return }
     beginAuthentication()
     coordinator.retryPassphraseAuthentication(id: id) { [weak self] result in self?.attemptFinished(result) }
   }
@@ -328,7 +318,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     submitButton.isHidden = false
     setCancelTitle(IOSNativeCopy.cancel)
     setSubmitTitle(IOSNativeCopy.openWallet)
-    revealInput()
+    revealInput(restoreKeyboard: true)
     showError(message)
   }
 
@@ -361,12 +351,22 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     submitButton.configuration = configuration
   }
 
-  private func revealInput(focus: UIView? = nil) {
+  private func revealInput(focus: UIView? = nil, restoreKeyboard: Bool = false) {
     guard !closed, displayIsSafe() else { cancel(); return }
     column.accessibilityElementsHidden = false
     shield.isHidden = true
     DispatchQueue.main.async { [weak self] in
       guard let self, !self.closed, self.displayIsSafe() else { return }
+      if restoreKeyboard {
+        guard self.started, self.storageOwner.isCurrent,
+              !self.authenticating, !self.retryOnly,
+              self.viewIfLoaded?.window != nil,
+              !self.firstGroup.isHidden, !self.confirmationGroup.isHidden,
+              !self.first.isHidden, !self.confirmation.isHidden,
+              self.first.isDescendant(of: self.view),
+              self.first.window === self.attachedWindow else { return }
+        self.first.becomeFirstResponder()
+      }
       #if DEBUG
       if let testFocus { testFocus(focus ?? first); return }
       #endif
@@ -387,7 +387,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     shield.isHidden = false
     column.accessibilityElementsHidden = true
     clearFields()
-    expiry?.invalidate(); expiry = nil
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     coordinator.cancelPassphrase(id: id) { [weak self] cleanup in
       guard let self else { return }
@@ -406,7 +405,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     shield.isHidden = false
     column.accessibilityElementsHidden = true
     clearFields()
-    expiry?.invalidate(); expiry = nil
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     let callback = completion
     completion = nil

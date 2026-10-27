@@ -1,7 +1,5 @@
 import UIKit
 
-let iosPhraseExpiryMessage = IOSNativeCopy.phraseExpiry
-
 /// Native secret UI. No UITextInput, IME, clipboard, state restoration or
 /// complete-phrase String is used. Screen capture prevention is not promised.
 final class IOSPhraseViewController: UIViewController {
@@ -9,7 +7,6 @@ final class IOSPhraseViewController: UIViewController {
   let id: String
   private let coordinator: IOSVaultCoordinator
   private let storageOwner: IOSVaultStorageGate.Owner
-  private let deadline: TimeInterval
   private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var words: IOSPhraseWords?
   private var dictionary: [String] = []
@@ -26,7 +23,6 @@ final class IOSPhraseViewController: UIViewController {
   private let diagnostics = IOSPhraseDiagnosticTrace()
   var supportDiagnostic: [String: Any]? { diagnostics.wire }
   private var observers: [NSObjectProtocol] = []
-  private var expiry: Timer?
   private weak var attachedWindow: UIWindow?
   private weak var attachedScene: UIWindowScene?
   private let shield = UIView()
@@ -44,7 +40,6 @@ final class IOSPhraseViewController: UIViewController {
        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     self.id = id; self.coordinator = coordinator; self.completion = completion
     self.storageOwner = storageOwner
-    deadline = IOSMonotonicClock.now() + 120
     super.init(nibName: nil, bundle: nil)
     modalPresentationStyle = .fullScreen
     isModalInPresentation = true
@@ -52,7 +47,7 @@ final class IOSPhraseViewController: UIViewController {
   }
   required init?(coder: NSCoder) { nil }
   deinit {
-    observers.forEach(NotificationCenter.default.removeObserver); expiry?.invalidate()
+    observers.forEach(NotificationCenter.default.removeObserver)
     if completion != nil { storageOwner.abandon() }
   }
 
@@ -133,26 +128,18 @@ final class IOSPhraseViewController: UIViewController {
       try IOSRecoveryStyle.registerFonts()
       dictionary = try IOSRecoveryDictionary.load()
       started = true
-      coordinator.withStorageOwner(storageOwner) { coordinator.revealPhrase(id: id, deadline: deadline, conceal: { [weak self] failure in
+      coordinator.withStorageOwner(storageOwner) { coordinator.revealPhrase(id: id, conceal: { [weak self] failure in
         self?.finish(.failure(failure))
       }, diagnostics: diagnostics) { [weak self] result in
         guard let self, !self.closed else { if case .success(let words) = result { words.close() }; return }
         switch result {
         case .failure(let failure): self.finish(.failure(failure))
         case .success(let words):
-          guard IOSMonotonicClock.now() < self.deadline else { words.close(); self.finish(.failure(.expired)); return }
           self.words = words
           self.resumeWhenSafe()
         }
       } }
       guard !closed else { return }
-      let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-        guard let self else { return }
-        if IOSMonotonicClock.now() >= self.deadline { self.finish(.failure(.expired)) }
-        else if !self.hasShownWords { self.resumeWhenSafe() }
-      }
-      expiry = timer
-      RunLoop.main.add(timer, forMode: .common)
     } catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
   }
 
@@ -275,7 +262,7 @@ final class IOSPhraseViewController: UIViewController {
       finish(.failure(.cancelled)); return
     }
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
-    guard IOSMonotonicClock.now() < deadline, let words, words.wordIndex(at: 0) != nil else { finish(.failure(.expired)); return }
+    guard let words, words.wordIndex(at: 0) != nil else { finish(.failure(.cancelled)); return }
     clearColumn()
     let header = IOSSecretWordHeader(title: IOSNativeCopy.phraseTitle, closeLabel: IOSNativeCopy.hideRecoveryWords) { [weak self] in
       self?.finish(.success(()))
@@ -285,9 +272,8 @@ final class IOSPhraseViewController: UIViewController {
     addText(IOSNativeCopy.phraseWarning)
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSPhraseWordView(words, dictionary, $0) }))
     addButton(IOSNativeCopy.doneViewing, filled: true) { self.finish(.success(())) }
-    addText(iosPhraseExpiryMessage, size: 14)
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
-    guard IOSMonotonicClock.now() < deadline, words.wordIndex(at: 23) != nil else { finish(.failure(.expired)); return }
+    guard words.wordIndex(at: 23) != nil else { finish(.failure(.cancelled)); return }
     guard !closed, coordinator.phrasePresentationState(id: id).current else {
       finish(.failure(.cancelled)); return
     }
@@ -308,7 +294,6 @@ final class IOSPhraseViewController: UIViewController {
     shield.isHidden = false
     column.accessibilityElementsHidden = true
     clearColumn()
-    expiry?.invalidate(); expiry = nil
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     words?.close(); words = nil
     coordinator.closePhrase(id: id) { cleanup in
@@ -349,7 +334,8 @@ final class IOSPhraseViewController: UIViewController {
   private func postScreenFocus(_ target: UIView) {
     DispatchQueue.main.async { [weak self, weak target] in
       guard let self, let target, !self.closed, self.words != nil,
-            IOSMonotonicClock.now() < self.deadline, self.viewIfLoaded?.window != nil,
+            self.coordinator.phrasePresentationState(id: self.id).current,
+            self.viewIfLoaded?.window != nil,
             target.isDescendant(of: self.view), self.displayIsSafe()
       else { return }
       #if DEBUG

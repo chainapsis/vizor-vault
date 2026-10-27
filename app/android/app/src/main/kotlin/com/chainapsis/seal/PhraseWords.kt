@@ -6,13 +6,11 @@ import java.nio.ByteBuffer
 /// materialized; the native painter resolves one public dictionary word.
 internal class AndroidPhraseWords(
     private val packet: ByteArray,
-    private val now: () -> Long,
-    val deadline: Long,
 ) : AutoCloseable {
     private var closed = false
     init { validate(packet) }
     fun wordIndex(position: Int): Int? {
-        if (closed || now() >= deadline || position !in 0..23) return null
+        if (closed || position !in 0..23) return null
         val offset = 4 + position * 2
         return (packet[offset].toInt() and 255) * 256 + (packet[offset + 1].toInt() and 255)
     }

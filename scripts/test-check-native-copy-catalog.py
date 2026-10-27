@@ -102,6 +102,13 @@ class NativeCopyOracleTests(unittest.TestCase):
         with self.assertRaisesRegex(CHECK.VerificationError, "retain every frozen path"):
             self.verify()
 
+    def test_reviewed_current_source_fingerprint_cannot_be_rewritten(self):
+        value = self.read_r5()
+        value["currentSourceSha256"]["app/ios/Runner/NativeCopy.swift"] = "0" * 64
+        self.write_r5(value)
+        with self.assertRaisesRegex(CHECK.VerificationError, "migrated source changed"):
+            self.verify()
+
     def test_added_key_requires_source_evidence(self):
         value = self.read_r5()
         key = "native_passphrase_unlock_unavailable"
@@ -118,6 +125,87 @@ class NativeCopyOracleTests(unittest.TestCase):
         entry["baseEvidence"]["literals"][0]["value"] = "Different unavailable sentence."
         self.write_r5(value)
         with self.assertRaisesRegex(CHECK.VerificationError, "base literal is absent"):
+            self.verify()
+
+    def test_retired_binding_must_be_an_original_entry(self):
+        value = self.read_r5()
+        value["retiredBindings"]["ios"] = ["not_a_catalog_key"]
+        self.write_r5(value)
+        with self.assertRaisesRegex(CHECK.VerificationError, "not an original entry"):
+            self.verify()
+
+    def test_supplemental_only_binding_cannot_be_retired(self):
+        value = self.read_r5()
+        value["retiredBindings"]["ios"] = ["native_passphrase_unlock_unavailable"]
+        self.write_r5(value)
+        with self.assertRaisesRegex(CHECK.VerificationError, "supplemental-only binding"):
+            self.verify()
+
+    def test_binding_cannot_be_superseded_and_retired(self):
+        value = self.read_r5()
+        value["retiredBindings"]["ios"] = ["native_passphrase_too_long"]
+        self.write_r5(value)
+        with self.assertRaisesRegex(CHECK.VerificationError, "both superseded and retired"):
+            self.verify()
+
+    def test_retired_bindings_reject_duplicates_and_unsorted_lists(self):
+        for retired in [
+            ["native_phrase_expiry", "native_phrase_expiry"],
+            ["native_recovery_time_remaining", "native_phrase_expiry"],
+        ]:
+            with self.subTest(retired=retired):
+                value = self.read_r5()
+                value["retiredBindings"]["ios"] = retired
+                self.write_r5(value)
+                with self.assertRaisesRegex(
+                    CHECK.VerificationError, "sorted duplicate-free list"
+                ):
+                    self.verify()
+                shutil.copyfile(
+                    ROOT / "scripts/fixtures/native-copy-catalog-r5.json",
+                    CHECK.R5_MANIFEST,
+                )
+
+    def test_retired_binding_must_be_absent_from_mapped_source(self):
+        value = self.read_r5()
+        manifest = json.loads(CHECK.MANIFEST.read_text())
+        entry = manifest["platforms"]["ios"]["entries"]["native_phrase_expiry"]
+        name = entry["sourceFiles"][0]
+        path = self.root / name
+        path.write_text(path.read_text() + f"\n// {entry['binding']}\n")
+        value["currentSourceSha256"][name] = CHECK.sha256(path.read_bytes())
+        self.write_r5(value)
+        with self.assertRaisesRegex(CHECK.VerificationError, "retired binding is still present"):
+            self.verify()
+
+    def test_retired_bindings_must_match_checker_approved_exact_sets(self):
+        for platform in ("android", "ios"):
+            with self.subTest(platform=platform, mutation="missing-approved-retirement"):
+                value = self.read_r5()
+                value["retiredBindings"][platform].remove("native_phrase_expiry")
+                self.write_r5(value)
+                with self.assertRaisesRegex(CHECK.VerificationError, "unapproved retirement set"):
+                    self.verify()
+                shutil.copyfile(
+                    ROOT / "scripts/fixtures/native-copy-catalog-r5.json",
+                    CHECK.R5_MANIFEST,
+                )
+
+        value = self.read_r5()
+        manifest = json.loads(CHECK.MANIFEST.read_text())
+        key = "native_phrase_warning"
+        entry = manifest["platforms"]["ios"]["entries"][key]
+        for name in entry["sourceFiles"]:
+            path = self.root / name
+            source = path.read_text()
+            self.assertIn(entry["binding"], source)
+            path.write_text(source.replace(entry["binding"], entry["binding"] + "Wrong"))
+            value["currentSourceSha256"][name] = CHECK.sha256(path.read_bytes())
+        value["retiredBindings"]["ios"] = sorted(
+            [*value["retiredBindings"]["ios"], key]
+        )
+        self.write_r5(value)
+        with self.assertRaisesRegex(CHECK.VerificationError, "unapproved retirement set"):
             self.verify()
 
     def test_longer_property_name_does_not_satisfy_current_binding(self):

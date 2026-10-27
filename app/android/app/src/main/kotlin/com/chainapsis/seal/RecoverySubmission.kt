@@ -28,9 +28,9 @@ internal class AndroidRecoverySubmission(
             if (admissionKnown) deliver(result) else early = result
         }
         val accepted = session.commit({ token, answers ->
-            coordinator.createConfirmedDraft(profile, token, answers, session.deadline, ::callback)
+            coordinator.createConfirmedDraft(profile, token, answers, checkNotNull(session.workDeadline), ::callback)
         }, { token ->
-            coordinator.completeRestoredDraft(profile, token, session.deadline, ::callback)
+            coordinator.completeRestoredDraft(profile, token, checkNotNull(session.workDeadline), ::callback)
         })
         ownsCustody = accepted
         admissionKnown = true

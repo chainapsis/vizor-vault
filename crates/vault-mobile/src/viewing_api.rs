@@ -89,7 +89,6 @@ pub(super) struct HiddenAuthorization {
 
 struct PendingHiddenContext {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
-    opened_at: Instant,
     target_generation: u64,
     authorization: Option<Arc<HiddenAuthorization>>,
     staged: Option<Arc<VaultProcessViewingIdentity>>,
@@ -337,32 +336,6 @@ fn expire_base(owner: &mut ViewingOwner, now: Instant) -> bool {
         .is_some_and(|value| now.saturating_duration_since(value.opened_at) >= INSTALL_TIMEOUT)
     {
         owner.pending = None;
-        true
-    } else {
-        false
-    }
-}
-
-fn expire_hidden(owner: &mut ViewingOwner, now: Instant) -> bool {
-    if owner
-        .pending_hidden
-        .as_ref()
-        .is_some_and(|value| now.saturating_duration_since(value.opened_at) >= INSTALL_TIMEOUT)
-    {
-        let pending = owner.pending_hidden.take().expect("checked above");
-        if pending
-            .authorization
-            .as_ref()
-            .is_some_and(|value| Arc::strong_count(value) != 1)
-        {
-            owner.closing_hidden = Some(ClosingHiddenContext {
-                token: pending.token,
-                authorization: pending.authorization,
-                identity: pending.staged,
-                kind: ClosingKind::ContextCancel,
-                round_closing: None,
-            });
-        }
         true
     } else {
         false
@@ -660,7 +633,6 @@ pub extern "C" fn vault_viewing_install_begin() -> VaultViewingInstallResult {
         let now = Instant::now();
         let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
         expire_base(&mut owner, now);
-        expire_hidden(&mut owner, now);
         if owner.pending.is_some()
             || owner.pending_hidden.is_some()
             || owner.active_hidden.is_some()
@@ -808,11 +780,9 @@ pub extern "C" fn vault_viewing_install_cancel(install: VaultNativeToken) -> Vau
 pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBeginResult {
     let _network_entry = crate::network_api::entry();
     let result = catch_unwind(|| {
-        let now = Instant::now();
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
-        expire_hidden(&mut owner, now);
         if owner.base_ready.is_none() {
             return Err(VaultNativeStatus::ViewingUnavailable);
         }
@@ -833,7 +803,6 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
         let target_generation = owner.generation.wrapping_add(1);
         owner.pending_hidden = Some(PendingHiddenContext {
             token: Zeroizing::new(token),
-            opened_at: now,
             target_generation,
             authorization: None,
             staged: None,
@@ -882,14 +851,10 @@ pub unsafe extern "C" fn vault_passphrase_context_submit(
             return VaultNativeStatus::InvalidInput;
         }
         {
-            let now = Instant::now();
-            let mut owner = match owner().lock() {
+            let owner = match owner().lock() {
                 Ok(value) => value,
                 Err(_) => return VaultNativeStatus::Internal,
             };
-            if expire_hidden(&mut owner, now) {
-                return VaultNativeStatus::Expired;
-            }
             let Some(pending) = owner.pending_hidden.as_ref() else {
                 return VaultNativeStatus::ViewingStale;
             };
@@ -931,14 +896,10 @@ pub unsafe extern "C" fn vault_passphrase_context_submit(
         }
         drop(confirmation);
         let authorization = Arc::new(HiddenAuthorization { passphrase: first });
-        let now = Instant::now();
         let mut owner = match owner().lock() {
             Ok(value) => value,
             Err(_) => return VaultNativeStatus::Internal,
         };
-        if expire_hidden(&mut owner, now) {
-            return VaultNativeStatus::Expired;
-        }
         let Some(pending) = owner.pending_hidden.as_mut() else {
             return VaultNativeStatus::ViewingStale;
         };
@@ -970,14 +931,10 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
             return VaultNativeStatus::InvalidInput;
         }
         let (authorization, retained_base, target_generation, other_base) = {
-            let now = Instant::now();
-            let mut owner = match owner().lock() {
+            let owner = match owner().lock() {
                 Ok(value) => value,
                 Err(_) => return VaultNativeStatus::Internal,
             };
-            if expire_hidden(&mut owner, now) {
-                return VaultNativeStatus::Expired;
-            }
             let Some(pending) = owner.pending_hidden.as_ref() else {
                 return VaultNativeStatus::ViewingStale;
             };
@@ -1051,14 +1008,10 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
             };
             (identity, other)
         };
-        let now = Instant::now();
         let mut owner = match owner().lock() {
             Ok(value) => value,
             Err(_) => return VaultNativeStatus::Internal,
         };
-        if expire_hidden(&mut owner, now) {
-            return VaultNativeStatus::Expired;
-        }
         let expected = owner.generation.wrapping_add(1);
         let Some(pending) = owner.pending_hidden.as_ref() else {
             return VaultNativeStatus::ViewingStale;
@@ -1095,12 +1048,8 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
 pub extern "C" fn vault_passphrase_context_commit(context: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
-        let now = Instant::now();
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
-        if expire_hidden(&mut owner, now) {
-            return Err(VaultNativeStatus::Expired);
-        }
         let Some(pending) = owner.pending_hidden.as_ref() else {
             return Err(VaultNativeStatus::ViewingStale);
         };
@@ -1158,11 +1107,7 @@ pub extern "C" fn vault_passphrase_context_commit(context: VaultNativeToken) -> 
 pub extern "C" fn vault_passphrase_context_cancel(context: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
     catch_unwind(|| {
-        let now = Instant::now();
         let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
-        if expire_hidden(&mut owner, now) {
-            return Err(VaultNativeStatus::Expired);
-        }
         if let Some(closing) = owner.closing_hidden.as_ref() {
             if closing.kind != ClosingKind::ContextCancel || *closing.token != context.bytes {
                 return Err(VaultNativeStatus::InvalidHandle);
@@ -1208,12 +1153,10 @@ pub extern "C" fn vault_passphrase_context_cancel(context: VaultNativeToken) -> 
 pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseContextCloseResult {
     let _network_entry = crate::network_api::entry();
     let result = catch_unwind(|| {
-        let now = Instant::now();
         let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
         let mut owner = owner().lock().map_err(|_| VaultNativeStatus::Internal)?;
         let mut session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         round_api::preflight_lifecycle_retirement(&owner, &session)?;
-        expire_hidden(&mut owner, now);
         if owner.closing_hidden.is_some() {
             let closing = owner.closing_hidden.as_mut().expect("checked above");
             if closing.kind != ClosingKind::ContextCancel {
@@ -1408,7 +1351,6 @@ pub extern "C" fn vault_viewing_status() -> VaultNativeStatus {
     catch_unwind(|| match owner().lock() {
         Ok(mut owner) => {
             expire_base(&mut owner, Instant::now());
-            expire_hidden(&mut owner, Instant::now());
             if selected_identity(&owner).is_some() {
                 VaultNativeStatus::Ok
             } else if owner.pending.is_some() {
@@ -1426,8 +1368,7 @@ pub extern "C" fn vault_viewing_status() -> VaultNativeStatus {
 pub extern "C" fn vault_passphrase_context_status() -> VaultPassphraseContextStateResult {
     let _network_entry = crate::network_api::entry();
     catch_unwind(|| match owner().lock() {
-        Ok(mut owner) => {
-            expire_hidden(&mut owner, Instant::now());
+        Ok(owner) => {
             if owner.active_hidden.is_some() {
                 VaultPassphraseContextStateResult {
                     status: VaultNativeStatus::Ok,
@@ -1679,41 +1620,35 @@ mod tests {
         let base = snapshot().unwrap();
         let begun = vault_passphrase_context_begin();
         assert_eq!(begun.status, VaultNativeStatus::Ok);
-        let opened_at = owner()
-            .lock()
-            .unwrap()
-            .pending_hidden
-            .as_ref()
-            .unwrap()
-            .opened_at;
+        let original_context = begun.context.bytes;
         assert_eq!(assert_pending_base_selection(&base), base.generation);
         assert_eq!(
             submit(begun.context, b"Cafe\xcc\x81", b"typo"),
             VaultNativeStatus::PassphraseMismatch
         );
         assert_eq!(
-            owner()
+            *owner()
                 .lock()
                 .unwrap()
                 .pending_hidden
                 .as_ref()
                 .unwrap()
-                .opened_at,
-            opened_at
+                .token,
+            original_context
         );
         assert_eq!(
             submit(begun.context, "Café".as_bytes(), b"Cafe\xcc\x81"),
             VaultNativeStatus::Ok
         );
         assert_eq!(
-            owner()
+            *owner()
                 .lock()
                 .unwrap()
                 .pending_hidden
                 .as_ref()
                 .unwrap()
-                .opened_at,
-            opened_at
+                .token,
+            original_context
         );
         assert_eq!(
             unsafe {
@@ -1993,7 +1928,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_prepare_claim_must_drain_before_cancel_expiry_or_invalidation_complete() {
+    fn pending_prepare_claim_must_drain_before_explicit_cancel_or_invalidation_complete() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = payload();
         crate::install_viewing_for_test(payload.as_slice());
@@ -2035,25 +1970,24 @@ mod tests {
             VaultNativeStatus::Ok
         );
 
-        let expired = vault_passphrase_context_begin();
+        let closing = vault_passphrase_context_begin();
         assert_eq!(
-            submit(expired.context, b"hidden", b"hidden"),
+            submit(closing.context, b"hidden", b"hidden"),
             VaultNativeStatus::Ok
         );
         let prepare_claim = {
-            let mut owner = owner().lock().unwrap();
-            let pending = owner.pending_hidden.as_mut().unwrap();
-            pending.opened_at = Instant::now() - INSTALL_TIMEOUT;
+            let owner = owner().lock().unwrap();
+            let pending = owner.pending_hidden.as_ref().unwrap();
             Arc::clone(pending.authorization.as_ref().unwrap())
         };
         assert_eq!(
-            vault_passphrase_context_cancel(expired.context),
-            VaultNativeStatus::Expired
+            vault_passphrase_context_cancel(closing.context),
+            VaultNativeStatus::Pending
         );
         let close = vault_passphrase_context_close_begin();
         assert_eq!(close.status, VaultNativeStatus::Ok);
         assert_eq!(
-            vault_passphrase_context_cancel(expired.context),
+            vault_passphrase_context_cancel(closing.context),
             VaultNativeStatus::InvalidHandle
         );
         assert_eq!(

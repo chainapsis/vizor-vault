@@ -6,7 +6,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Looper
-import android.os.SystemClock
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
@@ -28,7 +27,6 @@ internal class AndroidPassphraseOverlay(
     private val foreground: () -> Boolean,
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
-    private val deadline = SystemClock.elapsedRealtime() + 120_000
     private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
         Configuration.UI_MODE_NIGHT_YES
     private val ground = android.graphics.Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
@@ -110,7 +108,7 @@ internal class AndroidPassphraseOverlay(
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         requestApplyInsets()
         requestFocus()
-        coordinator.beginPassphrase(id, deadline, ::authenticationRetry) { result ->
+        coordinator.beginPassphrase(id, ::authenticationRetry) { result ->
             if (closing) return@beginPassphrase
             if (result.isSuccess) finish(Result.success(Unit), opened = true)
             else finish(Result.failure(result.exceptionOrNull() ?: VaultFailure(VaultFailureCode.NATIVE)))
@@ -119,8 +117,9 @@ internal class AndroidPassphraseOverlay(
     }
 
     private fun submit() {
-        if (closing || accepted || !foreground() || SystemClock.elapsedRealtime() >= deadline) {
-            if (!closing) finish(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
+        if (closing || accepted) return
+        if (!foreground()) {
+            finish(Result.failure(VaultFailure(VaultFailureCode.INACTIVE)))
             return
         }
         if (first.hasComposition() || confirmation.hasComposition()) {
@@ -231,7 +230,7 @@ internal class AndroidPassphraseOverlay(
             waiters.forEach { waiter -> runCatching { waiter(cleanup) } }
         }
         if (opened) delivered(Result.success(Unit))
-        else coordinator.cancel { delivered(it) }
+        else coordinator.cancelPassphrase(id) { delivered(it) }
     }
 
     private inner class SecretEditText(private val purpose: String, placeholder: String) : EditText(this@AndroidPassphraseOverlay.context) {

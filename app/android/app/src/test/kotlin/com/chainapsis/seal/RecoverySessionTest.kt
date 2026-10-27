@@ -110,22 +110,17 @@ class RecoverySessionTest {
         fun enterAnswers() { repeat(3) { choose(it) } }
     }
 
-    @Test fun creationKeepsExactDraftAndOriginalDeadlineAcrossRepeatedReveal() {
+    @Test fun creationKeepsExactDraftAcrossRepeatedReveal() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)
-        assertEquals(100L + AndroidRecoverySession.LIFETIME_MILLIS, f.session.deadline)
-        assertEquals(300L, f.session.remainingSeconds())
         assertEquals(24, f.session.selectedCount)
         assertEquals(0, f.session.wordIndex(23))
-        val deadline = f.session.deadline
         f.session.beginConfirmation()
         assertEquals(1, f.session.confirmationPosition())
         f.choose(3)
         f.clock += 150_000
-        assertEquals(150L, f.session.remainingSeconds())
         f.session.showWordsAgain()
         f.session.beginConfirmation()
-        assertEquals(deadline, f.session.deadline)
         assertEquals(1, f.native.creates)
         assertEquals(1, f.native.challenges)
         assertEquals(0, f.session.answerCount)
@@ -136,14 +131,11 @@ class RecoverySessionTest {
         assertTrue(f.native.packets.all { bytes -> bytes.all { it == 0.toByte() } })
     }
 
-    @Test fun diceCreationKeepsOneTokenAndDeadlineAcrossBaseRollsAndBackup() {
+    @Test fun diceCreationKeepsOneTokenAcrossBaseRollsAndBackup() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
         assertEquals(AndroidRecoverySession.Phase.DICE_BASE, f.session.phase)
-        assertEquals(100L + AndroidRecoverySession.DICE_LIFETIME_MILLIS, f.session.deadline)
-        assertEquals(900L, f.session.remainingSeconds())
         assertEquals(24, f.session.selectedCount)
         assertEquals(0, f.session.wordIndex(23))
-        val deadline = f.session.deadline
         f.session.finishDiceBasePreview()
         assertEquals(AndroidRecoverySession.Phase.DICE_ENTRY, f.session.phase)
         assertEquals(0, f.session.selectedCount)
@@ -154,7 +146,6 @@ class RecoverySessionTest {
         assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)
         assertEquals(24, f.session.selectedCount)
         assertEquals(0, f.session.diceCount)
-        assertEquals(deadline, f.session.deadline)
         assertEquals(1, f.native.diceCreates)
         assertEquals(0, f.native.creates)
         assertTrue(f.native.tokenReferences.all { it === f.native.tokenReferences.first() })
@@ -163,14 +154,12 @@ class RecoverySessionTest {
         assertTrue(f.native.tokenReferences.all { bytes -> bytes.all { it == 0.toByte() } })
     }
 
-    @Test fun remainingSecondsRoundsUpAndStopsAtZero() {
+    @Test fun editingNeverCreatesAProtectedWorkDeadline() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
-        f.clock = f.session.deadline - 1
-        assertEquals(1L, f.session.remainingSeconds())
-        f.clock = f.session.deadline
-        assertEquals(0L, f.session.remainingSeconds())
-        f.clock++
-        assertEquals(0L, f.session.remainingSeconds())
+        assertNull(f.session.workDeadline)
+        f.clock += 901_000
+        f.session.requireLive()
+        assertNull(f.session.workDeadline)
         f.session.close()
     }
 
@@ -246,10 +235,11 @@ class RecoverySessionTest {
         assertFalse(f.native.owned)
     }
 
-    @Test fun diceExactDeadlineClosesAndWipesBaseOrCountWithoutRenewal() {
+    @Test fun explicitDiceCloseWipesBaseAndRollsAfterLongForegroundInput() {
         val base = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
-        base.clock = base.session.deadline
-        assertCode(VaultFailureCode.EXPIRED) { base.session.finishDiceBasePreview() }
+        base.clock += 901_000
+        base.session.finishDiceBasePreview()
+        base.session.close()
         assertEquals(AndroidRecoverySession.Phase.CLOSED, base.session.phase)
         assertEquals(0, base.session.selectedCount)
         assertEquals(1, base.native.aborts)
@@ -257,8 +247,9 @@ class RecoverySessionTest {
         val rolls = Fixture(AndroidRecoverySession.Mode.CREATE_DICE)
         rolls.session.finishDiceBasePreview()
         rolls.session.appendDice(1)
-        rolls.clock = rolls.session.deadline
-        assertCode(VaultFailureCode.EXPIRED) { rolls.session.undoDice() }
+        rolls.clock += 901_000
+        assertTrue(rolls.session.undoDice())
+        rolls.session.close()
         assertEquals(AndroidRecoverySession.Phase.CLOSED, rolls.session.phase)
         assertEquals(0, rolls.session.diceCount)
         assertEquals(1, rolls.native.aborts)
@@ -284,23 +275,19 @@ class RecoverySessionTest {
         f.session.close()
     }
 
-    @Test fun restoreTypingUsesForegroundInactivityThenFreezesDraftDeadline() {
+    @Test fun restoreTypingAndDraftCreationHaveNoInputDeadline() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
-        val original = f.session.deadline
-        f.clock += 100
+        f.clock += 901_000
         f.session.replacePrefix("a")
-        assertEquals(original + 100, f.session.deadline)
         f.session.select(0)
-        f.clock += 200
+        f.clock += 901_000
         f.session.beginEdit(0)
-        assertEquals(f.clock + AndroidRecoverySession.LIFETIME_MILLIS, f.session.deadline)
         f.session.cancelEdit()
         repeat(22) { f.choose(it + 1) }
         f.choose(23)
         f.session.beginConfirmation()
-        val draftDeadline = f.session.deadline
-        f.clock += 1
-        assertEquals(draftDeadline, f.session.deadline)
+        assertNull(f.session.workDeadline)
+        assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
         f.session.close()
     }
 
@@ -382,17 +369,15 @@ class RecoverySessionTest {
 
     @Test fun accessibilityFocusRequiresALiveVisibleForegroundRestoreSurface() {
         fun allowed(closed: Boolean = false, phase: AndroidRecoverySession.Phase = AndroidRecoverySession.Phase.ENTERING,
-                    now: Long = 99, deadline: Long = 100,
                     attached: Boolean = true, visible: Boolean = true, focused: Boolean = true,
                     targetAttached: Boolean = true, targetShown: Boolean = true) =
             NativeRecoveryAccessibility.canMoveFocus(closed, phase, AndroidRecoverySession.Phase.ENTERING,
-                now, deadline, attached, visible, focused,
+                attached, visible, focused,
                 targetAttached, targetShown)
 
         assertTrue(allowed())
         assertFalse(allowed(closed = true))
         assertFalse(allowed(phase = AndroidRecoverySession.Phase.CONFIRMING))
-        assertFalse(allowed(now = 100))
         assertFalse(allowed(attached = false))
         assertFalse(allowed(visible = false))
         assertFalse(allowed(focused = false))
@@ -400,17 +385,18 @@ class RecoverySessionTest {
         assertFalse(allowed(targetShown = false))
         assertFalse(NativeRecoveryAccessibility.canMoveFocus(false,
             AndroidRecoverySession.Phase.REVEALING, AndroidRecoverySession.Phase.ENTERING,
-            99, 100, true, true, true, true, true))
+            true, true, true, true, true))
         assertTrue(NativeRecoveryAccessibility.canMoveFocus(false,
             AndroidRecoverySession.Phase.REVEALING, AndroidRecoverySession.Phase.REVEALING,
-            99, 100, true, true, true, true, true))
+            true, true, true, true, true))
     }
 
-    @Test fun revealNavigationAtTheExactDeadlineFailsClosedAndErasesTheDraft() {
+    @Test fun explicitCloseAfterLongRevealErasesTheDraft() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)
-        f.clock = f.session.deadline
-        assertCode(VaultFailureCode.EXPIRED) { f.session.requireLive() }
+        f.clock += 901_000
+        f.session.requireLive()
+        f.session.close()
         assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
         assertEquals(1, f.native.aborts)
         assertFalse(f.native.owned)
@@ -442,7 +428,10 @@ class RecoverySessionTest {
         var borrowedToken: ByteArray? = null
         var borrowedAnswers: ByteArray? = null
         var coordinatorCopy: ByteArray? = null
+        f.clock += 901_000
+        val expectedWorkDeadline = f.clock + 300_000
         assertTrue(f.session.commit({ token, answers ->
+            assertEquals(expectedWorkDeadline, f.session.workDeadline)
             borrowedToken = token
             borrowedAnswers = answers
             coordinatorCopy = answers.copyOf()
@@ -452,6 +441,9 @@ class RecoverySessionTest {
         assertTrue(borrowedAnswers!!.all { it == 0.toByte() })
         assertArrayEquals(byteArrayOf(0, 0, 0, 1, 0, 2), coordinatorCopy)
         assertEquals(AndroidRecoverySession.Phase.COMMITTING, f.session.phase)
+        f.clock += 1_000
+        f.session.requireLive()
+        assertEquals(expectedWorkDeadline, f.session.workDeadline)
         assertCode(VaultFailureCode.CORRUPT) {
             f.session.commit({ _, _ -> fail(); true }, { fail(); true })
         }
@@ -473,13 +465,14 @@ class RecoverySessionTest {
         }
     }
 
-    @Test fun expiryUsesOriginalMonotonicDeadlineAndAlwaysErasesTheDraft() {
+    @Test fun explicitCloseAfterLongConfirmationAlwaysErasesTheDraft() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         f.session.beginConfirmation()
         f.choose(2)
         f.session.type('a')
-        f.clock = f.session.deadline
-        assertCode(VaultFailureCode.EXPIRED) { f.session.candidates() }
+        f.clock += 901_000
+        assertTrue(f.session.candidates().isNotEmpty())
+        f.session.close()
         assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
         assertEquals(0, f.session.prefixLength)
         assertEquals(0, f.session.answerCount)
@@ -488,12 +481,13 @@ class RecoverySessionTest {
         assertEquals(1, f.native.aborts)
     }
 
-    @Test fun restoreEntryAlsoExpiresBeforeAnyNativeDraftExists() {
+    @Test fun restoreEntryClearsOnCloseBeforeAnyNativeDraftExists() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
         f.choose(123)
         f.session.type('a')
-        f.clock = f.session.deadline
-        assertCode(VaultFailureCode.EXPIRED) { f.session.type('b') }
+        f.clock += 901_000
+        f.session.type('b')
+        f.session.close()
         assertEquals(0, f.session.selectedCount)
         assertEquals(0, f.session.prefixLength)
         assertEquals(0, f.native.restores)

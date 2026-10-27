@@ -350,12 +350,15 @@ VaultNativeDisplayResult vault_spend_render_response(VaultNativeToken lease,
 uint32_t vault_spend_status(VaultNativeToken lease);
 uint32_t vault_spend_abort(VaultNativeToken lease);
 
-/* Native recovery UI only. Draft lifetime is 300 seconds from create/restore;
- * reset/background clears it. Words never cross a Flutter channel. */
+/* Native recovery UI only. Creation, restoration, backup editing and dice
+ * input are untimed while pending; reset/background clears the exact draft.
+ * Final Protect/restore admission starts an authoritative platform action
+ * ticket capped at 300 seconds and a separate subordinate Rust confirming
+ * clock capped at 300 seconds. Words never cross a Flutter channel. */
 VaultNativeFinishResult vault_custody_dictionary(void); /* 2048 public words + LF */
 VaultNativeLeaseResult vault_custody_create(void);
-/* Optional physical-dice creation. The same token and original 300-second
- * deadline continue into the ordinary backup-confirmation flow. */
+/* Optional physical-dice creation. The same untimed pending token continues
+ * through preview, roll entry and the ordinary backup-confirmation editor. */
 VaultNativeLeaseResult vault_custody_create_dice(void);
 /* The raw 32-byte OS base represented reversibly as exactly 24 big-endian
  * BIP39 word indices (48 secret bytes). These are pre-mix recomputation words,
@@ -370,7 +373,8 @@ VaultDiceMutationResult vault_custody_dice_append(VaultNativeToken token,
     uint32_t face);
 VaultDiceMutationResult vault_custody_dice_undo(VaultNativeToken token);
 /* Status 17 and 18 leave the same draft editable. Success transitions the
- * same token to the ordinary backup draft without renewing its deadline. */
+ * same untimed pending token to the ordinary backup draft; it does not start
+ * a confirming clock or protected-work authority. */
 uint32_t vault_custody_dice_finish(VaultNativeToken token);
 /* Exactly 24 big-endian u16 English word indices: 48 borrowed secret bytes. */
 VaultNativeLeaseResult vault_custody_restore(const uint8_t *input, size_t len);
@@ -412,7 +416,8 @@ uint32_t vault_custody_network_status(const uint8_t *input, size_t len);
 
 /* Native-only phrase viewing, distinct from draft/signing capabilities.
  * Begin is keyless. Fresh protected retrieval is the platform caller's duty.
- * The exact owner is consumed once, with an original 120-second deadline. */
+ * Reserved/deriving work has an original 120-second action deadline. After a
+ * successful one-use reveal, the exact owner is untimed until cancellation. */
 typedef struct VaultPhraseBeginResult {
   uint32_t status;
   VaultNativeToken handle;
@@ -426,9 +431,9 @@ VaultPhraseBeginResult vault_phrase_reveal_begin(void);
  * written. Wrong handle/input size preserves the owner; failure after claim
  * consumes it. No seed, full phrase string, or Flutter/JSON getter is exposed.
  * Erase caller output and protected bytes on every path. The platform must
- * suppress late results, shield and erase displayed words by the original
- * deadline, then confirm exact cancellation with status 0, 2 or 5. Core expiry
- * cannot retract bytes already returned to native memory. */
+ * suppress late action results, shield and erase displayed words on explicit
+ * close or lifecycle/capture retirement, then confirm exact cancellation with
+ * status 0, 2 or 5. Revealed ownership has no display timer. */
 uint32_t vault_custody_reveal_phrase(VaultNativeToken handle,
     const uint8_t *payload, size_t payload_len, uint8_t *output, size_t output_len);
 

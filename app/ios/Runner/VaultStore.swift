@@ -1228,14 +1228,14 @@ private final class IOSVaultStore {
         }
       }
       if case .passphrase(let owner) = intent {
-        guard admission.isCurrent(admissionTicket), isCurrent(), now() < owner.deadline else {
+        guard admission.isCurrent(admissionTicket), isCurrent() else {
           return .failure(.cancelled)
         }
         let status = owner.prepare {
           sessions.preparePassphraseContext(
             $0, UnsafeBufferPointer(start: pointer, count: IOSVaultQueries.payloadBytes))
         }
-        guard admission.isCurrent(admissionTicket), isCurrent(), now() < owner.deadline else {
+        guard admission.isCurrent(admissionTicket), isCurrent() else {
           return .failure(.cancelled)
         }
         switch status {
@@ -1638,7 +1638,7 @@ final class IOSVaultLifetime {
   struct Ticket: Equatable {
     fileprivate let generation: UInt64
     fileprivate let id: UUID
-    let deadline: TimeInterval
+    let deadline: TimeInterval?
   }
 
   private let lock = NSLock()
@@ -1698,10 +1698,11 @@ final class IOSVaultLifetime {
     lock.unlock()
   }
 
-  func reserve(deadline: TimeInterval = .infinity) -> Ticket? {
+  func reserve(deadline: TimeInterval? = nil) -> Ticket? {
     lock.lock()
     defer { lock.unlock() }
-    guard active, pending == nil, cleanupPending == 0, !cleanupFault, now() < deadline else { return nil }
+    guard active, pending == nil, cleanupPending == 0, !cleanupFault,
+          deadline.map({ now() < $0 }) ?? true else { return nil }
     let ticket = Ticket(generation: generation, id: UUID(), deadline: deadline)
     pending = ticket
     authenticationHandoff = false
@@ -1712,7 +1713,8 @@ final class IOSVaultLifetime {
     lock.lock()
     defer { lock.unlock() }
     active = false
-    if let pending, authenticationHandoff, now() < pending.deadline { return true }
+    if let pending, authenticationHandoff,
+       pending.deadline.map({ now() < $0 }) ?? true { return true }
     invalidateLocked()
     return false
   }
@@ -1744,7 +1746,8 @@ final class IOSVaultLifetime {
 
   private func currentFailureLocked(_ ticket: Ticket) -> IOSVaultFailure? {
     guard pending == ticket, generation == ticket.generation else { return .cancelled }
-    return now() < ticket.deadline ? nil : .expired
+    guard let deadline = ticket.deadline else { return nil }
+    return now() < deadline ? nil : .expired
   }
 
   func beginProtectedRead(_ ticket: Ticket) -> Bool {
@@ -1782,6 +1785,17 @@ final class IOSVaultLifetime {
     lock.lock()
     if pending == ticket { invalidateLocked() }
     lock.unlock()
+  }
+
+  func transferToUntimed(_ ticket: Ticket) -> Ticket? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard active, currentFailureLocked(ticket) == nil else { return nil }
+    generation &+= 1
+    let transferred = Ticket(generation: generation, id: UUID(), deadline: nil)
+    pending = transferred
+    authenticationHandoff = false
+    return transferred
   }
 
   private func invalidateLocked() {
@@ -2137,7 +2151,7 @@ final class IOSVaultCoordinator {
     var timer: DispatchWorkItem?
     var ready: Result<IOSVaultReadResult, IOSVaultFailure>?
     var response: IOSVaultReadResult?
-    var passphraseAttempt: ((Result<Void, IOSVaultFailure>) -> Void)?
+    var passphraseAttempt: PassphraseAttempt?
     let diagnostics: IOSPhraseDiagnosticTrace?
     var delivered = false
     var responseStage = ResponseStage.raw
@@ -2154,6 +2168,45 @@ final class IOSVaultCoordinator {
     }
   }
 
+  private final class PassphraseAttempt {
+    let id = UUID()
+    let deadline: TimeInterval
+    private let lock = NSLock()
+    private var active = true
+    var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
+    var timer: DispatchWorkItem?
+
+    init(deadline: TimeInterval, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+      self.deadline = deadline
+      self.completion = completion
+    }
+
+    func isCurrent(now: () -> TimeInterval) -> Bool {
+      lock.lock(); defer { lock.unlock() }
+      return active && now() < deadline
+    }
+
+    func cancel() {
+      lock.lock(); active = false; lock.unlock()
+      timer?.cancel()
+    }
+  }
+
+  private final class PhraseDisplay {
+    let ticket: IOSVaultLifetime.Ticket
+    let owner: IOSPhraseOwner
+    let words: IOSPhraseWords
+    let custody: Custody
+
+    init(ticket: IOSVaultLifetime.Ticket, owner: IOSPhraseOwner,
+         words: IOSPhraseWords, custody: Custody) {
+      self.ticket = ticket
+      self.owner = owner
+      self.words = words
+      self.custody = custody
+    }
+  }
+
   private let lifetime: IOSVaultLifetime
   private let now: () -> TimeInterval
   private let admission: IOSRustAdmission
@@ -2163,6 +2216,7 @@ final class IOSVaultCoordinator {
   private let sessions: IOSVaultNativeSessions
   private let worker = DispatchQueue(label: "com.chainapsis.seal.protected-vault")
   private var operation: Operation?
+  private var phraseDisplay: PhraseDisplay?
   private var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var inactiveResetAttempted = false
   private var backgroundCloseAttempted = false
@@ -2188,6 +2242,7 @@ final class IOSVaultCoordinator {
   private var passphraseCloseInFlight = false
   private var selectedPassphraseId: String?
   private static let passphraseCloseBudget: TimeInterval = 120
+  private static let passphraseActionBudget: TimeInterval = 120
 
   init(admission: IOSRustAdmission, storageGate: IOSVaultStorageGate = .process) {
     self.admission = admission
@@ -2205,6 +2260,7 @@ final class IOSVaultCoordinator {
   private var beforeReviewDelivery: (() -> Void)?
   private var beforeAddressDelivery: (() -> Void)?
   private var beforeScanTransferDrain: (() -> Void)?
+  private var capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)?
   var beforeSharedSpendResponseRender: ((UnsafeBufferPointer<UInt8>) -> Void)?
 
   init(testKeychain: IOSVaultKeychain, testExpectations: IOSVaultExpectations,
@@ -2214,7 +2270,8 @@ final class IOSVaultCoordinator {
        sessions: IOSVaultNativeSessions? = nil, beforeCreateCommit: (() -> Void)? = nil,
        beforeReviewScanAdoption: (() -> Void)? = nil,
        beforeReviewDelivery: (() -> Void)? = nil, beforeScanTransferDrain: (() -> Void)? = nil,
-       beforeAddressDelivery: (() -> Void)? = nil) {
+       beforeAddressDelivery: (() -> Void)? = nil,
+       capturePassphraseAttemptDelivery: ((@escaping () -> Void) -> Void)? = nil) {
     self.admission = admission
     self.storageGate = storageGate
     self.now = now
@@ -2226,6 +2283,7 @@ final class IOSVaultCoordinator {
     self.beforeReviewDelivery = beforeReviewDelivery
     self.beforeAddressDelivery = beforeAddressDelivery
     self.beforeScanTransferDrain = beforeScanTransferDrain
+    self.capturePassphraseAttemptDelivery = capturePassphraseAttemptDelivery
     store = IOSVaultStore(testKeychain: testKeychain, sessions: nativeSessions,
                           expectations: testExpectations)
     creationReconciled = reconcileCreationAtStartup()
@@ -2254,6 +2312,10 @@ final class IOSVaultCoordinator {
   /// Only this exact, still-owned phrase read can defer concealed presentation.
   func phrasePresentationState(id: String) -> (current: Bool, protectedRead: Bool) {
     precondition(Thread.isMainThread)
+    if let display = phraseDisplay, display.owner.id == id,
+       display.custody.isCurrent, lifetime.isCurrent(display.ticket) {
+      return (true, false)
+    }
     guard let operation, case .read(.phrase(let owner)) = operation.intent,
           owner.id == id, operation.custody.isCurrent,
           lifetime.isCurrent(operation.ticket) else { return (false, false) }
@@ -2443,7 +2505,9 @@ final class IOSVaultCoordinator {
     inactiveResetAttempted = false
     backgroundCloseAttempted = false
     lifetime.didBecomeActive()
-    if let operation, let result = operation.ready { deliver(operation, result) }
+    if let operation, let result = operation.ready {
+      deliver(operation, result, passphraseAttempt: operation.passphraseAttempt)
+    }
   }
 
   @discardableResult
@@ -2451,6 +2515,7 @@ final class IOSVaultCoordinator {
     precondition(Thread.isMainThread)
     let handoff = lifetime.willResignActive()
     if !handoff {
+      if let display = phraseDisplay { retirePhraseDisplay(display, failure: .cancelled) }
       cancelAndResetOwner(allowIdleReset: allowIdleReset, closeSelectedContext: false)
     }
     return handoff
@@ -2459,6 +2524,7 @@ final class IOSVaultCoordinator {
   func didEnterBackground(allowIdleReset: Bool = true) {
     precondition(Thread.isMainThread)
     lifetime.didEnterBackground()
+    if let display = phraseDisplay { retirePhraseDisplay(display, failure: .cancelled) }
     cancelAndResetOwner(allowIdleReset: allowIdleReset, closeSelectedContext: true)
   }
 
@@ -3351,20 +3417,18 @@ final class IOSVaultCoordinator {
   /// The completion is terminal for this id; attempt-level credential failures
   /// are returned by `submitPassphrase`/`retryPassphraseAuthentication`.
   func beginPassphrase(
-    id: String, deadline: TimeInterval,
+    id: String,
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) -> IOSVaultFailure? {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { return failure }
-    let currentTime = now()
-    guard deadline.isFinite, deadline > currentTime, deadline - currentTime <= 120 else { return .expired }
     let custody: Custody
     do { custody = try captureCustody() }
     catch { return (error as? IOSVaultFailure) ?? .storage }
     var retained = false
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
     let failure: IOSVaultFailure? = admission.transitionWithTicket { _ in
-      guard let ticket = lifetime.reserve(deadline: deadline) else { return .inactive }
+      guard let ticket = lifetime.reserve() else { return .inactive }
       var begun = sessions.beginPassphraseContext()
       defer { withUnsafeMutableBytes(of: &begun.context) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
       let nonzero = withUnsafeBytes(of: begun.context) { $0.contains { $0 != 0 } }
@@ -3383,7 +3447,7 @@ final class IOSVaultCoordinator {
         }
       }
       let owner = IOSPassphraseContextOwner(
-        id: id, deadline: deadline, token: &begun.context,
+        id: id, token: &begun.context,
         cancel: sessions.cancelPassphraseContext)
       let operation = Operation(
         ticket: ticket, intent: .read(.passphrase(owner)), custody: custody, context: nil
@@ -3407,13 +3471,13 @@ final class IOSVaultCoordinator {
   ) {
     precondition(Thread.isMainThread)
     guard let operation, case .read(.passphrase(let owner)) = operation.intent,
-          owner.id == id, operation.context == nil else {
+          owner.id == id, operation.context == nil, operation.passphraseAttempt == nil else {
       completion(.failure(.cancelled)); return
     }
-    if let failure = lifetime.currentFailure(operation.ticket) {
-      retire(operation, failure: failure)
-      return
+    guard lifetime.currentFailure(operation.ticket) == nil else {
+      retire(operation, failure: .cancelled); return
     }
+    let attempt = beginPassphraseAttempt(operation, completion: completion)
     var status: UInt32?
     admission.transition {
       _ = first.withBytes { firstBytes in
@@ -3425,12 +3489,12 @@ final class IOSVaultCoordinator {
       }
     }
     switch status {
-    case 0?: startPassphraseAuthentication(operation, completion: completion)
+    case 0?: startPassphraseAuthentication(operation, attempt: attempt)
     case 5?: retire(operation, failure: .expired)
-    case 13?: completion(.failure(.resourceLimit))
-    case 16?: completion(.failure(.passphraseMismatch))
-    case 1?: completion(.failure(.invalidInput))
-    case nil: completion(.failure(.cancelled))
+    case 13?: finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.resourceLimit))
+    case 16?: finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.passphraseMismatch))
+    case 1?: finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.invalidInput))
+    case nil: finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.cancelled))
     default:
       retire(operation, failure: .native)
     }
@@ -3441,38 +3505,88 @@ final class IOSVaultCoordinator {
   ) {
     precondition(Thread.isMainThread)
     guard let operation, case .read(.passphrase(let owner)) = operation.intent,
-          owner.id == id, owner.canRetryAuthentication, operation.context == nil else {
+          owner.id == id, owner.canRetryAuthentication, operation.context == nil,
+          operation.passphraseAttempt == nil else {
       completion(.failure(.cancelled)); return
     }
-    if let failure = lifetime.currentFailure(operation.ticket) {
-      retire(operation, failure: failure)
-      return
+    guard lifetime.currentFailure(operation.ticket) == nil else {
+      retire(operation, failure: .cancelled); return
     }
-    startPassphraseAuthentication(operation, completion: completion)
+    let attempt = beginPassphraseAttempt(operation, completion: completion)
+    startPassphraseAuthentication(operation, attempt: attempt)
+  }
+
+  private func beginPassphraseAttempt(
+    _ operation: Operation, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) -> PassphraseAttempt {
+    let attempt = PassphraseAttempt(deadline: now() + Self.passphraseActionBudget, completion: completion)
+    operation.passphraseAttempt = attempt
+    let timer = DispatchWorkItem { [weak self, weak operation, weak attempt] in
+      guard let self, let operation, let attempt, self.operation === operation,
+            operation.passphraseAttempt === attempt else { return }
+      attempt.cancel()
+      self.retire(operation, failure: .expired)
+    }
+    attempt.timer = timer
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.passphraseActionBudget, execute: timer)
+    return attempt
+  }
+
+  private func finishPassphraseAttempt(
+    _ operation: Operation, attempt: PassphraseAttempt,
+    result: Result<Void, IOSVaultFailure>
+  ) {
+    guard self.operation === operation, operation.passphraseAttempt === attempt else { return }
+    attempt.cancel()
+    operation.passphraseAttempt = nil
+    operation.context?.invalidate()
+    operation.context = nil
+    let callback = attempt.completion
+    attempt.completion = nil
+    callback?(result)
   }
 
   private func startPassphraseAuthentication(
-    _ operation: Operation, completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+    _ operation: Operation, attempt: PassphraseAttempt
   ) {
     guard case .read(.passphrase(let owner)) = operation.intent,
-          operation.context == nil else { completion(.failure(.busy)); return }
+          operation.context == nil, operation.passphraseAttempt === attempt else {
+      finishPassphraseAttempt(operation, attempt: attempt, result: .failure(.busy)); return
+    }
     let context = LAContext()
     context.touchIDAuthenticationAllowableReuseDuration = 0
     context.localizedReason = IOSNativeCopy.passphraseAuthenticationReason
     operation.context = context
-    operation.passphraseAttempt = completion
     let admissionTicket = admission.ticket()
     worker.async {
       let result = self.store.useProtected(
         context: context, intent: .passphrase(owner), admission: self.admission,
         admissionTicket: admissionTicket,
-        isCurrent: { self.lifetime.isCurrent(operation.ticket) && operation.custody.isCurrent },
-        beginRead: { operation.custody.isCurrent && self.lifetime.beginProtectedRead(operation.ticket) },
+        isCurrent: {
+          attempt.isCurrent(now: self.now) && self.lifetime.isCurrent(operation.ticket) && operation.custody.isCurrent
+        },
+        beginRead: {
+          attempt.isCurrent(now: self.now) && operation.custody.isCurrent &&
+            self.lifetime.beginProtectedRead(operation.ticket)
+        },
         endRead: { self.lifetime.endProtectedRead(operation.ticket) }, now: self.now)
-      DispatchQueue.main.async {
-        guard self.operation === operation else { (try? result.get())?.closePresentation(); return }
+      let delivery = {
+        guard self.operation === operation, operation.passphraseAttempt === attempt else {
+          (try? result.get())?.closePresentation(); return
+        }
+        guard attempt.isCurrent(now: self.now) else {
+          (try? result.get())?.closePresentation()
+          self.retire(operation, failure: .expired)
+          return
+        }
         operation.ready = result
-        self.deliver(operation, result)
+        self.deliver(operation, result, passphraseAttempt: attempt)
+      }
+      DispatchQueue.main.async {
+        #if DEBUG
+        self.capturePassphraseAttemptDelivery?(delivery)
+        #endif
+        delivery()
       }
     }
   }
@@ -3547,18 +3661,14 @@ final class IOSVaultCoordinator {
     }
   }
 
-  func revealPhrase(id: String, deadline: TimeInterval, conceal: @escaping (IOSVaultFailure) -> Void,
+  func revealPhrase(id: String, conceal: @escaping (IOSVaultFailure) -> Void,
                     diagnostics: IOSPhraseDiagnosticTrace? = nil,
                     completion: @escaping PhraseCompletion) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure {
       diagnostics?.fail(failure.diagnosticReason); completion(.failure(failure)); return
     }
-    let currentTime = now()
-    guard deadline.isFinite, deadline > currentTime, deadline - currentTime <= 120 else {
-      diagnostics?.fail(IOSVaultFailure.expired.diagnosticReason)
-      completion(.failure(.expired)); return
-    }
+    let deadline = now() + 120
     let custody: Custody
     do { custody = try captureCustody() }
     catch {
@@ -3608,12 +3718,36 @@ final class IOSVaultCoordinator {
 
   func closePhrase(id: String, completion: @escaping (Result<Bool, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
-    if let operation, case .read(.phrase(let owner)) = operation.intent, owner.id == id {
+    if let display = phraseDisplay, display.owner.id == id {
+      cleanupWaiters.append { completion($0.map { true }) }
+      retirePhraseDisplay(display, failure: nil)
+    } else if let operation, case .read(.phrase(let owner)) = operation.intent, owner.id == id {
       cleanupWaiters.append { completion($0.map { true }) }
       retire(operation, failure: .cancelled)
     } else if retiringPhraseId == id {
       cleanupWaiters.append { completion($0.map { true }) }
     } else { completion(hasCleanupFault ? .failure(.storage) : .success(false)) }
+  }
+
+  private func retirePhraseDisplay(_ display: PhraseDisplay, failure: IOSVaultFailure?) {
+    guard phraseDisplay === display else { return }
+    lifetime.beginCleanup(display.ticket)
+    phraseDisplay = nil
+    retiringPhraseId = display.owner.id
+    if let failure { display.owner.conceal(failure) }
+    display.words.close()
+    worker.async {
+      let released = display.owner.withHandle {
+        [UInt32(0), 2, 5].contains(self.sessions.cancelHandle($0))
+      } ?? false
+      display.owner.close()
+      DispatchQueue.main.async {
+        self.lifetime.finishCleanup(released: released)
+        display.custody.close(released: released && !self.hasCleanupFault)
+        if self.retiringPhraseId == display.owner.id { self.retiringPhraseId = nil }
+        self.notifyCleanupWaiters()
+      }
+    }
   }
 
   func beginReviewScan(completion: @escaping ScanCompletion) {
@@ -3810,17 +3944,28 @@ final class IOSVaultCoordinator {
 
   private func start(_ operation: Operation) {
     self.operation = operation
+    guard let deadline = operation.ticket.deadline else { return }
     let timer = DispatchWorkItem { [weak self, weak operation] in
       guard let self, let operation, self.operation === operation else { return }
       self.retire(operation, failure: .expired)
     }
     operation.timer = timer
-    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, operation.ticket.deadline - now()), execute: timer)
+    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline - now()), execute: timer)
   }
 
-  private func deliver(_ operation: Operation, _ result: Result<IOSVaultReadResult, IOSVaultFailure>) {
+  private func deliver(
+    _ operation: Operation, _ result: Result<IOSVaultReadResult, IOSVaultFailure>,
+    passphraseAttempt: PassphraseAttempt? = nil
+  ) {
     precondition(Thread.isMainThread)
     guard self.operation === operation, !operation.delivered else { return }
+    if case .read(.passphrase) = operation.intent {
+      guard let current = operation.passphraseAttempt, current === passphraseAttempt else { return }
+      guard current.isCurrent(now: now) else {
+        retire(operation, failure: .expired)
+        return
+      }
+    }
     guard operation.custody.isCurrent else { retire(operation, failure: .cancelled); return }
     if let failure = lifetime.currentFailure(operation.ticket) { retire(operation, failure: failure); return }
     // Authentication can temporarily deactivate the scene. The same private
@@ -3835,9 +3980,9 @@ final class IOSVaultCoordinator {
         operation.ready = nil
         operation.context?.invalidate()
         operation.context = nil
-        let callback = operation.passphraseAttempt
-        operation.passphraseAttempt = nil
-        callback?(.failure(failure))
+        if let attempt = operation.passphraseAttempt {
+          finishPassphraseAttempt(operation, attempt: attempt, result: .failure(failure))
+        }
         return
       }
       let invalidateViewing = protectedCustodyFault(operation.intent, failure)
@@ -3895,6 +4040,8 @@ final class IOSVaultCoordinator {
       operation.timer?.cancel()
       operation.context?.invalidate()
       operation.context = nil
+      operation.passphraseAttempt?.cancel()
+      operation.passphraseAttempt?.completion = nil
       operation.passphraseAttempt = nil
       lifetime.beginCleanup(operation.ticket)
       operation.custody.close(released: !hasCleanupFault)
@@ -3908,6 +4055,23 @@ final class IOSVaultCoordinator {
       operation.completion = nil
       callback?(committed ? .success(.passphraseOpened) : .failure(.storage))
       notifyCleanupWaiters()
+    case .success(.phrase(let words)):
+      guard case .read(.phrase(let owner)) = operation.intent,
+            let displayTicket = lifetime.transferToUntimed(operation.ticket) else {
+        words.close()
+        retire(operation, failure: .cancelled)
+        return
+      }
+      self.operation = nil
+      operation.ready = nil
+      operation.timer?.cancel()
+      operation.context?.invalidate()
+      operation.context = nil
+      let callback = operation.completion
+      operation.completion = nil
+      phraseDisplay = PhraseDisplay(
+        ticket: displayTicket, owner: owner, words: words, custody: operation.custody)
+      callback?(.success(.phrase(words)))
     case .success(let response):
       operation.ready = nil
       operation.context?.invalidate()
@@ -3962,6 +4126,8 @@ final class IOSVaultCoordinator {
     self.operation = nil
     operation.timer?.cancel()
     operation.context?.invalidate()
+    operation.passphraseAttempt?.cancel()
+    operation.passphraseAttempt?.completion = nil
     operation.passphraseAttempt = nil
     if case .read(.phrase(let owner)) = operation.intent {
       retiringPhraseId = owner.id

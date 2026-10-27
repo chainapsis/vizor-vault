@@ -202,6 +202,9 @@ open class MainActivity : FlutterActivity() {
         frozenPreview.clearAll()
         // Every native credential intent is revoked, even without a QR-setting request.
         credentialHandoff.screenLocked()
+        recoveryOverlay?.close()
+        phraseOverlay?.close()
+        passphraseOverlay?.close()
         if (qrPreferenceRequestId != null) {
             qrPreferenceEpoch += 1
             qrAutoClose.cancelAll()

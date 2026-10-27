@@ -44,7 +44,7 @@ internal class AndroidRecoverySession(
     enum class DiceFinish { READY, TOO_FEW, BIASED }
 
     val dictionary: List<String>
-    var deadline = now() + if (mode == Mode.CREATE_DICE) DICE_LIFETIME_MILLIS else LIFETIME_MILLIS
+    var workDeadline: Long? = null
         private set
     var phase = when (mode) {
         Mode.CREATE -> Phase.REVEALING
@@ -155,14 +155,7 @@ internal class AndroidRecoverySession(
 
     fun requireLive() {
         if (phase == Phase.CLOSED) throw VaultFailure(VaultFailureCode.CANCELLED)
-        if (now() >= deadline) {
-            close()
-            throw VaultFailure(VaultFailureCode.EXPIRED)
-        }
     }
-
-    fun remainingSeconds(): Long =
-        ((deadline - now()).coerceAtLeast(0L) + 999L) / 1_000L
 
     fun type(letter: Char) {
         requireInput()
@@ -170,7 +163,6 @@ internal class AndroidRecoverySession(
             (phase == Phase.CONFIRMING && answerCount == 3)) return
         if (letter !in 'a'..'z' || prefixLength >= prefix.size) return
         prefix[prefixLength++] = letter
-        refreshRestoreInactivity()
     }
 
     fun replacePrefix(value: CharSequence) {
@@ -183,15 +175,12 @@ internal class AndroidRecoverySession(
         if (unchanged) return
         erasePrefix()
         value.forEach { prefix[prefixLength++] = it }
-        refreshRestoreInactivity()
     }
 
     fun eraseLast() {
         requireInput()
-        var changed = false
         if (prefixLength > 0) {
             prefix[--prefixLength] = '\u0000'
-            changed = true
         }
         else if (phase == Phase.ENTERING && editingPosition != null) {
             // The existing word remains intact until a replacement candidate is
@@ -200,14 +189,11 @@ internal class AndroidRecoverySession(
             selectedCount--
             indices[selectedCount * 2] = 0
             indices[selectedCount * 2 + 1] = 0
-            changed = true
         } else if (phase == Phase.CONFIRMING && answerCount > 0) {
             answerCount--
             answers[answerCount * 2] = 0
             answers[answerCount * 2 + 1] = 0
-            changed = true
         }
-        if (changed) refreshRestoreInactivity()
     }
 
     fun candidates(): List<Int> {
@@ -239,7 +225,6 @@ internal class AndroidRecoverySession(
         }
         target[offset] = (index ushr 8).toByte()
         target[offset + 1] = index.toByte()
-        refreshRestoreInactivity()
         erasePrefix()
     }
 
@@ -277,7 +262,6 @@ internal class AndroidRecoverySession(
         }
         erasePrefix()
         editingPosition = position
-        refreshRestoreInactivity()
     }
 
     fun cancelEdit() {
@@ -287,7 +271,6 @@ internal class AndroidRecoverySession(
         }
         erasePrefix()
         editingPosition = null
-        refreshRestoreInactivity()
     }
 
     fun beginConfirmation() {
@@ -295,9 +278,8 @@ internal class AndroidRecoverySession(
         if (phase == Phase.ENTERING) {
             if (!readyForConfirmation) throw VaultFailure(VaultFailureCode.CORRUPT)
             // On invalid checksum Rust creates no draft. Keep the entered words
-            // available for correction until the user cancels or times out.
+            // available for correction until the user cancels or leaves.
             takeDraft { native.restore(indices) }
-            deadline = now() + LIFETIME_MILLIS
             indices.fill(0)
             answers.fill(0)
             selectedCount = 0
@@ -357,6 +339,7 @@ internal class AndroidRecoverySession(
         }
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
         phase = Phase.COMMITTING
+        workDeadline = now() + WORK_BUDGET_MILLIS
         // The coordinator synchronously copies these buffers on acceptance.
         // A rejected admission leaves exact draft cleanup with this owner.
         val accepted = try {
@@ -401,10 +384,6 @@ internal class AndroidRecoverySession(
         get() = if (phase == Phase.ENTERING) {
             editingPosition != null || selectedCount < 24
         } else answerCount < 3
-
-    private fun refreshRestoreInactivity() {
-        if (mode == Mode.RESTORE && phase == Phase.ENTERING) deadline = now() + LIFETIME_MILLIS
-    }
 
     private fun readWords() {
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
@@ -490,8 +469,7 @@ internal class AndroidRecoverySession(
     }
 
     companion object {
-        const val LIFETIME_MILLIS = 300_000L
-        const val DICE_LIFETIME_MILLIS = 900_000L
+        const val WORK_BUDGET_MILLIS = 300_000L
         const val MIN_DICE_ROLLS = 50
         const val MAX_DICE_ROLLS = 256
         private fun readIndex(bytes: ByteArray, position: Int): Int =

@@ -152,11 +152,16 @@ that preview before roll entry, and retains only an authoritative count in the
 platform UI. Undo and face entry update that count without moving the viewport
 or replacing the focused control. Short or biased sequences remain editable
 below the limit. A biased 256-roll sequence leaves only cancellation available.
-One original 900-second dice-creation lifetime includes the preview, roll entry,
-final backup confirmation and protected creation; no transition renews it. This
-planning budget covers roughly 50 physical rolls at four to six seconds each
-plus writing both 24-word sets; it is not a measured usability result. Ordinary
-creation and restoration retain their 300-second deadlines.
+Dice preview, roll entry, final backup display and confirmation editing are
+untimed while the exact pending draft remains active. Interaction does not mint
+or refresh protected-work authority. The actual final Protect action creates an
+authoritative platform ticket capped at 300 seconds; Rust separately starts a
+fresh subordinate confirming clock capped at 300 seconds when that pending
+draft is admitted to confirmation. The Rust clock cannot extend the platform
+ticket, and existing base-install, credential-handoff and cleanup limits may end
+work sooner. Ordinary creation and restoration use the same untimed-input and
+finite-final-action contract. Explicit cancellation and lifecycle/capture
+retirement still discard the pending or in-flight draft.
 Both ordinary and dice creation record the same created origin and month,
 without a dice flag or additional secret metadata.
 

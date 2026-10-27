@@ -43,7 +43,7 @@ final class PassphraseTests: XCTestCase {
     withUnsafeMutableBytes(of: &token.bytes) { $0[0] = 7 }
     var cancelled = 0, submitted: [Data] = []
     let owner = IOSPassphraseContextOwner(
-      id: "owner", deadline: 120, token: &token,
+      id: "owner", token: &token,
       cancel: { _ in cancelled += 1; return 0 })
     XCTAssertTrue(withUnsafeBytes(of: token.bytes) { $0.allSatisfy { $0 == 0 } })
     let first = try XCTUnwrap(IOSPassphraseUTF8("e\u{301}"))
@@ -66,7 +66,7 @@ final class PassphraseTests: XCTestCase {
     withUnsafeMutableBytes(of: &token.bytes) { $0[0] = 9 }
     var cancelled = 0
     let owner = IOSPassphraseContextOwner(
-      id: "owner", deadline: 120, token: &token,
+      id: "owner", token: &token,
       cancel: { _ in cancelled += 1; return 0 })
     let value = try XCTUnwrap(IOSPassphraseUTF8("same"))
     XCTAssertEqual(submit(owner, value, value) { _, _, _ in 0 }, 0)

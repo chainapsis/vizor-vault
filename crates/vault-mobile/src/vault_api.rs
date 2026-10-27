@@ -10,7 +10,8 @@ use vault_core::native_vault::{
 use vault_protocol::{AccountCapabilities, AccountExport, AccountPairingEnvelopeV1};
 
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(300);
-const DICE_DRAFT_TIMEOUT: Duration = Duration::from_secs(900);
+#[cfg(test)]
+const LEGACY_DICE_DRAFT_TIMEOUT: Duration = Duration::from_secs(900);
 static DRAFT: OnceLock<Mutex<DraftOwner>> = OnceLock::new();
 
 /// A viewing-session handle, distinct from a recovery token or signing lease.
@@ -99,7 +100,6 @@ pub(super) fn deliver_scan_handle<T>(
 
 struct PendingDraft {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
-    opened_at: Instant,
     state: PendingDraftState,
 }
 
@@ -133,24 +133,9 @@ struct DraftOwner {
 impl DraftOwner {
     fn expire(&mut self, now: Instant) -> bool {
         let lifetime = self
-            .pending
+            .confirming
             .as_ref()
-            .map(|pending| {
-                let timeout = match &pending.state {
-                    PendingDraftState::Dice(_) => DICE_DRAFT_TIMEOUT,
-                    PendingDraftState::Backup {
-                        provenance: BackupProvenance::Dice,
-                        ..
-                    } => DICE_DRAFT_TIMEOUT,
-                    PendingDraftState::Backup { .. } => DRAFT_TIMEOUT,
-                };
-                (pending.opened_at, timeout)
-            })
-            .or_else(|| {
-                self.confirming
-                    .as_ref()
-                    .map(|pending| (pending.opened_at, pending.timeout))
-            });
+            .map(|pending| (pending.opened_at, pending.timeout));
         if lifetime
             .is_some_and(|(opened_at, timeout)| now.saturating_duration_since(opened_at) >= timeout)
         {
@@ -185,7 +170,6 @@ impl DraftOwner {
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
         self.pending = Some(PendingDraft {
             token: Zeroizing::new(token),
-            opened_at: now,
             state: PendingDraftState::Backup { draft, provenance },
         });
         Ok(VaultNativeToken { bytes: token })
@@ -201,7 +185,6 @@ impl DraftOwner {
         let token = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
         self.pending = Some(PendingDraft {
             token: Zeroizing::new(token),
-            opened_at: now,
             state: PendingDraftState::Dice(Box::new(dice)),
         });
         Ok(VaultNativeToken { bytes: token })
@@ -340,7 +323,6 @@ impl DraftOwner {
         })?;
         self.pending = Some(PendingDraft {
             token: pending.token,
-            opened_at: pending.opened_at,
             state: PendingDraftState::Backup {
                 draft,
                 provenance: BackupProvenance::Dice,
@@ -376,17 +358,10 @@ impl DraftOwner {
             return Err(VaultNativeStatus::BindingMismatch);
         }
         let pending = self.pending.take().ok_or(VaultNativeStatus::InvalidLease)?;
-        let timeout = match &pending.state {
-            PendingDraftState::Backup {
-                provenance: BackupProvenance::Dice,
-                ..
-            } => DICE_DRAFT_TIMEOUT,
-            _ => DRAFT_TIMEOUT,
-        };
         self.confirming = Some(ConfirmingDraft {
             token: pending.token,
-            opened_at: pending.opened_at,
-            timeout,
+            opened_at: now,
+            timeout: DRAFT_TIMEOUT,
         });
         let PendingDraftState::Backup { draft, .. } = pending.state else {
             unreachable!("backup state checked before ownership transfer")
@@ -408,7 +383,7 @@ impl DraftOwner {
         let pending = self.pending.take().ok_or(VaultNativeStatus::InvalidLease)?;
         self.confirming = Some(ConfirmingDraft {
             token: pending.token,
-            opened_at: pending.opened_at,
+            opened_at: now,
             timeout: DRAFT_TIMEOUT,
         });
         let PendingDraftState::Backup { draft, .. } = pending.state else {
@@ -574,8 +549,8 @@ pub extern "C" fn vault_custody_create() -> VaultNativeLeaseResult {
     lease_result(catch_unwind(|| begin(None)).unwrap_or(Err(VaultNativeStatus::Internal)))
 }
 
-/// Starts one optional physical-dice creation draft. The returned token and
-/// original 900-second lifetime continue through the ordinary backup flow.
+/// Starts one optional physical-dice creation draft. The returned pending
+/// token remains untimed through preview, roll entry and backup editing.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_custody_create_dice() -> VaultNativeLeaseResult {
     let _network_entry = crate::network_api::entry();
@@ -622,7 +597,8 @@ pub extern "C" fn vault_custody_dice_undo(token: VaultNativeToken) -> VaultDiceM
 }
 
 /// Consumes a valid dice mix into the ordinary backup draft under the same
-/// token and deadline. Short or biased input remains editable.
+/// untimed pending token. Short or biased input remains editable. The finite
+/// confirming clock starts only when final confirmation claims the draft.
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_custody_dice_finish(token: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
@@ -2069,7 +2045,7 @@ mod tests {
     }
 
     #[test]
-    fn restore_completion_rejects_bad_checksum_expiry_and_cancellation_before_publication() {
+    fn restore_completion_uses_a_fresh_bounded_confirmation_and_cancels_before_publication() {
         let now = Instant::now();
         let mut owner = DraftOwner::default();
         let mut invalid = words();
@@ -2079,12 +2055,22 @@ mod tests {
             Some(VaultNativeStatus::InvalidInput)
         );
 
-        let expired = owner.begin(Some(&words()), now).unwrap();
+        let delayed = owner.begin(Some(&words()), now).unwrap();
+        let submitted_at = now + DRAFT_TIMEOUT + Duration::from_secs(1);
+        let draft = owner
+            .take_restore_completion(delayed, submitted_at)
+            .unwrap();
+        let confirming = owner.confirming.as_ref().unwrap();
+        assert_eq!(confirming.opened_at, submitted_at);
+        assert_eq!(confirming.timeout, DRAFT_TIMEOUT);
+        assert!(!owner.expire(submitted_at + DRAFT_TIMEOUT - Duration::from_nanos(1)));
+        assert!(owner.expire(submitted_at + DRAFT_TIMEOUT));
         assert_eq!(
-            complete_restore(&mut owner, expired, now + DRAFT_TIMEOUT).err(),
-            Some(VaultNativeStatus::Expired)
+            owner
+                .commit_confirmation(delayed, derive_restored_payload(draft), submitted_at)
+                .err(),
+            Some(VaultNativeStatus::InvalidLease)
         );
-        assert!(owner.pending.is_none());
 
         let cancelled = owner.begin(Some(&words()), now).unwrap();
         let draft = owner.take_restore_completion(cancelled, now).unwrap();
@@ -2146,7 +2132,7 @@ mod tests {
     }
 
     #[test]
-    fn wrong_confirmation_expiry_and_reset_drop_secret_drafts() {
+    fn wrong_confirmation_untimed_pending_and_reset_drop_secret_drafts() {
         let mut owner = DraftOwner::default();
         let now = Instant::now();
         let token = owner.begin(None, now).unwrap();
@@ -2163,17 +2149,13 @@ mod tests {
         );
         assert!(owner.pending.is_none());
         let token = owner.begin(None, now).unwrap();
-        assert!(
-            owner
-                .words(token, now + DRAFT_TIMEOUT - Duration::from_nanos(1))
-                .is_ok()
-        );
+        let after_old_deadline = now + DRAFT_TIMEOUT + Duration::from_secs(1);
+        assert!(owner.words(token, after_old_deadline).is_ok());
         assert_eq!(
-            owner.words(token, now + DRAFT_TIMEOUT).err(),
-            Some(VaultNativeStatus::Expired)
+            owner.abort(token, after_old_deadline),
+            VaultNativeStatus::Ok
         );
-        assert!(owner.pending.is_none());
-        let token = owner.begin(None, now).unwrap();
+        let token = owner.begin(None, after_old_deadline).unwrap();
         owner.reset();
         assert_eq!(
             owner.words(token, now).err(),
@@ -2231,6 +2213,36 @@ mod tests {
             );
             assert!(owner.words(next, later).is_ok());
         }
+    }
+
+    #[test]
+    fn generated_and_dice_confirmation_start_fresh_subordinate_300_second_bounds() {
+        let now = Instant::now();
+
+        let mut generated = DraftOwner::default();
+        let generated_token = generated.begin(None, now).unwrap();
+        let generated_submit = now + DRAFT_TIMEOUT + Duration::from_secs(1);
+        let _generated_draft = generated
+            .take_confirmation(generated_token, generated_submit)
+            .unwrap();
+        let generated_confirming = generated.confirming.as_ref().unwrap();
+        assert_eq!(generated_confirming.opened_at, generated_submit);
+        assert_eq!(generated_confirming.timeout, DRAFT_TIMEOUT);
+        assert!(!generated.expire(generated_submit + DRAFT_TIMEOUT - Duration::from_nanos(1)));
+        assert!(generated.expire(generated_submit + DRAFT_TIMEOUT));
+
+        let mut dice = DraftOwner::default();
+        let dice_token = dice.begin_dice(now).unwrap();
+        let faces = (1u8..=6).cycle().take(50).collect::<Vec<_>>();
+        let dice_submit = now + LEGACY_DICE_DRAFT_TIMEOUT + Duration::from_secs(1);
+        append_faces(&mut dice, dice_token, dice_submit, &faces);
+        dice.dice_finish(dice_token, dice_submit).unwrap();
+        let _dice_draft = dice.take_confirmation(dice_token, dice_submit).unwrap();
+        let dice_confirming = dice.confirming.as_ref().unwrap();
+        assert_eq!(dice_confirming.opened_at, dice_submit);
+        assert_eq!(dice_confirming.timeout, DRAFT_TIMEOUT);
+        assert!(!dice.expire(dice_submit + DRAFT_TIMEOUT - Duration::from_nanos(1)));
+        assert!(dice.expire(dice_submit + DRAFT_TIMEOUT));
     }
 
     #[test]
@@ -2353,7 +2365,7 @@ mod tests {
     }
 
     #[test]
-    fn dice_deadline_abort_and_stale_tokens_retire_only_the_exact_owner() {
+    fn dice_input_is_untimed_and_abort_retires_only_the_exact_owner() {
         let mut owner = DraftOwner::default();
         let now = Instant::now();
         let first = owner.begin_dice(now).unwrap();
@@ -2361,31 +2373,27 @@ mod tests {
             owner.begin(Some(&words()), now).err(),
             Some(VaultNativeStatus::Pending)
         );
-        assert_eq!(
-            owner
-                .dice_append(first, 1, now + DICE_DRAFT_TIMEOUT - Duration::from_nanos(1),)
-                .unwrap(),
-            1
-        );
-        assert_eq!(
-            owner.dice_append(first, 2, now + DICE_DRAFT_TIMEOUT).err(),
-            Some(VaultNativeStatus::Expired)
-        );
-        assert!(owner.pending.is_none());
+        let after_old_deadline = now + LEGACY_DICE_DRAFT_TIMEOUT + Duration::from_secs(1);
+        assert_eq!(owner.dice_append(first, 1, after_old_deadline).unwrap(), 1);
+        assert!(owner.pending.is_some());
 
-        let replacement = owner.begin_dice(now + DICE_DRAFT_TIMEOUT).unwrap();
         assert_eq!(
-            owner.abort(first, now + DICE_DRAFT_TIMEOUT),
+            owner.abort(first, after_old_deadline),
+            VaultNativeStatus::Ok
+        );
+        let replacement = owner.begin_dice(after_old_deadline).unwrap();
+        assert_eq!(
+            owner.abort(first, after_old_deadline),
             VaultNativeStatus::InvalidLease
         );
         assert_eq!(
             owner
-                .dice_append(replacement, 3, now + DICE_DRAFT_TIMEOUT)
+                .dice_append(replacement, 3, after_old_deadline)
                 .unwrap(),
             1
         );
         assert_eq!(
-            owner.abort(replacement, now + DICE_DRAFT_TIMEOUT),
+            owner.abort(replacement, after_old_deadline),
             VaultNativeStatus::Ok
         );
         assert!(owner.pending.is_none());

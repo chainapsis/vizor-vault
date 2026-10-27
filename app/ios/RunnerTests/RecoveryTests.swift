@@ -164,11 +164,13 @@ private final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   var cleanup: ((Result<Void, IOSVaultFailure>) -> Void)?
   var cancels = 0
   var restored = false
+  var deadline: TimeInterval?
   func protectRecovery(token: VaultNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
     if !accept { completion(.failure(.busy)); return false }
     XCTAssertEqual(answers.count, 6)
     self.token = token
+    self.deadline = deadline
     submitted = completion
     return true
   }
@@ -177,6 +179,7 @@ private final class ManualRecoveryCommitter: IOSRecoveryCommitter {
     if !accept { completion(.failure(.busy)); return false }
     restored = true
     self.token = token
+    self.deadline = deadline
     submitted = completion
     return true
   }
@@ -266,11 +269,6 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
-  func testPhraseExpiryCopyPromisesOnlyAutomaticClosure() {
-    XCTAssertEqual(iosPhraseExpiryMessage,
-                   "This screen closes automatically.")
-  }
-
   func testSensitiveAccessibilityFrozenWordCellPublishesItsIndividualValue() {
     onMain {
       let cell = IOSSecretWordCell(position: 0, label: "Recovery word 1", readWord: { "abandon" })
@@ -283,15 +281,10 @@ final class RecoveryTests: XCTestCase {
   }
   #if VAULT_NATIVE_POLISH_CAPTURE
   func testPolishRoundFourRecoveryCopyAndGridStatus() throws {
-    func assertStatusBeforeGrid(_ view: UIView) throws {
+    func assertNoInputTimer(_ view: UIView) throws {
       let descendants = NativeRecoveryTestUI.descendants(view)
-      let status = try XCTUnwrap(descendants.compactMap { $0 as? UILabel }.first { $0.text?.hasPrefix("Time remaining ") == true })
-      let column = try XCTUnwrap(status.superview as? UIStackView)
-      var gridContainer: UIView = try XCTUnwrap(descendants.first { $0 is IOSSecretWordGrid })
-      while gridContainer.superview !== column { gridContainer = try XCTUnwrap(gridContainer.superview) }
-      XCTAssertEqual(try XCTUnwrap(column.arrangedSubviews.firstIndex(of: gridContainer)),
-                     try XCTUnwrap(column.arrangedSubviews.firstIndex(of: status)) + 1)
-      XCTAssertTrue(status.accessibilityTraits.contains(.updatesFrequently))
+      XCTAssertFalse(descendants.compactMap { ($0 as? UILabel)?.text }
+        .contains { $0.hasPrefix("Time remaining ") })
     }
     for profile in NativePolishCapture.profiles {
       for mode in [IOSRecoverySession.Mode.create, .createDice, .restore] {
@@ -308,10 +301,10 @@ final class RecoveryTests: XCTestCase {
         wait(for: [shown], timeout: 8)
         try onMain {
           NativePolishCapture.apply(profile, to: ui.controller)
-          try assertStatusBeforeGrid(ui.controller.view)
+          try assertNoInputTimer(ui.controller.view)
           let texts = NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }
           if mode != .restore {
-            XCTAssertEqual(texts.filter { $0 == iosPhraseExpiryMessage }.count, 1)
+            XCTAssertFalse(texts.contains("This screen closes automatically."))
             XCTAssertFalse(texts.contains("Do not photograph or share this screen."))
             XCTAssertEqual(texts.filter { $0.contains("Do not photograph or share this screen.") }.count, 1)
           }
@@ -339,11 +332,11 @@ final class RecoveryTests: XCTestCase {
           case .restore:
             try NativePolishCapture.record("restore-entry", profile: profile, controller: ui.controller, test: self)
             try ui.typeAndSubmit("notaword")
-            try assertStatusBeforeGrid(ui.controller.view)
+            try assertNoInputTimer(ui.controller.view)
             try NativePolishCapture.record("restore-invalid", profile: profile, controller: ui.controller, test: self)
             for _ in 0..<23 { try ui.typeAndSubmit("abandon") }
             try ui.typeAndSubmit("art")
-            try assertStatusBeforeGrid(ui.controller.view)
+            try assertNoInputTimer(ui.controller.view)
             try NativePolishCapture.record("restore-review", profile: profile, controller: ui.controller, test: self)
           }
           ui.hide()
@@ -373,15 +366,12 @@ final class RecoveryTests: XCTestCase {
         XCTAssertTrue(texts.contains("These 24 starting words are mixed with your dice rolls to create new recovery words. They are not your wallet backup. Do not photograph or share this screen."))
         XCTAssertTrue(texts.contains("Keep these starting words and your dice rolls in order on paper until you have independently checked the final recovery words."))
         XCTAssertEqual(texts.filter { $0.contains("Do not photograph or share this screen.") }.count, 1)
-        XCTAssertEqual(texts.filter { $0 == iosPhraseExpiryMessage }.count, 1)
+        XCTAssertFalse(texts.contains("This screen closes automatically."))
         XCTAssertEqual(nodes.filter { $0.accessibilityLabel?.hasPrefix("Starting word ") == true }.count, 24)
         XCTAssertTrue(nodes.contains { ($0 as? UIButton)?.configuration?.title == "I've written all 24 starting words" })
         let labels = texts + nodes.compactMap { ($0 as? UIButton)?.configuration?.title }
         XCTAssertFalse(labels.contains { $0.lowercased().contains("recomput") || $0.lowercased().contains("base words") })
-        let timer = try XCTUnwrap(nodes.compactMap { $0 as? UILabel }.first { $0.text?.hasPrefix("Time remaining ") == true })
-        let column = try XCTUnwrap(timer.superview as? UIStackView)
-        let grid = try XCTUnwrap(column.arrangedSubviews.firstIndex { $0 is IOSSecretWordGrid })
-        XCTAssertEqual(grid, try XCTUnwrap(column.arrangedSubviews.firstIndex(of: timer)) + 1)
+        XCTAssertFalse(texts.contains { $0.hasPrefix("Time remaining ") })
         try NativePolishCapture.record("dice-base-words", profile: profile, controller: ui.controller, test: self)
         ui.hide()
       }
@@ -699,12 +689,10 @@ final class RecoveryTests: XCTestCase {
     XCTAssertThrowsError(try session.wordIndex(at: 0))
   }
 
-  func testDiceDraftKeepsOneDeadlineAndTransitionsIntoOrdinaryBackup() throws {
+  func testDiceDraftRemainsInteractivePastFormerDeadlineAndTransitionsIntoOrdinaryBackup() throws {
     var time: TimeInterval = 100
     let session = try IOSRecoverySession(mode: .createDice, now: { time })
     XCTAssertEqual(session.phase, .diceBase)
-    XCTAssertEqual(session.deadline, 1000)
-    XCTAssertEqual(session.remainingSeconds(), 900)
     XCTAssertEqual(session.selectedCount, 24)
     for position in 0..<24 {
       XCTAssertTrue((0..<2048).contains(try XCTUnwrap(session.wordIndex(at: position))))
@@ -720,10 +708,9 @@ final class RecoveryTests: XCTestCase {
     XCTAssertTrue(try session.undoDice())
     XCTAssertEqual(session.diceCount, 49)
     XCTAssertTrue(try session.appendDice(2))
-    time = 999
+    time = 1001
     XCTAssertEqual(try session.finishDice(), .ready)
     XCTAssertEqual(session.phase, .revealing)
-    XCTAssertEqual(session.deadline, 1000)
     XCTAssertEqual(session.diceCount, 0)
     XCTAssertEqual(session.selectedCount, 24)
     try session.beginConfirmation()
@@ -731,15 +718,11 @@ final class RecoveryTests: XCTestCase {
     XCTAssertNoThrow(try session.close().get())
   }
 
-  func testRemainingSecondsRoundsUpAndStopsAtZero() throws {
+  func testCreateInputHasNoElapsedTimeExpiry() throws {
     var time: TimeInterval = 100
     let session = try IOSRecoverySession(mode: .create, now: { time })
-    time = session.deadline - 0.001
-    XCTAssertEqual(session.remainingSeconds(), 1)
-    time = session.deadline
-    XCTAssertEqual(session.remainingSeconds(), 0)
-    time += 1
-    XCTAssertEqual(session.remainingSeconds(), 0)
+    time = 10_000
+    XCTAssertNotNil(try session.wordIndex(at: 0))
     XCTAssertNoThrow(try session.close().get())
   }
 
@@ -857,20 +840,21 @@ final class RecoveryTests: XCTestCase {
     XCTAssertFalse(session.diceRestartRequired)
   }
 
-  func testDiceEntryExpiresFromOriginalCreationDeadline() throws {
+  func testDiceEntryRemainsInteractivePastFormerCreationDeadline() throws {
     var time: TimeInterval = 100
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(mode: .createDice, native: native, now: { time })
     try session.finishDiceBasePreview()
     XCTAssertTrue(try session.appendDice(1))
     time = 1000
-    XCTAssertThrowsError(try session.appendDice(2)) { XCTAssertEqual($0 as? IOSVaultFailure, .expired) }
-    XCTAssertEqual(session.phase, .closed)
-    XCTAssertEqual(session.diceCount, 0)
-    XCTAssertEqual(native.aborts, 1)
+    XCTAssertTrue(try session.appendDice(2))
+    XCTAssertEqual(session.phase, .diceEntry)
+    XCTAssertEqual(session.diceCount, 2)
+    XCTAssertEqual(native.aborts, 0)
+    XCTAssertNoThrow(try session.close().get())
   }
 
-  func testRestoreSkipsBackupChallengeAndFreezesFreshDraftDeadline() throws {
+  func testRestoreSkipsBackupChallengeAndRemainsUntimedUntilSubmit() throws {
     var time: TimeInterval = 100
     let session = try IOSRecoverySession(mode: .restore, now: { time })
     for _ in 0..<23 { try enterWord(session, "abandon"); time += 10 }
@@ -880,10 +864,10 @@ final class RecoveryTests: XCTestCase {
     XCTAssertNil(try session.confirmationPosition())
     XCTAssertNil(try session.wordIndex(at: 0))
     XCTAssertEqual(session.phase, .readyToProtect)
-    XCTAssertEqual(session.deadline, time + 300)
-    time = session.deadline
-    XCTAssertThrowsError(try session.requireLive()) { XCTAssertEqual($0 as? IOSVaultFailure, .expired) }
-    XCTAssertEqual(session.phase, .closed)
+    time += 10_000
+    XCTAssertNoThrow(try session.requireLive())
+    XCTAssertEqual(session.phase, .readyToProtect)
+    XCTAssertNoThrow(try session.close().get())
   }
 
   func testInvalidChecksumCanBeCorrectedWithoutReplacingAnAcceptedDraft() throws {
@@ -971,19 +955,19 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(native.aborts, 0)
   }
 
-  func testExpiredEntryCannotCreateOrCommitADraftWithoutATimer() throws {
+  func testOldEntryCanCreateAndCommitDraftAfterFormerInputDeadline() throws {
     var time: TimeInterval = 100
     let native = RecoveryFaultNative()
     let session = try IOSRecoverySession(mode: .restore, native: native, now: { time })
     try restoreWords(session)
     time = 400
-    XCTAssertThrowsError(try session.beginConfirmation()) { XCTAssertEqual($0 as? IOSVaultFailure, .expired) }
+    XCTAssertNoThrow(try session.beginConfirmation())
     XCTAssertEqual(native.aborts, 0)
-    XCTAssertEqual(session.selectedCount, 0)
+    XCTAssertEqual(session.phase, .readyToProtect)
     var accepted = false
-    XCTAssertThrowsError(try session.commit(confirmed: { _, _ in accepted = true; return true },
-                                            restored: { _ in accepted = true; return true }))
-    XCTAssertFalse(accepted)
+    XCTAssertTrue(try session.commit(confirmed: { _, _ in accepted = true; return true },
+                                     restored: { _ in accepted = true; return true }))
+    XCTAssertTrue(accepted)
   }
 
   func testAcceptedNativeRestoreCompletionTransfersCancellationAndErasesEditorState() throws {
@@ -1092,11 +1076,14 @@ final class RecoveryTests: XCTestCase {
   }
 
   func testAcceptedSubmissionAcknowledgesCancellationOnlyAfterOwnedCleanup() throws {
-    let session = try IOSRecoverySession(mode: .restore)
+    var time: TimeInterval = 100
+    let session = try IOSRecoverySession(mode: .restore, now: { time })
     try restoreWords(session); try session.beginConfirmation()
     let committer = ManualRecoveryCommitter()
-    let submission = IOSRecoverySubmission(session: session, committer: committer)
+    let submission = IOSRecoverySubmission(session: session, committer: committer, now: { time })
+    time = 10_000
     try submission.submit { _ in XCTFail("Closing must suppress the late creation callback") }
+    XCTAssertEqual(committer.deadline, 10_300)
     var closed = 0
     submission.cancel { self.assertSuccess($0); closed += 1 }
     submission.cancel { self.assertSuccess($0); closed += 1 }
@@ -1249,7 +1236,7 @@ final class RecoveryTests: XCTestCase {
     onMain { ui?.window.isHidden = true }
   }
 
-  func testRecoveryShowsCountdownAndRestoresPriorIdleTimerPolicy() throws {
+  func testRecoveryHasNoCountdownAndDoesNotChangePriorIdleTimerPolicy() throws {
     let shown = expectation(description: "native create shown")
     let done = expectation(description: "native create cancelled")
     var ui: NativeRecoveryTestUI?
@@ -1272,13 +1259,11 @@ final class RecoveryTests: XCTestCase {
     }
     wait(for: [shown], timeout: 8)
     onMain {
-      XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
+      XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
       let texts = NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { ($0 as? UILabel)?.text }
-      XCTAssertTrue(texts.contains("Time remaining 5:00"))
-      let time = NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .compactMap { $0 as? UILabel }.first { $0.text == "Time remaining 5:00" }!
-      XCTAssertEqual((time.superview as? UIStackView)?.spacing, 12)
+      XCTAssertFalse(texts.contains { $0.hasPrefix("Time remaining ") })
+      XCTAssertFalse(texts.contains("This screen closes automatically."))
       ui!.hide()
       XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
     }

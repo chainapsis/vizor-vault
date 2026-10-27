@@ -23,6 +23,16 @@ R5_MANIFEST = ROOT / "scripts/fixtures/native-copy-catalog-r5.json"
 ANDROID_CATALOG = ROOT / "app/android/app/src/main/res/values/strings.xml"
 IOS_CATALOG = ROOT / "app/ios/Runner/Localizable.xcstrings"
 IOS_BINDINGS = ROOT / "app/ios/Runner/NativeCopy.swift"
+APPROVED_RETIRED_BINDINGS = {
+    "android": (
+        "native_phrase_expiry",
+        "native_recovery_time_remaining",
+    ),
+    "ios": (
+        "native_phrase_expiry",
+        "native_recovery_time_remaining",
+    ),
+}
 SAFE_ARGUMENT_NAMES = {
     "count",
     "face",
@@ -232,6 +242,9 @@ def main() -> int:
             fail(f"{key}: platform values differ without an approved exception")
 
     catalogs = {"android": android, "ios": ios}
+    retired_by_platform = r5["retiredBindings"]
+    if set(retired_by_platform) != set(catalogs):
+        fail("retired bindings must declare every platform exactly once")
     supplement_entries = set().union(
         *(set(section["entries"]) for section in r5["platforms"].values())
     )
@@ -243,14 +256,35 @@ def main() -> int:
         # Preserve every original value/base oracle and its actual old binding.
         check_platform(platform, original, catalog, base, binding_commit=prior)
         check_platform(platform, supplemental, catalog, r5_base)
-        retired = r5["supersededBindings"][platform]
-        for old_key, replacement in retired.items():
+        superseded = r5["supersededBindings"][platform]
+        for old_key, replacement in superseded.items():
             if old_key not in original["entries"] or replacement not in supplemental["entries"]:
                 fail(f"{platform}: invalid explicitly superseded binding")
+        retired = retired_by_platform[platform]
+        if not isinstance(retired, list) or retired != sorted(set(retired)):
+            fail(f"{platform}: retired bindings must be a sorted duplicate-free list")
+        for key in retired:
+            if key not in original["entries"]:
+                if key in supplemental["entries"]:
+                    fail(f"{platform} {key}: supplemental-only binding cannot be retired")
+                fail(f"{platform} {key}: retired binding is not an original entry")
+            if key in superseded:
+                fail(f"{platform} {key}: binding cannot be both superseded and retired")
+            entry = original["entries"][key]
+            pattern = re.escape(entry["binding"]) + r"(?![A-Za-z0-9_])"
+            if any(re.search(pattern, (ROOT / path).read_text())
+                   for path in entry["sourceFiles"]):
+                fail(f"{platform} {key}: retired binding is still present")
+        approved_retired = list(APPROVED_RETIRED_BINDINGS[platform])
+        if retired != approved_retired:
+            fail(
+                f"{platform}: unapproved retirement set; "
+                f"expected {approved_retired!r}, got {retired!r}"
+            )
         # Unchanged bindings still have to exist in the integrated source.
         # A longer identifier is not evidence of the old binding's survival.
         for key, entry in original["entries"].items():
-            if key in retired:
+            if key in superseded or key in retired:
                 continue
             pattern = re.escape(entry["binding"]) + r"(?![A-Za-z0-9_])"
             if not any(re.search(pattern, (ROOT / path).read_text())
@@ -279,8 +313,8 @@ def main() -> int:
     print(
         "native copy catalog verified: "
         f"{len(keys)} shared keys, "
-        f"{len(manifest['platforms']['android']['usedKeys'])} Android bindings, "
-        f"{len(manifest['platforms']['ios']['usedKeys']) - len(r5['supersededBindings']['ios']) + len(r5['platforms']['ios']['usedKeys'])} iOS active bindings; "
+        f"{len(manifest['platforms']['android']['usedKeys']) - len(r5['supersededBindings']['android']) - len(retired_by_platform['android']) + len(r5['platforms']['android']['usedKeys'])} Android active bindings, "
+        f"{len(manifest['platforms']['ios']['usedKeys']) - len(r5['supersededBindings']['ios']) - len(retired_by_platform['ios']) + len(r5['platforms']['ios']['usedKeys'])} iOS active bindings; "
         "original 111-key byte oracles preserved"
     )
     return 0

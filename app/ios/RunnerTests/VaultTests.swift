@@ -809,6 +809,8 @@ final class VaultTests: XCTestCase {
           XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Try passcode again")
           XCTAssertTrue(controller.testFirstField.isHidden)
           XCTAssertTrue(controller.testConfirmationField.isHidden)
+          XCTAssertFalse(controller.testFirstField.isFirstResponder)
+          XCTAssertFalse(controller.testConfirmationField.isFirstResponder)
           XCTAssertTrue(controller.testFirstLabel.isHidden)
           XCTAssertTrue(controller.testConfirmationLabel.isHidden)
           XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
@@ -947,7 +949,7 @@ final class VaultTests: XCTestCase {
         let texts = nodes.compactMap { ($0 as? UILabel)?.text }
         XCTAssertEqual(texts.filter { $0.contains("Anyone with these words can spend") }.count, 1)
         XCTAssertEqual(texts.filter { $0.contains("Do not photograph or share this screen.") }.count, 1)
-        XCTAssertEqual(texts.filter { $0 == iosPhraseExpiryMessage }.count, 1)
+        XCTAssertFalse(texts.contains("This screen closes automatically."))
         XCTAssertFalse(texts.contains("Do not photograph or share this screen. It closes automatically."))
         try NativePolishCapture.record("recovery-words", profile: profile, controller: phrase, test: self)
         phrase.close()
@@ -1928,7 +1930,7 @@ final class VaultTests: XCTestCase {
         coordinator.finishSigning(binding: VaultNativeBinding(), deadline: IOSMonotonicClock.now() + 120) {
           XCTAssertEqual($0.failure, .busy)
         }
-        coordinator.revealPhrase(id: String(repeating: "a", count: 64), deadline: IOSMonotonicClock.now() + 120,
+        coordinator.revealPhrase(id: String(repeating: "a", count: 64),
           conceal: { _ in XCTFail("Rejected custody cannot conceal another owner") }) { XCTAssertEqual($0.failure, .busy) }
         coordinator.beginReviewScan() { XCTAssertEqual($0.failure, .busy) }
         let accepted = Data(repeating: 0, count: 6).withUnsafeBytes {
@@ -2059,7 +2061,7 @@ final class VaultTests: XCTestCase {
           if purpose == "sign" {
             first.finishSigning(binding: VaultNativeBinding(), deadline: IOSMonotonicClock.now() + 120) { rejected($0.failure) }
           } else {
-            first.revealPhrase(id: String(repeating: "a", count: 64), deadline: IOSMonotonicClock.now() + 120,
+            first.revealPhrase(id: String(repeating: "a", count: 64),
               conceal: { _ in XCTFail("Ambiguous begin cannot present words") }) { rejected($0.failure) }
           }
         }
@@ -2852,14 +2854,14 @@ final class VaultTests: XCTestCase {
     wait(for: [done], timeout: 8)
   }
 
-  private func revealPhrase(_ coordinator: IOSVaultCoordinator, deadline: TimeInterval = IOSMonotonicClock.now() + 120,
-                            id: String = "phrase", expected: IOSVaultFailure? = nil,
+  private func revealPhrase(_ coordinator: IOSVaultCoordinator, id: String = "phrase",
+                            expected: IOSVaultFailure? = nil,
                             conceal: @escaping (IOSVaultFailure) -> Void = { _ in },
                             diagnostics: IOSPhraseDiagnosticTrace? = nil) -> IOSPhraseWords? {
     let done = expectation(description: "protected native phrase read")
     var words: IOSPhraseWords?
     onMain { coordinator.revealPhrase(
-      id: id, deadline: deadline, conceal: conceal, diagnostics: diagnostics
+      id: id, conceal: conceal, diagnostics: diagnostics
     ) { result in
       XCTAssertEqual(result.failure, expected); words = try? result.get(); done.fulfill()
     } }
@@ -2874,12 +2876,11 @@ final class VaultTests: XCTestCase {
 
   private func beginPassphrase(
     _ coordinator: IOSVaultCoordinator, id: String = "passphrase",
-    deadline: TimeInterval = IOSMonotonicClock.now() + 120,
     terminal: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
     onMain {
       XCTAssertNil(coordinator.beginPassphrase(
-        id: id, deadline: deadline, completion: terminal))
+        id: id, completion: terminal))
     }
   }
 
@@ -3107,7 +3108,7 @@ final class VaultTests: XCTestCase {
     let allowFirstTerminal = DispatchSemaphore(value: 0)
     let firstCompleted = DispatchSemaphore(value: 0)
     let owner = IOSPassphraseContextOwner(
-      id: "concurrent-cancel", deadline: IOSMonotonicClock.now() + 120, token: &token
+      id: "concurrent-cancel", token: &token
     ) { _ in
       stateLock.lock()
       calls += 1
@@ -3188,14 +3189,14 @@ final class VaultTests: XCTestCase {
     sessions.passphraseCancelOverride = nil
   }
 
-  func testPassphraseCredentialDenialRetriesSameTokenAndOriginalDeadline() {
+  func testPassphraseCredentialDenialExplicitRetryUsesSameTokenAndFreshActionDeadline() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
     let coordinator = IOSVaultCoordinator(
       testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now,
       sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
     let opened = expectation(description: "retry opens selected context")
-    beginPassphrase(coordinator, deadline: clock.now() + 120) { result in
+    beginPassphrase(coordinator) { result in
       XCTAssertNil(result.failure); opened.fulfill()
     }
     keychain.copyFailure = errSecAuthFailed
@@ -3207,6 +3208,7 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(coordinator.isBusy)
     XCTAssertEqual(sessions.passphraseBegins, 1)
     XCTAssertEqual(sessions.passphraseSubmits, 1)
+    clock.set(10_000)
     keychain.copyFailure = nil
     onMain { coordinator.retryPassphraseAuthentication(id: "passphrase") { result in
       XCTFail("successful retry has no attempt-level terminal callback: \(result)")
@@ -3221,26 +3223,116 @@ final class VaultTests: XCTestCase {
     wait(for: [closed], timeout: 8)
   }
 
-  func testPassphraseOriginalDeadlineExpiresWithoutProtectedReadOrReplacementToken() {
+  func testPassphraseStaleAttemptDeliveryCannotPublishOrCancelFreshRetry() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    var attemptDeliveries = [() -> Void]()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions,
+      capturePassphraseAttemptDelivery: { attemptDeliveries.append($0) })
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+
+    keychain.copyFailure = errSecAuthFailed
+    let opened = expectation(description: "fresh retry opens selected context")
+    beginPassphrase(coordinator) { result in
+      XCTAssertNil(result.failure); opened.fulfill()
+    }
+    let denied = expectation(description: "first attempt becomes retry-ready")
+    submitPassphrase(coordinator, first: "same", confirmation: "same") { result in
+      XCTAssertEqual(result.failure, .denied); denied.fulfill()
+    }
+    wait(for: [denied], timeout: 8)
+    XCTAssertEqual(attemptDeliveries.count, 1)
+    let staleDelivery = attemptDeliveries[0]
+
+    keychain.copyFailure = nil
+    let freshRead = expectation(description: "fresh retry owns protected read")
+    let releaseFreshRead = DispatchSemaphore(value: 0)
+    keychain.onCopy = {
+      freshRead.fulfill()
+      XCTAssertEqual(releaseFreshRead.wait(timeout: .now() + 8), .success)
+    }
+    onMain {
+      coordinator.retryPassphraseAuthentication(id: "passphrase") { result in
+        XCTFail("successful retry has no attempt-level terminal callback: \(result)")
+      }
+    }
+    wait(for: [freshRead], timeout: 8)
+
+    onMain {
+      staleDelivery()
+      XCTAssertTrue(coordinator.isBusy)
+    }
+    XCTAssertEqual(sessions.passphraseBegins, 1)
+    XCTAssertEqual(sessions.passphraseSubmits, 1)
+    XCTAssertEqual(sessions.passphrasePrepares, 0)
+    XCTAssertEqual(sessions.passphraseCommits, 0)
+    XCTAssertEqual(sessions.passphraseCancels, 0)
+
+    releaseFreshRead.signal()
+    wait(for: [opened], timeout: 8)
+    XCTAssertEqual(attemptDeliveries.count, 2)
+    XCTAssertEqual(keychain.readPolicies.count, 2)
+    XCTAssertEqual(sessions.passphraseBegins, 1)
+    XCTAssertEqual(sessions.passphraseSubmits, 1)
+    XCTAssertEqual(sessions.passphrasePrepares, 1)
+    XCTAssertEqual(sessions.passphraseCommits, 1)
+    XCTAssertEqual(sessions.passphraseCancels, 0)
+    let closed = expectation(description: "selected context cleanup")
+    onMain { coordinator.closePassphraseContext { _ in closed.fulfill() } }
+    wait(for: [closed], timeout: 8)
+    attemptDeliveries.removeAll()
+  }
+
+  func testPassphraseInputRemainsUntimedUntilExplicitSubmitStartsProtectedRead() {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
     let coordinator = IOSVaultCoordinator(
       testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now,
       sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
-    let terminal = expectation(description: "original token expires")
+    let terminal = expectation(description: "old input still opens")
     onMain {
-      XCTAssertNil(coordinator.beginPassphrase(id: "passphrase", deadline: 220) { result in
-        XCTAssertEqual(result.failure, .expired); terminal.fulfill()
+      XCTAssertNil(coordinator.beginPassphrase(id: "passphrase") { result in
+        XCTAssertNil(result.failure); terminal.fulfill()
       })
     }
     clock.set(220)
-    submitPassphrase(coordinator, first: "same", confirmation: "same") { _ in
-      XCTFail("expired owner is terminal")
+    submitPassphrase(coordinator, first: "same", confirmation: "same") { result in
+      XCTFail("successful submit has no attempt-level terminal callback: \(result)")
     }
     wait(for: [terminal], timeout: 8)
     XCTAssertEqual(sessions.passphraseBegins, 1)
-    XCTAssertEqual(sessions.passphraseSubmits, 0)
-    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    XCTAssertEqual(sessions.passphraseSubmits, 1)
+    XCTAssertEqual(keychain.readPolicies.count, 1)
+    XCTAssertEqual(sessions.passphraseCancels, 0)
+  }
+
+  func testPassphraseExpiredExactActionRejectsLateProtectedReadAndDrainsOwner() {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now,
+      sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
+    let reading = expectation(description: "protected read started")
+    let resume = DispatchSemaphore(value: 0)
+    let terminal = expectation(description: "expired action drains exact owner")
+    keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
+    beginPassphrase(coordinator) { result in
+      XCTAssertEqual(result.failure, .expired)
+      terminal.fulfill()
+    }
+    submitPassphrase(coordinator, first: "same", confirmation: "same") { result in
+      XCTFail("expired action is terminal, not retry-only: \(result)")
+    }
+    wait(for: [reading], timeout: 8)
+    clock.set(220)
+    resume.signal()
+    wait(for: [terminal], timeout: 8)
+    XCTAssertFalse(coordinator.isBusy)
+    XCTAssertFalse(coordinator.hasCleanupFault)
+    XCTAssertEqual(sessions.passphraseBegins, 1)
+    XCTAssertEqual(sessions.passphraseSubmits, 1)
+    XCTAssertEqual(sessions.passphrasePrepares, 0)
+    XCTAssertEqual(sessions.passphraseCommits, 0)
     XCTAssertEqual(sessions.passphraseCancels, 1)
   }
 
@@ -3289,7 +3381,7 @@ final class VaultTests: XCTestCase {
       }
       coordinator.didBecomeActive()
       XCTAssertNotNil(coordinator.beginPassphrase(
-        id: "replacement", deadline: IOSMonotonicClock.now() + 120) { _ in })
+        id: "replacement") { _ in })
     }
     resume.signal()
     wait(for: [terminal, drained], timeout: 8)
@@ -3553,12 +3645,17 @@ final class VaultTests: XCTestCase {
     let shown = expectation(description: "public input errors shown")
     let done = expectation(description: "public input errors closed")
     var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?, focus: UIView?
+    var keyboardShows = 0
+    let keyboardObserver = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification,
+      object: nil, queue: .main) { _ in keyboardShows += 1 }
+    defer { NotificationCenter.default.removeObserver(keyboardObserver) }
     onMain {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }!
       previous = scene.windows.first { $0.isKeyWindow }
       let presenter = UIViewController()
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
+      window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = .light
+      window.rootViewController = presenter; window.makeKeyAndVisible()
       controller = IOSPassphraseViewController(id: "public-input-errors", coordinator: coordinator,
         storageOwner: try! coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
       controller.setTestCapture { .safe }; controller.testFocus = { focus = $0 }
@@ -3567,6 +3664,7 @@ final class VaultTests: XCTestCase {
     wait(for: [shown], timeout: 8)
     onMain {
       focus = nil
+      XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
       controller.testFirstField.text = String(repeating: "a", count: 1025)
       controller.testConfirmationField.text = String(repeating: "a", count: 1025)
       controller.testSubmit()
@@ -3575,12 +3673,13 @@ final class VaultTests: XCTestCase {
     }
     let inputFocus = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       var matches = false
-      self.onMain { matches = focus === controller.testFirstField }
+      self.onMain { matches = focus === controller.testFirstField && controller.testFirstField.isFirstResponder }
       return matches
     }, object: nil)
     wait(for: [inputFocus], timeout: 8)
     onMain {
       focus = nil
+      XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
       controller.testFirstField.text = "public first"
       controller.testConfirmationField.text = "public second"
       controller.testSubmit()
@@ -3589,11 +3688,31 @@ final class VaultTests: XCTestCase {
       var matches = false
       self.onMain {
         matches = controller.testError == "The passphrases do not match." &&
-          focus === controller.testFirstField
+          focus === controller.testFirstField && controller.testFirstField.isFirstResponder
       }
       return matches
     }, object: nil)
     wait(for: [mismatch], timeout: 8)
+    onMain {
+      controller.view.layoutIfNeeded()
+      XCTAssertTrue(controller.testFirstField.isFirstResponder)
+      XCTAssertFalse(controller.testConfirmationField.isFirstResponder)
+      XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
+      XCTAssertTrue(controller.testConfirmationField.text?.isEmpty == true)
+      let facts: [String: Any] = ["firstResponder": controller.testFirstField.isFirstResponder,
+        "keyboardGuideHeight": controller.view.keyboardLayoutGuide.layoutFrame.height,
+        "keyboardDidShowCount": keyboardShows,
+        "softwareKeyboardObserved": controller.view.keyboardLayoutGuide.layoutFrame.height > controller.view.safeAreaInsets.bottom + 100 && keyboardShows > 0,
+        "protectedReads": keychain.readPolicies.count - baselineReads,
+        "inputValuesCaptured": false]
+      let attachment = XCTAttachment(data: try! JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
+      attachment.name = "passphrase-input-error-keyboard-facts.json"; attachment.lifetime = .keepAlways; self.add(attachment)
+    }
+    #if VAULT_NATIVE_POLISH_CAPTURE
+    if !(ProcessInfo.processInfo.environment["VAULT_POLISH_CAPTURE_RUN"] ?? "").isEmpty {
+      try NativePolishCapture.keyboardCheckpoint("passphrase-input-error-mismatch-light", test: self)
+    }
+    #endif
     onMain {
       XCTAssertEqual(keychain.readPolicies.count, baselineReads)
       XCTAssertEqual(sessions.passphraseSubmits, 1)
@@ -3840,7 +3959,7 @@ final class VaultTests: XCTestCase {
     keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
     sessions.afterPhraseWrite = { computed.fulfill() }
     var deliveries = 0
-    onMain { coordinator.revealPhrase(id: "phrase", deadline: IOSMonotonicClock.now() + 120, conceal: { _ in }) { result in
+    onMain { coordinator.revealPhrase(id: "phrase", conceal: { _ in }) { result in
       XCTAssertNil(result.failure); deliveries += 1; delivered.fulfill()
     } }
     wait(for: [reading], timeout: 8)
@@ -3870,7 +3989,7 @@ final class VaultTests: XCTestCase {
     var words: IOSPhraseWords?
     onMain {
       coordinator.revealPhrase(
-        id: "phrase", deadline: IOSMonotonicClock.now() + 120, conceal: { _ in },
+        id: "phrase", conceal: { _ in },
         diagnostics: diagnostics
       ) { result in
         XCTAssertNil(result.failure)
@@ -4001,7 +4120,7 @@ final class VaultTests: XCTestCase {
     let resume = DispatchSemaphore(value: 0), drained = expectation(description: "exact close acknowledged")
     keychain.onCopy = { reading.fulfill(); _ = resume.wait(timeout: .now() + 8) }
     var acknowledged = false
-    onMain { coordinator.revealPhrase(id: "phrase", deadline: IOSMonotonicClock.now() + 120, conceal: { _ in }) {
+    onMain { coordinator.revealPhrase(id: "phrase", conceal: { _ in }) {
       XCTAssertEqual($0.failure, .cancelled); cancelled.fulfill()
     } }
     wait(for: [reading], timeout: 8)
@@ -4009,7 +4128,7 @@ final class VaultTests: XCTestCase {
       coordinator.didEnterBackground(allowIdleReset: false)
       coordinator.closePhrase(id: "phrase") { XCTAssertNil($0.failure); acknowledged = true; drained.fulfill() }
       coordinator.didBecomeActive()
-      coordinator.revealPhrase(id: "replacement", deadline: IOSMonotonicClock.now() + 120, conceal: { _ in }) { XCTAssertEqual($0.failure, .busy) }
+      coordinator.revealPhrase(id: "replacement", conceal: { _ in }) { XCTAssertEqual($0.failure, .busy) }
       XCTAssertFalse(acknowledged); XCTAssertTrue(coordinator.isBusy)
     }
     resume.signal(); wait(for: [cancelled, drained], timeout: 8)
@@ -4024,7 +4143,7 @@ final class VaultTests: XCTestCase {
     let resume = DispatchSemaphore(value: 0), drained = expectation(description: "serial drain")
     sessions.beforePhraseWrite = { writing.fulfill(); _ = resume.wait(timeout: .now() + 8) }
     var acknowledged = false
-    onMain { coordinator.revealPhrase(id: "phrase", deadline: IOSMonotonicClock.now() + 120, conceal: { _ in }) {
+    onMain { coordinator.revealPhrase(id: "phrase", conceal: { _ in }) {
       XCTAssertEqual($0.failure, .cancelled); cancelled.fulfill()
     } }
     wait(for: [writing], timeout: 8)
@@ -4036,17 +4155,17 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.isBusy); XCTAssertEqual(sessions.resets, 0)
   }
 
-  func testPhraseDeadlineBeforeReadAfterDerivationAndDuringPresentationNeverRefreshes() throws {
+  func testPhraseActionDeadlineDoesNotExpireTransferredDisplay() throws {
     for phase in 0..<3 {
       let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
       let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now, sessions: sessions)
       onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: 400)
       if phase == 0 { keychain.onCopy = { clock.set(220) } }
       if phase == 1 { sessions.afterPhraseWrite = { clock.set(220) } }
-      let words = revealPhrase(coordinator, deadline: 220, expected: phase < 2 ? .expired : nil)
+      let words = revealPhrase(coordinator, expected: phase < 2 ? .expired : nil)
       if phase == 2 {
         XCTAssertEqual(try XCTUnwrap(words).wordIndex(at: 23), 102)
-        clock.set(220); XCTAssertNil(words?.wordIndex(at: 23)); closePhrase(coordinator)
+        clock.set(220); XCTAssertEqual(words?.wordIndex(at: 23), 102); closePhrase(coordinator)
       }
       XCTAssertFalse(coordinator.isBusy); XCTAssertEqual(sessions.resets, 0)
     }
@@ -4110,7 +4229,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(sessions.resets, 0)
   }
 
-  func testPhraseNativeAllocationIsZeroedOnCloseDeadlineAndMalformedWriter() throws {
+  func testPhraseNativeAllocationIsUntimedAndZeroedOnExplicitCloseOrMalformedWriter() throws {
     let clock = VaultTestClock()
     for mode in 0..<3 {
       var pointer: UnsafeMutablePointer<UInt8>?
@@ -4122,7 +4241,12 @@ final class VaultTests: XCTestCase {
       if mode == 2 { XCTAssertEqual(result.failure, .storage); continue }
       let words = try result.get()
       XCTAssertEqual(words.wordIndex(at: 23), 102)
-      if mode == 0 { words.close() } else { clock.set(220); XCTAssertNil(words.wordIndex(at: 23)) }
+      if mode == 1 {
+        clock.set(220)
+        XCTAssertEqual(words.wordIndex(at: 23), 102)
+        XCTAssertEqual(pointer![47], 102)
+      }
+      words.close()
       XCTAssertTrue((0..<48).allSatisfy { pointer![$0] == 0 })
       XCTAssertNil(words.wordIndex(at: 23))
     }
@@ -4364,10 +4488,11 @@ final class VaultTests: XCTestCase {
     onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
   }
 
-  func testPhraseGridMovesFocusToNonSecretHeadingAndSuppressesLateFocusAfterClose() throws {
-    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+  func testPhraseGridMovesFocusAfterOldDeadlineAndSuppressesLateFocusAfterClose() throws {
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions(), clock = VaultTestClock()
     let coordinator = IOSVaultCoordinator(
-      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now,
+      sessions: sessions)
     onMain { coordinator.didBecomeActive() }; create(coordinator)
     let shown = expectation(description: "phrase presented")
     let firstFocused = expectation(description: "first phrase page focused")
@@ -4376,6 +4501,7 @@ final class VaultTests: XCTestCase {
     let done = expectation(description: "phrase closed")
     var controller: IOSPhraseViewController!, window: UIWindow!, previous: UIWindow?
     var suppressFocus = false
+    var captureChecks = 0
     onMain {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }!
@@ -4387,8 +4513,14 @@ final class VaultTests: XCTestCase {
           XCTAssertEqual(result.failure, .cancelled)
           done.fulfill()
         }
+      controller.setTestCapture {
+        captureChecks += 1
+        if captureChecks == 5 { clock.set(220) }
+        return .safe
+      }
       controller.testScreenFocus = { target in
         if suppressFocus { lateFocus.fulfill(); return }
+        XCTAssertEqual(clock.now(), 220)
         let label = target as? UILabel
         XCTAssertEqual(label?.text, "Your recovery words")
         XCTAssertTrue(label?.accessibilityTraits.contains(.header) == true)
@@ -4398,6 +4530,7 @@ final class VaultTests: XCTestCase {
       presenter.present(controller, animated: false, completion: { shown.fulfill() })
     }
     wait(for: [shown, firstFocused], timeout: 8)
+    XCTAssertGreaterThanOrEqual(captureChecks, 6)
     onMain {
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
         .filter { $0.accessibilityLabel?.hasPrefix("Recovery word ") == true }.count, 24)

@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
 import android.view.View
+import android.view.WindowManager
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
@@ -146,16 +147,20 @@ class RecoveryInputPresentationTest {
         }
     }
 
-    @Test fun creationTimerImmediatelyPrecedesWordsWithoutResettingTheDeadline() =
+    @Test fun creationHasNoInputTimerAndKeepsSecurityWarnings() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE)
 
-    @Test fun diceBaseUsesPlainHeadingAndTimerImmediatelyBeforeWords() =
+    @Test fun diceBaseHasPlainHeadingWithoutInputTimer() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE_DICE)
 
     @Test fun confirmedBackupOffersSaveWalletWithTheExistingRationale() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE, confirmed = true)
 
-    private fun checkWordScreen(mode: AndroidRecoverySession.Mode, confirmed: Boolean = false) {
+    @Test fun recoveryDoesNotChangeAnotherKeepAwakeOwner() =
+        checkWordScreen(AndroidRecoverySession.Mode.CREATE, keepAwake = true)
+
+    private fun checkWordScreen(mode: AndroidRecoverySession.Mode, confirmed: Boolean = false,
+                                keepAwake: Boolean = false) {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         val fonts = repositoryFontAssets()
@@ -169,7 +174,6 @@ class RecoveryInputPresentationTest {
                 session.select(0)
             }
         }
-        val deadline = session.deadline
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
             object : VaultAuthenticator {
                 override fun authenticate(cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
@@ -178,8 +182,11 @@ class RecoveryInputPresentationTest {
                 arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
             { error("No custody owner") }, {})
         val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
+        if (keepAwake) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         try {
-            assertEquals(deadline, session.deadline)
+            overlay.present(activity.findViewById(android.R.id.content))
+            assertEquals(keepAwake, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             val labels = descendants(overlay).filterIsInstance<TextView>().map { it.text.toString() }
             if (confirmed) {
                 assertTrue("Backup confirmed" in labels)
@@ -188,7 +195,7 @@ class RecoveryInputPresentationTest {
                 assertTrue("Protect your vault on this device to finish setup. Keep your written backup somewhere safe." in labels)
                 return
             }
-            assertTimerPrecedesGrid(overlay)
+            assertNoInputTimer(overlay)
             val sharingWarning = "Do not photograph or share this screen."
             val warning = descendants(overlay).filterIsInstance<TextView>()
                 .single { it.text.contains(sharingWarning) }
@@ -196,7 +203,7 @@ class RecoveryInputPresentationTest {
             val parent = grid.parent as ViewGroup
             assertSame(parent, warning.parent)
             assertTrue(parent.indexOfChild(warning) < parent.indexOfChild(grid))
-            assertEquals(1, labels.count {
+            assertEquals(0, labels.count {
                 it == activity.getString(R.string.native_phrase_expiry)
             })
             if (mode == AndroidRecoverySession.Mode.CREATE_DICE) {
@@ -208,18 +215,16 @@ class RecoveryInputPresentationTest {
             }
         } finally {
             overlay.close()
+            assertEquals(keepAwake, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             controller.pause().stop().destroy()
             check(fonts.delete())
         }
     }
 
-    private fun assertTimerPrecedesGrid(root: View) {
-        val timer = descendants(root).filterIsInstance<TextView>().single { it.text.startsWith("Time remaining ") }
-        val grid = descendants(root).filterIsInstance<NativeSecretWordGrid>().single()
-        val parent = timer.parent as ViewGroup
-        val anchor = if (grid.parent === parent) grid else grid.parent as View
-        assertSame(parent, anchor.parent)
-        assertEquals(parent.indexOfChild(timer) + 1, parent.indexOfChild(anchor))
+    private fun assertNoInputTimer(root: View) {
+        assertFalse(descendants(root).filterIsInstance<TextView>().any {
+            it.text.startsWith("Time remaining ")
+        })
     }
 
     private fun checkPresentation(confirming: Boolean, dark: Boolean, selectedTheme: AppAppearance.Theme? = null) {
@@ -261,11 +266,7 @@ class RecoveryInputPresentationTest {
             assertSame(input.parent, initialTitle.parent)
             assertTrue((input.parent as ViewGroup).indexOfChild(initialTitle) <
                 (input.parent as ViewGroup).indexOfChild(input))
-            val timeRemaining = descendants(overlay).filterIsInstance<TextView>()
-                .single { it.text.startsWith("Time remaining ") }
-            if (!confirming) assertTimerPrecedesGrid(overlay)
-            assertEquals((12f * activity.resources.displayMetrics.density).roundToInt(),
-                (timeRemaining.layoutParams as LinearLayout.LayoutParams).topMargin)
+            assertNoInputTimer(overlay)
             if (confirming) {
                 val protect = descendants(overlay).filterIsInstance<Button>()
                     .single { it.text.toString() == "Confirm backup" }
