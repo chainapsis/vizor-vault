@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import re
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -100,6 +101,39 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         for identifier in [item for group in groups for item in group]:
             suite, selector = identifier.removesuffix("()").split("/", 1)
             self.assertRegex(sources[suite], rf"\bfunc\s+{re.escape(selector)}\s*\(", identifier)
+
+    def test_missing_current_phrase_selector_fails_before_pass_reports(self):
+        required = "VaultTests/testPhraseActionDeadlineDoesNotExpireTransferredDisplay()"
+        summary = {
+            "result": "Passed", "failedTests": 0, "expectedFailures": 0,
+            "skippedTests": 0, "passedTests": 573,
+            "devicesAndConfigurations": [{"device": {"platform": "iOS Simulator"}}],
+        }
+
+        def result(command, **kwargs):
+            if "--test-id" not in command:
+                return json.dumps(summary)
+            identifier = command[command.index("--test-id") + 1]
+            if identifier == required:
+                raise subprocess.CalledProcessError(1, command)
+            return json.dumps({"testIdentifier": identifier, "testResult": "Passed",
+                               "testRuns": [{"result": "Passed"}]})
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bundle = root / "existing.xcresult"
+            bundle.mkdir()
+            args = SimpleNamespace(network="mainnet", xcresult=bundle)
+            with mock.patch.object(MODULE, "ROOT", root), \
+                 mock.patch.object(MODULE, "parse_arguments", return_value=args), \
+                 mock.patch.object(MODULE.subprocess, "check_output", side_effect=result), \
+                 mock.patch.object(MODULE, "attachment") as attachment, \
+                 mock.patch.object(MODULE, "verify_response") as verify:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    MODULE.main()
+            attachment.assert_not_called()
+            verify.assert_not_called()
+            self.assertEqual(list((root / "artifacts").rglob("*.json")), [])
 
     def test_response_verification_checks_fixture_integrity_then_selected_network(self):
         response = b"canonical response from XCTest"
