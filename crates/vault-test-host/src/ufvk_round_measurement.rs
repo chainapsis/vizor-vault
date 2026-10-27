@@ -147,17 +147,6 @@ pub(crate) struct PublicSourcePartRound {
 /// transparent account used by the canonical signing-round corpus. The
 /// synthetic transactions are generated from viewing data only.
 pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound> {
-    let bytes = include_bytes!(
-        "../../vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-pairing.cbor"
-    );
-    let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(bytes)? else {
-        bail!("public source-part pairing has the wrong message kind")
-    };
-    ensure!(
-        Message::AccountPairingEnvelopeV1(pairing.clone()).encode()? == bytes,
-        "public source-part pairing is not canonical"
-    );
-    let pairing = *pairing;
     let mut words = [0_u16; 24];
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
@@ -173,12 +162,17 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
     let reference_account = material
         .paired_account_export()
         .map_err(|error| anyhow::anyhow!("export public reference account: {error:?}"))?;
-    let reference_pairing = material
+    // Generate current public pairing bytes instead of treating a historical
+    // corpus advertisement as the current app's full immutable identity.
+    let pairing = material
         .account_pairing_envelope(reference_account)
         .map_err(|error| anyhow::anyhow!("pair public reference account: {error:?}"))?;
+    let message = Message::AccountPairingEnvelopeV1(Box::new(pairing.clone()));
+    let bytes = message.encode()?;
+    let decoded = Message::decode(&bytes)?;
     ensure!(
-        Message::AccountPairingEnvelopeV1(Box::new(reference_pairing)).encode()? == bytes,
-        "canonical pairing does not match the app E2E public BIP39 reference wallet"
+        decoded == message && decoded.encode()? == bytes,
+        "public source-part pairing is not canonical"
     );
     // The canonical 40/96 mainnet measurement is 201 bytes above the common
     // envelope limit when rebuilt with longer Testnet unified addresses. Keep
@@ -1348,6 +1342,11 @@ mod tests {
         let source = public_testnet_source_part_round().unwrap();
         assert_eq!(source.pairing.base_account.network, NetworkId::Testnet);
         assert_eq!(source.pairing.base_account.account_index, 0);
+        assert!(source.pairing.base_account.capabilities.supports(
+            AccountCapabilities::LEGACY_ORDINARY_MASK
+                | AccountCapabilities::SIGN_SHARED_SPEND_V2
+                | AccountCapabilities::SIGN_ONE_TIME_IVK_V1
+        ));
         assert_eq!(
             hex::encode(source.pairing.base_account.account_commitment.as_bytes()),
             "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
