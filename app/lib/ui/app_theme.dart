@@ -169,7 +169,7 @@ ThemeData buildAppTheme(Brightness brightness) {
       secondaryLabelStyle: textTheme.labelLarge,
       side: BorderSide(color: controlOutline),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(HazeRadii.control),
+        borderRadius: BorderRadius.circular(HazeRadii.surface),
       ),
     ),
     cardTheme: CardThemeData(
@@ -180,12 +180,17 @@ ThemeData buildAppTheme(Brightness brightness) {
         borderRadius: BorderRadius.circular(HazeRadii.surface),
       ),
     ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(HazeRadii.surface),
+        ),
+      ),
+    ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         minimumSize: const Size.fromHeight(HazeSizing.action),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(HazeRadii.control),
-        ),
+        shape: const StadiumBorder(),
         textStyle: HazeType.action,
       ).copyWith(animationDuration: HazeMotion.feedback),
     ),
@@ -194,9 +199,7 @@ ThemeData buildAppTheme(Brightness brightness) {
           OutlinedButton.styleFrom(
             minimumSize: const Size.fromHeight(HazeSizing.action),
             foregroundColor: heading,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(HazeRadii.control),
-            ),
+            shape: const StadiumBorder(),
             textStyle: HazeType.action,
           ).copyWith(
             animationDuration: HazeMotion.feedback,
@@ -209,6 +212,7 @@ ThemeData buildAppTheme(Brightness brightness) {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         minimumSize: const Size(48, 48),
+        shape: const StadiumBorder(),
         foregroundColor: heading,
         textStyle: HazeType.action,
       ).copyWith(animationDuration: HazeMotion.feedback),
@@ -216,6 +220,7 @@ ThemeData buildAppTheme(Brightness brightness) {
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
         minimumSize: const Size.square(HazeSizing.iconTarget),
+        shape: const StadiumBorder(),
         foregroundColor: heading,
       ),
     ),

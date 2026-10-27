@@ -274,7 +274,7 @@ class ReviewRoute extends StatelessWidget {
                 ),
                 decoration: BoxDecoration(
                   color: context.groupedSurface,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(HazeRadii.surface),
                 ),
                 child: Semantics(
                   container: node.poolSemanticsLabel != null,
@@ -460,7 +460,7 @@ class ReviewValueBar extends StatelessWidget {
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeOut,
               builder: (context, fill, _) => ClipRRect(
-                borderRadius: BorderRadius.circular(5),
+                borderRadius: BorderRadius.circular(HazeRadii.valueBar),
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: FractionallySizedBox(
@@ -539,7 +539,7 @@ class ReviewResultBox extends StatelessWidget {
     padding: EdgeInsets.all(compact ? 8 : 12),
     decoration: BoxDecoration(
       color: context.groupedSurface,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(HazeRadii.surface),
       border: BorderDirectional(
         start: BorderSide(
           color: caution ? context.warningMark : context.secondaryText,
@@ -589,7 +589,7 @@ class ReviewStepChips extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
             color: context.groupedSurface,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(HazeRadii.surface),
           ),
           child: Text(
             ScreenCopy.transactionOf(index + 1, count),

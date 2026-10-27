@@ -158,11 +158,7 @@ class _VaultEntryTransitionState extends State<VaultEntryTransition>
                             side: BorderSide(
                               color: Theme.of(context).colorScheme.outline,
                             ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                HazeRadii.control,
-                              ),
-                            ),
+                            shape: const StadiumBorder(),
                             padding: const EdgeInsets.symmetric(horizontal: 16),
                           ),
                           child: const Text(ScreenCopy.continueAction),

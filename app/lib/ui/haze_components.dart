@@ -209,8 +209,8 @@ class HazeScopeLine extends StatelessWidget {
             color: cautionLabels.contains(label)
                 ? context.warningMark.withValues(alpha: 0.12)
                 : context.groupedSurface,
-            // A pill on one line; a rounded block when a label wraps.
-            borderRadius: BorderRadius.circular(HazeRadii.control),
+            // Read-only context uses the grouped-surface radius.
+            borderRadius: BorderRadius.circular(HazeRadii.surface),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

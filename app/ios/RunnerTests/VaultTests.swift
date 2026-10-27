@@ -3525,7 +3525,7 @@ final class VaultTests: XCTestCase {
         XCTAssertNil(field.restorationIdentifier)
         XCTAssertEqual(field.borderStyle, .none)
         XCTAssertEqual(field.backgroundColor, IOSRecoveryStyle.base)
-        XCTAssertEqual(field.layer.cornerRadius, 12)
+        XCTAssertEqual(field.layer.cornerRadius, IOSRecoveryStyle.surfaceRadius)
         XCTAssertEqual(field.leftView?.frame.width, 12)
         XCTAssertEqual(field.rightView?.frame.width, 12)
       }
