@@ -447,6 +447,11 @@ final class AppFlowUITests: XCTestCase {
     }
   }
   override func setUpWithError() throws {
+    if name.contains("testNameThemeKeyboardRenderedContentRegression") {
+      try XCTSkipUnless(ProcessInfo.processInfo.environment["VAULT_NAME_THEME_REGRESSION"] == "1",
+                        "Requires the real native presentation stores and normal app entry")
+    }
+
     let f1Cases = ["testR5ThemeLateAckNativeMetadata",
                    "testR5NameThemeDismissReentryNativeMetadata",
                    "testR5NameThemeReentryNativeMetadata"]
@@ -541,6 +546,7 @@ final class AppFlowUITests: XCTestCase {
     if name.contains("testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning") ||
        name.contains("testAccountNameAndQrPresentationLifetime") ||
        name.contains("testR5NameThemeReentryNativeMetadata") ||
+       name.contains("testNameThemeKeyboardRenderedContentRegression") ||
        name.contains("testQrAutoCloseSettingsKeepsOnAfterUncompletedCredential") ||
        name.contains("testColdLaunchViewingLifetime") ||
        name.contains("testSlideApprovalTouchTolerance") ||
@@ -778,6 +784,118 @@ final class AppFlowUITests: XCTestCase {
 
   func testR5NameThemeReentryNativeMetadata() throws {
     try exerciseR5NameThemeReentry()
+  }
+
+  func testNameThemeKeyboardRenderedContentRegression() throws {
+    // Real Name/Theme channels and software keyboard; only custody is synthetic.
+    fixtureNetworkActivationPending = false
+    restoreFixture()
+    waitForScreen(identifier: "vault.screen.home", expectedText: "Scan request")
+    openSettings()
+    var closed = 0
+    for (choice, choiceIdentifier) in [
+      ("Light", "vault.settings.theme.light"),
+      ("Dark", "vault.settings.theme.dark"),
+      ("System", "vault.settings.theme.system"),
+    ] {
+      for _ in 0..<2 {
+        for mode in ["cancel", "save", "close", "barrier", "swipe-attempt-then-close"] {
+          let nameRow = element(identifier: "vault.settings.name")
+          for _ in 0..<5 where !nameRow.isHittable { app.swipeDown() }
+          XCTAssertTrue(nameRow.isHittable)
+          XCTAssertTrue(nameRow.label.contains("Name"))
+          tap(identifier: "vault.settings.name")
+          let field = textField(identifier: "vault.settings.name.input")
+          XCTAssertTrue(field.waitForExistence(timeout: 8))
+          XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8),
+                        "An actual software keyboard is required")
+          let old = field.value as? String ?? ""
+          field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue,
+                                count: min(old.count, 64)) + "Public \(closed)")
+          switch mode {
+          case "cancel":
+            XCTAssertEqual(try XCTUnwrap(uniqueAction(identifier: "vault.settings.name.cancel")).label, "Cancel")
+            tap(identifier: "vault.settings.name.cancel")
+          case "save":
+            XCTAssertEqual(try XCTUnwrap(uniqueAction(identifier: "vault.settings.name.save")).label, "Save")
+            tap(identifier: "vault.settings.name.save")
+          case "close":
+            XCTAssertEqual(try XCTUnwrap(uniqueAction(identifier: "vault.action.close")).label, "Close")
+            tap(identifier: "vault.action.close")
+          case "barrier":
+            XCTAssertTrue(app.staticTexts["Account name"].isHittable)
+            let close = try XCTUnwrap(uniqueAction(identifier: "vault.action.close"))
+            XCTAssertEqual(close.label, "Close")
+            XCTAssertLessThan(app.frame.minY + 54, close.frame.minY - 16)
+            app.coordinate(withNormalizedOffset: .zero).withOffset(
+              CGVector(dx: app.frame.width / 2, dy: 54)).tap()
+          default:
+            XCTAssertTrue(app.staticTexts["Account name"].isHittable)
+            let close = try XCTUnwrap(uniqueAction(identifier: "vault.action.close"))
+            XCTAssertEqual(close.label, "Close")
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(CGVector(dx: app.frame.width / 2, dy: close.frame.midY))
+              .press(forDuration: 0.05, thenDragTo: origin.withOffset(
+                CGVector(dx: app.frame.width / 2, dy: app.frame.height - 50)))
+            XCTAssertTrue(field.exists, "Guarded Name intentionally does not dismiss by drag")
+            tap(identifier: "vault.action.close")
+          }
+          closed += 1
+          print("NAME_THEME_CLOSED \(closed) mode=\(mode) nextTheme=\(choice)")
+        }
+      }
+      // Do not wait for keyboard=false or add a delay before changing Theme.
+      let themeRow = element(identifier: "vault.settings.theme")
+      for _ in 0..<5 where !themeRow.isHittable { app.swipeUp() }
+      XCTAssertTrue(themeRow.isHittable)
+      XCTAssertTrue(themeRow.label.contains("Theme"))
+      print("NAME_THEME_CHANGE \(choice) keyboard=\(app.keyboards.firstMatch.exists)")
+      tap(identifier: "vault.settings.theme")
+      XCTAssertTrue(try XCTUnwrap(uniqueAction(identifier: choiceIdentifier)).label.contains(choice))
+      tap(identifier: choiceIdentifier)
+      XCTAssertTrue(element(identifier: "vault.screen.settings").waitForExistence(timeout: 8))
+      XCTAssertTrue(app.staticTexts["Settings"].isHittable)
+      XCTAssertTrue(element(identifier: "vault.settings.theme").isHittable)
+      XCTAssertTrue(element(identifier: "vault.settings.theme").label.contains(choice))
+      try assertNameThemeSettingsPixels(choice)
+    }
+    XCTAssertEqual(closed, 30)
+    tap(identifier: "vault.action.back")
+    let scanRequest = try XCTUnwrap(uniqueAction(identifier: "vault.action.scan_request"))
+    XCTAssertTrue(scanRequest.isHittable)
+    XCTAssertEqual(scanRequest.label, "Scan request")
+  }
+
+  private func assertNameThemeSettingsPixels(_ theme: String) throws {
+    let screenshot = app.screenshot()
+    let image = try XCTUnwrap(screenshot.image.cgImage)
+    // Exclude OS chrome: a retained AX tree alone did not catch the white screen.
+    let crop = try XCTUnwrap(image.cropping(to: CGRect(
+      x: CGFloat(image.width) * 0.05, y: CGFloat(image.height) * 0.12,
+      width: CGFloat(image.width) * 0.9, height: CGFloat(image.height) * 0.76)))
+    var rgba = [UInt8](repeating: 0, count: 96 * 160 * 4)
+    try rgba.withUnsafeMutableBytes { storage in
+      let context = try XCTUnwrap(CGContext(data: storage.baseAddress, width: 96, height: 160,
+        bitsPerComponent: 8, bytesPerRow: 96 * 4, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      context.draw(crop, in: CGRect(x: 0, y: 0, width: 96, height: 160))
+    }
+    var low = 255, high = 0
+    for offset in stride(from: 0, to: rgba.count, by: 4) {
+      let level = (Int(rgba[offset]) + Int(rgba[offset + 1]) + Int(rgba[offset + 2])) / 3
+      low = min(low, level); high = max(high, level)
+    }
+    print("NAME_THEME_PIXELS \(theme) min=\(low) max=\(high)")
+    let capture = XCTAttachment(screenshot: screenshot)
+    capture.name = "name-theme-regression-\(theme.lowercased()).png"
+    capture.lifetime = .keepAlways; add(capture)
+    if high - low < 25 {
+      let hierarchy = XCTAttachment(string: app.debugDescription)
+      hierarchy.name = "name-theme-flat-content-accessibility.txt"
+      hierarchy.lifetime = .keepAlways; add(hierarchy)
+    }
+    XCTAssertGreaterThanOrEqual(high - low, 25,
+      "Public Settings content must render, not just retain an AX tree")
   }
 
   func testR5NameThemeDismissReentryNativeMetadata() throws {
@@ -4216,7 +4334,8 @@ final class AppFlowUITests: XCTestCase {
     let restore = element(identifier: "vault.native.recovery.restore")
     XCTAssertTrue(restore.isHittable && restore.isEnabled)
     // The N2 signing control retains response pixels only, never word grids.
-    if !name.contains("testCanonicalSigningRoundOrdinaryDone") && !name.contains("testR5NameThemeReentry") {
+    if !name.contains("testCanonicalSigningRoundOrdinaryDone") && !name.contains("testR5NameThemeReentry")
+        && !name.contains("testNameThemeKeyboardRenderedContentRegression") {
       let reviewCapture = XCTAttachment(screenshot: app.screenshot())
       reviewCapture.name = "native-restore-current-review-keyboard-hidden.png"
       reviewCapture.lifetime = .keepAlways; add(reviewCapture)
