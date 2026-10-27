@@ -642,7 +642,7 @@ double _approvalTrackHeight(BuildContext context, double width, String label) {
       .clamp(HazeSizing.action, 80)
       .toDouble();
   const knobDiameter = HazeSizing.action - 8;
-  return math.max(
+  final minimum = math.max(
     math.max(
       compactExtent,
       _approvalLabelHeight(context, double.infinity, '\n') +
@@ -656,6 +656,57 @@ double _approvalTrackHeight(BuildContext context, double width, String label) {
         ) +
         16,
   );
+
+  if (!width.isFinite || width <= knobDiameter + 20) return minimum;
+  final captionWidth = width - knobDiameter - 20;
+  final caption = _approvalCaption(context, captionWidth, label);
+  final painter = TextPainter(
+    text: caption.span,
+    textDirection: Directionality.of(context),
+    textAlign: TextAlign.center,
+    textScaler: MediaQuery.textScalerOf(context),
+  )..setPlaceholderDimensions(caption.dimensions);
+  painter.layout(maxWidth: captionWidth);
+  final boxes = painter.getBoxesForSelection(
+    TextSelection(baseOffset: 0, extentOffset: painter.plainText.length),
+  );
+  final textHeight = painter.height;
+  final textLeft = knobDiameter + 8 + (captionWidth - painter.width) / 2;
+  painter.dispose();
+
+  // Fixed vertical padding fits a rectangle, but not the pill's end curves.
+  // Keep the caption width/wrapping and grow only the track until its actual
+  // text/inline-number boxes fit the unchanged rounded clip.
+  bool fits(double height) {
+    final clip = RRect.fromRectAndRadius(
+      Rect.fromLTWH(0, 0, width, height),
+      Radius.circular(height / 2),
+    );
+    final offset = Offset(textLeft, (height - textHeight) / 2);
+    return boxes.every((box) {
+      final rect = box.toRect().shift(offset);
+      return [
+        rect.topLeft,
+        rect.topRight,
+        rect.bottomLeft,
+        rect.bottomRight,
+      ].every(clip.contains);
+    });
+  }
+
+  if (fits(minimum)) return minimum;
+  var low = minimum;
+  // At this height the entire caption lies between the rounded end regions.
+  var high = math.max(minimum, textHeight + width);
+  for (var step = 0; step < 12; step++) {
+    final middle = (low + high) / 2;
+    if (fits(middle)) {
+      high = middle;
+    } else {
+      low = middle;
+    }
+  }
+  return high.ceilToDouble();
 }
 
 double _approvalLabelHeight(BuildContext context, double width, String label) {
