@@ -4493,7 +4493,7 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), now: clock.now,
       sessions: sessions)
-    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    onMain { coordinator.didBecomeActive() }; create(coordinator, deadline: clock.now() + 300)
     let shown = expectation(description: "phrase presented")
     let firstFocused = expectation(description: "first phrase page focused")
     let lateFocus = expectation(description: "closed phrase must not move screen focus")

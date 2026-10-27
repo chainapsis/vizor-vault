@@ -1,6 +1,7 @@
 import Flutter
 import XCTest
 import CryptoKit
+import Darwin
 @testable import Runner
 
 final class PresentationPreferencesTests: XCTestCase {
@@ -69,6 +70,23 @@ final class PresentationPreferencesTests: XCTestCase {
     former += Data(SHA256.hash(data: former))
     let path = root.appendingPathComponent("account-avatar")
     try former.write(to: path)
+    var fixtureInfo = stat()
+    XCTAssertEqual(lstat(path.path, &fixtureInfo), 0)
+    let observation: [String: Any] = [
+      "type": Int(fixtureInfo.st_mode & S_IFMT),
+      "uid": Int(fixtureInfo.st_uid),
+      "nlink": Int(fixtureInfo.st_nlink),
+      "mode": Int(fixtureInfo.st_mode & 0o777),
+      "publicFixtureOnly": true,
+    ]
+    let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: observation, options: [.sortedKeys]),
+      uniformTypeIdentifier: "public.json")
+    attachment.name = "former-avatar-fixture-pre-normalization.json"
+    attachment.lifetime = .keepAlways; add(attachment)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
+    var normalizedInfo = stat()
+    XCTAssertEqual(lstat(path.path, &normalizedInfo), 0)
+    XCTAssertEqual(normalizedInfo.st_mode & 0o777, 0o600)
     XCTAssertThrowsError(try store.readAvatar(identity: identity))
     XCTAssertEqual(try store.writeAvatar(identity: identity, value: .profile15), .profile15)
     XCTAssertEqual(try store.readAvatar(identity: identity), .profile15)
