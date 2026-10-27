@@ -8,12 +8,21 @@ void main() {
     'R5 avatar and appearance labels retain their accepted literal bytes',
     () {
       expect(AccountAvatar.values.map(ModelCopy.accountAvatarLabel).toList(), [
-        'Pine',
-        'Mountain',
-        'Moon',
-        'Reeds',
-        'Cairn',
-        'Fern',
+        'Profile 01',
+        'Profile 02',
+        'Profile 03',
+        'Profile 04',
+        'Profile 05',
+        'Profile 06',
+        'Profile 07',
+        'Profile 08',
+        'Profile 09',
+        'Profile 10',
+        'Profile 11',
+        'Profile 12',
+        'Profile 13',
+        'Profile 14',
+        'Profile 15',
       ]);
       expect(AppAppearance.values.map(ModelCopy.appAppearanceLabel).toList(), [
         'System',
@@ -26,6 +35,10 @@ void main() {
   test('R5 profile and theme copy retains the accepted screen literals', () {
     expect(ScreenCopy.accountNameTitle, 'Account name');
     expect(ScreenCopy.profileImage, 'Profile image');
+    expect(
+      ScreenCopy.replaceUnavailableProfileMetadata,
+      'Choose a new profile image to replace unavailable profile metadata.',
+    );
     expect(ShellCopy.profileImage, 'Profile image');
     expect(
       ScreenCopy.profileImageSaveFailed,

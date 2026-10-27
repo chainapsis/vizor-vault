@@ -151,7 +151,7 @@ void main() {
         );
         final passphrase = PassphraseFake();
         final names = _Names();
-        final avatars = MemoryAvatarStore()..stored = AccountAvatar.fern;
+        final avatars = MemoryAvatarStore()..stored = AccountAvatar.profile06;
         final app = AppController(
           signer,
           vaultService: vault,
@@ -244,7 +244,7 @@ void main() {
           }
           if (outcome == 'success' && frame == 8) {
             names.value = AccountDisplayName.fromLocalInput('Target');
-            avatars.stored = AccountAvatar.moon;
+            avatars.stored = AccountAvatar.profile03;
             nameReply.complete(names.value);
             avatarReply.complete(avatars.stored);
           }

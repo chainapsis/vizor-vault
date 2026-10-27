@@ -3,6 +3,8 @@
 /// Keep protocol identifiers, diagnostic codes, asset paths, and internal
 /// bindings at their point of use; this catalog owns display copy only.
 abstract final class ScreenCopy {
+  static const replaceUnavailableProfileMetadata =
+      'Choose a new profile image to replace unavailable profile metadata.';
   // Theme and local profile presentation.
   static const accountNameTitle = 'Account name';
   static const profileImage = 'Profile image';

@@ -164,7 +164,8 @@ void main() {
         signer,
         qrAutoCloseService: _Qr(),
         accountDisplayNameStore: _Names(),
-        accountAvatarStore: MemoryAvatarStore()..stored = AccountAvatar.moon,
+        accountAvatarStore: MemoryAvatarStore()
+          ..stored = AccountAvatar.profile03,
         passphraseService: PassphraseFake(),
         vaultService: MemoryVaultService(
           state: VaultState.locked,

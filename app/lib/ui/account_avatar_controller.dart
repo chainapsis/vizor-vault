@@ -8,11 +8,17 @@ final class AccountAvatarController extends ChangeNotifier {
   final AccountAvatarStore _store;
   final bool Function() canUse;
   AccountAvatar? _value;
-  bool _available = false, _loading = false, _saving = false, _disposed = false;
+  bool _available = false,
+      _replacementRequired = false,
+      _loading = false,
+      _saving = false,
+      _disposed = false;
   int _loadEpoch = 0, _contextVersion = 0;
 
   bool get allowed => !_disposed && canUse();
   bool get available => allowed && _available;
+  bool get replacementRequired =>
+      allowed && !_available && _replacementRequired;
   bool get loading => _loading;
   bool get saving => _saving;
   int get contextVersion => _contextVersion;
@@ -25,6 +31,7 @@ final class AccountAvatarController extends ChangeNotifier {
       _value = null;
       _available = false;
     }
+    _replacementRequired = false;
     _loading = false;
     _notify();
   }
@@ -44,10 +51,21 @@ final class AccountAvatarController extends ChangeNotifier {
       if (!_current(version) || epoch != _loadEpoch) return;
       _value = loaded;
       _available = true;
+      _replacementRequired = false;
+    } on NativeFailure catch (failure) {
+      if (_current(version) && epoch == _loadEpoch) {
+        _value = null;
+        _available = false;
+        // Keep the failed read distinct from an acknowledged null. A guarded
+        // public-metadata storage failure may only be replaced by a new,
+        // explicit selection and successful native write acknowledgement.
+        _replacementRequired = failure.code == 'vault_storage';
+      }
     } catch (_) {
       if (_current(version) && epoch == _loadEpoch) {
         _value = null;
         _available = false;
+        _replacementRequired = false;
       }
     } finally {
       if (!_disposed && epoch == _loadEpoch) {
@@ -58,7 +76,7 @@ final class AccountAvatarController extends ChangeNotifier {
   }
 
   Future<void> save(AccountAvatar avatar) async {
-    if (!available || _loading || _saving) {
+    if ((!available && !replacementRequired) || _loading || _saving) {
       throw const NativeFailure('vault_unavailable');
     }
     final version = _contextVersion;
@@ -70,6 +88,7 @@ final class AccountAvatarController extends ChangeNotifier {
       if (!_current(version)) throw const NativeFailure('vault_inactive');
       _value = avatar;
       _available = true;
+      _replacementRequired = false;
       _notify();
     } finally {
       _saving = false;

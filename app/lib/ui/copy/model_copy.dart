@@ -20,14 +20,7 @@ import '../vault_problem.dart';
 /// Models retain validation, wire values, and diagnostic codes. This catalog
 /// turns their typed presentation state into text at the UI boundary.
 abstract final class ModelCopy {
-  static String accountAvatarLabel(AccountAvatar avatar) => switch (avatar) {
-    AccountAvatar.pine => 'Pine',
-    AccountAvatar.mountain => 'Mountain',
-    AccountAvatar.moon => 'Moon',
-    AccountAvatar.reeds => 'Reeds',
-    AccountAvatar.cairn => 'Cairn',
-    AccountAvatar.fern => 'Fern',
-  };
+  static String accountAvatarLabel(AccountAvatar avatar) => 'Profile ${avatar.id}';
   static String appAppearanceLabel(AppAppearance appearance) =>
       switch (appearance) {
         AppAppearance.system => 'System',

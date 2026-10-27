@@ -3,14 +3,21 @@ package com.chainapsis.seal
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
-internal object VaultAvatarId {
-    val values = setOf("pine", "mountain", "moon", "reeds", "cairn", "fern")
-    fun isValid(value: String): Boolean = value in values
+internal enum class VaultAvatarId(val wire: String) {
+    PROFILE_01("01"), PROFILE_02("02"), PROFILE_03("03"), PROFILE_04("04"), PROFILE_05("05"),
+    PROFILE_06("06"), PROFILE_07("07"), PROFILE_08("08"), PROFILE_09("09"), PROFILE_10("10"),
+    PROFILE_11("11"), PROFILE_12("12"), PROFILE_13("13"), PROFILE_14("14"), PROFILE_15("15");
 
-    fun write(arguments: Any?): String? {
-        val source = arguments as? Map<*, *> ?: return null
-        if (source.keys != setOf("version", "avatar") || source["version"] !is Int || source["version"] != 1) return null
-        return (source["avatar"] as? String)?.takeIf(::isValid)
+    companion object {
+        private val byWire = entries.associateBy(VaultAvatarId::wire)
+        fun parse(value: String): VaultAvatarId? = byWire[value]
+        fun isValid(value: String): Boolean = parse(value) != null
+        fun write(arguments: Any?): String? {
+            val source = arguments as? Map<*, *> ?: return null
+            if (source.keys != setOf("version", "avatar") ||
+                source["version"] !is Int || source["version"] != 1) return null
+            return (source["avatar"] as? String)?.let(::parse)?.wire
+        }
     }
 }
 

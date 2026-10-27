@@ -180,7 +180,7 @@ void main() {
       configureCaptureViewport(t, view, safeArea: true, devicePixelRatio: 3);
       final names = EditorStore()
         ..stored = AccountDisplayName.fromLocalInput('Personal');
-      final avatars = MemoryAvatarStore()..stored = AccountAvatar.fern;
+      final avatars = MemoryAvatarStore()..stored = AccountAvatar.profile06;
       final passphrase = PassphraseFake();
       final signer = VaultController(CustodyObservationNative());
       final app = AppController(
@@ -397,10 +397,10 @@ void main() {
         await t.pumpAndSettle();
       }
 
-      await snapshot('home-ready', 'selected-fern');
+      await snapshot('home-ready', 'selected-06');
       app.selectSection(AppSection.settings);
       await t.pumpAndSettle();
-      await snapshot('settings', 'selected-fern');
+      await snapshot('settings', 'selected-06');
       await openRow('Theme');
       await snapshot('settings-theme-sheet', 'open', sheet: true);
       appearanceStore.pending = Completer<void>();
@@ -455,15 +455,15 @@ void main() {
       await snapshot('settings-name-edit', 'reopened-saved', sheet: true);
       await closeSheet();
       await openRow('Profile image');
-      await snapshot('settings-avatar-picker', 'open-fern', sheet: true);
+      await snapshot('settings-avatar-picker', 'open-06', sheet: true);
       for (final avatar in AccountAvatar.values) {
-        final choice = find.byKey(ValueKey('avatar-choice-${avatar.name}'));
+        final choice = find.byKey(ValueKey('avatar-choice-${avatar.id}'));
         await t.ensureVisible(choice);
         await t.pump();
         await t.tap(choice);
         await snapshot(
           'settings-avatar-picker',
-          'draft-${avatar.name}',
+          'draft-${avatar.id}',
           sheet: true,
         );
       }

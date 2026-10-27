@@ -24,11 +24,11 @@ class VaultAvatarPreferencesTest {
         val originals = listOf("identity.v1", "account-name.v1", "setup-metadata.v1", "qr-auto-close.v1")
             .associateWith { Files.readAllBytes(path().resolve(it)) }
         assertNull(store.readAvatar(identity))
-        for (id in listOf("pine", "mountain", "moon", "reeds", "cairn", "fern")) {
+        for (id in VaultAvatarId.entries.map { it.wire }) {
             assertEquals(id, store.writeAvatar(identity, id))
             val reopened = store()
             assertEquals(id, reopened.readAvatar(reopened.openExisting()!!))
-            assertTrue(Files.size(path().resolve("account-avatar")) in 76..80)
+            assertEquals(74, Files.size(path().resolve("account-avatar")))
             originals.forEach { (name, bytes) -> assertArrayEquals(bytes, Files.readAllBytes(path().resolve(name))) }
         }
         assertFalse(Files.exists(path().resolve("account-avatar.v1")))
@@ -38,28 +38,41 @@ class VaultAvatarPreferencesTest {
 
     @Test fun unknownIdCannotCreateOrReplaceAnAvatar() {
         val store = store(); val identity = store.bindFresh()
-        for (id in listOf("", "Pine", "tree", "../pine", "https://example.com/pine", "pine\u0000")) {
+        for (id in listOf("", "00", "16", "pine", "../01", "https://example.com/01", "01\u0000")) {
             try { store.writeAvatar(identity, id); fail("Invalid ID accepted") } catch (_: IllegalArgumentException) { }
             assertNull(store.readAvatar(identity))
         }
     }
 
+    @Test fun rejectedFormerMetadataCanOnlyBeReplacedByAnExplicitCurrentId() {
+        val store = store(); val identity = store.bindFresh()
+        val formerBody = "VZAVATR1".encodeToByteArray() + identity.generation + "pine".encodeToByteArray()
+        Files.write(
+            path().resolve("account-avatar"),
+            formerBody + MessageDigest.getInstance("SHA-256").digest(formerBody),
+        )
+        fails { store.readAvatar(identity) }
+        assertEquals("15", store.writeAvatar(identity, "15"))
+        assertEquals("15", store.readAvatar(identity))
+        assertEquals(74, Files.size(path().resolve("account-avatar")))
+    }
+
     @Test fun replacementRevokesOldIdentityBeforeAnyAvatarAccess() {
-        val store = store(); val first = store.bindFresh(); store.writeAvatar(first, "pine")
+        val store = store(); val first = store.bindFresh(); store.writeAvatar(first, "01")
         val second = store.bindFresh()
         assertNull(store.readAvatar(second))
         fails { store.readAvatar(first) }
-        fails { store.writeAvatar(first, "moon") }
+        fails { store.writeAvatar(first, "03") }
         assertNull(store.readAvatar(second))
-        store.writeAvatar(second, "fern")
-        assertEquals("fern", store.readAvatar(second))
+        store.writeAvatar(second, "06")
+        assertEquals("06", store.readAvatar(second))
     }
 
     @Test fun failedAvatarUnlinkCannotBlockFreshBindingOrClearOrReattach() {
         for (throwFailure in listOf(false, true)) {
             val directory = temporary.newFolder().toPath().resolve("presentation")
             val initial = AndroidVaultPresentationStore(directory)
-            val first = initial.bindFresh(); initial.writeAvatar(first, "moon")
+            val first = initial.bindFresh(); initial.writeAvatar(first, "03")
             val avatar = directory.resolve("account-avatar")
             val failing = AndroidVaultPresentationStore(directory, SecureRandom()) { entry ->
                 if (entry == avatar) {
@@ -74,15 +87,15 @@ class VaultAvatarPreferencesTest {
             failing.clear()
             assertNull(failing.openExisting())
             assertTrue(Files.exists(avatar))
-            fails { failing.writeAvatar(second, "fern") }
+            fails { failing.writeAvatar(second, "06") }
             val third = failing.bindFresh()
             assertNull(failing.readAvatar(third))
-            assertEquals("cairn", failing.writeAvatar(third, "cairn"))
+            assertEquals("05", failing.writeAvatar(third, "05"))
         }
     }
 
     @Test fun ordinaryClearRemovesAvatar() {
-        val store = store(); val identity = store.bindFresh(); store.writeAvatar(identity, "reeds")
+        val store = store(); val identity = store.bindFresh(); store.writeAvatar(identity, "04")
         store.clear()
         assertNull(store.openExisting())
         assertEquals(0L, Files.list(path()).use { it.count() })
@@ -95,21 +108,21 @@ class VaultAvatarPreferencesTest {
             Files.write(avatar, bytes)
             fails { store.readAvatar(identity) }
         }
-        fails { store.writeAvatar(identity, "pine") }
+        fails { store.writeAvatar(identity, "01") }
         assertNotNull(store.openExisting())
     }
 
     @Test fun tamperingAndUnknownCurrentFormatIdAreRejected() {
-        val store = store(); val identity = store.bindFresh(); store.writeAvatar(identity, "pine")
+        val store = store(); val identity = store.bindFresh(); store.writeAvatar(identity, "01")
         val avatar = path().resolve("account-avatar")
         val valid = Files.readAllBytes(avatar)
         Files.write(avatar, valid.copyOf().also { it[44] = (it[44].toInt() xor 1).toByte() })
         fails { store.readAvatar(identity) }
         val body = valid.copyOfRange(0, valid.size - 32)
-        "tree".encodeToByteArray().copyInto(body, 40)
+        "16".encodeToByteArray().copyInto(body, 40)
         Files.write(avatar, body + MessageDigest.getInstance("SHA-256").digest(body))
         fails { store.readAvatar(identity) }
-        assertEquals("fern", store.writeAvatar(identity, "fern"))
+        assertEquals("15", store.writeAvatar(identity, "15"))
     }
 
     @Test fun linksAndDirectoriesCannotBeReadOrOverwritten() {
@@ -118,21 +131,21 @@ class VaultAvatarPreferencesTest {
         val target = temporary.root.toPath().resolve("unowned")
         Files.write(target, byteArrayOf(7))
         Files.createSymbolicLink(avatar, target)
-        fails { store.readAvatar(identity) }; fails { store.writeAvatar(identity, "pine") }
+        fails { store.readAvatar(identity) }; fails { store.writeAvatar(identity, "01") }
         assertArrayEquals(byteArrayOf(7), Files.readAllBytes(target))
         Files.delete(avatar); Files.createSymbolicLink(avatar, target.resolveSibling("absent"))
-        fails { store.readAvatar(identity) }; fails { store.writeAvatar(identity, "pine") }
+        fails { store.readAvatar(identity) }; fails { store.writeAvatar(identity, "01") }
         Files.delete(avatar); Files.createDirectory(avatar)
-        fails { store.readAvatar(identity) }; fails { store.writeAvatar(identity, "pine") }
+        fails { store.readAvatar(identity) }; fails { store.writeAvatar(identity, "01") }
         assertTrue(Files.isDirectory(avatar))
     }
 
     @Test fun symlinkedPresentationRootCannotExposeAvatar() {
         val outside = temporary.newFolder().toPath()
         val store = AndroidVaultPresentationStore(outside)
-        val identity = store.bindFresh(); store.writeAvatar(identity, "pine")
+        val identity = store.bindFresh(); store.writeAvatar(identity, "01")
         Files.createSymbolicLink(path(), outside)
-        fails { store().readAvatar(identity) }; fails { store().writeAvatar(identity, "moon") }
-        assertEquals("pine", store.readAvatar(identity))
+        fails { store().readAvatar(identity) }; fails { store().writeAvatar(identity, "03") }
+        assertEquals("01", store.readAvatar(identity))
     }
 }

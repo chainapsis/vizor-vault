@@ -7,19 +7,31 @@ import 'presentation_preferences_service.dart' show PresentationNetwork;
 import 'signer_network.dart';
 
 enum AccountAvatar {
-  pine,
-  mountain,
-  moon,
-  reeds,
-  cairn,
-  fern;
+  profile01('01'),
+  profile02('02'),
+  profile03('03'),
+  profile04('04'),
+  profile05('05'),
+  profile06('06'),
+  profile07('07'),
+  profile08('08'),
+  profile09('09'),
+  profile10('10'),
+  profile11('11'),
+  profile12('12'),
+  profile13('13'),
+  profile14('14'),
+  profile15('15');
 
+  const AccountAvatar(this.id);
+  final String id;
   String get label => ModelCopy.accountAvatarLabel(this);
-  String get assetPath => 'assets/artwork/profile-avatars/$name.webp';
+  String get assetPath =>
+      'assets/artwork/profile-avatars/profile_picture_$id.webp';
 
   static AccountAvatar? fromId(String id) {
     for (final value in values) {
-      if (value.name == id) return value;
+      if (value.id == id) return value;
     }
     return null;
   }
@@ -58,7 +70,7 @@ final class PlatformAccountAvatarStore implements AccountAvatarStore {
     final selection = signerNetworkState;
     final value = await _invoke('vaultAvatarWrite', {
       'version': 1,
-      'avatar': avatar.name,
+      'avatar': avatar.id,
     });
     if (expectedNetwork == null && !identical(selection, signerNetworkState)) {
       throw const NativeFailure('vault_network_mismatch');

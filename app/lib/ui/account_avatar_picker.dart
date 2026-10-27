@@ -23,7 +23,7 @@ class AccountAvatarImage extends StatelessWidget {
     return ExcludeSemantics(
       child: ClipOval(
         child: Image.asset(
-          (avatar ?? AccountAvatar.pine).assetPath,
+          (avatar ?? AccountAvatar.profile01).assetPath,
           width: size,
           height: size,
           fit: BoxFit.cover,
@@ -64,18 +64,20 @@ class AccountAvatarPicker extends StatefulWidget {
 }
 
 class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
-  late AccountAvatar _draft;
+  AccountAvatar? _draft;
   late int _contextVersion;
   bool _saving = false;
   String? _error;
   bool get _current =>
-      widget.controller.available &&
+      (widget.controller.available || widget.controller.replacementRequired) &&
       _contextVersion == widget.controller.contextVersion;
   bool get _busy => _saving || widget.controller.saving;
   @override
   void initState() {
     super.initState();
-    _draft = widget.controller.value ?? AccountAvatar.pine;
+    _draft = widget.controller.replacementRequired
+        ? null
+        : widget.controller.value ?? AccountAvatar.profile01;
     _contextVersion = widget.controller.contextVersion;
     widget.controller.addListener(_changed);
   }
@@ -91,13 +93,14 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
   }
 
   Future<void> _save() async {
-    if (_busy || !_current) return;
+    final draft = _draft;
+    if (_busy || !_current || draft == null) return;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await widget.controller.save(_draft);
+      await widget.controller.save(draft);
       if (mounted) widget.onFinished(true);
     } catch (_) {
       if (mounted) {
@@ -130,6 +133,12 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (widget.controller.replacementRequired) ...[
+          const Text(
+            ScreenCopy.replaceUnavailableProfileMetadata,
+          ),
+          const SizedBox(height: HazeSpacing.md),
+        ],
         LayoutBuilder(
           builder: (context, bounds) {
             final wideRows = MediaQuery.textScalerOf(context).scale(14) > 18;
@@ -174,7 +183,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
         HazeButton(
           key: const ValueKey('avatar-save'),
           label: _saving ? ScreenCopy.saving : ScreenCopy.save,
-          onPressed: _busy ? null : _save,
+          onPressed: _busy || _draft == null ? null : _save,
         ),
         HazeButton(
           key: const ValueKey('avatar-cancel'),
@@ -242,7 +251,7 @@ class _AvatarChoice extends StatelessWidget {
       onTap: onTap,
       child: ExcludeSemantics(
         child: InkWell(
-          key: ValueKey('avatar-choice-${avatar.name}'),
+          key: ValueKey('avatar-choice-${avatar.id}'),
           onTap: onTap,
           borderRadius: BorderRadius.circular(16),
           child: Padding(

@@ -4,7 +4,7 @@ import CryptoKit
 @testable import Runner
 
 final class PresentationPreferencesTests: XCTestCase {
-  func testAvatarAllSixChoicesReopenWithoutChangingNameSetupOrQrPreference() throws {
+  func testAvatarAllFifteenChoicesReopenWithoutChangingNameSetupOrQrPreference() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = IOSVaultPresentationStore(directory: root, random: { Data(repeating: 1, count: 32) })
@@ -31,12 +31,12 @@ final class PresentationPreferencesTests: XCTestCase {
       if url.lastPathComponent == "account-avatar" { throw IOSPresentationFailure.storage }
       try FileManager.default.removeItem(at: url)
     }, random: { Data(repeating: generation, count: 32) })
-    let first = try store.bindFresh(); _ = try store.writeAvatar(identity: first, value: .moon)
+    let first = try store.bindFresh(); _ = try store.writeAvatar(identity: first, value: .profile03)
     generation = 2; let second = try store.bindFresh()
     XCTAssertNil(try store.readAvatar(identity: second))
     XCTAssertThrowsError(try store.readAvatar(identity: first))
-    XCTAssertThrowsError(try store.writeAvatar(identity: first, value: .pine))
-    _ = try store.writeAvatar(identity: second, value: .fern)
+    XCTAssertThrowsError(try store.writeAvatar(identity: first, value: .profile01))
+    _ = try store.writeAvatar(identity: second, value: .profile06)
     try store.clear(); XCTAssertNil(try store.openExisting())
     generation = 3; let third = try store.bindFresh()
     XCTAssertNil(try store.readAvatar(identity: third))
@@ -46,7 +46,7 @@ final class PresentationPreferencesTests: XCTestCase {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = IOSVaultPresentationStore(directory: root)
-    let identity = try store.bindFresh(); _ = try store.writeAvatar(identity: identity, value: .pine)
+    let identity = try store.bindFresh(); _ = try store.writeAvatar(identity: identity, value: .profile01)
     let path = root.appendingPathComponent("account-avatar")
     let valid = try Data(contentsOf: path)
     var unknown = valid; unknown[41] = 255
@@ -56,8 +56,23 @@ final class PresentationPreferencesTests: XCTestCase {
       try bytes.write(to: path)
       XCTAssertThrowsError(try store.readAvatar(identity: identity))
     }
-    _ = try store.writeAvatar(identity: identity, value: .cairn)
-    XCTAssertEqual(try store.readAvatar(identity: identity), .cairn)
+    _ = try store.writeAvatar(identity: identity, value: .profile05)
+    XCTAssertEqual(try store.readAvatar(identity: identity), .profile05)
+  }
+
+  func testFormerOrdinalMetadataIsRejectedAndExplicitCurrentWriteReplacesIt() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root, random: { Data(repeating: 1, count: 32) })
+    let identity = try store.bindFresh()
+    var former = Data("VZPREFV1".utf8) + Data([1]) + identity.generation + Data([0])
+    former += Data(SHA256.hash(data: former))
+    let path = root.appendingPathComponent("account-avatar")
+    try former.write(to: path)
+    XCTAssertThrowsError(try store.readAvatar(identity: identity))
+    XCTAssertEqual(try store.writeAvatar(identity: identity, value: .profile15), .profile15)
+    XCTAssertEqual(try store.readAvatar(identity: identity), .profile15)
+    XCTAssertEqual(try Data(contentsOf: path).count, 74)
   }
 
   func testAvatarRejectsASymlinkedPresentationRootBeforeReadingIdentity() throws {
@@ -65,13 +80,13 @@ final class PresentationPreferencesTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: outer) }
     let real = outer.appendingPathComponent("real"), proxy = outer.appendingPathComponent("proxy")
     let store = IOSVaultPresentationStore(directory: real)
-    let identity = try store.bindFresh(); _ = try store.writeAvatar(identity: identity, value: .pine)
+    let identity = try store.bindFresh(); _ = try store.writeAvatar(identity: identity, value: .profile01)
     try FileManager.default.createSymbolicLink(at: proxy, withDestinationURL: real)
     let unsafe = IOSVaultPresentationStore(directory: proxy)
     XCTAssertThrowsError(try unsafe.avatarIdentity())
     XCTAssertThrowsError(try unsafe.readAvatar(identity: identity))
-    XCTAssertThrowsError(try unsafe.writeAvatar(identity: identity, value: .moon))
-    XCTAssertEqual(try store.readAvatar(identity: identity), .pine)
+    XCTAssertThrowsError(try unsafe.writeAvatar(identity: identity, value: .profile03))
+    XCTAssertEqual(try store.readAvatar(identity: identity), .profile01)
   }
 
   func testAvatarRejectsSymlinksDirectoriesAndUnsafePermissions() throws {
@@ -84,17 +99,17 @@ final class PresentationPreferencesTests: XCTestCase {
     try Data([7]).write(to: sentinel)
     try FileManager.default.createSymbolicLink(at: path, withDestinationURL: sentinel)
     XCTAssertThrowsError(try store.readAvatar(identity: identity))
-    XCTAssertThrowsError(try store.writeAvatar(identity: identity, value: .pine))
+    XCTAssertThrowsError(try store.writeAvatar(identity: identity, value: .profile01))
     XCTAssertEqual(try Data(contentsOf: sentinel), Data([7]))
     try FileManager.default.removeItem(at: path)
     try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
     XCTAssertThrowsError(try store.readAvatar(identity: identity))
-    XCTAssertThrowsError(try store.writeAvatar(identity: identity, value: .pine))
+    XCTAssertThrowsError(try store.writeAvatar(identity: identity, value: .profile01))
     try FileManager.default.removeItem(at: path)
-    _ = try store.writeAvatar(identity: identity, value: .pine)
+    _ = try store.writeAvatar(identity: identity, value: .profile01)
     try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
     XCTAssertThrowsError(try store.readAvatar(identity: identity))
-    XCTAssertThrowsError(try store.writeAvatar(identity: identity, value: .pine))
+    XCTAssertThrowsError(try store.writeAvatar(identity: identity, value: .profile01))
   }
 
   func testOneCustodyPresentationPreservesNameBackupAndUnownedDirectories() throws {
@@ -385,10 +400,10 @@ final class AvatarChannelTests: XCTestCase {
     let fixture = try AvatarChannelFixture()
     XCTAssertFalse(fixture.call("other"))
     for arguments: [String: Any] in [
-      ["version": true, "avatar": "pine"], ["version": 1.0, "avatar": "pine"],
-      ["version": 1, "avatar": "../pine"], ["version": 1, "avatar": ""],
+      ["version": true, "avatar": "01"], ["version": 1.0, "avatar": "01"],
+      ["version": 1, "avatar": "../01"], ["version": 1, "avatar": ""],
       ["version": 1, "avatar": NSNull()], ["version": 1, "avatar": "other"],
-      ["version": 1, "avatar": "pine", "network": 0],
+      ["version": 1, "avatar": "01", "network": 0],
     ] {
       XCTAssertTrue(fixture.call("vaultAvatarWrite", arguments))
       if case .failure(.invalid)? = fixture.outcomes.last {} else { XCTFail("Expected invalid arguments") }
@@ -396,7 +411,7 @@ final class AvatarChannelTests: XCTestCase {
     XCTAssertEqual(fixture.storeCalls, 0); XCTAssertEqual(fixture.inventoryCalls, 0)
   }
 
-  func testAllSixChoicesAcknowledgeOnlyAfterPersistenceAndShareTheBaseGenerationAcrossNetworks() throws {
+  func testAllFifteenChoicesAcknowledgeOnlyAfterPersistenceAndShareTheBaseGenerationAcrossNetworks() throws {
     let fixture = try AvatarChannelFixture()
     for avatar in IOSVaultAvatar.allCases {
       fixture.call("vaultAvatarWrite", ["version": 1, "avatar": avatar.rawValue])
@@ -422,7 +437,7 @@ final class AvatarChannelTests: XCTestCase {
     let fixture = try AvatarChannelFixture(); fixture.setContext(network: .testnet, kind: .hidden)
     fixture.call(); let value = try fixture.outcomes.last!.get()
     XCTAssertTrue(value["avatar"] is NSNull); XCTAssertEqual(value["network"] as? Int, 1)
-    fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "pine"])
+    fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "01"])
     if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Hidden write must fail") }
     fixture.context = nil; fixture.call()
     if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Unavailable must fail") }
@@ -434,8 +449,8 @@ final class AvatarChannelTests: XCTestCase {
     for mutation in 0..<4 {
       let fixture = try AvatarChannelFixture()
       let identity = try XCTUnwrap(fixture.store.openExisting())
-      _ = try fixture.store.writeAvatar(identity: identity, value: .pine)
-      fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "moon"])
+      _ = try fixture.store.writeAvatar(identity: identity, value: .profile01)
+      fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "03"])
       fixture.jobs.removeFirst()()
       switch mutation {
       case 0: fixture.setContext(kind: .hidden)
@@ -445,7 +460,7 @@ final class AvatarChannelTests: XCTestCase {
       }
       fixture.replies.removeFirst()()
       if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Late state must reject") }
-      XCTAssertEqual(try fixture.store.readAvatar(identity: identity), .pine)
+      XCTAssertEqual(try fixture.store.readAvatar(identity: identity), .profile01)
       XCTAssertFalse(fixture.gate.hasCleanupFault)
       let owner = try fixture.gate.reserveOwner(); owner.close()
     }
@@ -453,13 +468,13 @@ final class AvatarChannelTests: XCTestCase {
 
   func testLateGenerationDoesNotMutateTheReplacementAndInventoryFailureRemainsPresentationOnly() throws {
     let fixture = try AvatarChannelFixture()
-    fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "moon"])
+    fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "03"])
     fixture.jobs.removeFirst()()
     let replacement = IOSVaultPresentationStore(directory: fixture.root, random: { Data(repeating: 2, count: 32) })
-    let identity = try replacement.bindFresh(); _ = try replacement.writeAvatar(identity: identity, value: .fern)
+    let identity = try replacement.bindFresh(); _ = try replacement.writeAvatar(identity: identity, value: .profile06)
     fixture.replies.removeFirst()()
     if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Generation must reject") }
-    XCTAssertEqual(try replacement.readAvatar(identity: identity), .fern)
+    XCTAssertEqual(try replacement.readAvatar(identity: identity), .profile06)
     fixture.inventory = false; fixture.call(); fixture.finish()
     if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Unlocked inventory must reject") }
     XCTAssertFalse(fixture.gate.hasCleanupFault)
@@ -471,7 +486,7 @@ final class AvatarChannelTests: XCTestCase {
     fixture.call(); fixture.finish()
     XCTAssertTrue(try fixture.outcomes.last!.get()["avatar"] is NSNull)
     let identity = try XCTUnwrap(fixture.store.openExisting())
-    _ = try fixture.store.writeAvatar(identity: identity, value: .pine)
+    _ = try fixture.store.writeAvatar(identity: identity, value: .profile01)
     try Data([0]).write(to: fixture.root.appendingPathComponent("account-avatar"))
     fixture.call(); fixture.finish()
     if case .failure(.storage)? = fixture.outcomes.last {} else { XCTFail("Corruption must reject") }

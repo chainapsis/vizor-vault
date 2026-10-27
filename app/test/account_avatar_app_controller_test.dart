@@ -9,9 +9,9 @@ import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/account_avatar_picker.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/task_components.dart';
-import 'package:vault/ui/account_avatar_picker.dart';
 import 'package:vault/ui/vault_controller.dart';
 
 import 'account_name_editor_test.dart' show EditorStore;
@@ -27,7 +27,7 @@ void main() {
   late VaultController signer;
   late AppController app;
   setUp(() {
-    avatars = MemoryAvatarStore()..stored = AccountAvatar.fern;
+    avatars = MemoryAvatarStore()..stored = AccountAvatar.profile06;
     passphrase = PassphraseFake();
     signer = VaultController(CustodyObservationNative());
     app = AppController(
@@ -51,7 +51,7 @@ void main() {
     () async {
       await app.refreshInventory();
       await Future<void>.delayed(Duration.zero);
-      expect(app.accountAvatar, AccountAvatar.fern);
+      expect(app.accountAvatar, AccountAvatar.profile06);
       expect(app.accountNames.value, AccountDisplayName.defaultAccount0);
       expect(app.custodyFault, isNull);
       expect(app.busy, isFalse);
@@ -75,7 +75,7 @@ void main() {
       avatars.onLoad = () => pending.future;
       await app.refreshInventory();
       app.onLifecycle(AppLifecycleState.paused);
-      pending.complete(AccountAvatar.fern);
+      pending.complete(AccountAvatar.profile06);
       await Future<void>.delayed(Duration.zero);
       expect(app.accountAvatar, isNull);
       expect(app.accountAvatars.available, isFalse);
@@ -113,7 +113,7 @@ void main() {
       expect(
         t
             .widgetList<AccountAvatarImage>(find.byType(AccountAvatarImage))
-            .every((w) => w.avatar == AccountAvatar.fern),
+            .every((w) => w.avatar == AccountAvatar.profile06),
         isTrue,
       );
       app.selectSection(AppSection.settings);
@@ -139,7 +139,7 @@ void main() {
             .onTap,
         isNull,
       );
-      expect(find.text('Fern'), findsNothing);
+      expect(find.text('Profile 06'), findsNothing);
       final reads = avatars.loads;
       passphrase.selected = WalletContextKind.unavailable;
       await t.runAsync(() => app.refreshInventory());

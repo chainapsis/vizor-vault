@@ -19,23 +19,32 @@ void main() {
       throwsA(isA<NativeFailure>().having((e) => e.code, 'code', code));
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  test('six stable local IDs and bounded bundled paths only', () {
-    expect(AccountAvatar.values.map((v) => v.name), [
-      'pine',
-      'mountain',
-      'moon',
-      'reeds',
-      'cairn',
-      'fern',
+  test('fifteen stable local IDs and bounded bundled paths only', () {
+    expect(AccountAvatar.values.map((v) => v.id), [
+      '01',
+      '02',
+      '03',
+      '04',
+      '05',
+      '06',
+      '07',
+      '08',
+      '09',
+      '10',
+      '11',
+      '12',
+      '13',
+      '14',
+      '15',
     ]);
     for (final avatar in AccountAvatar.values) {
-      expect(AccountAvatar.fromId(avatar.name), avatar);
+      expect(AccountAvatar.fromId(avatar.id), avatar);
       expect(
         avatar.assetPath,
-        'assets/artwork/profile-avatars/${avatar.name}.webp',
+        'assets/artwork/profile-avatars/profile_picture_${avatar.id}.webp',
       );
     }
-    for (final id in ['', '../pine', 'Pine', 'https://example.com']) {
+    for (final id in ['', '00', '16', '../01', 'Profile 01', 'pine']) {
       expect(AccountAvatar.fromId(id), isNull);
     }
   });
@@ -57,7 +66,7 @@ void main() {
           return {
             'version': 1,
             'network': network.wireValue,
-            'avatar': selected?.name,
+            'avatar': selected?.id,
           };
         });
         expect(await store.load(), isNull);
@@ -75,23 +84,23 @@ void main() {
     for (final reply in <Object?>[
       null,
       {},
-      {'version': true, 'network': 0, 'avatar': 'pine'},
-      {'version': 1.0, 'network': 0, 'avatar': 'pine'},
-      {'version': 2, 'network': 0, 'avatar': 'pine'},
-      {'version': 1, 'network': false, 'avatar': 'pine'},
-      {'version': 1, 'network': 2, 'avatar': 'pine'},
+      {'version': true, 'network': 0, 'avatar': '01'},
+      {'version': 1.0, 'network': 0, 'avatar': '01'},
+      {'version': 2, 'network': 0, 'avatar': '01'},
+      {'version': 1, 'network': false, 'avatar': '01'},
+      {'version': 1, 'network': 2, 'avatar': '01'},
       {'version': 1, 'network': 0, 'avatar': 1},
       {'version': 1, 'network': 0, 'avatar': ''},
-      {'version': 1, 'network': 0, 'avatar': 'tree'},
-      {'version': 1, 'network': 0, 'avatar': '../pine'},
-      {'version': 1, 'network': 0, 'avatar': 'pine', 'path': 'secret'},
+      {'version': 1, 'network': 0, 'avatar': '16'},
+      {'version': 1, 'network': 0, 'avatar': '../01'},
+      {'version': 1, 'network': 0, 'avatar': '01', 'path': 'secret'},
     ]) {
       messenger.setMockMethodCallHandler(channel, (_) async => reply);
       await expectLater(store.load(), failure('invalid_avatar_response'));
     }
     messenger.setMockMethodCallHandler(
       channel,
-      (_) async => {'version': 1, 'network': 1, 'avatar': 'pine'},
+      (_) async => {'version': 1, 'network': 1, 'avatar': '01'},
     );
     await expectLater(store.load(), failure('vault_network_mismatch'));
   });
@@ -99,13 +108,13 @@ void main() {
     final store = PlatformAccountAvatarStore(
       expectedNetwork: PresentationNetwork.mainnet,
     );
-    for (final reply in [null, 'fern']) {
+    for (final reply in [null, '06']) {
       messenger.setMockMethodCallHandler(
         channel,
         (_) async => {'version': 1, 'network': 0, 'avatar': reply},
       );
       await expectLater(
-        store.save(AccountAvatar.moon),
+        store.save(AccountAvatar.profile03),
         failure('invalid_avatar_response'),
       );
     }
@@ -117,7 +126,7 @@ void main() {
       ),
     );
     await expectLater(
-      store.save(AccountAvatar.moon),
+      store.save(AccountAvatar.profile03),
       failure('avatar_unavailable'),
     );
   });
@@ -140,64 +149,113 @@ void main() {
     pending.complete({
       'version': 1,
       'network': original.network - 1,
-      'avatar': 'fern',
+      'avatar': '06',
     });
     await expectLater(read, failure('vault_network_mismatch'));
   });
 
   test('draft commits after ACK and repeated saves cannot queue', () async {
-    final store = MemoryAvatarStore()..stored = AccountAvatar.pine;
+    final store = MemoryAvatarStore()..stored = AccountAvatar.profile01;
     final ctrl = AccountAvatarController(store, canUse: () => true);
     addTearDown(ctrl.dispose);
     await ctrl.load();
     final pending = Completer<void>();
     store.onSave = (_) => pending.future;
-    final saving = ctrl.save(AccountAvatar.fern);
-    expect(ctrl.value, AccountAvatar.pine);
+    final saving = ctrl.save(AccountAvatar.profile06);
+    expect(ctrl.value, AccountAvatar.profile01);
     expect(ctrl.saving, isTrue);
     await expectLater(
-      ctrl.save(AccountAvatar.moon),
+      ctrl.save(AccountAvatar.profile03),
       failure('vault_unavailable'),
     );
     expect(store.saves, 1);
     pending.complete();
     await saving;
-    expect(ctrl.value, AccountAvatar.fern);
+    expect(ctrl.value, AccountAvatar.profile06);
     expect(ctrl.saving, isFalse);
   });
   test(
     'failed ACK keeps previous image and permits an explicit retry',
     () async {
-      final store = MemoryAvatarStore()..stored = AccountAvatar.pine;
+      final store = MemoryAvatarStore()..stored = AccountAvatar.profile01;
       final ctrl = AccountAvatarController(store, canUse: () => true);
       addTearDown(ctrl.dispose);
       await ctrl.load();
       store.onSave = (_) async => throw const NativeFailure('vault_storage');
       await expectLater(
-        ctrl.save(AccountAvatar.fern),
+        ctrl.save(AccountAvatar.profile06),
         failure('vault_storage'),
       );
-      expect(ctrl.value, AccountAvatar.pine);
+      expect(ctrl.value, AccountAvatar.profile01);
       expect(ctrl.saving, isFalse);
       store.onSave = null;
-      await ctrl.save(AccountAvatar.fern);
-      expect(ctrl.value, AccountAvatar.fern);
+      await ctrl.save(AccountAvatar.profile06);
+      expect(ctrl.value, AccountAvatar.profile06);
+    },
+  );
+  test(
+    'storage read failure stays unacknowledged until an explicit write ACK',
+    () async {
+      final store = MemoryAvatarStore()
+        ..onLoad = () async => throw const NativeFailure('vault_storage');
+      final ctrl = AccountAvatarController(store, canUse: () => true);
+      addTearDown(ctrl.dispose);
+      await ctrl.load();
+      expect(ctrl.value, isNull);
+      expect(ctrl.available, isFalse);
+      expect(ctrl.replacementRequired, isTrue);
+
+      await ctrl.save(AccountAvatar.profile15);
+      expect(ctrl.value, AccountAvatar.profile15);
+      expect(ctrl.available, isTrue);
+      expect(ctrl.replacementRequired, isFalse);
+      expect(store.stored, AccountAvatar.profile15);
+    },
+  );
+  test(
+    'replacement write failure and context loss never publish a draft',
+    () async {
+      var allowed = true;
+      final store = MemoryAvatarStore()
+        ..onLoad = () async => throw const NativeFailure('vault_storage');
+      final ctrl = AccountAvatarController(store, canUse: () => allowed);
+      addTearDown(ctrl.dispose);
+      await ctrl.load();
+      store.onSave = (_) async => throw const NativeFailure('vault_storage');
+      await expectLater(
+        ctrl.save(AccountAvatar.profile15),
+        failure('vault_storage'),
+      );
+      expect(ctrl.value, isNull);
+      expect(ctrl.available, isFalse);
+      expect(ctrl.replacementRequired, isTrue);
+
+      final pending = Completer<void>();
+      store.onSave = (_) => pending.future;
+      final saving = ctrl.save(AccountAvatar.profile15);
+      allowed = false;
+      ctrl.invalidate();
+      pending.complete();
+      await expectLater(saving, failure('vault_inactive'));
+      expect(ctrl.value, isNull);
+      expect(ctrl.available, isFalse);
+      expect(ctrl.replacementRequired, isFalse);
     },
   );
   test(
     'hidden or unavailable mode masks base cache and issues no load or write',
     () async {
       var allowed = true;
-      final store = MemoryAvatarStore()..stored = AccountAvatar.fern;
+      final store = MemoryAvatarStore()..stored = AccountAvatar.profile06;
       final ctrl = AccountAvatarController(store, canUse: () => allowed);
       addTearDown(ctrl.dispose);
       await ctrl.load();
-      expect(ctrl.value, AccountAvatar.fern);
+      expect(ctrl.value, AccountAvatar.profile06);
       allowed = false;
       expect(ctrl.value, isNull);
       await ctrl.load();
       await expectLater(
-        ctrl.save(AccountAvatar.pine),
+        ctrl.save(AccountAvatar.profile01),
         failure('vault_unavailable'),
       );
       expect(store.loads, 1);
@@ -215,14 +273,14 @@ void main() {
     final loading = ctrl.load();
     allowed = false;
     ctrl.invalidate();
-    pending.complete(AccountAvatar.fern);
+    pending.complete(AccountAvatar.profile06);
     await loading;
     expect(ctrl.value, isNull);
     allowed = true;
     expect(ctrl.value, isNull);
-    store.onLoad = () async => AccountAvatar.moon;
+    store.onLoad = () async => AccountAvatar.profile03;
     await ctrl.load();
-    expect(ctrl.value, AccountAvatar.moon);
+    expect(ctrl.value, AccountAvatar.profile03);
   });
   test(
     'late save never publishes into a new generation even after return to base',
@@ -233,7 +291,7 @@ void main() {
       addTearDown(ctrl.dispose);
       await ctrl.load();
       store.onSave = (_) => pending.future;
-      final saving = ctrl.save(AccountAvatar.fern);
+      final saving = ctrl.save(AccountAvatar.profile06);
       ctrl.invalidate();
       pending.complete();
       await expectLater(saving, failure('vault_inactive'));
@@ -249,16 +307,16 @@ void main() {
       store.onLoad = () => first.future;
       final ctrl = AccountAvatarController(store, canUse: () => true);
       final old = ctrl.load();
-      store.onLoad = () async => AccountAvatar.moon;
+      store.onLoad = () async => AccountAvatar.profile03;
       await ctrl.load();
-      first.complete(AccountAvatar.fern);
+      first.complete(AccountAvatar.profile06);
       await old;
-      expect(ctrl.value, AccountAvatar.moon);
+      expect(ctrl.value, AccountAvatar.profile03);
       final last = Completer<AccountAvatar?>();
       store.onLoad = () => last.future;
       final late = ctrl.load();
       ctrl.dispose();
-      last.complete(AccountAvatar.pine);
+      last.complete(AccountAvatar.profile01);
       await late;
       expect(ctrl.value, isNull);
     },
@@ -267,7 +325,7 @@ void main() {
     'credential retention retires stale reads and keeps inactive caches masked',
     () async {
       var allowed = true;
-      final store = MemoryAvatarStore()..stored = AccountAvatar.moon;
+      final store = MemoryAvatarStore()..stored = AccountAvatar.profile03;
       final ctrl = AccountAvatarController(store, canUse: () => allowed);
       addTearDown(ctrl.dispose);
       await ctrl.load();
@@ -278,10 +336,10 @@ void main() {
       ctrl.invalidate(preservePresentation: true);
       expect(ctrl.value, isNull);
       allowed = true;
-      expect(ctrl.value, AccountAvatar.moon);
-      pending.complete(AccountAvatar.fern);
+      expect(ctrl.value, AccountAvatar.profile03);
+      pending.complete(AccountAvatar.profile06);
       await stale;
-      expect(ctrl.value, AccountAvatar.moon);
+      expect(ctrl.value, AccountAvatar.profile03);
       expect(store.loads, 2);
       ctrl.invalidate();
       expect(ctrl.value, isNull);

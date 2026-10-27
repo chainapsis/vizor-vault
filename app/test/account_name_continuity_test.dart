@@ -77,7 +77,7 @@ class _Handoffs implements CredentialHandoffEvents {
 class _Rig {
   final boundary = GlobalKey();
   final names = RecordingAccountDisplayNameStore();
-  final avatars = MemoryAvatarStore()..stored = AccountAvatar.fern;
+  final avatars = MemoryAvatarStore()..stored = AccountAvatar.profile06;
   final vault = MemoryVaultService(
     state: VaultState.locked,
     profile: RecoveryProfile.androidStrongBox.wireId,
@@ -370,7 +370,7 @@ void main() {
       expect(r.app.accountNameAvailable, isFalse);
       expect(r.app.accountDisplayName, AccountDisplayName.defaultAccount0);
       expect(r.app.signingAccountLabel, 'Account 0');
-      expect(r.app.accountAvatar, AccountAvatar.fern);
+      expect(r.app.accountAvatar, AccountAvatar.profile06);
       expect(r.nameRow(t), 'Main');
     },
   );

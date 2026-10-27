@@ -50,7 +50,7 @@ class VaultAvatarChannelTest {
         fun call(method: String = "vaultAvatarRead", args: Any? = mapOf("version" to 1)): Reply = Reply().also {
             assertTrue(channel.handle(MethodCall(method, args), it))
         }
-        fun write(id: String = "moon") = call("vaultAvatarWrite", mapOf("version" to 1, "avatar" to id))
+        fun write(id: String = "03") = call("vaultAvatarWrite", mapOf("version" to 1, "avatar" to id))
         fun work() { workers.removeFirst().invoke() }
         fun deliver() { replies.removeFirst().invoke() }
         fun drain() { work(); deliver() }
@@ -62,11 +62,11 @@ class VaultAvatarChannelTest {
         val badReads = listOf(null, emptyMap<String, Any>(), mapOf("version" to true), mapOf("version" to 1L),
             mapOf("version" to 1.0), mapOf("version" to 2), mapOf("version" to 1, "network" to 0))
         badReads.forEach { assertEquals("invalid_argument", f.call(args = it).error) }
-        val badWrites = listOf<Any?>(null, mapOf("version" to 1), mapOf("version" to true, "avatar" to "pine"),
-            mapOf("version" to 1L, "avatar" to "pine"), mapOf("version" to 1, "avatar" to null),
-            mapOf("version" to 1, "avatar" to ""), mapOf("version" to 1, "avatar" to "Pine"),
-            mapOf("version" to 1, "avatar" to "../pine"), mapOf("version" to 1, "avatar" to "https://example.com"),
-            mapOf("version" to 1, "avatar" to "pine", "network" to 0))
+        val badWrites = listOf<Any?>(null, mapOf("version" to 1), mapOf("version" to true, "avatar" to "01"),
+            mapOf("version" to 1L, "avatar" to "01"), mapOf("version" to 1, "avatar" to null),
+            mapOf("version" to 1, "avatar" to ""), mapOf("version" to 1, "avatar" to "00"),
+            mapOf("version" to 1, "avatar" to "../01"), mapOf("version" to 1, "avatar" to "pine"),
+            mapOf("version" to 1, "avatar" to "01", "network" to 0))
         badWrites.forEach { assertEquals("invalid_argument", f.call("vaultAvatarWrite", it).error) }
         assertFalse(f.channel.handle(MethodCall("vaultPresentationRead", mapOf("version" to 1)), Reply()))
         assertEquals(0, f.captures); assertEquals(0, f.stores); assertTrue(f.workers.isEmpty())
@@ -76,7 +76,8 @@ class VaultAvatarChannelTest {
         val f = Fixture()
         val absent = f.call(); f.drain()
         assertEquals(mapOf("version" to 1, "network" to 0, "avatar" to null), absent.value)
-        for (id in listOf("pine", "mountain", "moon", "reeds", "cairn", "fern")) {
+        assertEquals((1..15).map { it.toString().padStart(2, '0') }, VaultAvatarId.entries.map { it.wire })
+        for (id in VaultAvatarId.entries.map { it.wire }) {
             val saved = f.write(id)
             assertEquals(0, saved.count)
             saved.checkAck = { assertEquals(id, f.selected()) }
@@ -92,7 +93,7 @@ class VaultAvatarChannelTest {
     }
 
     @Test fun hiddenReadAndWriteNeverOpenBaseStorageOrInspectInventory() {
-        val f = Fixture(); f.store.writeAvatar(f.identity!!, "pine")
+        val f = Fixture(); f.store.writeAvatar(f.identity!!, "01")
         Files.write(f.directory.resolve("account-avatar"), ByteArray(1024 * 1024))
         f.kind = AndroidPassphraseContextKind.PASSPHRASE
         val read = f.call()
@@ -113,14 +114,14 @@ class VaultAvatarChannelTest {
 
     @Test fun contextSwitchBeforeOrAfterInventoryCannotPublishOrMutateBase() {
         for (afterWork in listOf(false, true)) for (writing in listOf(false, true)) {
-            val f = Fixture(); f.store.writeAvatar(f.identity!!, "pine")
+            val f = Fixture(); f.store.writeAvatar(f.identity!!, "01")
             val result = if (writing) f.write() else f.call()
             if (afterWork) f.work()
             f.kind = AndroidPassphraseContextKind.PASSPHRASE
             if (!afterWork) f.work()
             f.deliver()
             assertEquals("vault_unavailable", result.error); assertNull(result.value)
-            assertEquals("pine", f.selected()); assertEquals(1, result.count)
+            assertEquals("01", f.selected()); assertEquals(1, result.count)
         }
     }
 
@@ -136,10 +137,10 @@ class VaultAvatarChannelTest {
             { it.gate.reserveRemoval().close() },
         )
         for (change in changes) {
-            val f = Fixture(); f.store.writeAvatar(f.identity!!, "fern")
+            val f = Fixture(); f.store.writeAvatar(f.identity!!, "06")
             val result = f.write(); f.work(); change(f); f.deliver()
             assertEquals("vault_unavailable", result.error)
-            assertEquals("fern", f.selected()); assertNull(result.value); assertEquals(1, result.count)
+            assertEquals("06", f.selected()); assertNull(result.value); assertEquals(1, result.count)
         }
     }
 
@@ -158,7 +159,7 @@ class VaultAvatarChannelTest {
     @Test fun absentGenerationBootstrapRequiresUnchangedInventoryAndIdentity() {
         val f = Fixture(bind = false)
         val result = f.write(); assertNull(f.store.openExisting()); f.drain()
-        assertEquals("moon", f.selected()); assertNull(result.error)
+        assertEquals("03", f.selected()); assertNull(result.error)
         val replaced = Fixture(bind = false)
         val stale = replaced.write(); replaced.work(); replaced.store.bindFresh(); replaced.deliver()
         assertEquals("vault_unavailable", stale.error); assertNull(replaced.selected())

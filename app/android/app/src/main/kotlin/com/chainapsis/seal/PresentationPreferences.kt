@@ -223,12 +223,12 @@ internal class AndroidVaultPresentationStore(
         val attributes = try {
             Files.readAttributes(avatarPath, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         } catch (_: NoSuchFileException) { return null }
-        if (!attributes.isRegularFile || attributes.size() !in 1..AvatarCodec.MAX_BYTES.toLong()) {
+        if (!attributes.isRegularFile || attributes.size() !in 1..AvatarCodec.READ_MAX_BYTES.toLong()) {
             throw VaultPresentationStorageException()
         }
         val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
         return Files.newByteChannel(avatarPath, options).use { channel ->
-            val buffer = ByteBuffer.allocate(AvatarCodec.MAX_BYTES + 1)
+            val buffer = ByteBuffer.allocate(AvatarCodec.READ_MAX_BYTES + 1)
             while (buffer.hasRemaining() && channel.read(buffer) > 0) { }
             buffer.flip()
             if (buffer.remaining().toLong() != attributes.size()) throw VaultPresentationStorageException()
@@ -446,13 +446,19 @@ internal class AndroidVaultPresentationStore(
 
     private object AvatarCodec {
         private val magic = "VZAVATR1".toByteArray(StandardCharsets.US_ASCII)
-        const val MAX_BYTES = 8 + 32 + 8 + 32
+        const val BYTES = 8 + 32 + 2 + 32
+        // Bound an invalid public record before decoding. Current writes are
+        // exactly BYTES; a bounded rejected record can still be explicitly
+        // replaced without interpreting or mapping its former identifier.
+        const val READ_MAX_BYTES = 8 + 32 + 8 + 32
         fun encode(identity: VaultPresentationIdentity, avatar: String): ByteArray {
+            require(VaultAvatarId.isValid(avatar))
             val body = magic + identity.generation + avatar.toByteArray(StandardCharsets.US_ASCII)
+            check(body.size == BYTES - 32)
             return body + MessageDigest.getInstance("SHA-256").digest(body)
         }
         fun decode(bytes: ByteArray, identity: VaultPresentationIdentity): String? {
-            if (bytes.size !in 76..MAX_BYTES || !bytes.copyOfRange(0, 8).contentEquals(magic) ||
+            if (bytes.size != BYTES || !bytes.copyOfRange(0, 8).contentEquals(magic) ||
                 !MessageDigest.getInstance("SHA-256").digest(bytes.copyOfRange(0, bytes.size - 32))
                     .contentEquals(bytes.copyOfRange(bytes.size - 32, bytes.size))) throw VaultPresentationStorageException()
             val avatar = bytes.copyOfRange(40, bytes.size - 32).toString(StandardCharsets.US_ASCII)

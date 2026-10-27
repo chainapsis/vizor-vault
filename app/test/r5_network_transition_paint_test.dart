@@ -158,7 +158,7 @@ void main() {
             );
             final passphrase = PassphraseFake();
             final names = _Names();
-            final avatars = MemoryAvatarStore()..stored = AccountAvatar.fern;
+            final avatars = MemoryAvatarStore()..stored = AccountAvatar.profile06;
             final app = AppController(
               signer,
               vaultService: vault,
@@ -189,7 +189,7 @@ void main() {
             );
             await tester.pumpAndSettle();
             expect(_row(tester, 'Name').value, 'Travel');
-            expect(_row(tester, 'Profile image').value, 'Fern');
+            expect(_row(tester, 'Profile image').value, 'Profile 06');
             final idleGeometry = _accountGeometry(tester);
 
             final inventoryReply = Completer<VaultInventory>();
@@ -256,7 +256,7 @@ void main() {
                 await tester.pump(const Duration(milliseconds: 16));
                 _expectTransitionPaint(tester, app, idleGeometry);
                 nameReply.complete(AccountDisplayName.fromLocalInput('Target'));
-                avatarReply.complete(AccountAvatar.moon);
+                avatarReply.complete(AccountAvatar.profile03);
             }
 
             for (var frame = 0; frame < 20 && !completed; frame++) {
@@ -278,7 +278,7 @@ void main() {
 
             if (outcome == _Outcome.success) {
               expect(_row(tester, 'Name').value, 'Target');
-              expect(_row(tester, 'Profile image').value, 'Moon');
+              expect(_row(tester, 'Profile image').value, 'Profile 03');
             } else if (outcome == _Outcome.presentationFailure) {
               expect(_row(tester, 'Name').value, 'Travel');
               expect(
@@ -287,7 +287,7 @@ void main() {
               );
             } else {
               expect(_row(tester, 'Name').value, 'Travel');
-              expect(_row(tester, 'Profile image').value, 'Fern');
+              expect(_row(tester, 'Profile image').value, 'Profile 06');
             }
             if (outcome != _Outcome.presentationFailure) {
               expect(_accountGeometry(tester), idleGeometry);
@@ -329,9 +329,9 @@ void _expectTransitionPaint(
   expect(find.text('Create or restore your wallet first.'), findsNothing);
   expect(find.text('No wallet'), findsNothing);
   expect(find.text('Travel'), findsNothing);
-  expect(find.text('Fern'), findsNothing);
+  expect(find.text('Profile 06'), findsNothing);
   expect(find.text('Target'), findsNothing);
-  expect(find.text('Moon'), findsNothing);
+  expect(find.text('Profile 03'), findsNothing);
   final toggle = tester.widget<SwitchListTile>(
     find.byKey(const ValueKey('testnet-switch')),
   );
