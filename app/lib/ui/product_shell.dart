@@ -790,17 +790,19 @@ class HomeScreen extends StatelessWidget {
           child: HazeScopeLine(
             labels: [
               controller.hasLockedVault
-                  ? (controller.homeAccountLabel ?? AppCopy.walletUnavailable).replaceAll(
-                      ShellCopy.account0,
-                      ShellCopy.account0NonBreaking,
-                    )
+                  ? (controller.homeAccountLabel ?? AppCopy.walletUnavailable)
+                        .replaceAll(
+                          ShellCopy.account0,
+                          ShellCopy.account0NonBreaking,
+                        )
                   : ShellCopy.noWallet,
               signerNetworkState.signerNetworkLabel,
               if (controller.hasLockedVault && controller.homeAccessUnavailable)
                 ShellCopy.accessUnavailable,
             ],
             cautionLabels: {
-              if (kSignerNetwork == 'testnet') signerNetworkState.signerNetworkLabel,
+              if (kSignerNetwork == 'testnet')
+                signerNetworkState.signerNetworkLabel,
               if (controller.homeAccessUnavailable) ShellCopy.accessUnavailable,
             },
           ),
@@ -1406,7 +1408,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _group(context, ShellCopy.account, [
             HazeSettingsRow(
               label: ShellCopy.name,
-              value: networkPaintPending ? ShellCopy.networkTransitionPlaceholder : visuals.name,
+              value: networkPaintPending
+                  ? ShellCopy.networkTransitionPlaceholder
+                  : visuals.name,
               showChevron: visuals.nameAction,
               onTap:
                   controller.busy ||
@@ -1428,7 +1432,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ? ShellCopy.unavailable
                         : ShellCopy.noWallet
                   : controller.accountAvatars.available
-                  ? controller.accountAvatar?.label ?? ShellCopy.defaultProfileImage
+                  ? controller.accountAvatar?.label ??
+                        ShellCopy.defaultProfileImage
                   : controller.accountAvatars.loading
                   ? ShellCopy.loading
                   : ShellCopy.imageUnavailableTapToRetry,
@@ -1634,11 +1639,12 @@ final class _SettingsVisuals {
           : controller.accountNameAvailable
           ? controller.accountDisplayName.customLabel ?? ShellCopy.account0
           : (controller.settingsAccountNamePresentation == null
-                  ? null
-                  : controller.settingsAccountNamePresentation!.customLabel ?? ModelCopy.account0) ??
-              (controller.hasLockedVault
-                  ? ShellCopy.couldnTLoadTapToRetry
-                  : ShellCopy.noWallet);
+                    ? null
+                    : controller.settingsAccountNamePresentation!.customLabel ??
+                          ModelCopy.account0) ??
+                (controller.hasLockedVault
+                    ? ShellCopy.couldnTLoadTapToRetry
+                    : ShellCopy.noWallet);
 
   final bool hasVault,
       passphraseSelected,

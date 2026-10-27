@@ -218,7 +218,9 @@ void main() {
       expect(app.stage, AppStage.shell);
       expect(find.text('Ready to sign'), findsOneWidget);
       expect(
-        find.text(AppCopy.message(AppController.applicationSettingsFailureMessage)),
+        find.text(
+          AppCopy.message(AppController.applicationSettingsFailureMessage),
+        ),
         findsOneWidget,
       );
       await capture('application-settings-failed-home', ['Scan request']);

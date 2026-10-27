@@ -56,10 +56,9 @@ void main() {
     testWidgets(
       '$brightness enabled outlined controls use their outline role',
       (tester) async {
-        final expected =
-            brightness == Brightness.dark
-                ? AppColors.darkControlOutline
-                : AppColors.lightControlOutline;
+        final expected = brightness == Brightness.dark
+            ? AppColors.darkControlOutline
+            : AppColors.lightControlOutline;
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(brightness),
@@ -149,13 +148,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
-        builder:
-            (context, child) => MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(textScaler: const TextScaler.linear(2)),
-              child: child!,
-            ),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
         home: Scaffold(
           body: SafeArea(
             child: HazePage(

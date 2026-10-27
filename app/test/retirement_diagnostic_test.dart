@@ -166,7 +166,10 @@ void main() {
       );
       await app.launchRetirement();
       expect(retirement.cancellations, isEmpty);
-      expect(AppCopy.optional(app.retirementMessage), contains('Removal cancelled.'));
+      expect(
+        AppCopy.optional(app.retirementMessage),
+        contains('Removal cancelled.'),
+      );
       expect(app.canLaunchRetirement, isTrue);
       expect(app.inventory?.state, VaultState.locked);
       expect(app.custodyFault, isNull);

@@ -1,4 +1,5 @@
 import 'package:vault/ui/copy/model_copy.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -195,7 +196,10 @@ void main() {
       await _settle();
 
       expect(rig.app.stage, AppStage.storageBlocked);
-      expect(rig.app.storageProblem.title, 'This step could not be closed safely');
+      expect(
+        rig.app.storageProblem.title,
+        'This step could not be closed safely',
+      );
     },
   );
 

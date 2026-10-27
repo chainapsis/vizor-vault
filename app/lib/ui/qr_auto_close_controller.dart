@@ -44,12 +44,9 @@ final class QrAutoCloseController extends ChangeNotifier {
       final observed = await _service.read();
       if (_disposed || epoch != _epoch) return;
       preference = observed;
-      message =
-          observed.retryRequired
-              ? const ControllerMessage(
-                ControllerMessageCode.qrSettingUnconfirmed,
-              )
-              : null;
+      message = observed.retryRequired
+          ? const ControllerMessage(ControllerMessageCode.qrSettingUnconfirmed)
+          : null;
     } catch (_) {
       if (!_disposed && epoch == _epoch) {
         preference = null;

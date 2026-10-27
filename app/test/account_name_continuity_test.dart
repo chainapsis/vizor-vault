@@ -382,7 +382,10 @@ void main() {
       await r.pause(t);
       await r.resume(t);
       expect(r.nameRow(t), 'Account 0');
-      expect(r.app.settingsAccountNamePresentation, AccountDisplayName.defaultAccount0);
+      expect(
+        r.app.settingsAccountNamePresentation,
+        AccountDisplayName.defaultAccount0,
+      );
       expect(r.app.accountNameAvailable, isFalse);
       expect(r.names.loads, 1);
     },
@@ -394,7 +397,10 @@ void main() {
       await r.mount(t);
       await r.pause(t);
       await r.resume(t);
-      expect(r.app.settingsAccountNamePresentation, AccountDisplayName.fromLocalInput('Main'));
+      expect(
+        r.app.settingsAccountNamePresentation,
+        AccountDisplayName.fromLocalInput('Main'),
+      );
       r.app.onLifecycle(AppLifecycleState.paused);
       await t.pump();
       expect(r.app.settingsAccountNamePresentation, isNull);

@@ -647,7 +647,9 @@ void main() {
       expect(app.stage, AppStage.shell);
       expect(app.section, AppSection.home);
       expect(
-        find.text(AppCopy.message(AppController.applicationSettingsFailureMessage)),
+        find.text(
+          AppCopy.message(AppController.applicationSettingsFailureMessage),
+        ),
         findsOneWidget,
       );
       expect(

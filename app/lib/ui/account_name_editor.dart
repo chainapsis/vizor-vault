@@ -50,8 +50,10 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
   String? _error;
 
   bool get _busy => _saving || widget.controller.busy;
-  String get _counter =>
-      ScreenCopy.accountNameCounter(_text.text.runes.length, AccountDisplayName.maximumCodePoints);
+  String get _counter => ScreenCopy.accountNameCounter(
+    _text.text.runes.length,
+    AccountDisplayName.maximumCodePoints,
+  );
 
   @override
   void initState() {
@@ -148,8 +150,10 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
               _counter,
               key: const ValueKey('account-name-counter'),
               style: Theme.of(context).textTheme.bodySmall,
-              semanticsLabel:
-                  ScreenCopy.accountNameCounterSemantics(_text.text.runes.length, AccountDisplayName.maximumCodePoints),
+              semanticsLabel: ScreenCopy.accountNameCounterSemantics(
+                _text.text.runes.length,
+                AccountDisplayName.maximumCodePoints,
+              ),
             ),
           ),
         ),

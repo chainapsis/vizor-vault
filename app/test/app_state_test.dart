@@ -3,27 +3,24 @@ import 'package:vault/ui/app_state.dart';
 import 'package:vault/ui/private_operation.dart';
 
 void main() {
-  test(
-    'removal guidance returns to its exact public source and cannot escape a fault',
-    () {
-      final state = AppState(AppStage.retirement);
-      expect(
-        state.dispatch(AppEvent.openRecoveryGuide, from: state.stamp),
-        isTrue,
-      );
-      final guide = state.stamp;
-      expect(state.dispatch(AppEvent.closeRemovalGuide, from: guide), isTrue);
-      expect(state.stage, AppStage.retirement);
-      expect(
-        state.dispatch(AppEvent.openRecoveryGuide, from: state.stamp),
-        isTrue,
-      );
-      final next = state.stamp;
-      expect(state.dispatch(AppEvent.storageFault, from: next), isTrue);
-      expect(state.dispatch(AppEvent.closeRemovalGuide, from: next), isFalse);
-      expect(state.stage, AppStage.storageBlocked);
-    },
-  );
+  test('removal guidance returns to its exact public source and cannot escape a fault', () {
+    final state = AppState(AppStage.retirement);
+    expect(
+      state.dispatch(AppEvent.openRecoveryGuide, from: state.stamp),
+      isTrue,
+    );
+    final guide = state.stamp;
+    expect(state.dispatch(AppEvent.closeRemovalGuide, from: guide), isTrue);
+    expect(state.stage, AppStage.retirement);
+    expect(
+      state.dispatch(AppEvent.openRecoveryGuide, from: state.stamp),
+      isTrue,
+    );
+    final next = state.stamp;
+    expect(state.dispatch(AppEvent.storageFault, from: next), isTrue);
+    expect(state.dispatch(AppEvent.closeRemovalGuide, from: next), isFalse);
+    expect(state.stage, AppStage.storageBlocked);
+  });
 
   test('only cold construction can enter loading', () {
     for (final source in AppStage.values) {

@@ -431,10 +431,9 @@ class RequestController extends ChangeNotifier {
     expectedFragments = 0;
     this.message = message;
     if (current == null) {
-      phase =
-          _cleanupFault || _custodyFault != null
-              ? RequestPhase.blocked
-              : RequestPhase.idle;
+      phase = _cleanupFault || _custodyFault != null
+          ? RequestPhase.blocked
+          : RequestPhase.idle;
       _notify();
       return Future<void>.value();
     }
@@ -459,10 +458,9 @@ class RequestController extends ChangeNotifier {
     }
     if (identical(_operation, current)) _operation = null;
     _custodyFault ??= current.terminalFault;
-    phase =
-        _cleanupFault || _custodyFault != null
-            ? RequestPhase.blocked
-            : RequestPhase.idle;
+    phase = _cleanupFault || _custodyFault != null
+        ? RequestPhase.blocked
+        : RequestPhase.idle;
     if (_cleanupFault) message = cleanupMessage;
     _notify();
     done.complete();
@@ -485,20 +483,18 @@ class RequestController extends ChangeNotifier {
     if (failure is NativeFailure && failure.code == 'vault_storage') {
       _cleanupFault = true;
     }
-    phase =
-        _cleanupFault || _custodyFault != null
-            ? RequestPhase.blocked
-            : RequestPhase.idle;
-    message =
-        _cleanupFault
-            ? cleanupMessage
-            : _custodyFault != null
-            ? const ControllerMessage(
-              ControllerMessageCode.protectedVaultAccessFailed,
-            )
-            : const ControllerMessage(
-              ControllerMessageCode.authenticationCancelled,
-            );
+    phase = _cleanupFault || _custodyFault != null
+        ? RequestPhase.blocked
+        : RequestPhase.idle;
+    message = _cleanupFault
+        ? cleanupMessage
+        : _custodyFault != null
+        ? const ControllerMessage(
+            ControllerMessageCode.protectedVaultAccessFailed,
+          )
+        : const ControllerMessage(
+            ControllerMessageCode.authenticationCancelled,
+          );
     _notify();
   }
 

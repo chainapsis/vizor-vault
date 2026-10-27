@@ -1,4 +1,5 @@
 import 'copy/screen_copy.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -115,9 +116,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(
-            ScreenCopy.profileImagesUnavailable,
-          ),
+          const Text(ScreenCopy.profileImagesUnavailable),
           const SizedBox(height: 16),
           HazeButton(
             label: ScreenCopy.close,

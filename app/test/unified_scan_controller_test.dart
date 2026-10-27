@@ -80,12 +80,11 @@ UnifiedScanEvent _event(
   'handle': handle ?? session.handle,
   'generation': generation ?? session.generation,
   'phase': phase,
-  'result':
-      phase == 'unsupported'
-          ? {'code': guidanceCode, 'detectedNetwork': detectedNetwork}
-          : phase == 'error'
-          ? {'code': errorCode}
-          : {'lifetime': _lifetime(timed, remaining)},
+  'result': phase == 'unsupported'
+      ? {'code': guidanceCode, 'detectedNetwork': detectedNetwork}
+      : phase == 'error'
+      ? {'code': errorCode}
+      : {'lifetime': _lifetime(timed, remaining)},
 });
 
 final class _Camera implements CameraService {
@@ -205,11 +204,7 @@ final class _Service implements UnifiedScanService {
     passiveOwner = true;
     selectionAckProcessed = false;
     session = _session(id, timed: timed);
-    selection = _selection(
-      session,
-      timed: timed,
-      requestState: requestState,
-    );
+    selection = _selection(session, timed: timed, requestState: requestState);
     return session;
   }
 
@@ -410,10 +405,9 @@ void main() {
       expect(
         value.controller.phase,
         UnifiedScanPhase.scanning,
-        reason:
-            value.controller.message == null
-                ? null
-                : controllerMessageText(value.controller.message!),
+        reason: value.controller.message == null
+            ? null
+            : controllerMessageText(value.controller.message!),
       );
       value.service.eventsController.add(
         _event(value.service.session, 'candidate'),
@@ -551,32 +545,35 @@ void main() {
     expect(value.service.maxSelectedReadsInFlight, 1);
   });
 
-  test('selected mailbox rereads on resume and cleans up on background', () async {
-    final value = rig();
-    await value.controller.start();
-    value.service.eventsController.add(
-      _event(value.service.session, 'candidate'),
-    );
-    await _flush();
-    expect(value.service.selectedReads, 2);
+  test(
+    'selected mailbox rereads on resume and cleans up on background',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+      expect(value.service.selectedReads, 2);
 
-    value.controller.onLifecycle(AppLifecycleState.inactive);
-    await _flush();
-    expect(value.service.selectedReads, 2);
-    expect(value.prepared.single.cleanups, 0);
+      value.controller.onLifecycle(AppLifecycleState.inactive);
+      await _flush();
+      expect(value.service.selectedReads, 2);
+      expect(value.prepared.single.cleanups, 0);
 
-    value.service.selectedRevision = 2;
-    value.controller.onLifecycle(AppLifecycleState.resumed);
-    await _flush();
-    expect(value.service.selectedReads, 3);
-    expect(value.prepared.single.cleanups, 0);
+      value.service.selectedRevision = 2;
+      value.controller.onLifecycle(AppLifecycleState.resumed);
+      await _flush();
+      expect(value.service.selectedReads, 3);
+      expect(value.prepared.single.cleanups, 0);
 
-    value.controller.onLifecycle(AppLifecycleState.paused);
-    await _flush();
-    expect(value.prepared.single.cleanups, 1);
-    expect(value.prepared.single.cleanupArguments, [isNull]);
-    expect(value.service.cancels, isEmpty);
-  });
+      value.controller.onLifecycle(AppLifecycleState.paused);
+      await _flush();
+      expect(value.prepared.single.cleanups, 1);
+      expect(value.prepared.single.cleanupArguments, [isNull]);
+      expect(value.service.cancels, isEmpty);
+    },
+  );
 
   test(
     'selected read forwards only the exact typed failure to cleanup',
@@ -632,60 +629,66 @@ void main() {
     expect(value.controller.canStart, isTrue);
   });
 
-  test('settled request during post-commit read retires only the wrapper', () async {
-    final value = rig();
-    value.service.selectionReceipt = Completer<void>();
-    await value.controller.start();
-    value.service.eventsController.add(
-      _event(value.service.session, 'candidate'),
-    );
-    await _flush();
-    expect(value.service.selectedReads, 1);
+  test(
+    'settled request during post-commit read retires only the wrapper',
+    () async {
+      final value = rig();
+      value.service.selectionReceipt = Completer<void>();
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
+      expect(value.service.selectedReads, 1);
 
-    value.service.selectedReadGate = Completer<void>();
-    value.service.selectionReceipt!.complete();
-    await _flush();
-    expect(value.service.selectedReads, 2);
-    expect(value.service.selectedReadsInFlight, 1);
+      value.service.selectedReadGate = Completer<void>();
+      value.service.selectionReceipt!.complete();
+      await _flush();
+      expect(value.service.selectedReads, 2);
+      expect(value.service.selectedReadsInFlight, 1);
 
-    value.prepared.single.active = false;
-    value.service.selectedReadGate!.complete();
-    await _flush(8);
+      value.prepared.single.active = false;
+      value.service.selectedReadGate!.complete();
+      await _flush(8);
 
-    expect(value.prepared.single.cleanups, 0);
-    expect(value.controller.hasOwner, isFalse);
-    expect(value.controller.canStart, isTrue);
-  });
+      expect(value.prepared.single.cleanups, 0);
+      expect(value.controller.hasOwner, isFalse);
+      expect(value.controller.canStart, isTrue);
+    },
+  );
 
-  test('selected terminal preserves its first code and cleans up once', () async {
-    final value = rig();
-    await value.controller.start();
-    value.service.eventsController.add(
-      _event(value.service.session, 'candidate'),
-    );
-    await _flush();
+  test(
+    'selected terminal preserves its first code and cleans up once',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'candidate'),
+      );
+      await _flush();
 
-    value.service
-      ..selectedPhase = 'error'
-      ..selectedCode = 'denied'
-      ..selectedRevision = 2;
-    value.service.emitSelectedHint();
-    await _flush(8);
-    expect(value.prepared.single.terminalCode, 'denied');
-    expect(value.service.consumedRevisions, [2]);
-    expect(value.prepared.single.cleanups, 1);
+      value.service
+        ..selectedPhase = 'error'
+        ..selectedCode = 'denied'
+        ..selectedRevision = 2;
+      value.service.emitSelectedHint();
+      await _flush(8);
+      expect(value.prepared.single.terminalCode, 'denied');
+      expect(value.service.consumedRevisions, [2]);
+      expect(value.prepared.single.cleanups, 1);
 
-    final reads = value.service.selectedReads;
-    value.service
-      ..selectedPhase = 'revoked'
-      ..selectedCode = 'cancelled'
-      ..selectedRevision = 3;
-    value.service.emitSelectedHint();
-    await _flush();
-    expect(value.service.selectedReads, reads);
-    expect(value.prepared.single.terminalCode, 'denied');
-    expect(value.prepared.single.cleanups, 1);
-  });
+      final reads = value.service.selectedReads;
+      value.service
+        ..selectedPhase = 'revoked'
+        ..selectedCode = 'cancelled'
+        ..selectedRevision = 3;
+      value.service.emitSelectedHint();
+      await _flush();
+      expect(value.service.selectedReads, reads);
+      expect(value.prepared.single.terminalCode, 'denied');
+      expect(value.prepared.single.cleanups, 1);
+    },
+  );
 
   for (final terminal in <({String name, String phase, String code})>[
     (name: 'denied', phase: 'error', code: 'denied'),
@@ -919,19 +922,11 @@ void main() {
             'resource_limit',
           );
           value.service.eventsController.add(
-            _event(
-              value.service.session,
-              'error',
-              errorCode: 'resource_limit',
-            ),
+            _event(value.service.session, 'error', errorCode: 'resource_limit'),
           );
         } else {
           value.service.eventsController.add(
-            _event(
-              value.service.session,
-              'error',
-              errorCode: 'resource_limit',
-            ),
+            _event(value.service.session, 'error', errorCode: 'resource_limit'),
           );
           await _flush();
           expect(
@@ -943,10 +938,7 @@ void main() {
           );
         }
         await _flush();
-        expect(
-          value.controller.terminalFailure?.supportCode,
-          'resource_limit',
-        );
+        expect(value.controller.terminalFailure?.supportCode, 'resource_limit');
 
         hiddenFrameGate.complete();
         await _flush();
@@ -1030,42 +1022,37 @@ void main() {
     );
   }
 
-  test(
-    'privacy cleanup stays notice-free through lifecycle and late cancelled failures',
-    () async {
-      final hiddenFrameGate = Completer<void>();
-      final value = rig(hiddenFrameGate: hiddenFrameGate);
-      value.service.hiddenReply = Completer<UnifiedScanSelection>();
-      await value.controller.start();
-      value.service.eventsController.add(
-        _event(value.service.session, 'candidate'),
-      );
-      await _flush();
+  test('privacy cleanup stays notice-free through lifecycle and late cancelled failures', () async {
+    final hiddenFrameGate = Completer<void>();
+    final value = rig(hiddenFrameGate: hiddenFrameGate);
+    value.service.hiddenReply = Completer<UnifiedScanSelection>();
+    await value.controller.start();
+    value.service.eventsController.add(
+      _event(value.service.session, 'candidate'),
+    );
+    await _flush();
 
-      value.service.privacyController.add(value.service.session.id);
-      await _flush();
-      expect(value.log, contains('hidden-frame'));
-      value.controller.onLifecycle(AppLifecycleState.inactive);
-      value.controller.onLifecycle(AppLifecycleState.paused);
+    value.service.privacyController.add(value.service.session.id);
+    await _flush();
+    expect(value.log, contains('hidden-frame'));
+    value.controller.onLifecycle(AppLifecycleState.inactive);
+    value.controller.onLifecycle(AppLifecycleState.paused);
 
-      value.service.hiddenReply!.completeError(
-        const NativeFailure('cancelled'),
-      );
-      value.service.eventsController.add(
-        _event(value.service.session, 'error', errorCode: 'cancelled'),
-      );
-      await _flush();
-      expect(value.controller.terminalFailure, isNull);
+    value.service.hiddenReply!.completeError(const NativeFailure('cancelled'));
+    value.service.eventsController.add(
+      _event(value.service.session, 'error', errorCode: 'cancelled'),
+    );
+    await _flush();
+    expect(value.controller.terminalFailure, isNull);
 
-      hiddenFrameGate.complete();
-      await _flush();
+    hiddenFrameGate.complete();
+    await _flush();
 
-      expect(value.controller.phase, UnifiedScanPhase.idle);
-      expect(value.controller.terminalFailure, isNull);
-      expect(value.service.cancels, [value.service.session.id]);
-      expect(value.service.cancelledHidden, [value.service.session.id]);
-    },
-  );
+    expect(value.controller.phase, UnifiedScanPhase.idle);
+    expect(value.controller.terminalFailure, isNull);
+    expect(value.service.cancels, [value.service.session.id]);
+    expect(value.service.cancelledHidden, [value.service.session.id]);
+  });
 
   test('unknown failure text is normalized instead of exposed', () async {
     final value = rig();

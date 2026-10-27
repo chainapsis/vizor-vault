@@ -6,11 +6,14 @@ abstract final class ScreenCopy {
   // Theme and local profile presentation.
   static const accountNameTitle = 'Account name';
   static const profileImage = 'Profile image';
-  static const profileImageSaveFailed = 'Profile image could not be saved. Try again.';
-  static const profileImagesUnavailable = 'Profile images are unavailable in this wallet. Close this sheet to continue.';
+  static const profileImageSaveFailed =
+      'Profile image could not be saved. Try again.';
+  static const profileImagesUnavailable =
+      'Profile images are unavailable in this wallet. Close this sheet to continue.';
   static const theme = 'Theme';
   static const savingTheme = 'Saving theme';
-  static String accountNameCounterSemantics(int count, int maximum) => '$count of $maximum characters';
+  static String accountNameCounterSemantics(int count, int maximum) =>
+      '$count of $maximum characters';
 
   // Common actions and labels.
   static const back = 'Back';

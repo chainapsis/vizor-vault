@@ -19,12 +19,11 @@ import 'support/passphrase_fakes.dart';
 
 void main() {
   setUpAll(() async {
-    final geist =
-        FontLoader('Geist')
-          ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
-          ..addFont(rootBundle.load('assets/fonts/Geist-Medium.ttf'))
-          ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'))
-          ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
+    final geist = FontLoader('Geist')
+      ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Geist-Medium.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
     final icons = FontLoader('MaterialIcons')
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     await Future.wait([geist.load(), icons.load()]);
@@ -35,8 +34,9 @@ void main() {
         'retirement native handoff in ${brightness.name}, compact=$compact',
         (tester) async {
           tester.view.devicePixelRatio = 1;
-          tester.view.physicalSize =
-              compact ? const Size(320, 720) : const Size(390, 844);
+          tester.view.physicalSize = compact
+              ? const Size(320, 720)
+              : const Size(390, 844);
           addTearDown(tester.view.resetDevicePixelRatio);
           addTearDown(tester.view.resetPhysicalSize);
           final signer = VaultController(CustodyObservationNative());
@@ -66,13 +66,12 @@ void main() {
                 child: MaterialApp(
                   debugShowCheckedModeBanner: false,
                   theme: buildAppTheme(brightness),
-                  builder:
-                      (context, child) => MediaQuery(
-                        data: MediaQuery.of(context).copyWith(
-                          textScaler: TextScaler.linear(compact ? 2 : 1),
-                        ),
-                        child: child!,
-                      ),
+                  builder: (context, child) => MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(textScaler: TextScaler.linear(compact ? 2 : 1)),
+                    child: child!,
+                  ),
                   home: ProductShell(controller: app),
                 ),
               ),

@@ -1,4 +1,5 @@
 import 'package:vault/ui/copy/app_messages.dart';
+
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';

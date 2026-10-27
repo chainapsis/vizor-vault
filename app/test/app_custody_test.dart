@@ -1,4 +1,5 @@
 import 'package:vault/ui/copy/vault_copy.dart';
+
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';

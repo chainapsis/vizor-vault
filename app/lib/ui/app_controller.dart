@@ -274,7 +274,9 @@ class AppController extends ChangeNotifier {
     accountAvatars = AccountAvatarController(
       accountAvatarStore ?? PlatformAccountAvatarStore(),
       canUse: () =>
-          !_disposed && _active && hasLockedVault &&
+          !_disposed &&
+          _active &&
+          hasLockedVault &&
           _walletContext == WalletContextKind.base,
     )..addListener(_forwardAccountNameChange);
     signer.addListener(_forwardSignerChange);
@@ -676,8 +678,7 @@ class AppController extends ChangeNotifier {
   var _inventoryEpoch = 0;
   var _accountNameEpoch = 0;
   var _accountNameAvailable = false;
-  ({AccountDisplayName name, int networkEpoch})?
-      _settingsNamePresentation;
+  ({AccountDisplayName name, int networkEpoch})? _settingsNamePresentation;
   VaultSetupMetadata? setupMetadata;
   bool setupMetadataKnown = false;
   bool connectionIntroductionPending = false;
@@ -729,8 +730,11 @@ class AppController extends ChangeNotifier {
       _walletContext != WalletContextKind.unavailable;
   AccountAvatar? get accountAvatar => accountAvatars.value;
   bool get canEditAccountAvatar =>
-      !busy && !accountNames.busy && !accountAvatars.saving &&
-      stage == AppStage.shell && accountAvatars.allowed;
+      !busy &&
+      !accountNames.busy &&
+      !accountAvatars.saving &&
+      stage == AppStage.shell &&
+      accountAvatars.allowed;
 
   Future<void> refreshAccountAvatar() async {
     if (canEditAccountAvatar) await accountAvatars.load();
@@ -739,13 +743,22 @@ class AppController extends ChangeNotifier {
   /// Acknowledged Settings paint only; never an edit or signing admission.
   AccountDisplayName? get settingsAccountNamePresentation {
     final snapshot = _settingsNamePresentation;
-    if (snapshot == null || _disposed || !_active ||
-        stage != AppStage.shell || !hasLockedVault ||
+    if (snapshot == null ||
+        _disposed ||
+        !_active ||
+        stage != AppStage.shell ||
+        !hasLockedVault ||
         _walletContext != WalletContextKind.base ||
         snapshot.networkEpoch != signerNetworkState.epoch ||
-        accountNames.busy || inventoryBusy || networkBusy ||
-        passphraseBusy || recoveryBusy || _retirementAttempt != null ||
-        custodyFault != null || _setupCleanupFault || _establishedInventoryFault) {
+        accountNames.busy ||
+        inventoryBusy ||
+        networkBusy ||
+        passphraseBusy ||
+        recoveryBusy ||
+        _retirementAttempt != null ||
+        custodyFault != null ||
+        _setupCleanupFault ||
+        _establishedInventoryFault) {
       return null;
     }
     return snapshot.name;
@@ -1982,16 +1995,27 @@ class AppController extends ChangeNotifier {
       _invalidateAccountName(
         preserveHomePresentation: true,
         preserveAvatarPresentation:
-            credentialPause && !actualBackground &&
+            credentialPause &&
+            !actualBackground &&
             _walletContext == WalletContextKind.base &&
-            !passphraseBusy && !recoveryBusy && _retirementAttempt == null &&
-            custodyFault == null && !_setupCleanupFault,
+            !passphraseBusy &&
+            !recoveryBusy &&
+            _retirementAttempt == null &&
+            custodyFault == null &&
+            !_setupCleanupFault,
         preserveSettingsNamePresentation:
-            credentialPause && !actualBackground && stage == AppStage.shell &&
+            credentialPause &&
+            !actualBackground &&
+            stage == AppStage.shell &&
             _walletContext == WalletContextKind.base &&
-            !networkBusy && !inventoryBusy && !accountNames.busy &&
-            !passphraseBusy && !recoveryBusy && _retirementAttempt == null &&
-            custodyFault == null && !_setupCleanupFault,
+            !networkBusy &&
+            !inventoryBusy &&
+            !accountNames.busy &&
+            !passphraseBusy &&
+            !recoveryBusy &&
+            _retirementAttempt == null &&
+            custodyFault == null &&
+            !_setupCleanupFault,
       );
       if (!networkBusy &&
           !qrAutoClose.hasCredentialHandoff &&

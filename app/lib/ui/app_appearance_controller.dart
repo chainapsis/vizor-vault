@@ -1,5 +1,6 @@
 import 'copy/app_messages.dart';
 import 'copy/model_copy.dart';
+
 import 'package:flutter/material.dart';
 
 import '../data/app_appearance.dart';
@@ -23,7 +24,8 @@ final class AppAppearanceController extends ChangeNotifier {
     AppAppearance.light => ThemeMode.light,
     AppAppearance.dark => ThemeMode.dark,
   };
-  static String labelFor(AppAppearance value) => ModelCopy.appAppearanceLabel(value);
+  static String labelFor(AppAppearance value) =>
+      ModelCopy.appAppearanceLabel(value);
 
   Future<void> load() async {
     if (_busy || _loaded || _disposed) return;

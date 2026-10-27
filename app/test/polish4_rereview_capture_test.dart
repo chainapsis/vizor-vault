@@ -850,9 +850,7 @@ void main() {
         if (refusal.id == 'ordinary-wrong-network') {
           expect(
             controllerMessageText(rig.app.requests.message!),
-            controllerMessageText(
-              SharedRequestController.wrongNetworkMessage,
-            ),
+            controllerMessageText(SharedRequestController.wrongNetworkMessage),
           );
           expect(
             controllerMessageText(rig.app.requests.message!),

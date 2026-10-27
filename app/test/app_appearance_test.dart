@@ -1,5 +1,6 @@
 import 'package:vault/ui/copy/app_copy.dart';
 import 'package:vault/ui/copy/app_messages.dart';
+
 import 'dart:async';
 import 'dart:ui' show SemanticsAction, Tristate;
 
@@ -128,7 +129,10 @@ void main() {
       expect(await controller.select(AppAppearance.dark), isFalse);
       expect(controller.value, AppAppearance.light);
       expect(controller.message, AppMessage.appearanceSaveFailed);
-      expect(AppCopy.optional(controller.message), 'Theme could not be saved. Try again.');
+      expect(
+        AppCopy.optional(controller.message),
+        'Theme could not be saved. Try again.',
+      );
       store.fails = false;
       expect(await controller.select(AppAppearance.dark), isTrue);
       expect(controller.message, isNull);

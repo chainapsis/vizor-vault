@@ -28,11 +28,12 @@ abstract final class ModelCopy {
     AccountAvatar.cairn => 'Cairn',
     AccountAvatar.fern => 'Fern',
   };
-  static String appAppearanceLabel(AppAppearance appearance) => switch (appearance) {
-    AppAppearance.system => 'System',
-    AppAppearance.light => 'Light',
-    AppAppearance.dark => 'Dark',
-  };
+  static String appAppearanceLabel(AppAppearance appearance) =>
+      switch (appearance) {
+        AppAppearance.system => 'System',
+        AppAppearance.light => 'Light',
+        AppAppearance.dark => 'Dark',
+      };
 
   static const account0 = 'Account 0';
 

@@ -431,16 +431,13 @@ void main() {
       expect(result.isClosed, isTrue);
       expect(service.acknowledgements, [unified.session.id]);
       expect(service.retiring, isEmpty);
-      expect(
-        unified.presentationAcknowledgements,
-        [
-          (
-            id: unified.session.id,
-            handle: unified.selected.selectedHandle,
-            selection: 'address',
-          ),
-        ],
-      );
+      expect(unified.presentationAcknowledgements, [
+        (
+          id: unified.session.id,
+          handle: unified.selected.selectedHandle,
+          selection: 'address',
+        ),
+      ]);
       expect(vault.inspections, 1);
       expect(native.calls, isEmpty);
     },

@@ -294,33 +294,30 @@ void main() {
     },
   );
 
-  test(
-    'lazy round source keeps caller-owned frames and erases a closed late reply',
-    () async {
-      service.presentationFrame = {'size': 21, 'modules': '1' * 441};
-      final descriptor = await response();
-      final source = SharedResponseFrameSource(
-        service: service,
-        response: descriptor,
-      );
-      final first = await source.load(0);
-      final second = await source.load(1);
-      expect(first.isDark(0, 0), isTrue);
-      expect(second.isDark(0, 0), isTrue);
-      first.close();
-      final late = await service.responseFrame(id, descriptor, 0);
-      final held = Completer<SharedSpendResponseFrame>();
-      service.onResponseFrame = (_, _, _) => held.future;
-      final pending = source.load(0);
-      final rejected = expectLater(pending, throwsA(isA<NativeFailure>()));
-      source.close();
-      held.complete(late);
-      await rejected;
-      expect(late.frame.isDark(0, 0), isFalse);
-      expect(second.isDark(0, 0), isFalse);
-      expect(source.isClosed, isTrue);
-    },
-  );
+  test('lazy round source keeps caller-owned frames and erases a closed late reply', () async {
+    service.presentationFrame = {'size': 21, 'modules': '1' * 441};
+    final descriptor = await response();
+    final source = SharedResponseFrameSource(
+      service: service,
+      response: descriptor,
+    );
+    final first = await source.load(0);
+    final second = await source.load(1);
+    expect(first.isDark(0, 0), isTrue);
+    expect(second.isDark(0, 0), isTrue);
+    first.close();
+    final late = await service.responseFrame(id, descriptor, 0);
+    final held = Completer<SharedSpendResponseFrame>();
+    service.onResponseFrame = (_, _, _) => held.future;
+    final pending = source.load(0);
+    final rejected = expectLater(pending, throwsA(isA<NativeFailure>()));
+    source.close();
+    held.complete(late);
+    await rejected;
+    expect(late.frame.isDark(0, 0), isFalse);
+    expect(second.isDark(0, 0), isFalse);
+    expect(source.isClosed, isTrue);
+  });
 
   test('typed foreign owner cannot replace the issued source frame', () async {
     service.presentationFrame = {'size': 21, 'modules': '1' * 441};

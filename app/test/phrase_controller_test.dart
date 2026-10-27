@@ -1,4 +1,5 @@
 import 'package:vault/ui/copy/vault_copy.dart';
+
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -156,7 +157,10 @@ void main() {
 
       await app.launchPhraseView();
 
-      expect(AppCopy.optional(app.phraseMessage), 'Recovery word viewing cancelled.');
+      expect(
+        AppCopy.optional(app.phraseMessage),
+        'Recovery word viewing cancelled.',
+      );
       expect(phrase.cancellations, isEmpty);
       expect(app.stage, AppStage.storageBlocked);
       final problem = app.storageProblem;

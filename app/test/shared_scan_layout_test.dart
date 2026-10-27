@@ -85,7 +85,9 @@ final _states =
       ),
       (
         name: 'unsupported',
-        message: controllerMessageText(UnifiedScanController.unsupportedMessage),
+        message: controllerMessageText(
+          UnifiedScanController.unsupportedMessage,
+        ),
         contextLabel: null,
         progress: null,
         verifying: false,

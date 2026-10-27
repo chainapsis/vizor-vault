@@ -24,10 +24,9 @@ import 'support/passphrase_fakes.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
-    final geist =
-        FontLoader('Geist')
-          ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
-          ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
+    final geist = FontLoader('Geist')
+      ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
     final icons = FontLoader('MaterialIcons')
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     await Future.wait([geist.load(), icons.load()]);
@@ -46,8 +45,9 @@ void main() {
           tester,
         ) async {
           tester.view.devicePixelRatio = 1;
-          tester.view.physicalSize =
-              compact ? const Size(320, 720) : const Size(390, 844);
+          tester.view.physicalSize = compact
+              ? const Size(320, 720)
+              : const Size(390, 844);
           addTearDown(tester.view.resetDevicePixelRatio);
           addTearDown(tester.view.resetPhysicalSize);
           final native = CustodyObservationNative();
@@ -77,15 +77,14 @@ void main() {
           });
           await app.refreshInventory();
           if (surface != 'security-guide') {
-            phrase.onLaunch =
-                () => Future.error(
-                  surface == 'cleanup'
-                      ? const NativeFailure('invalid_phrase_result')
-                      : const CustodyFault.corrupt(),
-                );
+            phrase.onLaunch = () => Future.error(
+              surface == 'cleanup'
+                  ? const NativeFailure('invalid_phrase_result')
+                  : const CustodyFault.corrupt(),
+            );
             if (surface == 'cleanup') {
-              phrase.onCancel =
-                  () => Future.error(const NativeFailure('vault_storage'));
+              phrase.onCancel = () =>
+                  Future.error(const NativeFailure('vault_storage'));
             }
             app.openPhraseView();
             app.acknowledgePhrase(true);
@@ -97,10 +96,9 @@ void main() {
               app.selectSection(AppSection.settings);
             }
             app.openRecoveryGuide(
-              topic:
-                  surface == 'device-guide'
-                      ? RecoveryTopic.deviceFault
-                      : RecoveryTopic.phraseExposure,
+              topic: surface == 'device-guide'
+                  ? RecoveryTopic.deviceFault
+                  : RecoveryTopic.phraseExposure,
             );
           }
           final boundary = GlobalKey();
@@ -112,13 +110,12 @@ void main() {
                 child: MaterialApp(
                   debugShowCheckedModeBanner: false,
                   theme: buildAppTheme(brightness),
-                  builder:
-                      (context, child) => MediaQuery(
-                        data: MediaQuery.of(context).copyWith(
-                          textScaler: TextScaler.linear(compact ? 2 : 1),
-                        ),
-                        child: child!,
-                      ),
+                  builder: (context, child) => MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(textScaler: TextScaler.linear(compact ? 2 : 1)),
+                    child: child!,
+                  ),
                   home: ProductShell(controller: app),
                 ),
               ),
@@ -215,8 +212,8 @@ void main() {
             final terminal = find.text(
               surface.endsWith('guide')
                   ? (surface == 'security-guide'
-                      ? 'Back'
-                      : 'Back to wallet check')
+                        ? 'Back'
+                        : 'Back to wallet check')
                   : 'Review recovery steps',
             );
             await tester.scrollUntilVisible(terminal, 250);
