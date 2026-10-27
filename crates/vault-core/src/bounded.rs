@@ -23,6 +23,7 @@ const MAX_PREFLIGHT_ACTIONS: usize = 64;
 struct PreflightState {
     exceeded: Cell<bool>,
     governance: Cell<bool>,
+    one_time: Cell<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +33,7 @@ pub(crate) enum PcztPurpose {
 }
 
 pub(crate) fn preflight(bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
-    match inspect_purpose(bytes, max_bytes)? {
+    match inspect_purpose_with_mode(bytes, max_bytes, false)? {
         PcztPurpose::Payment => Ok(()),
         // Existing callers have payment-only reviews. They cannot sign a
         // governance marker until the purpose-aware review boundary is ready.
@@ -42,7 +43,25 @@ pub(crate) fn preflight(bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
     }
 }
 
+/// Payment-member validators understand the closed one-time input policy.
+pub(crate) fn preflight_spend(bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
+    match inspect_purpose(bytes, max_bytes)? {
+        PcztPurpose::Payment => Ok(()),
+        PcztPurpose::Governance => Err(Error::Preflight(
+            "governance requires a purpose-aware review".to_owned(),
+        )),
+    }
+}
+
 pub(crate) fn inspect_purpose(bytes: &[u8], max_bytes: usize) -> Result<PcztPurpose, Error> {
+    inspect_purpose_with_mode(bytes, max_bytes, true)
+}
+
+fn inspect_purpose_with_mode(
+    bytes: &[u8],
+    max_bytes: usize,
+    one_time_allowed: bool,
+) -> Result<PcztPurpose, Error> {
     if bytes.len() > max_bytes {
         return Err(Error::PcztTooLarge);
     }
@@ -70,6 +89,16 @@ pub(crate) fn inspect_purpose(bytes: &[u8], max_bytes: usize) -> Result<PcztPurp
         .map_err(|e| Error::Preflight(e.to_string()))?;
     if !remaining.is_empty() {
         return Err(Error::Preflight("trailing PCZT bytes".to_owned()));
+    }
+    if state.one_time.get() && !one_time_allowed {
+        return Err(Error::Preflight(
+            "one-time inputs require payment-member validation".to_owned(),
+        ));
+    }
+    if state.governance.get() && state.one_time.get() {
+        return Err(Error::Preflight(
+            "one-time governance inputs are not supported".to_owned(),
+        ));
     }
     Ok(if state.governance.get() {
         PcztPurpose::Governance
@@ -492,6 +521,8 @@ where
                 seen: 0,
                 governance_seen: false,
                 governance_value: false,
+                one_time_seen: false,
+                one_time_value: false,
             });
         }
         self.inner.visit_map(LimitedMap {
@@ -648,6 +679,8 @@ struct ProprietaryMap<'limit, A> {
     seen: usize,
     governance_seen: bool,
     governance_value: bool,
+    one_time_seen: bool,
+    one_time_value: bool,
 }
 
 impl<'de, A: MapAccess<'de>> MapAccess<'de> for ProprietaryMap<'_, A> {
@@ -669,6 +702,14 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for ProprietaryMap<'_, A> {
         self.seen += 1;
         check_len::<A::Error>(self.seen, self.state)?;
         self.governance_value = false;
+        self.one_time_value = false;
+        if key.starts_with(crate::one_time_spend::KEY) {
+            if self.global || key != crate::one_time_spend::KEY || self.one_time_seen {
+                return Err(de::Error::custom("invalid one-time input metadata"));
+            }
+            self.one_time_seen = true;
+            self.one_time_value = true;
+        }
         if key.starts_with(crate::governance::RESERVED_NAMESPACE) {
             if !self.global || key != crate::governance::CONTEXT_KEY || self.governance_seen {
                 return Err(de::Error::custom("invalid reserved PCZT metadata"));
@@ -690,6 +731,11 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for ProprietaryMap<'_, A> {
             proprietary_global: None,
             state: self.state,
         })?;
+        if self.one_time_value {
+            crate::one_time_spend::InputHint::decode(&value.0)
+                .map_err(|_| de::Error::custom("invalid one-time input metadata"))?;
+            self.state.one_time.set(true);
+        }
         if self.governance_value {
             crate::governance::GovernanceContext::decode(&value.0)
                 .map_err(|_| de::Error::custom("invalid governance context"))?;

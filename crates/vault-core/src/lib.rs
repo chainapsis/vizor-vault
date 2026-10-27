@@ -7,6 +7,7 @@
 pub mod address_check;
 mod bounded;
 mod consensus_branch;
+mod one_time_spend;
 pub use consensus_branch::SupportedConsensusBranch;
 pub mod governance;
 pub mod independent_batch;
@@ -286,6 +287,7 @@ pub struct AccountContext {
     account_commitment: AccountCommitment,
     orchard_fvk: FullViewingKey,
     transparent_account_pubkey: Option<[u8; 65]>,
+    canonical_o_t: bool,
 }
 
 impl AccountContext {
@@ -333,11 +335,23 @@ impl AccountContext {
                     "transparent account key has an invalid length".to_owned(),
                 )
             })?;
+        let canonical_o_t = transparent_account_pubkey
+            .as_ref()
+            .is_some_and(|transparent| {
+                Ufvk::try_from_items(vec![
+                    Fvk::Orchard(orchard_fvk.to_bytes()),
+                    Fvk::P2pkh(*transparent),
+                ])
+                .is_ok_and(|key| {
+                    Zeroizing::new(key.encode(&params.network_type())).as_str() == canonical_ufvk
+                })
+            });
         Ok(Self {
             network,
             account_commitment: actual,
             orchard_fvk,
             transparent_account_pubkey,
+            canonical_o_t,
         })
     }
 
