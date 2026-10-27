@@ -19,7 +19,7 @@ PACKAGE = "com.chainapsis.seal.e2e"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = "c267515c8d2f886d64a7a49613baf48736f2a1b59fe3b971be5fa2330edd7343"
+MANIFEST_SHA256 = "53ac551d92942fe1db15b6b67fa6e6c20d4b106dd4eced328ee0c06c6c754d79"
 REVIEW_ORACLE_SHA256 = "2e89385a782f4f82efd8e4b62c16d0f5ea498a9e4d4f31d3a03dcd87696bf1d2"
 CASES = (
     ("at-source-limit", 180, 393, 153_171,
@@ -93,7 +93,7 @@ def validate_fixture_root(root):
             or manifest.get("sameCanonicalRequestForEveryCarrier") is not True
             or manifest.get("sourceBuilder") != "public-testnet-paired-orchard-transparent-signing-round-v1"
             or manifest.get("referenceWallet") != "testnet-bip39-zero256-empty-passphrase-account-0"
-            or manifest.get("sourcePairingSha256") != "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+            or manifest.get("sourcePairingSha256") != "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc"
             or manifest.get("accountCommitment") != "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
             or manifest.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256):
         raise RuntimeError("Invalid source-part manifest")
