@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/spend_review.dart';
+import 'package:vault/data/native_signing_round_review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/data/review.dart';
 import 'package:vault/ui/haze_components.dart';
@@ -17,6 +18,8 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/signing_round_display_fixtures.dart';
+import 'support/shared_spend_fixture_service.dart';
 import 'support/vault_semantic_finders.dart';
 
 Widget frame(
@@ -60,6 +63,144 @@ Widget frame(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  for (final viewport in [captureViewports.first, captureViewports.last]) {
+    for (final sources in [
+      ['one_time', 'one_time'],
+      ['refund', 'refund'],
+      ['one_time', 'refund'],
+      ['standard', 'one_time'],
+    ]) {
+      testWidgets(
+        'address source ${sources.join('/')} stays exact at ${viewport.name}',
+        (tester) async {
+          configureCaptureViewport(tester, viewport, safeArea: true);
+          final fields = spendReviewFields('multiple-inputs');
+          final inputs = fields['inputs'] as List;
+          inputs[0]['address_source'] = sources[0];
+          inputs[1]['address_source'] = sources[1];
+          final review = SpendReview.fromVerifiedFacts(fields);
+          await tester.pumpWidget(
+            frame(review, brightness: viewport.brightness),
+          );
+          await tester.pumpAndSettle();
+          final label = sources.toSet().length == 1
+              ? sources.first == 'one_time'
+                    ? 'One-time address'
+                    : 'Refund address'
+              : 'Mixed addresses';
+          expect(find.text(label), findsOneWidget);
+          final flow = tester.widget<VerifiedValueFlow>(
+            find.byType(VerifiedValueFlow),
+          );
+          expect(flow.facts.source.addressSourceLabel, label);
+          expect(flow.facts.source.selectedInputZat, 1000000);
+          expect(flow.facts.externalDebitZat, review.externalDebitZat);
+          await _openSupport(tester);
+          final funding = find.byKey(const ValueKey('spend-funding-details'));
+          await tester.ensureVisible(funding);
+          await tester.tap(funding);
+          await tester.pumpAndSettle();
+          final names = {
+            'standard': 'Standard address',
+            'one_time': 'One-time address',
+            'refund': 'Refund address',
+          };
+          for (var index = 0; index < 2; index++) {
+            final row = find.ancestor(
+              of: find.text(
+                'Input ${index + 1} · Ironwood · ${names[sources[index]]}',
+              ),
+              matching: find.byType(HazeFactRow),
+            );
+            expect(row, findsOneWidget);
+            expect(
+              tester
+                  .widget<HazeAmountText>(
+                    find.descendant(
+                      of: row,
+                      matching: find.byType(HazeAmountText),
+                    ),
+                  )
+                  .amount,
+              index == 0 ? 300000 : 700000,
+            );
+          }
+          expect(find.textContaining('Input 3 ·'), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+  testWidgets(
+    'address source standard and dummy keep the ordinary surface unchanged',
+    (tester) async {
+      await tester.pumpWidget(frame(spendReviewFixture('ordinary')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<VerifiedValueFlow>(find.byType(VerifiedValueFlow))
+            .facts
+            .source
+            .addressSourceLabel,
+        isNull,
+      );
+      expect(find.text('Standard address'), findsNothing);
+      await _openSupport(tester);
+      final funding = find.byKey(const ValueKey('spend-funding-details'));
+      await tester.ensureVisible(funding);
+      await tester.tap(funding);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Input 1 ·'), findsNothing);
+    },
+  );
+  testWidgets(
+    'address source mixed round keeps each real input distinguishable',
+    (tester) async {
+      final source = jsonDecode(
+        jsonEncode(
+          repeatIndependentRoundMembers(
+            RecordingSharedSpendService().defaultRoundReview(
+              List.filled(64, 'a').join(),
+            ),
+            count: 2,
+          ),
+        ),
+      ) as Map<String, dynamic>;
+      final members = (source['content'] as Map)['members'] as List;
+      members[1]['review']['inputs'][0]['address_source'] = 'one_time';
+      final review = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SigningRoundReviewBody(
+                review: review,
+                detailsSemanticsIdentifier:
+                    VaultSemanticIds.reviewTransactionDetails,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Mixed addresses'), findsOneWidget);
+      await _openSupport(tester);
+      expect(
+        find.text('Input 1 · Ironwood · Standard address'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Input 1 · Ironwood · One-time address'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Input 2 ·'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   for (final scenario in [
     'ordinary',
