@@ -1435,9 +1435,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             HazeSettingsRow(
               key: const ValueKey('account-avatar-setting'),
               label: ShellCopy.profileImage,
-              valueLayoutReference: ModelCopy.accountAvatarLabel(
-                AccountAvatar.profile01,
-              ),
+              valueLayoutReferences: AccountAvatar.values
+                  .map(ModelCopy.accountAvatarLabel)
+                  .toList(growable: false),
               value: networkPaintPending
                   ? ShellCopy.networkTransitionPlaceholder
                   : !controller.accountAvatars.allowed

@@ -424,7 +424,7 @@ class HazeSettingsRow extends StatelessWidget {
     super.key,
     required this.label,
     this.value,
-    this.valueLayoutReference,
+    this.valueLayoutReferences,
     this.onTap,
     this.destructive = false,
     this.showChevron,
@@ -433,8 +433,8 @@ class HazeSettingsRow extends StatelessWidget {
   final String label;
   final String? value;
 
-  /// Reserves value height without rendering or exposing the reference text.
-  final String? valueLayoutReference;
+  /// Reserves value height without rendering or exposing the reference labels.
+  final List<String>? valueLayoutReferences;
   final VoidCallback? onTap;
   final bool destructive;
   final Widget? trailing;
@@ -538,21 +538,24 @@ class HazeSettingsRow extends StatelessWidget {
 
   Widget _value(BuildContext context, {TextStyle? style}) {
     final text = Text(value!, textAlign: TextAlign.end, style: style);
-    final reference = valueLayoutReference;
-    if (reference == null) return text;
+    final references = valueLayoutReferences;
+    if (references == null) return text;
     return LayoutBuilder(
       builder: (context, bounds) {
-        final painter = TextPainter(
-          text: TextSpan(
-            text: reference,
-            style: DefaultTextStyle.of(context).style.merge(style),
-          ),
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-          locale: Localizations.maybeLocaleOf(context),
-        )..layout(maxWidth: bounds.maxWidth);
-        final height = painter.height;
-        painter.dispose();
+        var height = 0.0;
+        for (final reference in references) {
+          final painter = TextPainter(
+            text: TextSpan(
+              text: reference,
+              style: DefaultTextStyle.of(context).style.merge(style),
+            ),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+            locale: Localizations.maybeLocaleOf(context),
+          )..layout(maxWidth: bounds.maxWidth);
+          height = math.max(height, painter.height);
+          painter.dispose();
+        }
         return ConstrainedBox(
           constraints: BoxConstraints(minHeight: height),
           child: text,
