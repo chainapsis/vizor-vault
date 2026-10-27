@@ -447,6 +447,14 @@ final class AppFlowUITests: XCTestCase {
     }
   }
   override func setUpWithError() throws {
+    let f1Cases = ["testR5ThemeLateAckNativeMetadata",
+                   "testR5NameThemeDismissReentryNativeMetadata",
+                   "testR5NameThemeReentryNativeMetadata"]
+    if let selected = f1Cases.first(where: { name.contains($0) }) {
+      try XCTSkipUnless(ProcessInfo.processInfo.environment["VAULT_R5_F1_UI_CASE"] == selected,
+                        "Requires the explicitly selected public F1 harness and target entry")
+    }
+
     if name.contains("testPassphraseWalletNativeFlowAccessibilityBaseline"),
        ProcessInfo.processInfo.environment["VAULT_SENSITIVE_AX_AUDIT"] != "1" {
       throw NSError(domain: "SensitiveAccessibilityAudit", code: 1, userInfo: [
@@ -532,11 +540,16 @@ final class AppFlowUITests: XCTestCase {
     }
     if name.contains("testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning") ||
        name.contains("testAccountNameAndQrPresentationLifetime") ||
+       name.contains("testR5NameThemeReentryNativeMetadata") ||
        name.contains("testQrAutoCloseSettingsKeepsOnAfterUncompletedCredential") ||
        name.contains("testColdLaunchViewingLifetime") ||
        name.contains("testSlideApprovalTouchTolerance") ||
        name.contains("testRemovalCredentialCancellationRetryAndBackground") {
       app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-fresh"]
+    }
+    if name.contains("testR5NameThemeDismissReentryNativeMetadata") ||
+       name.contains("testR5ThemeLateAckNativeMetadata") {
+      app.launchArguments += ["--seal-presentation-preferences-e2e", "--seal-presentation-resume"]
     }
     if isNativeProducerTest {
       let selectedSchema = name.contains("testNativeImmediateSigningProfiles")
@@ -723,6 +736,134 @@ final class AppFlowUITests: XCTestCase {
       add(hierarchy)
     }
     super.record(issue)
+  }
+
+  private func exerciseR5NameThemeReentry() throws {
+    // Public synthetic custody; production Dart and native presentation metadata.
+    fixtureNetworkActivationPending = false
+    restoreFixture()
+    wait("Scan request")
+    openSettings()
+    for round in 0..<6 {
+      let nameRow = element("Name")
+      for _ in 0..<5 where !nameRow.isHittable { app.swipeDown() }
+      XCTAssertTrue(nameRow.isHittable)
+      nameRow.tap()
+      let field = app.textFields.firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 8))
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+      field.tap()
+      field.typeText(" public\(round)")
+      tap(round % 2 == 0 ? "Save" : "Cancel")
+      let themeRow = element("Theme")
+      for _ in 0..<5 where !themeRow.isHittable { app.swipeUp() }
+      XCTAssertTrue(themeRow.isHittable)
+      themeRow.tap()
+      tap(["Dark", "Light", "System"][round % 3])
+      XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 8))
+      XCTAssertTrue(element("Theme").exists)
+      let frame = XCTAttachment(screenshot: app.screenshot())
+      frame.name = "r5-f1-after-theme-\(round).png"; frame.lifetime = .keepAlways; add(frame)
+    }
+    tap("Back")
+    wait("Scan request")
+  }
+
+  func testR5NameThemeReentryNativeMetadata() throws {
+    try exerciseR5NameThemeReentry()
+  }
+
+  func testR5NameThemeDismissReentryNativeMetadata() throws {
+    // Resume only the public fixture left by the preceding native metadata case.
+    // This does not create, remove, or open any user wallet.
+    fixtureNetworkActivationPending = false
+    authenticate("Allow")
+    wait("Scan request")
+    openSettings()
+    for round in 0..<4 {
+      let nameRow = element("Name")
+      for _ in 0..<5 where !nameRow.isHittable { app.swipeDown() }
+      XCTAssertTrue(nameRow.isHittable)
+      nameRow.tap()
+      let field = app.textFields.firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 8))
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+      field.tap()
+      field.typeText(" draft")
+      if round.isMultiple(of: 2) {
+        tap("Close")
+      } else {
+        let heading = app.staticTexts["Account name"].firstMatch
+        XCTAssertTrue(heading.exists)
+        let barrierY = app.frame.minY + 54
+        XCTAssertLessThan(barrierY, heading.frame.minY - 16)
+        app.coordinate(withNormalizedOffset: .zero)
+          .withOffset(CGVector(dx: app.frame.width / 2, dy: 54)).tap()
+      }
+      let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        !self.app.textFields.firstMatch.exists
+      }, object: nil)
+      wait(for: [closed], timeout: 8)
+      let themeRow = element("Theme")
+      for _ in 0..<5 where !themeRow.isHittable { app.swipeUp() }
+      XCTAssertTrue(themeRow.isHittable)
+      themeRow.tap()
+      // Theme alone permits dragging; guarded Name intentionally does not.
+      let themeHeading = app.staticTexts["Theme"].firstMatch
+      XCTAssertTrue(themeHeading.exists)
+      let origin = app.coordinate(withNormalizedOffset: .zero)
+      origin.withOffset(CGVector(dx: app.frame.width / 2, dy: themeHeading.frame.midY))
+        .press(forDuration: 0.05, thenDragTo: origin.withOffset(
+          CGVector(dx: app.frame.width / 2, dy: app.frame.maxY - 50)))
+      XCTAssertTrue(element("Theme").isHittable)
+      element("Theme").tap()
+      let choice = ["Light", "Dark", "System", "Dark"][round]
+      tap(choice)
+      let row = element("Theme")
+      XCTAssertTrue(row.isHittable)
+      XCTAssertTrue(row.label.contains(choice))
+      XCTAssertTrue(app.staticTexts["Settings"].isHittable)
+      let frame = XCTAttachment(screenshot: app.screenshot())
+      frame.name = "r5-f1-dismiss-theme-\(round).png"
+      frame.lifetime = .keepAlways
+      add(frame)
+    }
+    tap("Back")
+    XCTAssertTrue(element("Scan request").isHittable)
+  }
+
+  func testR5ThemeLateAckNativeMetadata() throws {
+    fixtureNetworkActivationPending = false
+    authenticate("Allow")
+    wait("Scan request")
+    openSettings()
+    let themeRow = element("Theme")
+    for _ in 0..<5 where !themeRow.isHittable { app.swipeUp() }
+    XCTAssertTrue(themeRow.isHittable)
+    let next = themeRow.label.contains("Dark") ? "Light" : "Dark"
+    themeRow.tap()
+    // The test-only Dart store holds delivery after the real native write ACK.
+    tap(next)
+    tap("Close")
+    let saved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      let row = self.element("Theme")
+      return row.exists && row.label.contains(next) && row.isHittable
+    }, object: nil)
+    let result = XCTWaiter.wait(for: [saved], timeout: 8)
+    let frame = XCTAttachment(screenshot: app.screenshot())
+    frame.name = "r5-f1-native-late-ack-settings.png"
+    frame.lifetime = .keepAlways
+    add(frame)
+    XCTAssertEqual(result, .completed)
+    XCTAssertTrue(app.staticTexts["Settings"].isHittable)
+    // The next write is not gated: a current Theme sheet must still close.
+    element("Theme").tap()
+    let normal = next == "Dark" ? "Light" : "Dark"
+    tap(normal)
+    XCTAssertTrue(element("Theme").isHittable)
+    XCTAssertTrue(element("Theme").label.contains(normal))
+    tap("Back")
+    XCTAssertTrue(element("Scan request").isHittable)
   }
 
   func testSharedSpendV2SigningFlow() throws {
@@ -3957,7 +4098,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.secureTextFields["Recovery word input"].exists)
     XCTAssertTrue(app.buttons["Restore wallet"].isHittable && app.buttons["Restore wallet"].isEnabled)
     // The N2 signing control retains response pixels only, never word grids.
-    if !name.contains("testCanonicalSigningRoundOrdinaryDone") {
+    if !name.contains("testCanonicalSigningRoundOrdinaryDone") && !name.contains("testR5NameThemeReentry") {
       let reviewCapture = XCTAttachment(screenshot: app.screenshot())
       reviewCapture.name = "native-restore-current-review-keyboard-hidden.png"
       reviewCapture.lifetime = .keepAlways; add(reviewCapture)
