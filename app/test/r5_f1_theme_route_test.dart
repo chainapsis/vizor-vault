@@ -1,0 +1,410 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/app_appearance.dart';
+import 'package:vault/data/vault_service.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/main.dart';
+import 'package:vault/ui/vault_controller.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
+import 'account_name_product_test.dart'
+    show ProductAccountDisplayNameStore, pumpProductFrames;
+
+import 'package:vault/ui/account_name_editor.dart';
+import 'package:vault/ui/app_appearance_controller.dart';
+import 'package:vault/ui/app_appearance_sheet.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/task_components.dart';
+
+import 'account_name_editor_test.dart' show EditorStore;
+
+class AppearanceStore implements AppAppearanceStore {
+  AppAppearance value = AppAppearance.system;
+  Completer<void>? pending;
+  @override
+  Future<AppAppearance> read() async => value;
+  @override
+  Future<void> write(AppAppearance next) async {
+    await pending?.future;
+    value = next;
+  }
+}
+
+final class F1NavigationObserver extends NavigatorObserver {
+  int pops = 0;
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    pops++;
+    super.didPop(route, previousRoute);
+  }
+}
+
+void main() {
+  testWidgets('closing pending Theme cannot pop the underlying app on late ACK', (
+    tester,
+  ) async {
+    final store = AppearanceStore();
+    final appearance = AppAppearanceController(store);
+    await appearance.load();
+    addTearDown(appearance.dispose);
+    final observer = F1NavigationObserver();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorObservers: [observer],
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  unawaited(showAppAppearanceSheet(context, appearance)),
+              child: const Text('Open theme'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open theme'));
+    await tester.pumpAndSettle();
+    final pending = Completer<void>();
+    store.pending = pending;
+    await tester.tap(find.widgetWithText(ListTile, 'Dark'));
+    await tester.pump();
+    expect(appearance.busy, isTrue);
+    final sheetElement = tester.element(find.widgetWithText(ListTile, 'Dark'));
+    final sheetRoute = ModalRoute.of(sheetElement)!;
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump(const Duration(milliseconds: 16));
+    debugPrint(
+      'F1_ROUTE_TIMING ${jsonEncode({'sheetElementMounted': sheetElement.mounted, 'sheetRouteCurrent': sheetRoute.isCurrent, 'animationValue': sheetRoute.animation?.value, 'popsBeforeAck': observer.pops})}',
+    );
+    pending.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.takeException(), isNull);
+    expect(find.text('Open theme'), findsOneWidget);
+    expect(observer.pops, 1);
+  });
+  testWidgets(
+    'late Theme ACK after close keeps actual VaultApp Settings alive',
+    (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final store = AppearanceStore();
+      final appearance = AppAppearanceController(store);
+      final signer = VaultController(CustodyObservationNative());
+      await appearance.load();
+      addTearDown(appearance.dispose);
+      addTearDown(signer.dispose);
+      await tester.pumpWidget(
+        VaultApp(
+          controller: signer,
+          appearance: appearance,
+          passphraseService: PassphraseFake(),
+          accountDisplayNameStore: ProductAccountDisplayNameStore(),
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.iosKeychain.wireId,
+          ),
+        ),
+      );
+      await pumpProductFrames(tester);
+      await tester.tap(find.byTooltip('Settings'));
+      await pumpProductFrames(tester);
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Name')),
+        alignment: .3,
+      );
+      await tester.pump();
+      await tester.tap(find.text('Name'));
+      await pumpProductFrames(tester);
+      await tester.enterText(find.byType(TextField), 'Public name');
+      await tester.tap(find.byTooltip('Close'));
+      await pumpProductFrames(tester);
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Theme')),
+        alignment: .3,
+      );
+      await tester.pump();
+      await tester.tap(find.text('Theme'));
+      await pumpProductFrames(tester);
+      var popCount = 0;
+      final rootRoute = ModalRoute.of(tester.element(find.text('Settings')))!;
+      final sheetRoute = ModalRoute.of(
+        tester.element(find.widgetWithText(ListTile, 'Dark')),
+      )!;
+      unawaited(
+        rootRoute.popped.then((_) {
+          popCount++;
+        }),
+      );
+      unawaited(
+        sheetRoute.popped.then((_) {
+          popCount++;
+        }),
+      );
+      final pending = Completer<void>();
+      store.pending = pending;
+      await tester.tap(find.widgetWithText(ListTile, 'Dark'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pump(const Duration(milliseconds: 16));
+      pending.complete();
+      await pumpProductFrames(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Theme'), findsOneWidget);
+      expect(popCount, 1);
+      expect(rootRoute.isCurrent, isTrue);
+      await tester.tap(find.byTooltip('Back'));
+      await pumpProductFrames(tester);
+      expect(find.text('Scan request'), findsOneWidget);
+    },
+  );
+  for (final replacement in ['Theme', 'Name', 'Details']) {
+    testWidgets(
+      'late Theme ACK preserves replacement $replacement on VaultApp',
+      (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        tester.view.physicalSize = const Size(375, 812);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final store = AppearanceStore();
+        final appearance = AppAppearanceController(store);
+        final signer = VaultController(CustodyObservationNative());
+        final names = AccountDisplayNameController(EditorStore());
+        await appearance.load();
+        await names.load();
+        addTearDown(appearance.dispose);
+        addTearDown(signer.dispose);
+        addTearDown(names.dispose);
+        await tester.pumpWidget(
+          VaultApp(
+            controller: signer,
+            appearance: appearance,
+            passphraseService: PassphraseFake(),
+            accountDisplayNameStore: ProductAccountDisplayNameStore(),
+            vaultService: MemoryVaultService(
+              state: VaultState.locked,
+              profile: RecoveryProfile.iosKeychain.wireId,
+            ),
+          ),
+        );
+        await pumpProductFrames(tester);
+        await tester.tap(find.byTooltip('Settings'));
+        await pumpProductFrames(tester);
+        final rootContext = tester.element(find.text('Settings'));
+        final rootRoute = ModalRoute.of(rootContext)!;
+        final navigator = Navigator.of(rootContext);
+        await Scrollable.ensureVisible(
+          tester.element(find.text('Theme')),
+          alignment: .3,
+        );
+        await tester.pump();
+        await tester.tap(find.text('Theme'));
+        await pumpProductFrames(tester);
+        final outgoingElement = tester.element(
+          find.widgetWithText(ListTile, 'Dark'),
+        );
+        var popCount = 0;
+        unawaited(
+          rootRoute.popped.then((_) {
+            popCount++;
+          }),
+        );
+        final outgoingRoute = ModalRoute.of(outgoingElement)!;
+        unawaited(
+          outgoingRoute.popped.then((_) {
+            popCount++;
+          }),
+        );
+        final pending = Completer<void>();
+        store.pending = pending;
+        await tester.tap(find.widgetWithText(ListTile, 'Dark'));
+        await tester.pump();
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(outgoingElement.mounted, isTrue);
+        // Model a caller opening a replacement before the exit transition ends.
+        switch (replacement) {
+          case 'Theme':
+            unawaited(showAppAppearanceSheet(rootContext, appearance));
+          case 'Name':
+            unawaited(
+              showAccountNameEditorSheet(rootContext, controller: names),
+            );
+          case 'Details':
+            unawaited(
+              showHazeDetailsSheet<void>(
+                rootContext,
+                title: 'Public details',
+                child: const Text('Public fixture information'),
+              ),
+            );
+        }
+        await tester.pump();
+        final replacementElement = tester.element(switch (replacement) {
+          'Theme' => find.widgetWithText(ListTile, 'Light').last,
+          'Name' => find.byType(AccountNameEditor),
+          _ => find.text('Public fixture information'),
+        });
+        final replacementRoute = ModalRoute.of(replacementElement)!;
+        unawaited(
+          replacementRoute.popped.then((_) {
+            popCount++;
+          }),
+        );
+        expect(replacementRoute.isCurrent, isTrue);
+        pending.complete();
+        await pumpProductFrames(tester);
+        expect(tester.takeException(), isNull);
+        expect(appearance.value, AppAppearance.dark);
+        expect(store.value, AppAppearance.dark);
+        expect(replacementRoute.isCurrent, isTrue);
+        expect(replacementElement.mounted, isTrue);
+        expect(rootRoute.isActive, isTrue);
+        expect(rootRoute.navigator, same(navigator));
+        expect(popCount, 1);
+        navigator.pop();
+        await pumpProductFrames(tester);
+        expect(find.text('Settings'), findsOneWidget);
+        await tester.tap(find.byTooltip('Back'));
+        await pumpProductFrames(tester);
+        expect(find.text('Scan request'), findsOneWidget);
+      },
+    );
+  }
+  testWidgets(
+    'actual VaultApp repeated Name Cancel Save then Theme remains rendered',
+    (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final names = ProductAccountDisplayNameStore(
+        stored: AccountDisplayName.fromLocalInput('Public Main'),
+      );
+      final appearance = AppAppearanceController(AppearanceStore());
+      await appearance.load();
+      final signer = VaultController(CustodyObservationNative());
+      addTearDown(appearance.dispose);
+      addTearDown(signer.dispose);
+      await tester.pumpWidget(
+        VaultApp(
+          controller: signer,
+          appearance: appearance,
+          passphraseService: PassphraseFake(),
+          accountDisplayNameStore: names,
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+        ),
+      );
+      await pumpProductFrames(tester);
+      await tester.tap(find.byTooltip('Settings'));
+      await pumpProductFrames(tester);
+      for (var round = 0; round < 6; round++) {
+        await Scrollable.ensureVisible(
+          tester.element(find.text('Name')),
+          alignment: .3,
+        );
+        await tester.pump();
+        await tester.tap(find.text('Name'));
+        await pumpProductFrames(tester);
+        expect(find.byType(AccountNameEditor), findsOneWidget);
+        await tester.enterText(find.byType(TextField), 'Public name $round');
+        await tester.tap(
+          find.byKey(
+            ValueKey(
+              round.isEven ? 'account-name-save' : 'account-name-cancel',
+            ),
+          ),
+        );
+        await pumpProductFrames(tester);
+        await Scrollable.ensureVisible(
+          tester.element(find.text('Theme')),
+          alignment: .3,
+        );
+        await tester.pump();
+        await tester.tap(find.text('Theme'));
+        await pumpProductFrames(tester);
+        final value = ['Dark', 'Light', 'System'][round % 3];
+        await tester.tap(find.widgetWithText(ListTile, value));
+        await pumpProductFrames(tester);
+        expect(tester.takeException(), isNull);
+        expect(find.text('Settings'), findsOneWidget);
+        expect(find.byType(AccountNameEditor), findsNothing);
+      }
+    },
+  );
+  testWidgets('name close during a theme rebuild keeps routes usable', (
+    tester,
+  ) async {
+    final names = AccountDisplayNameController(EditorStore());
+    final appearance = AppAppearanceController(AppearanceStore());
+    await appearance.load();
+    addTearDown(names.dispose);
+    addTearDown(appearance.dispose);
+    await tester.pumpWidget(
+      ListenableBuilder(
+        listenable: appearance,
+        builder: (_, _) => AppAppearanceScope(
+          controller: appearance,
+          child: MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            darkTheme: buildAppTheme(Brightness.dark),
+            themeMode: appearance.themeMode,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => Column(
+                  children: [
+                    TextButton(
+                      onPressed: () => unawaited(
+                        showAccountNameEditorSheet(context, controller: names),
+                      ),
+                      child: const Text('Name editor'),
+                    ),
+                    TextButton(
+                      onPressed: () => unawaited(
+                        showAppAppearanceSheet(context, appearance),
+                      ),
+                      child: const Text('Theme editor'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    for (var round = 0; round < 3; round++) {
+      await tester.tap(find.text('Name editor'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Public name $round');
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      // The route's pop Future completes before its exit transition does.
+      await appearance.select(
+        round.isEven ? AppAppearance.dark : AppAppearance.light,
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Theme editor'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('System'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Name editor'), findsOneWidget);
+    }
+  });
+}

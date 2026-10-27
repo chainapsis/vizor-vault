@@ -30,8 +30,16 @@ Future<void> showAppAppearanceSheet(
               onTap: controller.busy
                   ? null
                   : () async {
+                      final route = ModalRoute.of(context);
+                      final navigator = Navigator.of(context);
                       final saved = await controller.select(value);
-                      if (saved && context.mounted) Navigator.pop(context);
+                      // A closed sheet stays mounted through its exit transition.
+                      // Its late save ACK must not pop the page underneath it.
+                      if (saved &&
+                          context.mounted &&
+                          route?.isCurrent == true) {
+                        navigator.pop();
+                      }
                     },
             ),
           ),
