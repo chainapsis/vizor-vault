@@ -3946,8 +3946,16 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(words?.wordIndex(at: 23), 102); events.append("conceal")
     }))
     sessions.onCancel = { XCTAssertNil(words?.wordIndex(at: 23)); events.append("cancel") }
-    closePhrase(coordinator)
-    XCTAssertEqual(events, ["conceal", "cancel"]); XCTAssertEqual(sessions.resets, 0)
+    let cleanup = expectation(description: "background phrase cleanup joined")
+    onMain {
+      coordinator.didEnterBackground(allowIdleReset: false)
+      coordinator.closePhrase(id: "phrase") { result in
+        XCTAssertEqual(try? result.get(), true); cleanup.fulfill()
+      }
+    }
+    wait(for: [cleanup], timeout: 8)
+    XCTAssertEqual(events, ["conceal", "cancel"])
+    XCTAssertEqual(sessions.cancellations, 1); XCTAssertEqual(sessions.resets, 0)
   }
 
   func testPhraseExpectedAuthenticationHandoffWaitsForActiveDelivery() {
