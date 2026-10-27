@@ -92,6 +92,14 @@ void main() {
           if (call.method == 'appVersion') {
             return {'version': 1, 'name': 'Public fixture', 'build': 'avatar'};
           }
+          if (call.method == 'qrAutoCloseRead') {
+            return {
+              'version': 1,
+              'enabled': false,
+              'revision': 1,
+              'retryRequired': false,
+            };
+          }
           throw MissingPluginException(call.method);
         });
         final names = EditorStore()
@@ -127,6 +135,7 @@ void main() {
           RepaintBoundary(
             key: boundary,
             child: MaterialApp(
+              debugShowCheckedModeBanner: false,
               theme: buildAppTheme(view.brightness),
               home: ListenableBuilder(
                 listenable: app,
@@ -174,6 +183,7 @@ void main() {
           await t.ensureVisible(find.text('Close').last);
           await t.pumpAndSettle();
           expect(find.text('Close').last.hitTestable(), findsOneWidget);
+          await snapshot('actions');
           readError = null;
           await t.ensureVisible(find.text('Try again'));
           await t.pumpAndSettle();
