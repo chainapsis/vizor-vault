@@ -2081,7 +2081,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         revealControl(R.id.vault_native_recovery_dice_face, 5, "Dice face 6")
         PublicDiceRecoveryNative.PUBLIC_DICE_ROLLS.forEach { face ->
-            click(activity, R.id.vault_native_recovery_dice_face, index = face - 1)
+            click(activity, R.id.vault_native_recovery_dice_face, index = face.digitToInt() - 1)
         }
         await { descendants(activity.window.decorView).any { it is TextView && it.text == "50 of at least 50 rolls" } }
         capture(activity, report, "diceEntryPng")
