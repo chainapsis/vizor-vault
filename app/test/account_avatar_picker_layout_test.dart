@@ -15,6 +15,65 @@ import 'support/uiux_round1_capture.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+  testWidgets(
+    'opening the picker warms every grid and preview at display DPR',
+    (tester) async {
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final cache = PaintingBinding.instance.imageCache;
+      cache.clear();
+      cache.clearLiveImages();
+      final store = MemoryAvatarStore()..stored = AccountAvatar.profile06;
+      final controller = AccountAvatarController(store, canUse: () => true);
+      addTearDown(controller.dispose);
+      await controller.load();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                key: const ValueKey('avatar-warm-open'),
+                onPressed: () =>
+                    showAccountAvatarSheet(context, controller: controller),
+                child: const Text('Edit'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('avatar-warm-open')));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        while (cache.pendingImageCount != 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+        }
+      });
+      await tester.pump();
+      final configuration = createLocalImageConfiguration(
+        tester.element(find.byType(AccountAvatarPicker)),
+      );
+      for (final avatar in AccountAvatar.values) {
+        for (final pixels in [168, 216]) {
+          final provider = ResizeImage(
+            AssetImage(avatar.assetPath),
+            width: pixels,
+            height: pixels,
+          );
+          final key = await provider.obtainKey(configuration);
+          final status = cache.statusForKey(key);
+          expect(
+            status.keepAlive || status.live,
+            isTrue,
+            reason: '${avatar.id} at $pixels must already be decoded',
+          );
+          expect(status.pending, isFalse);
+        }
+      }
+      expect(store.saves, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
   for (final view in const [
     (name: '375-light', size: Size(375, 812), scale: 1.0, dark: false),
     (name: '375-dark', size: Size(375, 812), scale: 1.0, dark: true),

@@ -443,6 +443,7 @@ void main() {
       ),
     );
     final image = t.widget<Image>(find.byType(Image)).image as ResizeImage;
+    expect(t.widget<Image>(find.byType(Image)).gaplessPlayback, isTrue);
     expect(image.width, 120);
     expect(image.height, 120);
     expect(

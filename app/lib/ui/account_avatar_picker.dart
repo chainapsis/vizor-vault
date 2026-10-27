@@ -1,5 +1,6 @@
 import 'copy/screen_copy.dart';
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -15,12 +16,13 @@ class AccountAvatarImage extends StatelessWidget {
   const AccountAvatarImage({super.key, this.avatar, this.size = 40});
   final AccountAvatar? avatar;
   final double size;
+
+  static int _decodePixels(double size, double pixelRatio) =>
+      (size * pixelRatio).ceil().clamp(1, 512);
+
   @override
   Widget build(BuildContext context) {
-    final pixels = (size * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(
-      1,
-      512,
-    );
+    final pixels = _decodePixels(size, MediaQuery.devicePixelRatioOf(context));
     return ExcludeSemantics(
       child: ClipOval(
         child: Image.asset(
@@ -30,6 +32,7 @@ class AccountAvatarImage extends StatelessWidget {
           fit: BoxFit.cover,
           cacheWidth: pixels,
           cacheHeight: pixels,
+          gaplessPlayback: true,
         ),
       ),
     );
@@ -133,6 +136,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
   late int _contextVersion;
   bool _saving = false;
   String? _error;
+  double? _cachedPixelRatio;
   bool get _sameContext =>
       widget.controller.allowed &&
       _contextVersion == widget.controller.contextVersion;
@@ -146,6 +150,29 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
     _draft = widget.controller.value;
     _contextVersion = widget.controller.contextVersion;
     widget.controller.addListener(_changed);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    if (_cachedPixelRatio == pixelRatio) return;
+    _cachedPixelRatio = pixelRatio;
+    for (final avatar in AccountAvatar.values) {
+      for (final size in const [56.0, 72.0]) {
+        final pixels = AccountAvatarImage._decodePixels(size, pixelRatio);
+        unawaited(
+          precacheImage(
+            ResizeImage.resizeIfNeeded(
+              pixels,
+              pixels,
+              AssetImage(avatar.assetPath),
+            ),
+            context,
+          ),
+        );
+      }
+    }
   }
 
   void _changed() {
