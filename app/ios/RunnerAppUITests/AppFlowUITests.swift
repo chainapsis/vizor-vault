@@ -3,6 +3,33 @@ import UIKit
 import CryptoKit
 import Darwin
 
+// Structural resolution for the current flattened native accessibility tree.
+private enum NativeButtonPeerPolicy {
+  struct Facts {
+    let frame: CGRect
+    var exists = true
+    var enabled = true
+    var hittable = true
+    var isButton = true
+  }
+
+  static func index(role: Facts, owner: CGRect, viewport: CGRect, peers: [Facts]) -> Int? {
+    guard role.exists, role.enabled, role.hittable,
+          !role.frame.isEmpty, !role.frame.isNull, !role.frame.isInfinite,
+          !owner.isEmpty, !owner.isNull, !owner.isInfinite,
+          !viewport.isEmpty, !viewport.isNull, !viewport.isInfinite,
+          owner.contains(role.frame), viewport.contains(role.frame) else { return nil }
+    let matches = peers.indices.filter {
+      peers[$0].exists && peers[$0].isButton && peers[$0].frame == role.frame
+    }
+    guard matches.count == 1 else { return nil }
+    let index = matches[0], peer = peers[index]
+    guard peer.enabled, peer.hittable, owner.contains(peer.frame),
+          viewport.contains(peer.frame) else { return nil }
+    return index
+  }
+}
+
 private final class DarwinSignal {
   let expectation: XCTestExpectation
   private let name: CFString
@@ -788,6 +815,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   func testNameThemeKeyboardRenderedContentRegression() throws {
+    verifyNativeButtonPeerPolicy()
     // Real Name/Theme channels and software keyboard; only custody is synthetic.
     fixtureNetworkActivationPending = false
     restoreFixture()
@@ -865,6 +893,34 @@ final class AppFlowUITests: XCTestCase {
     let scanRequest = try XCTUnwrap(uniqueAction(identifier: "vault.action.scan_request"))
     XCTAssertTrue(scanRequest.isHittable)
     XCTAssertEqual(scanRequest.label, "Scan request")
+  }
+
+  private func verifyNativeButtonPeerPolicy() {
+    let viewport = CGRect(x: 0, y: 0, width: 375, height: 812)
+    let owner = CGRect(x: 0, y: 50, width: 375, height: 728)
+    let role = NativeButtonPeerPolicy.Facts(frame: CGRect(x: 24, y: 706, width: 327, height: 56))
+    let peer = role
+    func resolve(_ peers: [NativeButtonPeerPolicy.Facts],
+                 owner bounds: CGRect? = nil,
+                 viewport screen: CGRect? = nil) -> Int? {
+      NativeButtonPeerPolicy.index(role: role, owner: bounds ?? owner,
+                                   viewport: screen ?? viewport, peers: peers)
+    }
+    XCTAssertEqual(resolve([peer]), 0)
+    XCTAssertNil(resolve([]), "Missing native button must fail closed")
+    XCTAssertNil(resolve([peer, peer]), "Ambiguous native buttons must fail closed")
+    var disabled = peer; disabled.enabled = false
+    XCTAssertNil(resolve([disabled]), "The original button's disabled state must survive")
+    var covered = peer; covered.hittable = false
+    XCTAssertNil(resolve([covered]), "A non-hittable native button is not actionable")
+    var missing = peer; missing.exists = false
+    XCTAssertNil(resolve([missing]))
+    var otherType = peer; otherType.isButton = false
+    XCTAssertNil(resolve([otherType]), "A matching non-button is not a button peer")
+    let shifted = NativeButtonPeerPolicy.Facts(frame: peer.frame.offsetBy(dx: 1, dy: 0))
+    XCTAssertNil(resolve([shifted]), "Near geometry must not substitute for exact geometry")
+    XCTAssertNil(resolve([peer], owner: CGRect(x: 0, y: 50, width: 375, height: 640)))
+    XCTAssertNil(resolve([peer], viewport: CGRect(x: 0, y: 0, width: 300, height: 812)))
   }
 
   private func assertNameThemeSettingsPixels(_ theme: String) throws {
@@ -4576,6 +4632,17 @@ final class AppFlowUITests: XCTestCase {
   private func waitForScreen(identifier: String, expectedText: String) {
     wait(identifier: identifier)
     let screen = element(identifier: identifier)
+    if identifier == "vault.screen.home" {
+      guard let witness = resolvedAction(identifier: "vault.action.scan_request",
+                                         ownerScreen: identifier, requireButton: true) else {
+        XCTFail("Home requires its unique actionable native Scan request button"); return
+      }
+      XCTAssertEqual(witness.elementType, .button)
+      XCTAssertEqual(witness.label, expectedText)
+      XCTAssertTrue(screen.isHittable && screen.isEnabled)
+      XCTAssertTrue(screen.frame.contains(witness.frame) && app.frame.contains(witness.frame))
+      return
+    }
     let predicate = NSPredicate(
       format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@ OR label ENDSWITH %@ OR label CONTAINS %@",
       expectedText, expectedText + "\n", expectedText + ", ", "\n" + expectedText,
@@ -4782,32 +4849,62 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func uniqueAction(identifier: String) -> XCUIElement? {
+    resolvedAction(identifier: identifier)
+  }
+
+  private func resolvedAction(identifier: String, ownerScreen: String? = nil,
+                              requireButton: Bool = false) -> XCUIElement? {
     func visible(_ candidate: XCUIElement) -> Bool {
       guard candidate.exists else { return false }
       let frame = candidate.frame
-      return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
+      return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.contains(frame)
     }
     let roles = app.descendants(matching: .any).matching(
       NSPredicate(format: "identifier == %@", identifier)
     ).allElementsBoundByIndex.filter(visible)
-    XCTAssertLessThanOrEqual(
-      roles.count, 1,
-      "Identifier must resolve to at most one visible app-owned role: \(identifier)"
-    )
+    XCTAssertLessThanOrEqual(roles.count, 1,
+      "Identifier must resolve to at most one visible app-owned role: \(identifier)")
     guard roles.count == 1 else { return nil }
     let role = roles[0]
-    // A plain identifier wrapper may retain the original button as a child.
-    // Resolve that unique button, including its original disabled state. Ink
-    // controls that expose their action on the identified node keep that node.
-    let buttons = (role.elementType == .button ? [role] :
-      role.descendants(matching: .button).allElementsBoundByIndex).filter(visible)
-    XCTAssertLessThanOrEqual(
-      buttons.count, 1,
-      "Identified role must not contain ambiguous buttons: \(identifier)"
-    )
-    guard buttons.count <= 1 else { return nil }
-    let action = buttons.first ?? role
-    return action.isHittable && action.isEnabled ? action : nil
+    // The role and peer must be in the same app-owned native window. Flutter
+    // identifier containers and their original controls can be native AX peers.
+    let windows = app.windows.allElementsBoundByIndex.filter { window in
+      guard window.exists else { return false }
+      let ownsRole = window.descendants(matching: .any).matching(
+        NSPredicate(format: "identifier == %@", identifier)).count == 1
+      guard ownsRole else { return false }
+      guard let ownerScreen else { return true }
+      return window.descendants(matching: .any).matching(
+        NSPredicate(format: "identifier == %@", ownerScreen)).count == 1
+    }
+    XCTAssertLessThanOrEqual(windows.count, 1, "A role must have one native window owner")
+    guard windows.count == 1 else { return nil }
+    let window = windows[0]
+    let owner = ownerScreen.map { element(identifier: $0) }
+    if let owner, !(owner.isHittable && owner.isEnabled) { return nil }
+    let bounds = owner?.frame ?? window.frame
+    let buttons = window.descendants(matching: .button).allElementsBoundByIndex
+    let facts = buttons.map { item -> NativeButtonPeerPolicy.Facts in
+      guard item.exists else {
+        return NativeButtonPeerPolicy.Facts(frame: .null, exists: false,
+          enabled: false, hittable: false, isButton: true)
+      }
+      return NativeButtonPeerPolicy.Facts(frame: item.frame, exists: true,
+        enabled: item.isEnabled, hittable: item.isHittable, isButton: item.elementType == .button)
+    }
+    let anchor = NativeButtonPeerPolicy.Facts(frame: role.frame, exists: role.exists,
+      enabled: role.isEnabled, hittable: role.isHittable, isButton: false)
+    if let index = NativeButtonPeerPolicy.index(role: anchor, owner: bounds,
+                                               viewport: app.frame, peers: facts) {
+      return buttons[index]
+    }
+    // Label-bearing Ink roles already own their action. Empty identifier-only
+    // wrappers may not stand in for a missing, ambiguous or disabled button.
+    let hasButtonGeometry = facts.contains { $0.exists && $0.frame == role.frame }
+    guard !requireButton, role.elementType != .button, !role.label.isEmpty,
+          !hasButtonGeometry, role.isHittable, role.isEnabled,
+          bounds.contains(role.frame) else { return nil }
+    return role
   }
 
   private func waitForStableAction(identifier: String) -> Bool {

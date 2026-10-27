@@ -42,6 +42,36 @@ def untyped_ios_tap_calls(text):
     return violations
 
 
+def native_ax_peer_contract_violations(text):
+    """Protect the evidence-backed geometry/type/ownership observation boundary."""
+    policy = text.split("private enum NativeButtonPeerPolicy", 1)[-1].split(
+        "private final class DarwinSignal", 1)[0]
+    action = text.split("private func resolvedAction(", 1)[-1].split(
+        "private func waitForStableAction", 1)[0]
+    home = text.split('if identifier == "vault.screen.home" {', 1)[-1].split(
+        "let predicate = NSPredicate", 1)[0]
+    required = {
+        "exact geometry": (policy, "peers[$0].frame == role.frame"),
+        "unique peer": (policy, "matches.count == 1"),
+        "native button type": (policy, "peers[$0].isButton"),
+        "peer exists": (policy, "peers[$0].exists"),
+        "original enabled state": (policy, "peer.enabled"),
+        "native hittability": (policy, "peer.hittable"),
+        "active owner bounds": (policy, "owner.contains(peer.frame)"),
+        "app viewport bounds": (policy, "viewport.contains(peer.frame)"),
+        "window role ownership": (action, "guard ownsRole else"),
+        "window screen ownership": (action, 'identifier == %@", ownerScreen'),
+        "window scoped peers": (action, "window.descendants(matching: .button)"),
+        "disabled peer cannot become Ink": (action, "!hasButtonGeometry"),
+        "empty wrapper cannot become Ink": (action, "!role.label.isEmpty"),
+        "required button cannot become Ink": (action, "!requireButton"),
+        "home fixed role": (home, 'identifier: "vault.action.scan_request"'),
+        "home button required": (home, "requireButton: true"),
+        "independent exact copy": (home, "XCTAssertEqual(witness.label, expectedText)"),
+    }
+    return [name for name, (body, witness) in required.items() if witness not in body]
+
+
 class UiIdentifierContractTests(unittest.TestCase):
     def test_flutter_roles_are_closed_unique_and_have_no_private_values(self):
         text = source("app/lib/ui/vault_semantic_ids.dart")
@@ -108,6 +138,48 @@ class UiIdentifierContractTests(unittest.TestCase):
                 self.assertIn('node.viewIdResourceName == id.value', android)
                 self.assertTrue('root.packageName' in android, name)
 
+
+    def test_native_ax_peers_preserve_the_observation_contract(self):
+        ios = source("app/ios/RunnerAppUITests/AppFlowUITests.swift")
+        self.assertEqual(native_ax_peer_contract_violations(ios), [])
+
+    def test_native_ax_peer_weakening_mutations_are_rejected(self):
+        ios = source("app/ios/RunnerAppUITests/AppFlowUITests.swift")
+        mutations = (
+            ("peers[$0].frame == role.frame", "peers[$0].frame.intersects(role.frame)"),
+            ("matches.count == 1", "matches.count >= 1"),
+            ("peers[$0].isButton", "true"),
+            ("peers[$0].exists", "true"),
+            ("peer.enabled", "true"),
+            ("peer.hittable", "true"),
+            ("owner.contains(peer.frame)", "true"),
+            ("viewport.contains(peer.frame)", "true"),
+            ("guard ownsRole else", "guard true else"),
+            ('identifier == %@", ownerScreen', 'identifier == %@", identifier'),
+            ("window.descendants(matching: .button)", "app.descendants(matching: .button)"),
+            ("!hasButtonGeometry", "true"),
+            ("!role.label.isEmpty", "true"),
+            ("!requireButton", "true"),
+            ("requireButton: true", "requireButton: false"),
+            ("XCTAssertEqual(witness.label, expectedText)", "XCTAssertEqual(expectedText, expectedText)"),
+        )
+        for before, after in mutations:
+            with self.subTest(weakened=before):
+                if before in ("requireButton: true", "XCTAssertEqual(witness.label, expectedText)"):
+                    start = ios.index('if identifier == "vault.screen.home" {')
+                    end = ios.index("let predicate = NSPredicate", start)
+                elif (before.startswith("guard ownsRole") or "ownerScreen" in before
+                      or "window.descendants" in before
+                      or before in ("!hasButtonGeometry", "!role.label.isEmpty", "!requireButton")):
+                    start = ios.index("private func resolvedAction(")
+                    end = ios.index("private func waitForStableAction", start)
+                else:
+                    start = ios.index("private enum NativeButtonPeerPolicy")
+                    end = ios.index("private final class DarwinSignal", start)
+                body = ios[start:end]
+                self.assertEqual(body.count(before), 1)
+                mutated = ios[:start] + body.replace(before, after, 1) + ios[end:]
+                self.assertTrue(native_ax_peer_contract_violations(mutated))
 
     def test_untyped_ios_action_mutations_are_rejected(self):
         ios = source("app/ios/RunnerAppUITests/AppFlowUITests.swift")
