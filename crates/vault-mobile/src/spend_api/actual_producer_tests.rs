@@ -25,7 +25,26 @@ fn assert_pairing_matches_current_schema(exported: &[u8], expected: &[u8]) {
     vault_core::transparent_operation::TransparentOperationContext::from_pairing(&envelope)
         .unwrap();
     assert_eq!(exported.first().copied(), Some(0x83));
-    assert_eq!(exported, expected);
+    // Keep the frozen corpus and every signing original unchanged. Only the
+    // expected *current export* gains the explicitly implemented feature.
+    let Message::AccountPairingEnvelopeV1(mut current_expected) =
+        Message::decode(expected).unwrap()
+    else {
+        panic!("frozen kind-9 pairing envelope")
+    };
+    assert_eq!(
+        current_expected.base_account.capabilities.0,
+        vault_protocol::AccountCapabilities::LEGACY_ORDINARY_MASK
+            | vault_protocol::AccountCapabilities::SIGN_SHARED_SPEND_V2
+    );
+    current_expected.base_account.capabilities.0 |=
+        vault_protocol::AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
+    assert_eq!(
+        exported,
+        Message::AccountPairingEnvelopeV1(current_expected)
+            .encode()
+            .unwrap()
+    );
 }
 
 fn assert_pairing_export(profile: NativeProducerProfile, payload: &[u8]) {
