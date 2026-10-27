@@ -1,3 +1,4 @@
+import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/copy/model_copy.dart';
 
@@ -1222,7 +1223,7 @@ void main() {
       expect(find.text('Security'), findsNothing);
       expect(
         tester
-            .widget<SwitchListTile>(
+            .widget<HazeSettingsToggleTile>(
               find.byKey(const ValueKey('testnet-switch')),
             )
             .value,

@@ -13,6 +13,7 @@ import 'package:vault/data/qr_auto_close_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
@@ -150,18 +151,29 @@ Map<String, Object?> _renderState(WidgetTester tester, AppController app) {
     });
   }
   final switches = <Map<String, Object?>>[];
-  for (final element in find.byType(Switch).evaluate()) {
-    final toggle = element.widget as Switch;
-    final states = <WidgetState>{
-      if (toggle.onChanged == null) WidgetState.disabled,
-      if (toggle.value) WidgetState.selected,
-    };
+  for (final element in find.byType(HazeSettingsToggle).evaluate()) {
+    final toggle = element.widget as HazeSettingsToggle;
+    final control = find.byWidget(toggle);
+    final thumb = tester.widget<Container>(
+      find.descendant(
+        of: control,
+        matching: find.byKey(const ValueKey('settings-toggle-thumb')),
+      ),
+    );
+    final track = tester.widget<DecoratedBox>(
+      find.descendant(
+        of: control,
+        matching: find.byKey(const ValueKey('settings-toggle-track')),
+      ),
+    );
+    final thumbStyle = thumb.decoration! as BoxDecoration;
+    final trackStyle = track.decoration as BoxDecoration;
     switches.add({
       'value': toggle.value,
       'enabled': toggle.onChanged != null,
-      'thumb': _color(toggle.thumbColor?.resolve(states)),
-      'track': _color(toggle.trackColor?.resolve(states)),
-      'outline': _color(toggle.trackOutlineColor?.resolve(states)),
+      'thumb': _color(thumbStyle.color),
+      'track': _color(trackStyle.color),
+      'outline': _color(trackStyle.border?.top.color),
     });
   }
   final back = find.widgetWithIcon(IconButton, Icons.arrow_back);
@@ -286,7 +298,7 @@ void main() {
         );
         final toggle = find.descendant(
           of: control,
-          matching: find.byType(Switch),
+          matching: find.byType(HazeSettingsToggle),
         );
         expect(toggle, findsOneWidget);
         await tester.ensureVisible(toggle);

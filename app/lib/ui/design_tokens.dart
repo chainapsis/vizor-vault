@@ -21,6 +21,16 @@ abstract final class HazeSizing {
   static const compactWidth = 360.0;
 }
 
+abstract final class HazeToggleSizing {
+  static const trackWidth = 64.0;
+  static const trackHeight = 28.0;
+  static const thumbWidth = 40.0;
+  static const thumbHeight = 24.0;
+  static const inset = 2.0;
+  static const border = 1.0;
+  static const focusBorder = 2.0;
+}
+
 abstract final class HazeRadii {
   static const surface = 16.0;
   static const pill = 999.0;

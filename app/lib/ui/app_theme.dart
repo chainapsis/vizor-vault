@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'design_tokens.dart';
 
 abstract final class AppColors {
+  static const toggleThumb = Color(0xFFFFFFFF);
   static const accent = Color(0xFFA83861);
   static const darkSeal = Color(0xFFD9718F);
   static const darkGround = Color(0xFF151B1D);

@@ -1,3 +1,4 @@
+import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/copy/vault_copy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -330,7 +331,7 @@ void main() {
     await tester.pumpAndSettle();
     await precacheVisibleImages(tester);
     await tester.pumpAndSettle();
-    expect(tester.widget<SwitchListTile>(testnetSwitch).value, isFalse);
+    expect(tester.widget<HazeSettingsToggleTile>(testnetSwitch).value, isFalse);
     await tester.tap(testnetSwitch);
     await tester.pumpAndSettle();
     await precacheVisibleImages(tester);
@@ -338,7 +339,7 @@ void main() {
     expect(kSignerNetwork, 'testnet');
     expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
-    expect(tester.widget<SwitchListTile>(testnetSwitch).value, isTrue);
+    expect(tester.widget<HazeSettingsToggleTile>(testnetSwitch).value, isTrue);
     await tester.tap(testnetSwitch);
     await tester.pumpAndSettle();
     await precacheVisibleImages(tester);
@@ -346,7 +347,7 @@ void main() {
     expect(kSignerNetwork, 'mainnet');
     expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
-    expect(tester.widget<SwitchListTile>(testnetSwitch).value, isFalse);
+    expect(tester.widget<HazeSettingsToggleTile>(testnetSwitch).value, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

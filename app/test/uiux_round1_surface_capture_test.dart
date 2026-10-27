@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/account_service.dart';
@@ -795,10 +796,12 @@ void main() {
             }
             final toggle = find.descendant(
               of: control,
-              matching: find.byWidgetPredicate((widget) => widget is Switch),
+              matching: find.byWidgetPredicate(
+                (widget) => widget is HazeSettingsToggle,
+              ),
             );
             expect(toggle, findsOneWidget, reason: state);
-            final switchWidget = tester.widget<Switch>(toggle);
+            final switchWidget = tester.widget<HazeSettingsToggle>(toggle);
             expect(switchWidget.value, state != 'off', reason: state);
             final thumbBounds = tester.getRect(toggle);
             expect(thumbBounds.width, greaterThan(0), reason: state);
