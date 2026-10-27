@@ -41,10 +41,19 @@ impl TexCapabilities {
     pub const KNOWN_MASK: u32 = Self::SIGN_LINKED_TEX;
 
     pub fn new(bits: u32) -> Result<Self, Error> {
-        if bits == 0 || bits & !Self::KNOWN_MASK != 0 {
+        if bits == 0 {
             return Err(Error::UnsupportedTexCapabilities(bits));
         }
         Ok(Self(bits))
+    }
+
+    pub const fn known_bits(self) -> u32 {
+        self.0 & Self::KNOWN_MASK
+    }
+
+    /// Unknown bits cannot satisfy a known-feature requirement.
+    pub const fn supports(self, required: u32) -> bool {
+        self.known_bits() & required == required
     }
 }
 

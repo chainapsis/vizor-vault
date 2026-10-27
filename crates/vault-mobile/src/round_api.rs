@@ -6053,6 +6053,15 @@ mod tests {
         let _guard = crate::lock_process_owner_for_test();
         let _selection = install_base_selection();
         let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+        let pairing = crate::viewing_api::snapshot()
+            .unwrap()
+            .identity
+            .account_pairing_envelope()
+            .unwrap();
+        let pairing_bytes = vault_protocol::Message::AccountPairingEnvelopeV1(Box::new(pairing))
+            .encode()
+            .unwrap();
+        let request_bytes = request.encode().unwrap();
         let begun = prepare_round_zero(
             request,
             SpendPolicyV2::provisional(crate::selected_network()),
@@ -6071,6 +6080,8 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(&output, review.review_json()).unwrap();
+        std::fs::write(output.with_extension("pairing.cbor"), pairing_bytes).unwrap();
+        std::fs::write(output.with_extension("request.cbor"), request_bytes).unwrap();
         drop(review);
         terminal_cancel(begun.terminal_cancel()).unwrap();
     }
@@ -7585,6 +7596,128 @@ mod tests {
         let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
         let child = fixture.request.children()[0].request().clone();
         assert_eq!(final_one_child_round(child).round_index(), 0);
+    }
+
+    #[test]
+    fn one_time_mixed_round_projects_sources_and_verifies_the_native_response() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_base_selection();
+        let generation = [1; 32];
+        // SAFETY: Public fixture generation and payload buffers remain readable
+        // for each synchronous native call; activation uses the production flow.
+        let switch = unsafe {
+            crate::vault_network_switch_begin(
+                NetworkId::Testnet as u32,
+                generation.as_ptr(),
+                generation.len(),
+            )
+        };
+        assert_eq!(switch.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            unsafe {
+                crate::vault_network_switch_prepare(
+                    switch.token,
+                    selection.payload.as_ptr(),
+                    selection.payload.len(),
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_network_switch_commit(switch.token),
+            VaultNativeStatus::Ok
+        );
+        let selected = crate::viewing_api::snapshot().unwrap();
+        let vault_protocol::Message::SigningRequest(child) = vault_protocol::Message::decode(
+            include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),
+        )
+        .unwrap() else {
+            panic!("public one-time request");
+        };
+        assert_eq!(child.network, crate::selected_network());
+        assert_eq!(
+            child.account_commitment,
+            selected.identity.paired_account().account_commitment()
+        );
+        let request = final_one_child_round(child);
+        let identity = &selected.identity;
+        let peer = vault_core::signing_round_verification::prepare_round_zero(
+            identity.transparent_operation(),
+            SpendPolicyV2::provisional(crate::selected_network()),
+            request.clone(),
+            limits(),
+        )
+        .unwrap();
+        let begun = prepare_round_zero(
+            request.clone(),
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        let snapshot = review(begun.review()).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+        let inputs = json["content"]["members"][0]["review"]["inputs"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            inputs
+                .iter()
+                .map(|i| i["address_source"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["refund", "one_time", "standard"]
+        );
+        if let Some(path) = std::env::var_os("VAULT_OTIVK_ROUND_REVIEW_EXPORT_PATH") {
+            let path = std::path::PathBuf::from(path);
+            std::fs::write(&path, snapshot.review_json()).unwrap();
+            std::fs::write(
+                path.with_extension("pairing.cbor"),
+                vault_protocol::Message::AccountPairingEnvelopeV1(Box::new(
+                    identity.account_pairing_envelope().unwrap(),
+                ))
+                .encode()
+                .unwrap(),
+            )
+            .unwrap();
+            std::fs::write(
+                path.with_extension("request.cbor"),
+                request.encode().unwrap(),
+            )
+            .unwrap();
+        }
+        let binding = snapshot.review_binding();
+        drop(snapshot);
+        let response = finish(
+            approve(begun.review(), binding).unwrap().lease,
+            selection.payload.as_slice(),
+        )
+        .unwrap()
+        .response;
+        let canonical = {
+            let owner = crate::OWNER.get().unwrap().lock().unwrap();
+            let SessionState::Round(round) = &owner.state else {
+                panic!("round owner");
+            };
+            let RoundSession::Responded(responded) = round.as_ref() else {
+                panic!("response");
+            };
+            assert_eq!(
+                responded.value.response.response.response().children()[0]
+                    .response()
+                    .signatures
+                    .len(),
+                3
+            );
+            responded
+                .value
+                .response
+                .response
+                .canonical_response()
+                .to_vec()
+        };
+        peer.verify_response(&canonical).unwrap();
+        assert!(redisplay(response).is_ok());
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+        assert!(redisplay(response).is_err());
     }
 
     #[test]

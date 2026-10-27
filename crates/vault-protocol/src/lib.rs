@@ -171,16 +171,26 @@ impl AccountCapabilities {
     pub const SIGN_SHARED_SPEND_V2: u32 = 1 << 2;
     /// Supports one approval over a bounded bundle of independent schema-2 spends.
     pub const SIGN_INDEPENDENT_SPEND_BUNDLE_V1: u32 = 1 << 3;
+    /// Supports verified one-time/refund Ironwood inputs under the selected O+T account.
+    pub const SIGN_ONE_TIME_IVK_V1: u32 = 1 << 4;
     pub const LEGACY_ORDINARY_MASK: u32 = Self::VERIFY_ORCHARD_RECEIVE | Self::SIGN_IRONWOOD;
     pub const KNOWN_MASK: u32 = Self::LEGACY_ORDINARY_MASK
         | Self::SIGN_SHARED_SPEND_V2
-        | Self::SIGN_INDEPENDENT_SPEND_BUNDLE_V1;
+        | Self::SIGN_INDEPENDENT_SPEND_BUNDLE_V1
+        | Self::SIGN_ONE_TIME_IVK_V1;
 
+    /// Retains the raw wire word, including features unknown to this build.
     pub fn new(bits: u32) -> Result<Self, Error> {
-        if bits & !Self::KNOWN_MASK != 0 {
-            return Err(Error::UnsupportedCapabilities(bits));
-        }
         Ok(Self(bits))
+    }
+
+    pub const fn known_bits(self) -> u32 {
+        self.0 & Self::KNOWN_MASK
+    }
+
+    /// Unknown bits cannot satisfy a known-feature requirement.
+    pub const fn supports(self, required: u32) -> bool {
+        self.known_bits() & required == required
     }
 }
 

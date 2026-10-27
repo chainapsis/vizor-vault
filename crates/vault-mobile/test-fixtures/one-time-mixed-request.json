@@ -1,0 +1,22 @@
+{
+  "synthetic_only": true,
+  "funded": false,
+  "proven": false,
+  "generator_source": "79c15e93",
+  "generator_test": "vault_core::one_time_spend::tests::native_one_time_round_signs_selected_base_and_hidden_accounts",
+  "export_environment": "VAULT_OTIVK_REQUEST_EXPORT_PATH",
+  "base_fixture": "fixtures/producer-contract/ordinary-multi-input/signer.pczt",
+  "identity": "public BIP39 256-bit entropy-zero vector; Testnet canonical O+T account 0; empty passphrase",
+  "transformation": "SDK retargets note recipients, FVKs, nullifiers, randomized keys and output commitments to the selected native identity. No proving or consensus acceptance.",
+  "address_sources": [
+    "refund",
+    "one_time",
+    "standard"
+  ],
+  "sdk": "zakura-one-time-ivk =0.0.1-rc4",
+  "file": {
+    "path": "one-time-mixed-request.cbor",
+    "bytes": 2115,
+    "sha256": "a0f8a4ab0aa6ae8f049127b3d90957c966b1d8d8b53b4bc60408aafebeefe0e7"
+  }
+}

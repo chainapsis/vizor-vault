@@ -1490,6 +1490,50 @@ mod tests {
         .unwrap();
         unsafe { vault_mobile_free(display.display) };
         assert_eq!(value["kind"], "texAccountExtension");
+        let Message::TexAccountExtension(extension) = Message::decode(&wire).unwrap() else {
+            panic!("extension");
+        };
+        assert_eq!(
+            extension.capabilities.0,
+            vault_protocol::TexCapabilities::SIGN_LINKED_TEX
+        );
+        for bits in [
+            vault_protocol::TexCapabilities::SIGN_LINKED_TEX | (1 << 31),
+            1 << 31,
+        ] {
+            let future = vault_protocol::TexAccountExtension::new(
+                extension.network,
+                extension.account_index,
+                extension.ordinary_account_commitment,
+                extension.transparent_account_pubkey,
+                vault_protocol::TexCapabilities::new(bits).unwrap(),
+            )
+            .unwrap();
+            let bytes = Message::TexAccountExtension(future.clone())
+                .encode()
+                .unwrap();
+            // SAFETY: The exact encoded input remains live throughout this synchronous call.
+            let result =
+                unsafe { vault_custody_render_tex_account_extension(bytes.as_ptr(), bytes.len()) };
+            if bits & vault_protocol::TexCapabilities::SIGN_LINKED_TEX != 0 {
+                assert_eq!(result.status, VaultNativeStatus::Ok);
+                // SAFETY: Ok owns the returned live region until the matching free below.
+                let display: serde_json::Value = serde_json::from_slice(unsafe {
+                    std::slice::from_raw_parts(result.display.data, result.display.len)
+                })
+                .unwrap();
+                // SAFETY: This is the one release of the exact owned ABI result.
+                unsafe { vault_mobile_free(result.display) };
+                assert_eq!(display["capabilities"], bits);
+                assert_eq!(
+                    display["texContextCommitment"],
+                    hex::encode(future.tex_context_commitment.0)
+                );
+            } else {
+                assert_eq!(result.status, VaultNativeStatus::InvalidInput);
+                assert!(result.display.data.is_null());
+            }
+        }
         assert_eq!(value["profile"], "linked_tex_v1");
         assert_eq!(
             value["network"],
@@ -1549,10 +1593,36 @@ mod tests {
         assert_eq!(account.base_account.account_index, 0);
         assert_eq!(
             account.base_account.capabilities.0,
-            AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2
+            AccountCapabilities::LEGACY_ORDINARY_MASK
+                | AccountCapabilities::SIGN_SHARED_SPEND_V2
+                | AccountCapabilities::SIGN_ONE_TIME_IVK_V1
         );
         vault_core::transparent_operation::TransparentOperationContext::from_pairing(account)
             .unwrap();
+        let required =
+            AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2;
+        for raw in [
+            required | (1 << 31),
+            (required & !AccountCapabilities::VERIFY_ORCHARD_RECEIVE) | (1 << 31),
+            (required & !AccountCapabilities::SIGN_IRONWOOD) | (1 << 31),
+            (required & !AccountCapabilities::SIGN_SHARED_SPEND_V2) | (1 << 31),
+            1 << 31,
+        ] {
+            let mut future = account.clone();
+            future.base_account.capabilities = AccountCapabilities::new(raw).unwrap();
+            let bytes = Message::AccountPairingEnvelopeV1(future).encode().unwrap();
+            // SAFETY: The exact encoded input remains live throughout the synchronous call.
+            let result =
+                unsafe { vault_custody_render_pairing_context(bytes.as_ptr(), bytes.len()) };
+            if raw & required == required {
+                assert_eq!(result.status, VaultNativeStatus::Ok);
+                // SAFETY: Release the one owned response exactly once.
+                unsafe { vault_mobile_free(result.display) };
+            } else {
+                assert_eq!(result.status, VaultNativeStatus::InvalidInput);
+                assert!(result.display.data.is_null());
+            }
+        }
         assert_eq!(wire.first().copied(), Some(0x83));
         assert_eq!(message.encode().unwrap(), *wire);
         assert_eq!(*payload, original);

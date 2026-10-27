@@ -2,7 +2,7 @@ package com.chainapsis.seal
 
 // Lossless typed projection of the verbatim round-review-schema2.json test resource.
 // Emitted by vault-mobile export_actual_schema2_round_review_artifact at
-// 7d80697f6aa67b9f0aba40e8cd110002bc1ebb96; no fields or values are rewritten.
+// 0abed494; byte-identical to the source-contract export; no values are rewritten.
 // Host Android org.json methods are stubs, so the projection validator consumes
 // this generated map while the separate resource pins the original JSON bytes.
 internal fun actualRustSchema2PaymentReview(): Map<String, Any?> = mapOf<String, Any?>(
@@ -77,7 +77,8 @@ internal fun actualRustSchema2PaymentReview(): Map<String, Any?> = mapOf<String,
                             "value_zat" to 0,
                             "nullifier" to "1d88781e25417fa9db119e1f8a5434859fc1db4546bfdb6c2a088ff4667a7010",
                             "randomized_key" to "a6325a2085972b130c9fcf2212d82bc03cdafb8bb9bb43033f5f6e9a8592d2b1",
-                            "authorization" to "required"
+                            "authorization" to "required",
+                            "address_source" to "standard"
                         ),
                         mapOf<String, Any?>(
                             "pool" to "orchard",
@@ -85,7 +86,8 @@ internal fun actualRustSchema2PaymentReview(): Map<String, Any?> = mapOf<String,
                             "value_zat" to 100000,
                             "nullifier" to "8de10755d931826bbb59e792d25dab7520ecc82b75c55df3dc4dc9ff745cc818",
                             "randomized_key" to "dc534dceeaaff88bad03d14963f49aa4d5fd29d88e8383453c9f3b28a666fe18",
-                            "authorization" to "required"
+                            "authorization" to "required",
+                            "address_source" to "standard"
                         ),
                         mapOf<String, Any?>(
                             "pool" to "ironwood",
@@ -93,7 +95,8 @@ internal fun actualRustSchema2PaymentReview(): Map<String, Any?> = mapOf<String,
                             "value_zat" to 0,
                             "nullifier" to "26021df6a1ed3320d4cbb0ce0798eb1d8235cbbe78b135ceb42f8596a270f904",
                             "randomized_key" to "a7587abbb0e411676b8dd2409ade7b1bc259011066b1ce1c982440c501eb8b85",
-                            "authorization" to "preauthorized_dummy"
+                            "authorization" to "preauthorized_dummy",
+                            "address_source" to "standard"
                         ),
                         mapOf<String, Any?>(
                             "pool" to "ironwood",
@@ -101,7 +104,8 @@ internal fun actualRustSchema2PaymentReview(): Map<String, Any?> = mapOf<String,
                             "value_zat" to 0,
                             "nullifier" to "a3b4bea9a293099382d7803755dee0f095a760377efa20089444edeb8b125e14",
                             "randomized_key" to "6143f22c795639464e12f26a434caaf2a4cc7c7d701b0c09562a6f02abc27c93",
-                            "authorization" to "preauthorized_dummy"
+                            "authorization" to "preauthorized_dummy",
+                            "address_source" to "standard"
                         )
                     ),
                     "transparent_inputs" to emptyList<Any?>(),

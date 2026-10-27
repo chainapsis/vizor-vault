@@ -37,10 +37,10 @@ class SigningRoundReviewProjectionTest {
 
     @Test fun acceptsTheUnmodifiedActualRustSchema2PaymentProjection() {
         val bytes = javaClass.getResourceAsStream("/round-review-schema2.json")!!.use { it.readBytes() }
-        assertEquals(6252, bytes.size)
+        assertEquals(6364, bytes.size)
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
-        assertEquals("51fe86783fe023ef17ff3da25f28d1ab09761d3a9ca8a014984e41682cd83542", digest)
+        assertEquals("8c1cb6fe9cae53e3f8126739375e1a11728229ea547fd87ecc32d05830cd7f6f", digest)
         val native = actualRustSchema2PaymentReview()
         assertEquals(1, native["roundCount"])
         assertTrue(validSigningRoundReview(native, native["review_binding"] as String) { "mainnet" })

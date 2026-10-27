@@ -16,7 +16,7 @@ keystone-ur = "=0.1.1"
 libc = "0.2"
 nonempty = "0.11"
 orchard = { package = "zakura-orchard", version = "=4.0.0", features = ["weighted-merkle", "circuit-composition"] }
-pczt = { package = "zakura-pczt", version = "=0.1.0-rc8", features = [
+pczt = { package = "zakura-pczt", version = "=0.1.0-rc9", features = [
     "io-finalizer",
     "orchard",
     "prover",
@@ -40,8 +40,8 @@ sha2 = "0.10"
 shardtree = "0.7"
 thiserror = "2"
 transparent = { package = "zakura-transparent", version = "=4.0.0", default-features = false, features = ["transparent-inputs"] }
-zcash_client_backend = { package = "zakura-client-backend", version = "=0.1.0-rc9.2", default-features = false, features = ["orchard", "pczt", "test-dependencies", "transparent-inputs"] }
-zcash_client_sqlite = { package = "zakura-client-sqlite", version = "=0.1.0-rc9.2", default-features = false, features = ["orchard", "serde", "test-dependencies", "transparent-inputs"] }
+zcash_client_backend = { package = "zakura-client-backend", version = "=0.1.0-rc9.4", default-features = false, features = ["orchard", "pczt", "test-dependencies", "transparent-inputs"] }
+zcash_client_sqlite = { package = "zakura-client-sqlite", version = "=0.1.0-rc9.4", default-features = false, features = ["orchard", "serde", "test-dependencies", "transparent-inputs"] }
 zcash_address = { package = "zakura-address", version = "=4.0.0", default-features = false }
 zcash_keys = { package = "zakura-keys", version = "=4.0.0", default-features = false, features = ["orchard", "transparent-inputs"] }
 zcash_note_encryption = { package = "zakura-note-encryption", version = "=4.0.0" }

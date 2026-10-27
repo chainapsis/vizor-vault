@@ -553,6 +553,7 @@ struct JsonInput {
     nullifier: String,
     randomized_key: String,
     authorization: JsonAuthorization,
+    address_source: vault_core::spend_v2::AddressSourceV2,
 }
 
 #[derive(Deserialize)]
@@ -706,6 +707,9 @@ fn strict_review_json(bytes: &[u8]) -> Result<StrictReviewJson, ()> {
         || value.inputs.iter().any(|input| {
             !is_lower_hex(&input.nullifier, Some(32))
                 || !is_lower_hex(&input.randomized_key, Some(32))
+                || (input.address_source != vault_core::spend_v2::AddressSourceV2::Standard
+                    && (!matches!(input.pool, JsonPool::Ironwood)
+                        || !matches!(input.authorization, JsonAuthorization::Required)))
         })
         || value.outputs.iter().any(|output| {
             output.address.is_empty()
@@ -742,6 +746,7 @@ fn encode_review_json(
                 "nullifier": hex::encode(value.nullifier),
                 "randomized_key": hex::encode(value.randomized_key),
                 "authorization": authorization(value.authorization),
+                "address_source": value.address_source.as_str(),
             })
         })
         .collect();
@@ -849,6 +854,7 @@ struct RoundInputJson<'a> {
     nullifier: HexBytes<'a>,
     randomized_key: HexBytes<'a>,
     authorization: &'static str,
+    address_source: &'static str,
 }
 
 struct RoundInputs<'a>(&'a [vault_core::spend_v2::SpendInputV2]);
@@ -867,6 +873,7 @@ impl Serialize for RoundInputs<'_> {
                 nullifier: HexBytes(&value.nullifier),
                 randomized_key: HexBytes(&value.randomized_key),
                 authorization: authorization(value.authorization),
+                address_source: value.address_source.as_str(),
             })?;
         }
         sequence.end()
@@ -1813,6 +1820,9 @@ fn strict_round_review_json(
             || member.inputs.iter().any(|input| {
                 !is_lower_hex(&input.nullifier, Some(32))
                     || !is_lower_hex(&input.randomized_key, Some(32))
+                    || (input.address_source != vault_core::spend_v2::AddressSourceV2::Standard
+                        && (!matches!(input.pool, JsonPool::Ironwood)
+                            || !matches!(input.authorization, JsonAuthorization::Required)))
             })
             || member
                 .inputs
@@ -1824,6 +1834,7 @@ fn strict_round_review_json(
                         || input.value_zat != expected.value_zat
                         || input.nullifier != hex::encode(expected.nullifier)
                         || input.randomized_key != hex::encode(expected.randomized_key)
+                        || input.address_source != expected.address_source
                         || json_authorization_name(input.authorization)
                             != authorization(expected.authorization)
                 })
@@ -3476,6 +3487,24 @@ mod tests {
         for mutation in [
             {
                 let mut value = review.clone();
+                value["inputs"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("address_source");
+                value
+            },
+            {
+                let mut value = review.clone();
+                value["inputs"][0]["address_source"] = json!("otivk");
+                value
+            },
+            {
+                let mut value = review.clone();
+                value["inputs"][0]["address_source"] = json!(16);
+                value
+            },
+            {
+                let mut value = review.clone();
                 value["unknown"] = json!(true);
                 value
             },
@@ -4216,6 +4245,19 @@ mod tests {
             review: RoundMemberJson::new(&review, *hash.as_bytes()),
         }];
         for mutate in [
+            |value: &mut Value| {
+                value["content"]["members"][0]["review"]["inputs"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("address_source");
+            },
+            |value: &mut Value| {
+                value["content"]["members"][0]["review"]["inputs"][0]["address_source"] =
+                    json!("one_time");
+            },
+            |value: &mut Value| {
+                value["content"]["members"][0]["review"]["inputs"][0]["address_source"] = json!(21);
+            },
             |value: &mut Value| value["content"]["members"][0]["global_ordinal"] = json!(8),
             |value: &mut Value| {
                 value["content"]["members"][0]["review"]["review_hash"] = json!("0")

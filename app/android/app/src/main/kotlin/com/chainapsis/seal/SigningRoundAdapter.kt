@@ -915,6 +915,11 @@ internal fun validSigningRoundReview(
     }) return false
     when (root["purpose"]) {
         "payment" -> {
+            if (members.any { member ->
+                val review = obj(member["review"]) ?: return false
+                val inputs = objects(review["inputs"], 128) ?: return false
+                inputs.any { !validateShieldedInputAddressSource(it) }
+            }) return false
             if (content.keys != setOf("fee_zat", "total_leaving_zat", "pools", "verified_intermediates", "members") || uint(content["fee_zat"]) == null || uint(content["total_leaving_zat"]) == null) return false
             val pools = objects(content["pools"], 3) ?: return false
             if (pools.isEmpty() || pools.any { pool -> pool.keys != setOf("pool", "input_zat", "owned_output_zat", "external_output_zat", "net_zat") ||

@@ -277,6 +277,25 @@ pub enum ReceiverKindV2 {
     Orchard,
 }
 
+/// Verified address derivation domain; refund does not assert economic provenance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AddressSourceV2 {
+    Standard,
+    OneTime,
+    Refund,
+}
+
+impl AddressSourceV2 {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::OneTime => "one_time",
+            Self::Refund => "refund",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpendInputV2 {
     pub pool: ReviewPoolV2,
@@ -285,6 +304,7 @@ pub struct SpendInputV2 {
     pub nullifier: [u8; 32],
     pub randomized_key: [u8; 32],
     pub authorization: InputAuthorizationV2,
+    pub address_source: AddressSourceV2,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -460,7 +480,7 @@ fn preflight_spend_bytes_with_transparent(
     bytes: &[u8],
     allow_transparent: bool,
 ) -> Result<(), SpendError> {
-    bounded::preflight(bytes, policy.max_signer_pczt_bytes).map_err(spend_preflight_error)?;
+    bounded::preflight_spend(bytes, policy.max_signer_pczt_bytes).map_err(spend_preflight_error)?;
     let pczt = Pczt::parse(bytes).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     if !pczt.sapling().spends().is_empty() || !pczt.sapling().outputs().is_empty() {
         return Err(SpendError::UnsupportedSapling);
@@ -757,7 +777,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         return Err(SpendError::AccountMismatch);
     }
     request.validate_digest()?;
-    bounded::preflight(request.pczt(), policy.max_signer_pczt_bytes)
+    bounded::preflight_spend(request.pczt(), policy.max_signer_pczt_bytes)
         .map_err(spend_preflight_error)?;
 
     let mut pczt = Pczt::parse(request.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
@@ -785,6 +805,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         None => Vec::new(),
     };
 
+    let one_time_inputs = crate::one_time_spend::input_hints(&pczt, account)?;
     let orchard_memos = capture_memos(pczt.orchard());
     let ironwood_memos = capture_memos(pczt.ironwood());
     pczt.resolve_fields()
@@ -799,6 +820,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         ReviewPoolV2::Orchard,
         &account.orchard_fvk,
         &orchard_memos,
+        &[],
         sighash,
     )?;
     let ironwood = analyze_pool(
@@ -807,6 +829,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         ReviewPoolV2::Ironwood,
         &account.orchard_fvk,
         &ironwood_memos,
+        &one_time_inputs,
         sighash,
     )?;
     let pczt = ironwood.pczt;
@@ -1531,8 +1554,19 @@ fn analyze_pool(
     pool: ReviewPoolV2,
     fvk: &orchard::keys::FullViewingKey,
     memos: &[Option<[u8; 512]>],
+    one_time_inputs: &[Option<crate::one_time_spend::InputHint>],
     sighash: [u8; 32],
 ) -> Result<PoolAnalysis, SpendError> {
+    let raw_bundle = match pool {
+        ReviewPoolV2::Orchard => pczt.orchard(),
+        ReviewPoolV2::Ironwood => pczt.ironwood(),
+        _ => return Err(SpendError::UnsupportedInputPool),
+    };
+    if pool == ReviewPoolV2::Ironwood && one_time_inputs.len() != raw_bundle.actions().len() {
+        return Err(SpendError::UnsupportedShape("one-time input count"));
+    }
+    let has_one_time = one_time_inputs.iter().any(Option::is_some);
+    let mut has_base_internal_marker = false;
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
     let mut required = Vec::new();
@@ -1593,6 +1627,37 @@ fn analyze_pool(
                     && action.spend().spend_auth_sig().is_some()
                     && action.spend().verify_nullifier(None).is_ok()
                     && action.spend().verify_rk(None).is_ok();
+                let hint = one_time_inputs.get(index).copied().flatten();
+                if is_preauthorized_dummy && hint.is_some() {
+                    return Err(custom("one-time metadata on dummy input"));
+                }
+                let derived = hint
+                    .map(|hint| hint.derive(fvk))
+                    .transpose()
+                    .map_err(|_| custom("one-time input derivation"))?;
+                let input_fvk = derived.as_ref().unwrap_or(fvk);
+                if !is_preauthorized_dummy {
+                    if (hint.is_some() && action.spend().fvk().is_none())
+                        || action
+                            .spend()
+                            .fvk()
+                            .as_ref()
+                            .is_some_and(|embedded| embedded != input_fvk)
+                    {
+                        return Err(custom("input full viewing key mismatch"));
+                    }
+                    let recipient = action
+                        .spend()
+                        .recipient()
+                        .ok_or_else(|| custom("missing input recipient"))?;
+                    if hint.is_some() {
+                        if recipient != input_fvk.address_at(0u64, orchard::keys::Scope::External) {
+                            return Err(custom("one-time input recipient mismatch"));
+                        }
+                    } else if fvk.scope_for_address(&recipient).is_none() {
+                        return Err(custom("standard input recipient mismatch"));
+                    }
+                }
                 if is_preauthorized_dummy {
                     let signature = action
                         .spend()
@@ -1611,9 +1676,10 @@ fn analyze_pool(
                         nullifier: action.spend().nullifier().to_bytes(),
                         randomized_key: action.spend().rk().into(),
                         authorization: InputAuthorizationV2::PreauthorizedDummy,
+                        address_source: AddressSourceV2::Standard,
                     });
-                } else if action.spend().verify_nullifier(Some(fvk)).is_ok()
-                    && action.spend().verify_rk(Some(fvk)).is_ok()
+                } else if action.spend().verify_nullifier(Some(input_fvk)).is_ok()
+                    && action.spend().verify_rk(Some(input_fvk)).is_ok()
                 {
                     if action.spend().spend_auth_sig().is_some() {
                         return Err(custom(format!(
@@ -1660,11 +1726,20 @@ fn analyze_pool(
                         nullifier: action.spend().nullifier().to_bytes(),
                         randomized_key: action.spend().rk().into(),
                         authorization: InputAuthorizationV2::Required,
+                        address_source: hint
+                            .map_or(AddressSourceV2::Standard, |hint| hint.source()),
                     });
                 } else {
                     return Err(custom(format!("action {index}: foreign spend")));
                 }
 
+                if pool == ReviewPoolV2::Ironwood
+                    && action.output().recipient().is_some_and(|recipient| {
+                        fvk.scope_for_address(&recipient) == Some(orchard::keys::Scope::Internal)
+                    })
+                {
+                    has_base_internal_marker = true;
+                }
                 if output_value == 0 {
                     verified_output_dependencies.push(VerifiedShieldedOutputFactV2 {
                         pool,
@@ -1735,6 +1810,9 @@ fn analyze_pool(
                     memo: Some(memo.to_vec()),
                     memo_kind,
                 });
+            }
+            if has_one_time && !has_base_internal_marker {
+                return Err(custom("one-time spend lacks base internal Ironwood marker"));
             }
             let (magnitude, sign) = bundle.value_sum().magnitude_sign();
             declared = Some((magnitude, matches!(sign, Sign::Negative)));
@@ -2103,13 +2181,20 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
 
         e.array(review.inputs.len() as u64)?;
         for input in &review.inputs {
-            e.array(6)?
-                .u8(pool(input.pool))?
-                .u32(input.action_index)?
-                .u64(input.value_zat)?
-                .bytes(&input.nullifier)?
-                .bytes(&input.randomized_key)?
-                .u8(input_auth(input.authorization))?;
+            e.array(if input.address_source == AddressSourceV2::Standard {
+                6
+            } else {
+                7
+            })?
+            .u8(pool(input.pool))?
+            .u32(input.action_index)?
+            .u64(input.value_zat)?
+            .bytes(&input.nullifier)?
+            .bytes(&input.randomized_key)?
+            .u8(input_auth(input.authorization))?;
+            if input.address_source != AddressSourceV2::Standard {
+                e.str(input.address_source.as_str())?;
+            }
         }
 
         e.array(review.outputs.len() as u64)?;
@@ -2507,6 +2592,26 @@ mod tests {
                 150, 73, 186, 23, 255, 211, 207, 86, 136, 22, 22, 242, 182, 145,
             ]
         );
+        let mut enriched = review.review().clone();
+        let input = enriched
+            .inputs
+            .iter()
+            .position(|input| input.authorization == InputAuthorizationV2::Required)
+            .unwrap();
+        enriched.inputs[input].address_source = AddressSourceV2::OneTime;
+        let one_time = encode_review_cbor(&enriched).unwrap();
+        let one_time_hash = hash_review(&enriched).unwrap();
+        assert_ne!(one_time_hash, *review.review_hash().as_bytes());
+        assert_ne!(one_time, encoded);
+        enriched.inputs[input].address_source = AddressSourceV2::Refund;
+        let refund = encode_review_cbor(&enriched).unwrap();
+        let refund_hash = hash_review(&enriched).unwrap();
+        assert_ne!(refund_hash, one_time_hash);
+        assert_ne!(refund_hash, *review.review_hash().as_bytes());
+        assert_ne!(refund, encoded);
+        assert_ne!(refund, one_time);
+        enriched.inputs[input].address_source = AddressSourceV2::Standard;
+        assert_eq!(encode_review_cbor(&enriched).unwrap(), encoded);
     }
 
     #[test]
