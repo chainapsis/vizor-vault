@@ -174,7 +174,10 @@ void main() {
     }
     final unsupportedPool = _review();
     (unsupportedPool['inputs'] as List).first['address_source'] = 'one_time';
-    expect(() => SpendReview.fromVerifiedFacts(unsupportedPool), _invalidReview);
+    expect(
+      () => SpendReview.fromVerifiedFacts(unsupportedPool),
+      _invalidReview,
+    );
     final value = _review();
     (value['inputs'] as List).last['address_source'] = 'refund';
     expect(

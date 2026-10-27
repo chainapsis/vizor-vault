@@ -119,8 +119,6 @@ void main() {
     }
   });
 
-
-
   test(
     'decodes unchanged schema-2 JSON from the actual Rust round producer',
     () {
