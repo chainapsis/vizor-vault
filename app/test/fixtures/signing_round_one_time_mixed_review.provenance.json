@@ -1,0 +1,11 @@
+{
+  "artifact_path": "/Users/rowan/keplr-workspace/vizor-vault-radius-android-20261027/artifacts/otivk-core-20261027/final-one-time-mixed-round-review.json",
+  "bytes": 6129,
+  "delivery_source": "fb5eccf8111a601cee821866dce54bd415db70ad",
+  "os_authentication": false,
+  "producer_source": "0abed494a7b8aa6a4c2fc8018683e0f7d920c526",
+  "proving_or_consensus_acceptance": false,
+  "receipt_path": "/Users/rowan/keplr-workspace/vizor-vault-radius-android-20261027/artifacts/otivk-core-20261027/checkpoint3-artifacts.json",
+  "sha256": "cc7afc701cecd90626a2dedbbec392c99437cb2260f14b553fd65cbd71410743",
+  "synthetic_only": true
+}

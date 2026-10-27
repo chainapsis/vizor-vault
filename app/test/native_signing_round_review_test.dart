@@ -23,6 +23,58 @@ Map<String, dynamic> _ownedTransparentReview() =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'actual mixed producer fixture preserves source order amounts and binding',
+    () {
+      final bytes = File(
+        'test/fixtures/signing_round_one_time_mixed_review.json',
+      ).readAsBytesSync();
+      final provenance = jsonDecode(
+        File(
+          'test/fixtures/signing_round_one_time_mixed_review.provenance.json',
+        ).readAsStringSync(),
+      ) as Map<String, dynamic>;
+      expect(bytes.length, provenance['bytes']);
+      expect(
+        provenance['producer_source'],
+        '0abed494a7b8aa6a4c2fc8018683e0f7d920c526',
+      );
+      expect(
+        provenance['delivery_source'],
+        'fb5eccf8111a601cee821866dce54bd415db70ad',
+      );
+      final source = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      final review = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      );
+      final member = review.members.single;
+      final facts = member.review.review;
+      expect(review.reviewBinding, source['review_binding']);
+      expect(
+        member.reviewHashHex,
+        ((source['content'] as Map)['members'] as List)
+            .single['review']['review_hash'],
+      );
+      expect(facts.inputs.map((input) => input.addressSource), [
+        SpendInputAddressSource.refund,
+        SpendInputAddressSource.oneTime,
+        SpendInputAddressSource.standard,
+      ]);
+      expect(facts.inputs.map((input) => input.valueZat), [
+        120000,
+        100000,
+        110000,
+      ]);
+      expect(facts.payments.single.amountZat, 250000);
+      expect(facts.internalOutputs.single.amountZat, 65000);
+      expect(facts.feeZat, 15000);
+      expect(facts.externalDebitZat, 265000);
+      expect(review.feeZat, 15000);
+      expect(review.totalLeavingZat, 265000);
+    },
+  );
+
   test('round members preserve mixed sources and reject missing or unknown provenance', () {
     Map<String, dynamic> fixture() => jsonDecode(
       jsonEncode(
