@@ -274,7 +274,10 @@ void main() {
             matching: find.byType(Text),
           )
           .first;
-      await tester.scrollUntilVisible(themeLabel, 160);
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.settingsTheme),
+        160,
+      );
       await tester.ensureVisible(themeLabel);
       await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.settingsTheme));
