@@ -14,5 +14,9 @@ class VaultIdentifiedSemantics extends StatelessWidget {
   @override
   Widget build(BuildContext context) => identifier == null
       ? child
-      : Semantics(identifier: identifier, child: child);
+      : Semantics(
+          key: ValueKey<String>(identifier!),
+          identifier: identifier,
+          child: child,
+        );
 }
