@@ -261,7 +261,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   }
 
   private func submit() {
-    guard !closed, !authenticating else { return }
+    guard !closed, !authenticating, !retryOnly else { return }
     guard hasInitialInput else {
       showInputError(IOSNativeCopy.passphraseRequired)
       return
