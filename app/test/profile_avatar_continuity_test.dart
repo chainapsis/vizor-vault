@@ -333,7 +333,14 @@ void main() {
             };
             frames.add(frame);
             all.add(frame);
-            if (!app.accountAvatars.allowed || !app.accountAvatars.available) {
+            if (scenario == 'network') {
+              // The live network transition retains the last acknowledged public
+              // image until its successor presentation is complete.
+              expect(imageModels, isNotEmpty);
+              expect(imageModels.every((v) => v == avatar.id), isTrue);
+              expect(row?.value, avatar.label);
+            } else if (!app.accountAvatars.allowed ||
+                !app.accountAvatars.available) {
               expect(
                 imageModels.every((v) => v == null),
                 isTrue,

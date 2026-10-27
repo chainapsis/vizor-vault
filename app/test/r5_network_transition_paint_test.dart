@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +11,7 @@ import 'package:vault/data/passphrase_service.dart';
 import 'package:vault/data/qr_auto_close_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/signer_network.dart';
+import 'package:vault/data/setup_metadata_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/account_avatar_picker.dart';
 import 'package:vault/ui/app_controller.dart';
@@ -20,9 +23,14 @@ import 'package:vault/ui/vault_controller.dart';
 import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/uiux_round1_capture.dart';
 
 enum _Outcome {
   success,
+  nameFirst,
+  avatarFirst,
+  metadataDelay,
+  nameFailure,
   cancel,
   failure,
   cached,
@@ -86,6 +94,15 @@ final class _Names implements AccountDisplayNameStore {
   Future<void> clear() async => stored = AccountDisplayName.defaultAccount0;
 }
 
+final class _Metadata implements SetupMetadataService {
+  Future<VaultSetupMetadata?> Function() read = () async => null;
+  @override
+  Future<VaultSetupMetadata?> load() => read();
+}
+
+const _capture = bool.fromEnvironment('F2B_CAPTURE');
+const _traceDirectory = String.fromEnvironment('F2B_TRACE_DIRECTORY');
+
 final class _Qr implements QrAutoCloseService {
   @override
   Future<QrAutoClosePreference> read() async => const QrAutoClosePreference(
@@ -115,6 +132,9 @@ final class _Qr implements QrAutoCloseService {
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.chainapsis.seal/native');
+  setUpAll(() async {
+    if (_capture) await loadCaptureFonts();
+  });
 
   for (final viewport in _viewports) {
     for (final startsOnTestnet in [false, true]) {
@@ -123,7 +143,7 @@ void main() {
             ? 'Testnet to Mainnet'
             : 'Mainnet to Testnet';
         testWidgets(
-          '$direction ${outcome.name} keeps network-neutral Settings paint at 16ms (${viewport.name})',
+          '$direction ${outcome.name} keeps paired Settings paint at 16ms (${viewport.name})',
           (tester) async {
             binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
             tester.view
@@ -137,6 +157,14 @@ void main() {
               tester.platformDispatcher.clearTextScaleFactorTestValue,
             );
 
+            if (_capture) {
+              configureCaptureViewport(
+                tester,
+                viewport,
+                safeArea: true,
+                devicePixelRatio: 3,
+              );
+            }
             var network = startsOnTestnet ? 2 : 1;
             var epoch = signerNetworkState.epoch + 1;
             final nativeReply = Completer<Object?>();
@@ -165,6 +193,7 @@ void main() {
             );
             final passphrase = PassphraseFake();
             final names = _Names();
+            final metadata = _Metadata();
             final avatars = MemoryAvatarStore()
               ..stored = AccountAvatar.profile06;
             final app = AppController(
@@ -173,6 +202,7 @@ void main() {
               passphraseService: passphrase,
               accountDisplayNameStore: names,
               accountAvatarStore: avatars,
+              setupMetadataService: metadata,
               qrAutoCloseService: _Qr(),
               initialStage: AppStage.shell,
             );
@@ -185,33 +215,105 @@ void main() {
             await app.refreshAccountAvatar();
             app.selectSection(AppSection.settings);
 
+            final boundary = GlobalKey();
             await tester.pumpWidget(
               MaterialApp(
                 debugShowCheckedModeBanner: false,
                 theme: buildAppTheme(viewport.brightness),
-                home: ListenableBuilder(
-                  listenable: app,
-                  builder: (context, _) => ProductShell(controller: app),
+                home: RepaintBoundary(
+                  key: boundary,
+                  child: ListenableBuilder(
+                    listenable: app,
+                    builder: (context, _) => ProductShell(controller: app),
+                  ),
                 ),
               ),
             );
             await tester.pumpAndSettle();
+            await precacheVisibleImages(tester);
             expect(_row(tester, 'Name').value, 'Travel');
             expect(_row(tester, 'Profile image').value, 'Profile 06');
             final idleGeometry = _accountGeometry(tester);
+            (String?, String?, AccountAvatar?) pair() => (
+              _row(tester, 'Name').value,
+              _row(tester, 'Profile image').value,
+              (_row(tester, 'Profile image').trailing! as AccountAvatarImage)
+                  .avatar,
+            );
+            final initialPair = pair();
+            final frames = [initialPair];
+            Future<void> pumpFrame() async {
+              await tester.pump(const Duration(milliseconds: 16));
+              frames.add(pair());
+              final images = tester.widgetList<RawImage>(
+                find.descendant(
+                  of: find.byWidget(_row(tester, 'Profile image')),
+                  matching: find.byType(RawImage),
+                ),
+              );
+              expect(images, hasLength(1));
+              expect(
+                images.single.image,
+                isNotNull,
+                reason: 'No blank image frame during replacement',
+              );
+              expect(find.text('—'), findsNothing);
+              expect(find.text('None'), findsNothing);
+              expect(
+                find.text('Create or restore your wallet first.'),
+                findsNothing,
+              );
+            }
+
+            Future<void> capture(String state) async {
+              if (!_capture) return;
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundary,
+                scenario:
+                    '${startsOnTestnet ? 'to-mainnet' : 'to-testnet'}-${outcome.name}-$state',
+                viewport: viewport,
+                devicePixelRatio: 3,
+                primaryControls: const ['Testnet'],
+                evidence: {
+                  'syntheticOnly': true,
+                  'pair': [pair().$1, pair().$2, pair().$3?.name],
+                },
+              );
+            }
+
+            await capture('before');
 
             final inventoryReply = Completer<VaultInventory>();
             final contextReply = Completer<WalletContextKind>();
             final nameReply = Completer<AccountDisplayName?>();
             final avatarReply = Completer<AccountAvatar?>();
-            if (outcome == _Outcome.success) {
+            final metadataReply = Completer<VaultSetupMetadata?>();
+            if (const {
+              _Outcome.success,
+              _Outcome.nameFirst,
+              _Outcome.avatarFirst,
+              _Outcome.metadataDelay,
+            }.contains(outcome)) {
               vault.onInventory = () => inventoryReply.future;
               passphrase.onContext = () => contextReply.future;
+              names.onLoad = () => nameReply.future;
+              avatars.onLoad = () => avatarReply.future;
+              if (outcome == _Outcome.metadataDelay) {
+                metadata.read = () => metadataReply.future;
+              }
+            } else if (outcome == _Outcome.cancel ||
+                outcome == _Outcome.failure) {
               names.onLoad = () => nameReply.future;
               avatars.onLoad = () => avatarReply.future;
             } else if (outcome == _Outcome.prepaintCommit) {
               names.onLoad = () => nameReply.future;
               avatars.onLoad = () => avatarReply.future;
+            } else if (outcome == _Outcome.nameFailure) {
+              names.onLoad = () =>
+                  Future.error(StateError('Synthetic name read failure'));
+              metadata.read = () => metadataReply.future;
+              avatars.stored = AccountAvatar.profile03;
             } else if (outcome == _Outcome.presentationFailure) {
               avatars.onLoad = () =>
                   Future.error(StateError('Synthetic avatar read failure'));
@@ -230,7 +332,7 @@ void main() {
               });
             }
             for (var frame = 0; frame < 4; frame++) {
-              await tester.pump(const Duration(milliseconds: 16));
+              await pumpFrame();
               expect(
                 app.networkBusy,
                 outcome == _Outcome.prepaintCommit ? isFalse : isTrue,
@@ -238,6 +340,7 @@ void main() {
               _expectTransitionPaint(tester, app, idleGeometry);
             }
 
+            await capture('switch-pending');
             switch (outcome) {
               case _Outcome.cancel:
                 nativeReply.completeError(
@@ -249,6 +352,7 @@ void main() {
                 );
               case _Outcome.cached:
               case _Outcome.presentationFailure:
+              case _Outcome.nameFailure:
                 network = startsOnTestnet ? 1 : 2;
                 nativeReply.complete({
                   'version': 1,
@@ -256,13 +360,16 @@ void main() {
                   'epoch': ++epoch,
                 });
               case _Outcome.success:
+              case _Outcome.nameFirst:
+              case _Outcome.avatarFirst:
+              case _Outcome.metadataDelay:
                 network = startsOnTestnet ? 1 : 2;
                 nativeReply.complete({
                   'version': 1,
                   'network': network,
                   'epoch': ++epoch,
                 });
-                await tester.pump(const Duration(milliseconds: 16));
+                await pumpFrame();
                 _expectTransitionPaint(tester, app, idleGeometry);
                 inventoryReply.complete(
                   VaultInventory.fromNative({
@@ -272,26 +379,79 @@ void main() {
                     'recoveryEligible': true,
                   }),
                 );
-                await tester.pump(const Duration(milliseconds: 16));
+                await pumpFrame();
                 _expectTransitionPaint(tester, app, idleGeometry);
                 contextReply.complete(WalletContextKind.base);
-                await tester.pump(const Duration(milliseconds: 16));
+                await pumpFrame();
                 _expectTransitionPaint(tester, app, idleGeometry);
-                nameReply.complete(AccountDisplayName.fromLocalInput('Target'));
-                avatarReply.complete(AccountAvatar.profile03);
+                if (outcome == _Outcome.nameFirst) {
+                  nameReply.complete(
+                    AccountDisplayName.fromLocalInput('Target'),
+                  );
+                } else if (outcome == _Outcome.avatarFirst) {
+                  avatarReply.complete(AccountAvatar.profile03);
+                }
+                for (var frame = 0; frame < 8; frame++) {
+                  await pumpFrame();
+                  _expectTransitionPaint(tester, app, idleGeometry);
+                }
+                await capture('one-read-pending');
+                if (!nameReply.isCompleted) {
+                  nameReply.complete(
+                    AccountDisplayName.fromLocalInput('Target'),
+                  );
+                }
+                if (!avatarReply.isCompleted) {
+                  avatarReply.complete(AccountAvatar.profile03);
+                }
               case _Outcome.prepaintCommit:
                 nameReply.complete(AccountDisplayName.fromLocalInput('Target'));
                 avatarReply.complete(AccountAvatar.profile03);
             }
 
+            if (outcome == _Outcome.cancel || outcome == _Outcome.failure) {
+              for (var i = 0; i < 8; i++) {
+                await pumpFrame();
+                _expectTransitionPaint(tester, app, idleGeometry);
+              }
+              nameReply.complete(AccountDisplayName.fromLocalInput('Travel'));
+              avatarReply.complete(AccountAvatar.profile06);
+            }
+
+            if (outcome == _Outcome.metadataDelay ||
+                outcome == _Outcome.nameFailure) {
+              for (var i = 0; i < 8; i++) {
+                await pumpFrame();
+                expect(app.accountNames.busy, isFalse);
+                expect(app.accountPresentationRefreshing, isTrue);
+                _expectTransitionPaint(tester, app, idleGeometry);
+              }
+              await capture('metadata-pending');
+              metadataReply.complete(null);
+            }
+
             for (var frame = 0; frame < 20 && !completed; frame++) {
-              await tester.pump(const Duration(milliseconds: 16));
+              await pumpFrame();
               if (!completed) {
                 _expectTransitionPaint(tester, app, idleGeometry);
               }
             }
             await operation;
-            await tester.pump(const Duration(milliseconds: 16));
+            await tester.runAsync(
+              () => precacheImage(
+                ResizeImage.resizeIfNeeded(
+                  (36 * tester.view.devicePixelRatio).ceil(),
+                  (36 * tester.view.devicePixelRatio).ceil(),
+                  AssetImage(
+                    (app.accountAvatar ?? AccountAvatar.profile01).assetPath,
+                  ),
+                ),
+                tester.element(find.byType(SettingsScreen)),
+              ),
+            );
+            for (var frame = 0; frame < 4; frame++) {
+              await pumpFrame();
+            }
             expect(completed, isTrue);
             expect(app.networkBusy, isFalse);
             expect(
@@ -301,9 +461,20 @@ void main() {
             expect(find.text('No wallet'), findsNothing);
             expect(tester.takeException(), isNull);
 
-            if (outcome == _Outcome.success ||
+            if (const {
+                  _Outcome.success,
+                  _Outcome.nameFirst,
+                  _Outcome.avatarFirst,
+                  _Outcome.metadataDelay,
+                }.contains(outcome) ||
                 outcome == _Outcome.prepaintCommit) {
               expect(_row(tester, 'Name').value, 'Target');
+              expect(_row(tester, 'Profile image').value, 'Profile 03');
+            } else if (outcome == _Outcome.nameFailure) {
+              expect(
+                _row(tester, 'Name').value,
+                'Couldn’t load. Tap to retry.',
+              );
               expect(_row(tester, 'Profile image').value, 'Profile 03');
             } else if (outcome == _Outcome.presentationFailure) {
               expect(_row(tester, 'Name').value, 'Travel');
@@ -315,8 +486,36 @@ void main() {
               expect(_row(tester, 'Name').value, 'Travel');
               expect(_row(tester, 'Profile image').value, 'Profile 06');
             }
-            if (outcome != _Outcome.presentationFailure) {
+            if (outcome != _Outcome.presentationFailure &&
+                outcome != _Outcome.nameFailure) {
               expect(_accountGeometry(tester), idleGeometry);
+            }
+            final finalPair = pair();
+            var transitions = 0;
+            var previous = initialPair;
+            for (final observed in frames) {
+              expect(observed, anyOf(initialPair, finalPair));
+              if (observed != previous) transitions++;
+              previous = observed;
+            }
+            expect(transitions, initialPair == finalPair ? 0 : 1);
+            await capture('settled');
+            if (_traceDirectory.isNotEmpty) {
+              final dir = Directory(_traceDirectory)
+                ..createSync(recursive: true);
+              File(
+                '${dir.path}/${startsOnTestnet ? 'to-mainnet' : 'to-testnet'}-${outcome.name}-${viewport.name}.json',
+              ).writeAsStringSync(
+                jsonEncode({
+                  'intervalMs': 16,
+                  'transitions': transitions,
+                  'frames': [
+                    for (final observed in frames)
+                      [observed.$1, observed.$2, observed.$3?.name],
+                  ],
+                  'syntheticOnly': true,
+                }),
+              );
             }
             await tester.pumpWidget(const SizedBox.shrink());
           },
@@ -337,28 +536,24 @@ void _expectTransitionPaint(
 ) {
   final name = _row(tester, 'Name');
   final avatar = _row(tester, 'Profile image');
-  expect(name.value, '—');
+  expect(name.value, 'Travel');
   expect(name.onTap, isNull);
-  expect(avatar.value, '—');
+  expect(avatar.value, 'Profile 06');
   expect(avatar.onTap, isNull);
-  expect(avatar.trailing, isA<SizedBox>());
-  final reserved = avatar.trailing! as SizedBox;
-  expect(reserved.width, 36);
-  expect(reserved.height, 36);
+  expect(avatar.trailing, isA<AccountAvatarImage>());
   expect(
-    find.descendant(
-      of: find.byWidget(avatar),
-      matching: find.byType(AccountAvatarImage),
-    ),
-    findsNothing,
+    (avatar.trailing! as AccountAvatarImage).avatar,
+    AccountAvatar.profile06,
   );
   expect(find.text('Create or restore your wallet first.'), findsNothing);
   expect(find.text('No wallet'), findsNothing);
-  expect(find.text('Travel'), findsNothing);
-  expect(find.text('Profile 06'), findsNothing);
+  expect(find.text('—'), findsNothing);
+  expect(find.text('None'), findsNothing);
+  expect(find.text('Loading…'), findsNothing);
+  expect(find.text('Travel'), findsOneWidget);
+  expect(find.text('Profile 06'), findsOneWidget);
   expect(find.text('Target'), findsNothing);
   expect(find.text('Profile 03'), findsNothing);
-  expect(find.text('Profile 01'), findsNothing);
   final toggle = tester.widget<SwitchListTile>(
     find.byKey(const ValueKey('testnet-switch')),
   );

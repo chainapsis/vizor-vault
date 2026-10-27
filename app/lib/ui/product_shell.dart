@@ -1090,9 +1090,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _editingAvatar = false;
   _SettingsVisuals? _idleVisuals;
   // Native commit can release networkBusy before the successor account
-  // presentation has loaded. Keep that tail account-neutral as well.
+  // presentation has loaded. Keep the last public pair until both reads settle.
   int? _networkPaintOriginEpoch;
   bool _successorPresentationObserved = false;
+  int _avatarPaintGeneration = 0;
+  int? _decodedAvatarEpoch;
+  AccountAvatar? _decodedAvatar;
+  ({int epoch, AccountAvatar? avatar})? _warmingAvatar;
   late final Future<AppVersionMetadata?> _version = AppVersionService().read();
   AppController get controller => widget.controller;
 
@@ -1118,6 +1122,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     oldWidget.controller.accountAvatars.removeListener(
       _observeSuccessorPresentation,
     );
+    _idleVisuals = null;
     _clearNetworkPaint();
     controller.addListener(_observeNetworkPaintStart);
     controller.accountNames.addListener(_observeSuccessorPresentation);
@@ -1141,8 +1146,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _observeSuccessorPresentation() {
     final origin = _networkPaintOriginEpoch;
     if (origin != null &&
-        signerNetworkState.epoch != origin &&
-        (controller.accountNames.busy || controller.accountAvatars.loading)) {
+        (controller.accountPresentationRefreshing ||
+            controller.accountNames.busy ||
+            controller.accountAvatars.loading)) {
       _successorPresentationObserved = true;
     }
   }
@@ -1369,39 +1375,100 @@ class _SettingsScreenState extends State<SettingsScreen> {
       visuals,
       switchPaint,
       networkPaintPending: networkPaintPending,
+      avatarVisuals: networkPaintPending
+          ? visuals
+          : _SettingsVisuals(controller),
     );
   }
 
   bool _networkPaintPending() {
+    if (const {
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.detached,
+        }.contains(WidgetsBinding.instance.lifecycleState) ||
+        controller.stage != AppStage.shell ||
+        controller.custodyFault != null) {
+      _idleVisuals = null;
+      _clearNetworkPaint();
+      return false;
+    }
     if (controller.networkBusy) {
       _networkPaintOriginEpoch ??= signerNetworkState.epoch;
       return true;
     }
     final origin = _networkPaintOriginEpoch;
     if (origin == null) return false;
-    if (signerNetworkState.epoch == origin) {
-      _clearNetworkPaint();
-      return false;
-    }
+    final epoch = signerNetworkState.epoch;
     final presentationLoading =
-        controller.accountNames.busy || controller.accountAvatars.loading;
+        controller.accountPresentationRefreshing ||
+        controller.accountNames.busy ||
+        controller.accountAvatars.loading;
     if (presentationLoading) {
       _successorPresentationObserved = true;
       return true;
     }
-    if (_successorPresentationObserved ||
-        (controller.accountNameAvailable &&
-            (controller.accountAvatars.available ||
-                !controller.accountAvatars.allowed))) {
-      _clearNetworkPaint();
-      return false;
+    if (_successorPresentationObserved) {
+      final avatar = controller.accountAvatar;
+      if (_decodedAvatarEpoch == epoch && _decodedAvatar == avatar) {
+        _clearNetworkPaint();
+        return false;
+      }
+      _warmSuccessorAvatar(epoch, avatar);
     }
     return true;
+  }
+
+  void _warmSuccessorAvatar(int epoch, AccountAvatar? avatar) {
+    final request = (epoch: epoch, avatar: avatar);
+    if (_warmingAvatar == request) return;
+    _warmingAvatar = request;
+    final generation = ++_avatarPaintGeneration;
+    final pixels = (36 * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(
+      1,
+      512,
+    );
+    final provider = ResizeImage.resizeIfNeeded(
+      pixels,
+      pixels,
+      AssetImage((avatar ?? AccountAvatar.profile01).assetPath),
+    );
+    unawaited(
+      precacheImage(
+        provider,
+        context,
+        onError: (error, stack) {
+          FlutterError.reportError(
+            FlutterErrorDetails(
+              exception: error,
+              stack: stack,
+              context: ErrorDescription('preparing the Settings profile image'),
+            ),
+          );
+        },
+      ).then((_) {
+        if (!mounted ||
+            generation != _avatarPaintGeneration ||
+            _networkPaintOriginEpoch == null ||
+            signerNetworkState.epoch != epoch) {
+          return;
+        }
+        setState(() {
+          _warmingAvatar = null;
+          _decodedAvatarEpoch = epoch;
+          _decodedAvatar = avatar;
+        });
+      }),
+    );
   }
 
   void _clearNetworkPaint() {
     _networkPaintOriginEpoch = null;
     _successorPresentationObserved = false;
+    _warmingAvatar = null;
+    _decodedAvatarEpoch = null;
+    _decodedAvatar = null;
+    ++_avatarPaintGeneration;
   }
 
   Widget _buildPage(
@@ -1409,6 +1476,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _SettingsVisuals visuals,
     SwitchThemeData switchPaint, {
     required bool networkPaintPending,
+    required _SettingsVisuals avatarVisuals,
   }) => HazePage(
     child: ScrollAffordance(
       builder: (scroll) => ListView(
@@ -1418,12 +1486,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _group(context, ShellCopy.account, [
             HazeSettingsRow(
               label: ShellCopy.name,
-              value: networkPaintPending
-                  ? ShellCopy.networkTransitionPlaceholder
-                  : visuals.name,
+              value: visuals.name,
               showChevron: visuals.nameAction,
               onTap:
-                  controller.busy ||
+                  networkPaintPending ||
+                      controller.busy ||
                       controller.accountNames.busy ||
                       controller.hasPassphraseWallet ||
                       !controller.hasLockedVault
@@ -1436,28 +1503,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               valueLayoutReferences: AccountAvatar.values
                   .map(ModelCopy.accountAvatarLabel)
                   .toList(growable: false),
-              value: networkPaintPending
-                  ? ShellCopy.networkTransitionPlaceholder
-                  : !controller.accountAvatars.allowed
-                  ? controller.hasPassphraseWallet
-                        ? ShellCopy.defaultProfileImage
-                        : controller.hasLockedVault
-                        ? ShellCopy.unavailable
-                        : ShellCopy.noWallet
-                  : controller.accountAvatars.available
-                  ? controller.accountAvatar?.label ??
-                        ShellCopy.defaultProfileImage
-                  : controller.accountAvatars.loading
-                  ? ShellCopy.loading
-                  : ShellCopy.imageUnavailableTapToRetry,
-              trailing: networkPaintPending
-                  ? const SizedBox.square(dimension: 36)
-                  : AccountAvatarImage(
-                      avatar: controller.accountAvatar,
-                      size: 36,
-                    ),
+              value: avatarVisuals.avatarLabel,
+              trailing: AccountAvatarImage(
+                avatar: avatarVisuals.avatar,
+                size: 36,
+              ),
               showChevron: visuals.avatarAction,
-              onTap: controller.canEditAccountAvatar ? _editAvatar : null,
+              onTap: !networkPaintPending && controller.canEditAccountAvatar
+                  ? _editAvatar
+                  : null,
             ),
             SwitchListTile.adaptive(
               key: const ValueKey('testnet-switch'),
@@ -1470,7 +1524,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               thumbColor: switchPaint.thumbColor,
               trackColor: switchPaint.trackColor,
               trackOutlineColor: switchPaint.trackOutlineColor,
-              onChanged: controller.canSwitchNetwork
+              onChanged: !networkPaintPending && controller.canSwitchNetwork
                   ? (value) => unawaited(controller.switchNetwork(value))
                   : null,
             ),
@@ -1657,7 +1711,19 @@ final class _SettingsVisuals {
                           ModelCopy.account0) ??
                 (controller.hasLockedVault
                     ? ShellCopy.couldnTLoadTapToRetry
-                    : ShellCopy.noWallet);
+                    : ShellCopy.noWallet),
+      avatar = controller.accountAvatar,
+      avatarLabel = !controller.accountAvatars.allowed
+          ? controller.hasPassphraseWallet
+                ? ShellCopy.defaultProfileImage
+                : controller.hasLockedVault
+                ? ShellCopy.unavailable
+                : ShellCopy.noWallet
+          : controller.accountAvatars.available
+          ? controller.accountAvatar?.label ?? ShellCopy.defaultProfileImage
+          : controller.accountAvatars.loading
+          ? ShellCopy.loading
+          : ShellCopy.imageUnavailableTapToRetry;
 
   final bool hasVault,
       passphraseSelected,
@@ -1667,7 +1733,8 @@ final class _SettingsVisuals {
       passphraseAction,
       retirementVisible,
       retirementAction;
-  final String name;
+  final String name, avatarLabel;
+  final AccountAvatar? avatar;
 }
 
 class _CapabilityReport extends StatelessWidget {

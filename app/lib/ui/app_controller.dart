@@ -677,6 +677,7 @@ class AppController extends ChangeNotifier {
   var _privateRouteEpoch = 0;
   var _inventoryEpoch = 0;
   var _accountNameEpoch = 0;
+  int? _presentationRefreshEpoch;
   var _accountNameAvailable = false;
   ({AccountDisplayName name, int networkEpoch})? _settingsNamePresentation;
   VaultSetupMetadata? setupMetadata;
@@ -763,6 +764,14 @@ class AppController extends ChangeNotifier {
     }
     return snapshot.name;
   }
+
+  /// Display refresh observation only; grants no editing or custody authority.
+  bool get accountPresentationRefreshing =>
+      !_disposed &&
+      _active &&
+      stage == AppStage.shell &&
+      hasLockedVault &&
+      _presentationRefreshEpoch == _accountNameEpoch;
 
   bool get accountNameAvailable =>
       _accountNameAvailable && hasViewingContext && !hasPassphraseWallet;
@@ -1417,6 +1426,7 @@ class AppController extends ChangeNotifier {
   Future<bool> _loadPresentationForVerifiedVault() async {
     _settingsNamePresentation = null;
     final epoch = ++_accountNameEpoch;
+    _presentationRefreshEpoch = epoch;
     _accountNameAvailable = false;
     setupMetadataKnown = false;
     setupMetadata = null;
@@ -1437,6 +1447,7 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       // Unknown metadata keeps conservative birthday guidance available.
     }
+    if (_presentationRefreshEpoch == epoch) _presentationRefreshEpoch = null;
     if (_disposed ||
         !_active ||
         epoch != _accountNameEpoch ||

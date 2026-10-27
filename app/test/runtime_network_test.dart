@@ -14,6 +14,7 @@ import 'package:vault/ui/vault_controller.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
+import 'support/uiux_round1_capture.dart' show precacheVisibleImages;
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -308,22 +309,32 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await precacheVisibleImages(tester);
+    await tester.pumpAndSettle();
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('Settings').hitTestable());
+    await tester.pumpAndSettle();
+    await precacheVisibleImages(tester);
     await tester.pumpAndSettle();
     expect(find.byType(SettingsScreen), findsOneWidget);
     final testnetSwitch = find.byKey(const ValueKey('testnet-switch'));
     await tester.scrollUntilVisible(testnetSwitch, 200);
     await tester.pumpAndSettle();
+    await precacheVisibleImages(tester);
+    await tester.pumpAndSettle();
     expect(tester.widget<SwitchListTile>(testnetSwitch).value, isFalse);
     await tester.tap(testnetSwitch);
+    await tester.pumpAndSettle();
+    await precacheVisibleImages(tester);
     await tester.pumpAndSettle();
     expect(kSignerNetwork, 'testnet');
     expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
     expect(tester.widget<SwitchListTile>(testnetSwitch).value, isTrue);
     await tester.tap(testnetSwitch);
+    await tester.pumpAndSettle();
+    await precacheVisibleImages(tester);
     await tester.pumpAndSettle();
     expect(kSignerNetwork, 'mainnet');
     expect(find.byType(SettingsScreen), findsOneWidget);
