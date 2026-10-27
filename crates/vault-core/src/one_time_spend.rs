@@ -646,4 +646,285 @@ mod tests {
             .clear();
         assert!(validate(value, &account).is_err());
     }
+
+    #[cfg(feature = "native-vault")]
+    fn public_material() -> crate::native_vault::VaultMaterial {
+        let mut words = [0; 24];
+        words[23] = 102;
+        let draft = crate::native_vault::VaultDraft::restore_for_network(
+            &words,
+            vault_protocol::NetworkId::Testnet,
+        )
+        .unwrap();
+        let answers = draft
+            .confirmation_positions()
+            .iter()
+            .map(|p| words[*p as usize])
+            .collect::<Vec<_>>();
+        draft.confirm(&answers).unwrap()
+    }
+
+    // Retarget the existing public pre-proof fixture with SDK note/key primitives.
+    // This exercises signing and original-PCZT verification, not proving or consensus.
+    #[cfg(feature = "native-vault")]
+    fn selected_request(
+        identity: &crate::native_vault::VaultProcessViewingIdentity,
+        purposes: [Option<u8>; 3],
+    ) -> vault_protocol::SigningRequest {
+        use orchard::note::{NoteVersion, RandomSeed, Rho};
+        use orchard::primitives::redpallas::{SpendAuth, VerificationKey};
+        let (_, old_account, mut value) = mixed_request();
+        let account = identity.paired_account();
+        for (i, action) in value["ironwood"]["actions"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            let (fvk, recipient) = match purposes[i] {
+                Some(purpose) => {
+                    let mut tag = vec![1, purpose];
+                    tag.extend_from_slice(&(i as u64).to_le_bytes());
+                    let hint = InputHint::decode(&tag).unwrap();
+                    let derived = hint.derive(&account.orchard_fvk).unwrap();
+                    let recipient = derived.address_at(0u64, orchard::keys::Scope::External);
+                    action["spend"]["proprietary"][KEY] = serde_json::json!(tag);
+                    (derived, recipient)
+                }
+                None => {
+                    action["spend"]["proprietary"]
+                        .as_object_mut()
+                        .unwrap()
+                        .clear();
+                    (
+                        account.orchard_fvk.clone(),
+                        account
+                            .orchard_fvk
+                            .address_at(i as u64, orchard::keys::Scope::External),
+                    )
+                }
+            };
+            let spend = &mut action["spend"];
+            let rho = Rho::from_bytes(&fixed(&spend["rho"])).unwrap();
+            let rseed = RandomSeed::from_bytes(fixed(&spend["rseed"]), &rho).unwrap();
+            let note = orchard::Note::from_parts(
+                recipient,
+                orchard::value::NoteValue::from_raw(spend["value"].as_u64().unwrap()),
+                rho,
+                rseed,
+                NoteVersion::V3,
+            )
+            .unwrap();
+            let ak: [u8; 32] = fvk.to_bytes()[..32].try_into().unwrap();
+            let alpha = orchard::primitives::redpallas::SpendAuthRandomizer::from_bytes(fixed(
+                &spend["alpha"],
+            ))
+            .unwrap();
+            let rk: [u8; 32] = VerificationKey::<SpendAuth>::try_from(ak)
+                .unwrap()
+                .randomize(&alpha)
+                .into();
+            spend["rk"] = serde_json::json!(rk);
+            spend["recipient"] = serde_json::json!(recipient.to_raw_address_bytes().to_vec());
+            spend["fvk"] = serde_json::json!(fvk.to_bytes().to_vec());
+            spend["nullifier"] = serde_json::json!(note.nullifier(&fvk).to_bytes());
+            let output = &mut action["output"];
+            let address =
+                orchard::Address::from_raw_address_bytes(&fixed(&output["recipient"])).unwrap();
+            if old_account.orchard_fvk.scope_for_address(&address)
+                == Some(orchard::keys::Scope::Internal)
+            {
+                output["recipient"] = serde_json::json!(
+                    account
+                        .orchard_fvk
+                        .address_at(0u64, orchard::keys::Scope::Internal)
+                        .to_raw_address_bytes()
+                        .to_vec()
+                );
+                output["fvk"] = serde_json::json!(account.orchard_fvk.to_bytes().to_vec());
+            }
+        }
+        refresh_outputs(&mut value);
+        request_from_json(value, account)
+    }
+
+    #[cfg(feature = "native-vault")]
+    fn selected_round(
+        requests: Vec<vault_protocol::SigningRequest>,
+    ) -> vault_protocol::signing_round::SigningRoundRequest {
+        use vault_protocol::logical_manifest::{
+            LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
+        };
+        use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
+        let first = &requests[0];
+        let manifest = LogicalSigningManifest::new(
+            LogicalOperationId::new([0x63; 32]),
+            first.network,
+            first.account_commitment,
+            requests
+                .iter()
+                .enumerate()
+                .map(|(i, r)| LogicalManifestChild::new(i as u32, r.request_id, r.request_digest))
+                .collect(),
+            vec![LogicalManifestRound::new(0, 0, requests.len() as u32)],
+            vec![],
+        )
+        .unwrap();
+        SigningRoundRequest::round_zero(
+            manifest,
+            requests
+                .into_iter()
+                .enumerate()
+                .map(|(i, r)| SigningRoundRequestChild::new(i as u32, r))
+                .collect(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    #[cfg(feature = "native-vault")]
+    fn native_one_time_round_signs_selected_base_and_hidden_accounts() {
+        use crate::signing_round_verification::{SigningRoundLimits, prepare_round_zero};
+        use crate::spend_v2::{AddressSourceV2, SpendPolicyV2};
+        for (purposes, hidden) in [
+            ([Some(1); 3], false),
+            ([Some(0); 3], false),
+            ([Some(0), Some(1), None], false),
+            ([Some(0), Some(1), None], true),
+        ] {
+            let material = public_material();
+            let passphrase = crate::passphrase::NativePassphrase::from_utf8(
+                zeroize::Zeroizing::new(b"OTIVK public fixture".to_vec()),
+            )
+            .unwrap();
+            let identity = if hidden {
+                material.process_viewing_identity_with_passphrase(&passphrase)
+            } else {
+                material.process_viewing_identity()
+            }
+            .unwrap();
+            let request = selected_request(&identity, purposes);
+            let round = selected_round(vec![request.clone()]);
+            let policy = SpendPolicyV2::provisional(request.network);
+            let limits = SigningRoundLimits::new(40, 5120, 96, 70 * 1024, 2_787_347, 40).unwrap();
+            let peer = prepare_round_zero(
+                identity.transparent_operation(),
+                policy,
+                round.clone(),
+                limits,
+            )
+            .unwrap();
+            let prepared = identity
+                .prepare_signing_round_zero(policy, round, limits)
+                .unwrap();
+            let (_, review, _) = prepared.member_reviews_with_hashes().next().unwrap();
+            let review = review.payment().unwrap();
+            assert_eq!(review.schema_version, 3);
+            assert_eq!(
+                review
+                    .inputs
+                    .iter()
+                    .map(|i| i.address_source)
+                    .collect::<Vec<_>>(),
+                purposes
+                    .iter()
+                    .map(|p| match p {
+                        Some(0) => AddressSourceV2::Refund,
+                        Some(1) => AddressSourceV2::OneTime,
+                        None => AddressSourceV2::Standard,
+                        _ => unreachable!(),
+                    })
+                    .collect::<Vec<_>>()
+            );
+            let binding = prepared.review().binding();
+            let operation = prepared.approve(binding).unwrap();
+            let lease = *operation.lease_bytes();
+            let completed = if hidden {
+                material.finish_signing_round_with_passphrase_authorized(
+                    operation,
+                    &lease,
+                    &passphrase,
+                    &identity,
+                )
+            } else {
+                material.finish_signing_round_authorized(operation, &lease, &identity)
+            }
+            .unwrap();
+            assert_eq!(
+                completed.response().children()[0]
+                    .response()
+                    .signatures
+                    .len(),
+                3
+            );
+            peer.verify_response(completed.canonical_response())
+                .unwrap();
+            if !hidden
+                && purposes == [Some(0), Some(1), None]
+                && let Some(path) = std::env::var_os("VAULT_OTIVK_REQUEST_EXPORT_PATH")
+            {
+                std::fs::write(
+                    path,
+                    vault_protocol::Message::SigningRequest(request)
+                        .encode()
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "native-vault")]
+    fn native_one_time_round_rejects_changed_identity_and_invalid_later_member() {
+        use crate::signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError};
+        use crate::spend_v2::{SpendPolicyV2, bundle_sign_observer, reset_bundle_sign_observer};
+        let material = public_material();
+        let identity = material.process_viewing_identity().unwrap();
+        let request = selected_request(&identity, [Some(0), Some(1), None]);
+        let policy = SpendPolicyV2::provisional(request.network);
+        let limits = SigningRoundLimits::new(40, 5120, 96, 70 * 1024, 2_787_347, 40).unwrap();
+        let prepared = identity
+            .prepare_signing_round_zero(policy, selected_round(vec![request.clone()]), limits)
+            .unwrap();
+        let binding = prepared.review().binding();
+        let operation = prepared.approve(binding).unwrap();
+        let lease = *operation.lease_bytes();
+        let passphrase = crate::passphrase::NativePassphrase::from_utf8(zeroize::Zeroizing::new(
+            b"OTIVK public fixture".to_vec(),
+        ))
+        .unwrap();
+        reset_bundle_sign_observer();
+        assert!(
+            material
+                .finish_signing_round_with_passphrase_authorized(
+                    operation,
+                    &lease,
+                    &passphrase,
+                    &identity
+                )
+                .is_err()
+        );
+        assert_eq!(bundle_sign_observer(), 0);
+        let wire: pczt::v2::Pczt = postcard::from_bytes(&request.pczt()[8..]).unwrap();
+        let mut bad = serde_json::to_value(wire).unwrap();
+        bad["ironwood"]["actions"][0]["spend"]["proprietary"][KEY][1] = serde_json::json!(2);
+        let invalid = request_from_json(bad, identity.paired_account());
+        let invalid = vault_protocol::SigningRequest::new(
+            vault_protocol::RequestId::new([0x64; 32]),
+            invalid.network,
+            invalid.account_commitment,
+            invalid.pczt().to_vec(),
+        )
+        .unwrap();
+        assert!(matches!(
+            identity.prepare_signing_round_zero(
+                policy,
+                selected_round(vec![request, invalid]),
+                limits
+            ),
+            Err(SigningRoundPrepareError::Validation)
+        ));
+        assert_eq!(bundle_sign_observer(), 0);
+    }
 }
