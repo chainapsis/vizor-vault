@@ -138,6 +138,29 @@ fn account_request_and_response_round_trip_on_both_networks() {
 fn same_account_context_is_policy_bound_without_another_account_kind() {
     let original = account(NetworkId::Testnet);
     let expected = original.operation_context_commitment().unwrap();
+    let mut future = original.clone();
+    future.base_account.capabilities.0 |= 1 << 31;
+    assert_eq!(
+        future.base_account.account_commitment,
+        original.base_account.account_commitment
+    );
+    let future_context = future.operation_context_commitment().unwrap();
+    assert_ne!(future_context, expected);
+    let wire = Message::AccountPairingEnvelopeV1(Box::new(future.clone()))
+        .encode()
+        .unwrap();
+    let Message::AccountPairingEnvelopeV1(decoded) = Message::decode(&wire).unwrap() else {
+        panic!("pairing");
+    };
+    assert_eq!(*decoded, future);
+    assert_eq!(
+        decoded.operation_context_commitment().unwrap(),
+        future_context
+    );
+    assert_eq!(
+        Message::AccountPairingEnvelopeV1(decoded).encode().unwrap(),
+        wire
+    );
     let changed_base = AccountExport::new(
         original.base_account.network,
         original.base_account.account_index,

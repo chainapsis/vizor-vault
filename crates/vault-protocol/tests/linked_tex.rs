@@ -144,6 +144,47 @@ fn account_extension_and_complete_pair_are_canonical_roundtrips() {
         assert_eq!(extension_wire[2], 6);
         assert_eq!(Message::decode(&extension_wire).unwrap(), extension_message);
 
+        let original = extension_for_network(network);
+        assert_eq!(
+            TexCapabilities::new(0),
+            Err(Error::UnsupportedTexCapabilities(0))
+        );
+        for raw in [TexCapabilities::SIGN_LINKED_TEX | (1 << 31), 1 << 31] {
+            let caps = TexCapabilities::new(raw).unwrap();
+            assert_eq!(caps.0, raw);
+            assert_eq!(caps.known_bits(), raw & TexCapabilities::KNOWN_MASK);
+            assert_eq!(
+                caps.supports(TexCapabilities::SIGN_LINKED_TEX),
+                raw != 1 << 31
+            );
+            assert!(!caps.supports(1 << 31));
+            let future = TexAccountExtension::new(
+                network,
+                0,
+                original.ordinary_account_commitment,
+                original.transparent_account_pubkey,
+                caps,
+            )
+            .unwrap();
+            assert_ne!(
+                future.tex_context_commitment,
+                original.tex_context_commitment
+            );
+            let wire = Message::TexAccountExtension(future.clone())
+                .encode()
+                .unwrap();
+            assert_eq!(
+                Message::decode(&wire),
+                Ok(Message::TexAccountExtension(future.clone()))
+            );
+            let mut tampered = future;
+            tampered.capabilities.0 ^= 1 << 30;
+            assert_eq!(
+                Message::TexAccountExtension(tampered).encode(),
+                Err(Error::TexContextCommitmentMismatch)
+            );
+        }
+
         let request = request_for_network(network);
         assert_eq!(request.total_recipient_zat, 50_000);
         assert_eq!(request.total_fee_zat, 20_000);

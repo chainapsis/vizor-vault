@@ -234,7 +234,9 @@ pub(crate) fn tex_account_extension_display(bytes: &[u8]) -> Result<Vec<u8>, Sta
     };
     if extension.network != selected_network()
         || extension.account_index != 0
-        || extension.capabilities.0 != vault_protocol::TexCapabilities::SIGN_LINKED_TEX
+        || !extension
+            .capabilities
+            .supports(vault_protocol::TexCapabilities::SIGN_LINKED_TEX)
         || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
             != bytes
     {
@@ -799,6 +801,24 @@ mod tests {
             .unwrap()
             .account_export()
             .unwrap();
+        for raw in [
+            export.capabilities.0 | (1 << 31),
+            1 << 31,
+            AccountCapabilities::VERIFY_ORCHARD_RECEIVE | (1 << 31),
+            AccountCapabilities::SIGN_IRONWOOD | (1 << 31),
+        ] {
+            let mut future = export.clone();
+            future.capabilities = AccountCapabilities::new(raw).unwrap();
+            let bytes = Message::AccountExport(future).encode().unwrap();
+            let result = account_display(&hex::encode(bytes));
+            if raw & AccountCapabilities::LEGACY_ORDINARY_MASK
+                == AccountCapabilities::LEGACY_ORDINARY_MASK
+            {
+                result.unwrap();
+            } else {
+                assert!(matches!(result, Err(StableError::InvalidAccount)));
+            }
+        }
         let encoded = Message::AccountExport(export).encode().unwrap();
         let display = account_display(&hex::encode(encoded)).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&display).unwrap();

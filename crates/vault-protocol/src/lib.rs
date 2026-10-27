@@ -176,11 +176,18 @@ impl AccountCapabilities {
         | Self::SIGN_SHARED_SPEND_V2
         | Self::SIGN_INDEPENDENT_SPEND_BUNDLE_V1;
 
+    /// Retains the raw wire word, including features unknown to this build.
     pub fn new(bits: u32) -> Result<Self, Error> {
-        if bits & !Self::KNOWN_MASK != 0 {
-            return Err(Error::UnsupportedCapabilities(bits));
-        }
         Ok(Self(bits))
+    }
+
+    pub const fn known_bits(self) -> u32 {
+        self.0 & Self::KNOWN_MASK
+    }
+
+    /// Unknown bits cannot satisfy a known-feature requirement.
+    pub const fn supports(self, required: u32) -> bool {
+        self.known_bits() & required == required
     }
 }
 

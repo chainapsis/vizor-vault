@@ -299,17 +299,17 @@ fn pczt_constructors_clear_inputs_rejected_after_ownership_transfer() {
 }
 
 #[test]
-fn account_export_clears_ufvk_when_later_capability_validation_fails() {
+fn account_export_clears_ufvk_on_invalid_canonical_input() {
     reset(&UFVK_TEMP_CLEANUPS);
     assert!(matches!(
         AccountExport::new(
             NetworkId::Testnet,
             0,
             SeedFingerprint([0x51; 32]),
-            "owned-sensitive-ufvk".to_owned(),
+            "owned-sensitive-ufvké".to_owned(),
             AccountCapabilities(u32::MAX),
         ),
-        Err(Error::UnsupportedCapabilities(_))
+        Err(Error::InvalidCanonicalUfvk)
     ));
     assert_eq!(
         stats(&UFVK_TEMP_CLEANUPS),

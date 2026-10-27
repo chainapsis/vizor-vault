@@ -169,12 +169,23 @@ fn shared_and_bundle_capabilities_round_trip_without_changing_account_identity()
         AccountCapabilities::new(AccountCapabilities::KNOWN_MASK),
         Ok(AccountCapabilities(AccountCapabilities::KNOWN_MASK))
     );
-    assert_eq!(
-        AccountCapabilities::new(AccountCapabilities::KNOWN_MASK | (1 << 4)),
-        Err(Error::UnsupportedCapabilities(
-            AccountCapabilities::KNOWN_MASK | (1 << 4)
-        ))
-    );
+    for raw in [AccountCapabilities::KNOWN_MASK | (1 << 31), 1 << 31] {
+        let capabilities = AccountCapabilities::new(raw).unwrap();
+        assert_eq!(capabilities.0, raw);
+        assert_eq!(
+            capabilities.known_bits(),
+            raw & AccountCapabilities::KNOWN_MASK
+        );
+        assert_eq!(
+            capabilities.supports(AccountCapabilities::LEGACY_ORDINARY_MASK),
+            raw != 1 << 31
+        );
+        assert!(!capabilities.supports(1 << 31));
+        let mut future = legacy.clone();
+        future.capabilities = capabilities;
+        let wire = Message::AccountExport(future.clone()).encode().unwrap();
+        assert_eq!(Message::decode(&wire), Ok(Message::AccountExport(future)));
+    }
 }
 
 #[test]
@@ -411,10 +422,10 @@ fn encode_revalidates_publicly_mutable_typed_fields() {
         AccountCapabilities(3),
     )
     .unwrap();
-    account.capabilities = AccountCapabilities(1 << 31);
+    account.account_commitment.0[0] ^= 1;
     assert_eq!(
         Message::AccountExport(account).encode(),
-        Err(Error::UnsupportedCapabilities(1 << 31))
+        Err(Error::AccountCommitmentMismatch)
     );
 }
 
