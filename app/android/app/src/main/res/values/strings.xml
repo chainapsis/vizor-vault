@@ -28,6 +28,7 @@
     <string name="native_passphrase_finish_both">Finish entering both passphrases before continuing.</string>
     <string name="native_passphrase_finish_typing">Finish typing before continuing.</string>
     <string name="native_passphrase_hint">Enter passphrase</string>
+    <string name="native_passphrase_required">Enter a passphrase.</string>
     <string name="native_passphrase_invalid">This passphrase cannot be used. Enter it again.</string>
     <string name="native_passphrase_mismatch">The passphrases do not match. Enter them again.</string>
     <string name="native_passphrase_open">Open wallet</string>

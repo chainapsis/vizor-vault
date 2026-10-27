@@ -49,6 +49,7 @@ enum IOSNativeCopy {
   static var passphraseFinishBoth: String {
     text("native_passphrase_finish_both")
   }
+  static var passphraseRequired: String { text("native_passphrase_required") }
   static var passphraseUnreadable: String { text("native_passphrase_unreadable") }
   static var passphrasesDoNotMatch: String { text("native_passphrase_mismatch") }
   static var passphraseInvalid: String { text("native_passphrase_invalid") }

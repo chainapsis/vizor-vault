@@ -3548,7 +3548,7 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testSubmitButton.isDescendant(of: controller.testScrollView))
       XCTAssertTrue(controller.testCancelButton.isDescendant(of: controller.testScrollView))
       XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Open wallet")
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
+      XCTAssertTrue(controller.testSubmitButton.isEnabled)
       XCTAssertTrue(controller.testSubmitButton.superview === controller.testCancelButton.superview)
       if let stack = controller.testSubmitButton.superview as? UIStackView {
         XCTAssertLessThan(stack.arrangedSubviews.firstIndex(of: controller.testSubmitButton)!,
@@ -3558,22 +3558,36 @@ final class VaultTests: XCTestCase {
       }
       XCTAssertGreaterThan(controller.testScrollView.contentSize.height, 0)
       controller.testSubmit()
-      XCTAssertEqual(controller.testError, "Finish entering both passphrases before continuing.")
+      XCTAssertEqual(controller.testError, "Enter a passphrase.")
       XCTAssertEqual(sessions.passphraseSubmits, 0)
       XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
+      XCTAssertTrue(controller.testSubmitButton.isEnabled)
       XCTAssertFalse(controller.textFieldShouldReturn(controller.testConfirmationField))
+      XCTAssertEqual(controller.testError, "Enter a passphrase.")
       XCTAssertEqual(sessions.passphraseSubmits, 0)
       XCTAssertEqual(keychain.readPolicies.count, baselineReads)
       controller.testFirstField.text = "public passphrase"
       controller.testFirstField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
+      XCTAssertTrue(controller.testSubmitButton.isEnabled)
+      controller.testSubmit()
+      XCTAssertEqual(controller.testError, "Enter a passphrase.")
+      XCTAssertEqual(sessions.passphraseSubmits, 0)
+      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
+      controller.testFirstField.text = ""
+      controller.testConfirmationField.text = "public passphrase"
+      controller.testConfirmationField.sendActions(for: .editingChanged)
+      XCTAssertTrue(controller.testSubmitButton.isEnabled)
+      controller.testSubmit()
+      XCTAssertEqual(controller.testError, "Enter a passphrase.")
+      XCTAssertEqual(sessions.passphraseSubmits, 0)
+      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
+      controller.testFirstField.text = "public passphrase"
       controller.testConfirmationField.text = "public passphrase"
       controller.testConfirmationField.sendActions(for: .editingChanged)
       XCTAssertTrue(controller.testSubmitButton.isEnabled)
       controller.testConfirmationField.text = ""
       controller.testConfirmationField.sendActions(for: .editingChanged)
-      XCTAssertFalse(controller.testSubmitButton.isEnabled)
+      XCTAssertTrue(controller.testSubmitButton.isEnabled)
       controller.testFirstField.text = "unfinished"
       controller.testConfirmationField.text = "unfinished"
       controller.testConfirmationField.sendActions(for: .editingChanged)
@@ -3641,6 +3655,15 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testConfirmationField.isHidden)
       XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
       XCTAssertTrue(controller.testConfirmationField.text?.isEmpty == true)
+      XCTAssertEqual(sessions.passphraseSubmits, 1)
+      XCTAssertEqual(keychain.readPolicies.count, baselineReads + 1)
+      XCTAssertFalse(controller.textFieldShouldReturn(controller.testConfirmationField))
+      controller.testSubmit()
+      XCTAssertEqual(controller.testError, "Unlock was cancelled. Try again to open this wallet.")
+      XCTAssertTrue(controller.testFirstField.isHidden)
+      XCTAssertTrue(controller.testConfirmationField.isHidden)
+      XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Try passcode again")
+      XCTAssertTrue(controller.testSubmitButton.isEnabled)
       XCTAssertEqual(sessions.passphraseSubmits, 1)
       XCTAssertEqual(keychain.readPolicies.count, baselineReads + 1)
       keychain.copyFailure = nil
@@ -3785,6 +3808,20 @@ final class VaultTests: XCTestCase {
       presenter.present(controller, animated: false) { shown.fulfill() }
     }
     wait(for: [shown], timeout: 8)
+    onMain {
+      focus = nil
+      XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
+      controller.testSubmit()
+      XCTAssertEqual(controller.testError, "Enter a passphrase.")
+      XCTAssertEqual(sessions.passphraseSubmits, 0)
+      XCTAssertEqual(keychain.readPolicies.count, baselineReads)
+    }
+    let requiredFocus = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      var matches = false
+      self.onMain { matches = focus === controller.testFirstField && controller.testFirstField.isFirstResponder }
+      return matches
+    }, object: nil)
+    wait(for: [requiredFocus], timeout: 8)
     onMain {
       focus = nil
       XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
