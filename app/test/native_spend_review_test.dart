@@ -7,11 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_spend_review.dart';
 import 'package:vault/data/spend_review.dart';
 
-// Exact copy of the native encoder fixture at
-// crates/vault-mobile/test-fixtures/spend-v2-review.json, SHA-256
-// 00880fcc2f0866a641996b31ce786bd5b8e0869ae60747677b784b28258e7a05.
-// It checks adapter agreement with that candidate; it is not evidence that the
-// validator's cryptography or native session admission has been verified.
+// Current native fixture copied from core source 6a14a035. Standard inputs
+// explicitly carry address_source while their original CBOR/hash stays intact.
+// Adapter tests do not establish native cryptographic or custody acceptance.
 final String _fixtureSource = File('test/fixtures/spend_v2_review.json')
     .readAsStringSync();
 
@@ -95,6 +93,64 @@ Matcher get _invalidReview => throwsA(
 );
 
 void main() {
+  for (final schema in [2, 3]) {
+    NativeSpendReview decodeSource(Map<String, dynamic> native) => schema == 2
+        ? NativeSpendReview.decodeJson(
+            jsonEncode(native),
+            identity: _identity(native),
+          )
+        : NativeSpendReview.decodeRoundMemberJson(
+            jsonEncode(native),
+            identity: _identity(native),
+          );
+    Map<String, dynamic> sourceFixture() {
+      final native = _fixture()..['schema_version'] = schema;
+      if (schema == 3) native['transparent_inputs'] = <Object>[];
+      return native;
+    }
+
+    test('schema-$schema retains every native-verified address source', () {
+      for (final source in {
+        'standard': SpendInputAddressSource.standard,
+        'one_time': SpendInputAddressSource.oneTime,
+        'refund': SpendInputAddressSource.refund,
+      }.entries) {
+        final native = sourceFixture();
+        (native['inputs'] as List).first['address_source'] = source.key;
+        final decoded = decodeSource(native).review;
+        expect(decoded.inputs.first.addressSource, source.value);
+        expect(decoded.feeZat, native['fee_zat']);
+        expect(decoded.externalPaymentZat, native['external_payment_zat']);
+      }
+    });
+    test(
+      'schema-$schema rejects missing unknown and extra address-source fields',
+      () {
+        for (final bad in [null, '', 'ONE_TIME', 'future', 0, true]) {
+          final native = sourceFixture();
+          final input =
+              (native['inputs'] as List).first as Map<String, dynamic>;
+          if (bad == null) {
+            input.remove('address_source');
+          } else {
+            input['address_source'] = bad;
+          }
+          expect(() => decodeSource(native), _invalidReview);
+        }
+        final nonIronwood = sourceFixture();
+        (nonIronwood['inputs'] as List).first['pool'] = 'orchard';
+        (nonIronwood['inputs'] as List).first['address_source'] = 'one_time';
+        expect(() => decodeSource(nonIronwood), _invalidReview);
+        final extra = sourceFixture();
+        (extra['inputs'] as List).first['user_index'] = 1;
+        expect(() => decodeSource(extra), _invalidReview);
+        final dummy = sourceFixture();
+        (dummy['inputs'] as List).last['address_source'] = 'one_time';
+        expect(() => decodeSource(dummy), _invalidReview);
+      },
+    );
+  }
+
   test('schema-3 accepts a verified owned transparent output without downgrading it', () {
     final member = _ownedTransparentRoundMember();
     final decoded = NativeSpendReview.decodeRoundMemberJson(

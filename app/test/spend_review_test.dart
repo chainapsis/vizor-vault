@@ -28,6 +28,7 @@ Map<String, dynamic> _input({
   'nullifier': _bytes(marker),
   'randomized_key': _bytes(marker + 1),
   'authorization': authorization,
+  'address_source': 'standard',
 };
 
 Map<String, dynamic> _output({
@@ -160,6 +161,25 @@ Matcher get _invalidReview => throwsA(
 );
 
 void main() {
+  test('normalized inputs require a known address source without fallback', () {
+    for (final bad in [null, '', 'oneTime', 1]) {
+      final value = _review();
+      final input = (value['inputs'] as List).first as Map<String, dynamic>;
+      if (bad == null) {
+        input.remove('address_source');
+      } else {
+        input['address_source'] = bad;
+      }
+      expect(() => SpendReview.fromVerifiedFacts(value), _invalidReview);
+    }
+    final value = _review();
+    (value['inputs'] as List).last['address_source'] = 'refund';
+    expect(
+      SpendReview.fromVerifiedFacts(value).inputs.last.addressSource,
+      SpendInputAddressSource.refund,
+    );
+  });
+
   test('parses and freezes normalized verified facts', () {
     final json = _review();
     final review = SpendReview.fromVerifiedFacts(json);

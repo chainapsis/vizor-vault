@@ -157,7 +157,9 @@ final class SharedSpendTests: XCTestCase {
       "scope": ["kind": "single"],
       "effect_hash": expected["effectHash"]!,
       "shielded_sighash": expected["shieldedSighash"]!,
-      "inputs": [["pool": "orchard"]],
+      "inputs": [["pool": "orchard", "action_index": 0, "value_zat": 10_001,
+        "nullifier": String(repeating: "11", count: 32), "randomized_key": String(repeating: "22", count: 32),
+        "authorization": "required", "address_source": "standard"]],
       "outputs": [["pool": "orchard"]],
       "pool_balances": [["pool": "orchard"]],
       "fee_zat": 10_000,
@@ -584,7 +586,7 @@ final class SharedSpendTests: XCTestCase {
     let fixture = rustSchemaTwoRoundFixture()
     XCTAssertNotNil(
       parseRustSchemaTwoRound(fixture.review, binding: fixture.binding),
-      "The checked-in baseline is the unmodified Rust schema-2 review fixture."
+      "The current JSON fixture preserves the standard-input native binding baseline."
     )
 
     var derivedAtLimit = fixture.review
@@ -1007,6 +1009,50 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertFalse(route(index: 13, canonicalOwner: false))
     XCTAssertEqual(genericIndices, [11])
     XCTAssertEqual(replies, 2)
+  }
+
+  func testReviewParserRequiresVerifiedShieldedAddressSource() {
+    func parse(_ mutate: (inout [String: Any]) -> Void) -> IOSSharedSpendReview? {
+      let expected = binding()
+      let data = reviewBytes(expected) { value in
+        var inputs = value["inputs"] as! [[String: Any]]
+        mutate(&inputs[0]); value["inputs"] = inputs
+      }
+      return data.withUnsafeBytes {
+        IOSSharedSpendReview(bytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count), binding: expected)
+      }
+    }
+    for source in ["standard", "one_time", "refund"] {
+      XCTAssertNotNil(parse { $0["pool"] = "ironwood"; $0["address_source"] = source })
+    }
+    XCTAssertNil(parse { $0["pool"] = "orchard"; $0["address_source"] = "one_time" })
+    XCTAssertNil(parse { $0.removeValue(forKey: "address_source") })
+    for bad: Any in [NSNull(), "unknown", "ONE_TIME", 0, true] {
+      XCTAssertNil(parse { $0["address_source"] = bad })
+    }
+    XCTAssertNil(parse { $0["user_index"] = 1 })
+    XCTAssertNil(parse { $0["authorization"] = "preauthorized_dummy"; $0["value_zat"] = 0; $0["address_source"] = "refund" })
+  }
+
+  func testRoundMembersRequireVerifiedShieldedAddressSource() {
+    func parse(_ source: Any?, remove: Bool = false, pool: String = "ironwood") -> IOSSigningRoundReview? {
+      let fixture = rustSchemaTwoRoundFixture()
+      var value = fixture.review
+      var content = value["content"] as! [String: Any]
+      var members = content["members"] as! [[String: Any]]
+      var member = members[0]["review"] as! [String: Any]
+      var inputs = member["inputs"] as! [[String: Any]]
+      inputs[0]["pool"] = pool
+      if remove { inputs[0].removeValue(forKey: "address_source") }
+      else { inputs[0]["address_source"] = source }
+      member["inputs"] = inputs; members[0]["review"] = member; content["members"] = members; value["content"] = content
+      return parseRustSchemaTwoRound(value, binding: fixture.binding)
+    }
+    for source in ["standard", "one_time", "refund"] { XCTAssertNotNil(parse(source)) }
+    XCTAssertNil(parse(nil, remove: true))
+    XCTAssertNil(parse("one_time", pool: "orchard"))
+    for bad: Any in [NSNull(), "unknown", "oneTime", 0, true] { XCTAssertNil(parse(bad)) }
   }
 
   func testReviewParserBindsSchemaTwoToNativeFacts() {
