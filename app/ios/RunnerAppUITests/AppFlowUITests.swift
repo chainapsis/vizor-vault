@@ -4683,10 +4683,30 @@ final class AppFlowUITests: XCTestCase {
         screenLabel.contains("\n" + expectedText + "\n") {
       candidates.append(screen)
     }
-    let active = candidates.filter { candidate in
+    var active = candidates.filter { candidate in
       guard candidate.exists, candidate.isHittable else { return false }
       let frame = candidate.frame
       return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
+    }
+    // Shared task IDs belong to the body; the Scaffold AppBar is a sibling.
+    // A public header is a copy witness only, never an action target.
+    if active.isEmpty {
+      let windows = app.windows.allElementsBoundByIndex.filter { window in
+        window.exists && window.descendants(matching: .any).matching(
+          NSPredicate(format: "identifier == %@", identifier)).count == 1
+      }
+      XCTAssertLessThanOrEqual(windows.count, 1, "A screen must have one native window owner")
+      if windows.count == 1, windows[0].frame.contains(screen.frame),
+         app.frame.contains(screen.frame) {
+        active = windows[0].descendants(matching: .any).matching(
+          NSPredicate(format: "label == %@", expectedText)).allElementsBoundByIndex.filter { candidate in
+            guard candidate.exists, candidate.isEnabled, candidate.isHittable,
+                  candidate.elementType == .staticText || candidate.elementType == .other else { return false }
+            let frame = candidate.frame
+            return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+              frame.maxY <= screen.frame.minY && windows[0].frame.contains(frame) && app.frame.contains(frame)
+          }
+      }
     }
     XCTAssertEqual(
       active.count, 1,
