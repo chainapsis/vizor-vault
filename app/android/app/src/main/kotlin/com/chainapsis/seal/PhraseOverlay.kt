@@ -184,12 +184,12 @@ internal class AndroidPhraseOverlay(
         setTextColor(if (filled) buttonInk else heading)
         backgroundTintList = null
         background = nativeRecoveryControl(if (filled) buttonFill else ground,
-            if (filled) buttonInk else heading, dp(14).toFloat(), dp(2))
+            if (filled) buttonInk else heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
         minHeight = dp(if (filled) 56 else 48); minimumWidth = 0; gravity = Gravity.CENTER
         setPadding(dp(12), dp(12), dp(12), dp(12)); isSaveEnabled = false; filterTouchesWhenObscured = true
         setOnClickListener { if (!closing) action() }
     }
-    private fun surface(fill: Int) = GradientDrawable().apply { setColor(fill); cornerRadius = dp(14).toFloat() }
+    private fun surface(fill: Int) = GradientDrawable().apply { setColor(fill); cornerRadius = dp(NativeUiRadii.SURFACE).toFloat() }
     private fun rowParams(top: Int) = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) }
     private fun requestAccessibilityFocus(target: View?) {
         target ?: return
