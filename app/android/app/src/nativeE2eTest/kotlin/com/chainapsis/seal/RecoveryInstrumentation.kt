@@ -6613,10 +6613,37 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun awaitFlutterScreenText(id: FlutterScreenId, expectedText: String) {
         repeat(300) {
             val screen = flutterScreenNode(id)
-            if (screen != null && flutterTextNode(screen, expectedText) != null) return
+            if (screen != null && (flutterTextNode(screen, expectedText) != null ||
+                    hasFlutterScreenHeader(screen, expectedText))) return
             Thread.sleep(50)
         }
         error("Flutter screen text deadline exceeded: ${id.value} / $expectedText")
+    }
+
+    // Shared task markers belong to the body; Scaffold's AppBar is a sibling.
+    // This is a read-only copy assertion, never an action-target fallback.
+    private fun hasFlutterScreenHeader(screen: AccessibilityNodeInfo, expectedText: String): Boolean {
+        val root = uiAutomation.rootInActiveWindow ?: return false
+        val ownPackage = targetContext.packageName
+        if (root.packageName?.toString() != ownPackage || screen.windowId != root.windowId) return false
+        val rootBounds = android.graphics.Rect().also(root::getBoundsInScreen)
+        val bodyBounds = android.graphics.Rect().also(screen::getBoundsInScreen)
+        if (rootBounds.isEmpty || bodyBounds.isEmpty || !rootBounds.contains(bodyBounds)) return false
+        var matches = 0
+        fun visit(node: AccessibilityNodeInfo) {
+            val exactCopy = node.text?.toString() == expectedText ||
+                node.contentDescription?.toString() == expectedText
+            if (exactCopy && node.packageName?.toString() == ownPackage &&
+                node.windowId == screen.windowId && node.isVisibleToUser &&
+                !node.isClickable && !node.isEditable && !node.isPassword) {
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                if (!bounds.isEmpty && rootBounds.contains(bounds) && bounds.bottom <= bodyBounds.top) matches++
+            }
+            repeat(node.childCount) { node.getChild(it)?.let(::visit) }
+        }
+        visit(root)
+        check(matches <= 1) { "Duplicate visible header for typed screen copy assertion" }
+        return matches == 1
     }
 
     private fun flutterTextNode(
