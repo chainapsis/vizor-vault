@@ -228,6 +228,29 @@ void main() {
     );
     expect(store.saves, 0);
   });
+  testWidgets('avatar header Close retains the dismissed result and no save', (
+    t,
+  ) async {
+    final store = MemoryAvatarStore()..stored = AccountAvatar.profile06;
+    final ctrl = AccountAvatarController(store, canUse: () => true);
+    addTearDown(ctrl.dispose);
+    await ctrl.load();
+    final result = Completer<bool?>();
+    await hostProfile(
+      t,
+      (context) => () async {
+        result.complete(
+          await showAccountAvatarSheet(context, controller: ctrl),
+        );
+      },
+    );
+    await t.tap(find.byKey(const ValueKey('avatar-choice-03')));
+    await t.tap(vaultControl(VaultSemanticIds.actionClose));
+    await settleProfile(t);
+    expect(await result.future, isNull);
+    expect(store.saves, 0);
+    expect(ctrl.value, AccountAvatar.profile06);
+  });
   testWidgets(
     'avatar pending ACK is exactly once and native failure keeps draft',
     (t) async {
@@ -245,6 +268,10 @@ void main() {
       await t.tap(find.byKey(const ValueKey('avatar-choice-03')));
       await t.ensureVisible(find.byKey(const ValueKey('avatar-save')));
       await t.tap(find.byKey(const ValueKey('avatar-save')));
+      // Save must fence dismissal before its disabled UI is painted.
+      await t.binding.handlePopRoute();
+      await t.tapAt(const Offset(10, 10));
+      expect(find.byType(AccountAvatarPicker), findsOneWidget);
       await t.pump();
       await t.tap(vaultControl(VaultSemanticIds.settingsProfileImageSave));
       await t.binding.handlePopRoute();

@@ -39,27 +39,91 @@ class AccountAvatarImage extends StatelessWidget {
 Future<bool?> showAccountAvatarSheet(
   BuildContext context, {
   required AccountAvatarController controller,
-}) => showHazeDetailsSheet<bool>(
-  context,
-  title: ScreenCopy.profileImage,
-  dismissalListenable: controller,
-  canDismiss: () => !controller.saving,
-  child: Builder(
-    builder: (context) => AccountAvatarPicker(
-      controller: controller,
-      onFinished: (saved) => Navigator.of(context).pop(saved),
-    ),
-  ),
-);
+}) async {
+  final entry = _AvatarSheetDismissalEntry(!controller.saving);
+  ModalRoute<bool>? route;
+  void updateDismissal() => entry.canPopNotifier.value = !controller.saving;
+  controller.addListener(updateDismissal);
+  try {
+    return await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      enableDrag: false,
+      showDragHandle: false,
+      backgroundColor: Colors.transparent,
+      constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
+      builder: (context) {
+        if (route == null) {
+          route = ModalRoute.of<bool>(context);
+          route?.registerPopEntry(entry);
+        }
+        return ValueListenableBuilder<bool>(
+          valueListenable: entry.canPopNotifier,
+          builder: (context, dismissible, _) => PopScope(
+            canPop: dismissible,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                HazeSpacing.md,
+                0,
+                HazeSpacing.md,
+                math.max(
+                      MediaQuery.viewPaddingOf(context).bottom,
+                      MediaQuery.viewInsetsOf(context).bottom,
+                    ) +
+                    HazeSpacing.md,
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * .85,
+                ),
+                child: Material(
+                  key: const ValueKey('avatar-sheet-surface'),
+                  color: Theme.of(context).scaffoldBackgroundColor,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(HazeRadii.surface),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(HazeSpacing.md),
+                    child: AccountAvatarPicker(
+                      controller: controller,
+                      onClose: () => Navigator.of(context).pop(),
+                      onFinished: (saved) => Navigator.of(context).pop(saved),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  } finally {
+    controller.removeListener(updateDismissal);
+    route?.unregisterPopEntry(entry);
+    entry.canPopNotifier.dispose();
+  }
+}
+
+// Fence Back/barrier dismissal synchronously, before the next painted frame.
+class _AvatarSheetDismissalEntry extends PopEntry<bool> {
+  _AvatarSheetDismissalEntry(bool initial)
+    : canPopNotifier = ValueNotifier(initial);
+  @override
+  final ValueNotifier<bool> canPopNotifier;
+}
 
 class AccountAvatarPicker extends StatefulWidget {
   const AccountAvatarPicker({
     super.key,
     required this.controller,
     required this.onFinished,
+    this.onClose,
   });
   final AccountAvatarController controller;
   final ValueChanged<bool> onFinished;
+  final VoidCallback? onClose;
   @override
   State<AccountAvatarPicker> createState() => _AccountAvatarPickerState();
 }
@@ -116,6 +180,81 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    const shape = WidgetStatePropertyAll<OutlinedBorder>(StadiumBorder());
+    return Theme(
+      data: theme.copyWith(
+        filledButtonTheme: FilledButtonThemeData(
+          style: (theme.filledButtonTheme.style ?? const ButtonStyle())
+              .copyWith(shape: shape),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: (theme.textButtonTheme.style ?? const ButtonStyle()).copyWith(
+            shape: shape,
+          ),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Stack(
+            children: [
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_current && _draft != null) ...[
+                        AccountAvatarImage(
+                          key: const ValueKey('avatar-preview'),
+                          avatar: _draft,
+                          size: 72,
+                        ),
+                        const SizedBox(height: HazeSpacing.md),
+                      ],
+                      Text(
+                        ScreenCopy.profileImage,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.titleLarge,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Align(
+                alignment: Alignment.topRight,
+                child: Semantics(
+                  identifier: VaultSemanticIds.actionClose,
+                  child: IconButton(
+                    tooltip: ScreenCopy.close,
+                    onPressed: _busy
+                        ? null
+                        : widget.onClose ?? () => widget.onFinished(false),
+                    style: IconButton.styleFrom(
+                      backgroundColor:
+                          theme.colorScheme.surfaceContainerHighest,
+                      shape: const StadiumBorder(),
+                      minimumSize: const Size.square(32),
+                      maximumSize: const Size.square(32),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: HazeSpacing.lg),
+          _content(context),
+        ],
+      ),
+    );
+  }
+
+  Widget _content(BuildContext context) {
     if (!_current) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -157,32 +296,29 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
         ],
         LayoutBuilder(
           builder: (context, bounds) {
-            final wideRows = MediaQuery.textScalerOf(context).scale(14) > 18;
-            const gap = 12.0;
-            final width = wideRows
-                ? bounds.maxWidth
-                : (bounds.maxWidth - 2 * gap) / 3;
+            const size = 56.0;
+            const minimumGap = 8.0;
+            final columns =
+                ((bounds.maxWidth + minimumGap) / (size + minimumGap))
+                    .floor()
+                    .clamp(1, 5);
+            final gap = columns == 1
+                ? 0.0
+                : (bounds.maxWidth - columns * size) / (columns - 1);
             return Wrap(
               spacing: gap,
-              runSpacing: wideRows ? 8 : 16,
+              runSpacing: HazeSpacing.sm,
               children: [
                 for (final avatar in AccountAvatar.values)
-                  SizedBox(
-                    width: width,
-                    child: _AvatarChoice(
-                      avatar: avatar,
-                      selected: avatar == _draft,
-                      wide: wideRows,
-                      size: wideRows
-                          ? 56
-                          : math.max(24, math.min(88, width - 22)),
-                      onTap: _busy
-                          ? null
-                          : () => setState(() {
-                              _draft = avatar;
-                              _error = null;
-                            }),
-                    ),
+                  _AvatarChoice(
+                    avatar: avatar,
+                    selected: avatar == _draft,
+                    onTap: _busy
+                        ? null
+                        : () => setState(() {
+                            _draft = avatar;
+                            _error = null;
+                          }),
                   ),
               ],
             );
@@ -196,18 +332,32 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
           ),
           const SizedBox(height: 12),
         ],
-        HazeButton(
-          key: const ValueKey('avatar-save'),
-          label: _saving ? ScreenCopy.saving : ScreenCopy.save,
-          semanticsIdentifier: VaultSemanticIds.settingsProfileImageSave,
-          onPressed: _busy || _draft == null ? null : _save,
-        ),
-        HazeButton(
-          key: const ValueKey('avatar-cancel'),
-          label: ScreenCopy.cancel,
-          semanticsIdentifier: VaultSemanticIds.settingsProfileImageCancel,
-          kind: HazeButtonKind.secondary,
-          onPressed: _busy ? null : () => widget.onFinished(false),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: HazeButton(
+                  key: const ValueKey('avatar-cancel'),
+                  label: ScreenCopy.cancel,
+                  semanticsIdentifier:
+                      VaultSemanticIds.settingsProfileImageCancel,
+                  kind: HazeButtonKind.secondary,
+                  onPressed: _busy ? null : () => widget.onFinished(false),
+                ),
+              ),
+              const SizedBox(width: HazeSpacing.sm),
+              Expanded(
+                child: HazeButton(
+                  key: const ValueKey('avatar-save'),
+                  label: _saving ? ScreenCopy.saving : ScreenCopy.save,
+                  semanticsIdentifier:
+                      VaultSemanticIds.settingsProfileImageSave,
+                  onPressed: _busy || _draft == null ? null : _save,
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -218,49 +368,14 @@ class _AvatarChoice extends StatelessWidget {
   const _AvatarChoice({
     required this.avatar,
     required this.selected,
-    required this.wide,
-    required this.size,
     this.onTap,
   });
   final AccountAvatar avatar;
-  final bool selected, wide;
-  final double size;
+  final bool selected;
   final VoidCallback? onTap;
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final image = Stack(
-      alignment: Alignment.topRight,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: selected
-                  ? scheme.primary
-                  : scheme.outlineVariant.withValues(alpha: .35),
-              width: 2,
-            ),
-          ),
-          child: AccountAvatarImage(avatar: avatar, size: size),
-        ),
-        if (selected)
-          Container(
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: scheme.primary,
-            ),
-            child: Icon(Icons.check_rounded, size: 16, color: scheme.onPrimary),
-          ),
-      ],
-    );
-    final label = Text(
-      avatar.label,
-      textAlign: wide ? TextAlign.start : TextAlign.center,
-      style: Theme.of(context).textTheme.labelLarge,
-    );
     return Semantics(
       identifier: VaultSemanticIds.settingsProfileImageOption(avatar.id),
       selected: selected,
@@ -272,18 +387,37 @@ class _AvatarChoice extends StatelessWidget {
         child: InkWell(
           key: ValueKey('avatar-choice-${avatar.id}'),
           onTap: onTap,
-          borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.all(6),
-            child: wide
-                ? Row(
-                    children: [
-                      image,
-                      const SizedBox(width: 16),
-                      Expanded(child: label),
-                    ],
-                  )
-                : Column(children: [image, const SizedBox(height: 8), label]),
+          customBorder: const CircleBorder(),
+          child: SizedBox.square(
+            dimension: 56,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                AccountAvatarImage(avatar: avatar, size: 56),
+                if (selected)
+                  Positioned(
+                    right: -4,
+                    bottom: -4,
+                    child: Container(
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        color: scheme.primary,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Theme.of(context).scaffoldBackgroundColor,
+                          width: 2,
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.check_rounded,
+                        size: 16,
+                        color: scheme.onPrimary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
