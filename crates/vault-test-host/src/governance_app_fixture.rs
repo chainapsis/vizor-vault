@@ -20,7 +20,10 @@ use vault_protocol::{
     },
 };
 
-use crate::signing_round_verification_fixture::CapturedSigningRoundVerification;
+use crate::{
+    native_producer_corpus::validate_captured_pairing_identity,
+    signing_round_verification_fixture::CapturedSigningRoundVerification,
+};
 
 #[path = "../../vault-core/tests/support/governance_fixture.rs"]
 mod fixtures;
@@ -94,13 +97,22 @@ fn verify_source() -> Result<()> {
         );
         let material = material(f)?;
         let base = material.paired_account_export().map_err(debug_error)?;
-        let pairing = material
+        let authenticated_pairing = material
             .account_pairing_envelope(base)
             .map_err(debug_error)?;
+        let Message::AccountPairingEnvelopeV1(captured_pairing) = Message::decode(f.pairing)?
+        else {
+            anyhow::bail!("recoverable pairing has the wrong message kind")
+        };
         ensure!(
-            Message::AccountPairingEnvelopeV1(Box::new(pairing)).encode()? == f.pairing,
-            "recoverable pairing identity"
+            Message::AccountPairingEnvelopeV1(captured_pairing.clone()).encode()? == f.pairing,
+            "recoverable pairing is not canonical"
         );
+        validate_captured_pairing_identity(
+            "recoverable voting",
+            &captured_pairing,
+            &authenticated_pairing,
+        )?;
         ensure!(
             f.pairing != old.pairing,
             "raw-seed identity was relabeled as recoverable"
