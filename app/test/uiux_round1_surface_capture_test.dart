@@ -32,6 +32,7 @@ import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/spend_review_body.dart';
 import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 import 'package:vault/ui/vault_problem.dart' show RecoveryTopic;
 import 'package:vault/ui/welcome_screen.dart';
 
@@ -43,6 +44,7 @@ import 'support/passphrase_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/retirement_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
 import 'account_service_test.dart' show fixture;
@@ -454,7 +456,9 @@ void _assertExpectedCatalogState(WidgetTester tester, String id) {
       expect(
         tester
             .widget<HazeButton>(
-              find.widgetWithText(HazeButton, 'Open Vault Settings'),
+              vaultControlAncestor<HazeButton>(
+                VaultSemanticIds.actionOpenSettings,
+              ),
             )
             .kind,
         HazeButtonKind.primary,
@@ -462,7 +466,9 @@ void _assertExpectedCatalogState(WidgetTester tester, String id) {
       expect(
         tester
             .widget<HazeButton>(
-              find.widgetWithText(HazeButton, 'Close request'),
+              vaultControlAncestor<HazeButton>(
+                VaultSemanticIds.actionCloseRequest,
+              ),
             )
             .kind,
         HazeButtonKind.secondary,
@@ -819,7 +825,7 @@ void main() {
           return _frame(viewport, boundary, ProductShell(controller: rig.app));
         },
         afterPump: () async {
-          final row = find.text('Protected by');
+          final row = vaultControl(VaultSemanticIds.settingsProtection);
           await tester.scrollUntilVisible(row, 160);
           await tester.tap(row);
           await tester.pumpAndSettle();

@@ -85,6 +85,7 @@ void main() {
                     children: [
                       const SizedBox(height: 400),
                       TextButton(
+                        key: const ValueKey('inspect-full-details-test-action'),
                         focusNode: focus,
                         onPressed: () => activations++,
                         child: const Text('Inspect full details'),
@@ -101,7 +102,9 @@ void main() {
       await tester.pumpAndSettle();
       controller.jumpTo(200);
       await tester.pumpAndSettle();
-      final control = find.widgetWithText(TextButton, 'Inspect full details');
+      final control = find.byKey(
+        const ValueKey('inspect-full-details-test-action'),
+      );
       await Scrollable.ensureVisible(tester.element(control), alignment: 1);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);

@@ -171,9 +171,14 @@ void main() {
                   findsOneWidget,
                 );
               }
-              await tester.scrollUntilVisible(find.text('Details'), 200);
+              await tester.scrollUntilVisible(
+                vaultControl(VaultSemanticIds.recoveryDetails),
+                200,
+              );
               await tester.pumpAndSettle();
-              await tester.ensureVisible(find.text('Details'));
+              await tester.ensureVisible(
+                vaultControl(VaultSemanticIds.recoveryDetails),
+              );
               await tester.pumpAndSettle();
               expect(find.text('Details').hitTestable(), findsOneWidget);
               await tester.tap(vaultControl(VaultSemanticIds.recoveryDetails));
@@ -211,12 +216,12 @@ void main() {
                 findsOneWidget,
               );
             }
-            final terminal = find.text(
+            final terminal = vaultControl(
               surface.endsWith('guide')
                   ? (surface == 'security-guide'
-                        ? 'Back'
-                        : 'Back to wallet check')
-                  : 'Review recovery steps',
+                        ? VaultSemanticIds.actionPageBack
+                        : VaultSemanticIds.setupBackToCheck)
+                  : VaultSemanticIds.settingsRecheck,
             );
             await tester.scrollUntilVisible(terminal, 250);
             await tester.pumpAndSettle();

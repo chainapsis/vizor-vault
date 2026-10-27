@@ -129,6 +129,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                   if (controller.canCheckRetirement)
                     HazeButton(
                       label: ScreenCopy.checkRemovalAgain,
+                      semanticsIdentifier: VaultSemanticIds.retirementRecheck,
                       kind: HazeButtonKind.secondary,
                       onPressed: controller.checkRetirementAgain,
                     ),

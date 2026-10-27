@@ -152,7 +152,9 @@ void main() {
         );
         await _pumpSharedRoute(tester);
 
-        await tester.ensureVisible(find.text('Scan request'));
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.actionScanRequest),
+        );
         await _pumpSharedRoute(tester);
         await tester.tap(
           vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
@@ -219,7 +221,9 @@ void main() {
           },
         );
 
-        await tester.ensureVisible(find.text('Scan request'));
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.actionScanRequest),
+        );
         await _pumpSharedRoute(tester);
         await tester.tap(
           vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
@@ -290,7 +294,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.text('Scan request'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.actionScanRequest),
+      );
       await tester.tap(
         vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
       );
@@ -316,7 +322,9 @@ void main() {
       expect(find.byType(SharedRequestScreen), findsNothing);
       expect(find.text('Ready to sign'), findsOneWidget);
       expect(find.text('Show response again'), findsNothing);
-      await tester.ensureVisible(find.text('Scan request'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.actionScanRequest),
+      );
       await tester.tap(
         vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
       );
@@ -360,7 +368,9 @@ void main() {
         calls.where((call) => call.method == 'endQrPresentation'),
         hasLength(2),
       );
-      await tester.ensureVisible(find.text('Scan request'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.actionScanRequest),
+      );
       await tester.tap(
         vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
       );

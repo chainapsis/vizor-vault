@@ -202,8 +202,13 @@ void main() {
       expect(find.textContaining('protected-attributes'), findsNothing);
       expect(find.textContaining('IOS-A03'), findsNothing);
 
-      await tester.scrollUntilVisible(find.text('Details for support'), 200);
-      await tester.ensureVisible(find.text('Details for support'));
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.reviewSupportDetails),
+        200,
+      );
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.reviewSupportDetails),
+      );
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
       expect(

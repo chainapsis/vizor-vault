@@ -438,7 +438,9 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('Message, .*')), findsOneWidget);
     expect(find.text('For the orchard'), findsOneWidget);
     expect(find.text('Raw memo bytes'), findsNothing);
-    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewTransactionDetails),
+    );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Raw memo bytes'), findsOneWidget);
@@ -463,7 +465,9 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('Message, .*')), findsOneWidget);
     expect(find.text('Binary memo'), findsOneWidget);
     expect(find.text('Raw memo bytes'), findsNothing);
-    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewTransactionDetails),
+    );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Raw memo bytes'), findsOneWidget);
@@ -489,7 +493,9 @@ void main() {
       ),
       findsWidgets,
     );
-    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewTransactionDetails),
+    );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Spending from'), findsOneWidget);

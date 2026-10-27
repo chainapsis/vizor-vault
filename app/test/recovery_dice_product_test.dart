@@ -60,9 +60,10 @@ void main() {
     (tester) async {
       final (_, recovery) = await pumpEntry(tester);
       expect(
-        find.widgetWithText(FilledButton, 'Create wallet'),
+        vaultControlDescendant<FilledButton>(VaultSemanticIds.setupCreate),
         findsOneWidget,
       );
+      expect(find.text('Create wallet'), findsOneWidget);
       expect(find.text('Create with physical dice'), findsNothing);
       await tester.scrollUntilVisible(find.text('Other options'), 180);
       await tester.pumpAndSettle();
@@ -88,9 +89,10 @@ void main() {
     (tester) async {
       await pumpEntry(tester, mode: RecoveryMode.restore);
       expect(
-        find.widgetWithText(FilledButton, 'Restore wallet'),
+        vaultControlDescendant<FilledButton>(VaultSemanticIds.setupRestore),
         findsOneWidget,
       );
+      expect(find.text('Restore wallet'), findsOneWidget);
       expect(
         find.text('Create with physical dice').hitTestable(),
         findsNothing,

@@ -115,7 +115,9 @@ Future<void> _reachProtection(
   bool restoring = false,
 }) async {
   await tester.pumpAndSettle();
-  final action = find.text(restoring ? 'Restore wallet' : 'Create wallet');
+  final action = vaultControl(
+    restoring ? VaultSemanticIds.setupRestore : VaultSemanticIds.setupCreate,
+  );
   await tester.ensureVisible(action);
   await tester.pumpAndSettle();
   expect(action.hitTestable(), findsOneWidget);
@@ -126,7 +128,9 @@ Future<void> _reachProtection(
   expect(
     tester
         .widget<FilledButton>(
-          find.widgetWithText(FilledButton, 'Check device protection'),
+          vaultControlDescendant<FilledButton>(
+            VaultSemanticIds.setupCheckProtection,
+          ),
         )
         .onPressed,
     isNotNull,
@@ -240,7 +244,10 @@ void main() {
         find.widgetWithIcon(FilledButton, Icons.security_outlined),
         findsNothing,
       );
-      await tester.scrollUntilVisible(find.text('Create wallet'), 200);
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.setupCreate),
+        200,
+      );
       expect(find.text('Create wallet'), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
       await tester.pumpAndSettle();
@@ -249,7 +256,9 @@ void main() {
         200,
         scrollable: find.byType(Scrollable).last,
       );
-      await tester.ensureVisible(find.text('Open limited preview'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.setupOpenLimitedPreview),
+      );
       await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.setupOpenLimitedPreview));
       await tester.pumpAndSettle();
@@ -432,7 +441,9 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).last,
     );
-    await tester.ensureVisible(find.text('Open limited preview'));
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.setupOpenLimitedPreview),
+    );
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.setupOpenLimitedPreview));
     await tester.pumpAndSettle();
@@ -660,7 +671,9 @@ void main() {
     expect(
       tester
           .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'Scan request'),
+            vaultControlDescendant<FilledButton>(
+              VaultSemanticIds.actionScanRequest,
+            ),
           )
           .onPressed,
       isNull,
@@ -795,7 +808,9 @@ void main() {
         expect(find.byType(ChoiceChip), findsNothing);
         expect(find.text('Secure chip'), findsOneWidget);
         expect(find.text('Trusted environment'), findsNothing);
-        final create = find.widgetWithText(FilledButton, 'Create wallet');
+        final create = vaultControlDescendant<FilledButton>(
+          VaultSemanticIds.setupCreate,
+        );
         expect(tester.widget<FilledButton>(create).onPressed, isNotNull);
         expect(create.hitTestable(), findsOneWidget);
 
@@ -868,7 +883,10 @@ void main() {
         expect(advice, findsOneWidget);
         expect(find.text('Scan request'), findsNothing);
         expect(native.calls, isEmpty);
-        await tester.scrollUntilVisible(find.text('Details for support'), 180);
+        await tester.scrollUntilVisible(
+          vaultControl(VaultSemanticIds.reviewSupportDetails),
+          180,
+        );
         await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
         await tester.pumpAndSettle();
         expect(find.text('Code: APP-I03'), findsOneWidget);
@@ -997,11 +1015,13 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
     await tester.pumpAndSettle();
     final title = find.text('View recovery words');
-    await tester.scrollUntilVisible(title.hitTestable(), 160);
+    await tester.scrollUntilVisible(
+      vaultControl(VaultSemanticIds.phraseEntry),
+      160,
+    );
     expect(find.text('My recovery words may be exposed'), findsNothing);
-    final row = find.ancestor(
-      of: title,
-      matching: find.byType(HazeSettingsRow),
+    final row = vaultControlAncestor<HazeSettingsRow>(
+      VaultSemanticIds.phraseEntry,
     );
     expect(
       find.descendant(of: row, matching: find.byIcon(Icons.key_outlined)),
@@ -1102,7 +1122,9 @@ void main() {
         ),
       );
       final scan = tester.getRect(
-        find.widgetWithText(FilledButton, 'Scan request'),
+        vaultControlDescendant<FilledButton>(
+          VaultSemanticIds.actionScanRequest,
+        ),
       );
       expect(scan.top, greaterThanOrEqualTo(viewport.top));
       expect(scan.top, greaterThanOrEqualTo(viewport.bottom));
@@ -1206,13 +1228,17 @@ void main() {
             .value,
         isTrue,
       );
-      final remove = find.text('Remove wallet from this phone');
-      await tester.scrollUntilVisible(remove.hitTestable(), 160);
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.retirementEntry),
+        160,
+      );
       await tester.pumpAndSettle();
       expect(
         tester
             .getSize(
-              find.ancestor(of: remove, matching: find.byType(HazeSettingsRow)),
+              vaultControlAncestor<HazeSettingsRow>(
+                VaultSemanticIds.retirementEntry,
+              ),
             )
             .height,
         greaterThanOrEqualTo(48),
@@ -1304,15 +1330,21 @@ void main() {
             );
             expect(find.text('Open connection settings'), findsOneWidget);
             expect(
-              find.widgetWithText(HazeSettingsRow, 'Open connection settings'),
+              vaultControlAncestor<HazeSettingsRow>(
+                VaultSemanticIds.connectionSettingsOpen,
+              ),
               findsOneWidget,
             );
-            await tester.tap(vaultControl(VaultSemanticIds.actionOpenSettings));
+            await tester.tap(
+              vaultControl(VaultSemanticIds.connectionSettingsOpen),
+            );
             await tester.pump();
             expect(service.opens, 1);
           }
           final scan = tester.widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'Scan request'),
+            vaultControlDescendant<FilledButton>(
+              VaultSemanticIds.actionScanRequest,
+            ),
           );
           expect(scan.onPressed, isNotNull);
           expect(
@@ -1337,7 +1369,7 @@ void main() {
             'usbDebugging': 'unknown',
           });
         await mount(tester, service, locked: false, scale: 2);
-        await tester.ensureVisible(find.text('Create wallet'));
+        await tester.ensureVisible(vaultControl(VaultSemanticIds.setupCreate));
         await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
         await tester.pumpAndSettle();
@@ -1360,9 +1392,8 @@ void main() {
           ),
           findsOneWidget,
         );
-        final settings = find.widgetWithText(
-          HazeSettingsRow,
-          'Open connection settings',
+        final settings = vaultControlAncestor<HazeSettingsRow>(
+          VaultSemanticIds.connectionSettingsOpen,
         );
         await tester.ensureVisible(settings);
         await tester.pumpAndSettle();
@@ -1380,7 +1411,9 @@ void main() {
         expect(
           tester
               .widget<FilledButton>(
-                find.widgetWithText(FilledButton, 'Check device protection'),
+                vaultControlDescendant<FilledButton>(
+                  VaultSemanticIds.setupCheckProtection,
+                ),
               )
               .onPressed,
           isNotNull,
@@ -1414,7 +1447,9 @@ void main() {
               locked: false,
               brightness: brightness,
             );
-            await tester.ensureVisible(find.text('Create wallet'));
+            await tester.ensureVisible(
+              vaultControl(VaultSemanticIds.setupCreate),
+            );
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
             await tester.pumpAndSettle();
@@ -1465,7 +1500,7 @@ void main() {
     ) async {
       final service = ConnectionFake()..support = ConnectionSupport.staticOnly;
       await mount(tester, service, locked: false);
-      await tester.ensureVisible(find.text('Create wallet'));
+      await tester.ensureVisible(vaultControl(VaultSemanticIds.setupCreate));
       await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
       await tester.pumpAndSettle();
@@ -1481,7 +1516,9 @@ void main() {
       expect(
         tester
             .widget<FilledButton>(
-              find.widgetWithText(FilledButton, 'Check device protection'),
+              vaultControlDescendant<FilledButton>(
+                VaultSemanticIds.setupCheckProtection,
+              ),
             )
             .onPressed,
         isNotNull,
@@ -1520,7 +1557,9 @@ void main() {
         await mount(tester, ConnectionFake());
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('Protected by'));
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.settingsProtection),
+        );
         await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.settingsProtection));
         await tester.pumpAndSettle();

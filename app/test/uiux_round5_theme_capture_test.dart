@@ -267,8 +267,11 @@ void main() {
       }
 
       await capture('settings-appearance');
-      await tester.scrollUntilVisible(find.text('Theme'), 160);
-      await tester.ensureVisible(find.text('Theme'));
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.settingsTheme),
+        160,
+      );
+      await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsTheme));
       await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.settingsTheme));
       await tester.pumpAndSettle();

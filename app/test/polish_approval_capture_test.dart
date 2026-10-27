@@ -100,7 +100,9 @@ void main() {
             'guidance',
             renderPath: 'ProductShell storage inventory failure',
           );
-          await tester.ensureVisible(find.text('Details for support'));
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.reviewSupportDetails),
+          );
           await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
           await tester.pumpAndSettle();
           expect(find.text('Code: APP-I03'), findsOneWidget);

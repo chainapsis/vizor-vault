@@ -373,94 +373,99 @@ class VerifiedRecipient extends StatelessWidget {
     required this.index,
     required this.count,
     required this.compact,
+    this.semanticIndex,
     this.showAmountAndPool = false,
   });
   final VerifiedValueOutput output;
   final int index, count;
+  final int? semanticIndex;
   final bool compact;
   final bool showAmountAndPool;
   @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    explicitChildNodes: true,
-    child: Column(
-      key: ValueKey('verified-value-output-$index'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          key: ValueKey('verified-value-output-summary-$index'),
-          identifier: VaultSemanticIds.reviewOutputSummary(index),
-          label: ScreenCopy.amountSemantics(
-            count == 1
-                ? ScreenCopy.toRecipient
-                : ScreenCopy.recipientOf(index + 1, count),
-            formatZat(output.amountZat),
-          ),
-          excludeSemantics: true,
-          child: Text(
-            count == 1
-                ? ScreenCopy.toRecipient
-                : ScreenCopy.recipientOf(index + 1, count),
-            style: Theme.of(context).textTheme.labelMedium,
-          ),
-        ),
-        if (showAmountAndPool)
+  Widget build(BuildContext context) {
+    final outputIndex = semanticIndex ?? index;
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: Column(
+        key: ValueKey('verified-value-output-$index'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Semantics(
-            container: true,
-            explicitChildNodes: true,
-            identifier: VaultSemanticIds.reviewOutputPool(index),
-            label: output.poolLabel == null
-                ? null
-                : ScreenCopy.poolSemantics(
-                    ScreenCopy.recipientPool,
-                    output.poolLabel!,
-                  ),
-            child: HazeFactRow(
-              label: output.poolLabel ?? ScreenCopy.amount,
-              valueChild: HazeAmountText(
-                output.amountZat,
-                style: HazeType.value,
-              ),
+            key: ValueKey('verified-value-output-summary-$index'),
+            identifier: VaultSemanticIds.reviewOutputSummary(outputIndex),
+            label: ScreenCopy.amountSemantics(
+              count == 1
+                  ? ScreenCopy.toRecipient
+                  : ScreenCopy.recipientOf(index + 1, count),
+              formatZat(output.amountZat),
             ),
-          ),
-        if (output.ownershipNote case final note?) Text(note),
-        if (output.address case final address?)
-          VaultIdentifiedSemantics(
-            identifier: VaultSemanticIds.reviewOutputAddress(index),
-            child: Container(
-              key: ValueKey('verified-value-output-address-$index'),
-              margin: const EdgeInsets.only(top: 6),
-              padding: EdgeInsets.all(compact ? 8 : 12),
-              decoration: BoxDecoration(
-                color: context.groupedSurface,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: HazeChunkedValue(
-                address,
-                semanticsLabel: ScreenCopy.fullAddress(address),
-              ),
-            ),
-          ),
-        if (output.memo case final memo?)
-          Semantics(
-            label: ScreenCopy.messageSemantics(memo.displayText),
             excludeSemantics: true,
-            child: Container(
-              margin: const EdgeInsets.only(top: 8),
-              padding: EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: compact ? 6 : 8,
-              ),
-              decoration: BoxDecoration(
-                color: context.groupedSurface,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(memo.displayText, textDirection: TextDirection.ltr),
+            child: Text(
+              count == 1
+                  ? ScreenCopy.toRecipient
+                  : ScreenCopy.recipientOf(index + 1, count),
+              style: Theme.of(context).textTheme.labelMedium,
             ),
           ),
-      ],
-    ),
-  );
+          if (showAmountAndPool)
+            Semantics(
+              container: true,
+              explicitChildNodes: true,
+              identifier: VaultSemanticIds.reviewOutputPool(outputIndex),
+              label: output.poolLabel == null
+                  ? null
+                  : ScreenCopy.poolSemantics(
+                      ScreenCopy.recipientPool,
+                      output.poolLabel!,
+                    ),
+              child: HazeFactRow(
+                label: output.poolLabel ?? ScreenCopy.amount,
+                valueChild: HazeAmountText(
+                  output.amountZat,
+                  style: HazeType.value,
+                ),
+              ),
+            ),
+          if (output.ownershipNote case final note?) Text(note),
+          if (output.address case final address?)
+            VaultIdentifiedSemantics(
+              identifier: VaultSemanticIds.reviewOutputAddress(outputIndex),
+              child: Container(
+                key: ValueKey('verified-value-output-address-$index'),
+                margin: const EdgeInsets.only(top: 6),
+                padding: EdgeInsets.all(compact ? 8 : 12),
+                decoration: BoxDecoration(
+                  color: context.groupedSurface,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: HazeChunkedValue(
+                  address,
+                  semanticsLabel: ScreenCopy.fullAddress(address),
+                ),
+              ),
+            ),
+          if (output.memo case final memo?)
+            Semantics(
+              label: ScreenCopy.messageSemantics(memo.displayText),
+              excludeSemantics: true,
+              child: Container(
+                margin: const EdgeInsets.only(top: 8),
+                padding: EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: compact ? 6 : 8,
+                ),
+                decoration: BoxDecoration(
+                  color: context.groupedSurface,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(memo.displayText, textDirection: TextDirection.ltr),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Keeps the exact memo available while folding only its trailing zero padding.

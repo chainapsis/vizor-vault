@@ -10,6 +10,14 @@ Finder vaultControl(String identifier) => find.byWidgetPredicate(
   description: 'control with semantic identifier "$identifier"',
 );
 
+/// Finds a typed control inside the stable semantic identifier owner.
+Finder vaultControlDescendant<T extends Widget>(String identifier) =>
+    find.descendant(of: vaultControl(identifier), matching: find.byType(T));
+
+/// Finds the typed component that built the stable semantic identifier owner.
+Finder vaultControlAncestor<T extends Widget>(String identifier) =>
+    find.ancestor(of: vaultControl(identifier), matching: find.byType(T));
+
 /// Finds the semantics node exported for an app control.
 SemanticsFinder vaultSemanticsControl(String identifier) =>
     find.semantics.byPredicate(

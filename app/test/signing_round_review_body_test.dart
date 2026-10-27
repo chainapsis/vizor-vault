@@ -49,7 +49,9 @@ void main() {
       expect(review.members.length, 1);
       expect(review.intermediates, isNotEmpty);
       await tester.pumpWidget(_frame(review));
-      await tester.ensureVisible(find.text('Linked transaction details'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.reviewLinkedTransactionDetails),
+      );
       await tester.tap(
         vaultControl(VaultSemanticIds.reviewLinkedTransactionDetails),
       );
@@ -94,10 +96,14 @@ void main() {
       contains('spending from 0.01 ZEC'),
     );
     expect(find.text('Transaction details'), findsOneWidget);
-    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewTransactionDetails),
+    );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('How this is funded'));
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewFundingDetails),
+    );
     await tester.tap(vaultControl(VaultSemanticIds.reviewFundingDetails));
     await tester.pumpAndSettle();
     expect(find.text('2 inputs'), findsOneWidget);
@@ -162,7 +168,9 @@ void main() {
     expect(find.text('Request digest'), findsNothing);
 
     expect(find.text('Transaction details'), findsOneWidget);
-    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewTransactionDetails),
+    );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Request digest'), findsNWidgets(2));
@@ -279,7 +287,9 @@ void main() {
       expect(find.bySemanticsLabel('Send 0.004 ZEC'), findsOneWidget);
       expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
       expect(find.byType(VerifiedRecipient), findsNWidgets(2));
-      await tester.ensureVisible(find.text('Transaction details'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.reviewTransactionDetails),
+      );
       await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
       await tester.pumpAndSettle();
       expect(find.text('Linked transaction details'), findsOneWidget);
@@ -321,7 +331,9 @@ void main() {
     expect(find.text('To recipients'), findsNothing);
     expect(find.byType(VerifiedValueFlow), findsNothing);
     expect(find.text('Network fee'), findsOneWidget);
-    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewTransactionDetails),
+    );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Change pool'), findsNWidgets(4));
@@ -329,7 +341,7 @@ void main() {
   });
 
   testWidgets(
-    'canonical batch keeps each address amount and memo with its member',
+    'canonical batch keeps member facts and unique flattened output identifiers',
     (tester) async {
       final canonical = jsonDecode(
         File(
@@ -422,8 +434,24 @@ void main() {
           payment.memo!.bytes,
           (items[index]['review'] as Map)['external']['memo'],
         );
+        expect(
+          find.bySemanticsIdentifier(
+            VaultSemanticIds.reviewOutputSummary(index),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsIdentifier(
+            VaultSemanticIds.reviewOutputAddress(index),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.reviewOutputPool(index)),
+          findsOneWidget,
+        );
       }
-      final details = find.text('Transaction details');
+      final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
       await tester.ensureVisible(details);
       await tester.tap(details);
       await tester.pumpAndSettle();
@@ -479,7 +507,9 @@ void main() {
 
       expect(_chunkedValue(review.voting!.hotkeyAddress), findsOneWidget);
 
-      await tester.ensureVisible(find.text('Delegation details'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.reviewDelegationDetails),
+      );
       await tester.tap(vaultControl(VaultSemanticIds.reviewDelegationDetails));
       await tester.pumpAndSettle();
       expect(find.text('Amount before rounding'), findsOneWidget);
@@ -507,7 +537,9 @@ void main() {
     );
 
     await tester.pumpWidget(_frame(review));
-    await tester.ensureVisible(find.text('Delegation details'));
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewDelegationDetails),
+    );
     await tester.tap(vaultControl(VaultSemanticIds.reviewDelegationDetails));
     await tester.pumpAndSettle();
 

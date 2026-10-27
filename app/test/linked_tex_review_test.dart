@@ -141,7 +141,9 @@ void main() {
     );
     expect(fee, findsOneWidget);
 
-    await tester.ensureVisible(find.text('Transaction details'));
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewTransactionDetails),
+    );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('Two linked transactions'), findsOneWidget);

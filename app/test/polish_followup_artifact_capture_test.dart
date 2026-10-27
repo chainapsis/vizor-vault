@@ -886,7 +886,7 @@ Future<void> _captureResponseExit(
     expect(target.height, greaterThanOrEqualTo(48));
   }
   expect(find.text('Scan next request'), findsOneWidget);
-  expect(find.byTooltip('Close'), findsOneWidget);
+  expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
   await tester.tap(vaultControl(VaultSemanticIds.actionClose));
   await tester.pumpAndSettle();
   expect(find.text('Cancel remaining requests?'), findsOneWidget);

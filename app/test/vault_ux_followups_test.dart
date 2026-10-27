@@ -184,7 +184,7 @@ void main() {
       expect(
         tester
             .widget<HazeButton>(
-              find.widgetWithText(HazeButton, 'Open Vault Settings'),
+              vaultControlAncestor<HazeButton>(VaultSemanticIds.settingsEntry),
             )
             .kind,
         HazeButtonKind.primary,
@@ -192,7 +192,9 @@ void main() {
       expect(
         tester
             .widget<HazeButton>(
-              find.widgetWithText(HazeButton, 'Close request'),
+              vaultControlAncestor<HazeButton>(
+                VaultSemanticIds.actionCloseRequest,
+              ),
             )
             .kind,
         HazeButtonKind.secondary,
@@ -316,12 +318,18 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Ready to sign'), findsOneWidget);
-      await tester.ensureVisible(find.text('Scan request'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.actionScanRequest),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Scan request').hitTestable(), findsOneWidget);
       expect(
         tester
-            .getRect(find.widgetWithText(FilledButton, 'Scan request'))
+            .getRect(
+              vaultControlDescendant<FilledButton>(
+                VaultSemanticIds.actionScanRequest,
+              ),
+            )
             .bottom,
         lessThanOrEqualTo(viewport.size.height),
       );
@@ -343,15 +351,17 @@ void main() {
         180,
       );
       expect(find.text('Remove wallet from this phone'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Protected by'), -180);
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.settingsProtection),
+        -180,
+      );
       await Scrollable.ensureVisible(
-        tester.element(find.text('Protected by')),
+        tester.element(vaultControl(VaultSemanticIds.settingsProtection)),
         alignment: 0.5,
       );
       await tester.pumpAndSettle();
-      final protectionRow = find.ancestor(
-        of: find.text('Protected by'),
-        matching: find.byType(HazeSettingsRow),
+      final protectionRow = vaultControlAncestor<HazeSettingsRow>(
+        VaultSemanticIds.settingsProtection,
       );
       expect(protectionRow.hitTestable(), findsOneWidget);
       final rowRect = tester.getRect(protectionRow);
@@ -383,8 +393,11 @@ void main() {
       expect(app.retirementBusy, isTrue);
       expect(find.text('Removing wallet…'), findsOneWidget);
       expect(find.text('Remove this wallet?'), findsNothing);
-      expect(find.byTooltip('Close'), findsOneWidget);
-      expect(find.widgetWithText(HazeButton, 'Close'), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+      expect(
+        vaultControlAncestor<HazeButton>(VaultSemanticIds.actionPageClose),
+        findsOneWidget,
+      );
       expect(find.text('Keep wallet'), findsNothing);
       await capture('removal-busy', ['Close']);
       // Native reports removal, but a fresh inventory still sees custody.
@@ -393,8 +406,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(app.canCheckRetirement, isTrue);
       expect(find.text('Check wallet removal'), findsOneWidget);
-      expect(find.byTooltip('Close'), findsOneWidget);
-      final check = find.widgetWithText(HazeButton, 'Check removal again');
+      expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+      final check = vaultControlAncestor<HazeButton>(
+        VaultSemanticIds.retirementRecheck,
+      );
       await tester.scrollUntilVisible(check, 180);
       await tester.ensureVisible(check);
       final button = tester.widget<HazeButton>(check);
@@ -417,7 +432,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(app.retirementBusy, isFalse);
       expect(app.canCheckRetirement, isFalse);
-      expect(find.byTooltip('Close'), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
       expect(find.text('Keep wallet'), findsNothing);
       await capture('removal-cleanup-uncertain', ['Close']);
       expect(tester.takeException(), isNull);
@@ -469,9 +484,12 @@ void main() {
       );
       expect(app.storageProblem.description, isNot(contains('IOS-')));
       expect(find.textContaining('IOS-A04'), findsNothing);
-      await tester.scrollUntilVisible(find.text('Details for support'), 180);
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.reviewSupportDetails),
+        180,
+      );
       await Scrollable.ensureVisible(
-        tester.element(find.text('Details for support')),
+        tester.element(vaultControl(VaultSemanticIds.reviewSupportDetails)),
         alignment: 0.5,
       );
       await tester.pumpAndSettle();
@@ -501,9 +519,12 @@ void main() {
       app.openRecoveryGuide(topic: RecoveryTopic.deviceFault);
       await tester.pumpAndSettle();
       expect(find.textContaining('IOS-A04'), findsNothing);
-      await tester.scrollUntilVisible(find.text('Details for support'), 220);
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.reviewSupportDetails),
+        220,
+      );
       await Scrollable.ensureVisible(
-        tester.element(find.text('Details for support')),
+        tester.element(vaultControl(VaultSemanticIds.reviewSupportDetails)),
         alignment: 0.5,
       );
       await tester.pumpAndSettle();

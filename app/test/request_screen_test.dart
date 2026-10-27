@@ -174,7 +174,9 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(vault.inspections, 1);
-        await tester.ensureVisible(find.text('Scan request'));
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.actionScanRequest),
+        );
         await _pumpSharedRoute(tester);
         await tester.tap(
           vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
@@ -283,7 +285,9 @@ void main() {
           hasLength(1),
         );
 
-        await tester.ensureVisible(find.text('Scan request'));
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.actionScanRequest),
+        );
         await _pumpSharedRoute(tester);
         await tester.tap(
           vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),

@@ -74,10 +74,12 @@ void main() {
     await tester.pumpAndSettle();
     final pending = Completer<void>();
     store.pending = pending;
-    await tester.tap(find.widgetWithText(ListTile, 'Dark'));
+    await tester.tap(vaultControl(VaultSemanticIds.settingsThemeDark));
     await tester.pump();
     expect(appearance.busy, isTrue);
-    final sheetElement = tester.element(find.widgetWithText(ListTile, 'Dark'));
+    final sheetElement = tester.element(
+      vaultControl(VaultSemanticIds.settingsThemeDark),
+    );
     final sheetRoute = ModalRoute.of(sheetElement)!;
     await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pump(const Duration(milliseconds: 16));
@@ -120,7 +122,7 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await pumpProductFrames(tester);
       await Scrollable.ensureVisible(
-        tester.element(find.text('Name')),
+        tester.element(vaultControl(VaultSemanticIds.settingsName)),
         alignment: .3,
       );
       await tester.pump();
@@ -130,16 +132,20 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await pumpProductFrames(tester);
       await Scrollable.ensureVisible(
-        tester.element(find.text('Theme')),
+        tester.element(vaultControl(VaultSemanticIds.settingsTheme)),
         alignment: .3,
       );
       await tester.pump();
       await tester.tap(vaultControl(VaultSemanticIds.settingsTheme));
       await pumpProductFrames(tester);
       var popCount = 0;
-      final rootRoute = ModalRoute.of(tester.element(find.text('Settings')))!;
+      final rootRoute = ModalRoute.of(
+        tester.element(
+          find.bySemanticsIdentifier(VaultSemanticIds.screenSettings),
+        ),
+      )!;
       final sheetRoute = ModalRoute.of(
-        tester.element(find.widgetWithText(ListTile, 'Dark')),
+        tester.element(vaultControl(VaultSemanticIds.settingsThemeDark)),
       )!;
       unawaited(
         rootRoute.popped.then((_) {
@@ -153,7 +159,7 @@ void main() {
       );
       final pending = Completer<void>();
       store.pending = pending;
-      await tester.tap(find.widgetWithText(ListTile, 'Dark'));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsThemeDark));
       await tester.pump();
       await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pump(const Duration(milliseconds: 16));
@@ -203,18 +209,20 @@ void main() {
         await pumpProductFrames(tester);
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await pumpProductFrames(tester);
-        final rootContext = tester.element(find.text('Settings'));
+        final rootContext = tester.element(
+          find.bySemanticsIdentifier(VaultSemanticIds.screenSettings),
+        );
         final rootRoute = ModalRoute.of(rootContext)!;
         final navigator = Navigator.of(rootContext);
         await Scrollable.ensureVisible(
-          tester.element(find.text('Theme')),
+          tester.element(vaultControl(VaultSemanticIds.settingsTheme)),
           alignment: .3,
         );
         await tester.pump();
         await tester.tap(vaultControl(VaultSemanticIds.settingsTheme));
         await pumpProductFrames(tester);
         final outgoingElement = tester.element(
-          find.widgetWithText(ListTile, 'Dark'),
+          vaultControl(VaultSemanticIds.settingsThemeDark),
         );
         var popCount = 0;
         unawaited(
@@ -230,7 +238,7 @@ void main() {
         );
         final pending = Completer<void>();
         store.pending = pending;
-        await tester.tap(find.widgetWithText(ListTile, 'Dark'));
+        await tester.tap(vaultControl(VaultSemanticIds.settingsThemeDark));
         await tester.pump();
         await tester.tap(vaultControl(VaultSemanticIds.actionClose));
         await tester.pump(const Duration(milliseconds: 16));
@@ -254,7 +262,7 @@ void main() {
         }
         await tester.pump();
         final replacementElement = tester.element(switch (replacement) {
-          'Theme' => find.widgetWithText(ListTile, 'Light').last,
+          'Theme' => vaultControl(VaultSemanticIds.settingsThemeLight).last,
           'Name' => find.byType(AccountNameEditor),
           _ => find.text('Public fixture information'),
         });
@@ -316,7 +324,7 @@ void main() {
       await pumpProductFrames(tester);
       for (var round = 0; round < 6; round++) {
         await Scrollable.ensureVisible(
-          tester.element(find.text('Name')),
+          tester.element(vaultControl(VaultSemanticIds.settingsName)),
           alignment: .3,
         );
         await tester.pump();
@@ -333,14 +341,18 @@ void main() {
         );
         await pumpProductFrames(tester);
         await Scrollable.ensureVisible(
-          tester.element(find.text('Theme')),
+          tester.element(vaultControl(VaultSemanticIds.settingsTheme)),
           alignment: .3,
         );
         await tester.pump();
         await tester.tap(vaultControl(VaultSemanticIds.settingsTheme));
         await pumpProductFrames(tester);
-        final value = ['Dark', 'Light', 'System'][round % 3];
-        await tester.tap(find.widgetWithText(ListTile, value));
+        final themeControl = switch (round % 3) {
+          0 => VaultSemanticIds.settingsThemeDark,
+          1 => VaultSemanticIds.settingsThemeLight,
+          _ => VaultSemanticIds.settingsThemeSystem,
+        };
+        await tester.tap(vaultControl(themeControl));
         await pumpProductFrames(tester);
         expect(tester.takeException(), isNull);
         expect(find.text('Settings'), findsOneWidget);

@@ -154,6 +154,7 @@ class RecoveryGuide extends StatelessWidget {
                       child: HazeSettingsRow(
                         label: ScreenCopy.removeWalletFromPhone,
                         destructive: true,
+                        semanticsIdentifier: VaultSemanticIds.retirementEntry,
                         onTap: controller.openRetirement,
                       ),
                     ),
@@ -173,7 +174,7 @@ class RecoveryGuide extends StatelessWidget {
             onPressed: controller.closeRecoveryGuide,
             semanticsIdentifier: controller.guideFromStorage
                 ? VaultSemanticIds.setupBackToCheck
-                : VaultSemanticIds.actionBack,
+                : VaultSemanticIds.actionPageBack,
           ),
         ),
       ),

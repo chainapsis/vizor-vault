@@ -388,11 +388,13 @@ void main() {
       );
       expect(find.text('0.0001 ZEC'), findsOneWidget);
       await tester.dragUntilVisible(
-        find.text('Inspect all 512 memo bytes'),
+        vaultControl(VaultSemanticIds.reviewMemoExpand),
         find.byType(ListView),
         const Offset(0, -200),
       );
-      await tester.ensureVisible(find.text('Inspect all 512 memo bytes'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.reviewMemoExpand),
+      );
       await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.reviewMemoExpand));
       await tester.pumpAndSettle();

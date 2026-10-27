@@ -10,8 +10,10 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart' show loadCaptureFonts;
+import 'support/vault_semantic_finders.dart';
 
 const _captureDirectory = String.fromEnvironment(
   'VAULT_POLISH2_CAPTURE_DIRECTORY',
@@ -309,7 +311,7 @@ void main() {
                     .bottom,
                 lessThanOrEqualTo(expectedBottom),
               );
-              final close = find.byTooltip('Close');
+              final close = vaultControl(VaultSemanticIds.actionClose);
               expect(close.hitTestable(), findsOneWidget);
               expect(
                 tester.getRect(close).bottom,

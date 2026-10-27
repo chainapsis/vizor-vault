@@ -236,7 +236,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await host(tester);
     await tester.enterText(find.byType(TextField), 'Travel');
-    await tester.ensureVisible(find.text('Save'));
+    await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsNameSave));
     await tester.pumpAndSettle();
     expect(find.text('Save').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);

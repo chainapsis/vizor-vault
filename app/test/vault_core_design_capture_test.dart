@@ -216,7 +216,9 @@ void main() {
         if (scene == 'home' && viewport.textScale == 1) {
           expect(find.byType(HazeHorizonBand), findsOneWidget);
           final art = tester.getRect(find.byType(HazeHorizonBand));
-          final scan = tester.getRect(find.text('Scan request'));
+          final scan = tester.getRect(
+            vaultControl(VaultSemanticIds.actionScanRequest),
+          );
           expect(art.bottom, lessThanOrEqualTo(scan.top));
         }
         await captureDesignSurface(

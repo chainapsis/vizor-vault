@@ -23,6 +23,7 @@ import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart'
@@ -34,6 +35,7 @@ import 'support/design_capture.dart'
 import 'support/passphrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/vault_semantic_finders.dart';
 
 const _captureEnabled = bool.fromEnvironment('POLISH4_REREVIEW_CAPTURE');
 const _sourceRevision = String.fromEnvironment(
@@ -715,7 +717,7 @@ void main() {
         },
       );
 
-      final details = find.text('Transaction details');
+      final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
       await tester.ensureVisible(details);
       await tester.tap(details);
       await tester.pumpAndSettle();
@@ -757,7 +759,7 @@ void main() {
         },
       );
 
-      final showAll = find.text('Show all 512 memo bytes');
+      final showAll = vaultControl(VaultSemanticIds.reviewMemoExpand);
       await tester.ensureVisible(showAll);
       await tester.tap(showAll);
       await tester.pumpAndSettle();

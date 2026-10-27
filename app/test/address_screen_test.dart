@@ -414,7 +414,9 @@ void main() {
           ),
         ),
       );
-      await tester.ensureVisible(find.text('Scan request'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.actionScanRequest),
+      );
       await tester.tap(
         vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
       );

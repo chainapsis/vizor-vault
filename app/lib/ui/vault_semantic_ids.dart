@@ -41,6 +41,7 @@ abstract final class VaultSemanticIds {
   static const settingsNameReset = 'vault.settings.name.reset';
   static const settingsQrAutoClose = 'vault.settings.qr_auto_close';
   static const settingsRecheck = 'vault.settings.recheck';
+  static const connectionSettingsOpen = 'vault.connection_settings.open';
 
   static const homeConnectWallet = 'vault.home.connect_wallet';
   static const actionScanRequest = 'vault.action.scan_request';
@@ -48,6 +49,7 @@ abstract final class VaultSemanticIds {
   static const actionScanNewRequest = 'vault.action.scan_new_request';
   static const actionRetry = 'vault.action.retry';
   static const actionBack = 'vault.action.back';
+  static const actionPageBack = 'vault.action.page_back';
   static const actionCancel = 'vault.action.cancel';
   static const actionClose = 'vault.action.close';
   static const actionPageClose = 'vault.action.page_close';
@@ -93,6 +95,7 @@ abstract final class VaultSemanticIds {
   static const retirementEntry = 'vault.retirement.entry';
   static const retirementKeep = 'vault.retirement.keep';
   static const retirementApprove = 'vault.retirement.approve';
+  static const retirementRecheck = 'vault.retirement.recheck';
   static const recoverySteps = 'vault.recovery.steps';
   static const recoveryExposure = 'vault.recovery.exposure';
   static const recoveryDetails = 'vault.recovery.details';

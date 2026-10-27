@@ -124,7 +124,7 @@ void main() {
           await tester.tap(
             scene == 'phrase-support'
                 ? vaultControl(VaultSemanticIds.reviewSupportDetails)
-                : find.text(label),
+                : vaultControl(VaultSemanticIds.setupProtectionDetails),
           );
           await tester.pumpAndSettle();
           expect(find.byType(BottomSheet), findsOneWidget);
@@ -208,7 +208,9 @@ void main() {
         if (scene == 'phrase-failure' && viewport.textScale > 1) {
           final dock = find.byType(ReviewApprovalDock);
           final dockRect = tester.getRect(dock);
-          await tester.ensureVisible(find.text('Details for support'));
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.reviewSupportDetails),
+          );
           await tester.pumpAndSettle();
           expect(
             find.text('Details for support').hitTestable(),

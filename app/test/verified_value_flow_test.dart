@@ -96,7 +96,9 @@ void main() {
       );
       expect(find.text('For the field guide'), findsOneWidget);
       expect(find.text('Raw memo bytes'), findsNothing);
-      await tester.ensureVisible(find.text('Transaction details'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.reviewTransactionDetails),
+      );
       await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
       await tester.pumpAndSettle();
       expect(find.text('Raw memo bytes'), findsOneWidget);

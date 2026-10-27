@@ -1070,7 +1070,7 @@ class _ConnectionChecklist extends StatelessWidget {
           if (showSettingsAction && state != null) ...[
             HazeSettingsRow(
               label: ShellCopy.openConnectionSettings,
-              semanticsIdentifier: VaultSemanticIds.actionOpenSettings,
+              semanticsIdentifier: VaultSemanticIds.connectionSettingsOpen,
               onTap: state!.openSettings,
             ),
             if (state?.settingsFailure case final failure?)
@@ -1101,7 +1101,7 @@ class _ConnectionWarning extends StatelessWidget {
           ),
           HazeSettingsRow(
             label: ShellCopy.openConnectionSettings,
-            semanticsIdentifier: VaultSemanticIds.actionOpenSettings,
+            semanticsIdentifier: VaultSemanticIds.connectionSettingsOpen,
             onTap: state!.openSettings,
           ),
           if (state?.settingsFailure case final failure?)

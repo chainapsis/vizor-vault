@@ -105,7 +105,9 @@ void main() {
         tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
         isNull,
       );
-      await tester.ensureVisible(find.text('Check wallet'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.settingsRecheck),
+      );
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
@@ -163,7 +165,13 @@ void main() {
               ? 'Close passphrase wallet'
               : 'Open a passphrase wallet';
           await tester.scrollUntilVisible(find.text(label), 150);
-          await tester.ensureVisible(find.text(label));
+          await tester.ensureVisible(
+            vaultControl(
+              derived
+                  ? VaultSemanticIds.passphraseClose
+                  : VaultSemanticIds.passphraseEntry,
+            ),
+          );
           await tester.pumpAndSettle();
           expect(find.text(label).hitTestable(), findsOneWidget);
           expect(find.byType(EditableText), findsNothing);

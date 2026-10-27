@@ -1015,7 +1015,9 @@ void main() {
           await _pump(tester);
           await rig.review(tester);
 
-          final details = find.text('Transaction details');
+          final details = vaultControl(
+            VaultSemanticIds.reviewTransactionDetails,
+          );
           await tester.ensureVisible(details);
           await tester.tap(details);
           await tester.pumpAndSettle();
@@ -1077,7 +1079,9 @@ void main() {
               : '${scene.shieldingInputs} transparent input(s), one transaction, own shielded output. The production contract exposes input counts, not individual source t-addresses; synthetic presentation evidence only.',
         );
         if (scene.shieldingInputs > 0) {
-          final details = find.text('Transaction details');
+          final details = vaultControl(
+            VaultSemanticIds.reviewTransactionDetails,
+          );
           await tester.ensureVisible(details);
           await tester.tap(details);
           await tester.pumpAndSettle();
@@ -1097,7 +1101,9 @@ void main() {
           expect(find.byType(BottomSheet), findsNothing);
         }
         if (scene.voting) {
-          final details = find.text('Delegation details');
+          final details = vaultControl(
+            VaultSemanticIds.reviewDelegationDetails,
+          );
           await tester.ensureVisible(details);
           await tester.tap(details);
           await tester.pumpAndSettle();

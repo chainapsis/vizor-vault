@@ -461,7 +461,7 @@ void main() {
 
       expect(find.text('Scan next request'), findsOneWidget);
       expect(find.text('Done'), findsNothing);
-      expect(find.byTooltip('Close'), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
 
       await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();

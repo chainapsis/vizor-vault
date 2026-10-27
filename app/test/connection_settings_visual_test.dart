@@ -14,9 +14,11 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 
 final class _DefaultAccountNameStore implements AccountDisplayNameStore {
   @override
@@ -171,7 +173,9 @@ void main() {
             );
           }
           expect(
-            find.widgetWithText(HazeSettingsRow, 'Connect a wallet app'),
+            vaultControlAncestor<HazeSettingsRow>(
+              VaultSemanticIds.homeConnectWallet,
+            ),
             findsOneWidget,
           );
           expect(find.text('Ready to sign'), findsNothing);
@@ -186,7 +190,9 @@ void main() {
         } else {
           expect(find.text('Scan request'), findsOneWidget);
           expect(
-            find.widgetWithText(FilledButton, 'Scan request'),
+            vaultControlDescendant<FilledButton>(
+              VaultSemanticIds.actionScanRequest,
+            ),
             findsOneWidget,
           );
           expect(find.text('Connect your wallet app'), findsNothing);

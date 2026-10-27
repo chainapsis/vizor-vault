@@ -23,6 +23,7 @@ import 'account_service_test.dart' show fixture;
 import 'support/approval_gesture.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 
 Future<void> _captureScreen(
   WidgetTester tester,
@@ -265,7 +266,7 @@ void main() {
             200,
           );
           await Scrollable.ensureVisible(
-            tester.element(find.text('Connect a wallet app')),
+            tester.element(vaultControl(VaultSemanticIds.homeConnectWallet)),
             alignment: 0.5,
           );
           await tester.pumpAndSettle();

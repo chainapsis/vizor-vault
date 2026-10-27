@@ -79,7 +79,9 @@ void main() {
         );
         await tester.pumpAndSettle();
         if (setup) {
-          await tester.ensureVisible(find.text('Restore wallet'));
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.setupRestore),
+          );
           await tester.pumpAndSettle();
           expect(find.text('Restore wallet').hitTestable(), findsOneWidget);
           await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
@@ -92,7 +94,10 @@ void main() {
             await app.runCapabilityProbe();
             await tester.pumpAndSettle();
             if (viewport.textScale == 2) {
-              await tester.scrollUntilVisible(find.text('Restore wallet'), 240);
+              await tester.scrollUntilVisible(
+                vaultControl(VaultSemanticIds.setupRestore),
+                240,
+              );
               await tester.pumpAndSettle();
             }
             expect(find.text('Restore wallet'), findsOneWidget);

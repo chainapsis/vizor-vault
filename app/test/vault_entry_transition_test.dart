@@ -70,13 +70,27 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       expect(find.byKey(const ValueKey('vault-entry-reveal')), findsNothing);
       expect(
-        Focus.of(tester.element(find.text('Scan request'))).hasFocus,
+        Focus.of(
+          tester.element(
+            find.descendant(
+              of: find.byKey(const ValueKey('scan-request-test-action')),
+              matching: find.byType(Text),
+            ),
+          ),
+        ).hasFocus,
         isFalse,
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       expect(
-        Focus.of(tester.element(find.text('Scan request'))).hasFocus,
+        Focus.of(
+          tester.element(
+            find.descendant(
+              of: find.byKey(const ValueKey('scan-request-test-action')),
+              matching: find.byType(Text),
+            ),
+          ),
+        ).hasFocus,
         isTrue,
       );
       await tester.pumpWidget(page());

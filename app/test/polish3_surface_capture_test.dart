@@ -10,11 +10,13 @@ import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 
 const _surfaceViewports = <CaptureViewport>[
   (
@@ -305,8 +307,10 @@ void main() {
           devicePixelRatio: 3,
         );
 
-        final remove = find.text('Remove wallet from this phone');
-        await tester.scrollUntilVisible(remove, 180);
+        await tester.scrollUntilVisible(
+          vaultControl(VaultSemanticIds.retirementEntry),
+          180,
+        );
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.text('Danger'), findsOneWidget);
         await captureDesignSurface(

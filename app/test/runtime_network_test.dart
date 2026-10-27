@@ -314,7 +314,10 @@ void main() {
     await precacheVisibleImages(tester);
     await tester.pumpAndSettle();
     expect(find.byType(HomeScreen), findsOneWidget);
-    expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
+    expect(
+      vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
+      findsOneWidget,
+    );
     await tester.tap(
       vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
     );

@@ -194,7 +194,9 @@ void main() {
         find.text('Removal phase: retirement-cancel-presentation'),
         findsNothing,
       );
-      await tester.ensureVisible(find.text('Details for support'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.reviewSupportDetails),
+      );
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
       expect(
@@ -269,7 +271,9 @@ void main() {
         find.text('Removal phase: retirement-keychain-delete'),
         findsNothing,
       );
-      await tester.ensureVisible(find.text('Details for support'));
+      await tester.ensureVisible(
+        vaultControl(VaultSemanticIds.reviewSupportDetails),
+      );
       await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
       await tester.pumpAndSettle();
       expect(

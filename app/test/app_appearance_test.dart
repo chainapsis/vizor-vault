@@ -12,6 +12,7 @@ import 'package:vault/main.dart';
 import 'package:vault/ui/vault_controller.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 
 import 'package:vault/ui/app_appearance_controller.dart';
 import 'package:vault/ui/app_appearance_sheet.dart';
@@ -168,7 +169,10 @@ void main() {
       );
       await tester.pump();
       expect(controller.value, AppAppearance.system);
-      final light = find.widgetWithText(ListTile, 'Light');
+      expect(find.text('Light'), findsOneWidget);
+      final light = vaultControlDescendant<ListTile>(
+        VaultSemanticIds.settingsThemeLight,
+      );
       final semantics = tester.getSemantics(light).getSemanticsData();
       expect(semantics.flagsCollection.isEnabled, Tristate.isFalse);
       expect(semantics.hasAction(SemanticsAction.tap), isFalse);

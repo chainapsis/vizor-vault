@@ -173,7 +173,9 @@ void main() {
           },
         );
         if (scenario == 'payment-forty' || scenario == 'payment-batch') {
-          final details = find.text('Transaction details');
+          final details = vaultControl(
+            VaultSemanticIds.reviewTransactionDetails,
+          );
           await tester.ensureVisible(details);
           await tester.pumpAndSettle();
           if (scenario == 'payment-batch') {

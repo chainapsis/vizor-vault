@@ -53,10 +53,13 @@ void main() {
         await tester.scrollUntilVisible(find.text('Ready to sign'), 100);
         expect(find.text('Ready to sign'), findsOneWidget);
         await tester.scrollUntilVisible(
-          find.text('Connect a wallet app').hitTestable(),
+          vaultControl(VaultSemanticIds.homeConnectWallet),
           200,
         );
-        await tester.scrollUntilVisible(find.text('Scan request'), 100);
+        await tester.scrollUntilVisible(
+          vaultControl(VaultSemanticIds.actionScanRequest),
+          100,
+        );
         expect(find.text('Scan request'), findsOneWidget);
         final homeOffset = tester
             .state<ScrollableState>(find.byType(Scrollable).first)
@@ -65,10 +68,9 @@ void main() {
         final settings = find.bySemanticsIdentifier(
           VaultSemanticIds.settingsEntry,
         );
-        final settingsAction = find.descendant(
-          of: settings,
-          matching: find.byTooltip('Settings').hitTestable(),
-        );
+        final settingsAction = vaultControlDescendant<IconButton>(
+          VaultSemanticIds.settingsEntry,
+        ).hitTestable();
         expect(settings, findsOneWidget);
         expect(settingsAction, findsOneWidget);
         await tester.tap(settingsAction);
@@ -106,7 +108,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byType(HomeScreen), findsOneWidget);
-        expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
+        expect(
+          vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
+          findsOneWidget,
+        );
         expect(
           tester
               .state<ScrollableState>(find.byType(Scrollable).first)

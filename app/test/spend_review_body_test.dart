@@ -13,9 +13,11 @@ import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/spend_review_body.dart';
 import 'package:vault/ui/verified_value_flow.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/vault_semantic_finders.dart';
 
 Widget frame(
   SpendReview review, {
@@ -38,7 +40,12 @@ Widget frame(
         ),
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
-          child: SpendReviewBody(review: review, accountName: accountName),
+          child: SpendReviewBody(
+            review: review,
+            accountName: accountName,
+            detailsSemanticsIdentifier:
+                VaultSemanticIds.reviewTransactionDetails,
+          ),
         ),
         bottomNavigationBar: ReviewApprovalDock(
           binding: 'presentation-only',
@@ -338,7 +345,7 @@ void main() {
 }
 
 Future<void> _openSupport(WidgetTester tester) async {
-  final details = find.text('Transaction details');
+  final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
   await tester.ensureVisible(details);
   await tester.tap(details);
   await tester.pumpAndSettle();

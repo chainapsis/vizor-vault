@@ -76,6 +76,12 @@ class SigningRoundReviewBody extends StatelessWidget {
       (m) =>
           m.review.review.poolBalances.where((p) => p.netZat != 0).length > 1,
     );
+    final memberPaymentOffsets = <int>[];
+    var paymentOffset = 0;
+    for (final member in review.members) {
+      memberPaymentOffsets.add(paymentOffset);
+      paymentOffset += member.review.review.payments.length;
+    }
     // Dependent members can spend each other's outputs. Do not sum their inputs.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -161,6 +167,7 @@ class SigningRoundReviewBody extends StatelessWidget {
                         : null,
                   ),
                   index: recipientIndex,
+                  semanticIndex: memberPaymentOffsets[index] + recipientIndex,
                   count: member.review.review.payments.length,
                   compact: !showSigningAccount,
                   showAmountAndPool: true,

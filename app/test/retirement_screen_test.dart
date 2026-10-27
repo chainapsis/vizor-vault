@@ -11,6 +11,7 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -88,7 +89,7 @@ void main() {
               ),
             );
             await tester.ensureVisible(
-              find.text('Remove wallet from this phone'),
+              vaultControl(VaultSemanticIds.retirementEntry),
             );
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.retirementEntry));
@@ -137,8 +138,14 @@ void main() {
             expect(app.retirementBusy, isTrue);
             expect(find.text('Removing wallet…'), findsOneWidget);
             expect(find.text('Remove this wallet?'), findsNothing);
-            expect(find.byTooltip('Close'), findsOneWidget);
-            expect(find.widgetWithText(TextButton, 'Close'), findsOneWidget);
+            expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+            expect(
+              vaultControlAncestor<HazeButton>(
+                VaultSemanticIds.actionPageClose,
+              ),
+              findsOneWidget,
+            );
+            expect(find.text('Close'), findsOneWidget);
             receipt.complete(RetirementStatus.cancelled);
             await tester.pumpAndSettle();
             expect(find.text('Removal cancelled'), findsOneWidget);
