@@ -19,9 +19,16 @@ class ScrollAffordance extends StatefulWidget {
 }
 
 class _ScrollAffordanceState extends State<ScrollAffordance> {
+  static const _fadeHeight = 32.0;
+  static const _topFadeRampExtent = 24.0;
+  static const _fadeStops = <double>[0, 0.25, 0.5, 0.75, 1];
+  static const _smoothstepValues = <double>[0, 0.15625, 0.5, 0.84375, 1];
+
   final _ownedController = ScrollController();
   final _viewportKey = GlobalKey();
-  bool _showFade = false;
+  bool _canScroll = false;
+  double _topFadeStrength = 0;
+  bool _showBottomFade = false;
   bool _updateQueued = false;
 
   ScrollController get _controller => widget.controller ?? _ownedController;
@@ -59,14 +66,56 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _updateQueued = false;
       if (!mounted) return;
-      final visible =
+      final canScroll =
           widget.fadeEnabled &&
           _controller.positions.length == 1 &&
-          _controller.position.maxScrollExtent > 2 &&
+          _controller.position.maxScrollExtent > 2;
+      final topFadeStrength = canScroll
+          ? _smoothstep(
+              (_controller.position.extentBefore / _topFadeRampExtent).clamp(
+                0.0,
+                1.0,
+              ),
+            )
+          : 0.0;
+      final showBottomFade =
+          canScroll &&
           _controller.position.extentAfter > 2 &&
           !_obscuresFocus();
-      if (visible != _showFade) setState(() => _showFade = visible);
+      if (canScroll != _canScroll ||
+          (topFadeStrength - _topFadeStrength).abs() > 0.001 ||
+          showBottomFade != _showBottomFade) {
+        setState(() {
+          _canScroll = canScroll;
+          _topFadeStrength = topFadeStrength;
+          _showBottomFade = showBottomFade;
+        });
+      }
     });
+  }
+
+  static double _smoothstep(double value) => value * value * (3 - 2 * value);
+
+  BoxDecoration _fadeDecoration(
+    BuildContext context, {
+    required bool towardBottom,
+    required double strength,
+  }) {
+    final background = Theme.of(context).scaffoldBackgroundColor;
+    final values = towardBottom
+        ? _smoothstepValues
+        : _smoothstepValues.reversed;
+    return BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        stops: _fadeStops,
+        colors: [
+          for (final value in values)
+            background.withValues(alpha: value * strength),
+        ],
+      ),
+    );
   }
 
   bool _obscuresFocus() {
@@ -92,7 +141,7 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
     final focusBottom = focused
         .localToGlobal(Offset(0, focused.size.height))
         .dy;
-    return focusTop < bottom && focusBottom > bottom - 32;
+    return focusTop < bottom && focusBottom > bottom - _fadeHeight;
   }
 
   @override
@@ -106,38 +155,37 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
           key: _viewportKey,
           fit: widget.expand ? StackFit.expand : StackFit.loose,
           children: [
-            RawScrollbar(
-              controller: _controller,
-              thumbVisibility: false,
-              trackVisibility: false,
-              thickness: 6,
-              radius: const Radius.circular(3),
-              mainAxisMargin: 12,
-              thumbColor:
-                  Theme.of(context).scrollbarTheme.thumbColor
-                      ?.resolve(const <WidgetState>{}) ??
-                  Theme.of(context).colorScheme.outline,
-              child: widget.builder(_controller),
-            ),
-            if (widget.fadeEnabled && _showFade)
+            widget.builder(_controller),
+            if (widget.fadeEnabled && _canScroll)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: _fadeHeight,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    key: const ValueKey('scroll-top-fade'),
+                    decoration: _fadeDecoration(
+                      context,
+                      towardBottom: false,
+                      strength: _topFadeStrength,
+                    ),
+                  ),
+                ),
+              ),
+            if (widget.fadeEnabled && _showBottomFade)
               Positioned(
                 bottom: 0,
                 left: 0,
                 right: 0,
-                height: 32,
+                height: _fadeHeight,
                 child: IgnorePointer(
                   child: DecoratedBox(
                     key: const ValueKey('scroll-bottom-fade'),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Theme.of(context).scaffoldBackgroundColor
-                              .withValues(alpha: 0),
-                          Theme.of(context).scaffoldBackgroundColor,
-                        ],
-                      ),
+                    decoration: _fadeDecoration(
+                      context,
+                      towardBottom: true,
+                      strength: 1,
                     ),
                   ),
                 ),

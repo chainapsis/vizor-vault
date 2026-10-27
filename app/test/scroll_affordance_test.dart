@@ -3,19 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/scroll_affordance.dart';
 
 void main() {
-  testWidgets('uses the transient Vault scrollbar geometry and theme color', (
+  testWidgets('long content uses pointer-transparent smoothstep fades', (
     tester,
   ) async {
-    const thumbColor = Color(0xFF345678);
     final controller = ScrollController();
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        theme: ThemeData(
-          scrollbarTheme: const ScrollbarThemeData(
-            thumbColor: WidgetStatePropertyAll(thumbColor),
-          ),
-        ),
         home: Scaffold(
           body: ScrollAffordance(
             controller: controller,
@@ -29,14 +23,51 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final scrollbar = tester.widget<RawScrollbar>(find.byType(RawScrollbar));
-    expect(scrollbar.controller, same(controller));
-    expect(scrollbar.thumbVisibility, isFalse);
-    expect(scrollbar.trackVisibility, isFalse);
-    expect(scrollbar.thickness, 6);
-    expect(scrollbar.radius, const Radius.circular(3));
-    expect(scrollbar.mainAxisMargin, 12);
-    expect(scrollbar.thumbColor, thumbColor);
+    final topFade = find.byKey(const ValueKey('scroll-top-fade'));
+    final bottomFade = find.byKey(const ValueKey('scroll-bottom-fade'));
+    expect(controller.hasClients, isTrue);
+    expect(find.byType(Scrollbar), findsNothing);
+    expect(find.byType(RawScrollbar), findsNothing);
+    expect(topFade, findsOneWidget);
+    expect(bottomFade, findsOneWidget);
+    expect(
+      tester
+          .element(topFade)
+          .findAncestorWidgetOfExactType<IgnorePointer>()!
+          .ignoring,
+      isTrue,
+    );
+    expect(
+      tester
+          .element(bottomFade)
+          .findAncestorWidgetOfExactType<IgnorePointer>()!
+          .ignoring,
+      isTrue,
+    );
+
+    LinearGradient gradient(Finder finder) {
+      final decoration =
+          tester.widget<DecoratedBox>(finder).decoration as BoxDecoration;
+      return decoration.gradient! as LinearGradient;
+    }
+
+    expect(gradient(topFade).colors.every((color) => color.a == 0), isTrue);
+    expect(
+      gradient(bottomFade).colors.map((color) => color.a),
+      orderedEquals(const [0, 0.15625, 0.5, 0.84375, 1]),
+    );
+
+    controller.jumpTo(6);
+    await tester.pumpAndSettle();
+    expect(gradient(topFade).colors.first.a, closeTo(0.15625, 0.001));
+    expect(gradient(topFade).colors.last.a, 0);
+
+    controller.jumpTo(24);
+    await tester.pumpAndSettle();
+    expect(
+      gradient(topFade).colors,
+      orderedEquals(gradient(bottomFade).colors.reversed),
+    );
   });
 
   testWidgets('scan surfaces keep the fade disabled through scrolling', (
@@ -60,10 +91,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(controller.position.maxScrollExtent, greaterThan(0));
+    expect(find.byKey(const ValueKey('scroll-top-fade')), findsNothing);
     expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
     await tester.drag(find.byType(ListView), const Offset(0, -300));
     await tester.pumpAndSettle();
     expect(controller.offset, greaterThan(0));
+    expect(find.byKey(const ValueKey('scroll-top-fade')), findsNothing);
     expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
   });
 
@@ -86,12 +119,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('scroll-top-fade')), findsOneWidget);
       expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
       controller.jumpTo(controller.position.maxScrollExtent);
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('scroll-top-fade')), findsOneWidget);
       expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
       controller.jumpTo(0);
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('scroll-top-fade')), findsOneWidget);
       expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsOneWidget);
       await tester.drag(find.byType(ListView), const Offset(0, -100));
       await tester.pumpAndSettle();
@@ -169,6 +205,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('scroll-top-fade')), findsNothing);
     expect(find.byKey(const ValueKey('scroll-bottom-fade')), findsNothing);
   });
 }
