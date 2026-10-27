@@ -358,6 +358,7 @@ void _expectTransitionPaint(
   expect(find.text('Profile 06'), findsNothing);
   expect(find.text('Target'), findsNothing);
   expect(find.text('Profile 03'), findsNothing);
+  expect(find.text('Profile 01'), findsNothing);
   final toggle = tester.widget<SwitchListTile>(
     find.byKey(const ValueKey('testnet-switch')),
   );

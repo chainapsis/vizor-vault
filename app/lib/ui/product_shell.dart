@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../data/account_avatar.dart';
 import '../data/capability.dart';
 import '../data/connection_state_service.dart';
 import '../data/app_version_service.dart';
@@ -1434,6 +1435,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             HazeSettingsRow(
               key: const ValueKey('account-avatar-setting'),
               label: ShellCopy.profileImage,
+              valueLayoutReference: ModelCopy.accountAvatarLabel(
+                AccountAvatar.profile01,
+              ),
               value: networkPaintPending
                   ? ShellCopy.networkTransitionPlaceholder
                   : !controller.accountAvatars.allowed
