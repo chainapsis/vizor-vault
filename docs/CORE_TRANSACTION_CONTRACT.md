@@ -18,13 +18,18 @@ outputs, including self payment, multiple inputs, and zero or multiple internal
 outputs. It does not advertise dependent migration authority, independent
 batches, linked TEX, or a host-negotiated extension.
 
-Capabilities are admission signals, not negotiation. The account commitment
-continues to use `zcash-offline-signer/account/v1` over network, account index,
-and canonical UFVK; capabilities are deliberately excluded, so a cap-3 and
-cap-7 export of the same account have the same identity. Unknown capability
-bits fail decoding. Current byte, allocation, and action bounds are compiled
-mechanical limits pending physical QR measurement; the bit makes no physical
-device maximum claim.
+Capabilities describe implemented features for compatibility discovery; they
+do not grant Vault signing authority or override local policy. Consumers require
+known feature bits by inclusion. Unknown bits grant no feature and do not alone
+cause decoding to fail; raw `u32` capability words are retained for canonical
+encoding and evidence. The account commitment continues to use
+`zcash-offline-signer/account/v1` over network, account index, and canonical UFVK;
+capabilities are deliberately excluded, so a cap-3 and cap-7 export of the same
+account have the same identity. Operation and TEX context hashes still bind
+their complete raw inputs, and original-request and context comparisons remain
+exact. Current byte, allocation, and action bounds are compiled mechanical
+limits pending physical QR measurement; the bit makes no physical device maximum
+claim.
 
 ## Paired account export and supported request pools
 
@@ -34,8 +39,9 @@ is the canonical kind-1 shape carrying the account-zero ZIP-316 UFVK with
 Orchard and 65-byte P2PKH components and the commitment over that complete
 key. Standalone kind-1 exports remain Orchard-only, and kind 6 remains the
 separate TEX extension. The kind-9 envelope is bounded to 2,048 bytes and
-requires definite arrays, canonical CBOR, known capability bits, a valid nested
-export, and the expected paired-account commitment.
+requires definite arrays, canonical CBOR, raw `u32` capabilities, a valid nested
+export, and the expected paired-account commitment. Required known feature bits
+are checked separately by inclusion.
 
 Kind 9 has exactly three elements. The unshipped four-element Sapling-context
 draft and five-element transparent-context draft are rejected with no
