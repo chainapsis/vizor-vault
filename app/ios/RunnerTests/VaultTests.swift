@@ -3636,6 +3636,40 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testAppAppearanceLeavesUnownedSceneWindowsTransparent() throws {
+    let suite = "public-appearance-owned-window-" + UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = IOSAppAppearanceStore(defaults: defaults)
+    onMain {
+      guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+        .first(where: { $0.activationState == .foregroundActive }),
+        let delegate = scene.delegate as? SceneDelegate, let owned = delegate.window else {
+        XCTFail("The actual app-owned scene window is required"); return
+      }
+      let previousStyle = owned.overrideUserInterfaceStyle
+      let previousBackground = owned.backgroundColor
+      let other = UIWindow(windowScene: scene)
+      other.rootViewController = UIViewController()
+      other.backgroundColor = .clear
+      other.overrideUserInterfaceStyle = .unspecified
+      other.windowLevel = .normal + 1
+      defer {
+        other.isHidden = true; other.windowScene = nil
+        owned.overrideUserInterfaceStyle = previousStyle
+        owned.backgroundColor = previousBackground
+      }
+      XCTAssertTrue(scene.windows.contains { $0 === other })
+      for mode in IOSAppAppearance.allCases {
+        XCTAssertTrue(store.write(mode)); store.applyToWindows()
+        XCTAssertEqual(owned.overrideUserInterfaceStyle, mode.style)
+        XCTAssertEqual(other.overrideUserInterfaceStyle, .unspecified)
+        XCTAssertEqual(other.backgroundColor, .clear,
+          "UIKit overlay windows must not receive the app's opaque ground colour")
+      }
+    }
+  }
+
   func testPassphraseInputErrorsRestoreFieldsAndFocusWithoutProtectedRead() throws {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain,

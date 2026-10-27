@@ -682,7 +682,9 @@ final class IOSAppAppearanceStore {
   func applyToWindows() {
     precondition(Thread.isMainThread)
     for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-      scene.windows.forEach { apply(to: $0) }
+      // UIKit owns additional transparent windows, including text-input overlays.
+      // Giving those windows the app's ground colour hides the Flutter surface.
+      if let window = (scene.delegate as? SceneDelegate)?.window { apply(to: window) }
     }
   }
 }
