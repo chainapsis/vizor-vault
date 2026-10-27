@@ -1646,11 +1646,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               HazeSettingsRow(
                 label: ShellCopy.protectedBy,
                 semanticsIdentifier: VaultSemanticIds.settingsProtection,
-                value: switch (controller.inventory?.profile) {
-                  'android-strongbox' || 'android-tee' => ShellCopy.secureChip,
-                  'ios-keychain-device-passcode' => ShellCopy.devicePasscode,
-                  _ => ShellCopy.notSetUp,
-                },
+                value: visuals.protectionLabel,
                 onTap: () => _showProtection(context),
               ),
               _qrAutoCloseSetting(context),
@@ -1757,7 +1753,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
 /// Public paint only. Every callback still uses the current admission guards.
 final class _SettingsVisuals {
   _SettingsVisuals(AppController controller)
-    : hasVault = controller.hasLockedVault,
+    : protectionLabel = switch (controller.inventory?.profile) {
+        'android-strongbox' || 'android-tee' => ShellCopy.secureChip,
+        'ios-keychain-device-passcode' => ShellCopy.devicePasscode,
+        _ => ShellCopy.notSetUp,
+      },
+      hasVault = controller.hasLockedVault,
       passphraseSelected = controller.hasPassphraseWallet,
       nameAction =
           !controller.busy &&
@@ -1806,7 +1807,7 @@ final class _SettingsVisuals {
       passphraseAction,
       retirementVisible,
       retirementAction;
-  final String name, avatarLabel;
+  final String name, avatarLabel, protectionLabel;
   final AccountAvatar? avatar;
 }
 
