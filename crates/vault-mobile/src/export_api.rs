@@ -416,7 +416,12 @@ mod tests {
             panic!("kind 9 pairing envelope")
         };
         let expected_paired = vault.paired_account_export().unwrap();
-        assert_eq!(base_pairing.base_account.capabilities.0, 7);
+        assert_eq!(
+            base_pairing.base_account.capabilities.0,
+            vault_protocol::AccountCapabilities::LEGACY_ORDINARY_MASK
+                | vault_protocol::AccountCapabilities::SIGN_SHARED_SPEND_V2
+                | vault_protocol::AccountCapabilities::SIGN_ONE_TIME_IVK_V1
+        );
         assert_eq!(
             base_pairing.base_account.account_commitment,
             expected_paired.account_commitment
@@ -463,7 +468,12 @@ mod tests {
             .paired_account_export_with_passphrase(&passphrase)
             .unwrap();
         assert_eq!(*hidden_pairing, expected_pairing);
-        assert_eq!(hidden_pairing.base_account.capabilities.0, 7);
+        assert_eq!(
+            hidden_pairing.base_account.capabilities.0,
+            vault_protocol::AccountCapabilities::LEGACY_ORDINARY_MASK
+                | vault_protocol::AccountCapabilities::SIGN_SHARED_SPEND_V2
+                | vault_protocol::AccountCapabilities::SIGN_ONE_TIME_IVK_V1
+        );
         assert_eq!(
             hidden_pairing.base_account.account_commitment,
             expected_paired.account_commitment

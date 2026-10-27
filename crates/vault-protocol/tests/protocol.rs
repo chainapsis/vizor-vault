@@ -147,7 +147,12 @@ fn shared_and_bundle_capabilities_round_trip_without_changing_account_identity()
         0,
         SeedFingerprint([3; 32]),
         "uviewtest1synthetic".to_owned(),
-        AccountCapabilities(AccountCapabilities::KNOWN_MASK),
+        // Preserve the existing 0x0f golden vector independently of registry growth.
+        AccountCapabilities(
+            AccountCapabilities::LEGACY_ORDINARY_MASK
+                | AccountCapabilities::SIGN_SHARED_SPEND_V2
+                | AccountCapabilities::SIGN_INDEPENDENT_SPEND_BUNDLE_V1,
+        ),
     )
     .unwrap();
     assert_eq!(legacy.account_commitment, shared.account_commitment);
@@ -701,4 +706,30 @@ fn completed_envelope_size_has_a_distinct_resource_error_and_resets() {
         }
         assert_eq!(complete, Some(ReceiveStatus::Complete(recovery)));
     }
+}
+
+#[test]
+fn one_time_capability_is_inclusive_and_keeps_unknown_wire_bits() {
+    let feature = AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
+    assert_eq!(feature, 0x10);
+    let required = AccountCapabilities::LEGACY_ORDINARY_MASK
+        | AccountCapabilities::SIGN_SHARED_SPEND_V2
+        | feature;
+    for raw in [
+        required,
+        required | AccountCapabilities::SIGN_INDEPENDENT_SPEND_BUNDLE_V1,
+        required | (1 << 31),
+    ] {
+        let caps = AccountCapabilities::new(raw).unwrap();
+        assert!(caps.supports(required));
+        assert_eq!(caps.0, raw);
+        assert_eq!(caps.known_bits(), raw & AccountCapabilities::KNOWN_MASK);
+        assert!(!caps.supports(1 << 31));
+    }
+    assert!(
+        !AccountCapabilities::new(required & !feature)
+            .unwrap()
+            .supports(feature)
+    );
+    assert!(!AccountCapabilities::new(1 << 31).unwrap().supports(feature));
 }

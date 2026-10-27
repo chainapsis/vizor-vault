@@ -1593,7 +1593,9 @@ mod tests {
         assert_eq!(account.base_account.account_index, 0);
         assert_eq!(
             account.base_account.capabilities.0,
-            AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2
+            AccountCapabilities::LEGACY_ORDINARY_MASK
+                | AccountCapabilities::SIGN_SHARED_SPEND_V2
+                | AccountCapabilities::SIGN_ONE_TIME_IVK_V1
         );
         vault_core::transparent_operation::TransparentOperationContext::from_pairing(account)
             .unwrap();

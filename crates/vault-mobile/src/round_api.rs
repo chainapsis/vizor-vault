@@ -6053,6 +6053,15 @@ mod tests {
         let _guard = crate::lock_process_owner_for_test();
         let _selection = install_base_selection();
         let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
+        let pairing = crate::viewing_api::snapshot()
+            .unwrap()
+            .identity
+            .account_pairing_envelope()
+            .unwrap();
+        let pairing_bytes = vault_protocol::Message::AccountPairingEnvelopeV1(Box::new(pairing))
+            .encode()
+            .unwrap();
+        let request_bytes = request.encode().unwrap();
         let begun = prepare_round_zero(
             request,
             SpendPolicyV2::provisional(crate::selected_network()),
@@ -6071,6 +6080,8 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(&output, review.review_json()).unwrap();
+        std::fs::write(output.with_extension("pairing.cbor"), pairing_bytes).unwrap();
+        std::fs::write(output.with_extension("request.cbor"), request_bytes).unwrap();
         drop(review);
         terminal_cancel(begun.terminal_cancel()).unwrap();
     }
@@ -7638,7 +7649,7 @@ mod tests {
         )
         .unwrap();
         let begun = prepare_round_zero(
-            request,
+            request.clone(),
             SpendPolicyV2::provisional(crate::selected_network()),
             limits(),
         )
@@ -7656,7 +7667,22 @@ mod tests {
             ["refund", "one_time", "standard"]
         );
         if let Some(path) = std::env::var_os("VAULT_OTIVK_ROUND_REVIEW_EXPORT_PATH") {
-            std::fs::write(path, snapshot.review_json()).unwrap();
+            let path = std::path::PathBuf::from(path);
+            std::fs::write(&path, snapshot.review_json()).unwrap();
+            std::fs::write(
+                path.with_extension("pairing.cbor"),
+                vault_protocol::Message::AccountPairingEnvelopeV1(Box::new(
+                    identity.account_pairing_envelope().unwrap(),
+                ))
+                .encode()
+                .unwrap(),
+            )
+            .unwrap();
+            std::fs::write(
+                path.with_extension("request.cbor"),
+                request.encode().unwrap(),
+            )
+            .unwrap();
         }
         let binding = snapshot.review_binding();
         drop(snapshot);
