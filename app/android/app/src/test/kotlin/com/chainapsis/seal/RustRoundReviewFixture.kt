@@ -2,7 +2,7 @@ package com.chainapsis.seal
 
 // Lossless typed projection of the verbatim round-review-schema2.json test resource.
 // Emitted by vault-mobile export_actual_schema2_round_review_artifact at
-// 7d80697f6aa67b9f0aba40e8cd110002bc1ebb96; no fields or values are rewritten.
+// 0abed494; byte-identical to the source-contract export; no values are rewritten.
 // Host Android org.json methods are stubs, so the projection validator consumes
 // this generated map while the separate resource pins the original JSON bytes.
 internal fun actualRustSchema2PaymentReview(): Map<String, Any?> = mapOf<String, Any?>(
