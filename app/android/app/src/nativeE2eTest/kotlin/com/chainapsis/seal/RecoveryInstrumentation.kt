@@ -2924,7 +2924,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 ) && fixture.round == 0 -> "Review transfer"
                 else -> "Review payment"
             }
-            awaitFlutterScreenText(FlutterScreenId.REVIEW, reviewTitle)
+            awaitFlutterScreenText(
+                FlutterScreenId.REVIEW, reviewTitle, readyAction = FlutterControlId.REVIEW_APPROVE,
+            )
             if (fixture.round == 0) {
                 await { activity.unifiedRequestPresentationConfirmed() }
                 mainNow {
@@ -6610,11 +6612,16 @@ class RecoveryInstrumentation : Instrumentation() {
         error("Flutter screen deadline exceeded: ${id.value}")
     }
 
-    private fun awaitFlutterScreenText(id: FlutterScreenId, expectedText: String) {
+    private fun awaitFlutterScreenText(
+        id: FlutterScreenId,
+        expectedText: String,
+        readyAction: FlutterControlRole? = null,
+    ) {
         repeat(300) {
             val screen = flutterScreenNode(id)
             if (screen != null && (flutterTextNode(screen, expectedText) != null ||
-                    hasFlutterScreenHeader(screen, expectedText))) return
+                    hasFlutterScreenHeader(screen, expectedText)) &&
+                (readyAction == null || flutterNode(readyAction, action = true) != null)) return
             Thread.sleep(50)
         }
         error("Flutter screen text deadline exceeded: ${id.value} / $expectedText")
