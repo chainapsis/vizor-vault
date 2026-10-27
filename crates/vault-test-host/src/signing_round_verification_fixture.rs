@@ -53,6 +53,7 @@ use crate::{
         txid_from_io_finalized_pczt,
     },
     linked_tex_fixture::build_owned_linked_fixture_for_seed_and_network,
+    native_producer_corpus::validate_captured_pairing_identity,
     transparent_operation::signer_view_bytes,
 };
 
@@ -441,11 +442,24 @@ pub fn compare_trees_by_static_contract(left: &Path, right: &Path) -> Result<()>
         let relative = PathBuf::from(network_label(case.network)).join(case.directory);
         let left_case = left.join(&relative);
         let right_case = right.join(&relative);
+        let left_pairing_bytes = fs::read(left_case.join("account-pairing.cbor"))?;
+        let right_pairing_bytes = fs::read(right_case.join("account-pairing.cbor"))?;
+        let Message::AccountPairingEnvelopeV1(left_pairing) = Message::decode(&left_pairing_bytes)?
+        else {
+            bail!("left fixture pairing kind")
+        };
+        let Message::AccountPairingEnvelopeV1(right_pairing) =
+            Message::decode(&right_pairing_bytes)?
+        else {
+            bail!("right fixture pairing kind")
+        };
         ensure!(
-            fs::read(left_case.join("account-pairing.cbor"))?
-                == fs::read(right_case.join("account-pairing.cbor"))?,
-            "exact account pairing differs"
+            Message::AccountPairingEnvelopeV1(left_pairing.clone()).encode()? == left_pairing_bytes
+                && Message::AccountPairingEnvelopeV1(right_pairing.clone()).encode()?
+                    == right_pairing_bytes,
+            "non-canonical account pairing"
         );
+        validate_captured_pairing_identity(case.directory, &left_pairing, &right_pairing)?;
         let left_manifest =
             LogicalSigningManifest::decode(&fs::read(left_case.join("manifest.cbor"))?)?;
         let right_manifest =
@@ -1276,7 +1290,7 @@ pub fn verify_captured_signing_round_response(
         ),
     };
     let (identity, expected_pairing, _) = selected_identity(&material, hidden.as_ref())?;
-    ensure!(*pairing == expected_pairing, "selected pairing replay");
+    validate_captured_pairing_identity(case.directory, &pairing, &expected_pairing)?;
     ensure!(
         manifest.network() == case.network
             && manifest.account_commitment() == pairing.base_account.account_commitment
@@ -1736,7 +1750,7 @@ fn replay_cases(root: &Path) -> Result<()> {
             ),
         };
         let (identity, expected_pairing, _) = selected_identity(&material, hidden.as_ref())?;
-        ensure!(*pairing == expected_pairing, "selected pairing replay");
+        validate_captured_pairing_identity(case.directory, &pairing, &expected_pairing)?;
         let count = if case.shape == CaseShape::Ordinary {
             1
         } else {
