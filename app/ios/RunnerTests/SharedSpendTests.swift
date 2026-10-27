@@ -1011,6 +1011,41 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertEqual(replies, 2)
   }
 
+  func testSigningRoundActualMixedSourceFixturePreservesAmountsAndBinding() throws {
+    let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "one-time-mixed-round-review", withExtension: "json"))
+    let data = try Data(contentsOf: url)
+    XCTAssertEqual(data.count, 6129)
+    let source = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let hex = try XCTUnwrap(source["review_binding"] as? String)
+    let binding = stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
+      let start = hex.index(hex.startIndex, offsetBy: offset)
+      return UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16)!
+    }
+    let parsed = data.withUnsafeBytes {
+      IOSSigningRoundReview(bytes: UnsafeBufferPointer(
+        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count), binding: binding)
+    }
+    let review = try XCTUnwrap(parsed)
+    XCTAssertEqual(review.bindingHex, hex)
+    let content = try XCTUnwrap(review.review["content"] as? [String: Any])
+    XCTAssertEqual(content["fee_zat"] as? Int, 15000)
+    XCTAssertEqual(content["total_leaving_zat"] as? Int, 265000)
+    let members = try XCTUnwrap(content["members"] as? [[String: Any]])
+    XCTAssertEqual(members.count, 1)
+    let member = try XCTUnwrap(members.first?["review"] as? [String: Any])
+    let inputs = try XCTUnwrap(member["inputs"] as? [[String: Any]])
+    XCTAssertEqual(inputs.compactMap { $0["address_source"] as? String }, ["refund", "one_time", "standard"])
+    XCTAssertEqual(inputs.compactMap { $0["value_zat"] as? Int }, [120000, 100000, 110000])
+    XCTAssertEqual(member["external_payment_zat"] as? Int, 250000)
+    XCTAssertEqual(member["fee_zat"] as? Int, 15000)
+    XCTAssertEqual(member["external_debit_zat"] as? Int, 265000)
+    let outputs = try XCTUnwrap(member["outputs"] as? [[String: Any]])
+    XCTAssertEqual(outputs.compactMap { $0["amount_zat"] as? Int }, [65000, 250000])
+    let sourceContent = try XCTUnwrap(source["content"] as? [String: Any])
+    let sourceMembers = try XCTUnwrap(sourceContent["members"] as? [[String: Any]])
+    XCTAssertEqual(member["review_hash"] as? String, (sourceMembers.first?["review"] as? [String: Any])?["review_hash"] as? String)
+  }
+
   func testReviewParserRequiresVerifiedShieldedAddressSource() {
     func parse(_ mutate: (inout [String: Any]) -> Void) -> IOSSharedSpendReview? {
       let expected = binding()

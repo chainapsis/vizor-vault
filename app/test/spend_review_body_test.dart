@@ -63,6 +63,69 @@ Widget frame(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  testWidgets(
+    'actual mixed producer fixture renders every source with exact amounts',
+    (tester) async {
+      final source = jsonDecode(
+        File('test/fixtures/signing_round_one_time_mixed_review.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final review = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SigningRoundReviewBody(
+                review: review,
+                detailsSemanticsIdentifier:
+                    VaultSemanticIds.reviewTransactionDetails,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Mixed addresses'), findsOneWidget);
+      final flow = tester.widget<VerifiedValueFlow>(
+        find.byType(VerifiedValueFlow),
+      );
+      expect(flow.facts.source.selectedInputZat, 330000);
+      expect(flow.facts.externalDebitZat, 265000);
+      expect(flow.facts.networkFeeZat, 15000);
+      expect(flow.facts.outputs.map((output) => output.amountZat), [
+        250000,
+        65000,
+      ]);
+      await _openSupport(tester);
+      final funding = find.byKey(const ValueKey('spend-funding-details'));
+      await tester.ensureVisible(funding);
+      await tester.tap(funding);
+      await tester.pumpAndSettle();
+      final labels = ['Refund address', 'One-time address', 'Standard address'];
+      final amounts = [120000, 100000, 110000];
+      for (var index = 0; index < labels.length; index++) {
+        final row = find.ancestor(
+          of: find.text('Input ${index + 1} · Ironwood · ${labels[index]}'),
+          matching: find.byType(HazeFactRow),
+        );
+        expect(row, findsOneWidget);
+        expect(
+          tester
+              .widget<HazeAmountText>(
+                find.descendant(of: row, matching: find.byType(HazeAmountText)),
+              )
+              .amount,
+          amounts[index],
+        );
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final viewport in [captureViewports.first, captureViewports.last]) {
     for (final sources in [
       ['one_time', 'one_time'],

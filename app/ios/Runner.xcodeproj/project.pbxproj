@@ -40,6 +40,7 @@
 		F10000000000000100000001 /* UnifiedScanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000200000001 /* UnifiedScanTests.swift */; };
 		F10000000000000100000002 /* UnifiedScanCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000200000002 /* UnifiedScanCoordinator.swift */; };
 		7D5345414C00000100000093 /* round-review-schema2.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000093 /* round-review-schema2.json */; };
+		7D4F5449564B000100000001 /* one-time-mixed-round-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D4F5449564B000200000001 /* one-time-mixed-round-review.json */; };
 		7D5345414C00000100000005 /* account-export.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000005 /* account-export.cbor */; };
 		7D5345414C00000100000006 /* request.cbor in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000006 /* request.cbor */; };
 		7D5345414C0000010000000D /* request-frames.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5345414C0000020000000D /* request-frames.json */; };
@@ -157,6 +158,7 @@
 		F10000000000000200000001 /* UnifiedScanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanTests.swift; sourceTree = "<group>"; };
 		F10000000000000200000002 /* UnifiedScanCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedScanCoordinator.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000093 /* round-review-schema2.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "round-review-schema2.json"; sourceTree = "<group>"; };
+		7D4F5449564B000200000001 /* one-time-mixed-round-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "one-time-mixed-round-review.json"; sourceTree = "<group>"; };
 		7D5345414C00000200000005 /* account-export.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/account-export.cbor"; sourceTree = "<group>"; };
 		7D5345414C00000200000006 /* request.cbor */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../../fixtures/native-vault/request.cbor"; sourceTree = "<group>"; };
 		7D5345414C0000020000000D /* request-frames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../fixtures/native-vault/request-frames.json"; sourceTree = "<group>"; };
@@ -230,6 +232,7 @@
 				F27000000000000200000002 /* CaptureAuthorityTests.swift */,
 				F26000000000000200000001 /* PrivacyCoverAppearanceTests.swift */,
 				7D5345414C00000200000093 /* round-review-schema2.json */,
+				7D4F5449564B000200000001 /* one-time-mixed-round-review.json */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
 				7D5345414C00000200000029 /* NativeWorkTests.swift */,
 				7D5345414C0000020000002C /* RetirementTests.swift */,
@@ -498,6 +501,7 @@
 				7D5345414C00000100000054 /* mainnet-manifest.json in Resources */,
 				7D5345414C00000100000055 /* testnet-manifest.json in Resources */,
 				7D5345414C00000100000093 /* round-review-schema2.json in Resources */,
+				7D4F5449564B000100000001 /* one-time-mixed-round-review.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
