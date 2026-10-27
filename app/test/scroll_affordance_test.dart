@@ -3,6 +3,42 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/scroll_affordance.dart';
 
 void main() {
+  testWidgets('uses the transient Vault scrollbar geometry and theme color', (
+    tester,
+  ) async {
+    const thumbColor = Color(0xFF345678);
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          scrollbarTheme: const ScrollbarThemeData(
+            thumbColor: WidgetStatePropertyAll(thumbColor),
+          ),
+        ),
+        home: Scaffold(
+          body: ScrollAffordance(
+            controller: controller,
+            builder: (scroll) => ListView(
+              controller: scroll,
+              children: const [SizedBox(height: 1600)],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final scrollbar = tester.widget<RawScrollbar>(find.byType(RawScrollbar));
+    expect(scrollbar.controller, same(controller));
+    expect(scrollbar.thumbVisibility, isFalse);
+    expect(scrollbar.trackVisibility, isFalse);
+    expect(scrollbar.thickness, 6);
+    expect(scrollbar.radius, const Radius.circular(3));
+    expect(scrollbar.mainAxisMargin, 12);
+    expect(scrollbar.thumbColor, thumbColor);
+  });
+
   testWidgets('scan surfaces keep the fade disabled through scrolling', (
     tester,
   ) async {
