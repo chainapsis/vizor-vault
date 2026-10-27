@@ -1082,6 +1082,10 @@ internal fun validateLinkedTexReview(
         ).all { value[it].uint() }
 }
 
+internal fun validateShieldedInputAddressSource(input: Map<*, *>): Boolean =
+    input["address_source"] in setOf("standard", "one_time", "refund") &&
+        (input["address_source"] == "standard" || (input["pool"] == "ironwood" && input["authorization"] == "required"))
+
 internal fun validateSharedSpendReview(value: Map<String, Any?>): Boolean {
     fun Map<String, Any?>.exact(vararg names: String) = keys == names.toSet()
     fun Any?.uint() = (this is Int && this >= 0) || (this is Long && this >= 0)
@@ -1104,10 +1108,11 @@ internal fun validateSharedSpendReview(value: Map<String, Any?>): Boolean {
     if (!scope.exact("kind") || scope["kind"] != "single") return false
     val pools = setOf("transparent", "orchard", "ironwood")
     val inputs = objects("inputs") ?: return false
-    if (inputs.any { item -> !item.exact("pool", "action_index", "value_zat", "nullifier", "randomized_key", "authorization") ||
+    if (inputs.any { item -> !item.exact("pool", "action_index", "value_zat", "nullifier", "randomized_key", "authorization", "address_source") ||
             item["pool"] !in pools || !item["action_index"].uint() || !item["value_zat"].uint() ||
             !item["nullifier"].hex(32) || !item["randomized_key"].hex(32) ||
-            item["authorization"] !in setOf("required", "preauthorized_dummy") }) return false
+            item["authorization"] !in setOf("required", "preauthorized_dummy") ||
+            !validateShieldedInputAddressSource(item) }) return false
     val outputs = objects("outputs") ?: return false
     if (outputs.any { item -> !item.exact("pool", "action_index", "role", "address_kind", "receiver_kind", "address", "receiver_hex", "amount_zat", "memo_hex", "memo_kind") ||
             item["pool"] !in pools || !item["action_index"].uint() || !item["amount_zat"].uint() ||

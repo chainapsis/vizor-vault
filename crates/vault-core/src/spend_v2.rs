@@ -277,6 +277,25 @@ pub enum ReceiverKindV2 {
     Orchard,
 }
 
+/// Verified address derivation domain; refund does not assert economic provenance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AddressSourceV2 {
+    Standard,
+    OneTime,
+    Refund,
+}
+
+impl AddressSourceV2 {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::OneTime => "one_time",
+            Self::Refund => "refund",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpendInputV2 {
     pub pool: ReviewPoolV2,
@@ -285,6 +304,7 @@ pub struct SpendInputV2 {
     pub nullifier: [u8; 32],
     pub randomized_key: [u8; 32],
     pub authorization: InputAuthorizationV2,
+    pub address_source: AddressSourceV2,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1611,6 +1631,7 @@ fn analyze_pool(
                         nullifier: action.spend().nullifier().to_bytes(),
                         randomized_key: action.spend().rk().into(),
                         authorization: InputAuthorizationV2::PreauthorizedDummy,
+                        address_source: AddressSourceV2::Standard,
                     });
                 } else if action.spend().verify_nullifier(Some(fvk)).is_ok()
                     && action.spend().verify_rk(Some(fvk)).is_ok()
@@ -1660,6 +1681,7 @@ fn analyze_pool(
                         nullifier: action.spend().nullifier().to_bytes(),
                         randomized_key: action.spend().rk().into(),
                         authorization: InputAuthorizationV2::Required,
+                        address_source: AddressSourceV2::Standard,
                     });
                 } else {
                     return Err(custom(format!("action {index}: foreign spend")));
@@ -2103,13 +2125,20 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
 
         e.array(review.inputs.len() as u64)?;
         for input in &review.inputs {
-            e.array(6)?
-                .u8(pool(input.pool))?
-                .u32(input.action_index)?
-                .u64(input.value_zat)?
-                .bytes(&input.nullifier)?
-                .bytes(&input.randomized_key)?
-                .u8(input_auth(input.authorization))?;
+            e.array(if input.address_source == AddressSourceV2::Standard {
+                6
+            } else {
+                7
+            })?
+            .u8(pool(input.pool))?
+            .u32(input.action_index)?
+            .u64(input.value_zat)?
+            .bytes(&input.nullifier)?
+            .bytes(&input.randomized_key)?
+            .u8(input_auth(input.authorization))?;
+            if input.address_source != AddressSourceV2::Standard {
+                e.str(input.address_source.as_str())?;
+            }
         }
 
         e.array(review.outputs.len() as u64)?;
@@ -2507,6 +2536,26 @@ mod tests {
                 150, 73, 186, 23, 255, 211, 207, 86, 136, 22, 22, 242, 182, 145,
             ]
         );
+        let mut enriched = review.review().clone();
+        let input = enriched
+            .inputs
+            .iter()
+            .position(|input| input.authorization == InputAuthorizationV2::Required)
+            .unwrap();
+        enriched.inputs[input].address_source = AddressSourceV2::OneTime;
+        let one_time = encode_review_cbor(&enriched).unwrap();
+        let one_time_hash = hash_review(&enriched).unwrap();
+        assert_ne!(one_time_hash, *review.review_hash().as_bytes());
+        assert_ne!(one_time, encoded);
+        enriched.inputs[input].address_source = AddressSourceV2::Refund;
+        let refund = encode_review_cbor(&enriched).unwrap();
+        let refund_hash = hash_review(&enriched).unwrap();
+        assert_ne!(refund_hash, one_time_hash);
+        assert_ne!(refund_hash, *review.review_hash().as_bytes());
+        assert_ne!(refund, encoded);
+        assert_ne!(refund, one_time);
+        enriched.inputs[input].address_source = AddressSourceV2::Standard;
+        assert_eq!(encode_review_cbor(&enriched).unwrap(), encoded);
     }
 
     #[test]

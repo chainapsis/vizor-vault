@@ -770,6 +770,7 @@ class SharedSpendCoordinatorTest {
                 "pool" to "orchard", "action_index" to 0, "value_zat" to 1,
                 "nullifier" to "01".repeat(32), "randomized_key" to "02".repeat(32),
                 "authorization" to "required",
+                "address_source" to "standard",
             )),
             "outputs" to listOf(mapOf(
                 "pool" to "orchard", "action_index" to 0, "role" to "external_payment",
@@ -782,6 +783,20 @@ class SharedSpendCoordinatorTest {
             "resource_usage" to mapOf("signer_pczt_bytes" to 1, "total_actions" to 1, "required_signatures" to 1, "review_cbor_bytes" to 1),
         )
         assertTrue(validateSharedSpendReview(review()))
+        for (source in listOf(null, "otivk", 16, 21)) {
+            val changed = review()
+            @Suppress("UNCHECKED_CAST")
+            val input = ((changed["inputs"] as List<Map<String, Any?>>).single()).toMutableMap()
+            if (source == null) input.remove("address_source") else input["address_source"] = source
+            changed["inputs"] = listOf(input)
+            assertFalse(validateSharedSpendReview(changed))
+        }
+        for (source in listOf("one_time", "refund")) {
+            val input = mapOf("address_source" to source, "pool" to "ironwood", "authorization" to "required")
+            assertTrue(validateShieldedInputAddressSource(input))
+            assertFalse(validateShieldedInputAddressSource(input + ("pool" to "orchard")))
+            assertFalse(validateShieldedInputAddressSource(input + ("authorization" to "preauthorized_dummy")))
+        }
         for (field in listOf("inputs", "pool_balances", "required_signatures", "action_counts")) {
             val changed = review()
             @Suppress("UNCHECKED_CAST")
