@@ -447,9 +447,9 @@ internal class AndroidVaultPresentationStore(
     private object AvatarCodec {
         private val magic = "VZAVATR1".toByteArray(StandardCharsets.US_ASCII)
         const val BYTES = 8 + 32 + 2 + 32
-        // Bound an invalid public record before decoding. Current writes are
-        // exactly BYTES; a bounded rejected record can still be explicitly
-        // replaced without interpreting or mapping its former identifier.
+        // Catalog membership is display policy; the record still needs an
+        // intact bounded identifier, digest and current generation.
+        const val READ_MIN_BYTES = 8 + 32 + 1 + 32
         const val READ_MAX_BYTES = 8 + 32 + 8 + 32
         fun encode(identity: VaultPresentationIdentity, avatar: String): ByteArray {
             require(VaultAvatarId.isValid(avatar))
@@ -458,13 +458,15 @@ internal class AndroidVaultPresentationStore(
             return body + MessageDigest.getInstance("SHA-256").digest(body)
         }
         fun decode(bytes: ByteArray, identity: VaultPresentationIdentity): String? {
-            if (bytes.size != BYTES || !bytes.copyOfRange(0, 8).contentEquals(magic) ||
+            if (bytes.size !in READ_MIN_BYTES..READ_MAX_BYTES || !bytes.copyOfRange(0, 8).contentEquals(magic) ||
                 !MessageDigest.getInstance("SHA-256").digest(bytes.copyOfRange(0, bytes.size - 32))
                     .contentEquals(bytes.copyOfRange(bytes.size - 32, bytes.size))) throw VaultPresentationStorageException()
-            val avatar = bytes.copyOfRange(40, bytes.size - 32).toString(StandardCharsets.US_ASCII)
-            if (!VaultAvatarId.isValid(avatar)) throw VaultPresentationStorageException()
+            val identifier = bytes.copyOfRange(40, bytes.size - 32)
+            if (identifier.any { it.toInt() !in 0x21..0x7e }) throw VaultPresentationStorageException()
+            val avatar = identifier.toString(StandardCharsets.US_ASCII)
             // A revoked generation is absent even if best-effort unlink failed.
-            return avatar.takeIf { bytes.copyOfRange(8, 40).contentEquals(identity.generation) }
+            return avatar.takeIf { VaultAvatarId.isValid(it) &&
+                bytes.copyOfRange(8, 40).contentEquals(identity.generation) }
         }
     }
 

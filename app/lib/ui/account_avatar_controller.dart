@@ -59,7 +59,10 @@ final class AccountAvatarController extends ChangeNotifier {
         // Keep the failed read distinct from an acknowledged null. A guarded
         // public-metadata storage failure may only be replaced by a new,
         // explicit selection and successful native write acknowledgement.
-        _replacementRequired = failure.code == 'vault_storage';
+        _replacementRequired = const {
+          'vault_storage',
+          'avatar_unavailable',
+        }.contains(failure.code);
       }
     } catch (_) {
       if (_current(version) && epoch == _loadEpoch) {

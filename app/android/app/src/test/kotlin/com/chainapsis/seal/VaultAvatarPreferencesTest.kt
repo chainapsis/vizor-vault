@@ -44,17 +44,23 @@ class VaultAvatarPreferencesTest {
         }
     }
 
-    @Test fun rejectedFormerMetadataCanOnlyBeReplacedByAnExplicitCurrentId() {
+    @Test fun unlistedBoundedIdsAreAbsentWithoutRewritingUntilExplicitSave() {
         val store = store(); val identity = store.bindFresh()
-        val formerBody = "VZAVATR1".encodeToByteArray() + identity.generation + "pine".encodeToByteArray()
-        Files.write(
-            path().resolve("account-avatar"),
-            formerBody + MessageDigest.getInstance("SHA-256").digest(formerBody),
-        )
-        fails { store.readAvatar(identity) }
-        assertEquals("15", store.writeAvatar(identity, "15"))
-        assertEquals("15", store.readAvatar(identity))
-        assertEquals(74, Files.size(path().resolve("account-avatar")))
+        store.writeName(identity, "Public account")
+        val name = Files.readAllBytes(path().resolve("account-name.v1"))
+        val avatar = path().resolve("account-avatar")
+        for (raw in listOf("x", "16", "next", "future-x")) {
+            val body = "VZAVATR1".encodeToByteArray() + identity.generation + raw.encodeToByteArray()
+            val record = body + MessageDigest.getInstance("SHA-256").digest(body)
+            Files.write(avatar, record)
+            assertNull(store.readAvatar(identity))
+            assertNull(store().readAvatar(identity))
+            assertArrayEquals(record, Files.readAllBytes(avatar))
+            assertArrayEquals(name, Files.readAllBytes(path().resolve("account-name.v1")))
+            assertEquals("15", store.writeAvatar(identity, "15"))
+            assertEquals("15", store.readAvatar(identity))
+            assertEquals(74, Files.size(avatar))
+        }
     }
 
     @Test fun replacementRevokesOldIdentityBeforeAnyAvatarAccess() {
@@ -112,14 +118,14 @@ class VaultAvatarPreferencesTest {
         assertNotNull(store.openExisting())
     }
 
-    @Test fun tamperingAndUnknownCurrentFormatIdAreRejected() {
+    @Test fun tamperingAndNonAsciiIdsAreRejected() {
         val store = store(); val identity = store.bindFresh(); store.writeAvatar(identity, "01")
         val avatar = path().resolve("account-avatar")
         val valid = Files.readAllBytes(avatar)
         Files.write(avatar, valid.copyOf().also { it[44] = (it[44].toInt() xor 1).toByte() })
         fails { store.readAvatar(identity) }
         val body = valid.copyOfRange(0, valid.size - 32)
-        "16".encodeToByteArray().copyInto(body, 40)
+        body[40] = 0xff.toByte()
         Files.write(avatar, body + MessageDigest.getInstance("SHA-256").digest(body))
         fails { store.readAvatar(identity) }
         assertEquals("15", store.writeAvatar(identity, "15"))

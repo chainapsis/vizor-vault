@@ -95,7 +95,10 @@ final class PlatformAccountAvatarStore implements AccountAvatarStore {
     }
     final id = value['avatar'];
     if (id == null) return null;
-    if (id is! String || AccountAvatar.fromId(id) == null) {
+    if (id is! String ||
+        id.isEmpty ||
+        id.length > 8 ||
+        id.codeUnits.any((unit) => unit < 0x21 || unit > 0x7e)) {
       throw const NativeFailure('invalid_avatar_response');
     }
     return AccountAvatar.fromId(id);

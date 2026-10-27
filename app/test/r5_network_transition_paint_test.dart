@@ -309,7 +309,7 @@ void main() {
               expect(_row(tester, 'Name').value, 'Travel');
               expect(
                 _row(tester, 'Profile image').value,
-                'Image unavailable. Tap to retry.',
+                'Image unavailable. Tap for options.',
               );
             } else {
               expect(_row(tester, 'Name').value, 'Travel');

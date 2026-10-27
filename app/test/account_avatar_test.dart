@@ -91,8 +91,6 @@ void main() {
       {'version': 1, 'network': 2, 'avatar': '01'},
       {'version': 1, 'network': 0, 'avatar': 1},
       {'version': 1, 'network': 0, 'avatar': ''},
-      {'version': 1, 'network': 0, 'avatar': '16'},
-      {'version': 1, 'network': 0, 'avatar': '../01'},
       {'version': 1, 'network': 0, 'avatar': '01', 'path': 'secret'},
     ]) {
       messenger.setMockMethodCallHandler(channel, (_) async => reply);
@@ -104,6 +102,28 @@ void main() {
     );
     await expectLater(store.load(), failure('vault_network_mismatch'));
   });
+  test(
+    'bounded unknown read IDs are unselected and never written on load',
+    () async {
+      final store = PlatformAccountAvatarStore(
+        expectedNetwork: PresentationNetwork.mainnet,
+      );
+      for (final id in ['x', '00', '16', 'next', 'future-x', '../01']) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'vaultAvatarRead');
+          return {'version': 1, 'network': 0, 'avatar': id};
+        });
+        expect(await store.load(), isNull);
+      }
+      for (final id in ['x' * 9, 'a\u0000', 'é']) {
+        messenger.setMockMethodCallHandler(
+          channel,
+          (_) async => {'version': 1, 'network': 0, 'avatar': id},
+        );
+        await expectLater(store.load(), failure('invalid_avatar_response'));
+      }
+    },
+  );
   test('save requires matching non-null native acknowledgement', () async {
     final store = PlatformAccountAvatarStore(
       expectedNetwork: PresentationNetwork.mainnet,

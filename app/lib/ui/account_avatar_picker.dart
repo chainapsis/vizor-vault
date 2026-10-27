@@ -68,16 +68,17 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
   late int _contextVersion;
   bool _saving = false;
   String? _error;
+  bool get _sameContext =>
+      widget.controller.allowed &&
+      _contextVersion == widget.controller.contextVersion;
   bool get _current =>
       (widget.controller.available || widget.controller.replacementRequired) &&
-      _contextVersion == widget.controller.contextVersion;
+      _sameContext;
   bool get _busy => _saving || widget.controller.saving;
   @override
   void initState() {
     super.initState();
-    _draft = widget.controller.replacementRequired
-        ? null
-        : widget.controller.value ?? AccountAvatar.profile01;
+    _draft = widget.controller.value;
     _contextVersion = widget.controller.contextVersion;
     widget.controller.addListener(_changed);
   }
@@ -119,8 +120,23 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(ScreenCopy.profileImagesUnavailable),
+          Text(
+            _sameContext
+                ? ScreenCopy.profileImageReadFailed
+                : ScreenCopy.profileImagesUnavailable,
+          ),
           const SizedBox(height: 16),
+          if (_sameContext) ...[
+            HazeButton(
+              label: widget.controller.loading
+                  ? ScreenCopy.loadingProfileImage
+                  : ScreenCopy.tryAgain,
+              onPressed: _busy || widget.controller.loading
+                  ? null
+                  : widget.controller.load,
+            ),
+            const SizedBox(height: 12),
+          ],
           HazeButton(
             label: ScreenCopy.close,
             onPressed: _busy ? null : () => widget.onFinished(false),

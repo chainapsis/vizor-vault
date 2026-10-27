@@ -264,7 +264,7 @@ void main() {
       );
       expect(
         find.text(
-          'Choose a new profile image to replace unavailable profile metadata.',
+          'Your profile image could not be loaded. Choose a new image and save, or close and try again later.',
         ),
         findsOneWidget,
       );

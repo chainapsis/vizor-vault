@@ -37,7 +37,7 @@ void main() {
     expect(ScreenCopy.profileImage, 'Profile image');
     expect(
       ScreenCopy.replaceUnavailableProfileMetadata,
-      'Choose a new profile image to replace unavailable profile metadata.',
+      'Your profile image could not be loaded. Choose a new image and save, or close and try again later.',
     );
     expect(ShellCopy.profileImage, 'Profile image');
     expect(
@@ -48,12 +48,17 @@ void main() {
       ScreenCopy.profileImagesUnavailable,
       'Profile images are unavailable in this wallet. Close this sheet to continue.',
     );
+    expect(
+      ScreenCopy.profileImageReadFailed,
+      'Your profile image could not be loaded. Try again, or close this sheet to continue.',
+    );
+    expect(ScreenCopy.loadingProfileImage, 'Loading profile image');
     expect(ScreenCopy.theme, 'Theme');
     expect(ScreenCopy.savingTheme, 'Saving theme');
     expect(ShellCopy.defaultProfileImage, 'Default');
     expect(
       ShellCopy.imageUnavailableTapToRetry,
-      'Image unavailable. Tap to retry.',
+      'Image unavailable. Tap for options.',
     );
     expect(ShellCopy.appearance, 'Appearance');
     expect(ShellCopy.changingQRSetting, 'Changing QR setting');

@@ -9,7 +9,8 @@ abstract final class ShellCopy {
   static const changingQRSetting = 'Changing QR setting';
   static const profileImage = 'Profile image';
   static const defaultProfileImage = 'Default';
-  static const imageUnavailableTapToRetry = 'Image unavailable. Tap to retry.';
+  static const imageUnavailableTapToRetry =
+      'Image unavailable. Tap for options.';
   static const appearance = 'Appearance';
   static const theme = 'Theme';
 

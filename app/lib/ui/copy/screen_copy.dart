@@ -4,7 +4,10 @@
 /// bindings at their point of use; this catalog owns display copy only.
 abstract final class ScreenCopy {
   static const replaceUnavailableProfileMetadata =
-      'Choose a new profile image to replace unavailable profile metadata.';
+      'Your profile image could not be loaded. Choose a new image and save, or close and try again later.';
+  static const profileImageReadFailed =
+      'Your profile image could not be loaded. Try again, or close this sheet to continue.';
+  static const loadingProfileImage = 'Loading profile image';
   // Theme and local profile presentation.
   static const accountNameTitle = 'Account name';
   static const profileImage = 'Profile image';

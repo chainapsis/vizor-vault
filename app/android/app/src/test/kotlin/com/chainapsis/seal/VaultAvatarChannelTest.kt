@@ -3,12 +3,34 @@ package com.chainapsis.seal
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.nio.file.Files
+import java.security.MessageDigest
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class VaultAvatarChannelTest {
+    @Test fun unlistedIdReadsAsNullAndStorageFailuresRemainErrorsUntilExplicitSave() {
+        val f = Fixture()
+        f.store.writeName(f.identity!!, "Public account")
+        val name = Files.readAllBytes(f.directory.resolve("account-name.v1"))
+        val path = f.directory.resolve("account-avatar")
+        val body = "VZAVATR1".encodeToByteArray() + f.identity.generation + "next".encodeToByteArray()
+        val bytes = body + MessageDigest.getInstance("SHA-256").digest(body)
+        Files.write(path, bytes)
+        val unknown = f.call(); f.drain()
+        assertEquals(mapOf("version" to 1, "network" to 0, "avatar" to null), unknown.value)
+        assertArrayEquals(bytes, Files.readAllBytes(path))
+        Files.delete(path); Files.createDirectory(path)
+        val failedRead = f.call(); f.drain()
+        assertEquals("vault_storage", failedRead.error); assertNull(failedRead.value)
+        val failedWrite = f.write("15"); f.drain()
+        assertEquals("vault_storage", failedWrite.error); assertNull(failedWrite.value)
+        Files.delete(path)
+        val saved = f.write("15"); f.drain()
+        assertEquals(mapOf("version" to 1, "network" to 0, "avatar" to "15"), saved.value)
+        assertArrayEquals(name, Files.readAllBytes(f.directory.resolve("account-name.v1")))
+    }
     @get:Rule val temporary = TemporaryFolder()
     private class Reply : MethodChannel.Result {
         var value: Any? = null

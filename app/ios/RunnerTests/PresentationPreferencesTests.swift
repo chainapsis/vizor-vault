@@ -43,7 +43,7 @@ final class PresentationPreferencesTests: XCTestCase {
     XCTAssertNil(try store.readAvatar(identity: third))
   }
 
-  func testAvatarRejectsMalformedOversizedAndUnknownChoicesButCanReplaceCorruptMetadata() throws {
+  func testAvatarRejectsMalformedOversizedAndNonAsciiRecordsButCanReplaceCorruptMetadata() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = IOSVaultPresentationStore(directory: root)
@@ -53,12 +53,35 @@ final class PresentationPreferencesTests: XCTestCase {
     var unknown = valid; unknown[41] = 255
     unknown.replaceSubrange(42..<74, with: Data(SHA256.hash(data: unknown.prefix(42))))
     var corrupt = valid; corrupt[5] ^= 1
-    for bytes in [Data(), Data(valid.dropLast()), valid + Data([0]), corrupt, unknown] {
+    for bytes in [Data(), Data(valid.dropLast()), valid + Data([0]), Data(repeating: 0, count: 81), corrupt, unknown] {
       try bytes.write(to: path)
       XCTAssertThrowsError(try store.readAvatar(identity: identity))
     }
     _ = try store.writeAvatar(identity: identity, value: .profile05)
     XCTAssertEqual(try store.readAvatar(identity: identity), .profile05)
+  }
+
+  func testUnlistedBoundedAvatarIdsReadAsNoneWithoutRewritingAndRequireExplicitCurrentSave() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root)
+    let identity = try store.bindFresh(setup: IOSVaultSetupMetadata(origin: .restored, month: "2026-10"))
+    _ = try store.writeName(identity: identity, value: "Public account")
+    let name = try Data(contentsOf: root.appendingPathComponent("account-name.v1"))
+    let path = root.appendingPathComponent("account-avatar")
+    _ = try store.writeAvatar(identity: identity, value: .profile01)
+    for raw in ["x", "16", "next", "future-x"] {
+      var record = Data("VZAVATR1".utf8) + identity.generation + Data(raw.utf8)
+      record += Data(SHA256.hash(data: record))
+      try record.write(to: path)
+      XCTAssertNil(try store.readAvatar(identity: identity))
+      XCTAssertNil(try IOSVaultPresentationStore(directory: root).readAvatar(identity: identity))
+      XCTAssertEqual(try Data(contentsOf: path), record)
+      XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("account-name.v1")), name)
+      XCTAssertEqual(try store.writeAvatar(identity: identity, value: .profile15), .profile15)
+      XCTAssertEqual(try store.readAvatar(identity: identity), .profile15)
+      XCTAssertEqual(try Data(contentsOf: path).count, 74)
+    }
   }
 
   func testFormerOrdinalMetadataIsRejectedAndExplicitCurrentWriteReplacesIt() throws {
@@ -414,6 +437,29 @@ private final class AvatarChannelFixture {
 }
 
 final class AvatarChannelTests: XCTestCase {
+  func testUnlistedIdPublishesNullAndStorageFailureCannotAcknowledgeUntilExplicitSave() throws {
+    let fixture = try AvatarChannelFixture()
+    let identity = try XCTUnwrap(fixture.store.openExisting())
+    _ = try fixture.store.writeName(identity: identity, value: "Public account")
+    let name = try Data(contentsOf: fixture.root.appendingPathComponent("account-name.v1"))
+    let path = fixture.root.appendingPathComponent("account-avatar")
+    _ = try fixture.store.writeAvatar(identity: identity, value: .profile01)
+    var record = Data("VZAVATR1".utf8) + identity.generation + Data("next".utf8)
+    record += Data(SHA256.hash(data: record)); try record.write(to: path)
+    fixture.call(); fixture.finish()
+    XCTAssertTrue(try fixture.outcomes.last?.get()["avatar"] is NSNull)
+    XCTAssertEqual(try Data(contentsOf: path), record)
+    try FileManager.default.removeItem(at: path)
+    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+    fixture.call(); fixture.finish()
+    if case .failure(.storage)? = fixture.outcomes.last {} else { XCTFail("Expected storage failure") }
+    fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "15"]); fixture.finish()
+    if case .failure(.storage)? = fixture.outcomes.last {} else { XCTFail("Expected storage failure") }
+    try FileManager.default.removeItem(at: path)
+    fixture.call("vaultAvatarWrite", ["version": 1, "avatar": "15"]); fixture.finish()
+    XCTAssertEqual(try fixture.outcomes.last?.get()["avatar"] as? String, "15")
+    XCTAssertEqual(try Data(contentsOf: fixture.root.appendingPathComponent("account-name.v1")), name)
+  }
   func testExactArgumentsAreValidatedBeforeAnyNativeContextOrStoreWork() throws {
     let fixture = try AvatarChannelFixture()
     XCTAssertFalse(fixture.call("other"))

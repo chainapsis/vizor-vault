@@ -175,7 +175,7 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
   func readAvatar(identity: IOSVaultPresentationIdentity) throws -> IOSVaultAvatar? {
     try validateDirectoryForQrPreference()
     try requireCurrent(identity)
-    guard let bytes = try read(avatarURL, maximum: AvatarCodec.bytes) else { return nil }
+    guard let bytes = try read(avatarURL, maximum: AvatarCodec.readMaximum) else { return nil }
     return try AvatarCodec.decode(bytes, identity: identity)
   }
 
@@ -406,18 +406,22 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
 
   private enum AvatarCodec {
     static let magic = Data("VZAVATR1".utf8), bytes = 74
+    static let readMinimum = 8 + 32 + 1 + 32, readMaximum = 8 + 32 + 8 + 32
     static func encode(_ identity: IOSVaultPresentationIdentity, avatar: IOSVaultAvatar) -> Data {
       var body = magic + identity.generation + Data(avatar.rawValue.utf8)
       precondition(body.count == bytes - 32)
       body += Data(SHA256.hash(data: body)); return body
     }
     static func decode(_ data: Data, identity: IOSVaultPresentationIdentity) throws -> IOSVaultAvatar? {
-      guard data.count == bytes, data.prefix(8) == magic,
-            Data(SHA256.hash(data: data.prefix(bytes - 32))) == data.suffix(32),
-            let raw = String(data: data.subdata(in: 40..<42), encoding: .ascii),
-            let avatar = IOSVaultAvatar(rawValue: raw) else { throw IOSPresentationFailure.storage }
+      guard (readMinimum...readMaximum).contains(data.count), data.prefix(8) == magic,
+            Data(SHA256.hash(data: data.prefix(data.count - 32))) == data.suffix(32) else {
+        throw IOSPresentationFailure.storage
+      }
+      let identifier = data.subdata(in: 40..<(data.count - 32))
+      guard identifier.allSatisfy({ (0x21...0x7e).contains($0) }),
+            let raw = String(data: identifier, encoding: .ascii) else { throw IOSPresentationFailure.storage }
       guard data.subdata(in: 8..<40) == identity.generation else { return nil }
-      return avatar
+      return IOSVaultAvatar(rawValue: raw)
     }
   }
 
