@@ -44,9 +44,9 @@ test inventory.
 - Display-only UI, copy, layout and design changes run the affected
   unit/widget/JVM tests and analysis. Validate the stated acceptance criteria on
   the changed surface. Do not add a 16 ms frame audit, full catalog recapture,
-  independent re-review or artifact hash receipt unless a reproduced defect or
-  the active task specifically requires it. The user's check on the target
-  phone is sufficient physical acceptance for these visible changes.
+  independent re-review or artifact hash receipt unless the user subsequently
+  explicitly requests that additional verification. The user's check on the
+  target phone is sufficient physical acceptance for these visible changes.
 - A candidate that changes signing, custody, authentication or QR transport
   runs the full host gate, iOS native gate and eight signing UI executions once
   on the integrated source immediately before `main`, rather than once per
