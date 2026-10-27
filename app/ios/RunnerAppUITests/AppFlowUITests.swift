@@ -2668,7 +2668,7 @@ final class AppFlowUITests: XCTestCase {
       )
       tap(identifier: "vault.qr.pause")
       wait(identifier: "vault.qr.play")
-      XCTAssertEqual(element(identifier: "vault.qr.play").label, "Play QR")
+      XCTAssertEqual(resolvedAction(identifier: "vault.qr.play", requireButton: true)?.label, "Play QR")
       for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
     }
     for index in 1...count {
