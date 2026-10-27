@@ -1402,6 +1402,7 @@ mod tests {
 
     #[test]
     fn expanded_scan_matches_the_selected_network_policy() {
+        let _global = crate::global_c_abi_test_guard();
         let payload = review_payload();
         for profile in [
             SigningProfile::MultipleRecipientV1,
@@ -1422,6 +1423,7 @@ mod tests {
 
     #[test]
     fn linked_tex_protected_scan_uses_selected_network_and_cannot_replace_an_owner() {
+        let _global = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let payload = review_payload();
         let mut owner = SessionOwner::default();
@@ -1768,6 +1770,7 @@ mod tests {
 
     #[test]
     fn rejected_payload_never_opens_a_scan_or_replaces_an_occupied_owner() {
+        let _global = crate::global_c_abi_test_guard();
         let now = Instant::now();
         let payload = review_payload();
         let mut owner = SessionOwner::default();
@@ -1897,6 +1900,7 @@ mod tests {
 
     #[test]
     fn failed_or_panicking_handle_delivery_cancels_only_its_accepted_scan() {
+        let _global = crate::global_c_abi_test_guard();
         let payload = review_payload();
         let now = Instant::now();
         for panic_delivery in [false, true] {
