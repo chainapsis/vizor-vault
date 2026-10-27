@@ -664,6 +664,30 @@ final class AppFlowUITests: XCTestCase {
       && !name.contains("testQrAutoCloseSettingsKeepsOnAfterUncompletedCredential")
   }
 
+  private func identifiedSettingsSwitch(identifier: String) -> XCUIElement? {
+    let role = element(identifier: identifier)
+    guard role.exists, role.isEnabled, role.isHittable,
+          !role.frame.isEmpty, !role.frame.isNull, !role.frame.isInfinite,
+          app.frame.contains(role.frame) else { return nil }
+    let windows = app.windows.allElementsBoundByIndex.filter { window in
+      window.exists && window.descendants(matching: .any).matching(
+        NSPredicate(format: "identifier == %@", identifier)).count == 1 &&
+        window.descendants(matching: .any).matching(
+          NSPredicate(format: "identifier == %@", "vault.screen.settings")).count == 1
+    }
+    XCTAssertLessThanOrEqual(windows.count, 1, "The switch must have one Settings window owner")
+    guard windows.count == 1, windows[0].frame.contains(role.frame) else { return nil }
+    let peers = windows[0].switches.allElementsBoundByIndex.filter { candidate in
+      candidate.exists && candidate.frame == role.frame
+    }
+    XCTAssertLessThanOrEqual(peers.count, 1, "The typed role must have a unique native switch peer")
+    guard peers.count == 1 else { return nil }
+    let peer = peers[0]
+    guard peer.elementType == .switch, peer.isEnabled, peer.isHittable,
+          windows[0].frame.contains(peer.frame), app.frame.contains(peer.frame) else { return nil }
+    return peer
+  }
+
   private func selectFixtureNetworkAfterWalletReady() {
     guard fixtureNetworkActivationPending else { return }
     fixtureNetworkActivationPending = false
@@ -678,10 +702,14 @@ final class AppFlowUITests: XCTestCase {
     let toggle = element(identifier: "vault.settings.network.testnet")
     XCTAssertTrue(toggle.waitForExistence(timeout: 10))
     XCTAssertTrue(toggle.isEnabled)
-    toggle.tap()
+    guard let nativeToggle = identifiedSettingsSwitch(identifier: "vault.settings.network.testnet") else {
+      XCTFail("The identified network role must own one native switch")
+      return
+    }
+    nativeToggle.tap()
     authenticate("Allow")
     let switched = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      toggle.exists && toggle.isEnabled && toggle.value as? String == "1"
+      self.identifiedSettingsSwitch(identifier: "vault.settings.network.testnet")?.value as? String == "1"
     }, object: nil)
     wait(for: [switched], timeout: 15)
     // Switching stays in Settings; the network badge belongs to Home.
