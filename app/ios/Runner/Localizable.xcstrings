@@ -342,6 +342,17 @@
         }
       }
     },
+    "native_passphrase_required": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a passphrase."
+          }
+        }
+      }
+    },
     "native_passphrase_title": {
       "extractionState": "manual",
       "localizations": {

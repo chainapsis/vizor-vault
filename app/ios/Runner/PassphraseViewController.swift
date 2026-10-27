@@ -235,7 +235,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   }
 
   private func updateSubmitAvailability() {
-    submitButton.isEnabled = !closed && !authenticating && (retryOnly || hasInitialInput)
+    submitButton.isEnabled = !closed && !authenticating
   }
 
   private func inputLabel(_ text: String) -> UILabel {
@@ -263,8 +263,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private func submit() {
     guard !closed, !authenticating else { return }
     guard hasInitialInput else {
-      updateSubmitAvailability()
-      showError(IOSNativeCopy.passphraseFinishBoth)
+      showInputError(IOSNativeCopy.passphraseRequired)
       return
     }
     let hasMarkedText: Bool
