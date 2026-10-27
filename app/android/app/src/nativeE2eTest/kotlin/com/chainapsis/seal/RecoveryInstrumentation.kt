@@ -805,9 +805,9 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(FlutterControlId.SETTINGS_TESTNET)
             allow(activity)
             await {
-                var toggle = flutterNode(FlutterControlId.SETTINGS_TESTNET)
-                while (toggle != null && !toggle.isCheckable) toggle = toggle.parent
-                toggle?.isChecked == true && NativeBridge.signerNetwork() == fixtureNetworkTarget
+                val toggle = flutterNode(FlutterControlId.SETTINGS_TESTNET, action = true)
+                toggle?.isCheckable == true && toggle.isChecked &&
+                    NativeBridge.signerNetwork() == fixtureNetworkTarget
             }
             clickFlutter(FlutterControlId.ACTION_BACK)
             awaitFlutter("Zcash testnet")
