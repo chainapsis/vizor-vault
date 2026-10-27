@@ -190,6 +190,9 @@ void main() {
         );
         expect(find.text('Start scan'), findsNothing);
         expect(find.text('Cancel').hitTestable(), findsOneWidget);
+        final requestCameraElement = tester.element(
+          find.byKey(const ValueKey('request-camera'), skipOffstage: false),
+        );
 
         cameraResult!({'ok': true, 'review': 'untrusted preview result'});
         await _pumpSharedRoute(tester);
@@ -207,14 +210,24 @@ void main() {
 
         service.emitScanReady(firstId);
         await _pumpSharedRoute(tester);
+        // SM25 keeps the selected surface mounted while native checking runs.
         expect(
-          find.byKey(const ValueKey('request-camera'), skipOffstage: false),
-          findsNothing,
+          tester.element(
+            find.byKey(const ValueKey('request-camera'), skipOffstage: false),
+          ),
+          same(requestCameraElement),
         );
+        expect(find.text('Checking this request…'), findsOneWidget);
+        expect(find.text('Review payment'), findsNothing);
+        expect(service.approvals, isEmpty);
         expect(service.roundScanAcknowledgements, [firstId]);
         service.emitReview(firstId);
         await _pumpSharedRoute(tester);
 
+        expect(
+          find.byKey(const ValueKey('request-camera'), skipOffstage: false),
+          findsNothing,
+        );
         expect(find.text('Review payment'), findsOneWidget);
         const approvalIntent = 'Slide to send 0.002 ZEC';
         final approvalLabel = find.byKey(
