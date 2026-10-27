@@ -127,6 +127,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     cancelButton.addAction(UIAction { [weak self] _ in self?.cancel() }, for: .touchUpInside)
     column.addArrangedSubview(submitButton)
     column.addArrangedSubview(cancelButton)
+    updateSubmitAvailability()
     shield.backgroundColor = .black
     shield.translatesAutoresizingMaskIntoConstraints = false
     shield.isUserInteractionEnabled = true
@@ -220,6 +221,21 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     field.font = IOSRecoveryStyle.font(18, "Regular")
     field.adjustsFontForContentSizeCategory = true
     field.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+    field.addTarget(self, action: #selector(inputChanged), for: .editingChanged)
+  }
+
+  @objc private func inputChanged() {
+    guard !retryOnly else { return }
+    updateSubmitAvailability()
+  }
+
+  private var hasInitialInput: Bool {
+    guard let firstValue = first.text, let confirmationValue = confirmation.text else { return false }
+    return !firstValue.isEmpty && !confirmationValue.isEmpty
+  }
+
+  private func updateSubmitAvailability() {
+    submitButton.isEnabled = !closed && !authenticating && (retryOnly || hasInitialInput)
   }
 
   private func inputLabel(_ text: String) -> UILabel {
@@ -246,6 +262,11 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
 
   private func submit() {
     guard !closed, !authenticating else { return }
+    guard hasInitialInput else {
+      updateSubmitAvailability()
+      showError(IOSNativeCopy.passphraseFinishBoth)
+      return
+    }
     let hasMarkedText: Bool
     #if DEBUG
     hasMarkedText = testMarkedText?() ?? (first.markedTextRange != nil || confirmation.markedTextRange != nil)
@@ -288,6 +309,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
 
   private func beginAuthentication() {
     authenticating = true
+    updateSubmitAvailability()
     errorLabel.isHidden = true
     first.resignFirstResponder(); confirmation.resignFirstResponder()
     shield.isHidden = false
@@ -323,6 +345,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     submitButton.isHidden = false
     setCancelTitle(IOSNativeCopy.cancel)
     setSubmitTitle(IOSNativeCopy.openWallet)
+    updateSubmitAvailability()
     revealInput(restoreKeyboard: true)
     showError(message)
   }
@@ -333,6 +356,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     submitButton.isHidden = !retryAllowed
     setSubmitTitle(IOSNativeCopy.tryPasscodeAgain)
     setCancelTitle(retryAllowed ? IOSNativeCopy.cancel : IOSNativeCopy.close)
+    submitButton.isEnabled = retryAllowed
     revealInput(focus: retryAllowed ? submitButton : cancelButton)
     showError(message)
   }

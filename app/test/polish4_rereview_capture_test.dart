@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/camera_service.dart';
@@ -617,14 +618,14 @@ void main() {
       expect(find.textContaining('Loading'), findsNothing);
       expect(find.textContaining('could not'), findsNothing);
       expect(find.text('Account 0'), findsOneWidget);
-      final networkSwitch = tester.widget<SwitchListTile>(
+      final networkSwitch = tester.widget<HazeSettingsToggleTile>(
         find.byKey(const ValueKey('testnet-switch')),
       );
       expect(networkSwitch.value, isFalse);
       expect(networkSwitch.onChanged, isNotNull);
       final qrControl = find.byKey(const ValueKey('qr-auto-close-switch'));
       if (viewport.textScale == 1) {
-        final qrSwitch = tester.widget<SwitchListTile>(qrControl);
+        final qrSwitch = tester.widget<HazeSettingsToggleTile>(qrControl);
         expect(qrSwitch.value, isFalse);
         expect(qrSwitch.onChanged, isNotNull);
       } else {

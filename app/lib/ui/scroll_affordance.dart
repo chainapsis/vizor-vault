@@ -106,9 +106,17 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
           key: _viewportKey,
           fit: widget.expand ? StackFit.expand : StackFit.loose,
           children: [
-            Scrollbar(
+            RawScrollbar(
               controller: _controller,
               thumbVisibility: false,
+              trackVisibility: false,
+              thickness: 6,
+              radius: const Radius.circular(3),
+              mainAxisMargin: 12,
+              thumbColor:
+                  Theme.of(context).scrollbarTheme.thumbColor
+                      ?.resolve(const <WidgetState>{}) ??
+                  Theme.of(context).colorScheme.outline,
               child: widget.builder(_controller),
             ),
             if (widget.fadeEnabled && _showFade)

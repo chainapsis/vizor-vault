@@ -40,8 +40,10 @@ name.
 
 The base wallet uses 24 English BIP39 words and an empty passphrase. A selected
 passphrase context derives from that same mnemonic without changing its stored
-record. An explicitly opened empty-passphrase context retains its own session
-authority even though its account keys equal the base wallet's keys.
+record. Empty BIP39 passphrases remain valid in the Rust derivation and base-wallet
+vectors, but the native hidden-wallet opening UI requires both passphrase
+inputs to contain at least one character before authentication. It does not trim
+input, so a whitespace-only passphrase remains valid under the existing policy.
 
 Use standard mnemonic/passphrase seed derivation. BIP39 specifies
 UTF-8 NFKD normalization and derives a valid seed for every passphrase; a typo

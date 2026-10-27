@@ -42,6 +42,7 @@ import 'welcome_screen.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'task_components.dart';
+import 'settings_toggle.dart';
 import 'vault_entry_transition.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
@@ -1228,10 +1229,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     const title = ShellCopy.closeQRScreensAutomatically;
     const description = ShellCopy.appliesToNewQRExchanges;
     final value = controller.qrAutoClose.enabled;
-    final switchTheme = _switchPaint(
-      context,
-      preserve: controller.networkBusy && !controller.qrAutoClose.changing,
-    );
     final onChanged =
         !controller.busy &&
             !controller.qrAutoClose.busy &&
@@ -1241,9 +1238,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (MediaQuery.textScalerOf(context).scale(16) <= 24) {
       return VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.settingsQrAutoClose,
-        child: SwitchListTile.adaptive(
+        child: HazeSettingsToggleTile(
           key: const ValueKey('qr-auto-close-switch'),
-          contentPadding: EdgeInsets.zero,
           title: Text(title, style: Theme.of(context).textTheme.bodyMedium),
           subtitle: Text(
             description,
@@ -1251,9 +1247,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           value: value,
           onChanged: onChanged,
-          thumbColor: switchTheme.thumbColor,
-          trackColor: switchTheme.trackColor,
-          trackOutlineColor: switchTheme.trackOutlineColor,
         ),
       );
     }
@@ -1278,13 +1271,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const Text(description),
               Align(
                 alignment: Alignment.centerRight,
-                child: Switch.adaptive(
-                  value: value,
-                  onChanged: onChanged,
-                  thumbColor: switchTheme.thumbColor,
-                  trackColor: switchTheme.trackColor,
-                  trackOutlineColor: switchTheme.trackOutlineColor,
-                ),
+                child: HazeSettingsToggle(value: value, onChanged: onChanged),
               ),
             ],
           ),
@@ -1423,14 +1410,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final visuals = pending
         ? (_idleVisuals ?? _SettingsVisuals(controller))
         : (_idleVisuals = _SettingsVisuals(controller));
-    final switchPaint = _switchPaint(
-      context,
-      preserve: controller.qrAutoClose.changing && !controller.networkBusy,
-    );
     return _buildPage(
       context,
       visuals,
-      switchPaint,
       networkPaintPending: networkPaintPending,
       avatarVisuals: networkPaintPending
           ? visuals
@@ -1526,8 +1508,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildPage(
     BuildContext context,
-    _SettingsVisuals visuals,
-    SwitchThemeData switchPaint, {
+    _SettingsVisuals visuals, {
     required bool networkPaintPending,
     required _SettingsVisuals avatarVisuals,
   }) => Semantics(
@@ -1573,17 +1554,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               VaultIdentifiedSemantics(
                 identifier: VaultSemanticIds.settingsNetworkTestnet,
-                child: SwitchListTile.adaptive(
+                child: HazeSettingsToggleTile(
                   key: const ValueKey('testnet-switch'),
-                  contentPadding: EdgeInsets.zero,
                   title: const Text(ShellCopy.testnet),
                   subtitle: visuals.hasVault
                       ? null
                       : const Text(ShellCopy.createOrRestoreYourWalletFirst),
                   value: kSignerNetwork == 'testnet',
-                  thumbColor: switchPaint.thumbColor,
-                  trackColor: switchPaint.trackColor,
-                  trackOutlineColor: switchPaint.trackOutlineColor,
                   onChanged: !networkPaintPending && controller.canSwitchNetwork
                       ? (value) => unawaited(controller.switchNetwork(value))
                       : null,
@@ -1738,16 +1715,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     ),
   );
-
-  SwitchThemeData _switchPaint(BuildContext context, {required bool preserve}) {
-    final theme = SwitchTheme.of(context);
-    if (!preserve) return theme;
-    return theme.copyWith(
-      thumbColor: _steadyPendingColor(theme.thumbColor),
-      trackColor: _steadyPendingColor(theme.trackColor),
-      trackOutlineColor: _steadyPendingColor(theme.trackOutlineColor),
-    );
-  }
 }
 
 /// Public paint only. Every callback still uses the current admission guards.

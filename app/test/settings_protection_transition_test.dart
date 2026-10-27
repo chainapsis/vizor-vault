@@ -9,6 +9,7 @@ import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/setup_metadata_service.dart';
 import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
@@ -207,8 +208,11 @@ void main() {
                 expect(currentGroup, idleGroup);
               }
               final qr = find.byKey(const ValueKey('qr-auto-close-switch'));
-              final switches = tester.widgetList<Switch>(
-                find.descendant(of: qr, matching: find.byType(Switch)),
+              final switches = tester.widgetList<HazeSettingsToggle>(
+                find.descendant(
+                  of: qr,
+                  matching: find.byType(HazeSettingsToggle),
+                ),
               );
               expect(switches, hasLength(1));
               expect(

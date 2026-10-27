@@ -6,7 +6,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Looper
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
@@ -61,6 +63,7 @@ internal class AndroidPassphraseOverlay(
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var closing = false
     private var accepted = false
+    private var authenticationRetryReady = false
     private var finished: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
 
@@ -101,6 +104,22 @@ internal class AndroidPassphraseOverlay(
             id = R.id.vault_native_passphrase_cancel
             gravity = Gravity.CENTER
         }, rowParams(12))
+        val inputChanges = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) { updateSubmitEnabled() }
+        }
+        first.addTextChangedListener(inputChanges)
+        confirmation.addTextChangedListener(inputChanges)
+        updateSubmitEnabled()
+    }
+
+    private fun hasRequiredInput(): Boolean =
+        first.editableText.isNotEmpty() && confirmation.editableText.isNotEmpty()
+
+    private fun updateSubmitEnabled() {
+        // A credential-only retry uses retained native input, never the erased visible fields.
+        submit.isEnabled = !closing && (authenticationRetryReady || (!accepted && hasRequiredInput()))
     }
 
     fun present(parent: ViewGroup) {
@@ -127,6 +146,7 @@ internal class AndroidPassphraseOverlay(
             finish(Result.failure(VaultFailure(VaultFailureCode.INACTIVE)))
             return
         }
+        if (!hasRequiredInput()) return
         if (first.hasComposition() || confirmation.hasComposition()) {
             status.setText(R.string.native_passphrase_finish_typing)
             return
@@ -146,6 +166,7 @@ internal class AndroidPassphraseOverlay(
                 when (result.getOrNull()) {
                     AndroidPassphraseSubmitResult.ACCEPTED -> {
                         accepted = true
+                        updateSubmitEnabled()
                         setFieldsVisible(false)
                         status.setText(R.string.native_passphrase_unlock)
                     }
@@ -178,6 +199,8 @@ internal class AndroidPassphraseOverlay(
     private fun authenticationRetry(code: VaultFailureCode) {
         if (closing) return
         accepted = true
+        authenticationRetryReady = true
+        updateSubmitEnabled()
         setFieldsVisible(false)
         status.text = if (code == VaultFailureCode.DENIED) {
             resources.getString(R.string.native_passphrase_unlock_denied)
@@ -188,6 +211,8 @@ internal class AndroidPassphraseOverlay(
         submit.setText(R.string.native_passphrase_unlock_retry)
         submit.setOnClickListener {
             if (!closing && coordinator.retryPassphraseAuthentication(id)) {
+                authenticationRetryReady = false
+                updateSubmitEnabled()
                 submit.visibility = View.INVISIBLE
                 status.setText(R.string.native_passphrase_unlock)
             }
@@ -217,6 +242,7 @@ internal class AndroidPassphraseOverlay(
     private fun finish(result: Result<Unit>, opened: Boolean = false) {
         if (closing) return
         closing = true
+        updateSubmitEnabled()
         first.editableText.clear()
         confirmation.editableText.clear()
         column.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

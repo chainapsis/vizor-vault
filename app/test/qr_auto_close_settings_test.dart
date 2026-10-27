@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/qr_auto_close_service.dart';
 import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
@@ -146,20 +147,34 @@ void main() {
         await tester.ensureVisible(control);
         await tester.pump(const Duration(milliseconds: 300));
         if (viewport.textScale == 1) {
-          final tile = tester.widget<SwitchListTile>(control);
+          final tile = tester.widget<HazeSettingsToggleTile>(control);
           expect(tile.value, enabled);
           expect(tile.onChanged, isNotNull);
-          expect(
-            tile.thumbColor!.resolve({}),
-            theme.switchTheme.thumbColor!.resolve({}),
+          final toggle = find.descendant(
+            of: control,
+            matching: find.byType(HazeSettingsToggle),
+          );
+          final track = tester.widget<DecoratedBox>(
+            find.descendant(
+              of: toggle,
+              matching: find.byKey(const ValueKey('settings-toggle-track')),
+            ),
+          );
+          final thumb = tester.widget<Container>(
+            find.descendant(
+              of: toggle,
+              matching: find.byKey(const ValueKey('settings-toggle-thumb')),
+            ),
           );
           expect(
-            tile.trackColor!.resolve({}),
-            theme.switchTheme.trackColor!.resolve({}),
+            (thumb.decoration! as BoxDecoration).color,
+            AppColors.toggleThumb,
           );
           expect(
-            tile.trackOutlineColor!.resolve({}),
-            theme.switchTheme.trackOutlineColor!.resolve({}),
+            (track.decoration as BoxDecoration).color,
+            enabled
+                ? theme.colorScheme.primary
+                : theme.colorScheme.surfaceContainerHighest,
           );
         } else {
           final tile = tester.widget<Semantics>(control);

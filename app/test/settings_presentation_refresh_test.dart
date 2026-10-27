@@ -1,19 +1,29 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/account_avatar.dart';
 import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/qr_auto_close_service.dart';
 import 'package:vault/data/setup_metadata_service.dart';
 import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
+import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 import 'package:vault/ui/vault_controller.dart';
 
 import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
+import 'support/design_capture.dart' show precacheVisibleImages;
 
 final class _Names implements AccountDisplayNameStore {
   bool fail = false;
@@ -35,9 +45,274 @@ final class _Metadata implements SetupMetadataService {
   Future<VaultSetupMetadata?> load() => read();
 }
 
+final class _HeldQr implements QrAutoCloseService {
+  final reply = Completer<QrAutoCloseResult>();
+  static const current = QrAutoClosePreference(
+    enabled: true,
+    revision: 1,
+    retryRequired: false,
+  );
+  @override
+  Future<QrAutoClosePreference> read() async => current;
+  @override
+  Future<QrAutoCloseResult> set(
+    String id, {
+    required bool enabled,
+    required int expectedRevision,
+  }) => reply.future;
+  @override
+  Future<void> cancel(String id) async {}
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.chainapsis.seal/native');
+  for (final tiled in [false, true]) {
+    testWidgets(
+      'shared settings toggle preserves input and committed value tiled=$tiled',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          var value = false;
+          var enabled = true;
+          late StateSetter update;
+          final requests = <bool>[];
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              home: Scaffold(
+                body: Center(
+                  child: StatefulBuilder(
+                    builder: (context, state) {
+                      update = state;
+                      if (tiled) {
+                        return HazeSettingsToggleTile(
+                          title: const Text('Preference'),
+                          value: value,
+                          onChanged: enabled ? requests.add : null,
+                        );
+                      }
+                      return HazeSettingsToggle(
+                        value: value,
+                        onChanged: enabled ? requests.add : null,
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          );
+          final control = find.byType(HazeSettingsToggle);
+          await tester.tap(control);
+          expect(requests, [true]);
+          expect(tester.widget<HazeSettingsToggle>(control).value, isFalse);
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.space);
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          expect(requests, [true, true, true]);
+          final node = tester.getSemantics(control);
+          expect(node.getSemanticsData().flagsCollection.isButton, isFalse);
+          expect(
+            node.getSemanticsData().hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+          tester.binding.renderViews.single.owner!.semanticsOwner!
+              .performAction(node.id, SemanticsAction.tap);
+          expect(requests, [true, true, true, true]);
+          await tester.drag(control, const Offset(30, 0));
+          expect(requests, [true, true, true, true, true]);
+          update(() {
+            value = true;
+            enabled = false;
+          });
+          await tester.pumpAndSettle();
+          final disabled = tester.getSemantics(control).getSemanticsData();
+          expect(disabled.flagsCollection.isToggled, Tristate.isTrue);
+          expect(disabled.flagsCollection.isEnabled, Tristate.isFalse);
+          expect(disabled.hasAction(SemanticsAction.tap), isFalse);
+          expect(tester.widget<HazeSettingsToggle>(control).onChanged, isNull);
+          await tester.tap(control);
+          await tester.drag(control, const Offset(-30, 0));
+          await tester.sendKeyEvent(LogicalKeyboardKey.space);
+          expect(requests, hasLength(5));
+          final thumb = tester.getRect(
+            find.byKey(const ValueKey('settings-toggle-thumb')),
+          );
+          final track = tester.getRect(
+            find.byKey(const ValueKey('settings-toggle-track')),
+          );
+          expect(thumb.size, const Size(40, 24));
+          expect(track.size, const Size(64, 28));
+          expect(track.right - thumb.right, 2);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+  }
+
+  for (final setting in ['network', 'qr']) {
+    testWidgets('$setting switch pending keeps paint and real admission', (
+      tester,
+    ) async {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      tester.view.physicalSize = const Size(400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final epoch = signerNetworkState.epoch + 1;
+      final nativeReply = Completer<Object?>();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'networkState') {
+          return {'version': 1, 'network': 1, 'epoch': epoch};
+        }
+        if (call.method == 'networkSwitch') return nativeReply.future;
+        if (call.method == 'appVersion') {
+          return {'version': 1, 'name': 'host test', 'build': 'f2d'};
+        }
+        throw MissingPluginException(call.method);
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await verifyNativeSignerNetwork();
+      final signer = VaultController(CustodyObservationNative());
+      final qr = _HeldQr();
+      final app = AppController(
+        signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.iosKeychain.wireId,
+        ),
+        passphraseService: PassphraseFake(),
+        qrAutoCloseService: qr,
+        accountDisplayNameStore: _Names(),
+        accountAvatarStore: MemoryAvatarStore()
+          ..stored = AccountAvatar.profile01,
+        setupMetadataService: _Metadata(),
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      await app.qrAutoClose.load();
+      await app.refreshAccountAvatar();
+      app.selectSection(AppSection.settings);
+      final theme = buildAppTheme(Brightness.light)
+          .copyWith(platform: TargetPlatform.iOS);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: ProductShell(controller: app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await precacheVisibleImages(tester);
+      await tester.pumpAndSettle();
+      final ownKey = ValueKey(
+        setting == 'network' ? 'testnet-switch' : 'qr-auto-close-switch',
+      );
+      final otherKey = ValueKey(
+        setting == 'network' ? 'qr-auto-close-switch' : 'testnet-switch',
+      );
+      final tile = find.byKey(ownKey);
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+      final own = find.descendant(
+        of: tile,
+        matching: find.byType(HazeSettingsToggle),
+      );
+      final before = tester.widget<HazeSettingsToggle>(own);
+      final originalValue = before.value;
+      expect(before.onChanged, isNotNull);
+      final geometry = tester.getRect(tile);
+      final otherGeometry = tester.getRect(find.byKey(otherKey));
+      await tester.tap(own);
+      await tester.pump();
+      expect(app.busy, isTrue);
+      final pending = tester.widget<HazeSettingsToggle>(own);
+      expect(pending.onChanged, isNull);
+      expect(pending.value, originalValue);
+      final semantics = tester.getSemantics(own).getSemanticsData();
+      expect(semantics.flagsCollection.isEnabled, Tristate.isFalse);
+      expect(
+        semantics.flagsCollection.isToggled,
+        originalValue ? Tristate.isTrue : Tristate.isFalse,
+      );
+      expect(semantics.hasAction(SemanticsAction.tap), isFalse);
+      expect(
+        vaultControl(
+          setting == 'network'
+              ? VaultSemanticIds.settingsNetworkTestnet
+              : VaultSemanticIds.settingsQrAutoClose,
+        ),
+        findsOneWidget,
+      );
+      expect(tester.getRect(tile), geometry);
+      expect(tester.getRect(find.byKey(otherKey)), otherGeometry);
+      final paints = find
+          .descendant(
+            of: own,
+            matching: find.byKey(const ValueKey('settings-toggle-track')),
+          )
+          .evaluate()
+          .toList();
+      expect(paints, isNotEmpty);
+      for (final paint in paints) {
+        var opacity = 1.0;
+        paint.visitAncestorElements((ancestor) {
+          final render = ancestor.renderObject;
+          if (render is RenderOpacity) opacity *= render.opacity;
+          if (render is RenderAnimatedOpacity) opacity *= render.opacity.value;
+          return ancestor != tester.element(own);
+        });
+        expect(
+          opacity,
+          1,
+          reason: 'Pending must not apply a platform disabled-opacity flash',
+        );
+      }
+      final trackFinder = find.descendant(
+        of: own,
+        matching: find.byKey(const ValueKey('settings-toggle-track')),
+      );
+      final thumbFinder = find.descendant(
+        of: own,
+        matching: find.byKey(const ValueKey('settings-toggle-thumb')),
+      );
+      final track = tester.widget<DecoratedBox>(trackFinder);
+      final thumb = tester.widget<Container>(thumbFinder);
+      expect(
+        (track.decoration as BoxDecoration).color,
+        originalValue
+            ? theme.colorScheme.primary
+            : theme.colorScheme.surfaceContainerHighest,
+      );
+      expect((thumb.decoration! as BoxDecoration).color, AppColors.toggleThumb);
+      expect(tester.getSize(trackFinder), const Size(64, 28));
+      expect(tester.getSize(thumbFinder), const Size(40, 24));
+      if (setting == 'network') {
+        nativeReply.completeError(PlatformException(code: 'vault_cancelled'));
+      } else {
+        qr.reply.complete(
+          const QrAutoCloseResult(
+            _HeldQr.current,
+            QrAutoCloseOutcome.cancelled,
+          ),
+        );
+      }
+      await tester.pumpAndSettle();
+      final cancelled = tester.widget<HazeSettingsToggle>(own);
+      expect(cancelled.onChanged, isNotNull);
+      expect(cancelled.value, originalValue);
+      expect(app.busy, isFalse);
+      expect(tester.getRect(tile), geometry);
+      expect(tester.getRect(find.byKey(otherKey)), otherGeometry);
+    });
+  }
+
   for (final failedName in [false, true]) {
     testWidgets(
       'presentation waits for metadata after name ${failedName ? 'failure' : 'success'}',
