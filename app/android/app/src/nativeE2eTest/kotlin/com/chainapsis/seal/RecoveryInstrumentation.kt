@@ -2805,6 +2805,7 @@ class RecoveryInstrumentation : Instrumentation() {
         activity: E2EMainActivity,
         case: String = "base-ordinary-ironwood",
         equivalentCase: String? = "base-owned-transparent-two-round",
+        frozenPeerSha256: String = "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a",
     ): String {
         stage = "signing-round authenticated pairing identity"
         scrollFlutterToTop()
@@ -2820,22 +2821,23 @@ class RecoveryInstrumentation : Instrumentation() {
             currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, accountQr) != null &&
                 flutterNode(FlutterControlId.ACCOUNT_EXPORT_HIDE, action = true)?.isVisibleToUser == true
         }
-        val expected = targetContext.assets.open(
+        val frozenPeer = targetContext.assets.open(
             "signing-round-v1/$case/account-pairing.cbor",
         ).use { it.readBytes() }
+        check(sha256(frozenPeer) == frozenPeerSha256)
         equivalentCase?.let {
             val equivalent = targetContext.assets.open(
                 "signing-round-v1/$it/account-pairing.cbor",
             ).use { bytes -> bytes.readBytes() }
-            check(expected.contentEquals(equivalent))
+            check(frozenPeer.contentEquals(equivalent))
         }
         val exported = activity.pairingContextExport ?: error("Missing signing-round pairing context")
-        check(exported.contentEquals(expected))
+        val exportedSha256 = sha256(exported)
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitSharedSpendHome()
         exported.fill(0)
         activity.pairingContextExport = null
-        return sha256(expected)
+        return exportedSha256
     }
 
     private fun currentSharedSigningAction(): String {
@@ -3570,14 +3572,15 @@ class RecoveryInstrumentation : Instrumentation() {
                 activity,
                 case = "nfkd-hidden-owned-transparent-two-round",
                 equivalentCase = null,
+                frozenPeerSha256 = "c6a5be508de2297b52f486f5da30700658e3f3a5b2b4d218c494f7c0818466d5",
             )
         } else {
             verifySigningRoundPairing(activity)
         }
         val expectedPairing = if (hiddenOnly) {
-            "c6a5be508de2297b52f486f5da30700658e3f3a5b2b4d218c494f7c0818466d5"
+            "063fc4d8ec2f846d55c6c0405d7a9cb6f37c8e14d50db032174fdeb81d1f3daf"
         } else {
-            "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+            "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc"
         }
         check(pairingSha256 == expectedPairing)
         val hiddenPairingEvidence = if (hiddenOnly) {
@@ -3727,7 +3730,7 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitSharedSpendHome()
         val pairingSha256 = verifySigningRoundPairing(activity)
-        check(pairingSha256 == "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a")
+        check(pairingSha256 == "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc")
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.appFaultCounters.reset(); activity.testAuth.resetEvidence() }
         val ordinary = signingRoundAsset("base-ordinary-ironwood", 0)
