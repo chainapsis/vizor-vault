@@ -1355,7 +1355,7 @@ enum IOSAppE2E {
       let manifestData = Self.readResource(
         name: "manifest", subdirectory: "seal-app-e2e/source-parts", maximum: 4 * 1024)
       precondition(manifestData.count == 1_942
-        && Self.digest(manifestData) == "c267515c8d2f886d64a7a49613baf48736f2a1b59fe3b971be5fa2330edd7343")
+        && Self.digest(manifestData) == "53ac551d92942fe1db15b6b67fa6e6c20d4b106dd4eced328ee0c06c6c754d79")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
       precondition(Set(manifest.keys) == Set([
         "accountCommitment", "cases", "memberCount", "notEstablished", "referenceWallet",
@@ -1373,7 +1373,7 @@ enum IOSAppE2E {
         && manifest["sameCanonicalRequestForEveryCarrier"] as? Bool == true
         && manifest["sourceBuilder"] as? String == "public-testnet-paired-orchard-transparent-signing-round-v1"
         && manifest["referenceWallet"] as? String == "testnet-bip39-zero256-empty-passphrase-account-0"
-        && manifest["sourcePairingSha256"] as? String == "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+        && manifest["sourcePairingSha256"] as? String == "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc"
         && manifest["accountCommitment"] as? String == "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
         && manifest["reviewOracleSha256"] as? String == "2e89385a782f4f82efd8e4b62c16d0f5ea498a9e4d4f31d3a03dcd87696bf1d2")
       let caseRecords = manifest["cases"] as! [[String: Any]]
