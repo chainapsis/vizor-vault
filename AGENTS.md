@@ -72,6 +72,15 @@ runtime network selection, pinned tools, reference commands, platform
 acceptance limits and commit checks. Read the relevant workflow before changing
 its boundary; a documented command is not evidence of a successful run.
 
+Before a cross-platform native UI runtime gate, run the linked
+[native UI compile preflight](docs/AGENT_WORKFLOWS.md#native-ui-compile-preflight).
+Collect the iOS `RunnerTests` and `RunnerAppUITests` build results and the
+Android E2E app and AndroidTest build results before launching any UI test.
+Every required target must compile; a missing, skipped or unbuilt target is not
+a pass. Once runtime begins, preserve and classify the first actual failure
+before any retry. A bounded platform-only read-only diagnostic does not expand
+itself into this cross-platform gate.
+
 The mandatory signing UI boundary is a separate six-case gate: Android and iOS
 ordinary, ordered-batch, and voting completion. A build, the signed Simulator
 `RunnerTests` suite, a catalog entry, a wrapper test, or a missing/skipped test

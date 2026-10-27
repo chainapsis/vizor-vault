@@ -36,6 +36,51 @@ exchange remain separate acceptance gates.
 - Report validation by layer: core, transport, Android build/device/distribution, iOS build/device/distribution, and Vizor integration. A pass in one layer or platform must not become an overall readiness claim.
 - Before committing, inspect `git status --short` and staged diff. PR titles must not include `[codex]`, `[desktop]`, or `[mobile]`. Set an assignee to the user's account only when an issue/PR workflow is requested and the identity is known.
 
+### Native UI compile preflight
+
+Before a coordinated Android and iOS native UI runtime gate, compile every
+native test target that the gate will execute. Treat this as one preflight
+batch: record each independent compile result even if another platform or
+target fails, but do not launch any UI test until every required compile and
+output check passes. A missing, skipped, undiscovered or unbuilt target is not
+a pass. This compile batch is readiness evidence only; it is not a runtime
+result and must not be counted as a passing test.
+
+Inventory the targets from the current source instead of copying a dated list.
+The current native UI inventory is:
+
+- iOS `Runner.xcscheme` builds the `RunnerTests.xctest` target, and
+  `RunnerAppE2E.xcscheme` builds `RunnerAppUITests.xctest`. Use separate fresh
+  DerivedData paths and the existing `build-for-testing` settings for each
+  scheme. Keep the explicit owned Simulator destination, ad-hoc signing
+  (`CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-`), disabled parallel testing
+  and any lane-specific fixture settings already required by the runtime
+  adapter. Verify that each build emits its expected `.xctestrun`, app and
+  hosted or UI-test bundle, including the existing strict signature checks.
+- Android native E2E uses `-PvaultNativeE2e=true` with the existing
+  `:app:assembleE2e` and `:app:assembleE2eAndroidTest` tasks. One Gradle
+  invocation must produce both `app-e2e.apk` and
+  `app-e2e-androidTest.apk`. Preserve the lane's pinned JDK, Gradle wrapper,
+  isolated cache and existing artifact inspections.
+
+Give every compile command its own log, exit status, source identity and output
+inventory. Do not join independent commands with fail-fast shell control that
+prevents the remaining compile results from being collected. After the whole
+batch finishes, block runtime if any command failed or any expected target or
+artifact is absent. Do not weaken selectors, assertions, signing checks or
+artifact checks to obtain a compile pass.
+
+Only after all compile preflights pass may the gate execute its existing
+runtime manifest and selectors. Runtime keeps the normal first-failure rule:
+stop on the first actual UI failure, preserve its artifacts and classify it
+before deciding whether a new source or retry is justified. Do not continue
+through later UI cases merely to collect more runtime failures.
+
+This cross-platform preflight applies when preparing a coordinated native UI
+runtime gate or candidate acceptance run. A separately authorized, bounded
+platform-only read-only diagnostic stays within its assigned platform and does
+not require an unrelated build on the other platform.
+
 ### Signing UI execution gate
 
 `scripts/signing-ui-cases.json` is the closed six-slot manifest for Android and
