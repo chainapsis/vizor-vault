@@ -3,6 +3,7 @@ package com.chainapsis.seal
 import android.app.Activity
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Insets
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
@@ -10,6 +11,7 @@ import android.text.method.PasswordTransformationMethod
 import android.view.View
 import android.view.WindowManager
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -17,6 +19,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
 import java.lang.reflect.Proxy
@@ -56,6 +59,11 @@ class RecoveryInputPresentationTest {
         val fontAssets = repositoryFontAssets()
         check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
             .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        @Suppress("DEPRECATION")
+        activity.resources.updateConfiguration(
+            Configuration(activity.resources.configuration).apply { fontScale = 2f },
+            activity.resources.displayMetrics,
+        )
         var authentications = 0
         var completions = 0
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
@@ -71,6 +79,14 @@ class RecoveryInputPresentationTest {
         val overlay = AndroidPassphraseOverlay(activity, "presentation", coordinator, { true }) { completions++ }
         activity.setContentView(overlay)
         try {
+            settle(overlay, width = 320, height = 568)
+            overlay.dispatchApplyWindowInsets(
+                WindowInsets.Builder()
+                    .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 32))
+                    .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 160))
+                    .build(),
+            )
+            measureAndLayout(overlay, width = 320, height = 568)
             val fields = descendants(overlay).filterIsInstance<EditText>()
             assertEquals(listOf("Enter passphrase", "Enter it again"), fields.map { it.hint.toString() })
             fields.forEach { field ->
@@ -85,9 +101,20 @@ class RecoveryInputPresentationTest {
             val buttons = descendants(overlay).filterIsInstance<Button>()
             val submit = buttons.single { it.text.toString() == "Open wallet" }
             val cancel = buttons.single { it.text.toString() == "Cancel" }
-            assertSame(submit.parent, cancel.parent)
-            val parent = submit.parent as ViewGroup
-            assertTrue(parent.indexOfChild(submit) < parent.indexOfChild(cancel))
+            val dock = submit.parent as LinearLayout
+            val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
+            val scrollParams = scroll.layoutParams as LinearLayout.LayoutParams
+            assertSame(dock, cancel.parent)
+            assertSame(scroll.parent, dock.parent)
+            assertFalse(descendants(scroll).contains(submit))
+            assertFalse(descendants(scroll).contains(cancel))
+            assertEquals(0, scrollParams.height)
+            assertEquals(1f, scrollParams.weight)
+            assertTrue(scroll.bottom <= dock.top)
+            assertTrue(submit.bottom <= cancel.top)
+            assertTrue(dock.bottom <= overlay.height - overlay.paddingBottom)
+            assertEquals(160, overlay.paddingBottom)
+            assertTrue(dock.indexOfChild(submit) < dock.indexOfChild(cancel))
             assertEquals(android.view.Gravity.CENTER, cancel.gravity)
             val status = overlay.findViewById<TextView>(R.id.vault_native_passphrase_status)
             assertTrue(submit.isEnabled)
@@ -159,6 +186,8 @@ class RecoveryInputPresentationTest {
             assertEquals(0, completions)
             overlay.close()
             assertFalse(submit.isEnabled)
+            assertNull(submit.parent)
+            assertNull(cancel.parent)
             fields.forEach { it.setText("x") }
             assertFalse(submit.isEnabled)
         } finally {
@@ -404,13 +433,17 @@ class RecoveryInputPresentationTest {
         assertFalse(input.onTextContextMenuItem(android.R.id.copy))
     }
 
-    private fun settle(root: View) {
+    private fun settle(root: View, width: Int = 375, height: Int = 812) {
         repeat(3) {
             shadowOf(Looper.getMainLooper()).idle()
-            root.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
-            root.layout(0, 0, 375, 812)
+            measureAndLayout(root, width, height)
         }
+    }
+
+    private fun measureAndLayout(root: View, width: Int, height: Int) {
+        root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, width, height)
     }
 
     private fun descendants(view: View): List<View> = listOf(view) +

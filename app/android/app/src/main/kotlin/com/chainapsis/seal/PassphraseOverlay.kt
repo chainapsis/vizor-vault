@@ -38,8 +38,10 @@ internal class AndroidPassphraseOverlay(
     private val buttonInk = android.graphics.Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
+    private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val scroll = ScrollView(context)
+    private val actionDock = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val first = SecretEditText(
         resources.getString(R.string.native_passphrase_field),
         resources.getString(R.string.native_passphrase_hint),
@@ -58,6 +60,10 @@ internal class AndroidPassphraseOverlay(
     }
     private val submit = button(resources.getString(R.string.native_passphrase_open)) { submit() }.apply {
         id = R.id.vault_native_passphrase_open
+    }
+    private val cancel = button(resources.getString(R.string.native_cancel), primary = false) { close() }.apply {
+        id = R.id.vault_native_passphrase_cancel
+        gravity = Gravity.CENTER
     }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var closing = false
@@ -83,11 +89,20 @@ internal class AndroidPassphraseOverlay(
             setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
             insets
         }
-        column.setPadding(dp(24), dp(16), dp(24), dp(32))
+        column.setPadding(dp(24), dp(16), dp(24), dp(16))
         scroll.isSaveEnabled = false
         scroll.isFillViewport = true
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        content.addView(
+            scroll,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f),
+        )
+        actionDock.setPadding(dp(24), dp(12), dp(24), dp(16))
+        content.addView(
+            actionDock,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT),
+        )
+        addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         column.addView(label(resources.getString(R.string.native_passphrase_title), 28f, true))
         column.addView(label(resources.getString(R.string.native_passphrase_body), 16f, false))
         column.addView(fieldLabel(resources.getString(R.string.native_passphrase_field), first), rowParams(24))
@@ -98,11 +113,8 @@ internal class AndroidPassphraseOverlay(
         ), rowParams(16))
         column.addView(confirmation, rowParams(8))
         column.addView(status, rowParams(12))
-        column.addView(submit, rowParams(20))
-        column.addView(button(resources.getString(R.string.native_cancel), primary = false) { close() }.apply {
-            id = R.id.vault_native_passphrase_cancel
-            gravity = Gravity.CENTER
-        }, rowParams(12))
+        actionDock.addView(submit, rowParams(0))
+        actionDock.addView(cancel, rowParams(12))
         updateSubmitEnabled()
     }
 
@@ -247,7 +259,9 @@ internal class AndroidPassphraseOverlay(
         first.editableText.clear()
         confirmation.editableText.clear()
         column.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        actionDock.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         column.removeAllViews()
+        actionDock.removeAllViews()
         fun delivered(cleanup: Result<Unit>) {
             val outcome = if (cleanup.isFailure) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result
             finished = cleanup
