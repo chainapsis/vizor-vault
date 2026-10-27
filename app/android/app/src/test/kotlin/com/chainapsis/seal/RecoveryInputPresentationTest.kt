@@ -55,14 +55,19 @@ class RecoveryInputPresentationTest {
         val fontAssets = repositoryFontAssets()
         check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
             .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
+        var authentications = 0
+        var completions = 0
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
             object : VaultAuthenticator {
                 override fun authenticate(cipher: Cipher, reason: VaultAuthReason, success: (Cipher?) -> Unit,
-                    failure: (VaultFailureCode) -> Unit): AutoCloseable = error("No authentication")
+                    failure: (VaultFailureCode) -> Unit): AutoCloseable {
+                    authentications++
+                    error("No authentication")
+                }
             }, RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
             { error("No custody owner") }, {})
-        val overlay = AndroidPassphraseOverlay(activity, "presentation", coordinator, { true }) {}
+        val overlay = AndroidPassphraseOverlay(activity, "presentation", coordinator, { true }) { completions++ }
         try {
             val fields = descendants(overlay).filterIsInstance<EditText>()
             assertEquals(listOf("Enter passphrase", "Enter it again"), fields.map { it.hint.toString() })
@@ -82,6 +87,54 @@ class RecoveryInputPresentationTest {
             val parent = submit.parent as ViewGroup
             assertTrue(parent.indexOfChild(submit) < parent.indexOfChild(cancel))
             assertEquals(android.view.Gravity.CENTER, cancel.gravity)
+            assertFalse(submit.isEnabled)
+            fields[0].setText("alpha")
+            assertFalse(submit.isEnabled)
+            fields[1].setText("different")
+            assertTrue(submit.isEnabled) // Existing native mismatch policy decides equality.
+            fields[0].editableText.clear()
+            assertFalse(submit.isEnabled)
+            val directSubmit = AndroidPassphraseOverlay::class.java.getDeclaredMethod("submit").apply { isAccessible = true }
+            directSubmit.invoke(overlay)
+            fields[1].onEditorAction(EditorInfo.IME_ACTION_DONE)
+            submit.performClick()
+            assertEquals(0, authentications)
+            assertEquals(0, completions)
+            assertEquals(View.VISIBLE, fields[0].visibility)
+            assertEquals(9, fields[1].length())
+            fields[0].setText(" ")
+            fields[1].setText(" ")
+            assertTrue(submit.isEnabled)
+            fields[1].editableText.clear()
+            assertFalse(submit.isEnabled)
+            directSubmit.invoke(overlay)
+            assertEquals(0, authentications)
+            assertEquals(0, completions)
+
+            // Pending accepted input cannot be submitted again, even with erased controls.
+            AndroidPassphraseOverlay::class.java.getDeclaredField("accepted")
+                .apply { isAccessible = true }.setBoolean(overlay, true)
+            fields.forEach { it.editableText.clear() }
+            AndroidPassphraseOverlay::class.java.getDeclaredMethod("updateSubmitEnabled")
+                .apply { isAccessible = true }.invoke(overlay)
+            assertFalse(submit.isEnabled)
+            directSubmit.invoke(overlay)
+            assertEquals(0, authentications)
+
+            // Retained native input owns a credential retry after the visible fields are erased.
+            AndroidPassphraseOverlay::class.java.getDeclaredMethod("authenticationRetry", VaultFailureCode::class.java)
+                .apply { isAccessible = true }.invoke(overlay, VaultFailureCode.DENIED)
+            fields.forEach { it.editableText.clear() }
+            assertEquals(View.INVISIBLE, fields[0].visibility)
+            assertEquals(View.VISIBLE, submit.visibility)
+            assertTrue(submit.isEnabled)
+            directSubmit.invoke(overlay) // Accepted input is never resubmitted while pending/retrying.
+            assertEquals(0, authentications)
+            assertEquals(0, completions)
+            overlay.close()
+            assertFalse(submit.isEnabled)
+            fields.forEach { it.setText("x") }
+            assertFalse(submit.isEnabled)
         } finally {
             activityController.pause().stop().destroy()
             check(fontAssets.delete())

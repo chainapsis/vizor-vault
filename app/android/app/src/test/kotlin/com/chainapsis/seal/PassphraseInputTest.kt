@@ -23,6 +23,14 @@ class PassphraseInputTest {
         assertTrue(erased.all { it == 0.toByte() })
     }
 
+    @Test fun `space-only input remains a nonempty exact passphrase`() {
+        val input = DirectPassphraseInput.encodeOwned(charArrayOf(' '))
+        try {
+            assertEquals(1, input.length)
+            assertEquals(' '.code.toByte(), input.buffer.get(0))
+        } finally { input.close() }
+    }
+
     @Test fun `malformed surrogate is rejected without replacement encoding`() {
         val chars = charArrayOf('\ud800')
         val failure = runCatching { DirectPassphraseInput.encodeOwned(chars) }.exceptionOrNull()
