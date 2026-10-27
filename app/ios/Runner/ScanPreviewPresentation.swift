@@ -399,7 +399,7 @@ final class IOSScanPreviewPresentation {
     view.contentMode = .scaleAspectFill
     view.isOpaque = false
     view.clipsToBounds = true
-    view.layer.cornerRadius = 16 // SharedScanLayout's HazeRadii.surface.
+    view.layer.cornerRadius = IOSRecoveryStyle.surfaceRadius
     view.isUserInteractionEnabled = false
     view.accessibilityElementsHidden = true
     view.isAccessibilityElement = false

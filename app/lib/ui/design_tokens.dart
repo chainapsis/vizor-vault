@@ -22,9 +22,10 @@ abstract final class HazeSizing {
 }
 
 abstract final class HazeRadii {
-  static const control = 14.0;
   static const surface = 16.0;
   static const pill = 999.0;
+  static const progress = 3.0;
+  static const valueBar = 5.0;
 }
 
 abstract final class HazeType {

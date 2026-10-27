@@ -355,10 +355,10 @@ class HazeScanViewport extends StatelessWidget {
       ),
       const SizedBox(height: HazeSpacing.sm),
       ClipRRect(
-        borderRadius: BorderRadius.circular(HazeRadii.pill),
+        borderRadius: BorderRadius.circular(HazeRadii.progress),
         child: LinearProgressIndicator(
           minHeight: 6,
-          borderRadius: BorderRadius.circular(3),
+          borderRadius: BorderRadius.circular(HazeRadii.progress),
           value: verifying ? 1 : (progress ?? 0).clamp(0, 1),
           color: Theme.of(context).colorScheme.primary,
           backgroundColor: context.raisedSurface,
@@ -483,7 +483,7 @@ class HazeSettingsRow extends StatelessWidget {
     color: Colors.transparent,
     child: InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(HazeRadii.control),
+      borderRadius: BorderRadius.circular(HazeRadii.surface),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: HazeSizing.iconTarget),
         child: Padding(

@@ -139,6 +139,8 @@ final class IOSRetirementViewController: UIViewController {
   }
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    primary.layer.cornerRadius = primary.bounds.height / 2
+    keep.layer.cornerRadius = keep.bounds.height / 2
     if attachedWindow != nil, !finishing,
        attachedWindow !== view.window || attachedScene !== view.window?.windowScene {
       diagnostics?.fail(.cancelWindow); cancel?()
@@ -269,7 +271,8 @@ final class IOSRetirementViewController: UIViewController {
     configuration.title = IOSNativeCopy.retirementAcknowledgment
     configuration.imagePlacement = .leading
     configuration.imagePadding = 12
-    configuration.background.cornerRadius = 14
+    configuration.cornerStyle = .fixed
+    configuration.background.cornerRadius = IOSRecoveryStyle.surfaceRadius
     configuration.background.backgroundColor = .clear
     configuration.contentInsets = NSDirectionalEdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
     acknowledgment.configuration = configuration
@@ -277,7 +280,7 @@ final class IOSRetirementViewController: UIViewController {
     acknowledgment.titleLabel?.adjustsFontForContentSizeCategory = true
     acknowledgment.titleLabel?.numberOfLines = 0
     acknowledgment.titleLabel?.textAlignment = .center
-    acknowledgment.layer.cornerRadius = 14
+    acknowledgment.layer.cornerRadius = IOSRecoveryStyle.surfaceRadius
     acknowledgment.layer.borderWidth = 1
     acknowledgment.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
     column.addArrangedSubview(acknowledgment)
@@ -328,7 +331,7 @@ final class IOSRetirementViewController: UIViewController {
     button.backgroundColor = filled ? IOSRecoveryStyle.buttonFill : .clear
     button.setTitleColor(filled ? IOSRecoveryStyle.buttonInk : IOSRecoveryStyle.heading, for: .normal)
     button.tintColor = IOSRecoveryStyle.heading
-    button.layer.cornerRadius = 14; button.layer.borderWidth = filled ? 0 : 1
+    button.layer.borderWidth = filled ? 0 : 1
     button.layer.borderColor = IOSRecoveryStyle.secondary.resolvedColor(with: traitCollection).cgColor
     button.contentEdgeInsets = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
     button.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true

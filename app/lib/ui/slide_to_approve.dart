@@ -395,9 +395,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                           key: const ValueKey('slide-to-approve-control'),
                           decoration: BoxDecoration(
                             color: context.raisedSurface,
-                            borderRadius: BorderRadius.circular(
-                              _approvalCornerRadius(height),
-                            ),
+                            borderRadius: BorderRadius.circular(height / 2),
                             boxShadow:
                                 _focusNode.hasFocus &&
                                     FocusManager.instance.highlightMode ==
@@ -418,9 +416,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                 : const [],
                           ),
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(
-                              _approvalCornerRadius(height),
-                            ),
+                            borderRadius: BorderRadius.circular(height / 2),
                             child: LayoutBuilder(
                               builder: (context, constraints) {
                                 final travel = math.max(
@@ -560,9 +556,9 @@ class ReviewApprovalDock extends StatelessWidget {
         child: Material(
           key: const ValueKey('review-cancel-request'),
           color: context.raisedSurface,
-          borderRadius: BorderRadius.circular(HazeRadii.control),
+          borderRadius: BorderRadius.circular(HazeRadii.pill),
           child: InkWell(
-            borderRadius: BorderRadius.circular(HazeRadii.control),
+            borderRadius: BorderRadius.circular(HazeRadii.pill),
             onTap: onCancel,
             child: SizedBox.square(
               dimension: HazeSizing.iconTarget,
@@ -606,7 +602,7 @@ class ReviewApprovalDock extends StatelessWidget {
                     const SizedBox(height: HazeSpacing.xxs),
                     LinearProgressIndicator(
                       minHeight: 6,
-                      borderRadius: BorderRadius.circular(3),
+                      borderRadius: BorderRadius.circular(HazeRadii.progress),
                       color: context.seal,
                     ),
                   ],
@@ -677,10 +673,6 @@ double _approvalLabelHeight(BuildContext context, double width, String label) {
 }
 
 final _approvalNumber = RegExp(r'[+-]?\d[\d,]*(?:\.\d+)?');
-
-// Retain the ordinary pill; taller captions need room at their first/last lines.
-double _approvalCornerRadius(double height) =>
-    math.min(height / 2, HazeSizing.action / 2);
 
 String _approvalVisibleLabel(
   BuildContext context,

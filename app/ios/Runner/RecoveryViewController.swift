@@ -945,6 +945,10 @@ final class IOSSecretWordHeader: UIStackView {
   }
   required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
 
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    closeButton.layer.cornerRadius = closeButton.bounds.height / 2
+  }
 }
 
 class IOSPrivateTextField: UITextField {
@@ -1019,6 +1023,7 @@ private final class IOSRecoveryCompletionView: UIView {
 }
 
 enum IOSRecoveryStyle {
+  static let surfaceRadius: CGFloat = 16
   static func role(_ light: UInt32, _ dark: UInt32) -> UIColor {
     UIColor { traits in let rgb = traits.userInterfaceStyle == .dark ? dark : light
       return UIColor(red: CGFloat(rgb >> 16 & 255) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
@@ -1058,7 +1063,7 @@ final class IOSRecoveryButton: UIButton {
     super.init(frame: .zero)
     var configuration = UIButton.Configuration.plain()
     configuration.title = title
-    configuration.background.cornerRadius = 14
+    configuration.cornerStyle = .capsule
     configuration.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
     self.configuration = configuration
     titleLabel?.adjustsFontForContentSizeCategory = true
@@ -1135,7 +1140,7 @@ class IOSSecretWordCell: UIControl {
     self.position = position; self.readWord = readWord; self.activation = activation
     super.init(frame: .zero)
     backgroundColor = IOSRecoveryStyle.base
-    layer.cornerRadius = 6
+    layer.cornerRadius = IOSRecoveryStyle.surfaceRadius
     isAccessibilityElement = true
     accessibilityLabel = label
     accessibilityIdentifier = IOSNativeAccessibilityID.recoveryWord(position + 1)

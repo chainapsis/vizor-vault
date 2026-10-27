@@ -207,7 +207,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     field.restorationIdentifier = nil
     field.borderStyle = .none
     field.backgroundColor = IOSRecoveryStyle.base
-    field.layer.cornerRadius = 12
+    field.layer.cornerRadius = IOSRecoveryStyle.surfaceRadius
     field.clipsToBounds = true
     field.attributedPlaceholder = NSAttributedString(
       string: placeholder,

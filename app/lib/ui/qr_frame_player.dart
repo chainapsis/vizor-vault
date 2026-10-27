@@ -133,9 +133,7 @@ class QrPlaybackControls extends StatelessWidget {
         TextButton.styleFrom(
           minimumSize: const Size.square(HazeSizing.iconTarget),
           padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.xs),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(HazeRadii.control - 4),
-          ),
+          shape: const StadiumBorder(),
         ).copyWith(
           side: WidgetStateProperty.resolveWith(
             (states) =>
@@ -154,7 +152,7 @@ class QrPlaybackControls extends StatelessWidget {
       key: const ValueKey('qr-frame-controls'),
       decoration: BoxDecoration(
         color: context.groupedSurface,
-        borderRadius: BorderRadius.circular(HazeRadii.control),
+        borderRadius: BorderRadius.circular(HazeRadii.surface),
       ),
       padding: const EdgeInsetsDirectional.fromSTEB(
         HazeSpacing.sm,

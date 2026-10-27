@@ -80,7 +80,7 @@ void main() {
         );
         final shape = materials
             .map((material) => material.shape)
-            .whereType<RoundedRectangleBorder>()
+            .whereType<StadiumBorder>()
             .firstWhere((shape) => shape.side != BorderSide.none);
         expect(shape.side.color, expected);
         expect(shape.side.width, 1);

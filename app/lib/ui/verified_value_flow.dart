@@ -437,7 +437,7 @@ class VerifiedRecipient extends StatelessWidget {
                 padding: EdgeInsets.all(compact ? 8 : 12),
                 decoration: BoxDecoration(
                   color: context.groupedSurface,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(HazeRadii.surface),
                 ),
                 child: HazeChunkedValue(
                   address,
@@ -457,7 +457,7 @@ class VerifiedRecipient extends StatelessWidget {
                 ),
                 decoration: BoxDecoration(
                   color: context.groupedSurface,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(HazeRadii.surface),
                 ),
                 child: Text(memo.displayText, textDirection: TextDirection.ltr),
               ),

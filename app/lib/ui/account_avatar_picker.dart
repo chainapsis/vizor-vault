@@ -272,7 +272,7 @@ class _AvatarChoice extends StatelessWidget {
         child: InkWell(
           key: ValueKey('avatar-choice-${avatar.id}'),
           onTap: onTap,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(HazeRadii.surface),
           child: Padding(
             padding: const EdgeInsets.all(6),
             child: wide

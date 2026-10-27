@@ -265,11 +265,11 @@ class SharedScanViewport extends StatelessWidget {
   );
 
   Widget _progress(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(HazeRadii.pill),
+    borderRadius: BorderRadius.circular(HazeRadii.progress),
     child: LinearProgressIndicator(
       key: const ValueKey('shared-scan-progress'),
       minHeight: _sharedScanProgressHeight,
-      borderRadius: BorderRadius.circular(3),
+      borderRadius: BorderRadius.circular(HazeRadii.progress),
       value: verifying ? 1 : (progress ?? 0).clamp(0, 1),
       color: Theme.of(context).colorScheme.primary,
       backgroundColor: context.raisedSurface,
