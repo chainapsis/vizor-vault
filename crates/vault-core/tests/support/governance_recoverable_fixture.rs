@@ -29,8 +29,8 @@ pub const FIXTURES: [Fixture; 8] = [
 ];
 
 pub fn request(f: &fixtures::Fixture) -> SigningRoundRequest {
-    let context = fixtures::paired(f);
-    let account = &context.paired_account().base_account;
+    let context = fixtures::account(f);
+    let account = context.account_export();
     let children: Vec<_> = (0..f.pczts.len())
         .map(|index| {
             let mut id = [0x63; 32];

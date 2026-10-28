@@ -6,14 +6,14 @@ use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use vault_core::{
-    governance::{CONTEXT_KEY, GovernanceContext, PaddingOpening, RealNoteOpening},
+    governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key},
     native_operation::{NativeSigningRoundLimits, SigningRoundFinishError},
     native_vault::{VaultDraft, VaultMaterial, VaultSigningRoundFinishError},
+    signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningPurpose},
     spend_v2::SpendPolicyV2,
-    transparent_operation::TransparentOperationContext,
 };
-use vault_protocol::Message;
+use vault_protocol::{Message, UrMessageType};
 
 #[path = "support/governance_fixture.rs"]
 mod fixtures;
@@ -29,13 +29,10 @@ fn limits() -> NativeSigningRoundLimits {
 fn restore(f: &fixtures::Fixture) -> VaultMaterial {
     let mut words = [0; 24];
     words[23] = 102; // The public zero-entropy vector ends with "art".
-    VaultDraft::restore_for_network(
-        &words,
-        fixtures::paired(f).paired_account().base_account.network,
-    )
-    .unwrap()
-    .complete_restore()
-    .unwrap()
+    VaultDraft::restore_for_network(&words, fixtures::account(f).account_export().network)
+        .unwrap()
+        .complete_restore()
+        .unwrap()
 }
 
 #[test]
@@ -63,21 +60,15 @@ fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed
     }
     for (f, old) in recoverable::FIXTURES.iter().zip(&fixtures::FIXTURES) {
         let material = restore(f);
-        let pairing = material
-            .account_pairing_envelope(material.paired_account_export().unwrap())
-            .unwrap();
-        let Message::AccountPairingEnvelopeV1(current_expected) =
-            Message::decode(f.pairing).unwrap()
+        let export = material.account_export().unwrap();
+        let Message::AccountExport(current_expected) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), f.pairing).unwrap()
         else {
-            panic!("frozen recoverable pairing")
+            panic!("frozen recoverable account export")
         };
         assert_eq!(
-            Message::AccountPairingEnvelopeV1(Box::new(pairing))
-                .encode()
-                .unwrap(),
-            Message::AccountPairingEnvelopeV1(current_expected)
-                .encode()
-                .unwrap()
+            Message::AccountExport(export).encode().unwrap(),
+            Message::AccountExport(current_expected).encode().unwrap()
         );
         assert_ne!(f.pairing, old.pairing);
     }
@@ -112,7 +103,7 @@ fn restored_fresh_material_signs_every_actual_producer_bundle_and_original_pczt(
         .unwrap();
         let completed = fresh.finish_signing_round(operation, &lease).unwrap();
         let verified =
-            rounds::prepare_round_zero(identity.transparent_operation(), policy, request, limits())
+            rounds::prepare_round_zero(identity.signing_account(), policy, request, limits())
                 .unwrap();
         verified
             .verify_response(completed.canonical_response())

@@ -247,7 +247,6 @@ pub fn validate_transparent_inputs(
             || !input.sha256_preimages.is_empty()
             || !input.hash160_preimages.is_empty()
             || !input.hash256_preimages.is_empty()
-            || !input.proprietary.is_empty()
         {
             return Err(TransparentInputError::UnexpectedInputMetadata(index));
         }
@@ -749,7 +748,7 @@ pub(crate) fn with_public_fixture_transparent_input(
 mod tests {
     use super::*;
     use pczt::roles::redactor::Redactor;
-    use vault_protocol::Message;
+    use vault_protocol::{Message, UrMessageType};
 
     thread_local! {
         static SIGNATURE_DROPS: std::cell::Cell<(usize, usize)> = const {
@@ -767,9 +766,6 @@ mod tests {
     const ACCOUNT: &[u8] = include_bytes!(
         "../../vault-mobile/test-fixtures/linked-tex-native-vault/account-export.cbor"
     );
-    const EXTENSION: &[u8] = include_bytes!(
-        "../../vault-mobile/test-fixtures/linked-tex-native-vault/tex-account-extension.cbor"
-    );
     const PAYMENT: &[u8] = include_bytes!(
         "../../vault-mobile/test-fixtures/linked-tex-native-vault/payment-signer.pczt"
     );
@@ -778,31 +774,15 @@ mod tests {
     );
 
     fn fixture() -> (NetworkId, Pczt, AccountContext, TransparentAccountContext) {
-        let Message::AccountExport(export) = Message::decode(ACCOUNT).unwrap() else {
+        let Message::AccountExport(export) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT).unwrap()
+        else {
             panic!("account export fixture");
         };
-        let Message::TexAccountExtension(extension) = Message::decode(EXTENSION).unwrap() else {
-            panic!("transparent account fixture");
-        };
-        assert_eq!(export.network, extension.network);
-        assert_eq!(export.account_index, extension.account_index);
-        assert_eq!(
-            export.account_commitment,
-            extension.ordinary_account_commitment
-        );
-        let ordinary = AccountContext::from_ufvk(
-            export.network,
-            &export.canonical_ufvk,
-            export.account_commitment,
-        )
-        .unwrap();
-        let context = TransparentAccountContext::new(
-            &ordinary,
-            export.account_index,
-            *export.seed_fingerprint.as_bytes(),
-            extension.transparent_account_pubkey,
-        )
-        .unwrap();
+        let signing =
+            crate::signing_account::SigningAccountContext::from_account_export(&export).unwrap();
+        let ordinary = signing.account_context().clone();
+        let context = signing.transparent_context().clone();
         (
             export.network,
             Pczt::parse(PAYMENT).unwrap(),
@@ -960,7 +940,6 @@ mod tests {
     #[test]
     fn selected_seed_verification_covers_both_networks_and_rejects_a_foreign_t_context() {
         use crate::native_vault::VaultDraft;
-        use vault_protocol::AccountPairingEnvelopeV1;
         use zeroize::Zeroizing;
 
         let seed = bip39::Mnemonic::from_entropy(&[0u8; 32])
@@ -979,14 +958,13 @@ mod tests {
                     .map(|position| words[position as usize]),
             );
             let vault = vault.confirm(answers.as_slice()).unwrap();
-            let account = vault.paired_account_export().unwrap();
-            let pairing = AccountPairingEnvelopeV1::new(account.clone()).unwrap();
-            let ordinary = AccountContext::from_pairing_envelope(&pairing).unwrap();
+            let account = vault.account_export().unwrap();
+            let ordinary = AccountContext::from_account_export(&account).unwrap();
             let context = TransparentAccountContext::new(
                 &ordinary,
                 account.account_index,
                 *account.seed_fingerprint.as_bytes(),
-                ordinary.transparent_account_pubkey().unwrap(),
+                ordinary.transparent_account_pubkey(),
             )
             .unwrap();
             context.verify_selected_seed(&ordinary, &seed).unwrap();
@@ -1000,14 +978,13 @@ mod tests {
                     .map(|position| foreign_words[position as usize]),
             );
             let foreign_vault = foreign_vault.confirm(foreign_answers.as_slice()).unwrap();
-            let foreign_account = foreign_vault.paired_account_export().unwrap();
-            let foreign_pairing = AccountPairingEnvelopeV1::new(foreign_account.clone()).unwrap();
-            let foreign_ordinary = AccountContext::from_pairing_envelope(&foreign_pairing).unwrap();
+            let foreign_account = foreign_vault.account_export().unwrap();
+            let foreign_ordinary = AccountContext::from_account_export(&foreign_account).unwrap();
             let substituted = TransparentAccountContext::new(
                 &ordinary,
                 account.account_index,
                 *foreign_account.seed_fingerprint.as_bytes(),
-                foreign_ordinary.transparent_account_pubkey().unwrap(),
+                foreign_ordinary.transparent_account_pubkey(),
             )
             .unwrap();
             assert_eq!(

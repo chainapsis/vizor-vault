@@ -70,9 +70,7 @@ pub struct SigningAccountContext {
 impl SigningAccountContext {
     pub fn from_account_export(export: &AccountExport) -> Result<Self, Error> {
         let account = AccountContext::from_account_export(export)?;
-        let transparent_account_pubkey = account.transparent_account_pubkey().ok_or_else(|| {
-            Error::InvalidAccountContext("transparent account context is unavailable".to_owned())
-        })?;
+        let transparent_account_pubkey = account.transparent_account_pubkey();
         let transparent = TransparentAccountContext::new(
             &account,
             export.account_index,

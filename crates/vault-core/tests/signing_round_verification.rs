@@ -14,18 +14,18 @@ use vault_core::signing_round_capacity_fixture::{
     SigningRoundCapacityShape, signing_round_capacity_fixture,
 };
 use vault_core::{
-    AccountPairingEnvelopeV1, NetworkId,
+    NetworkId,
+    signing_account::SigningAccountContext,
     signing_round_verification::{
         CustodyFreeVerifiedPrefix, SigningRoundLimits, SigningRoundPrepareError,
         SigningRoundVerificationError, prepare_round_continuation, prepare_round_zero,
     },
     spend_v2::SpendPolicyV2,
-    transparent_operation::TransparentOperationContext,
 };
 #[cfg(feature = "test-authorization")]
 use vault_protocol::UrFragmentEncoder;
 use vault_protocol::{
-    Message, RequestId, ReviewHash, SigningRequest, SigningResponse,
+    AccountExport, Message, RequestId, ReviewHash, SigningRequest, SigningResponse, UrMessageType,
     logical_manifest::{
         LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
         LogicalSigningManifest,
@@ -73,13 +73,15 @@ fn read(path: impl AsRef<Path>) -> Vec<u8> {
     fs::read(path).expect("accepted signing-round fixture")
 }
 
-fn pairing(case: &Path) -> AccountPairingEnvelopeV1 {
-    let Message::AccountPairingEnvelopeV1(pairing) =
-        Message::decode(&read(case.join("account-pairing.cbor"))).expect("canonical pairing")
-    else {
-        panic!("pairing fixture kind");
+fn account_export(case: &Path) -> AccountExport {
+    let Message::AccountExport(export) = Message::decode_for_ur_type(
+        UrMessageType::Account.as_str(),
+        &read(case.join("account-pairing.cbor")),
+    )
+    .expect("canonical account export") else {
+        panic!("account export fixture kind");
     };
-    *pairing
+    export
 }
 
 fn limits(case: &Path) -> SigningRoundLimits {
@@ -104,9 +106,9 @@ struct CaseResult {
 fn verify_case(case_name: &str) -> CaseResult {
     let case = fixture_root().join(case_name);
     let metadata: Value = serde_json::from_slice(&read(case.join("case.json"))).unwrap();
-    let account_pairing = pairing(&case);
-    let context = TransparentOperationContext::from_pairing(&account_pairing).unwrap();
-    let policy = SpendPolicyV2::provisional(account_pairing.base_account.network);
+    let account_pairing = account_export(&case);
+    let context = SigningAccountContext::from_account_export(&account_pairing).unwrap();
+    let policy = SpendPolicyV2::provisional(account_pairing.network);
     let limits = limits(&case);
     let round_count = metadata["roundCount"].as_u64().unwrap() as usize;
     let mut prior: Option<Arc<CustodyFreeVerifiedPrefix>> = None;
@@ -213,9 +215,9 @@ fn captured_member_review_hashes_match_bound_response_children() {
     verify_inventory();
     for case_name in CASES {
         let case = fixture_root().join(case_name);
-        let account_pairing = pairing(&case);
-        let context = TransparentOperationContext::from_pairing(&account_pairing).unwrap();
-        let policy = SpendPolicyV2::provisional(account_pairing.base_account.network);
+        let account_pairing = account_export(&case);
+        let context = SigningAccountContext::from_account_export(&account_pairing).unwrap();
+        let policy = SpendPolicyV2::provisional(account_pairing.network);
         let limits = limits(&case);
         let metadata: Value = serde_json::from_slice(&read(case.join("case.json"))).unwrap();
         let round_count = metadata["roundCount"].as_u64().unwrap() as usize;
@@ -294,9 +296,9 @@ fn captured_continuations_preserve_manifest_graph_and_prefix() {
 fn captured_request_facts_are_descriptive_and_request_bound() {
     for case_name in CASES {
         let case = fixture_root().join(case_name);
-        let pairing = pairing(&case);
+        let pairing = account_export(&case);
         assert_eq!(
-            pairing.base_account.network,
+            pairing.network,
             if case_name.starts_with("mainnet/") {
                 NetworkId::Mainnet
             } else {
@@ -305,16 +307,13 @@ fn captured_request_facts_are_descriptive_and_request_bound() {
         );
         let request =
             SigningRoundRequest::decode(&read(case.join("rounds/000-request.cbor"))).unwrap();
-        assert_eq!(
-            request.account_commitment(),
-            pairing.base_account.account_commitment
-        );
+        assert_eq!(request.account_commitment(), pairing.account_commitment);
         assert_eq!(request.round_index(), 0);
         assert!(!request.children().is_empty());
-        let context = TransparentOperationContext::from_pairing(&pairing).unwrap();
+        let context = SigningAccountContext::from_account_export(&pairing).unwrap();
         let prepared = prepare_round_zero(
             &context,
-            SpendPolicyV2::provisional(pairing.base_account.network),
+            SpendPolicyV2::provisional(pairing.network),
             request,
             limits(&case),
         )
@@ -332,8 +331,8 @@ fn captured_request_facts_are_descriptive_and_request_bound() {
 #[test]
 fn response_mutations_reach_the_intended_verification_layer() {
     let case = fixture_root().join("testnet/base-ordinary-ironwood");
-    let initial_pairing = pairing(&case);
-    let context = TransparentOperationContext::from_pairing(&initial_pairing).unwrap();
+    let initial_pairing = account_export(&case);
+    let context = SigningAccountContext::from_account_export(&initial_pairing).unwrap();
     let request = SigningRoundRequest::decode(&read(case.join("rounds/000-request.cbor"))).unwrap();
     let prepared = prepare_round_zero(
         &context,
@@ -542,9 +541,9 @@ fn response_mutations_reach_the_intended_verification_layer() {
     ));
 
     let transparent = fixture_root().join("testnet/base-owned-transparent-two-round");
-    let transparent_pairing = pairing(&transparent);
+    let transparent_pairing = account_export(&transparent);
     let transparent_context =
-        TransparentOperationContext::from_pairing(&transparent_pairing).unwrap();
+        SigningAccountContext::from_account_export(&transparent_pairing).unwrap();
     let policy = SpendPolicyV2::provisional(NetworkId::Testnet);
     let first_request =
         SigningRoundRequest::decode(&read(transparent.join("rounds/000-request.cbor"))).unwrap();
@@ -636,8 +635,8 @@ fn response_mutations_reach_the_intended_verification_layer() {
 #[test]
 fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
     let case = fixture_root().join("testnet/base-independent-two-round");
-    let independent_pairing = pairing(&case);
-    let context = TransparentOperationContext::from_pairing(&independent_pairing).unwrap();
+    let independent_pairing = account_export(&case);
+    let context = SigningAccountContext::from_account_export(&independent_pairing).unwrap();
     let policy = SpendPolicyV2::provisional(NetworkId::Testnet);
     let first = SigningRoundRequest::decode(&read(case.join("rounds/000-request.cbor"))).unwrap();
     let prepared = prepare_round_zero(&context, policy, first, limits(&case)).unwrap();
@@ -683,8 +682,8 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
     assert_eq!(prior.digest(), prior_digest);
 
     let foreign_case = fixture_root().join("testnet/nfkd-hidden-owned-transparent-two-round");
-    let foreign_pairing = pairing(&foreign_case);
-    let foreign_context = TransparentOperationContext::from_pairing(&foreign_pairing).unwrap();
+    let foreign_pairing = account_export(&foreign_case);
+    let foreign_context = SigningAccountContext::from_account_export(&foreign_pairing).unwrap();
     let foreign_first =
         SigningRoundRequest::decode(&read(foreign_case.join("rounds/000-request.cbor"))).unwrap();
     let foreign_verified = prepare_round_zero(
@@ -762,8 +761,8 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
     ));
 
     let ordinary = fixture_root().join("testnet/base-ordinary-ironwood");
-    let ordinary_pairing = pairing(&ordinary);
-    let ordinary_context = TransparentOperationContext::from_pairing(&ordinary_pairing).unwrap();
+    let ordinary_pairing = account_export(&ordinary);
+    let ordinary_context = SigningAccountContext::from_account_export(&ordinary_pairing).unwrap();
     let ordinary_round =
         SigningRoundRequest::decode(&read(ordinary.join("rounds/000-request.cbor"))).unwrap();
     let original = ordinary_round.children()[0].request().clone();
@@ -806,8 +805,8 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
     ));
 
     let dependent = fixture_root().join("testnet/base-owned-transparent-two-round");
-    let account_pairing = pairing(&dependent);
-    let context = TransparentOperationContext::from_pairing(&account_pairing).unwrap();
+    let account_pairing = account_export(&dependent);
+    let context = SigningAccountContext::from_account_export(&account_pairing).unwrap();
     let original_first =
         SigningRoundRequest::decode(&read(dependent.join("rounds/000-request.cbor"))).unwrap();
     let original_manifest = original_first.manifest().unwrap();
@@ -955,9 +954,9 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
         vec![first.children()[0].clone(), second.children()[0].clone()],
     )
     .unwrap();
-    let independent_pairing = pairing(&independent);
+    let independent_pairing = account_export(&independent);
     let independent_context =
-        TransparentOperationContext::from_pairing(&independent_pairing).unwrap();
+        SigningAccountContext::from_account_export(&independent_pairing).unwrap();
     let generous = [64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64];
     let mut exact = [0; 6];
     for (index, value) in exact.iter_mut().enumerate() {
@@ -1004,7 +1003,7 @@ fn round_limits_from(values: [usize; 6]) -> SigningRoundLimits {
 }
 
 fn minimum_accepted_limit(
-    context: &TransparentOperationContext,
+    context: &SigningAccountContext,
     policy: SpendPolicyV2,
     request: &SigningRoundRequest,
     generous: [usize; 6],

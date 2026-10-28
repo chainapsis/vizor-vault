@@ -913,14 +913,11 @@ mod tests {
         },
     };
 
-    use crate::{
-        spend_v2::{SpendPolicyV2, SpendScopeV2, validate_spend_v2},
-        transparent_operation::ValidatedTransparentOperation,
-    };
+    use crate::spend_v2::{SpendPolicyV2, SpendScopeV2, validate_spend_v2};
 
     use super::*;
     use crate::verified_graph::tests::{
-        LoadedFixture, derive_edges, load_fixture, load_transparent_operation,
+        LoadedFixture, ValidatedRoundFixture, derive_edges, load_fixture, load_round_fixture,
     };
 
     struct C2Shape {
@@ -1503,12 +1500,12 @@ mod tests {
     }
 
     fn transparent_graph() -> (
-        ValidatedTransparentOperation,
-        ValidatedTransparentOperation,
+        ValidatedRoundFixture,
+        ValidatedRoundFixture,
         LogicalSigningManifest,
     ) {
-        let linked = load_transparent_operation("linked-ordinary-transparent-parent-testnet");
-        let independent = load_transparent_operation("ordinary-transparent-external-testnet");
+        let linked = load_round_fixture("linked-ordinary-transparent-parent-testnet");
+        let independent = load_round_fixture("ordinary-transparent-external-testnet");
         assert_eq!(linked.members().len(), 2);
         assert_eq!(independent.members().len(), 1);
         let refs = linked

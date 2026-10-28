@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{
-    Message, NetworkId, PoolId, ReviewHash, SigningRequest,
+    Message, NetworkId, PoolId, ReviewHash, SigningRequest, UrMessageType,
     logical_manifest::{
         LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
         LogicalSigningManifest,
@@ -317,27 +317,34 @@ fn public_bip39_vault_completes_all_retained_native_producer_rounds() {
             Some("00".repeat(32).as_str())
         );
 
-        let Message::AccountPairingEnvelopeV1(pairing) =
-            Message::decode(&read_bound(&root, &manifest, "account")).unwrap()
-        else {
-            panic!("{} pairing shape", case.fixture)
+        let Message::AccountExport(export) = Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            &read_bound(&root, &manifest, "account"),
+        )
+        .unwrap() else {
+            panic!("{} account shape", case.fixture)
         };
-        let Message::SigningRequest(request) =
-            Message::decode(&read_bound(&root, &manifest, "request")).unwrap()
-        else {
+        let Message::SigningRequest(request) = Message::decode_for_ur_type(
+            UrMessageType::SignRequest.as_str(),
+            &read_bound(&root, &manifest, "request"),
+        )
+        .unwrap() else {
             panic!("{} request shape", case.fixture)
         };
         let material = public_vault(case.network);
         let identity = material.process_viewing_identity().unwrap();
-        assert_eq!(identity.paired_account().network(), case.network);
         assert_eq!(
-            identity.paired_account().account_commitment(),
-            pairing.base_account.account_commitment
+            identity.signing_account().account_export().network,
+            case.network
         );
         assert_eq!(
-            request.account_commitment,
-            pairing.base_account.account_commitment
+            identity
+                .signing_account()
+                .account_export()
+                .account_commitment,
+            export.account_commitment
         );
+        assert_eq!(request.account_commitment, export.account_commitment);
 
         let prepared = identity
             .prepare_signing_round_zero(
@@ -358,9 +365,11 @@ fn public_bip39_vault_preserves_finish_resource_classification() {
         .join("testnet-ordinary");
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
-    let Message::SigningRequest(request) =
-        Message::decode(&read_bound(&root, &manifest, "request")).unwrap()
-    else {
+    let Message::SigningRequest(request) = Message::decode_for_ur_type(
+        UrMessageType::SignRequest.as_str(),
+        &read_bound(&root, &manifest, "request"),
+    )
+    .unwrap() else {
         panic!("testnet-ordinary request shape")
     };
     let material = public_vault(NetworkId::Testnet);
@@ -401,80 +410,33 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
         manifest["producer_manifest"]["mnemonic_entropy_hex"].as_str(),
         Some("00".repeat(32).as_str())
     );
-    let Message::AccountPairingEnvelopeV1(pairing) =
-        Message::decode(&read_bound(&root, &manifest, "account.cbor")).unwrap()
-    else {
-        panic!("linked pairing shape")
+    let Message::AccountExport(export) = Message::decode_for_ur_type(
+        UrMessageType::Account.as_str(),
+        &read_bound(&root, &manifest, "account.cbor"),
+    )
+    .unwrap() else {
+        panic!("linked account shape")
     };
-    let Message::TransparentOperationRequest(linked) =
-        Message::decode(&read_bound(&root, &manifest, "request.cbor")).unwrap()
-    else {
+    let Message::SigningRoundRequest(request) = Message::decode_for_ur_type(
+        UrMessageType::RoundRequest.as_str(),
+        &read_bound(&root, &manifest, "request.cbor"),
+    )
+    .unwrap() else {
         panic!("linked request shape")
     };
-    assert_eq!(linked.transactions.len(), 2);
+    let request = *request;
+    assert_eq!(request.children().len(), 2);
     let material = public_vault(NetworkId::Testnet);
     let identity = material.process_viewing_identity().unwrap();
     assert_eq!(
-        identity.paired_account().account_commitment(),
-        pairing.base_account.account_commitment
+        identity
+            .signing_account()
+            .account_export()
+            .account_commitment,
+        export.account_commitment
     );
-    assert_eq!(
-        linked.account_commitment,
-        pairing.base_account.account_commitment
-    );
-
-    let children = linked
-        .transactions
-        .iter()
-        .map(|transaction| {
-            SigningRequest::new(
-                transaction.request_id,
-                linked.network,
-                linked.account_commitment,
-                transaction.pczt().to_vec(),
-            )
-            .unwrap()
-        })
-        .collect::<Vec<_>>();
-    let manifest_children = children
-        .iter()
-        .enumerate()
-        .map(|(ordinal, child)| {
-            LogicalManifestChild::new(
-                u32::try_from(ordinal).unwrap(),
-                child.request_id,
-                child.request_digest,
-            )
-        })
-        .collect::<Vec<_>>();
-    let edge = linked.edge.expect("linked edge");
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new(*linked.operation_id.as_bytes()),
-        linked.network,
-        linked.account_commitment,
-        manifest_children,
-        vec![LogicalManifestRound::new(0, 0, 2)],
-        vec![LogicalManifestEdge::new(
-            0,
-            PoolId::Transparent,
-            edge.parent_output_index,
-            1,
-            PoolId::Transparent,
-            edge.child_input_index,
-        )],
-    )
-    .unwrap();
-    let request = SigningRoundRequest::round_zero(
-        manifest,
-        children
-            .into_iter()
-            .enumerate()
-            .map(|(ordinal, child)| {
-                SigningRoundRequestChild::new(u32::try_from(ordinal).unwrap(), child)
-            })
-            .collect(),
-    )
-    .unwrap();
+    assert_eq!(request.account_commitment(), export.account_commitment);
+    let edge = request.manifest().unwrap().edges()[0].clone();
     let prepared = identity
         .prepare_signing_round_zero(
             SpendPolicyV2::provisional(NetworkId::Testnet),
@@ -501,7 +463,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     };
     assert_eq!(intermediate.parent_ordinal(), 0);
     assert_eq!(intermediate.pool(), PoolId::Transparent);
-    assert_eq!(intermediate.action_index(), edge.parent_output_index);
+    assert_eq!(intermediate.action_index(), edge.parent_output_index());
     assert_eq!(intermediate.value_zat(), 110_000);
     let completed = assert_complete_response(material, prepared);
     assert_eq!(completed.response().children().len(), 2);
@@ -540,29 +502,25 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
             .join(fixture);
         let descriptor: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
-        let Message::TransparentOperationRequest(linked) =
-            Message::decode(&read_bound(&root, &descriptor, "request.cbor")).unwrap()
-        else {
+        let Message::SigningRoundRequest(linked) = Message::decode_for_ur_type(
+            UrMessageType::RoundRequest.as_str(),
+            &read_bound(&root, &descriptor, "request.cbor"),
+        )
+        .unwrap() else {
             panic!("{fixture} request shape")
         };
+        let linked = *linked;
         let requests = linked
-            .transactions
+            .children()
             .iter()
-            .map(|transaction| {
-                SigningRequest::new(
-                    transaction.request_id,
-                    linked.network,
-                    linked.account_commitment,
-                    transaction.pczt().to_vec(),
-                )
-                .unwrap()
-            })
+            .map(|child| child.request().clone())
             .collect::<Vec<_>>();
-        let edge = linked.edge.unwrap();
+        let source_manifest = linked.manifest().unwrap();
+        let edge = source_manifest.edges()[0].clone();
         let manifest = LogicalSigningManifest::new(
-            LogicalOperationId::new(*linked.operation_id.as_bytes()),
-            linked.network,
-            linked.account_commitment,
+            source_manifest.operation_id(),
+            linked.network(),
+            linked.account_commitment(),
             requests
                 .iter()
                 .enumerate()
@@ -581,10 +539,10 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
             vec![LogicalManifestEdge::new(
                 0,
                 PoolId::Transparent,
-                edge.parent_output_index,
+                edge.parent_output_index(),
                 1,
                 PoolId::Transparent,
-                edge.child_input_index,
+                edge.child_input_index(),
             )],
         )
         .unwrap();
@@ -593,10 +551,10 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
             vec![SigningRoundRequestChild::new(0, requests[0].clone())],
         )
         .unwrap();
-        let material = public_vault(linked.network);
+        let material = public_vault(linked.network());
         let identity = material.process_viewing_identity().unwrap();
         let result = identity.prepare_signing_round_zero(
-            SpendPolicyV2::provisional(linked.network),
+            SpendPolicyV2::provisional(linked.network()),
             round_zero,
             limits(),
         );
@@ -607,9 +565,9 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
         if fixture == "linked-ordinary-shielded-parent-testnet" {
             let round_zero = SigningRoundRequest::round_zero(
                 LogicalSigningManifest::new(
-                    LogicalOperationId::new(*linked.operation_id.as_bytes()),
-                    linked.network,
-                    linked.account_commitment,
+                    source_manifest.operation_id(),
+                    linked.network(),
+                    linked.account_commitment(),
                     requests
                         .iter()
                         .enumerate()
@@ -628,10 +586,10 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
                     vec![LogicalManifestEdge::new(
                         0,
                         PoolId::Transparent,
-                        edge.parent_output_index,
+                        edge.parent_output_index(),
                         1,
                         PoolId::Transparent,
-                        edge.child_input_index,
+                        edge.child_input_index(),
                     )],
                 )
                 .unwrap(),
@@ -641,7 +599,7 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
             skip_next_prepare_future_parent_guard_for_test();
             let prepared = identity
                 .prepare_signing_round_zero(
-                    SpendPolicyV2::provisional(linked.network),
+                    SpendPolicyV2::provisional(linked.network()),
                     round_zero,
                     limits(),
                 )

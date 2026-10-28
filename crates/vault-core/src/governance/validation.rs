@@ -20,14 +20,14 @@ use zcash_protocol::{
 use zeroize::Zeroizing;
 use zip32::ChildIndex;
 
-use super::{CONTEXT_KEY, GovernanceBindings, GovernanceContext, GovernanceError};
+use super::{GovernanceBindings, GovernanceContext, GovernanceError, context_key};
 use crate::{
     ReviewNetwork,
     bounded::{self, PcztPurpose},
     coin_type, custom, decode_global, network_params, orchard_only_address,
+    signing_account::SigningAccountContext,
     spend_v2::{ReviewPoolV2, SignatureLocationV2, SpendPolicyV2},
     transaction_effect_hash,
-    transparent_operation::TransparentOperationContext,
 };
 
 const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/voting-delegation-review/v1\0";
@@ -164,10 +164,10 @@ impl ValidatedVotingDelegation {
     #[cfg(feature = "native-vault")]
     pub(crate) fn revalidate(
         self,
-        context: &TransparentOperationContext,
+        context: &SigningAccountContext,
         signing: &crate::native_vault::FreshVaultSigningContext,
     ) -> Result<Self, GovernanceValidationError> {
-        if !signing.verify_operation_context(context) {
+        if !signing.verify_signing_account(context) {
             return Err(GovernanceValidationError::Account);
         }
         let fresh = validate_delegation(context, self.policy, &self.request)?;
@@ -230,18 +230,18 @@ impl ValidatedVotingDelegation {
 }
 
 pub fn validate_delegation(
-    context: &TransparentOperationContext,
+    context: &SigningAccountContext,
     policy: SpendPolicyV2,
     request: &SigningRequest,
 ) -> Result<ValidatedVotingDelegation, GovernanceValidationError> {
     policy
         .validate()
         .map_err(|_| GovernanceValidationError::Resource)?;
-    let paired = context.paired_account();
-    if paired.base_account.account_index != 0
+    let export = context.account_export();
+    if export.account_index != 0
         || request.network != policy.network
-        || request.network != paired.base_account.network
-        || request.account_commitment != paired.base_account.account_commitment
+        || request.network != export.network
+        || request.account_commitment != export.account_commitment
     {
         return Err(GovernanceValidationError::Account);
     }
@@ -270,7 +270,7 @@ pub fn validate_delegation(
     let value = pczt
         .global()
         .proprietary()
-        .get(CONTEXT_KEY)
+        .get(context_key())
         .ok_or(GovernanceValidationError::Context)?;
     let witness =
         GovernanceContext::decode(value).map_err(|_| GovernanceValidationError::Context)?;
@@ -380,7 +380,7 @@ pub fn validate_delegation(
                 .zip32_derivation()
                 .as_ref()
                 .ok_or_else(|| custom("governance derivation"))?;
-            if path.seed_fingerprint() != paired.base_account.seed_fingerprint.as_bytes()
+            if path.seed_fingerprint() != export.seed_fingerprint.as_bytes()
                 || path.derivation_path().as_slice()
                     != [
                         ChildIndex::hardened(32),

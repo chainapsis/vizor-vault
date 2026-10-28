@@ -5,11 +5,11 @@ use crate::{
     governance::{
         GovernanceReview, GovernanceValidationError, ValidatedVotingDelegation, validate_delegation,
     },
+    signing_account::SigningAccountContext,
     spend_v2::{
         SignatureLocationV2, SpendError, SpendPolicyV2, SpendReviewV2, SpendScopeV2,
         ValidatedSpendV2, verify_spend_v2_response,
     },
-    transparent_operation::TransparentOperationContext,
 };
 use vault_protocol::{ReviewHash, SigningRequest, SigningResponse};
 
@@ -61,7 +61,7 @@ impl MemberError {
 
 impl ValidatedSigningMember {
     pub(crate) fn validate(
-        context: &TransparentOperationContext,
+        context: &SigningAccountContext,
         policy: SpendPolicyV2,
         request: &SigningRequest,
     ) -> Result<Self, MemberError> {
@@ -174,7 +174,7 @@ impl ValidatedSigningMember {
     #[cfg(feature = "native-vault")]
     pub(crate) fn revalidate(
         self,
-        context: &TransparentOperationContext,
+        context: &SigningAccountContext,
         signing: &crate::native_vault::FreshVaultSigningContext,
     ) -> Result<RevalidatedSigningMember, MemberError> {
         match self {

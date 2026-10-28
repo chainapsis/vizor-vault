@@ -467,7 +467,7 @@ fn search_branch<K: IncomingViewingKey>(
     Ok(false)
 }
 
-/// The caller supplies the selected `paired_account()` authority; this function
+/// The caller supplies the selected semantic account authority; this function
 /// never selects another context or exports a UFVK. Required transparent material
 /// prevents an Orchard-only fallback, while the adapter owns pairing/session identity.
 /// Uses only public viewing data. The callback checks cancellation/current
@@ -488,10 +488,7 @@ pub fn verify_address(
     }
     let parsed = parse(encoded).map_err(|_| AddressCheckError::NotAdmitted)?;
     // The paired account is mandatory even when a receiver needs no T search.
-    let public_key = account
-        .transparent_account_pubkey
-        .as_ref()
-        .ok_or(AddressCheckError::Unavailable)?;
+    let public_key = &account.transparent_account_pubkey;
     let mut evidence = AddressEvidence {
         kind: parsed.kind,
         active_network: account.network.into(),

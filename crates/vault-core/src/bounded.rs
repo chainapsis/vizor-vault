@@ -703,19 +703,26 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for ProprietaryMap<'_, A> {
         check_len::<A::Error>(self.seen, self.state)?;
         self.governance_value = false;
         self.one_time_value = false;
-        if key.starts_with(crate::one_time_spend::KEY) {
-            if self.global || key != crate::one_time_spend::KEY || self.one_time_seen {
+        let reserved_prefix = vault_protocol::reserved_pczt_prefix();
+        if key == vault_protocol::one_time_ivk_key() {
+            if self.global || self.one_time_seen {
                 return Err(de::Error::custom("invalid one-time input metadata"));
             }
             self.one_time_seen = true;
             self.one_time_value = true;
         }
-        if key.starts_with(crate::governance::RESERVED_NAMESPACE) {
-            if !self.global || key != crate::governance::CONTEXT_KEY || self.governance_seen {
+        if key == vault_protocol::governance_key() {
+            if !self.global || self.governance_seen {
                 return Err(de::Error::custom("invalid reserved PCZT metadata"));
             }
             self.governance_seen = true;
             self.governance_value = true;
+        }
+        if key.starts_with(reserved_prefix)
+            && key != vault_protocol::one_time_ivk_key()
+            && key != vault_protocol::governance_key()
+        {
+            return Err(de::Error::custom("unknown reserved PCZT metadata"));
         }
         seed.deserialize(serde::de::value::StringDeserializer::<A::Error>::new(key))
             .map(Some)
@@ -1019,7 +1026,7 @@ mod tests {
         for (branch, version) in [(BranchId::Nu6, 1), (BranchId::Nu6_3, 2)] {
             let bytes = global_metadata(
                 branch,
-                &[(crate::governance::CONTEXT_KEY, governance_value())],
+                &[(crate::governance::context_key(), governance_value())],
             );
             assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), version);
             assert_eq!(
@@ -1032,12 +1039,14 @@ mod tests {
 
     #[test]
     fn governance_raw_preflight_rejects_duplicates_before_upstream_map_collapse() {
-        let alternate = "vizor-vault:governancf";
-        let key = crate::governance::CONTEXT_KEY;
+        let key = crate::governance::context_key();
+        let mut alternate = key.to_owned();
+        let last = alternate.len() - 1;
+        alternate.replace_range(last.., if key.ends_with('x') { "y" } else { "x" });
         for branch in [BranchId::Nu6, BranchId::Nu6_3] {
             let mut bytes = global_metadata(
                 branch,
-                &[(key, governance_value()), (alternate, governance_value())],
+                &[(key, governance_value()), (&alternate, governance_value())],
             );
             let offset = bytes
                 .windows(alternate.len())
@@ -1065,12 +1074,12 @@ mod tests {
                     bundle.update_action_with(0, |mut action| {
                         if output {
                             action.set_output_proprietary(
-                                crate::governance::CONTEXT_KEY.into(),
+                                crate::governance::context_key().into(),
                                 governance_value(),
                             );
                         } else {
                             action.set_spend_proprietary(
-                                crate::governance::CONTEXT_KEY.into(),
+                                crate::governance::context_key().into(),
                                 governance_value(),
                             );
                         }
@@ -1088,10 +1097,11 @@ mod tests {
 
     #[test]
     fn governance_raw_preflight_rejects_unknown_namespace_and_malformed_context() {
+        let unknown = format!("{}unknown", vault_protocol::reserved_pczt_prefix());
         for (key, value) in [
-            ("vizor-vault:unknown", governance_value()),
-            (crate::governance::CONTEXT_KEY, vec![0x87, 1]),
-            (crate::governance::CONTEXT_KEY, vec![0; 1025]),
+            (unknown.as_str(), governance_value()),
+            (crate::governance::context_key(), vec![0x87, 1]),
+            (crate::governance::context_key(), vec![0; 1025]),
         ] {
             let bytes = global_metadata(BranchId::Nu6_3, &[(key, value)]);
             assert!(inspect_purpose(&bytes, MAX_PCZT_BYTES).is_err());
@@ -1104,7 +1114,10 @@ mod tests {
             BranchId::Nu6_3,
             &[
                 ("vendor:opaque", vec![0x9f; 1024]),
-                ("vendor:text", b"vizor-vault:governance".to_vec()),
+                (
+                    "vendor:text",
+                    crate::governance::context_key().as_bytes().to_vec(),
+                ),
             ],
         );
         assert_eq!(

@@ -1,11 +1,11 @@
 use super::*;
 use crate::{
     RequestId, SigningRequest,
-    governance::{CONTEXT_KEY, GovernanceContext, PaddingOpening, RealNoteOpening},
+    governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key},
     native_vault::{VaultDraft, VaultMaterial, process_viewing_identity_from_raw_seed_for_test},
+    signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningPurpose},
     spend_v2::{bundle_sign_observer, reset_bundle_sign_observer},
-    transparent_operation::TransparentOperationContext,
 };
 use vault_protocol::logical_manifest::{
     LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
@@ -44,7 +44,7 @@ fn limits() -> NativeSigningRoundLimits {
     NativeSigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
 }
 fn request(f: &fixtures::Fixture) -> SigningRoundRequest {
-    let account = fixtures::paired(f);
+    let account = fixtures::account(f);
     let children: Vec<_> = (0..f.pczts.len())
         .map(|index| {
             let mut id = [0x59; 32];
@@ -53,8 +53,8 @@ fn request(f: &fixtures::Fixture) -> SigningRoundRequest {
                 index as u32,
                 SigningRequest::new(
                     RequestId::new(id),
-                    account.paired_account().base_account.network,
-                    account.paired_account().base_account.account_commitment,
+                    account.account_export().network,
+                    account.account_export().account_commitment,
                     fixtures::decorate(f, index),
                 )
                 .unwrap(),
@@ -63,8 +63,8 @@ fn request(f: &fixtures::Fixture) -> SigningRoundRequest {
         .collect();
     let manifest = LogicalSigningManifest::new(
         LogicalOperationId::new([0x54; 32]),
-        account.paired_account().base_account.network,
-        account.paired_account().base_account.account_commitment,
+        account.account_export().network,
+        account.account_export().account_commitment,
         children
             .iter()
             .map(|child| {
@@ -82,7 +82,7 @@ fn request(f: &fixtures::Fixture) -> SigningRoundRequest {
     SigningRoundRequest::round_zero(manifest, children).unwrap()
 }
 fn public_vault(f: &fixtures::Fixture) -> VaultMaterial {
-    let network = fixtures::paired(f).paired_account().base_account.network;
+    let network = fixtures::account(f).account_export().network;
     // Published BIP39 256-bit entropy-zero vector: 23 `abandon`, then `art`.
     let mut words = [0_u16; 24];
     words[23] = 102;
@@ -98,7 +98,7 @@ fn public_vault(f: &fixtures::Fixture) -> VaultMaterial {
 fn identity(f: &fixtures::Fixture) -> VaultProcessViewingIdentity {
     let value: serde_json::Value = serde_json::from_str(f.manifest).unwrap();
     let seed: [u8; 64] = support::bytes(&value["public_synthetic_seed_hex"]);
-    let network = fixtures::paired(f).paired_account().base_account.network;
+    let network = fixtures::account(f).account_export().network;
     process_viewing_identity_from_raw_seed_for_test(network, &seed).unwrap()
 }
 
@@ -119,7 +119,7 @@ fn voting_round_prepares_original_raw_sdk_pczt_mapping() {
         assert!(payload.starts_with(b"SRVW\x02"));
         assert_eq!(payload[13], 1);
         let pure = rounds::prepare_round_zero(
-            identity.transparent_operation(),
+            identity.signing_account(),
             policy,
             request.clone(),
             limits(),

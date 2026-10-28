@@ -669,17 +669,14 @@ pub(crate) mod tests {
     use serde_json::Value;
     use sha2::{Digest as _, Sha256};
     use vault_protocol::{
-        Message,
+        AccountCommitment, Message, UrMessageType,
         logical_manifest::{LogicalManifestChild, LogicalManifestEdge},
     };
 
     use crate::{
         AccountContext,
+        signing_account::SigningAccountContext,
         spend_v2::{SpendPolicyV2, SpendScopeV2, validate_spend_v2},
-        transparent_operation::{
-            TransparentOperationContext, ValidatedTransparentOperation,
-            validate_transparent_operation,
-        },
     };
 
     use super::*;
@@ -691,6 +688,20 @@ pub(crate) mod tests {
         pub(crate) expected_edges: usize,
         pub(crate) account: AccountContext,
         pub(crate) requests: Vec<vault_protocol::SigningRequest>,
+    }
+
+    pub(super) struct ValidatedRoundFixture {
+        account_commitment: AccountCommitment,
+        members: Vec<ValidatedSpendV2>,
+    }
+
+    impl ValidatedRoundFixture {
+        pub(super) fn account_commitment(&self) -> AccountCommitment {
+            self.account_commitment
+        }
+        pub(super) fn members(&self) -> &[ValidatedSpendV2] {
+            &self.members
+        }
     }
 
     fn fixture_root() -> PathBuf {
@@ -803,17 +814,15 @@ pub(crate) mod tests {
         assert_eq!(fixture["node_count"].as_u64(), Some(expected_nodes as u64));
         assert_eq!(fixture["source"], index["source"]);
 
-        let pairing_bytes = read_verified(&root, &fixture["account_pairing"]);
-        let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(&pairing_bytes).unwrap()
+        let account_bytes = read_verified(&root, &fixture["account_pairing"]);
+        let Message::AccountExport(export) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &account_bytes).unwrap()
         else {
-            panic!("pairing envelope");
+            panic!("account export");
         };
-        let account = AccountContext::from_pairing_envelope(&pairing).unwrap();
+        let account = AccountContext::from_account_export(&export).unwrap();
         assert_eq!(account.network(), NetworkId::Testnet);
-        assert_eq!(
-            account.account_commitment(),
-            pairing.base_account.account_commitment
-        );
+        assert_eq!(account.account_commitment(), export.account_commitment);
 
         let nodes = fixture["nodes"].as_array().unwrap();
         assert_eq!(nodes.len(), expected_nodes);
@@ -825,7 +834,10 @@ pub(crate) mod tests {
             let compact = read_verified(&root, &node["compact"]);
             let _original = read_verified(&root, &node["original"]);
             let _resolved = read_verified(&root, &node["resolved"]);
-            let Message::SigningRequest(request) = Message::decode(&request_bytes).unwrap() else {
+            let Message::SigningRequest(request) =
+                Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), &request_bytes)
+                    .unwrap()
+            else {
                 panic!("signing request");
             };
             assert_eq!(request.pczt(), compact);
@@ -1197,7 +1209,7 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    pub(super) fn load_transparent_operation(name: &str) -> ValidatedTransparentOperation {
+    pub(super) fn load_round_fixture(name: &str) -> ValidatedRoundFixture {
         let root = fixture_root()
             .parent()
             .unwrap()
@@ -1218,28 +1230,41 @@ pub(crate) mod tests {
         };
         let account_bytes = read_named("account.cbor");
         let request_bytes = read_named("request.cbor");
-        let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(&account_bytes).unwrap()
+        let Message::AccountExport(export) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &account_bytes).unwrap()
         else {
-            panic!("pairing envelope");
+            panic!("account export");
         };
-        let Message::TransparentOperationRequest(request) =
-            Message::decode(&request_bytes).unwrap()
+        let Message::SigningRoundRequest(request) =
+            Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &request_bytes)
+                .unwrap()
         else {
-            panic!("transparent operation request");
+            panic!("round request");
         };
-        let context = TransparentOperationContext::from_pairing(&pairing).unwrap();
-        validate_transparent_operation(
-            SpendPolicyV2::provisional(NetworkId::Testnet),
-            &request,
-            &context,
-        )
-        .unwrap()
+        let context = SigningAccountContext::from_account_export(&export).unwrap();
+        let members = request
+            .children()
+            .iter()
+            .map(|child| {
+                context
+                    .validate_member(
+                        SpendPolicyV2::provisional(NetworkId::Testnet),
+                        child.request(),
+                        SpendScopeV2::Single,
+                    )
+                    .unwrap()
+            })
+            .collect();
+        ValidatedRoundFixture {
+            account_commitment: export.account_commitment,
+            members,
+        }
     }
 
     #[test]
     fn actual_transparent_parent_and_independent_later_round_pass_full_checker() {
-        let linked = load_transparent_operation("linked-ordinary-transparent-parent-testnet");
-        let independent = load_transparent_operation("ordinary-transparent-external-testnet");
+        let linked = load_round_fixture("linked-ordinary-transparent-parent-testnet");
+        let independent = load_round_fixture("ordinary-transparent-external-testnet");
         assert_eq!(linked.members().len(), 2);
         assert_eq!(independent.members().len(), 1);
         assert_eq!(

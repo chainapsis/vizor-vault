@@ -3,12 +3,11 @@
 use one_time_ivk::{KeyId, Purpose};
 use orchard::keys::FullViewingKey;
 
-use crate::{
-    AccountContext,
-    spend_v2::{AddressSourceV2, SpendError},
-};
+use crate::spend_v2::{AddressSourceV2, SpendError};
 
-pub(crate) const KEY: &str = "vizor:one_time_ivk";
+pub(crate) fn key() -> &'static str {
+    vault_protocol::one_time_ivk_key()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct InputHint {
@@ -45,14 +44,11 @@ impl InputHint {
 }
 
 fn reserved(map: &std::collections::BTreeMap<String, Vec<u8>>) -> bool {
-    map.keys().any(|key| key.starts_with(KEY))
+    map.contains_key(key())
 }
 
 /// Capture only the exact permitted key/location before field resolution.
-pub(crate) fn input_hints(
-    pczt: &pczt::Pczt,
-    account: &AccountContext,
-) -> Result<Vec<Option<InputHint>>, SpendError> {
+pub(crate) fn input_hints(pczt: &pczt::Pczt) -> Result<Vec<Option<InputHint>>, SpendError> {
     if reserved(pczt.global().proprietary())
         || pczt
             .transparent()
@@ -87,11 +83,8 @@ pub(crate) fn input_hints(
             if !reserved(fields) {
                 return Ok(None);
             }
-            if fields.len() != 1 || !account.canonical_o_t {
-                return Err(SpendError::UnsupportedShape("one-time input context"));
-            }
             let bytes = fields
-                .get(KEY)
+                .get(key())
                 .ok_or(SpendError::UnsupportedShape("one-time input key"))?;
             InputHint::decode(bytes).map(Some)
         })
@@ -101,6 +94,7 @@ pub(crate) fn input_hints(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{AccountContext, signing_round_verification::SigningRoundLimits};
 
     #[test]
     fn descriptor_is_exact_and_keeps_the_full_index() {
@@ -126,7 +120,7 @@ mod tests {
             assert!(InputHint::decode(&[version, purpose, 0, 0, 0, 0, 0, 0, 0, 0]).is_err());
         }
     }
-    fn paired_account() -> AccountContext {
+    fn account_context() -> AccountContext {
         use zcash_address::unified::{Encoding, Fvk, Ufvk};
         let params = crate::network_params(vault_protocol::NetworkId::Testnet);
         let keys = zcash_keys::keys::UnifiedSpendingKey::from_seed(
@@ -178,7 +172,7 @@ mod tests {
         serde_json::Value,
     ) {
         use orchard::note::{NoteVersion, RandomSeed, Rho};
-        let account = paired_account();
+        let account = account_context();
         let bytes =
             include_bytes!("../../../fixtures/producer-contract/ordinary-multi-input/signer.pczt");
         let wire: pczt::v2::Pczt = postcard::from_bytes(&bytes[8..]).unwrap();
@@ -214,7 +208,7 @@ mod tests {
             spend["nullifier"] = serde_json::json!(note.nullifier(&fvk).to_bytes());
             let mut tag = vec![1, purpose];
             tag.extend_from_slice(&index.to_le_bytes());
-            spend["proprietary"][KEY] = serde_json::json!(tag);
+            spend["proprietary"][key()] = serde_json::json!(tag);
         }
         refresh_outputs(&mut value);
         (request_from_json(value.clone(), &account), account, value)
@@ -326,36 +320,28 @@ mod tests {
     fn malformed_or_substituted_descriptors_never_reach_a_signable_review() {
         use serde_json::{Value, json};
         let (_, account, original) = mixed_request();
+        let metadata = format!("/ironwood/actions/0/spend/proprietary/{}", key());
         for (path, replacement) in [
+            (format!("{metadata}/0"), json!(2)),
+            (format!("{metadata}/1"), json!(2)),
+            (format!("{metadata}/1"), json!(1)),
+            (format!("{metadata}/2"), json!(6)),
             (
-                "/ironwood/actions/0/spend/proprietary/vizor:one_time_ivk/0",
-                json!(2),
-            ),
-            (
-                "/ironwood/actions/0/spend/proprietary/vizor:one_time_ivk/1",
-                json!(2),
-            ),
-            (
-                "/ironwood/actions/0/spend/proprietary/vizor:one_time_ivk/1",
-                json!(1),
-            ),
-            (
-                "/ironwood/actions/0/spend/proprietary/vizor:one_time_ivk/2",
-                json!(6),
-            ),
-            (
-                "/ironwood/actions/0/spend/fvk",
+                "/ironwood/actions/0/spend/fvk".to_owned(),
                 json!(account.orchard_fvk.to_bytes().to_vec()),
             ),
-            ("/ironwood/actions/0/spend/fvk", Value::Null),
+            ("/ironwood/actions/0/spend/fvk".to_owned(), Value::Null),
             (
-                "/ironwood/actions/0/spend/rk",
+                "/ironwood/actions/0/spend/rk".to_owned(),
                 original["ironwood"]["actions"][2]["spend"]["rk"].clone(),
             ),
-            ("/ironwood/actions/0/output/cmx", json!(vec![0; 32])),
+            (
+                "/ironwood/actions/0/output/cmx".to_owned(),
+                json!(vec![0; 32]),
+            ),
         ] {
             let mut value = original.clone();
-            *value.pointer_mut(path).unwrap() = replacement;
+            *value.pointer_mut(&path).unwrap() = replacement;
             assert!(
                 validate(value, &account).is_err(),
                 "accepted mutation {path}"
@@ -363,7 +349,7 @@ mod tests {
         }
         for length in [9, 11] {
             let mut value = original.clone();
-            let tag = value["ironwood"]["actions"][0]["spend"]["proprietary"][KEY]
+            let tag = value["ironwood"]["actions"][0]["spend"]["proprietary"][key()]
                 .as_array_mut()
                 .unwrap();
             tag.resize(length, json!(0));
@@ -380,13 +366,16 @@ mod tests {
             "/global/proprietary",
         ] {
             let mut value = original.clone();
-            value.pointer_mut(location).unwrap()[KEY] =
-                original["ironwood"]["actions"][0]["spend"]["proprietary"][KEY].clone();
+            value.pointer_mut(location).unwrap()[key()] =
+                original["ironwood"]["actions"][0]["spend"]["proprietary"][key()].clone();
             assert!(validate(value, &account).is_err());
         }
         let mut extra = original.clone();
         extra["ironwood"]["actions"][0]["spend"]["proprietary"]["vendor:extra"] = json!([0]);
-        assert!(validate(extra, &account).is_err());
+        assert_eq!(
+            validate(extra, &account).unwrap().review(),
+            validate(original.clone(), &account).unwrap().review()
+        );
         let derived = KeyId::new(Purpose::Refund, 5)
             .derive(&account.orchard_fvk)
             .unwrap();
@@ -452,11 +441,11 @@ mod tests {
             crate::bounded::preflight_spend(request.pczt(), vault_protocol::MAX_PCZT_BYTES).is_ok()
         );
         let tag: Vec<u8> = serde_json::from_value(
-            value["ironwood"]["actions"][0]["spend"]["proprietary"][KEY].clone(),
+            value["ironwood"]["actions"][0]["spend"]["proprietary"][key()].clone(),
         )
         .unwrap();
-        let one = postcard::to_allocvec(&vec![(KEY, tag.clone())]).unwrap();
-        let two = postcard::to_allocvec(&vec![(KEY, tag.clone()), (KEY, tag)]).unwrap();
+        let one = postcard::to_allocvec(&vec![(key(), tag.clone())]).unwrap();
+        let two = postcard::to_allocvec(&vec![(key(), tag.clone()), (key(), tag)]).unwrap();
         let mut bytes = request.pczt().to_vec();
         let positions: Vec<_> = bytes
             .windows(one.len())
@@ -536,7 +525,7 @@ mod tests {
     #[test]
     fn dummy_orchard_and_governance_inputs_cannot_use_the_descriptor() {
         use serde_json::json;
-        let account = paired_account();
+        let account = account_context();
         let tag = json!([1, 1, 9, 0, 0, 0, 0, 0, 0, 0]);
         for (name, pool, dummy) in [
             ("ordinary-positive-change", "ironwood", true),
@@ -559,7 +548,7 @@ mod tests {
                             && !a["spend"]["spend_auth_sig"].is_null())
                 })
                 .unwrap();
-            value[pool]["actions"][action]["spend"]["proprietary"][KEY] = tag.clone();
+            value[pool]["actions"][action]["spend"]["proprietary"][key()] = tag.clone();
             assert!(validate(value, &account).is_err());
         }
         use crate::governance::{GovernanceContext, PaddingOpening, RealNoteOpening};
@@ -586,7 +575,7 @@ mod tests {
         .encode()
         .unwrap();
         let (_, _, mut value) = mixed_request();
-        value["global"]["proprietary"][crate::governance::CONTEXT_KEY] = json!(context);
+        value["global"]["proprietary"][crate::governance::context_key()] = json!(context);
         let request = request_from_json(value, &account);
         assert!(
             matches!(crate::bounded::inspect_purpose(request.pczt(), vault_protocol::MAX_PCZT_BYTES), Err(crate::Error::Preflight(reason)) if reason.contains("one-time governance"))
@@ -674,7 +663,7 @@ mod tests {
         use orchard::note::{NoteVersion, RandomSeed, Rho};
         use orchard::primitives::redpallas::{SpendAuth, VerificationKey};
         let (_, old_account, mut value) = mixed_request();
-        let account = identity.paired_account();
+        let account = identity.signing_account().account_context();
         for (i, action) in value["ironwood"]["actions"]
             .as_array_mut()
             .unwrap()
@@ -688,7 +677,7 @@ mod tests {
                     let hint = InputHint::decode(&tag).unwrap();
                     let derived = hint.derive(&account.orchard_fvk).unwrap();
                     let recipient = derived.address_at(0u64, orchard::keys::Scope::External);
-                    action["spend"]["proprietary"][KEY] = serde_json::json!(tag);
+                    action["spend"]["proprietary"][key()] = serde_json::json!(tag);
                     (derived, recipient)
                 }
                 None => {
@@ -801,54 +790,21 @@ mod tests {
             let pczt = crate::transparent_inputs::with_public_fixture_transparent_input(
                 &original, &template, 5_000,
             );
-            let context = identity.transparent_operation();
-            let request = vault_protocol::TransparentOperationRequest::new(
+            let request = vault_protocol::SigningRequest::new(
                 child.request_id,
                 child.network,
                 child.account_commitment,
-                context
-                    .paired_account()
-                    .operation_context_commitment()
-                    .unwrap(),
-                vec![vault_protocol::OperationTransaction::new(child.request_id, pczt).unwrap()],
-                None,
-                None,
+                pczt,
             )
             .unwrap();
-            crate::transparent_operation::validate_transparent_operation(
-                crate::spend_v2::SpendPolicyV2::provisional(child.network),
-                &request,
-                context,
-            )
-            .unwrap();
-            let original_bytes = std::fs::read(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../vault-mobile/test-fixtures")
-                    .join(format!("one-time-mixed-request.direct-{suffix}.cbor")),
-            )
-            .unwrap();
-            let vault_protocol::Message::TransparentOperationRequest(original) =
-                vault_protocol::Message::decode(&original_bytes).unwrap()
-            else {
-                panic!("direct public source request")
-            };
-            assert_eq!(request.operation_id, original.operation_id);
-            assert_eq!(request.network, original.network);
-            assert_eq!(request.account_commitment, original.account_commitment);
-            assert_eq!(request.transactions, original.transactions);
-            assert_eq!(request.edge, original.edge);
-            assert_eq!(request.tex_recipient, original.tex_recipient);
-            if let Some(path) = std::env::var_os("VAULT_OTIVK_REQUEST_EXPORT_PATH") {
-                let path =
-                    std::path::PathBuf::from(path).with_extension(format!("direct-{suffix}.cbor"));
-                std::fs::write(
-                    path,
-                    vault_protocol::Message::TransparentOperationRequest(Box::new(request))
-                        .encode()
-                        .unwrap(),
+            let limits = SigningRoundLimits::new(40, 5120, 96, 70 * 1024, 2_787_347, 40).unwrap();
+            identity
+                .prepare_signing_round_zero(
+                    crate::spend_v2::SpendPolicyV2::provisional(child.network),
+                    selected_round(vec![request]),
+                    limits,
                 )
-                .unwrap();
-            }
+                .unwrap_or_else(|error| panic!("{suffix} round must validate: {error:?}"));
         }
     }
 
@@ -878,13 +834,9 @@ mod tests {
             let round = selected_round(vec![request.clone()]);
             let policy = SpendPolicyV2::provisional(request.network);
             let limits = SigningRoundLimits::new(40, 5120, 96, 70 * 1024, 2_787_347, 40).unwrap();
-            let peer = prepare_round_zero(
-                identity.transparent_operation(),
-                policy,
-                round.clone(),
-                limits,
-            )
-            .unwrap();
+            let peer =
+                prepare_round_zero(identity.signing_account(), policy, round.clone(), limits)
+                    .unwrap();
             let prepared = identity
                 .prepare_signing_round_zero(policy, round, limits)
                 .unwrap();
@@ -982,8 +934,8 @@ mod tests {
         assert_eq!(bundle_sign_observer(), 0);
         let wire: pczt::v2::Pczt = postcard::from_bytes(&request.pczt()[8..]).unwrap();
         let mut bad = serde_json::to_value(wire).unwrap();
-        bad["ironwood"]["actions"][0]["spend"]["proprietary"][KEY][1] = serde_json::json!(2);
-        let invalid = request_from_json(bad, identity.paired_account());
+        bad["ironwood"]["actions"][0]["spend"]["proprietary"][key()][1] = serde_json::json!(2);
+        let invalid = request_from_json(bad, identity.signing_account().account_context());
         let invalid = vault_protocol::SigningRequest::new(
             vault_protocol::RequestId::new([0x64; 32]),
             invalid.network,

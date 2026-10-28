@@ -534,29 +534,26 @@ fn hash_multiple_recipient_review(review: &MultipleRecipientReview) -> Result<[u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_protocol::Message;
+    use vault_protocol::{Message, UrMessageType};
 
     const SEED: [u8; 32] = [0x53; 32];
 
     fn fixture() -> (AccountContext, SigningRequest) {
-        let Message::AccountExport(account) = Message::decode(include_bytes!(
-            "../../../fixtures/multiple-recipient/account-export.cbor"
-        ))
+        let Message::AccountExport(account) = Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            include_bytes!("../../../fixtures/multiple-recipient/account-export.cbor"),
+        )
         .unwrap() else {
             panic!("account fixture")
         };
-        let Message::SigningRequest(request) = Message::decode(include_bytes!(
-            "../../../fixtures/multiple-recipient/request.cbor"
-        ))
+        let Message::SigningRequest(request) = Message::decode_for_ur_type(
+            UrMessageType::SignRequest.as_str(),
+            include_bytes!("../../../fixtures/multiple-recipient/request.cbor"),
+        )
         .unwrap() else {
             panic!("request fixture")
         };
-        let context = AccountContext::from_ufvk(
-            account.network,
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
+        let context = AccountContext::from_account_export(&account).unwrap();
         (context, request)
     }
 

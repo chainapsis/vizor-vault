@@ -2,12 +2,12 @@ use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
 use pczt::{Pczt, roles::updater::Updater};
 use serde_json::Value;
 use vault_core::{
-    AccountContext, RequestId, SigningRequest, SupportedConsensusBranch,
+    RequestId, SigningRequest, SupportedConsensusBranch,
     governance::{
-        CONTEXT_KEY, GovernanceContext, PaddingOpening, RealNoteOpening, validate_delegation,
+        GovernanceContext, PaddingOpening, RealNoteOpening, context_key, validate_delegation,
     },
+    signing_account::SigningAccountContext,
     spend_v2::{SpendError, SpendPolicyV2, SpendScopeV2, validate_spend_v2},
-    transparent_operation::TransparentOperationContext,
 };
 
 #[path = "support/governance.rs"]
@@ -25,7 +25,7 @@ fn raw_pczt(value: Value) -> Vec<u8> {
 
 #[path = "support/governance_fixture.rs"]
 mod fixture_support;
-use fixture_support::{FIXTURES, decorate, paired};
+use fixture_support::{FIXTURES, account, decorate};
 
 fn synthetic_branch_snapshot_pczt(
     fixture: &fixture_support::Fixture,
@@ -37,7 +37,7 @@ fn synthetic_branch_snapshot_pczt(
     witness.snapshot_height = snapshot_height;
     let decorated = Updater::new(Pczt::parse(fixture.pczts[0]).unwrap())
         .update_global_with(|mut global| {
-            global.set_proprietary(CONTEXT_KEY.into(), witness.encode().unwrap());
+            global.set_proprietary(context_key().into(), witness.encode().unwrap());
         })
         .finish()
         .serialize()
@@ -47,8 +47,8 @@ fn synthetic_branch_snapshot_pczt(
     raw_pczt(value)
 }
 
-fn request(context: &TransparentOperationContext, pczt: Vec<u8>) -> SigningRequest {
-    let account = &context.paired_account().base_account;
+fn request(context: &SigningAccountContext, pczt: Vec<u8>) -> SigningRequest {
+    let account = context.account_export();
     SigningRequest::new(
         RequestId::new([0x51; 32]),
         account.network,
@@ -62,8 +62,8 @@ fn request(context: &TransparentOperationContext, pczt: Vec<u8>) -> SigningReque
 fn governance_predicate_matches_all_sdk_pczts_and_original_reference_signatures() {
     let mut count = 0;
     for fixture in &FIXTURES {
-        let context = paired(fixture);
-        let policy = SpendPolicyV2::provisional(context.paired_account().base_account.network);
+        let context = account(fixture);
+        let policy = SpendPolicyV2::provisional(context.account_export().network);
         let manifest: Value = serde_json::from_str(fixture.manifest).unwrap();
         for i in 0..fixture.pczts.len() {
             let decorated = decorate(fixture, i);
@@ -107,13 +107,13 @@ fn governance_predicate_matches_all_sdk_pczts_and_original_reference_signatures(
 #[test]
 fn governance_context_free_pczts_remain_underfee_payments() {
     for fixture in &FIXTURES {
-        let context = paired(fixture);
-        let account = AccountContext::from_pairing_envelope(context.paired_account()).unwrap();
-        let policy = SpendPolicyV2::provisional(context.paired_account().base_account.network);
+        let context = account(fixture);
+        let account = context.account_context();
+        let policy = SpendPolicyV2::provisional(context.account_export().network);
         for pczt in fixture.pczts {
             let original = request(&context, pczt.to_vec());
             assert!(validate_delegation(&context, policy, &original).is_err());
-            let result = validate_spend_v2(policy, &original, &account, SpendScopeV2::Single);
+            let result = validate_spend_v2(policy, &original, account, SpendScopeV2::Single);
             assert!(matches!(result, Err(SpendError::Underfee { .. })));
         }
     }
@@ -122,8 +122,8 @@ fn governance_context_free_pczts_remain_underfee_payments() {
 #[test]
 fn governance_predicate_rejects_nominal_action_derivation_and_verification_mutations() {
     let f = &FIXTURES[0];
-    let paired = paired(f);
-    let policy = SpendPolicyV2::provisional(paired.paired_account().base_account.network);
+    let paired = account(f);
+    let policy = SpendPolicyV2::provisional(paired.account_export().network);
     let original = json_pczt(&decorate(f, 0));
     let mut cases: Vec<(&str, Value)> = Vec::new();
     for (label, pointer, value) in [
@@ -206,8 +206,8 @@ fn governance_predicate_binds_full_hotkey_receiver_not_only_its_x_coordinate() {
     use zcash_address::unified::{Address as RawAddress, Encoding, Receiver};
     use zcash_protocol::consensus::NetworkType;
     let f = &FIXTURES[0];
-    let paired = paired(f);
-    let policy = SpendPolicyV2::provisional(paired.paired_account().base_account.network);
+    let paired = account(f);
+    let policy = SpendPolicyV2::provisional(paired.account_export().network);
     let m: Value = serde_json::from_str(f.manifest).unwrap();
     let mut receiver: [u8; 43] = bytes(&m["hotkey_raw_address_hex"]);
     receiver[42] ^= 0x80;
@@ -229,8 +229,8 @@ fn governance_predicate_binds_full_hotkey_receiver_not_only_its_x_coordinate() {
 #[test]
 fn governance_predicate_rejects_witness_mutations_and_keeps_snapshot_request_binding_separate() {
     let f = &FIXTURES[0];
-    let paired = paired(f);
-    let policy = SpendPolicyV2::provisional(paired.paired_account().base_account.network);
+    let paired = account(f);
+    let policy = SpendPolicyV2::provisional(paired.account_export().network);
     let m: Value = serde_json::from_str(f.manifest).unwrap();
     let original = validate_delegation(&paired, policy, &request(&paired, decorate(f, 0))).unwrap();
     for changed_field in 0..4 {
@@ -244,7 +244,7 @@ fn governance_predicate_rejects_witness_mutations_and_keeps_snapshot_request_bin
         }
         let raw = Updater::new(Pczt::parse(f.pczts[0]).unwrap())
             .update_global_with(|mut g| {
-                g.set_proprietary(CONTEXT_KEY.into(), witness.encode().unwrap());
+                g.set_proprietary(context_key().into(), witness.encode().unwrap());
             })
             .finish()
             .serialize()
@@ -258,7 +258,7 @@ fn governance_predicate_rejects_witness_mutations_and_keeps_snapshot_request_bin
     witness.snapshot_height += 1;
     let raw = Updater::new(Pczt::parse(f.pczts[0]).unwrap())
         .update_global_with(|mut g| {
-            g.set_proprietary(CONTEXT_KEY.into(), witness.encode().unwrap());
+            g.set_proprietary(context_key().into(), witness.encode().unwrap());
         })
         .finish()
         .serialize()
@@ -272,7 +272,7 @@ fn governance_predicate_rejects_witness_mutations_and_keeps_snapshot_request_bin
     witness.round_name.push('!');
     let raw = Updater::new(Pczt::parse(f.pczts[0]).unwrap())
         .update_global_with(|mut g| {
-            g.set_proprietary(CONTEXT_KEY.into(), witness.encode().unwrap());
+            g.set_proprietary(context_key().into(), witness.encode().unwrap());
         })
         .finish()
         .serialize()
@@ -288,8 +288,8 @@ fn governance_predicate_rejects_witness_mutations_and_keeps_snapshot_request_bin
 fn governance_predicate_checks_review_and_input_bounds_before_buffer_allocation() {
     use vault_core::governance::GovernanceValidationError;
     let f = &FIXTURES[0];
-    let paired = paired(f);
-    let mut policy = SpendPolicyV2::provisional(paired.paired_account().base_account.network);
+    let paired = account(f);
+    let mut policy = SpendPolicyV2::provisional(paired.account_export().network);
     let request = request(&paired, decorate(f, 0));
     let valid = validate_delegation(&paired, policy, &request).unwrap();
     let length = valid.canonical_review_bytes().unwrap().len();
@@ -313,7 +313,7 @@ fn governance_predicate_rejects_stale_digest_wrong_account_network_and_snapshot_
     use vault_core::governance::GovernanceValidationError as Error;
     use vault_protocol::{AccountCommitment, NetworkId as Network};
     let f = &FIXTURES[0];
-    let paired = paired(f);
+    let paired = account(f);
     let policy = SpendPolicyV2::provisional(Network::Mainnet);
     let mut stale = request(&paired, decorate(f, 0));
     stale.request_id = RequestId::new([0x52; 32]);
@@ -325,7 +325,7 @@ fn governance_predicate_rejects_stale_digest_wrong_account_network_and_snapshot_
         SigningRequest::new(
             RequestId::new([0x51; 32]),
             Network::Testnet,
-            paired.paired_account().base_account.account_commitment,
+            paired.account_export().account_commitment,
             decorate(f, 0),
         )
         .unwrap(),
@@ -347,7 +347,7 @@ fn governance_predicate_rejects_stale_digest_wrong_account_network_and_snapshot_
     witness.snapshot_height = 1;
     let raw = Updater::new(Pczt::parse(f.pczts[0]).unwrap())
         .update_global_with(|mut global| {
-            global.set_proprietary(CONTEXT_KEY.into(), witness.encode().unwrap());
+            global.set_proprietary(context_key().into(), witness.encode().unwrap());
         })
         .finish()
         .serialize()
@@ -362,8 +362,8 @@ fn governance_predicate_rejects_stale_digest_wrong_account_network_and_snapshot_
 fn governance_predicate_binds_exposed_memo_to_exact_round_and_raw_amount() {
     use vault_core::governance::GovernanceValidationError as Error;
     let f = &FIXTURES[0];
-    let paired = paired(f);
-    let policy = SpendPolicyV2::provisional(paired.paired_account().base_account.network);
+    let paired = account(f);
+    let policy = SpendPolicyV2::provisional(paired.account_export().network);
     let m: Value = serde_json::from_str(f.manifest).unwrap();
     let witness = context(&m, &m["bundles"][0]);
     let raw_value = m["bundles"][0]["raw_bundle_weight_zatoshi"]
@@ -404,14 +404,14 @@ fn governance_predicate_binds_exposed_memo_to_exact_round_and_raw_amount() {
 fn governance_predicate_rejects_duplicate_local_note_facts_before_action_verification() {
     use vault_core::governance::GovernanceValidationError as Error;
     let f = &FIXTURES[1];
-    let paired = paired(f);
-    let policy = SpendPolicyV2::provisional(paired.paired_account().base_account.network);
+    let paired = account(f);
+    let policy = SpendPolicyV2::provisional(paired.account_export().network);
     let m: Value = serde_json::from_str(f.manifest).unwrap();
     let mut witness = context(&m, &m["bundles"][0]);
     witness.real_notes[1] = witness.real_notes[0].clone();
     let raw = Updater::new(Pczt::parse(f.pczts[0]).unwrap())
         .update_global_with(|mut global| {
-            global.set_proprietary(CONTEXT_KEY.into(), witness.encode().unwrap());
+            global.set_proprietary(context_key().into(), witness.encode().unwrap());
         })
         .finish()
         .serialize()
@@ -432,7 +432,7 @@ fn governance_exact_policy_tracks_snapshot_branch_at_common4_activation_boundari
         (&FIXTURES[0], NetworkId::Mainnet, 3_543_405u32),
         (&FIXTURES[4], NetworkId::Testnet, 4_465_026u32),
     ] {
-        let account = paired(fixture);
+        let account = account(fixture);
         for height in [activation - 1, activation, activation + 1] {
             let raw = synthetic_branch_snapshot_pczt(fixture, u32::from(BranchId::Nu6_3), height);
             let nu6_3_result = validate_delegation(
@@ -475,7 +475,7 @@ fn synthetic_not_production_voting_nu7_dispatch_requires_snapshot_pczt_policy_tr
         (&FIXTURES[0], NetworkId::Mainnet, 3_543_405u32),
         (&FIXTURES[4], NetworkId::Testnet, 4_465_026u32),
     ] {
-        let account = paired(fixture);
+        let account = account(fixture);
         for height in [activation - 1, activation, activation + 1] {
             let snapshot_branch = if height < activation {
                 SupportedConsensusBranch::Nu6_3

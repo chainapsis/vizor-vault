@@ -12,9 +12,7 @@ use std::{collections::BTreeSet, sync::Arc};
 use vault_protocol::signing_round::{
     AcceptedPrefixDigest, SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
 };
-use vault_protocol::{
-    LinkedTexResponse, OperationDigest, ReviewHash, SigningResponse, TransparentOperationResponse,
-};
+use vault_protocol::{ReviewHash, SigningResponse};
 use zeroize::Zeroize;
 #[cfg(feature = "native-vault")]
 use zeroize::Zeroizing;
@@ -22,15 +20,10 @@ use zeroize::Zeroizing;
 use crate::independent_batch::{
     ValidatedIndependentBatchRequest, sign_independent_batch_authorized,
 };
-use crate::independent_spend_bundle::{
-    ValidatedIndependentSpendBundle, sign_independent_spend_bundle_with_context,
-};
-use crate::linked_tex::{ValidatedLinkedTexRequest, sign_linked_tex_authorized};
 use crate::multiple_recipient::{
     ValidatedMultipleRecipientRequest, sign_multiple_recipient_authorized,
 };
 use crate::spend_v2::{ValidatedSpendV2, sign_spend_v2};
-use crate::transparent_operation::{ValidatedTransparentOperation, sign_transparent_operation};
 use crate::{AuthorizedRequest, ValidatedRequest, sign_authorized};
 #[cfg(feature = "native-vault")]
 use crate::{
@@ -94,46 +87,6 @@ impl IndependentBatchReviewBinding {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct LinkedTexReviewBinding {
-    linked_digest: [u8; 32],
-    review_hash: [u8; 32],
-}
-
-impl LinkedTexReviewBinding {
-    pub const fn from_bytes(linked_digest: [u8; 32], review_hash: [u8; 32]) -> Self {
-        Self {
-            linked_digest,
-            review_hash,
-        }
-    }
-
-    fn matches(&self, validated: &ValidatedLinkedTexRequest) -> bool {
-        self.linked_digest == *validated.linked_digest().as_bytes()
-            && self.review_hash == *validated.review_hash()
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct TransparentOperationReviewBinding {
-    operation_digest: OperationDigest,
-    review_hash: ReviewHash,
-}
-
-impl TransparentOperationReviewBinding {
-    pub const fn from_bytes(operation_digest: [u8; 32], review_hash: [u8; 32]) -> Self {
-        Self {
-            operation_digest: OperationDigest(operation_digest),
-            review_hash: ReviewHash::new(review_hash),
-        }
-    }
-
-    fn matches(&self, validated: &ValidatedTransparentOperation) -> bool {
-        self.operation_digest == validated.operation_digest()
-            && self.review_hash == validated.review_hash()
-    }
-}
-
 struct NativeLease([u8; 32]);
 
 impl Drop for NativeLease {
@@ -174,38 +127,6 @@ pub struct NativeIndependentBatchOperation {
     lease: NativeLease,
 }
 
-/// A one-use authority for a finite kind-17 independent schema-2 bundle.
-/// It cannot expose or partially complete child signing operations. Dropping
-/// it is the core cancellation boundary and clears the random lease.
-///
-/// ```compile_fail
-/// fn cannot_reuse(
-///     first_vault: vault_core::native_vault::VaultMaterial,
-///     second_vault: vault_core::native_vault::VaultMaterial,
-///     operation: vault_core::native_operation::NativeIndependentSpendBundleOperation,
-///     lease: &[u8; 32],
-/// ) {
-///     let _first = first_vault.finish_independent_spend_bundle(operation, lease);
-///     let _second = second_vault.finish_independent_spend_bundle(operation, lease);
-/// }
-/// ```
-pub struct NativeIndependentSpendBundleOperation {
-    request: ValidatedIndependentSpendBundle,
-    lease: NativeLease,
-}
-
-/// A separate one-use owner for the complete linked TEX pair.
-pub struct NativeLinkedTexOperation {
-    request: ValidatedLinkedTexRequest,
-    lease: NativeLease,
-}
-
-/// A separate one-use owner for one general transparent operation.
-pub struct NativeTransparentOperation {
-    request: ValidatedTransparentOperation,
-    lease: NativeLease,
-}
-
 /// A one-use native owner for the versioned shared spend contract.
 ///
 /// The binding includes the shielded sighash in addition to the effects and
@@ -223,41 +144,6 @@ pub struct SpendReviewBinding {
     review_hash: [u8; 32],
     effect_hash: [u8; 32],
     shielded_sighash: [u8; 32],
-}
-
-#[derive(Clone, Copy)]
-pub struct IndependentSpendBundleReviewBinding {
-    bundle_id: [u8; 32],
-    network: vault_protocol::NetworkId,
-    account_commitment: [u8; 32],
-    bundle_digest: [u8; 32],
-    review_hash: [u8; 32],
-}
-
-impl IndependentSpendBundleReviewBinding {
-    pub const fn from_bytes(
-        bundle_id: [u8; 32],
-        network: vault_protocol::NetworkId,
-        account_commitment: [u8; 32],
-        bundle_digest: [u8; 32],
-        review_hash: [u8; 32],
-    ) -> Self {
-        Self {
-            bundle_id,
-            network,
-            account_commitment,
-            bundle_digest,
-            review_hash,
-        }
-    }
-
-    fn matches(&self, validated: &ValidatedIndependentSpendBundle) -> bool {
-        self.bundle_id == validated.request().bundle_id.0
-            && self.network == validated.request().network
-            && self.account_commitment == *validated.request().account_commitment.as_bytes()
-            && self.bundle_digest == validated.request().bundle_digest.0
-            && self.review_hash == *validated.review_hash().as_bytes()
-    }
 }
 
 impl SpendReviewBinding {
@@ -439,162 +325,6 @@ impl NativeIndependentBatchOperation {
             return Err(FinishError::LeaseMismatch);
         }
         sign_independent_batch_authorized(self.request.authorize_native(), authenticated_bytes)
-            .map_err(|_| FinishError::SigningFailed)
-    }
-}
-
-impl NativeIndependentSpendBundleOperation {
-    /// Consumes the complete validated bundle even when the observed binding
-    /// is stale or substituted.
-    pub fn begin(
-        validated: ValidatedIndependentSpendBundle,
-        observed: IndependentSpendBundleReviewBinding,
-    ) -> Result<Self, BeginError> {
-        if !observed.matches(&validated) {
-            return Err(BeginError::BindingMismatch);
-        }
-        let mut lease = NativeLease([0; 32]);
-        for _ in 0..3 {
-            getrandom::fill(&mut lease.0).map_err(|_| BeginError::EntropyUnavailable)?;
-            if lease.0 != [0; 32] {
-                return Ok(Self {
-                    request: validated,
-                    lease,
-                });
-            }
-        }
-        Err(BeginError::EntropyUnavailable)
-    }
-
-    pub fn lease_bytes(&self) -> &[u8; 32] {
-        &self.lease.0
-    }
-
-    pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
-        self.lease.0 == *candidate
-    }
-
-    pub fn into_reviewed_request(self) -> ValidatedIndependentSpendBundle {
-        self.request
-    }
-
-    /// Consumes the entire operation on every terminal outcome.
-    pub(crate) fn finish_with_context(
-        self,
-        candidate: &[u8; 32],
-        context: FreshVaultSigningContext,
-    ) -> Result<vault_protocol::independent_spend_bundle::IndependentSpendBundleResponse, FinishError>
-    {
-        if !self.matches_lease(candidate) {
-            return Err(FinishError::LeaseMismatch);
-        }
-        sign_independent_spend_bundle_with_context(self.request, context)
-            .map_err(|_| FinishError::SigningFailed)
-    }
-}
-
-impl NativeLinkedTexOperation {
-    /// Consumes the exact validated pair, including on a binding failure.
-    pub fn begin(
-        validated: ValidatedLinkedTexRequest,
-        observed: LinkedTexReviewBinding,
-    ) -> Result<Self, BeginError> {
-        if !observed.matches(&validated) {
-            return Err(BeginError::BindingMismatch);
-        }
-        let mut lease = NativeLease([0; 32]);
-        for _ in 0..3 {
-            getrandom::fill(&mut lease.0).map_err(|_| BeginError::EntropyUnavailable)?;
-            if lease.0 != [0; 32] {
-                return Ok(Self {
-                    request: validated,
-                    lease,
-                });
-            }
-        }
-        Err(BeginError::EntropyUnavailable)
-    }
-
-    pub fn lease_bytes(&self) -> &[u8; 32] {
-        &self.lease.0
-    }
-
-    pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
-        self.lease.0 == *candidate
-    }
-
-    pub fn into_reviewed_request(self) -> ValidatedLinkedTexRequest {
-        self.request
-    }
-
-    #[cfg(feature = "native-vault")]
-    pub(crate) fn account_commitment(&self) -> vault_protocol::AccountCommitment {
-        self.request.account_commitment()
-    }
-
-    /// Consumes the complete pair on success, wrong bytes, or signing error.
-    pub(crate) fn finish(
-        self,
-        candidate: &[u8; 32],
-        authenticated_bytes: &[u8],
-    ) -> Result<LinkedTexResponse, FinishError> {
-        if !self.matches_lease(candidate) {
-            return Err(FinishError::LeaseMismatch);
-        }
-        sign_linked_tex_authorized(self.request.authorize_native(), authenticated_bytes)
-            .map_err(|_| FinishError::SigningFailed)
-    }
-}
-
-impl NativeTransparentOperation {
-    /// Consumes the exact validated operation, including on binding failure.
-    pub fn begin(
-        validated: ValidatedTransparentOperation,
-        observed: TransparentOperationReviewBinding,
-    ) -> Result<Self, BeginError> {
-        if !observed.matches(&validated) {
-            return Err(BeginError::BindingMismatch);
-        }
-        let mut lease = NativeLease([0; 32]);
-        for _ in 0..3 {
-            getrandom::fill(&mut lease.0).map_err(|_| BeginError::EntropyUnavailable)?;
-            if lease.0 != [0; 32] {
-                return Ok(Self {
-                    request: validated,
-                    lease,
-                });
-            }
-        }
-        Err(BeginError::EntropyUnavailable)
-    }
-
-    pub fn lease_bytes(&self) -> &[u8; 32] {
-        &self.lease.0
-    }
-
-    pub fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
-        self.lease.0 == *candidate
-    }
-
-    pub fn into_reviewed_request(self) -> ValidatedTransparentOperation {
-        self.request
-    }
-
-    #[cfg(feature = "native-vault")]
-    pub(crate) fn account_commitment(&self) -> vault_protocol::AccountCommitment {
-        self.request.account_commitment()
-    }
-
-    /// Consumes the complete operation on every terminal result.
-    pub(crate) fn finish(
-        self,
-        candidate: &[u8; 32],
-        authenticated_bytes: &[u8],
-    ) -> Result<TransparentOperationResponse, FinishError> {
-        if !self.matches_lease(candidate) {
-            return Err(FinishError::LeaseMismatch);
-        }
-        sign_transparent_operation(self.request.authorize_native(), authenticated_bytes)
             .map_err(|_| FinishError::SigningFailed)
     }
 }
@@ -903,7 +633,7 @@ impl NativeSigningRoundOperation {
         for member in members {
             fresh.push(
                 member
-                    .revalidate(context.identity().transparent_operation(), &context)
+                    .revalidate(context.identity().signing_account(), &context)
                     .map_err(|error| {
                         map_member_finish_error(error, SigningRoundFinishError::Revalidation)
                     })?,
@@ -1123,13 +853,7 @@ pub(crate) fn prepare_signing_round_zero(
     request: SigningRoundRequest,
     limits: NativeSigningRoundLimits,
 ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
-    let state = prepare_round(
-        identity.transparent_operation(),
-        policy,
-        request,
-        None,
-        limits,
-    )?;
+    let state = prepare_round(identity.signing_account(), policy, request, None, limits)?;
     Ok(PreparedSigningRound {
         state,
         identity: identity.binding(),
@@ -1146,7 +870,7 @@ pub(crate) fn prepare_signing_round_continuation(
     limits: NativeSigningRoundLimits,
 ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
     let state = prepare_round(
-        identity.transparent_operation(),
+        identity.signing_account(),
         policy,
         request,
         Some(Arc::clone(&prior.state)),
@@ -1202,30 +926,27 @@ mod tests {
     use crate::verified_graph::{GraphCheckError, prefix::PrefixError};
     use crate::{AccountContext, Policy, validate_signing_request};
     use vault_protocol::{
-        Message, NetworkId, RequestId, SigningRequest,
+        Message, NetworkId, RequestId, SigningRequest, UrMessageType,
         logical_manifest::{LogicalManifestRound, LogicalOperationId, LogicalSigningManifest},
         signing_round::{AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild},
     };
 
     fn reviewed() -> ValidatedRequest {
-        let Message::AccountExport(account) = Message::decode(include_bytes!(
-            "../../../fixtures/ordinary-send/account-export.cbor"
-        ))
+        let Message::AccountExport(account) = Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            include_bytes!("../../../fixtures/ordinary-send/account-export.cbor"),
+        )
         .unwrap() else {
             panic!("account fixture");
         };
-        let Message::SigningRequest(request) = Message::decode(include_bytes!(
-            "../../../fixtures/ordinary-send/request.cbor"
-        ))
+        let Message::SigningRequest(request) = Message::decode_for_ur_type(
+            UrMessageType::SignRequest.as_str(),
+            include_bytes!("../../../fixtures/ordinary-send/request.cbor"),
+        )
         .unwrap() else {
             panic!("request fixture");
         };
-        let context = AccountContext::from_ufvk(
-            account.network,
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
+        let context = AccountContext::from_account_export(&account).unwrap();
         validate_signing_request(Policy::nu6_3(NetworkId::Testnet), &request, &context).unwrap()
     }
 
@@ -1272,24 +993,21 @@ mod tests {
     }
 
     fn reviewed_multiple() -> ValidatedMultipleRecipientRequest {
-        let Message::AccountExport(account) = Message::decode(include_bytes!(
-            "../../../fixtures/multiple-recipient/account-export.cbor"
-        ))
+        let Message::AccountExport(account) = Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            include_bytes!("../../../fixtures/multiple-recipient/account-export.cbor"),
+        )
         .unwrap() else {
             panic!("account fixture");
         };
-        let Message::SigningRequest(request) = Message::decode(include_bytes!(
-            "../../../fixtures/multiple-recipient/request.cbor"
-        ))
+        let Message::SigningRequest(request) = Message::decode_for_ur_type(
+            UrMessageType::SignRequest.as_str(),
+            include_bytes!("../../../fixtures/multiple-recipient/request.cbor"),
+        )
         .unwrap() else {
             panic!("request fixture");
         };
-        let context = AccountContext::from_ufvk(
-            account.network,
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
+        let context = AccountContext::from_account_export(&account).unwrap();
         validate_multiple_recipient_signing_request(
             MultipleRecipientPolicy::bounded(NetworkId::Testnet),
             &request,
@@ -1455,7 +1173,7 @@ mod tests {
             .prepare_signing_round_zero(policy, request.clone(), round_limits())
             .unwrap();
         let pure = crate::signing_round_verification::prepare_round_zero(
-            identity.transparent_operation(),
+            identity.signing_account(),
             policy,
             request,
             round_limits(),
@@ -1476,7 +1194,7 @@ mod tests {
             .prepare_signing_round_zero(policy, first_request.clone(), round_limits())
             .unwrap();
         let pure_prepared = crate::signing_round_verification::prepare_round_zero(
-            identity.transparent_operation(),
+            identity.signing_account(),
             policy,
             first_request,
             round_limits(),
@@ -1500,7 +1218,7 @@ mod tests {
             )
             .unwrap();
         let pure = crate::signing_round_verification::prepare_round_continuation(
-            identity.transparent_operation(),
+            identity.signing_account(),
             policy,
             second,
             pure_prefix,
@@ -1511,24 +1229,22 @@ mod tests {
     }
 
     fn reviewed_independent_batch() -> ValidatedIndependentBatchRequest {
-        let Message::AccountExport(account) = Message::decode(include_bytes!(
-            "../../../fixtures/independent-batch/account-export.cbor"
-        ))
+        let Message::AccountExport(account) = Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            include_bytes!("../../../fixtures/independent-batch/account-export.cbor"),
+        )
         .unwrap() else {
             panic!("batch account fixture");
         };
-        let Message::IndependentBatchRequest(request) = Message::decode(include_bytes!(
-            "../../../fixtures/independent-batch/request.cbor"
-        ))
+        let Message::IndependentBatchRequest(request) = Message::decode_for_ur_type(
+            UrMessageType::BatchRequest.as_str(),
+            include_bytes!("../../../fixtures/independent-batch/request.cbor"),
+        )
         .unwrap() else {
             panic!("batch request fixture");
         };
-        let context = AccountContext::from_ufvk(
-            account.network,
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
+        let context =
+            crate::signing_account::SigningAccountContext::from_account_export(&account).unwrap();
         validate_independent_batch_request(
             IndependentBatchPolicy::bounded(NetworkId::Testnet),
             &request,

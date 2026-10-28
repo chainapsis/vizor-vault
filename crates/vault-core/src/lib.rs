@@ -11,13 +11,10 @@ mod one_time_spend;
 pub use consensus_branch::SupportedConsensusBranch;
 pub mod governance;
 pub mod independent_batch;
-pub mod independent_spend_bundle;
-pub mod linked_tex;
 pub mod multiple_recipient;
-pub mod spend_v2;
 pub mod signing_account;
+pub mod spend_v2;
 pub mod transparent_inputs;
-pub mod transparent_operation;
 pub mod verified_facts;
 
 #[cfg(test)]
@@ -62,8 +59,8 @@ use zeroize::Zeroizing;
 use zip32::AccountId;
 
 pub use vault_protocol::{
-    AccountCommitment, AccountPairingEnvelopeV1, ActionSignature, NetworkId, PoolId, RequestDigest,
-    RequestId, ReviewHash, SigningRequest, SigningResponse,
+    AccountCommitment, ActionSignature, NetworkId, PoolId, RequestDigest, RequestId, ReviewHash,
+    SigningRequest, SigningResponse,
 };
 
 pub const MAX_PCZT_BYTES: usize = 64 * 1024;
@@ -287,8 +284,7 @@ pub struct AccountContext {
     network: NetworkId,
     account_commitment: AccountCommitment,
     orchard_fvk: FullViewingKey,
-    transparent_account_pubkey: Option<[u8; 65]>,
-    canonical_o_t: bool,
+    transparent_account_pubkey: [u8; 65],
 }
 
 impl AccountContext {
@@ -301,7 +297,7 @@ impl AccountContext {
         self.account_commitment
     }
 
-    /// Builds a non-secret validation context from the paired account's canonical UFVK.
+    /// Builds a non-secret validation context from an account's canonical UFVK.
     pub fn from_ufvk(
         network: NetworkId,
         canonical_ufvk: &str,
@@ -327,36 +323,41 @@ impl AccountContext {
         let orchard_fvk = ufvk.orchard().cloned().ok_or(Error::InvalidAccountContext(
             "UFVK has no Orchard key".to_owned(),
         ))?;
-        let transparent_account_pubkey = ufvk
+        let transparent_account_pubkey: [u8; 65] = ufvk
             .transparent()
-            .map(|key| key.serialize().try_into())
-            .transpose()
+            .ok_or(Error::InvalidAccountContext(
+                "UFVK has no transparent key".to_owned(),
+            ))?
+            .serialize()
+            .try_into()
             .map_err(|_| {
                 Error::InvalidAccountContext(
                     "transparent account key has an invalid length".to_owned(),
                 )
             })?;
-        let canonical_o_t = transparent_account_pubkey
-            .as_ref()
-            .is_some_and(|transparent| {
-                Ufvk::try_from_items(vec![
-                    Fvk::Orchard(orchard_fvk.to_bytes()),
-                    Fvk::P2pkh(*transparent),
-                ])
-                .is_ok_and(|key| {
-                    Zeroizing::new(key.encode(&params.network_type())).as_str() == canonical_ufvk
-                })
-            });
+        let canonical_o_t = Ufvk::try_from_items(vec![
+            Fvk::Orchard(orchard_fvk.to_bytes()),
+            Fvk::P2pkh(transparent_account_pubkey),
+        ])
+        .is_ok_and(|key| {
+            Zeroizing::new(key.encode(&params.network_type())).as_str() == canonical_ufvk
+        });
+        if !canonical_o_t {
+            return Err(Error::InvalidAccountContext(
+                "UFVK is not the canonical Orchard and P2PKH profile".to_owned(),
+            ));
+        }
         Ok(Self {
             network,
             account_commitment: actual,
             orchard_fvk,
             transparent_account_pubkey,
-            canonical_o_t,
         })
     }
 
-    /// Builds the validation identity from semantic account values, never QR bytes.
+    /// Builds the non-secret validation context directly from one selected
+    /// account export. Only semantic account fields grant authority; no QR
+    /// wrapper or encoded-byte hash participates in this binding.
     pub fn from_account_export(export: &vault_protocol::AccountExport) -> Result<Self, Error> {
         if export.account_index != ACCOUNT_INDEX {
             return Err(Error::InvalidAccountContext(
@@ -370,53 +371,7 @@ impl AccountContext {
         )
     }
 
-    /// Builds the host's non-secret context from one explicitly paired
-    /// Orchard-plus-P2PKH account envelope.
-    pub fn from_pairing_envelope(envelope: &AccountPairingEnvelopeV1) -> Result<Self, Error> {
-        let encoded = Zeroizing::new(
-            vault_protocol::Message::AccountPairingEnvelopeV1(Box::new(envelope.clone()))
-                .encode()
-                .map_err(|error| Error::Protocol(error.to_string()))?,
-        );
-        drop(encoded);
-        if envelope.base_account.account_index != ACCOUNT_INDEX {
-            return Err(Error::InvalidAccountContext(
-                "pairing envelope is not for account zero".to_owned(),
-            ));
-        }
-        let params = network_params(envelope.base_account.network);
-        let decoded = UnifiedFullViewingKey::decode(&params, &envelope.base_account.canonical_ufvk)
-            .map_err(Error::InvalidAccountContext)?;
-        let orchard = decoded.orchard().ok_or(Error::InvalidAccountContext(
-            "base UFVK has no Orchard key".to_owned(),
-        ))?;
-        let transparent = decoded.transparent().ok_or(Error::InvalidAccountContext(
-            "base UFVK has no transparent account key".to_owned(),
-        ))?;
-        let transparent_bytes: [u8; 65] = transparent.serialize().try_into().map_err(|_| {
-            Error::InvalidAccountContext("invalid transparent account key length".to_owned())
-        })?;
-        let orchard_and_transparent = Zeroizing::new(
-            Ufvk::try_from_items(vec![
-                Fvk::Orchard(orchard.to_bytes()),
-                Fvk::P2pkh(transparent_bytes),
-            ])
-            .map_err(|e| Error::InvalidAccountContext(e.to_string()))?
-            .encode(&params.network_type()),
-        );
-        if orchard_and_transparent.as_str() != envelope.base_account.canonical_ufvk {
-            return Err(Error::InvalidAccountContext(
-                "base UFVK is not the canonical Orchard and P2PKH profile".to_owned(),
-            ));
-        }
-        Self::from_ufvk(
-            envelope.base_account.network,
-            &envelope.base_account.canonical_ufvk,
-            envelope.base_account.account_commitment,
-        )
-    }
-
-    pub(crate) fn transparent_account_pubkey(&self) -> Option<[u8; 65]> {
+    pub(crate) fn transparent_account_pubkey(&self) -> [u8; 65] {
         self.transparent_account_pubkey
     }
 
@@ -431,7 +386,7 @@ impl AccountContext {
     }
 
     /// Verifies that authenticated custody material derives the exact Orchard
-    /// and optional transparent keys carried by this account.
+    /// and transparent keys carried by this account.
     #[cfg(feature = "native-vault")]
     #[allow(dead_code)] // Root-owned native custody wires this after its current writer lands.
     pub(crate) fn with_authenticated_seed(
@@ -451,16 +406,14 @@ impl AccountContext {
         if derived_orchard.to_bytes() != self.orchard_fvk.to_bytes() {
             return Err(Error::AccountCommitmentMismatch);
         }
-        if let Some(expected) = self.transparent_account_pubkey {
-            let actual: [u8; 65] = full
-                .transparent()
-                .ok_or(Error::AccountCommitmentMismatch)?
-                .serialize()
-                .try_into()
-                .map_err(|_| Error::AccountCommitmentMismatch)?;
-            if actual != expected {
-                return Err(Error::AccountCommitmentMismatch);
-            }
+        let actual: [u8; 65] = full
+            .transparent()
+            .ok_or(Error::AccountCommitmentMismatch)?
+            .serialize()
+            .try_into()
+            .map_err(|_| Error::AccountCommitmentMismatch)?;
+        if actual != self.transparent_account_pubkey {
+            return Err(Error::AccountCommitmentMismatch);
         }
         Ok(self)
     }
@@ -470,9 +423,24 @@ impl AccountContext {
         validate_seed(seed)?;
         let usk = UnifiedSpendingKey::from_seed(&network_params(network), seed, AccountId::ZERO)
             .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
-        let canonical = usk
-            .to_unified_full_viewing_key()
-            .encode(&network_params(network));
+        let full = usk.to_unified_full_viewing_key();
+        let orchard = full.orchard().ok_or(Error::InvalidAccountContext(
+            "derived UFVK has no Orchard key".to_owned(),
+        ))?;
+        let transparent: [u8; 65] = full
+            .transparent()
+            .ok_or(Error::InvalidAccountContext(
+                "derived UFVK has no transparent key".to_owned(),
+            ))?
+            .serialize()
+            .try_into()
+            .map_err(|_| Error::InvalidAccountContext("invalid transparent key".to_owned()))?;
+        let canonical = Ufvk::try_from_items(vec![
+            Fvk::Orchard(orchard.to_bytes()),
+            Fvk::P2pkh(transparent),
+        ])
+        .map_err(|error| Error::InvalidAccountContext(error.to_string()))?
+        .encode(&network_params(network).network_type());
         let commitment =
             vault_protocol::compute_account_commitment(network, ACCOUNT_INDEX, &canonical)
                 .map_err(|e| Error::Protocol(format!("{e}")))?;
@@ -640,9 +608,7 @@ fn verify_matching_transparent_account_key(
     account: &AccountContext,
     seed: &[u8],
 ) -> Result<(), Error> {
-    let Some(expected) = account.transparent_account_pubkey else {
-        return Ok(());
-    };
+    let expected = account.transparent_account_pubkey;
     let actual: [u8; 65] = transparent::keys::AccountPrivKey::from_seed(
         &network_params(account.network),
         seed,

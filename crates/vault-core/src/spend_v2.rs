@@ -805,7 +805,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         None => Vec::new(),
     };
 
-    let one_time_inputs = crate::one_time_spend::input_hints(&pczt, account)?;
+    let one_time_inputs = crate::one_time_spend::input_hints(&pczt)?;
     let orchard_memos = capture_memos(pczt.orchard());
     let ironwood_memos = capture_memos(pczt.ironwood());
     pczt.resolve_fields()

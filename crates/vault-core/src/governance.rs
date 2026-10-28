@@ -17,8 +17,9 @@ use pasta_curves::{group::ff::PrimeField, pallas};
 use thiserror::Error;
 use zeroize::{Zeroize, Zeroizing};
 
-pub const CONTEXT_KEY: &str = "vizor-vault:governance";
-pub const RESERVED_NAMESPACE: &str = "vizor-vault:";
+pub fn context_key() -> &'static str {
+    vault_protocol::governance_key()
+}
 pub const MAX_CONTEXT_BYTES: usize = 1024;
 pub const MAX_ROUND_NAME_BYTES: usize = 384;
 pub const NOTE_SLOTS: usize = 5;

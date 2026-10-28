@@ -14,12 +14,13 @@ use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use vault_protocol::{
     ActionSignature, BatchDigest, BatchId, IndependentBatchRequest, IndependentBatchResponse,
-    IndependentBatchResponseItem, NetworkId, PoolId, SigningRequest,
+    IndependentBatchResponseItem, Message, NetworkId, PoolId, SigningRequest, UrFragmentEncoder,
 };
 
 use crate::{
-    AccountContext, AuthorizationBinding, Error as OrdinaryError, Policy, Review, ReviewNetwork,
-    derive_matching_spending_key, validate_seed, validate_signing_request,
+    AuthorizationBinding, Error as OrdinaryError, Policy, Review, ReviewNetwork,
+    derive_matching_spending_key, signing_account::SigningAccountContext, validate_seed,
+    validate_signing_request,
 };
 
 const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/independent-batch/review/v1";
@@ -92,10 +93,32 @@ pub struct IndependentBatchReview {
 pub struct ValidatedIndependentBatchRequest {
     request: IndependentBatchRequest,
     policy: IndependentBatchPolicy,
-    account: AccountContext,
+    account: SigningAccountContext,
     items: Vec<crate::ValidatedRequest>,
     review: IndependentBatchReview,
     review_hash: [u8; 32],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndependentBatchResponseProjection {
+    canonical_bytes: usize,
+    fragment_count: usize,
+}
+
+impl IndependentBatchResponseProjection {
+    pub const fn canonical_bytes(&self) -> usize {
+        self.canonical_bytes
+    }
+
+    pub const fn fragment_count(&self) -> usize {
+        self.fragment_count
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndependentBatchProjectionError {
+    ResourceLimit,
+    Protocol,
 }
 
 impl ValidatedIndependentBatchRequest {
@@ -113,6 +136,58 @@ impl ValidatedIndependentBatchRequest {
 
     pub fn review_hash(&self) -> &[u8; 32] {
         &self.review_hash
+    }
+
+    /// Projects the exact protocol-v1 response shape before approval. The
+    /// caller applies its product frame ceiling to the returned exact count.
+    pub fn response_projection(
+        &self,
+        fragment_data_bytes: usize,
+    ) -> Result<IndependentBatchResponseProjection, IndependentBatchProjectionError> {
+        let mut items = Vec::new();
+        items
+            .try_reserve_exact(self.items.len())
+            .map_err(|_| IndependentBatchProjectionError::ResourceLimit)?;
+        for (index, validated) in self.items.iter().enumerate() {
+            let mut signatures = Vec::new();
+            signatures
+                .try_reserve_exact(validated.required_signatures.len())
+                .map_err(|_| IndependentBatchProjectionError::ResourceLimit)?;
+            for location in &validated.required_signatures {
+                signatures.push(ActionSignature {
+                    pool: location.pool,
+                    action_index: location.action_index,
+                    signature: [0; 64],
+                });
+            }
+            let response = vault_protocol::SigningResponse::new(
+                validated.request_id,
+                validated.account_commitment,
+                validated.request_digest,
+                validated.review_hash,
+                signatures,
+            )
+            .map_err(|_| IndependentBatchProjectionError::Protocol)?;
+            items.push(IndependentBatchResponseItem {
+                index: u32::try_from(index)
+                    .map_err(|_| IndependentBatchProjectionError::ResourceLimit)?,
+                effect_hash: self.request.items[index].effect_hash,
+                response,
+            });
+        }
+        let response = IndependentBatchResponse::new(&self.request, items)
+            .map_err(|_| IndependentBatchProjectionError::Protocol)?;
+        let message = Message::IndependentBatchResponse(response);
+        let canonical_bytes = message
+            .encode()
+            .map_err(|_| IndependentBatchProjectionError::Protocol)?
+            .len();
+        let encoder = UrFragmentEncoder::new(&message, fragment_data_bytes)
+            .map_err(|_| IndependentBatchProjectionError::Protocol)?;
+        Ok(IndependentBatchResponseProjection {
+            canonical_bytes,
+            fragment_count: encoder.fragment_count(),
+        })
     }
 
     #[cfg(feature = "native-vault")]
@@ -190,15 +265,23 @@ pub enum IndependentBatchError {
 pub fn validate_independent_batch_request(
     policy: IndependentBatchPolicy,
     request: &IndependentBatchRequest,
-    account: &AccountContext,
+    account: &SigningAccountContext,
 ) -> Result<ValidatedIndependentBatchRequest, IndependentBatchError> {
     let ordinary_policy = policy.validate()?;
-    if request.network != ordinary_policy.network || account.network != ordinary_policy.network {
+    let ordinary_account = account.account_context();
+    let export = account.account_export();
+    if request.network != ordinary_policy.network
+        || ordinary_account.network != ordinary_policy.network
+        || export.network != request.network
+        || export.account_index != crate::ACCOUNT_INDEX
+    {
         return Err(IndependentBatchError::Policy(
             OrdinaryError::NetworkMismatch,
         ));
     }
-    if request.account_commitment != account.account_commitment {
+    if request.account_commitment != ordinary_account.account_commitment
+        || export.account_commitment != request.account_commitment
+    {
         return Err(IndependentBatchError::Policy(
             OrdinaryError::AccountCommitmentMismatch,
         ));
@@ -230,7 +313,7 @@ pub fn validate_independent_batch_request(
             item.pczt().to_vec(),
         )
         .map_err(|error| IndependentBatchError::Protocol(error.to_string()))?;
-        let validated = validate_signing_request(ordinary_policy, &ordinary, account)
+        let validated = validate_signing_request(ordinary_policy, &ordinary, ordinary_account)
             .map_err(|source| IndependentBatchError::Ordinary { index, source })?;
         let review = validated.review();
         if item.index != index as u32
@@ -298,8 +381,13 @@ pub fn sign_independent_batch_authorized(
     // No seed validation or derivation occurs until the complete manifest and
     // every ordinary item have been revalidated together.
     validate_seed(seed).map_err(IndependentBatchError::Seed)?;
-    let spending_key =
-        derive_matching_spending_key(&fresh.account, seed).map_err(IndependentBatchError::Seed)?;
+    fresh
+        .account
+        .transparent_context()
+        .verify_selected_seed(fresh.account.account_context(), seed)
+        .map_err(|_| IndependentBatchError::Seed(OrdinaryError::SeedDoesNotMatchAccount))?;
+    let spending_key = derive_matching_spending_key(fresh.account.account_context(), seed)
+        .map_err(IndependentBatchError::Seed)?;
     let ask = SpendAuthorizingKey::from(&spending_key);
     let mut responses = Vec::with_capacity(fresh.items.len());
     for (index, item) in fresh.items.iter().enumerate() {
@@ -371,35 +459,32 @@ fn hash_review(review: &IndependentBatchReview) -> Result<[u8; 32], IndependentB
 mod tests {
     use super::*;
     use vault_protocol::{
-        EffectHash, IndependentBatchRequestItem, Message, RequestDigest, ReviewHash,
+        EffectHash, IndependentBatchRequestItem, Message, RequestDigest, ReviewHash, UrMessageType,
     };
 
     const SEED: [u8; 32] = [0x53; 32];
 
-    fn account_and_request() -> (AccountContext, IndependentBatchRequest) {
-        let Message::AccountExport(account) = Message::decode(include_bytes!(
-            "../../../fixtures/independent-batch/account-export.cbor"
-        ))
+    fn account_and_request() -> (SigningAccountContext, IndependentBatchRequest) {
+        let Message::AccountExport(account) = Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            include_bytes!("../../../fixtures/independent-batch/account-export.cbor"),
+        )
         .unwrap() else {
             panic!("account fixture")
         };
-        let Message::IndependentBatchRequest(request) = Message::decode(include_bytes!(
-            "../../../fixtures/independent-batch/request.cbor"
-        ))
+        let Message::IndependentBatchRequest(request) = Message::decode_for_ur_type(
+            UrMessageType::BatchRequest.as_str(),
+            include_bytes!("../../../fixtures/independent-batch/request.cbor"),
+        )
         .unwrap() else {
             panic!("batch fixture")
         };
-        let context = AccountContext::from_ufvk(
-            account.network,
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
+        let context = SigningAccountContext::from_account_export(&account).unwrap();
         (context, request)
     }
 
     fn validate(
-        account: &AccountContext,
+        account: &SigningAccountContext,
         request: &IndependentBatchRequest,
     ) -> Result<ValidatedIndependentBatchRequest, IndependentBatchError> {
         validate_independent_batch_request(
@@ -422,9 +507,10 @@ mod tests {
                 OrdinaryError::NetworkMismatch
             ))
         ));
-        let Message::SigningRequest(multiple) = Message::decode(include_bytes!(
-            "../../../fixtures/multiple-recipient/request.cbor"
-        ))
+        let Message::SigningRequest(multiple) = Message::decode_for_ur_type(
+            UrMessageType::SignRequest.as_str(),
+            include_bytes!("../../../fixtures/multiple-recipient/request.cbor"),
+        )
         .unwrap() else {
             panic!("multiple recipient fixture")
         };
@@ -432,7 +518,7 @@ mod tests {
             crate::multiple_recipient::validate_multiple_recipient_signing_request(
                 crate::multiple_recipient::MultipleRecipientPolicy::bounded(NetworkId::Mainnet),
                 &multiple,
-                &account,
+                account.account_context(),
             ),
             Err(OrdinaryError::NetworkMismatch)
         ));
@@ -458,12 +544,18 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![10_000_040; 3]
         );
+        let projection = validated.response_projection(400).unwrap();
         let response = sign_independent_batch_authorized(
             AuthorizedIndependentBatchRequest { validated },
             &SEED,
         )
         .unwrap();
         response.verify_binding(&request).unwrap();
+        let message = Message::IndependentBatchResponse(response.clone());
+        let actual = message.encode().unwrap();
+        let encoder = UrFragmentEncoder::new(&message, 400).unwrap();
+        assert_eq!(projection.canonical_bytes(), actual.len());
+        assert_eq!(projection.fragment_count(), encoder.fragment_count());
         assert_eq!(response.items.len(), request.items.len());
         assert!(
             response
@@ -585,17 +677,12 @@ mod tests {
     #[test]
     fn rejects_foreign_account_conflicting_spend_and_foreign_seed_before_output() {
         let (account, request) = account_and_request();
-        let foreign = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[0x54; 32]).unwrap();
-        assert!(matches!(
-            validate(&foreign, &request),
-            Err(IndependentBatchError::Policy(
-                OrdinaryError::AccountCommitmentMismatch
-            ))
-        ));
-
-        let Message::IndependentBatchRequest(conflicting) = Message::decode(include_bytes!(
-            "../../../fixtures/independent-batch/negative/conflicting-input-request.cbor"
-        ))
+        let Message::IndependentBatchRequest(conflicting) = Message::decode_for_ur_type(
+            UrMessageType::BatchRequest.as_str(),
+            include_bytes!(
+                "../../../fixtures/independent-batch/negative/conflicting-input-request.cbor"
+            ),
+        )
         .unwrap() else {
             panic!("conflicting fixture")
         };
@@ -611,6 +698,20 @@ mod tests {
         );
         assert!(matches!(
             result,
+            Err(IndependentBatchError::Seed(
+                OrdinaryError::SeedDoesNotMatchAccount
+            ))
+        ));
+
+        let mut substituted_export = account.account_export().clone();
+        substituted_export.seed_fingerprint = vault_protocol::SeedFingerprint::new([0x54; 32]);
+        let substituted = SigningAccountContext::from_account_export(&substituted_export).unwrap();
+        let validated = validate(&substituted, &request).unwrap();
+        assert!(matches!(
+            sign_independent_batch_authorized(
+                AuthorizedIndependentBatchRequest { validated },
+                &SEED,
+            ),
             Err(IndependentBatchError::Seed(
                 OrdinaryError::SeedDoesNotMatchAccount
             ))

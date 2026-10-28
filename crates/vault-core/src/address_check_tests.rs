@@ -518,17 +518,13 @@ fn cancellation_before_work_each_chunk_and_before_completion_returns_no_result()
     assert_eq!(calls, 2);
 }
 #[test]
-fn no_transparent_material_never_falls_back_to_orchard_context() {
+fn orchard_only_account_context_is_rejected_before_address_checks() {
     let f = Fixture::new(NetworkId::Mainnet, &[0x51; 64]);
     let o = Ufvk::try_from_items(vec![Fvk::Orchard(f.full.orchard().unwrap().to_bytes())])
         .unwrap()
         .encode(&f.net);
     let commitment = vault_protocol::compute_account_commitment(NetworkId::Mainnet, 0, &o).unwrap();
-    let unpaired = AccountContext::from_ufvk(NetworkId::Mainnet, &o, commitment).unwrap();
-    assert!(matches!(
-        verify_address(&unpaired, &f.ua(vec![f.o(Scope::External)]), |_| true),
-        Err(AddressCheckError::Unavailable)
-    ));
+    assert!(AccountContext::from_ufvk(NetworkId::Mainnet, &o, commitment).is_err());
 }
 #[test]
 fn evidence_rejects_impossible_states_and_never_verifies_unsupported_coverage() {
@@ -647,7 +643,7 @@ fn standard_ua_lengths_are_from_real_encodings_on_both_networks() {
 fn invalid_public_key_is_unavailable_not_partial_or_foreign() {
     let mut f = Fixture::new(NetworkId::Mainnet, &[0x51; 64]);
     let address = f.ua(vec![f.o(Scope::External), Receiver::P2pkh(f.hash(0, 0))]);
-    f.account.transparent_account_pubkey = Some([0; 65]);
+    f.account.transparent_account_pubkey = [0; 65];
     assert!(matches!(
         verify_address(&f.account, &address, |_| true),
         Err(AddressCheckError::Unavailable)

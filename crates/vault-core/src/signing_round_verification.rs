@@ -18,10 +18,10 @@ use vault_protocol::{
 pub use crate::signing_member::{SigningMemberReview, SigningPurpose};
 use crate::{
     governance::prefix::{ComputedVotingPrefix, compute_voting_prefix},
+    signing_account::SigningAccountContext,
     signing_member::{MemberError, SigningMemberRef, ValidatedSigningMember},
     spend_v2::{OutputRoleV2, SpendError, SpendPolicyV2},
     transparent_inputs::TransparentOutputClassification,
-    transparent_operation::TransparentOperationContext,
     verified_graph::prefix::{ComputedNativePrefix, PrefixError, compute_prefix_round},
     verified_graph::{GraphCheckError, OrderedValidatedMember, RetainedGraphFacts},
 };
@@ -351,7 +351,7 @@ impl VerifiedCustodyFreeRound {
 }
 
 pub fn prepare_round_zero(
-    context: &TransparentOperationContext,
+    context: &SigningAccountContext,
     policy: SpendPolicyV2,
     request: SigningRoundRequest,
     limits: SigningRoundLimits,
@@ -361,7 +361,7 @@ pub fn prepare_round_zero(
 }
 
 pub fn prepare_round_continuation(
-    context: &TransparentOperationContext,
+    context: &SigningAccountContext,
     policy: SpendPolicyV2,
     request: SigningRoundRequest,
     prior: Arc<CustodyFreeVerifiedPrefix>,
@@ -378,7 +378,7 @@ pub fn prepare_round_continuation(
 }
 
 pub(crate) fn prepare_round(
-    context: &TransparentOperationContext,
+    context: &SigningAccountContext,
     policy: SpendPolicyV2,
     request: SigningRoundRequest,
     prior: Option<Arc<RoundPrefixState>>,
@@ -402,8 +402,8 @@ pub(crate) fn prepare_round(
         Some(_) => return Err(SigningRoundPrepareError::Binding),
     }
     if request.network() != policy.network
-        || request.network() != context.paired_account().base_account.network
-        || request.account_commitment() != context.paired_account().base_account.account_commitment
+        || request.network() != context.account_export().network
+        || request.account_commitment() != context.account_export().account_commitment
     {
         return Err(SigningRoundPrepareError::Binding);
     }
