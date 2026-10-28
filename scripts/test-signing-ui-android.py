@@ -334,11 +334,11 @@ class SigningUiAndroidTest(unittest.TestCase):
                 with self.assertRaises(MODULE.AdapterError):
                     MODULE.validate_evidence(changed, invocation, apk, MODULE.digest(apk))
 
-    def test_default_off_disclosure_rejects_the_unchanged_canonical_on_identity(self):
+    def test_stable_disclosure_rejects_the_withdrawn_capability_projection(self):
         apk, evidence = self._apk_and_evidence("ordinary")
         self.assertEqual(MODULE.PAIRING_SHA256,
-                         "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a")
-        evidence["pairingSha256"] = "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc"
+                         "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc")
+        evidence["pairingSha256"] = "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
         with self.assertRaises(MODULE.AdapterError):
             MODULE.validate_evidence(evidence, "ordinary", apk, MODULE.digest(apk))
 

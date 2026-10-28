@@ -33,7 +33,6 @@ pub(super) struct ExportAuthorizingSession {
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     lifetime: qr_lifetime::QrLifetime,
     kind: ExportKind,
-    policy: Option<crate::one_time_policy::Publication>,
     intent: Zeroizing<[u8; EXPORT_INTENT_BYTES]>,
     viewing: viewing_api::SelectedDisclosureClaim,
 }
@@ -42,7 +41,6 @@ pub(super) struct ExportingSession {
     lease: Zeroizing<[u8; HANDLE_BYTES]>,
     lifetime: qr_lifetime::QrLifetime,
     kind: ExportKind,
-    policy: Option<crate::one_time_policy::Publication>,
     intent: Zeroizing<[u8; EXPORT_INTENT_BYTES]>,
     generation: u64,
 }
@@ -87,8 +85,6 @@ fn begin(
             lease: Zeroizing::new(lease),
             lifetime,
             kind,
-            policy: (kind == ExportKind::AccountPairingEnvelope)
-                .then(crate::one_time_policy::Publication::capture),
             intent: Zeroizing::new(intent),
             viewing,
         });
@@ -99,13 +95,7 @@ fn begin(
 fn take_authorization(
     lease: VaultNativeToken,
     now: Instant,
-) -> Result<
-    (
-        viewing_api::SelectedExportClaim,
-        (ExportKind, Option<crate::one_time_policy::Publication>),
-    ),
-    VaultNativeStatus,
-> {
+) -> Result<(viewing_api::SelectedExportClaim, ExportKind), VaultNativeStatus> {
     viewing_api::take_selected_export_viewing(|owner| {
         if is_expired(&owner.state, now) {
             owner.state = SessionState::Idle;
@@ -124,17 +114,15 @@ fn take_authorization(
         };
         let generation = value.viewing.generation();
         let kind = value.kind;
-        let policy = value.policy;
         let authorization = value.viewing;
         owner.state = SessionState::Exporting(ExportingSession {
             lease: value.lease,
             lifetime: value.lifetime,
             kind,
-            policy,
             intent: value.intent,
             generation,
         });
-        Ok((authorization, (kind, policy)))
+        Ok((authorization, kind))
     })
 }
 
@@ -149,7 +137,6 @@ fn clear_exact(lease: VaultNativeToken) {
 fn export_message(
     viewing: &viewing_api::SelectedDisclosureClaim,
     kind: ExportKind,
-    policy: Option<crate::one_time_policy::Publication>,
 ) -> Result<Message, VaultNativeStatus> {
     let identity = viewing.identity();
     Ok(match kind {
@@ -167,13 +154,9 @@ fn export_message(
             Message::TexAccountExtension(identity.tex_extension().clone())
         }
         ExportKind::AccountPairingEnvelope => Message::AccountPairingEnvelopeV1(Box::new(
-            policy
-                .ok_or(VaultNativeStatus::BindingMismatch)?
-                .project_pairing(
-                    identity
-                        .account_pairing_envelope()
-                        .map_err(|_| VaultNativeStatus::BindingMismatch)?,
-                ),
+            identity
+                .account_pairing_envelope()
+                .map_err(|_| VaultNativeStatus::BindingMismatch)?,
         )),
     })
 }
@@ -196,14 +179,8 @@ impl Drop for ZeroizingExportMessage {
 }
 
 fn finish(lease: VaultNativeToken) -> Result<VaultNativeFinishResult, VaultNativeStatus> {
-    let (authorization, (kind, policy)) = take_authorization(lease, Instant::now())?;
-    if let Some(policy) = policy
-        && let Err(status) = policy.check()
-    {
-        clear_exact(lease);
-        return Err(status);
-    }
-    let message = match export_message(authorization.viewing(), kind, policy) {
+    let (authorization, kind) = take_authorization(lease, Instant::now())?;
+    let message = match export_message(authorization.viewing(), kind) {
         Ok(message) => ZeroizingExportMessage(message),
         Err(status) => {
             clear_exact(lease);
@@ -228,14 +205,6 @@ fn finish(lease: VaultNativeToken) -> Result<VaultNativeFinishResult, VaultNativ
         }
     };
     viewing_api::publish_selected_disclosure(authorization.viewing(), |owner, current| {
-        if let Some(policy) = policy
-            && let Err(status) = policy.check()
-        {
-            if matches!(active_handle(&owner.state), Some(current) if current == lease.bytes) {
-                owner.state = SessionState::Idle;
-            }
-            return Err(status);
-        }
         if !current {
             if matches!(active_handle(&owner.state), Some(value) if value == lease.bytes) {
                 owner.state = SessionState::Idle;
@@ -251,7 +220,6 @@ fn finish(lease: VaultNativeToken) -> Result<VaultNativeFinishResult, VaultNativ
         };
         if *value.lease != lease.bytes
             || value.kind != kind
-            || value.policy != policy
             || value.generation != authorization.viewing().generation()
         {
             return Err(VaultNativeStatus::InvalidLease);
@@ -426,133 +394,99 @@ mod tests {
     }
 
     #[test]
-    fn one_time_policy_changes_only_new_pairing_capability_not_identity() {
+    fn one_time_policy_keeps_disclosed_pairing_stable_across_networks_and_hidden_wallets() {
         let _guard = crate::global_c_abi_test_guard();
         let vault = material(102);
         let payload = vault.protected_payload().unwrap();
-        crate::install_viewing_for_test(payload.as_slice());
         let capture =
             std::env::var_os("VAULT_PUBLIC_PAIRING_EXPORT_DIR").map(std::path::PathBuf::from);
-        if capture.is_some() {
-            let generation = [1; 32];
-            // SAFETY: The public fixture buffers remain readable for each synchronous call.
-            let switch = unsafe {
-                crate::vault_network_switch_begin(2, generation.as_ptr(), generation.len())
-            };
-            assert_eq!(switch.status, VaultNativeStatus::Ok);
-            assert_eq!(
-                unsafe {
-                    crate::vault_network_switch_prepare(
-                        switch.token,
-                        payload.as_ptr(),
-                        payload.len(),
-                    )
-                },
-                VaultNativeStatus::Ok
-            );
-            assert_eq!(
-                crate::vault_network_switch_commit(switch.token),
-                VaultNativeStatus::Ok
-            );
+        if let Some(directory) = &capture {
+            std::fs::create_dir_all(directory).unwrap();
         }
-        let canonical = viewing_api::snapshot()
-            .unwrap()
-            .identity
-            .account_pairing_envelope()
-            .unwrap();
-        let Message::AccountPairingEnvelopeV1(off) = decode(ACCOUNT_PAIRING_ENVELOPE_KIND) else {
-            panic!("kind9")
-        };
-        assert_eq!(off.base_account.capabilities.0, 7);
-        let frozen_off = off.clone();
-        assert_eq!(
-            crate::vault_one_time_address_verification_policy_set(1),
-            VaultNativeStatus::Ok
-        );
-        let Message::AccountPairingEnvelopeV1(on) = decode(ACCOUNT_PAIRING_ENVELOPE_KIND) else {
-            panic!("kind9")
-        };
-        assert_eq!(*on, canonical);
-        let mut only_bit = (*off).clone();
-        only_bit.base_account.capabilities.0 |=
-            vault_protocol::AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
-        assert_eq!(only_bit, *on);
-        assert_eq!(frozen_off, off);
-        assert_eq!(
-            viewing_api::snapshot()
-                .unwrap()
-                .identity
-                .account_pairing_envelope()
-                .unwrap(),
-            canonical
-        );
-        assert_eq!(
-            crate::vault_one_time_address_verification_policy_set(0),
-            VaultNativeStatus::Ok
-        );
-        assert_eq!(
-            decode(ACCOUNT_PAIRING_ENVELOPE_KIND),
-            Message::AccountPairingEnvelopeV1(off)
-        );
-        if let Some(directory) = capture {
-            std::fs::create_dir_all(&directory).unwrap();
+        for network in [
+            vault_protocol::NetworkId::Mainnet,
+            vault_protocol::NetworkId::Testnet,
+        ] {
+            crate::install_viewing_for_test(payload.as_slice());
+            if crate::selected_network() != network {
+                let generation = [1; 32];
+                // SAFETY: The public fixture buffers remain readable for each synchronous call.
+                let switch = unsafe {
+                    crate::vault_network_switch_begin(
+                        network as u32,
+                        generation.as_ptr(),
+                        generation.len(),
+                    )
+                };
+                assert_eq!(switch.status, VaultNativeStatus::Ok);
+                assert_eq!(
+                    unsafe {
+                        crate::vault_network_switch_prepare(
+                            switch.token,
+                            payload.as_ptr(),
+                            payload.len(),
+                        )
+                    },
+                    VaultNativeStatus::Ok
+                );
+                assert_eq!(
+                    crate::vault_network_switch_commit(switch.token),
+                    VaultNativeStatus::Ok
+                );
+            }
             for hidden in [false, true] {
                 if hidden {
                     open_hidden(payload.as_slice(), "Café".as_bytes(), b"Cafe\xcc\x81");
                 }
-                let label = if hidden { "hidden" } else { "base" };
-                let before = viewing_api::snapshot()
+                let canonical = viewing_api::snapshot()
                     .unwrap()
                     .identity
                     .account_pairing_envelope()
                     .unwrap();
-                let before = Message::AccountPairingEnvelopeV1(Box::new(before))
+                let canonical = Message::AccountPairingEnvelopeV1(Box::new(canonical))
                     .encode()
                     .unwrap();
-                assert_eq!(
-                    crate::vault_one_time_address_verification_policy_set(0),
-                    VaultNativeStatus::Ok
-                );
-                let off = copied(export_for_test(ACCOUNT_PAIRING_ENVELOPE_KIND));
-                assert_eq!(
-                    crate::vault_one_time_address_verification_policy_set(1),
-                    VaultNativeStatus::Ok
-                );
-                let on = copied(export_for_test(ACCOUNT_PAIRING_ENVELOPE_KIND));
-                let Message::AccountPairingEnvelopeV1(mut projected) =
-                    Message::decode(&off).unwrap()
-                else {
-                    panic!("kind9")
-                };
-                assert_eq!(projected.base_account.capabilities.0, 7);
-                projected.base_account.capabilities.0 |=
-                    vault_protocol::AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
-                assert_eq!(
-                    Message::AccountPairingEnvelopeV1(projected)
-                        .encode()
-                        .unwrap(),
-                    on.as_slice()
-                );
+                for enabled in [false, true] {
+                    assert_eq!(
+                        crate::vault_one_time_address_verification_policy_set(u32::from(enabled)),
+                        VaultNativeStatus::Ok
+                    );
+                    let exported = copied(export_for_test(ACCOUNT_PAIRING_ENVELOPE_KIND));
+                    assert_eq!(exported.as_slice(), canonical);
+                    let Message::AccountPairingEnvelopeV1(pairing) =
+                        Message::decode(&exported).unwrap()
+                    else {
+                        panic!("kind9")
+                    };
+                    assert_eq!(pairing.base_account.capabilities.0, 23);
+                    if let Some(directory) = &capture {
+                        let network = if network == vault_protocol::NetworkId::Mainnet {
+                            "mainnet"
+                        } else {
+                            "testnet"
+                        };
+                        let label = if hidden { "hidden" } else { "base" };
+                        let state = if enabled { "on" } else { "off" };
+                        std::fs::write(
+                            directory.join(format!("{network}-{label}-{state}.cbor")),
+                            exported.as_slice(),
+                        )
+                        .unwrap();
+                    }
+                }
                 let after = viewing_api::snapshot()
                     .unwrap()
                     .identity
                     .account_pairing_envelope()
                     .unwrap();
-                let after = Message::AccountPairingEnvelopeV1(Box::new(after))
-                    .encode()
-                    .unwrap();
-                assert_eq!(before, after);
-                assert_eq!(before, on.as_slice());
-                for (suffix, bytes) in [
-                    ("off", off.as_slice()),
-                    ("on", on.as_slice()),
-                    ("canonical-before", before.as_slice()),
-                    ("canonical-after", after.as_slice()),
-                ] {
-                    std::fs::write(directory.join(format!("{label}-{suffix}.cbor")), bytes)
-                        .unwrap();
-                }
+                assert_eq!(
+                    Message::AccountPairingEnvelopeV1(Box::new(after))
+                        .encode()
+                        .unwrap(),
+                    canonical
+                );
             }
+            assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Ok);
         }
     }
 
@@ -845,7 +779,7 @@ mod tests {
             vault_custody_export_begin(ACCOUNT_PAIRING_ENVELOPE_KIND, intent.as_ptr(), intent.len())
         };
         assert_eq!(begun.status, VaultNativeStatus::Ok);
-        let (authorization, (kind, _)) = take_authorization(begun.lease, Instant::now()).unwrap();
+        let (authorization, kind) = take_authorization(begun.lease, Instant::now()).unwrap();
         assert_eq!(kind, ExportKind::AccountPairingEnvelope);
         assert_eq!(
             vault_custody_export_cancel(begun.lease),

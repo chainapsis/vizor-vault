@@ -480,8 +480,8 @@ impl VaultProcessViewingIdentity {
             .map_err(|_| VaultError::DerivationFailed)
     }
 
-    /// One of the two current experimental-disclosure projections. The
-    /// process identity and its immutable signing binding remain canonical.
+    /// Derives either exact context retained by installed paired wallets.
+    /// The process identity and its immutable signing binding stay canonical.
     pub fn transparent_operation_projection(
         &self,
         one_time_enabled: bool,

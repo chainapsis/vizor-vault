@@ -3,7 +3,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use vault_core::spend_v2::{AddressSourceV2, SpendReviewV2};
-use vault_protocol::AccountPairingEnvelopeV1;
 
 use crate::native_api::VaultNativeStatus;
 
@@ -46,34 +45,6 @@ impl Claim {
         } else {
             Ok(())
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Publication(u64);
-
-impl Publication {
-    pub(crate) fn capture() -> Self {
-        Self(POLICY.load(Ordering::Acquire))
-    }
-
-    pub(crate) fn check(self) -> Result<(), VaultNativeStatus> {
-        if POLICY.load(Ordering::Acquire) == self.0 {
-            Ok(())
-        } else {
-            Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
-        }
-    }
-
-    pub(crate) fn project_pairing(
-        self,
-        mut pairing: AccountPairingEnvelopeV1,
-    ) -> AccountPairingEnvelopeV1 {
-        if self.0 & 1 == 0 {
-            pairing.base_account.capabilities.0 &=
-                !vault_protocol::AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
-        }
-        pairing
     }
 }
 
@@ -133,7 +104,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_time_policy_projects_only_capability_across_networks_and_hidden_identities() {
+    fn one_time_policy_preserves_exact_installed_contexts_across_networks_and_hidden_identities() {
         let _guard = crate::lock_process_owner_for_test();
         let mut words = [0; vault_core::native_vault::WORD_COUNT];
         words[23] = 102;
@@ -163,21 +134,25 @@ mod tests {
                         vault_one_time_address_verification_policy_set(u32::from(enabled)),
                         VaultNativeStatus::Ok
                     );
-                    let published = Publication::capture().project_pairing(canonical.clone());
-                    assert_eq!(
-                        published.base_account.capabilities.0,
-                        if enabled { 23 } else { 7 }
-                    );
-                    let context = select_context(
-                        &identity,
-                        published.operation_context_commitment().unwrap(),
-                    )
-                    .unwrap();
-                    assert_eq!(context.paired_account(), &published);
-                    let mut restored = published;
-                    restored.base_account.capabilities.0 |=
-                        vault_protocol::AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
-                    assert_eq!(restored, canonical);
+                    assert_eq!(canonical.base_account.capabilities.0, 23);
+                    for peer_enabled in [false, true] {
+                        let paired = identity
+                            .transparent_operation_projection(peer_enabled)
+                            .unwrap();
+                        let selected = select_context(
+                            &identity,
+                            paired
+                                .paired_account()
+                                .operation_context_commitment()
+                                .unwrap(),
+                        )
+                        .unwrap();
+                        assert_eq!(selected.paired_account(), paired.paired_account());
+                        assert_eq!(
+                            selected.paired_account().base_account.capabilities.0,
+                            if peer_enabled { 23 } else { 7 }
+                        );
+                    }
                     assert_eq!(identity.account_pairing_envelope().unwrap(), canonical);
                 }
             }
@@ -188,7 +163,6 @@ mod tests {
     fn stale_one_time_claim_never_revives_but_standard_claim_survives() {
         let _guard = crate::lock_process_owner_for_test();
         let standard = Claim::capture(false).unwrap();
-        let disclosure = Publication::capture();
         assert_eq!(
             Claim::capture(true),
             Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
@@ -199,7 +173,6 @@ mod tests {
         );
         let approved = Claim::capture(true).unwrap();
         assert_eq!(approved.check(), Ok(()));
-        assert!(disclosure.check().is_err());
         assert_eq!(
             vault_one_time_address_verification_policy_set(0),
             VaultNativeStatus::Ok

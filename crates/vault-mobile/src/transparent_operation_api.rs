@@ -431,35 +431,51 @@ mod tests {
         .unwrap() else {
             panic!("public direct one-time operation")
         };
-        let context = viewing_api::snapshot()
-            .unwrap()
-            .identity
-            .transparent_operation_projection(true)
+        let original = request;
+        for peer_enabled in [false, true] {
+            let context = viewing_api::snapshot()
+                .unwrap()
+                .identity
+                .transparent_operation_projection(peer_enabled)
+                .unwrap();
+            let request = TransparentOperationRequest::new(
+                original.operation_id,
+                original.network,
+                original.account_commitment,
+                context
+                    .paired_account()
+                    .operation_context_commitment()
+                    .unwrap(),
+                original.transactions.clone(),
+                original.edge,
+                original.tex_recipient.clone(),
+            )
             .unwrap();
-        let handle = scan(&request);
-        let reviewed = review(handle, &payload).unwrap();
-        let approved = vault_native_begin_transparent_operation(binding(&reviewed));
-        assert_eq!(approved.status, VaultNativeStatus::Ok);
-        // SAFETY: The public synthetic payload is readable and the returned allocation is released once below.
-        let finished =
-            unsafe { vault_native_finish(approved.lease, payload.as_ptr(), payload.len()) };
-        assert_eq!(finished.status, VaultNativeStatus::Ok);
-        let Message::TransparentOperationResponse(response) = Message::decode(unsafe {
-            std::slice::from_raw_parts(finished.response.data, finished.response.len)
-        })
-        .unwrap() else {
-            panic!("signed direct operation")
-        };
-        vault_test_host::transparent_operation::verify_original_operation(
-            &context,
-            &request,
-            &response,
-            &[request.transactions[0].pczt().to_vec()],
-        )
-        .unwrap();
-        // SAFETY: This is the single release of the native response allocation.
-        unsafe { vault_mobile_free(finished.response) };
-        assert_eq!(vault_native_abort(approved.lease, 1), VaultNativeStatus::Ok);
+            let handle = scan(&request);
+            let reviewed = review(handle, &payload).unwrap();
+            let approved = vault_native_begin_transparent_operation(binding(&reviewed));
+            assert_eq!(approved.status, VaultNativeStatus::Ok);
+            // SAFETY: The public synthetic payload is readable and the returned allocation is released once below.
+            let finished =
+                unsafe { vault_native_finish(approved.lease, payload.as_ptr(), payload.len()) };
+            assert_eq!(finished.status, VaultNativeStatus::Ok);
+            let Message::TransparentOperationResponse(response) = Message::decode(unsafe {
+                std::slice::from_raw_parts(finished.response.data, finished.response.len)
+            })
+            .unwrap() else {
+                panic!("signed direct operation")
+            };
+            vault_test_host::transparent_operation::verify_original_operation(
+                &context,
+                &request,
+                &response,
+                &[request.transactions[0].pczt().to_vec()],
+            )
+            .unwrap();
+            // SAFETY: This is the single release of the native response allocation.
+            unsafe { vault_mobile_free(finished.response) };
+            assert_eq!(vault_native_abort(approved.lease, 1), VaultNativeStatus::Ok);
+        }
     }
 
     #[test]
