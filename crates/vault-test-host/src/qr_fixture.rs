@@ -88,17 +88,12 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
             message.encode()? == bytes,
             "account vector is not canonical"
         );
-        let mut single = UrFragmentEncoder::new(&message, 1536)?;
+        let mut single = UrFragmentEncoder::for_account(&message)?;
         ensure!(
             single.fragment_count() == 1,
             "account exceeds single vector cap"
         );
         let single_ur = single.next_fragment()?;
-        let mut multipart = UrFragmentEncoder::new(&message, 256)?;
-        let count = multipart.fragment_count();
-        let frames = (0..count + 12)
-            .map(|_| multipart.next_fragment())
-            .collect::<Result<Vec<_>, _>>()?;
         cases.push(json!({
             "name": name,
             "envelope_hex": hex::encode(bytes),
@@ -107,10 +102,8 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
             "account_index": account.account_index,
             "seed_fingerprint": hex::encode(account.seed_fingerprint.as_bytes()),
             "account_commitment": hex::encode(account.account_commitment.as_bytes()),
+            "ur_type": UrMessageType::Account.as_str(),
             "single_ur": single_ur,
-            "fragment_data_bytes": 256,
-            "primary_frames": &frames[..count],
-            "fountain_frames": frames,
         }));
     }
     fs::write(
@@ -616,6 +609,40 @@ fn synthetic_vault_material() -> Result<VaultMaterial> {
         .map_err(|_| anyhow::anyhow!("confirm public BIP39 vault fixture"))
 }
 
+#[cfg(test)]
+fn foreign_synthetic_vault_account_context() -> Result<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+
+    let entropy = [1_u8; 32];
+    let checksum = Sha256::digest(entropy);
+    let mut entropy_and_checksum = [0_u8; 33];
+    entropy_and_checksum[..32].copy_from_slice(&entropy);
+    entropy_and_checksum[32] = checksum[0];
+    let words: [u16; 24] = std::array::from_fn(|word| {
+        let mut value = 0_u16;
+        for bit in 0..11 {
+            let offset = word * 11 + bit;
+            value = (value << 1)
+                | u16::from((entropy_and_checksum[offset / 8] >> (7 - offset % 8)) & 1);
+        }
+        value
+    });
+    let draft = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
+        .map_err(|_| anyhow::anyhow!("restore foreign public BIP39 vault fixture"))?;
+    let answers: Vec<_> = draft
+        .confirmation_positions()
+        .iter()
+        .map(|position| words[*position as usize])
+        .collect();
+    let material = draft
+        .confirm(&answers)
+        .map_err(|_| anyhow::anyhow!("confirm foreign public BIP39 vault fixture"))?;
+    let account = material
+        .account_export()
+        .map_err(|_| anyhow::anyhow!("derive foreign public account export"))?;
+    Ok(Message::AccountExport(account).encode()?)
+}
+
 fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, Vec<u8>)> {
     let material = synthetic_vault_material()?;
     let compiled = material
@@ -867,7 +894,7 @@ fn raster(code: &QrCode) -> Vec<u8> {
 mod tests {
     use super::*;
     use std::time::Duration;
-    use vault_protocol::{AccountExport, ReceiveStatus, UrReassembler};
+    use vault_protocol::{ReceiveStatus, UrReassembler};
 
     const REVIEW_KEYS: [&str; 23] = [
         "account_commitment",
@@ -921,35 +948,22 @@ mod tests {
                 case["envelope_sha256"],
                 hex::encode(crate::fixture::sha256(original))
             );
-            for key in ["single_ur", "primary_frames", "fountain_frames"] {
-                let frames: Vec<&str> = if key == "single_ur" {
-                    vec![case[key].as_str().unwrap()]
-                } else {
-                    let skip = if key == "fountain_frames" {
-                        case["primary_frames"].as_array().unwrap().len()
-                    } else {
-                        0
-                    };
-                    case[key]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .skip(skip)
-                        .map(|frame| frame.as_str().unwrap())
-                        .collect()
-                };
-                let mut receiver = UrReassembler::new_for(UrMessageType::Account);
-                let mut recovered = None;
-                for frame in frames {
-                    if let ReceiveStatus::Complete(message) =
-                        receiver.receive(frame, Duration::ZERO).unwrap()
-                    {
-                        recovered = Some(message.encode().unwrap());
-                        break;
-                    }
-                }
-                assert_eq!(recovered.as_deref(), Some(original));
-            }
+            assert_eq!(case["ur_type"], UrMessageType::Account.as_str());
+            assert!(case.get("fragment_data_bytes").is_none());
+            assert!(case.get("primary_frames").is_none());
+            assert!(case.get("fountain_frames").is_none());
+            let single_ur = case["single_ur"].as_str().unwrap();
+            assert_eq!(
+                vault_protocol::ur_message_type(single_ur),
+                UrMessageType::Account
+            );
+            let mut receiver = UrReassembler::new_for(UrMessageType::Account);
+            let ReceiveStatus::Complete(message) =
+                receiver.receive(single_ur, Duration::ZERO).unwrap()
+            else {
+                panic!("single account UR must complete immediately")
+            };
+            assert_eq!(message.encode().unwrap(), original);
         }
     }
 
@@ -1513,14 +1527,14 @@ mod tests {
         )
         .unwrap();
         verify_account_export_frames(&path, &original).unwrap();
-        assert!(verify_account_export_frames(&path, ACCOUNT).is_err());
+        assert_eq!(original.as_slice(), ACCOUNT);
+        verify_account_export_frames(&path, ACCOUNT).unwrap();
 
         let report: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let mut incomplete = report.clone();
         incomplete["frames"].as_array_mut().unwrap().pop();
         fs::write(&path, serde_json::to_vec(&incomplete).unwrap()).unwrap();
         assert!(verify_account_export_frames(&path, &original).is_err());
-
     }
 
     #[test]
@@ -1538,20 +1552,39 @@ mod tests {
         assert_eq!(manifest["frames"].as_array().unwrap().len(), 1);
         verify_vault_account_context_frames(&path, &expected).unwrap();
 
-        let Message::AccountExport(envelope) =
+        assert_eq!(expected.as_slice(), ACCOUNT);
+        verify_vault_account_context_frames(&path, ACCOUNT).unwrap();
+        let Message::AccountExport(expected_account) =
             Message::decode_for_ur_type(UrMessageType::Account.as_str(), &expected).unwrap()
         else {
-            panic!("account export fixture")
+            panic!("expected account export fixture")
         };
-        assert_ne!(
-            Message::AccountExport(envelope.clone()).encode().unwrap(),
-            ACCOUNT
-        );
-        assert!(verify_vault_account_context_frames(&path, ACCOUNT).is_err());
 
-        let mut foreign = envelope.clone();
-        foreign.seed_fingerprint = vault_protocol::SeedFingerprint::new([0x17; 32]);
-        let foreign = Message::AccountExport(foreign).encode().unwrap();
+        let foreign = foreign_synthetic_vault_account_context().unwrap();
+        assert_ne!(foreign, expected);
+        let Message::AccountExport(foreign_account) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &foreign).unwrap()
+        else {
+            panic!("foreign account export fixture")
+        };
+        vault_core::AccountContext::from_account_export(&foreign_account).unwrap();
+        assert_eq!(foreign_account.network, expected_account.network);
+        assert_eq!(
+            foreign_account.account_index,
+            expected_account.account_index
+        );
+        assert_ne!(
+            foreign_account.seed_fingerprint,
+            expected_account.seed_fingerprint
+        );
+        assert_ne!(
+            foreign_account.canonical_ufvk,
+            expected_account.canonical_ufvk
+        );
+        assert_ne!(
+            foreign_account.account_commitment,
+            expected_account.account_commitment
+        );
         assert!(verify_vault_account_context_frames(&path, &foreign).is_err());
 
         let report: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -1578,11 +1611,7 @@ mod tests {
         .unwrap() else {
             panic!("account export context")
         };
-        assert_ne!(pairing.canonical_ufvk, compiled.canonical_ufvk);
-        assert_ne!(pairing.account_commitment, compiled.account_commitment);
-        assert_eq!(pairing.network, compiled.network);
-        assert_eq!(pairing.account_index, compiled.account_index);
-        assert_eq!(pairing.seed_fingerprint, compiled.seed_fingerprint);
+        assert_eq!(pairing, compiled);
         vault_core::AccountContext::from_account_export(&pairing).unwrap();
 
         let directory = tempfile::tempdir().unwrap();
