@@ -24,6 +24,10 @@ internal class OneTimeAddressVerificationSettings(
 
     // A setting fault does not block ordinary requests once native OFF is known.
     fun bootstrap(): Boolean = admission.withPolicyBarrier {
+        if (state.unavailable) {
+            if (!state.initialized) state.initialized = nativeSet(0) == 0
+            return@withPolicyBarrier state.initialized
+        }
         if (state.initialized) return@withPolicyBarrier true
         var failed = false
         val enabled = try { store.read() } catch (_: Exception) { failed = true; false }

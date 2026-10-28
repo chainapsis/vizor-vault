@@ -8,14 +8,17 @@ class OneTimeAddressVerificationSettingsTest {
         var value = false
         var pending = false
         var readFailure = false
+        var reads = 0
         var failAt: String? = null
+        var onBegin: () -> Unit = {}
         var durability = QrAutoCloseCommitDurability.CONFIRMED
         val writes = mutableListOf<Boolean>()
         override fun read(): Boolean {
+            reads++
             check(!pending && !readFailure)
             return value
         }
-        override fun begin() { check(failAt != "begin"); pending = true }
+        override fun begin() { onBegin(); check(failAt != "begin"); pending = true }
         override fun write(enabled: Boolean): Boolean {
             check(pending)
             value = enabled
@@ -149,6 +152,31 @@ class OneTimeAddressVerificationSettingsTest {
         }
         assertTrue(packet.all { it == 0.toByte() })
         assertEquals(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED, unifiedFailure(21))
+    }
+
+    @Test fun recreatedCoordinatorRetriesOnlyOffAfterFaultConfirmationFailure() {
+        val f = Fixture(); f.store.value = true
+        val settings = f.settings(); assertTrue(settings.read())
+        f.store.failAt = "begin"
+        f.store.onBegin = { f.reject = 9 }
+        failure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE) { settings.set(false) }
+        assertFalse(f.processState.initialized)
+        assertTrue(f.processState.unavailable)
+        assertTrue(f.store.value); assertFalse(f.store.pending)
+
+        f.reject = null
+        val recreated = f.settings()
+        assertTrue(recreated.bootstrap())
+        failure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE) { recreated.read() }
+        assertFalse(f.native)
+        assertEquals(1, f.store.reads)
+        assertTrue(f.store.writes.isEmpty())
+        assertEquals(listOf(1, 0, 0, 0), f.publications)
+
+        f.store.failAt = null; f.store.onBegin = {}
+        assertTrue(recreated.set(true))
+        assertTrue(f.native); assertTrue(recreated.read())
+        assertEquals(1, f.store.reads)
     }
 
     @Test fun failedOffConfirmationNeverStartsPersistentMutation() {
