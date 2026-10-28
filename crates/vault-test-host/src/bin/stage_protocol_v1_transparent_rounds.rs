@@ -20,8 +20,7 @@ use vault_core::{
 };
 use vault_protocol::{
     AccountCommitment, ActionSignature, Message, NetworkId, PoolId, RequestId, ReviewHash,
-    SigningRequest, SigningResponse, UrMessageType, compute_account_commitment,
-    encode_ur_fragments,
+    SeedFingerprint, SigningRequest, SigningResponse, UrMessageType, encode_ur_fragments,
     logical_manifest::{
         LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
         LogicalSigningManifest,
@@ -121,6 +120,19 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         .context("producer canonical UFVK")?;
     verify_legacy_account_provenance(label, producer, producer_ufvk, &account)?;
     let account_bytes = Message::AccountExport(account.clone()).encode()?;
+    let legacy_account = decode_legacy_account_export(&fs::read(source.join("account.cbor"))?)
+        .with_context(|| format!("{label}: decode retained account envelope"))?;
+    ensure!(
+        legacy_account.network == network
+            && legacy_account.account_index == account.account_index
+            && legacy_account.seed_fingerprint == account.seed_fingerprint
+            && legacy_account.canonical_ufvk == producer_ufvk,
+        "{label}: retained account envelope differs from declared provenance"
+    );
+    ensure!(
+        legacy_account.account_commitment == account.account_commitment,
+        "{label}: retained account envelope is not bound to the current O+T projection"
+    );
 
     let legacy_request = decode_legacy_operation_request(&fs::read(source.join("request.cbor"))?)
         .with_context(|| format!("{label}: decode removed request"))?;
@@ -128,11 +140,9 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         legacy_request.network == network,
         "{label}: network differs"
     );
-    let legacy_account_commitment =
-        compute_account_commitment(network, account.account_index, producer_ufvk)?;
     ensure!(
-        legacy_request.account_commitment == legacy_account_commitment,
-        "{label}: removed wrapper is not bound to its declared O+S+T account"
+        legacy_request.account_commitment == account.account_commitment,
+        "{label}: removed wrapper is not bound to the retained O+T account projection"
     );
     let legacy_response =
         decode_legacy_operation_response(&fs::read(source.join("response.cbor"))?)
@@ -142,7 +152,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         "{label}: operation response identity differs"
     );
     ensure!(
-        legacy_response.account_commitment == legacy_account_commitment,
+        legacy_response.account_commitment == account.account_commitment,
         "{label}: operation response account differs"
     );
     ensure!(
@@ -269,11 +279,18 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     fs::write(destination.join("request.cbor"), &request_bytes)?;
     fs::write(destination.join("response.cbor"), &response_bytes)?;
     fs::write(destination.join("request-frames.json"), &request_frames)?;
+    let review_path = destination.join("review.json");
+    let mut review = read_json(&review_path)?;
+    review["account_commitment"] = json!(account.account_commitment.as_bytes());
+    let review_bytes = pretty(&review)?;
+    fs::write(&review_path, &review_bytes)?;
 
     manifest["files"]["account.cbor"] = descriptor(&account_bytes);
     manifest["files"]["request.cbor"] = descriptor(&request_bytes);
     manifest["files"]["response.cbor"] = descriptor(&response_bytes);
     manifest["files"]["request-frames.json"] = descriptor(&request_frames);
+    manifest["files"]["review.json"] = descriptor(&review_bytes);
+    manifest["producer_manifest"]["canonical_ufvk"] = json!(account.canonical_ufvk);
     let object = manifest
         .as_object_mut()
         .context("fixture manifest object")?;
@@ -322,6 +339,15 @@ struct LegacyOperationRequest {
 }
 
 #[derive(Debug)]
+struct LegacyAccountExport {
+    network: NetworkId,
+    account_index: u32,
+    seed_fingerprint: SeedFingerprint,
+    canonical_ufvk: String,
+    account_commitment: AccountCommitment,
+}
+
+#[derive(Debug)]
 struct LegacyOperationTransaction {
     request_id: RequestId,
     pczt: Vec<u8>,
@@ -345,6 +371,39 @@ struct LegacySigningResponse {
     request_id: RequestId,
     account_commitment: AccountCommitment,
     signatures: Vec<ActionSignature>,
+}
+
+fn decode_legacy_account_export(bytes: &[u8]) -> Result<LegacyAccountExport> {
+    let mut outer = LegacyDecoder::new(bytes);
+    ensure!(outer.array()? == 3, "legacy account envelope shape");
+    ensure!(outer.u8()? == 1, "legacy account envelope version");
+    ensure!(outer.u8()? == 9, "legacy account envelope kind");
+    let payload = outer.bytes()?;
+    ensure!(
+        outer.position() == bytes.len(),
+        "legacy account envelope trailing bytes"
+    );
+
+    let mut decoder = LegacyDecoder::new(payload);
+    ensure!(decoder.array()? == 7, "legacy account export shape");
+    ensure!(decoder.u8()? == 1, "legacy account export version");
+    ensure!(decoder.u8()? == 1, "legacy account export kind");
+    let network = NetworkId::try_from(decoder.u8()?)?;
+    let account_index = decoder.u32()?;
+    let seed_fingerprint = SeedFingerprint::new(read_fixed::<32>(&mut decoder)?);
+    let canonical_ufvk = decoder.text()?.to_owned();
+    let account_commitment = AccountCommitment::new(read_fixed::<32>(&mut decoder)?);
+    ensure!(
+        decoder.position() == payload.len(),
+        "legacy account export trailing bytes"
+    );
+    Ok(LegacyAccountExport {
+        network,
+        account_index,
+        seed_fingerprint,
+        canonical_ufvk,
+        account_commitment,
+    })
 }
 
 fn decode_legacy_operation_request(bytes: &[u8]) -> Result<LegacyOperationRequest> {
