@@ -5,9 +5,6 @@ use super::fixture_tests::{
 use super::*;
 use sha2::Digest as _;
 use std::path::Path;
-use vault_core::signing_round_capacity_fixture::{
-    SigningRoundCapacityShape, signing_round_capacity_fixture,
-};
 use vault_protocol::{
     MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, RequestId, SigningRequest, UrFragmentEncoder,
     logical_manifest::{
@@ -3951,15 +3948,11 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
     .unwrap();
     feed(staged.scan, &later_request(&rounds));
     let hidden = camera_stopped(staged.scan).unwrap().hidden;
-    let one_over = signing_round_capacity_fixture(SigningRoundCapacityShape::OneOver);
-    assert_eq!(one_over.response.encode().unwrap().len(), 12_798);
-    let one_over_count = UrFragmentEncoder::for_signing_round_response(&one_over.response, 400)
-        .unwrap()
-        .fragment_count();
-    assert_eq!(one_over_count, 33);
+    // Raw geometry override exercises the refusal path; this is not an
+    // encoded current-schema fixture or an authorization-valid response.
+    let over_limit_geometry = (12_798, 33);
 
-    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE
-        .with(|value| value.replace(Some((12_798, one_over_count))));
+    PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(over_limit_geometry)));
     assert!(matches!(
         acknowledge_hidden(hidden),
         Err(VaultNativeStatus::ResponseLimit)

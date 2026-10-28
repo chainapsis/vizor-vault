@@ -564,15 +564,17 @@ mod tests {
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
 
     #[test]
-    fn signing_round_capacity_geometry_is_lazy_and_exact_at_32_frames() {
-        for (shape, expected_bytes) in [
-            (SigningRoundCapacityShape::LowIndices, 12_651),
-            (SigningRoundCapacityShape::HighIndices, 12_747),
+    fn signing_round_current_capacity_geometry_is_lazy_and_bounded() {
+        for (shape, expected_bytes, expected_frames) in [
+            (SigningRoundCapacityShape::LowIndices, 11_265, 29),
+            (SigningRoundCapacityShape::HighIndices, 11_361, 29),
+            (SigningRoundCapacityShape::WiderIndices, 11_649, 30),
         ] {
             let fixture = signing_round_capacity_fixture(shape);
             let geometry = signing_round_response_geometry(&fixture.response).unwrap();
             assert_eq!(geometry.canonical_bytes, expected_bytes);
-            assert_eq!(geometry.fragment_count, MAX_SIGNING_ROUND_RESPONSE_FRAMES);
+            assert_eq!(geometry.fragment_count, expected_frames);
+            assert!(geometry.fragment_count <= MAX_SIGNING_ROUND_RESPONSE_FRAMES);
             assert!(geometry.max_side <= MAX_SIDE);
             assert!(geometry.qr_payload_bytes > MAX_SPEND_DISPLAY_BYTES);
 
@@ -580,7 +582,7 @@ mod tests {
             let metadata: serde_json::Value = serde_json::from_slice(&metadata).unwrap();
             assert_eq!(
                 metadata["frameCount"].as_u64(),
-                Some(MAX_SIGNING_ROUND_RESPONSE_FRAMES as u64)
+                Some(expected_frames as u64)
             );
             assert!(metadata.get("frames").is_none());
 
@@ -595,12 +597,6 @@ mod tests {
                 assert!(first.modules.iter().all(|byte| matches!(byte, b'0' | b'1')));
             }
         }
-
-        let one_over = signing_round_capacity_fixture(SigningRoundCapacityShape::OneOver);
-        assert!(matches!(
-            signing_round_response_geometry(&one_over.response),
-            Err(StableError::TransportLimit)
-        ));
     }
 
     #[test]

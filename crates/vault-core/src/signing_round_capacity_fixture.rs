@@ -20,7 +20,7 @@ const PUBLIC_SIGNER_PCZT: &[u8] = include_bytes!(
 pub enum SigningRoundCapacityShape {
     LowIndices,
     HighIndices,
-    OneOver,
+    WiderIndices,
 }
 
 pub struct SigningRoundCapacityFixture {
@@ -69,7 +69,6 @@ pub fn signing_round_capacity_fixture(
     )
     .expect("capacity round request");
 
-    let mut signature_ordinal = 0usize;
     let items = requests
         .iter()
         .enumerate()
@@ -80,10 +79,11 @@ pub fn signing_round_capacity_fixture(
                     let action_index = match shape {
                         SigningRoundCapacityShape::LowIndices => local,
                         SigningRoundCapacityShape::HighIndices => 24 + local,
-                        SigningRoundCapacityShape::OneOver if signature_ordinal < 51 => 256 + local,
-                        SigningRoundCapacityShape::OneOver => 24 + local,
+                        SigningRoundCapacityShape::WiderIndices => {
+                            usize::try_from(u32::MAX).expect("u32 action index")
+                                - (count - local - 1)
+                        }
                     };
-                    signature_ordinal += 1;
                     ActionSignature {
                         pool: PoolId::Orchard,
                         action_index: u32::try_from(action_index).expect("capacity action index"),

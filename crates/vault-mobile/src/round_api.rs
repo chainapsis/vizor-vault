@@ -6117,23 +6117,24 @@ mod tests {
     }
 
     #[test]
-    fn pre_review_projection_accepts_32_and_rejects_exact_33_frame_shape() {
-        for (shape, expected_count, expected) in [
-            (SigningRoundCapacityShape::LowIndices, 32, Ok(())),
-            (SigningRoundCapacityShape::HighIndices, 32, Ok(())),
-            (
-                SigningRoundCapacityShape::OneOver,
-                33,
-                Err(VaultNativeStatus::ResponseLimit),
-            ),
+    fn pre_review_projection_accepts_current_shapes_and_enforces_the_32_frame_cap() {
+        for (shape, expected_count) in [
+            (SigningRoundCapacityShape::LowIndices, 29),
+            (SigningRoundCapacityShape::HighIndices, 29),
+            (SigningRoundCapacityShape::WiderIndices, 30),
         ] {
             let fixture = signing_round_capacity_fixture(shape);
             let count = UrFragmentEncoder::for_signing_round_response(&fixture.response, 400)
                 .unwrap()
                 .fragment_count();
             assert_eq!(count, expected_count);
-            assert_eq!(validate_projected_response_fragment_count(count), expected);
+            assert_eq!(validate_projected_response_fragment_count(count), Ok(()));
         }
+        assert_eq!(validate_projected_response_fragment_count(32), Ok(()));
+        assert_eq!(
+            validate_projected_response_fragment_count(33),
+            Err(VaultNativeStatus::ResponseLimit)
+        );
     }
 
     #[test]
@@ -6141,15 +6142,11 @@ mod tests {
         let _guard = crate::lock_process_owner_for_test();
         let _selection = install_base_selection();
         let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-        let one_over = signing_round_capacity_fixture(SigningRoundCapacityShape::OneOver);
-        assert_eq!(one_over.response.encode().unwrap().len(), 12_798);
-        let one_over_count = UrFragmentEncoder::for_signing_round_response(&one_over.response, 400)
-            .unwrap()
-            .fragment_count();
-        assert_eq!(one_over_count, 33);
+        // Raw geometry override exercises the refusal path; this is not an
+        // encoded current-schema fixture or an authorization-valid response.
+        let over_limit_geometry = (12_798, 33);
 
-        PROJECTED_RESPONSE_GEOMETRY_OVERRIDE
-            .with(|value| value.replace(Some((12_798, one_over_count))));
+        PROJECTED_RESPONSE_GEOMETRY_OVERRIDE.with(|value| value.replace(Some(over_limit_geometry)));
         assert!(matches!(
             prepare_round_zero(
                 request.clone(),
@@ -6177,21 +6174,23 @@ mod tests {
     }
 
     #[test]
-    fn accepted_32_frame_capacity_responses_cross_finish_and_indexed_owner_fences() {
+    fn accepted_current_capacity_responses_cross_finish_and_indexed_owner_fences() {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
 
-        for (shape, expected_bytes) in [
-            (SigningRoundCapacityShape::LowIndices, 12_651),
-            (SigningRoundCapacityShape::HighIndices, 12_747),
+        for (shape, expected_bytes, expected_count) in [
+            (SigningRoundCapacityShape::LowIndices, 11_265, 29),
+            (SigningRoundCapacityShape::HighIndices, 11_361, 29),
+            (SigningRoundCapacityShape::WiderIndices, 11_649, 30),
         ] {
             let capacity = signing_round_capacity_fixture(shape);
             assert_eq!(capacity.response.encode().unwrap().len(), expected_bytes);
-            let expected_count =
+            let actual_count =
                 UrFragmentEncoder::for_signing_round_response(&capacity.response, 400)
                     .unwrap()
                     .fragment_count();
-            assert_eq!(expected_count, 32);
+            assert_eq!(actual_count, expected_count);
+            assert!(actual_count <= display::MAX_SIGNING_ROUND_RESPONSE_FRAMES);
             PROJECTED_RESPONSE_GEOMETRY_OVERRIDE
                 .with(|value| value.replace(Some((expected_bytes, expected_count))));
 

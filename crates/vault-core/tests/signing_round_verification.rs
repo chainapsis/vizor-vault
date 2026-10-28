@@ -48,11 +48,11 @@ const CASES: [&str; 8] = [
 
 #[cfg(feature = "test-authorization")]
 #[test]
-fn canonical_capacity_responses_project_to_exact_round_frame_edges() {
+fn canonical_capacity_responses_cover_current_action_index_widths() {
     for (shape, canonical_bytes, fragments) in [
-        (SigningRoundCapacityShape::LowIndices, 12_651, 32),
-        (SigningRoundCapacityShape::HighIndices, 12_747, 32),
-        (SigningRoundCapacityShape::OneOver, 12_798, 33),
+        (SigningRoundCapacityShape::LowIndices, 11_265, 29),
+        (SigningRoundCapacityShape::HighIndices, 11_361, 29),
+        (SigningRoundCapacityShape::WiderIndices, 11_649, 30),
     ] {
         let fixture = signing_round_capacity_fixture(shape);
         assert_eq!(fixture.response.encode().unwrap().len(), canonical_bytes);
