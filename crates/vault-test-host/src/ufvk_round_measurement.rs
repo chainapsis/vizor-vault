@@ -35,12 +35,12 @@ use vault_core::{
     transparent_operation::TransparentOperationContext,
 };
 use vault_protocol::{
-    AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, MAX_ENVELOPE_BYTES,
-    MAX_PCZT_BYTES, MAX_SEQUENCE_NUMBER, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
-    MAX_SIGNING_ROUND_MEMBERS, MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES,
-    MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS, MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS,
-    MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS, MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId,
-    RequestId, SeedFingerprint, SigningRequest, SigningResponse, UrFragmentEncoder, UrReassembler,
+    AccountExport, AccountPairingEnvelopeV1, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES,
+    MAX_SEQUENCE_NUMBER, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS,
+    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES, MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
+    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
+    MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, RequestId, SeedFingerprint, SigningRequest,
+    SigningResponse, UrFragmentEncoder, UrReassembler,
     logical_manifest::{
         LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
     },
@@ -349,12 +349,6 @@ pub fn read_private_pairing(
         pairing.base_account.network == expected_network,
         "account input network mismatch"
     );
-    ensure!(
-        pairing.base_account.capabilities.0
-            & vault_protocol::AccountCapabilities::SIGN_SHARED_SPEND_V2
-            != 0,
-        "account input does not declare shared spend signing"
-    );
     let canonical = Message::AccountPairingEnvelopeV1(Box::new(pairing.clone())).encode()?;
     ensure!(
         Message::decode(&canonical)?.encode()? == canonical,
@@ -377,15 +371,11 @@ fn decode_account_input(bytes: &[u8], expected_network: NetworkId) -> Result<Mes
         let params = network_params(expected_network);
         UnifiedFullViewingKey::decode(&params, text)
             .map_err(|error| anyhow::anyhow!("decode raw account UFVK: {error}"))?;
-        let capabilities = AccountCapabilities::new(
-            AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2,
-        )?;
         return Ok(Message::AccountExport(AccountExport::new(
             expected_network,
             0,
             SeedFingerprint::new([0; 32]),
             text.to_owned(),
-            capabilities,
         )?));
     }
     let frames: Vec<String> = if text.starts_with('[') {
@@ -1342,11 +1332,6 @@ mod tests {
         let source = public_testnet_source_part_round().unwrap();
         assert_eq!(source.pairing.base_account.network, NetworkId::Testnet);
         assert_eq!(source.pairing.base_account.account_index, 0);
-        assert!(source.pairing.base_account.capabilities.supports(
-            AccountCapabilities::LEGACY_ORDINARY_MASK
-                | AccountCapabilities::SIGN_SHARED_SPEND_V2
-                | AccountCapabilities::SIGN_ONE_TIME_IVK_V1
-        ));
         assert_eq!(
             hex::encode(source.pairing.base_account.account_commitment.as_bytes()),
             "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"

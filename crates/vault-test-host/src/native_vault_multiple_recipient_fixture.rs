@@ -25,8 +25,8 @@ use vault_core::{
     },
 };
 use vault_protocol::{
-    AccountCapabilities, AccountExport, Message, NetworkId, PoolId, ReceiveStatus, RequestId,
-    SeedFingerprint, SigningRequest, SigningResponse, UrFragmentEncoder, UrReassembler,
+    AccountExport, Message, NetworkId, PoolId, ReceiveStatus, RequestId, SeedFingerprint,
+    SigningRequest, SigningResponse, UrFragmentEncoder, UrReassembler,
 };
 
 use crate::{
@@ -55,16 +55,11 @@ pub fn write_public_native_vault_fixture(destination: &Path) -> Result<()> {
     )?;
     let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_VAULT_SEED)
         .context("derive public vault seed fingerprint")?;
-    let capabilities = AccountCapabilities::new(
-        AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD,
-    )
-    .map_err(|error| anyhow::anyhow!("construct account capabilities: {error}"))?;
     let account = AccountExport::new(
         NetworkId::Testnet,
         0,
         SeedFingerprint::new(seed_fingerprint.to_bytes()),
         fixture.account_ufvk.clone(),
-        capabilities,
     )
     .map_err(|error| anyhow::anyhow!("construct account export: {error}"))?;
     let request = SigningRequest::new(

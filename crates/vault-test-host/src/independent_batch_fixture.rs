@@ -17,9 +17,9 @@ use vault_core::{
     validate_signing_request,
 };
 use vault_protocol::{
-    AccountCapabilities, AccountExport, BatchId, EffectHash, IndependentBatchRequest,
-    IndependentBatchRequestItem, IndependentBatchResponse, Message, NetworkId, RequestId,
-    SeedFingerprint, SigningRequest, encode_ur_fragments,
+    AccountExport, BatchId, EffectHash, IndependentBatchRequest, IndependentBatchRequestItem,
+    IndependentBatchResponse, Message, NetworkId, RequestId, SeedFingerprint, SigningRequest,
+    encode_ur_fragments,
 };
 
 use crate::{
@@ -327,16 +327,11 @@ fn account_export_for_seed(
 ) -> Result<AccountExport> {
     let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
         .context("derive synthetic ZIP 32 seed fingerprint")?;
-    let capabilities = AccountCapabilities::new(
-        AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD,
-    )
-    .map_err(|error| anyhow::anyhow!("construct account capabilities: {error}"))?;
     AccountExport::new(
         network,
         0,
         SeedFingerprint::new(seed_fingerprint.to_bytes()),
         canonical_ufvk.to_owned(),
-        capabilities,
     )
     .map_err(|error| anyhow::anyhow!("construct account export: {error}"))
 }

@@ -12,8 +12,7 @@ use vault_core::{
     },
 };
 use vault_protocol::{
-    AccountCapabilities, AccountExport, Message, NetworkId, RequestId, SeedFingerprint,
-    SigningRequest, SigningResponse,
+    AccountExport, Message, NetworkId, RequestId, SeedFingerprint, SigningRequest, SigningResponse,
 };
 
 use crate::{
@@ -61,16 +60,11 @@ pub fn sign_multiple_recipient_fixture_for_network(
     )?;
     let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
         .context("derive synthetic ZIP 32 seed fingerprint")?;
-    let capabilities = AccountCapabilities::new(
-        AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD,
-    )
-    .map_err(|error| anyhow::anyhow!("construct account capabilities: {error}"))?;
     let account_export = AccountExport::new(
         network,
         0,
         SeedFingerprint::new(seed_fingerprint.to_bytes()),
         fixture.account_ufvk.clone(),
-        capabilities,
     )
     .map_err(|error| anyhow::anyhow!("construct account export: {error}"))?;
     let request = SigningRequest::new(

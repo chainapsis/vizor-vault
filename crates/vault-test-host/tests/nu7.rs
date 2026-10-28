@@ -16,8 +16,7 @@ use vault_core::{
     validate_signing_request,
 };
 use vault_protocol::{
-    AccountCapabilities, AccountCommitment, AccountExport, NetworkId, RequestId, SeedFingerprint,
-    SigningRequest,
+    AccountCommitment, AccountExport, NetworkId, RequestId, SeedFingerprint, SigningRequest,
     independent_spend_bundle::{
         IndependentSpendBundleId, IndependentSpendBundleRequest, IndependentSpendBundleRequestItem,
         IndependentSpendRequest, IndependentSpendResponse,
@@ -59,16 +58,11 @@ fn fresh_mainnet_and_testnet_nu7_builders_sign_and_finalize_the_original_pczts()
 
         let seed_fingerprint =
             zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_VAULT_SEED).unwrap();
-        let capabilities = AccountCapabilities::new(
-            AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD,
-        )
-        .unwrap();
         let account_export = AccountExport::new(
             network,
             0,
             SeedFingerprint::new(seed_fingerprint.to_bytes()),
             fixture.account_ufvk.clone(),
-            capabilities,
         )
         .unwrap();
         let request = SigningRequest::new(
@@ -121,16 +115,11 @@ fn fresh_mainnet_and_testnet_nu7_multiple_recipient_builders_sign_and_finalize_o
 
         let seed_fingerprint =
             zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_VAULT_SEED).unwrap();
-        let capabilities = AccountCapabilities::new(
-            AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD,
-        )
-        .unwrap();
         let account_export = AccountExport::new(
             network,
             0,
             SeedFingerprint::new(seed_fingerprint.to_bytes()),
             fixture.account_ufvk.clone(),
-            capabilities,
         )
         .unwrap();
         let request = SigningRequest::new(

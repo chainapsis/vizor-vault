@@ -6,10 +6,7 @@ use anyhow::{Context, Result, ensure};
 use qrcode::{Color, EcLevel, QrCode, render::svg};
 use serde_json::json;
 use vault_core::native_vault::{VaultDraft, VaultMaterial};
-use vault_protocol::{AccountCapabilities, AccountExport, Message, NetworkId, UrFragmentEncoder};
-
-const CURRENT_SINGLE_SPEND_CAPABILITIES: u32 =
-    AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2;
+use vault_protocol::{AccountExport, Message, NetworkId, UrFragmentEncoder};
 
 const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.cbor");
 const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
@@ -107,7 +104,6 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
             "network_id": account.network as u8,
             "account_index": account.account_index,
             "seed_fingerprint": hex::encode(account.seed_fingerprint.as_bytes()),
-            "capabilities": account.capabilities.0,
             "account_commitment": hex::encode(account.account_commitment.as_bytes()),
             "single_ur": single_ur,
             "fragment_data_bytes": 256,
@@ -285,10 +281,6 @@ pub fn verify_native_corpus_pairing_frames(
         envelope.base_account.network == case.network(),
         "native corpus pairing network differs"
     );
-    ensure!(
-        envelope.base_account.capabilities.0 == CURRENT_SINGLE_SPEND_CAPABILITIES,
-        "native corpus pairing capabilities differ"
-    );
     verify_pairing_frames(path, pairing)
 }
 
@@ -445,8 +437,7 @@ pub fn verify_native_immediate_pairing_frames(
         anyhow::bail!("expected native Immediate kind-9 pairing envelope");
     };
     ensure!(
-        envelope.base_account.network == case.network()
-            && envelope.base_account.capabilities.0 == CURRENT_SINGLE_SPEND_CAPABILITIES,
+        envelope.base_account.network == case.network(),
         "native Immediate pairing identity differs"
     );
     verify_pairing_frames(path, &pairing)
@@ -576,29 +567,20 @@ fn synthetic_vault_material() -> Result<VaultMaterial> {
 
 fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, Vec<u8>)> {
     let material = synthetic_vault_material()?;
-    let historical = material
+    let compiled = material
         .account_export()
         .map_err(|_| anyhow::anyhow!("derive public protected-vault account"))?;
     let Message::AccountExport(frozen) = Message::decode(ACCOUNT)? else {
-        anyhow::bail!("historical protected-vault fixture is not kind 1");
+        anyhow::bail!("protected-vault fixture is not kind 1");
     };
     ensure!(
-        historical == frozen
-            && Message::AccountExport(historical.clone())
+        compiled == frozen
+            && Message::AccountExport(compiled.clone())
                 .encode()?
                 .as_slice()
                 == ACCOUNT,
-        "public BIP39 projection differs from the canonical historical fixture"
+        "public BIP39 projection differs from the canonical current fixture"
     );
-    ensure!(
-        historical.capabilities.0 == AccountCapabilities::LEGACY_ORDINARY_MASK,
-        "historical protected-vault fixture has unexpected capabilities"
-    );
-    let mut compiled = historical.clone();
-    compiled.capabilities = AccountCapabilities::new(
-        historical.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2,
-    )?;
-    ensure_same_account_identity(&historical, &compiled)?;
     let bytes = Message::AccountExport(compiled.clone()).encode()?;
     let Message::AccountExport(decoded) = Message::decode(&bytes)? else {
         anyhow::bail!("compiled protected-vault fixture is not kind 1");
@@ -608,22 +590,6 @@ fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, V
         "compiled protected-vault fixture is not canonical"
     );
     Ok((material, compiled, bytes))
-}
-
-fn ensure_same_account_identity(
-    historical: &AccountExport,
-    compiled: &AccountExport,
-) -> Result<()> {
-    ensure!(
-        compiled.capabilities.0 == CURRENT_SINGLE_SPEND_CAPABILITIES
-            && historical.network == compiled.network
-            && historical.account_index == compiled.account_index
-            && historical.seed_fingerprint == compiled.seed_fingerprint
-            && historical.canonical_ufvk == compiled.canonical_ufvk
-            && historical.account_commitment == compiled.account_commitment,
-        "compiled export differs from the historical account outside capabilities"
-    );
-    Ok(())
 }
 
 fn create_fresh_directory(destination: &Path) -> Result<()> {
@@ -1496,14 +1462,7 @@ mod tests {
             Message::AccountExport(envelope.base_account.clone())
                 .encode()
                 .unwrap(),
-            {
-                let Message::AccountExport(mut historical) = Message::decode(ACCOUNT).unwrap()
-                else {
-                    panic!("historical account")
-                };
-                historical.capabilities = envelope.base_account.capabilities;
-                Message::AccountExport(historical).encode().unwrap()
-            }
+            ACCOUNT
         );
         assert!(verify_vault_pairing_context_frames(&path, ACCOUNT).is_err());
 
@@ -1524,18 +1483,9 @@ mod tests {
     }
 
     #[test]
-    fn legacy_compiled_kind_one_stays_stable_while_pairing_uses_orchard_and_transparent() {
+    fn current_kind_one_stays_stable_while_pairing_uses_orchard_and_transparent() {
         let (_, compiled, bytes) = synthetic_vault_compiled_account().unwrap();
-        let Message::AccountExport(historical) = Message::decode(ACCOUNT).unwrap() else {
-            panic!("historical kind-1 account")
-        };
-        assert_eq!(
-            historical.capabilities.0,
-            AccountCapabilities::LEGACY_ORDINARY_MASK
-        );
-        assert_eq!(compiled.capabilities.0, CURRENT_SINGLE_SPEND_CAPABILITIES);
-        ensure_same_account_identity(&historical, &compiled).unwrap();
-        assert_ne!(bytes.as_slice(), ACCOUNT);
+        assert_eq!(bytes.as_slice(), ACCOUNT);
         assert_eq!(
             bytes,
             Message::AccountExport(compiled.clone()).encode().unwrap()

@@ -27,9 +27,7 @@ use vault_core::{
         preflight_spend_v2,
     },
 };
-use vault_protocol::{
-    AccountCapabilities, ActionSignature, Message, NetworkId, PoolId, ReviewHash, SigningRequest,
-};
+use vault_protocol::{ActionSignature, Message, NetworkId, PoolId, ReviewHash, SigningRequest};
 
 use crate::fixture::txid_from_io_finalized_pczt;
 
@@ -165,12 +163,9 @@ impl NativeImmediateCase {
 
     pub fn pairing_bytes(self) -> Result<Vec<u8>> {
         let material = public_vault(self.network())?;
-        let mut account = material
+        let account = material
             .paired_account_export()
             .map_err(|_| anyhow::anyhow!("derive public native account"))?;
-        account.capabilities = AccountCapabilities::new(
-            account.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2,
-        )?;
         let envelope = material
             .account_pairing_envelope(account)
             .map_err(|_| anyhow::anyhow!("derive public native pairing context"))?;

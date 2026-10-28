@@ -257,16 +257,6 @@ pub fn vault_pairing(
     let base = vault
         .paired_account_export()
         .map_err(|_| anyhow::anyhow!("synthetic account export"))?;
-    let base = vault_protocol::AccountExport::new(
-        base.network,
-        base.account_index,
-        base.seed_fingerprint,
-        base.canonical_ufvk,
-        vault_protocol::AccountCapabilities::new(
-            vault_protocol::AccountCapabilities::LEGACY_ORDINARY_MASK
-                | vault_protocol::AccountCapabilities::SIGN_SHARED_SPEND_V2,
-        )?,
-    )?;
     vault
         .account_pairing_envelope(base)
         .map_err(|_| anyhow::anyhow!("synthetic account pairing"))

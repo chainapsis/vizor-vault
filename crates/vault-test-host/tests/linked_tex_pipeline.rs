@@ -15,7 +15,7 @@ use vault_core::{
 };
 use vault_protocol::{
     AccountCommitment, EffectHash, LinkedTexFundingRequest, LinkedTexPaymentRequest,
-    LinkedTexRequest, NetworkId, RequestId, ReviewHash, TexAccountExtension, TexCapabilities,
+    LinkedTexRequest, NetworkId, RequestId, ReviewHash, TexAccountExtension,
 };
 use vault_test_host::{finalization::verify_and_finalize, fixture::prove_pczt};
 use vault_test_host::{
@@ -57,7 +57,6 @@ fn request_fixture_for_network(
         0,
         account.account_commitment(),
         tpriv.to_account_pubkey().serialize().try_into().unwrap(),
-        TexCapabilities::new(TexCapabilities::SIGN_LINKED_TEX).unwrap(),
     )
     .unwrap();
     let funding_effect = effect_hash(&fixture.funding_pczt).unwrap();
@@ -484,7 +483,6 @@ fn rejects_extension_from_a_foreign_seed() {
         0,
         account.account_commitment(),
         foreign.to_account_pubkey().serialize().try_into().unwrap(),
-        TexCapabilities::new(TexCapabilities::SIGN_LINKED_TEX).unwrap(),
     )
     .unwrap();
     assert!(

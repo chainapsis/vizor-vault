@@ -24,8 +24,7 @@ use vault_core::{
     },
 };
 use vault_protocol::{
-    AccountCapabilities, AccountPairingEnvelopeV1, ActionSignature, Message, NetworkId, PoolId,
-    SigningRequest,
+    AccountPairingEnvelopeV1, ActionSignature, Message, NetworkId, PoolId, SigningRequest,
 };
 
 use crate::{
@@ -37,8 +36,6 @@ use crate::{
 };
 
 const VIZOR_OWNER_KEY: &str = "vizor:send-lock-owner-v1";
-const CORPUS_REQUIRED_CAPABILITIES: u32 =
-    AccountCapabilities::LEGACY_ORDINARY_MASK | AccountCapabilities::SIGN_SHARED_SPEND_V2;
 type SignatureLocation = (u8, usize);
 type SignatureMap = BTreeMap<SignatureLocation, [u8; 64]>;
 
@@ -251,12 +248,9 @@ fn validate_case_with_policy(
     policy_network: NetworkId,
 ) -> Result<ValidatedNativeCorpusCase> {
     let material = public_vault_material(case.network())?;
-    let mut account = material
+    let account = material
         .paired_account_export()
         .map_err(|_| anyhow::anyhow!("derive public native account failed"))?;
-    account.capabilities = AccountCapabilities::new(
-        account.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2,
-    )?;
     let expected_pairing = material
         .account_pairing_envelope(account)
         .map_err(|_| anyhow::anyhow!("derive authenticated public pairing failed"))?;
@@ -324,10 +318,6 @@ pub(crate) fn validate_captured_pairing_identity(
             && captured.canonical_ufvk == authenticated.canonical_ufvk
             && captured.account_commitment == authenticated.account_commitment,
         "{label} pairing identity differs"
-    );
-    ensure!(
-        captured.capabilities.supports(CORPUS_REQUIRED_CAPABILITIES),
-        "{label} pairing lacks ordinary signing capabilities"
     );
     Ok(())
 }
@@ -688,7 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn corpus_pairing_rejects_substituted_identity_and_missing_required_capability() {
+    fn corpus_pairing_rejects_substituted_identity() {
         let case = NativeCorpusCase::MainnetOrdinary;
         let material = public_vault_material(case.network()).unwrap();
         let authenticated = material
@@ -701,22 +691,10 @@ mod tests {
         };
 
         validate_captured_pairing_identity(case.label(), &captured, &authenticated).unwrap();
-        assert_eq!(captured.base_account.capabilities.0, 7);
-        assert_eq!(authenticated.base_account.capabilities.0, 23);
-
         let mut substituted = captured.as_ref().clone();
         substituted.base_account.seed_fingerprint = vault_protocol::SeedFingerprint::new([0; 32]);
         assert!(
             validate_captured_pairing_identity(case.label(), &substituted, &authenticated).is_err()
-        );
-
-        let mut under_advertised = captured.as_ref().clone();
-        under_advertised.base_account.capabilities =
-            AccountCapabilities::new(AccountCapabilities::LEGACY_ORDINARY_MASK | (1 << 31))
-                .unwrap();
-        assert!(
-            validate_captured_pairing_identity(case.label(), &under_advertised, &authenticated)
-                .is_err()
         );
     }
 

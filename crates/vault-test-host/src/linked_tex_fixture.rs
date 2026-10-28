@@ -70,7 +70,7 @@ use vault_core::{
 };
 use vault_protocol::{
     EffectHash, LinkedTexFundingRequest, LinkedTexPaymentRequest, LinkedTexRequest, NetworkId,
-    RequestId, ReviewHash, SigningRequest, TexAccountExtension, TexCapabilities,
+    RequestId, ReviewHash, SigningRequest, TexAccountExtension,
 };
 
 pub const LINKED_TEX_INPUT_VALUE: u64 = 100_000;
@@ -928,7 +928,6 @@ fn build_linked_tex_request_from_fixture(
                 .serialize()
                 .try_into()
                 .map_err(|_| anyhow::anyhow!("transparent account public key length"))?,
-            TexCapabilities::new(TexCapabilities::SIGN_LINKED_TEX)?,
         )?;
         (account, extension)
     };
@@ -943,7 +942,6 @@ fn build_linked_tex_request_from_fixture(
             .serialize()
             .try_into()
             .map_err(|_| anyhow::anyhow!("transparent account public key length"))?,
-        TexCapabilities::new(TexCapabilities::SIGN_LINKED_TEX)?,
     )?;
     ensure!(
         extension == vault_extension,

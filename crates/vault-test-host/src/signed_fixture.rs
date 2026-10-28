@@ -3,8 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use vault_core::{AccountContext, Policy, validate_signing_request};
 use vault_protocol::{
-    AccountCapabilities, AccountExport, Message, NetworkId, RequestId, SeedFingerprint,
-    SigningRequest, SigningResponse,
+    AccountExport, Message, NetworkId, RequestId, SeedFingerprint, SigningRequest, SigningResponse,
 };
 
 use crate::{
@@ -51,16 +50,11 @@ fn sign_for_seed_and_network(
 ) -> Result<SignedFixture> {
     let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
         .context("derive synthetic ZIP 32 seed fingerprint")?;
-    let capabilities = AccountCapabilities::new(
-        AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD,
-    )
-    .map_err(|e| anyhow::anyhow!("construct account capabilities: {e}"))?;
     let account_export = AccountExport::new(
         network,
         0,
         SeedFingerprint::new(seed_fingerprint.to_bytes()),
         fixture.account_ufvk.clone(),
-        capabilities,
     )
     .map_err(|e| anyhow::anyhow!("construct account export: {e}"))?;
     let request = SigningRequest::new(
