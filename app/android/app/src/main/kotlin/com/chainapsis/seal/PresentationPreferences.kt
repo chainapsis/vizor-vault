@@ -139,6 +139,7 @@ internal class AndroidVaultPresentationStore(
     private val setupPath = directory.resolve("setup-metadata.v1")
     private val avatarPath = directory.resolve("account-avatar")
     private val qrAutoClosePath = directory.resolve("qr-auto-close.v1")
+    private val oneTimeAddressVerificationPath = directory.resolve("one-time-address-verification")
 
     @Synchronized
     fun bindFresh(setup: VaultSetupMetadata? = null): VaultPresentationIdentity {
@@ -209,6 +210,71 @@ internal class AndroidVaultPresentationStore(
         readAvatarBytes()?.fill(0)
         writeAtomically(avatarPath, AvatarCodec.encode(identity, avatar))
         return avatar
+    }
+
+    @Synchronized
+    fun readOneTimeAddressVerification(): Boolean {
+        val bytes = readOneTimeAddressVerificationBytes() ?: return false
+        return try { OneTimeAddressVerificationCodec.decode(bytes) }
+        finally { bytes.fill(0) }
+    }
+
+    @Synchronized
+    fun writeOneTimeAddressVerification(enabled: Boolean): Boolean {
+        readOneTimeAddressVerificationBytes()?.fill(0)
+        writeAtomically(
+            oneTimeAddressVerificationPath,
+            OneTimeAddressVerificationCodec.encode(enabled),
+        )
+        return enabled
+    }
+
+    private fun readOneTimeAddressVerificationBytes(): ByteArray? {
+        val directoryAttributes = try {
+            Files.readAttributes(
+                directory,
+                java.nio.file.attribute.BasicFileAttributes::class.java,
+                LinkOption.NOFOLLOW_LINKS,
+            )
+        } catch (_: NoSuchFileException) {
+            return null
+        } catch (_: Exception) {
+            throw VaultPresentationStorageException()
+        }
+        if (!directoryAttributes.isDirectory || Files.isSymbolicLink(directory)) {
+            throw VaultPresentationStorageException()
+        }
+        val attributes = try {
+            Files.readAttributes(
+                oneTimeAddressVerificationPath,
+                java.nio.file.attribute.BasicFileAttributes::class.java,
+                LinkOption.NOFOLLOW_LINKS,
+            )
+        } catch (_: NoSuchFileException) {
+            return null
+        } catch (_: Exception) {
+            throw VaultPresentationStorageException()
+        }
+        if (!attributes.isRegularFile || attributes.size() != OneTimeAddressVerificationCodec.BYTES.toLong() ||
+            Files.isSymbolicLink(oneTimeAddressVerificationPath)) {
+            throw VaultPresentationStorageException()
+        }
+        return try {
+            val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+            Files.newByteChannel(oneTimeAddressVerificationPath, options).use { channel ->
+                val buffer = ByteBuffer.allocate(OneTimeAddressVerificationCodec.BYTES + 1)
+                while (buffer.hasRemaining() && channel.read(buffer) > 0) { }
+                buffer.flip()
+                if (buffer.remaining() != OneTimeAddressVerificationCodec.BYTES) {
+                    throw VaultPresentationStorageException()
+                }
+                ByteArray(buffer.remaining()).also(buffer::get)
+            }
+        } catch (failure: VaultPresentationStorageException) {
+            throw failure
+        } catch (_: Exception) {
+            throw VaultPresentationStorageException()
+        }
     }
 
     private fun deleteAvatarBestEffort() {
@@ -489,6 +555,24 @@ internal class AndroidVaultPresentationStore(
             val month = bytes.copyOfRange(42, 49).toString(StandardCharsets.US_ASCII)
             return try { VaultSetupMetadata(origin, month) }
             catch (_: IllegalArgumentException) { throw VaultPresentationStorageException() }
+        }
+    }
+
+    private object OneTimeAddressVerificationCodec {
+        private val magic = "VZOTAV1".toByteArray(StandardCharsets.US_ASCII)
+        const val BYTES = 8
+
+        fun encode(enabled: Boolean): ByteArray = magic + if (enabled) 1.toByte() else 0.toByte()
+
+        fun decode(bytes: ByteArray): Boolean {
+            if (bytes.size != BYTES || !bytes.copyOfRange(0, magic.size).contentEquals(magic)) {
+                throw VaultPresentationStorageException()
+            }
+            return when (bytes.last()) {
+                0.toByte() -> false
+                1.toByte() -> true
+                else -> throw VaultPresentationStorageException()
+            }
         }
     }
 }
