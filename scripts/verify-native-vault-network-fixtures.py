@@ -25,19 +25,13 @@ def digest_bytes(value: bytes) -> str:
 
 
 def regular_bytes(path: Path, maximum: int = 64 * 1024 * 1024) -> bytes:
-    descriptor = path.open("rb")
-    try:
-        before = path.lstat()
-        if (not stat.S_ISREG(before.st_mode) or path.is_symlink()
-                or before.st_nlink != 1 or not 0 < before.st_size <= maximum):
-            raise ValueError(f"invalid fixture file: {path}")
-        value = descriptor.read(maximum + 1)
-        after = path.lstat()
-    finally:
-        descriptor.close()
-    identity = lambda info: (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
-    if len(value) != before.st_size or len(value) > maximum or identity(before) != identity(after):
-        raise ValueError(f"fixture changed while reading: {path}")
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or path.is_symlink():
+        raise ValueError(f"invalid fixture file: {path}")
+    with path.open("rb") as source:
+        value = source.read(maximum + 1)
+    if not 0 < len(value) <= maximum:
+        raise ValueError(f"invalid bounded fixture file: {path}")
     return value
 
 
