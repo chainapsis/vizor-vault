@@ -940,6 +940,8 @@ class SharedSpendCoordinatorTest {
         replacement.start(f.id).getOrThrow()
         assertTrue(replacement.scanFrame(f.handle, byteArrayOf(1)).isFailure)
         assertEquals(0, f.protected.reviews)
+        assertEquals(0, f.native.begins)
+        assertEquals(0, f.protected.finishes)
         assertFalse(replacement.hasOwner)
     }
 

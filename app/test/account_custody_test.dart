@@ -4,9 +4,11 @@ import 'package:vault/data/qr_lifetime.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -103,6 +105,70 @@ void main() {
       expect(vault.authenticatedInspections, protectedReads);
       expect(account.cancellations, account.reveals);
       expect(app.stage, AppStage.shell);
+    },
+  );
+
+  test(
+    'account reveal remains available with Experimental off or on',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('com.chainapsis.seal/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var enabled = false;
+      final methods = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'vaultAvatarRead') {
+          expect(call.arguments, {'version': 1});
+          return {
+            'version': 1,
+            'network': kSignerNetwork == 'mainnet' ? 0 : 1,
+            'avatar': null,
+          };
+        }
+        methods.add(call.method);
+        switch (call.method) {
+          case 'oneTimeAddressVerificationRead':
+            expect(call.arguments, {'version': 1});
+          case 'oneTimeAddressVerificationSet':
+            expect(
+              (call.arguments as Map).keys,
+              unorderedEquals(['version', 'enabled']),
+            );
+            enabled = (call.arguments as Map)['enabled'] as bool;
+          default:
+            fail(
+              'Account disclosure must not request pairing capabilities or reconnect',
+            );
+        }
+        return {'version': 1, 'enabled': enabled};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await app.refreshInventory();
+      await app.oneTimeAddressVerification.load();
+      final protectedReads = vault.authenticatedInspections;
+      for (final value in [false, true, false]) {
+        app.selectSection(AppSection.settings);
+        await app.setOneTimeAddressVerification(value);
+        expect(app.oneTimeAddressVerification.enabled, value);
+        app.selectSection(AppSection.home);
+        app.openAccountReveal();
+        expect(app.stage, AppStage.accountReveal);
+        expect(app.accountAcknowledged, isFalse);
+        app.acknowledgeAccount(true);
+        await app.revealAccount();
+        expect(app.accountDisplay, isNotNull);
+        await app.closeAccountReveal();
+      }
+      expect(account.reveals, hasLength(3));
+      expect(account.reveals.toSet(), hasLength(3));
+      expect(account.cancellations, account.reveals);
+      expect(vault.authenticatedInspections, protectedReads);
+      expect(methods, [
+        'oneTimeAddressVerificationRead',
+        'oneTimeAddressVerificationSet',
+        'oneTimeAddressVerificationSet',
+      ]);
     },
   );
 
