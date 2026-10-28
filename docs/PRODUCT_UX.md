@@ -30,11 +30,11 @@ stays in Settings and never becomes a wallet-corruption/removal screen. See the
 ## Experimental verification setting
 
 Settings has an **Experimental** section with **One-time address verification**,
-default OFF. Changing it needs no authentication. A successful native save
-controls new account QR disclosures; the existing same-account reconnect in
-Vizor refreshes advertised capabilities without deleting account data. Local
-OFF also refuses one-time requests from a Companion with stale capabilities,
-before review or a credential prompt. The refusal explains that the feature is
+default OFF. Changing it needs no authentication and does not change the
+account QR or require reconnecting Vizor. Vizor can prepare supported requests
+for an existing paired account; the Vault decides whether to accept them.
+Local OFF refuses one-time requests before review or a credential prompt,
+regardless of the paired capability metadata. The refusal explains that the feature is
 off and offers **Open Vault Settings**. Ordinary signing and voting retain their
 existing flow. Experimental verification remains an opt-in for small-value
 attended testing rather than a formal release claim.

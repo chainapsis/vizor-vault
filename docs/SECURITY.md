@@ -50,10 +50,14 @@ after native policy publication. Once that marker is durable, an interrupted
 change returns OFF on the next launch; a write failure before that point keeps
 the previous acknowledged durable preference and reports a setting error. A successful final unlink with uncertain directory durability is
 reported as committed, with a possible conservative OFF after power loss.
-With the setting OFF, newly disclosed account QR codes omit capability bit 0x10.
-Native request validation rejects one-time address metadata before review,
-authentication or signing, even when the connected Companion still remembers
-that capability from an earlier connection. Enabling preserves the same
+The account QR is independent of this preference and retains the canonical
+implemented capability bits, including 0x10. Changing the preference requires
+no reconnect. Capability metadata does not authorize signing or restrict the
+Companion's feature entry points: the Vault decides whether to accept each
+request. With the setting OFF, native validation rejects one-time address
+metadata before review, authentication or signing, including requests from an
+already paired Companion. Unknown request formats are also rejected before
+review. Enabling preserves the same
 transaction, receiver, nullifier, change and signature checks; it does not enable
 blind signing or one-time-note voting. Standard signing and voting remain
 available independently. Account identity, request binding and wire versions
