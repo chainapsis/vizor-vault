@@ -6,9 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/shared_spend_service.dart';
 
-import 'linked_tex_fixtures.dart';
-import 'transparent_operation_fixtures.dart';
-
 const sharedSpendFixtureHandle =
     'efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef';
 const sharedSpendFixtureDisplayId =
@@ -39,6 +36,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
 
   @override
   void prepareAdoptedSession(SharedSpendScanSession session) {
+    _signingRoundById[session.id] = session.signingRound;
     _platform.prepareAdoptedSession(session);
   }
 
@@ -52,6 +50,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
           ? {'kind': 'timed', 'remainingMs': milliseconds}
           : {'kind': 'untimed'});
   Object? Function(String method, Object? reply)? transformReply;
+  Map<String, dynamic>? adoptedReviewResult;
   final String? roundOwnerId;
   final Map<String, dynamic> Function(String id)? roundReviewBuilder;
   final bool replayAfterFirstReview;
@@ -68,8 +67,10 @@ final class RecordingSharedSpendService implements SharedSpendService {
   final concealedResponses = <({String id, String displayId})>[];
   final cancelledReviews = <({String id, SharedRoundBinding binding})>[];
   final redisplays = <String>[];
+  final redisplayModes = <bool>[];
   final terminated = <String>[];
   final channelCalls = <MethodCall>[];
+  final _signingRoundById = <String, bool>{};
 
   /// An existing public raster for layout captures, not a wire-response claim.
   Map<String, dynamic>? presentationFrame;
@@ -86,7 +87,8 @@ final class RecordingSharedSpendService implements SharedSpendService {
   onResponseFrame;
   Future<void> Function(String id)? onCancel;
   Future<void> Function(String id, String? displayId)? onAcknowledge;
-  Future<SharedSpendResponse> Function(String id)? onRedisplay;
+  Future<SharedSpendResponse> Function(String id, bool signingRound)?
+  onRedisplay;
   Future<void> Function(String id)? onTerminate;
 
   @override
@@ -113,13 +115,18 @@ final class RecordingSharedSpendService implements SharedSpendService {
     String handle,
   ) async {
     roundScanAcknowledgements.add(id);
-    if (canonicalRound) {
-      return _platform.acknowledgeRoundScanHidden(id, handle);
+    // Older fixture scenarios inject a direct review event themselves.
+    // Adopted v1 request sessions always exercise the hidden-ack DTO path.
+    if (!_signingRoundById.containsKey(id) && !canonicalRound) {
+      if (onScanAcknowledge != null) {
+        await onScanAcknowledge!(id);
+      }
+      return null;
     }
     if (onScanAcknowledge != null) {
       await onScanAcknowledge!(id);
     }
-    return null;
+    return _platform.acknowledgeRoundScanHidden(id, handle);
   }
 
   @override
@@ -173,11 +180,15 @@ final class RecordingSharedSpendService implements SharedSpendService {
   }
 
   @override
-  Future<SharedSpendResponse> redisplayResponse(String id) async {
+  Future<SharedSpendResponse> redisplayResponse(
+    String id, {
+    required bool signingRound,
+  }) async {
     redisplays.add(id);
+    redisplayModes.add(signingRound);
     return onRedisplay == null
-        ? _platform.redisplayResponse(id)
-        : onRedisplay!(id);
+        ? _platform.redisplayResponse(id, signingRound: signingRound)
+        : onRedisplay!(id, signingRound);
   }
 
   @override
@@ -245,29 +256,6 @@ final class RecordingSharedSpendService implements SharedSpendService {
     _events.add(ready);
   }
 
-  void emitLinkedTexReview(String id, {int remainingMs = 120000}) => _emit(
-    id,
-    'review',
-    linkedTexReviewResult(
-      handle: sharedSpendFixtureHandle,
-      remainingMs: remainingMs,
-    ),
-  );
-
-  void emitTransparentOperationReview(
-    String id, {
-    String presentation = 'payment',
-    int remainingMs = 120000,
-  }) => _emit(
-    id,
-    'review',
-    transparentOperationReviewResult(
-      presentation: presentation,
-      handle: sharedSpendFixtureHandle,
-      remainingMs: remainingMs,
-    ),
-  );
-
   void emitRevoked(String id) => _emit(id, 'revoked', <String, dynamic>{});
 
   void emitError(String id, String code) =>
@@ -312,10 +300,25 @@ final class RecordingSharedSpendService implements SharedSpendService {
         'handle': sharedSpendFixtureHandle,
         'phase': 'scanning',
         'stagedFinalCandidate': false,
+        'signingRound': true,
         'lifetime': _lifetime(120000),
       },
       'acknowledgeSigningScanHidden' =>
-        replayAfterFirstReview && roundScanAcknowledgements.length > 1
+        _signingRoundById[id] == false
+            ? {
+                'version': 1,
+                'kind': 'sharedSpend',
+                'id': id,
+                'phase': 'review',
+                'result':
+                    adoptedReviewResult ??
+                    {
+                      'binding': _binding(),
+                      'review': _review,
+                      'lifetime': _lifetime(120000),
+                    },
+              }
+            : replayAfterFirstReview && roundScanAcknowledgements.length > 1
             ? {
                 'version': 1,
                 'outcome': 'replay',

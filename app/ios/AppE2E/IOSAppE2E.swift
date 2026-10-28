@@ -3909,11 +3909,6 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSAppE2E.recordSourcePartNativeResponse(present: result.response.data != nil || result.response.len != 0)
     return result
   }
-  func reviewTransparentOperation(_ handle: VaultNativeToken) -> VaultNativeFinishResult {
-    let result = vault_custody_transparent_operation_review(handle)
-    IOSAppE2E.recordViewingRouteNativeCall(signing: false)
-    return result
-  }
   func renderResponse(_ lease: VaultNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
     IOSAppE2E.recordSigningResponse(response)
     return vault_native_render_response(lease, response.baseAddress, response.count)
@@ -3935,6 +3930,11 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
     IOSNativeProducerE2E.recordSpendReview(result)
     return result
   }
+  func reviewIndependentBatch(_ handle: VaultNativeToken) -> VaultIndependentBatchReviewResult {
+    IOSAppE2E.recordViewingRouteNativeCall(signing: false)
+    return vault_custody_independent_batch_review(handle)
+  }
+
   func beginSpend(_ binding: VaultSpendBinding) -> VaultNativeLeaseResult {
     IOSSigningFaultE2E.beganSpend()
     IOSAppE2E.recordSourcePartNativeAction(approval: true)
@@ -3968,8 +3968,8 @@ private struct IOSAppE2ESessions: IOSVaultNativeSessions {
   func cancelAccountExport(_ lease: VaultNativeToken) -> UInt32 {
     vault_custody_export_cancel(lease)
   }
-  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
-    let result = vault_custody_render_pairing_context(pairing.baseAddress, pairing.count)
+  func renderAccount(_ pairing: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
+    let result = vault_custody_render_account(pairing.baseAddress, pairing.count)
     IOSCanonicalPairedE2E.recordPairingRender(result)
     IOSCurrentSharedPairingE2E.recordPairingRender(result)
     IOSNativeProducerE2E.recordPairingRender(result)

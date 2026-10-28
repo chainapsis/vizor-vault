@@ -12,8 +12,30 @@ final class SelectedScanStateTests: XCTestCase {
   }
   private func mailbox(now: @escaping () -> TimeInterval = { 100 },
                        changed: @escaping ([String: Any]) -> Void = { _ in }) -> IOSSelectedScanMailbox {
-    IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, lifetime: .timed(deadline: 200),
+    IOSSelectedScanMailbox(id: id, handle: handle, generation: 7, lifetime: .timed(deadline: 200), signingRound: true,
       progress: .init(unique: 1, expected: 3), now: now, changed: changed)!
+  }
+
+  func testNativeCapturedFamilyBoundsMailboxBeforePublication() {
+    for signingRound in [false, true] {
+      let expected: UInt32 = signingRound ? 180 : 128
+      let maximumUnique: UInt32 = signingRound ? 512 : 256
+      let state = IOSSelectedScanMailbox(
+        id: id, handle: handle, generation: 7, lifetime: .untimed,
+        signingRound: signingRound, progress: .init(unique: 1, expected: expected),
+        changed: { _ in })!
+      XCTAssertTrue(state.publishProgress(.init(unique: maximumUnique, expected: expected)))
+      XCTAssertFalse(state.publishProgress(.init(unique: maximumUnique + 1, expected: expected)))
+      var captureProofsConsumed = 0
+      XCTAssertFalse(state.publishReady(
+        .init(unique: maximumUnique, expected: expected + 1),
+        captureClosed: { captureProofsConsumed += 1; return true }))
+      XCTAssertEqual(captureProofsConsumed, 0)
+      XCTAssertNil(IOSSelectedScanMailbox(
+        id: id, handle: handle, generation: 7, lifetime: .untimed,
+        signingRound: signingRound, progress: .init(unique: 1, expected: expected + 1),
+        changed: { _ in }))
+    }
   }
 
   func testCommandsAreExactLocalObservationMaps() {
@@ -105,7 +127,7 @@ final class SelectedScanStateTests: XCTestCase {
   func testProgressCountsUseIndependentPositiveCappedDomains() throws {
     func state(unique: UInt32, expected: UInt32) -> IOSSelectedScanMailbox? {
       IOSSelectedScanMailbox(
-        id: id, handle: handle, generation: 7, lifetime: .timed(deadline: 200),
+        id: id, handle: handle, generation: 7, lifetime: .timed(deadline: 200), signingRound: true,
         progress: .init(unique: unique, expected: expected), now: { 100 }, changed: { _ in })
     }
 
@@ -198,7 +220,7 @@ final class SelectedScanStateTests: XCTestCase {
   func testUntimedMailboxIsUnchangedByTimeAndAcceptsOnlyUntimedTightening() {
     var time: TimeInterval = 100
     let state = IOSSelectedScanMailbox(
-      id: id, handle: handle, generation: 7, lifetime: .untimed,
+      id: id, handle: handle, generation: 7, lifetime: .untimed, signingRound: true,
       progress: .init(unique: 1, expected: 3), now: { time }, changed: { _ in })!
     time = 10_000
     XCTAssertEqual(state.read(command("readSelectedScanState"))?["revision"] as? Int64, 1)

@@ -51,6 +51,7 @@ void main() {
               'handle': sharedSpendFixtureHandle,
               'phase': 'scanning',
               'stagedFinalCandidate': false,
+              'signingRound': true,
               'lifetime': {'kind': 'timed', 'remainingMs': 120000},
             },
             'acknowledgeSigningScanHidden' => {
@@ -401,6 +402,7 @@ Future<Object?> _sharedReply(MethodCall call, List<MethodCall> calls) async {
       'handle': sharedSpendFixtureHandle,
       'phase': 'scanning',
       'stagedFinalCandidate': false,
+      'signingRound': true,
       'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     },
     'acknowledgeSigningScanHidden' => {

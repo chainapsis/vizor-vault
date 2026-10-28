@@ -342,7 +342,7 @@ final class NativeBridge {
     abortLease: { [unowned self] lease in
       self.rustAdmission.transition { vault_spend_abort(lease) }
     },
-    abortLinkedLease: { [unowned self] lease in
+    abortBatchLease: { [unowned self] lease in
       self.rustAdmission.transition { vault_native_abort(lease, 1) }
     },
     clearCamera: { [unowned self] handle in
@@ -360,6 +360,10 @@ final class NativeBridge {
       #endif
       if event["phase"] as? String == "revoked" {
         NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+      }
+      let id = event["id"] as? String
+      self.unifiedScans.observeSelectedEvent(event) {
+        id.map(self.unifiedScans.selectedCaptureClosed(id:)) == true
       }
       self.channel?.invokeMethod("sharedSpendEvent", arguments: event)
     }
@@ -499,6 +503,17 @@ final class NativeBridge {
         }
       }
     },
+    adoptSpendNative: { [unowned self] token, frame, completion in
+      let ticket = self.rustAdmission.ticket()
+      self.rustQueue.async {
+        let value = self.rustAdmission.dispatch(ticket) {
+          frame.withBytes {
+            vault_unified_scan_adopt_spend(token, $0.baseAddress, $0.count)
+          }
+        } ?? nil
+        DispatchQueue.main.async { completion(value ?? nil) }
+      }
+    },
     prepareRoundHandle: { [unowned self] in
       self.signingRounds.prepareUnifiedHandle()
     },
@@ -563,7 +578,26 @@ final class NativeBridge {
       }
       return .success((selected.session, selected.requestState))
     },
-    cancelSelected: { [unowned self] selection, id, _, completion in
+    adoptSpend: { [unowned self] id, native, lifetime, root, stopped in
+      let adopted = self.sharedSpends.adoptUnified(
+        id: id, result: native, originalLifetime: lifetime,
+        storageOwner: root, stopped: stopped,
+        registerCamera: { handle in
+          self.rustAdmission.transition {
+            self.cameraAdmissions.beginScan(handle, purpose: .requestReview)
+          }
+        },
+        cameraStoppedNative: { token in
+          self.rustAdmission.transition { vault_spend_camera_stopped(token) }
+        })
+      guard case .success(let selected) = adopted else { return adopted }
+      guard self.requestKeepAwake.begin(id: id) else {
+        self.sharedSpends.terminate(id: id) { _ in }
+        return .failure(.busy)
+      }
+      return .success(selected)
+    },
+    cancelSelected: { [unowned self] selection, id, handle, completion in
       switch selection {
       case .address:
         _ = self.addressScans.cancel(id: id)
@@ -571,8 +605,14 @@ final class NativeBridge {
           completion(result.map { _ in () })
         }
       case .request:
-        self.signingRounds.terminate(id: id) { result in
-          completion(result.map { _ in () })
+        if self.sharedSpends.owns(id: id, handle: handle) {
+          self.sharedSpends.terminate(id: id) { result in
+            completion(result.map { _ in () })
+          }
+        } else {
+          self.signingRounds.terminate(id: id) { result in
+            completion(result.map { _ in () })
+          }
         }
       }
     },
@@ -1971,11 +2011,30 @@ final class NativeBridge {
           "version": 1, "id": id, "handle": accepted.handle,
           "phase": "scanning", "lifetime": lifetime,
           "stagedFinalCandidate": accepted.stagedFinalCandidate,
+          "signingRound": true,
         ])
       }
     case "acknowledgeSigningScanHidden":
       guard let request = IOSSigningRoundRequest.acknowledgeHidden(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid signing scan acknowledgement.")); return
+      }
+      if sharedSpends.currentId == request.id {
+        guard sharedSpends.owns(id: request.id, handle: request.handle) else {
+          result(Self.sharedSpendError(id: request.id, failure: .cancelled)); return
+        }
+        sharedSpends.acknowledgeHidden(id: request.id, emitEvent: false) { completion in
+          switch completion {
+          case .success:
+            switch self.sharedSpends.reviewReadyReply(id: request.id) {
+            case .success(let value): result(value)
+            case .failure(let failure):
+              result(Self.sharedSpendError(id: request.id, failure: failure))
+            }
+          case .failure(let failure):
+            result(Self.sharedSpendError(id: request.id, failure: failure))
+          }
+        }
+        return
       }
       signingRounds.acknowledgeHidden(id: request.id, handle: request.handle) { completion in
         switch completion {
@@ -1990,18 +2049,33 @@ final class NativeBridge {
         }
       }
     case "finishSharedSpend":
-      guard let request = IOSSigningRoundRequest.finish(call.arguments) else {
+      if let request = IOSSigningRoundRequest.finish(call.arguments) {
+        guard scanPreviewPresentation.isAbsent(id: request.id) else {
+          result(Self.sharedSpendError(id: request.id, failure: .busy)); return
+        }
+        signingRounds.finish(id: request.id, reviewId: request.reviewId, binding: request.binding) { completion in
+          switch completion {
+          case .failure(let failure):
+            result(Self.sharedSpendError(
+              id: request.id, failure: failure,
+              diagnostic: self.signingRounds.diagnostic(id: request.id)))
+          case .success(let response):
+            self.responseDisplayId = response["displayId"] as? String
+            result(response)
+          }
+        }
+        return
+      }
+      guard let request = IOSSharedSpendRequest.finish(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid shared spend approval.")); return
       }
       guard scanPreviewPresentation.isAbsent(id: request.id) else {
         result(Self.sharedSpendError(id: request.id, failure: .busy)); return
       }
-      signingRounds.finish(id: request.id, reviewId: request.reviewId, binding: request.binding) { completion in
+      sharedSpends.finish(id: request.id, binding: request.binding) { completion in
         switch completion {
         case .failure(let failure):
-          result(Self.sharedSpendError(
-            id: request.id, failure: failure,
-            diagnostic: self.signingRounds.diagnostic(id: request.id)))
+          result(Self.sharedSpendError(id: request.id, failure: failure))
         case .success(let response):
           self.responseDisplayId = response["displayId"] as? String
           result(response)
@@ -2035,6 +2109,33 @@ final class NativeBridge {
       let ownsPresentation = scanPreviewPresentation.ownsRequestAssociation(
         id: request.id, selectedHandle: request.handle)
       let ownsUnifiedCapture = unifiedScans.ownsSelectedCapture(handle: request.handle)
+      if sharedSpends.currentId == request.id {
+        guard sharedSpends.owns(id: request.id, handle: request.handle) else {
+          result(Self.sharedSpendError(id: request.id, failure: .cancelled)); return
+        }
+        sharedSpends.terminate(id: request.id) { completion in
+          switch completion {
+          case .success(let value):
+            let revoked: [String: Any] = [
+              "version": 1, "id": request.id,
+              "status": value["status"] as? String == "closed" ? "revoked" : "absent",
+            ]
+            if ownsUnifiedCapture {
+              self.completeUnifiedSelectedCleanup(.request, id: request.id) { closed in
+                if closed { result(revoked) }
+                else { result(Self.sharedSpendError(id: request.id, failure: .storage)) }
+              }
+            } else if ownsPresentation {
+              self.scanPreviewPresentation.clearAndDrain(
+                id: request.id, handle: request.handle
+              ) { result(revoked) }
+            } else { result(revoked) }
+          case .failure(let failure):
+            result(Self.sharedSpendError(id: request.id, failure: failure))
+          }
+        }
+        return
+      }
       switch signingRounds.cancelScan(id: request.id, handle: request.handle) {
       case .success(let value):
         if ownsUnifiedCapture {
@@ -2051,6 +2152,21 @@ final class NativeBridge {
       guard let request = IOSSigningRoundRequest.cancelReview(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid shared spend review cancellation.")); return
       }
+      if sharedSpends.currentId == request.id {
+        sharedSpends.terminate(id: request.id) { completion in
+          switch completion {
+          case .success(let value):
+            result([
+              "version": 1, "id": request.id,
+              "status": value["status"] as? String == "closed" ? "cancelled" : "absent",
+              "retained": false,
+            ])
+          case .failure(let failure):
+            result(Self.sharedSpendError(id: request.id, failure: failure))
+          }
+        }
+        return
+      }
       let alias = signingRounds.reviewScanAlias(id: request.id, reviewId: request.reviewId)
       switch signingRounds.cancelReview(id: request.id, reviewId: request.reviewId) {
       case .success(let value):
@@ -2063,6 +2179,14 @@ final class NativeBridge {
       guard let request = IOSSigningRoundRequest.conceal(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid response concealment.")); return
       }
+      if sharedSpends.currentId == request.id {
+        switch sharedSpends.concealResponse(id: request.id, displayId: request.displayId) {
+        case .success(let value): result(value)
+        case .failure(let failure):
+          result(Self.sharedSpendError(id: request.id, failure: failure))
+        }
+        return
+      }
       switch signingRounds.concealResponse(id: request.id, displayId: request.displayId) {
       case .success(let value): result(value)
       case .failure(let failure): result(Self.sharedSpendError(id: request.id, failure: failure))
@@ -2070,6 +2194,18 @@ final class NativeBridge {
     case "redisplaySharedSpendResponse":
       guard let id = IOSSigningRoundRequest.id(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid response redisplay.")); return
+      }
+      if sharedSpends.currentId == id {
+        sharedSpends.redisplayResponse(id: id) { completion in
+          switch completion {
+          case .success(let value):
+            self.responseDisplayId = value["displayId"] as? String
+            result(value)
+          case .failure(let failure):
+            result(Self.sharedSpendError(id: id, failure: failure))
+          }
+        }
+        return
       }
       signingRounds.redisplayResponse(id: id) { completion in
         switch completion {
@@ -2083,6 +2219,20 @@ final class NativeBridge {
     case "terminateSigningOperation":
       guard let id = IOSSigningRoundRequest.id(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid signing termination.")); return
+      }
+      if sharedSpends.currentId == id {
+        sharedSpends.terminate(id: id) { completion in
+          switch completion {
+          case .success(let value):
+            self.completeUnifiedSelectedCleanup(.request, id: id) { closed in
+              if closed { result(value) }
+              else { result(Self.sharedSpendError(id: id, failure: .storage)) }
+            }
+          case .failure(let failure):
+            result(Self.sharedSpendError(id: id, failure: failure))
+          }
+        }
+        return
       }
       signingRounds.terminate(id: id) { completion in
         switch completion {

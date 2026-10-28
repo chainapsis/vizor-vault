@@ -6,11 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/review.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/spend_review.dart';
 
-import 'support/linked_tex_fixtures.dart';
-import 'support/transparent_operation_fixtures.dart';
+import 'support/independent_batch_fakes.dart';
 
 final _review = jsonDecode(
   File('test/fixtures/spend_v2_review.json').readAsStringSync(),
@@ -75,6 +75,7 @@ void main() {
             'handle': _handle,
             'phase': 'scanning',
             'stagedFinalCandidate': false,
+            'signingRound': true,
             'lifetime': {'kind': 'timed', 'remainingMs': 119999},
           },
           'acknowledgeSigningScanHidden' => {
@@ -114,6 +115,7 @@ void main() {
       final session = await service.start(_id);
       expect(session.id, _id);
       expect(session.handle, _handle);
+      expect(session.signingRound, isTrue);
       expect(session.lifetime.remaining!.inMilliseconds, 119999);
       final response = await service.finish(_id, binding);
       expect(response.displayId, _display);
@@ -154,6 +156,92 @@ void main() {
         'id': _id,
         'displayId': _display,
       });
+    },
+  );
+
+  test(
+    'adopted ordinary request returns its typed review from hidden ack',
+    () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'acknowledgeSigningScanHidden');
+        return {
+          'version': 1,
+          'kind': 'sharedSpend',
+          'id': _id,
+          'phase': 'review',
+          'result': {
+            'binding': _binding(),
+            'review': _review,
+            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+          },
+        };
+      });
+      final service = PlatformSharedSpendService();
+      final session = SharedSpendScanSession.fromUnifiedReply({
+        'version': 1,
+        'id': _id,
+        'handle': _handle,
+        'phase': 'scanning',
+        'stagedFinalCandidate': false,
+        'signingRound': false,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+      }, _id);
+      service.prepareAdoptedSession(session);
+
+      final outcome = await service.acknowledgeRoundScanHidden(_id, _handle);
+
+      expect(session.signingRound, isFalse);
+      expect(outcome, isA<SharedRoundReviewed>());
+      final reviewed = outcome as SharedRoundReviewed;
+      expect(reviewed.ready, isA<SharedSpendReviewReady>());
+      expect(reviewed.ready.binding, isA<SharedSpendBinding>());
+      expect(reviewed.ready.binding.handle, _handle);
+    },
+  );
+
+  test(
+    'adopted independent batch returns its typed review from hidden ack',
+    () async {
+      final envelope = independentBatchReview();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'acknowledgeSigningScanHidden');
+        return {
+          'version': 1,
+          'kind': 'sharedSpend',
+          'id': _id,
+          'phase': 'review',
+          'result': {
+            'profile': IndependentBatchReview.profileName,
+            'binding': {
+              'profile': IndependentBatchReview.profileName,
+              'handle': _handle,
+              'batchDigest': envelope['batchDigest'],
+              'reviewHash': envelope['reviewHash'],
+            },
+            'review': envelope['review'],
+            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+          },
+        };
+      });
+      final service = PlatformSharedSpendService();
+      final session = SharedSpendScanSession.fromUnifiedReply({
+        'version': 1,
+        'id': _id,
+        'handle': _handle,
+        'phase': 'scanning',
+        'stagedFinalCandidate': false,
+        'signingRound': false,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+      }, _id);
+      service.prepareAdoptedSession(session);
+
+      final outcome = await service.acknowledgeRoundScanHidden(_id, _handle);
+
+      expect(outcome, isA<SharedRoundReviewed>());
+      final reviewed = outcome as SharedRoundReviewed;
+      expect(reviewed.ready, isA<SharedIndependentBatchReviewReady>());
+      expect(reviewed.ready.binding, isA<SharedIndependentBatchBinding>());
+      expect(reviewed.ready.binding.handle, _handle);
     },
   );
 
@@ -226,49 +314,9 @@ void main() {
     );
   });
 
-  test(
-    'preserves the response frame budget for every approved profile',
-    () async {
-      final ready = SharedSpendEvent.fromNative(
-        _event(
-          'review',
-          transparentOperationReviewResult(
-            presentation: 'shielding',
-            handle: _handle,
-          ),
-        ),
-      ) as SharedTransparentOperationReviewReady;
-      final linked = SharedSpendEvent.fromNative(
-        _event('review', linkedTexReviewResult(handle: _handle)),
-      ) as SharedLinkedTexReviewReady;
-      final service = PlatformSharedSpendService();
-      for (final count in [1, 12, 13, 24]) {
-        messenger.setMockMethodCallHandler(
-          channel,
-          (_) async => {
-            'version': 1,
-            'id': _id,
-            'phase': 'response',
-            'displayId': _display,
-            'frameCount': count,
-            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-          },
-        );
-        for (final binding in [
-          ready.binding,
-          SharedSpendBinding.fromNative(_binding()),
-          linked.binding,
-        ]) {
-          if (count <= 12) {
-            expect((await service.finish(_id, binding)).frameCount, count);
-          } else {
-            await expectLater(
-              service.finish(_id, binding),
-              _failure('invalid_shared_spend_response'),
-            );
-          }
-        }
-      }
+  test('preserves the response frame budget for an approved request', () async {
+    final service = PlatformSharedSpendService();
+    for (final count in [1, 12, 13, 24]) {
       messenger.setMockMethodCallHandler(
         channel,
         (_) async => {
@@ -276,16 +324,36 @@ void main() {
           'id': _id,
           'phase': 'response',
           'displayId': _display,
-          'frameCount': 25,
+          'frameCount': count,
           'lifetime': {'kind': 'timed', 'remainingMs': 120000},
         },
       );
-      await expectLater(
-        service.finish(_id, ready.binding),
-        _failure('invalid_shared_spend_response'),
-      );
-    },
-  );
+      final binding = SharedSpendBinding.fromNative(_binding());
+      if (count <= 12) {
+        expect((await service.finish(_id, binding)).frameCount, count);
+      } else {
+        await expectLater(
+          service.finish(_id, binding),
+          _failure('invalid_shared_spend_response'),
+        );
+      }
+    }
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => {
+        'version': 1,
+        'id': _id,
+        'phase': 'response',
+        'displayId': _display,
+        'frameCount': 25,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+      },
+    );
+    await expectLater(
+      service.finish(_id, SharedSpendBinding.fromNative(_binding())),
+      _failure('invalid_shared_spend_response'),
+    );
+  });
 
   test('preserves stable frame and closure error envelopes', () async {
     final service = PlatformSharedSpendService();
@@ -487,114 +555,98 @@ void main() {
       ),
       _failure('invalid_shared_spend_event'),
     );
-  });
-
-  test('decodes a disjoint linked TEX review and sends only its four binding fields', () async {
-    final event = SharedSpendEvent.fromNative(
-      _event('review', linkedTexReviewResult(handle: _handle)),
-    );
-    expect(event, isA<SharedLinkedTexReviewReady>());
-    final ready = event as SharedLinkedTexReviewReady;
-    expect(ready.binding.handle, _handle);
-    expect(ready.binding.toChannelValue(), {
-      'profile': 'linked_tex_v1',
-      'handle': _handle,
-      'linkedDigest': ready.binding.linkedDigest,
-      'reviewHash': ready.binding.reviewHash,
-    });
-    expect(ready.review.recipientValueZat, 75000);
-    expect(ready.review.recipientTexAddress, startsWith('textest1'));
-    final exported = ready.binding.toChannelValue();
-    exported['handle'] = _other;
-    expect(ready.binding.handle, _handle);
-    expect(ready.binding.toChannelValue()['handle'], _handle);
-
-    MethodCall? finish;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      finish = call;
-      return {
-        'version': 1,
-        'id': _id,
-        'phase': 'response',
-        'displayId': _display,
-        'frameCount': 1,
-        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-      };
-    });
-    await PlatformSharedSpendService().finish(_id, ready.binding);
-    expect(finish?.method, 'finishSharedSpend');
-    expect(finish?.arguments, {
-      'version': 1,
-      'id': _id,
-      'binding': ready.binding.toChannelValue(),
-    });
-  });
-
-  test('rejects linked TEX profile crossover and partial bindings', () {
-    for (final mutate in <void Function(Map<String, dynamic>)>[
-      (result) => result.remove('profile'),
-      (result) => result['profile'] = 'ordinary_v2',
-      (result) => (result['binding'] as Map)['profile'] = 'ordinary_v2',
-      (result) => (result['binding'] as Map).remove('linkedDigest'),
-      (result) => (result['binding'] as Map)['requestDigest'] = 'a' * 64,
-      (result) => (result['binding'] as Map)['linkedDigest'] = 'A' * 64,
-      (result) => result['review'] = _review,
-      (result) => result['remainingMs'] = 300001,
+    for (final obsoleteProfile in [
+      'linked_tex_v1',
+      'transparent_operation_v1',
     ]) {
-      final result = linkedTexReviewResult(handle: _handle);
-      mutate(result);
       expect(
-        () => SharedSpendEvent.fromNative(_event('review', result)),
-        _failure('invalid_shared_spend_event'),
-      );
-    }
-  });
-
-  test('decodes all transparent operation presentations and exact binding', () {
-    for (final presentation in ['payment', 'linked_payment', 'shielding']) {
-      final event = SharedSpendEvent.fromNative(
-        _event(
-          'review',
-          transparentOperationReviewResult(
-            presentation: presentation,
-            handle: _handle,
-          ),
+        () => SharedSpendEvent.fromNative(
+          _event('review', {
+            'profile': obsoleteProfile,
+            'binding': _binding(),
+            'review': _review,
+            'lifetime': {'kind': 'timed', 'remainingMs': 1},
+          }),
         ),
-      );
-      expect(event, isA<SharedTransparentOperationReviewReady>());
-      final ready = event as SharedTransparentOperationReviewReady;
-      expect(ready.binding.handle, _handle);
-      expect(ready.binding.toChannelValue(), {
-        'profile': 'transparent_operation_v1',
-        'handle': _handle,
-        'operationDigest': transparentOperationFixtureDigest,
-        'reviewHash': transparentOperationFixtureReviewHash,
-      });
-      expect(
-        ready.review.presentationKind.name,
-        presentation == 'linked_payment' ? 'linkedPayment' : presentation,
-      );
-      expect(ready.network, SpendNetwork.testnet);
-      expect(ready.accountCommitmentHex, hasLength(64));
-    }
-  });
-
-  test('rejects unknown and crossed transparent operation profiles', () {
-    for (final mutate in <void Function(Map<String, dynamic>)>[
-      (result) => result['profile'] = 'unknown_operation_v1',
-      (result) => (result['binding'] as Map)['profile'] = 'linked_tex_v1',
-      (result) => (result['binding'] as Map).remove('operationDigest'),
-      (result) => (result['binding'] as Map)['requestDigest'] = 'a' * 64,
-      (result) => (result['binding'] as Map)['operationDigest'] = 'A' * 64,
-      (result) => result['review'] = _review,
-    ]) {
-      final result = transparentOperationReviewResult(handle: _handle);
-      mutate(result);
-      expect(
-        () => SharedSpendEvent.fromNative(_event('review', result)),
         _failure('invalid_shared_spend_event'),
       );
     }
+  });
+
+  test('decodes the exact native independent batch profile and binding', () {
+    final envelope = independentBatchReview();
+    final ready = SharedSpendEvent.fromNative(
+      _event('review', {
+        'profile': IndependentBatchReview.profileName,
+        'binding': {
+          'profile': IndependentBatchReview.profileName,
+          'handle': envelope['handle'],
+          'batchDigest': envelope['batchDigest'],
+          'reviewHash': envelope['reviewHash'],
+        },
+        'review': envelope['review'],
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+      }),
+    ) as SharedIndependentBatchReviewReady;
+
+    expect(ready.binding.handle, 'a' * 64);
+    expect(ready.binding.batchDigest, '51' * 32);
+    expect(ready.review.items, hasLength(3));
+    expect(ready.review.totalDebitZat, 680000);
+    expect(ready.network, SpendNetwork.testnet);
+
+    for (final binding in [
+      {
+        'profile': 'ordinary_v1',
+        'handle': envelope['handle'],
+        'batchDigest': envelope['batchDigest'],
+        'reviewHash': envelope['reviewHash'],
+      },
+      {
+        'profile': IndependentBatchReview.profileName,
+        'handle': envelope['handle'],
+        'batchDigest': envelope['batchDigest'],
+        'reviewHash': envelope['reviewHash'],
+        'extra': true,
+      },
+    ]) {
+      expect(
+        () => SharedSpendEvent.fromNative(
+          _event('review', {
+            'profile': IndependentBatchReview.profileName,
+            'binding': binding,
+            'review': envelope['review'],
+            'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+          }),
+        ),
+        _failure('invalid_shared_spend_event'),
+      );
+    }
+  });
+
+  test('request and signing-round progress keep distinct fragment limits', () {
+    Object event(int expected) => _event('scanProgress', {
+      'uniqueFragments': 1,
+      'expectedFragments': expected,
+      'lifetime': {'kind': 'timed', 'remainingMs': 1},
+    });
+
+    expect(
+      SharedSpendEvent.fromNative(event(128)),
+      isA<SharedSpendScanProgress>(),
+    );
+    expect(
+      () => SharedSpendEvent.fromNative(event(129)),
+      _failure('invalid_shared_spend_event'),
+    );
+    expect(
+      SharedSpendEvent.fromNative(event(180), signingRound: true),
+      isA<SharedSpendScanProgress>(),
+    );
+    expect(
+      () => SharedSpendEvent.fromNative(event(181), signingRound: true),
+      _failure('invalid_shared_spend_event'),
+    );
   });
 
   test('rejects unknown event shapes and exposes only stable error codes', () {
@@ -616,6 +668,13 @@ void main() {
       _event('error', {'code': 'resource_limit'}),
     ) as SharedSpendError;
     expect(limited.failure.code, 'resource_limit');
+
+    for (final code in ['unsupported_request', 'unsupported_version']) {
+      final refusal = SharedSpendEvent.fromNative(
+        _event('error', {'code': code}),
+      ) as SharedSpendError;
+      expect(refusal.failure.code, code);
+    }
 
     final unsupported = SharedSpendEvent.fromNative(
       _event('error', {'code': 'unsupported_address'}),
@@ -679,6 +738,7 @@ void main() {
         'handle': _handle,
         'phase': 'scanning',
         'stagedFinalCandidate': false,
+        'signingRound': true,
         'lifetime': {'kind': 'timed', 'remainingMs': 1},
       },
       {
@@ -687,6 +747,16 @@ void main() {
         'handle': _handle.toUpperCase(),
         'phase': 'scanning',
         'stagedFinalCandidate': false,
+        'signingRound': true,
+        'lifetime': {'kind': 'timed', 'remainingMs': 1},
+      },
+      {
+        'version': 1,
+        'id': _id,
+        'handle': _handle,
+        'phase': 'scanning',
+        'stagedFinalCandidate': false,
+        'signingRound': false,
         'lifetime': {'kind': 'timed', 'remainingMs': 1},
       },
       {
@@ -702,6 +772,7 @@ void main() {
         'handle': _handle,
         'phase': 'scanning',
         'stagedFinalCandidate': false,
+        'signingRound': true,
         'lifetime': {'kind': 'timed', 'remainingMs': 300001},
       },
       {
@@ -710,6 +781,7 @@ void main() {
         'handle': _handle,
         'phase': 'scanning',
         'stagedFinalCandidate': false,
+        'signingRound': true,
         'lifetime': {'kind': 'timed', 'remainingMs': 1},
         'extra': false,
       },
@@ -753,6 +825,10 @@ void main() {
         ('vault_native', 'native'),
         ('vault_camera_permission', 'camera_permission'),
         ('vault_network_mismatch', 'network_mismatch'),
+        ('unsupported_request', 'unsupported_request'),
+        ('unsupported_version', 'unsupported_version'),
+        ('vault_unsupported_request', 'unsupported_request'),
+        ('vault_unsupported_version', 'unsupported_version'),
         ('vault_consensus_branch_expiry', 'consensus_branch_expiry'),
       ]) {
         messenger.setMockMethodCallHandler(

@@ -10,6 +10,7 @@ import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/qr_lifetime.dart';
+import 'package:vault/data/review.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/data/unified_scan_service.dart';
@@ -19,8 +20,7 @@ import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 
 import 'support/shared_spend_fixture_service.dart';
-import 'support/linked_tex_fixtures.dart';
-import 'support/transparent_operation_fixtures.dart';
+import 'support/independent_batch_fakes.dart';
 
 const _channel = MethodChannel('com.chainapsis.seal/native');
 const _codec = StandardMethodCodec();
@@ -121,6 +121,7 @@ final class _Rig {
               'handle': _handle,
               'phase': 'scanning',
               'stagedFinalCandidate': false,
+              'signingRound': true,
               'lifetime': {'kind': 'timed', 'remainingMs': 1000},
             },
       'acknowledgeSigningScanHidden' => _acknowledgeScanHidden(operationId),
@@ -210,35 +211,6 @@ final class _Rig {
     await flush();
   }
 
-  Future<void> linkedTexReviewReady({int remainingMs = 120000}) async {
-    await emit(
-      _event(
-        id!,
-        'review',
-        linkedTexReviewResult(handle: _handle, remainingMs: remainingMs),
-      ),
-    );
-    await flush();
-  }
-
-  Future<void> transparentOperationReviewReady({
-    String presentation = 'payment',
-    int remainingMs = 120000,
-  }) async {
-    await emit(
-      _event(
-        id!,
-        'review',
-        transparentOperationReviewResult(
-          presentation: presentation,
-          handle: _handle,
-          remainingMs: remainingMs,
-        ),
-      ),
-    );
-    await flush();
-  }
-
   Future<void> flush() async {
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
@@ -304,17 +276,21 @@ void main() {
     return (service, controller);
   }
 
-  SharedSpendScanSession adoptedSession(String id, {bool timed = true}) =>
-      SharedSpendScanSession.fromUnifiedReply({
-        'version': 1,
-        'id': id,
-        'handle': _handle,
-        'phase': 'scanning',
-        'lifetime': timed
-            ? {'kind': 'timed', 'remainingMs': 120000}
-            : {'kind': 'untimed'},
-        'stagedFinalCandidate': false,
-      }, id);
+  SharedSpendScanSession adoptedSession(
+    String id, {
+    bool timed = true,
+    bool signingRound = false,
+  }) => SharedSpendScanSession.fromUnifiedReply({
+    'version': 1,
+    'id': id,
+    'handle': _handle,
+    'phase': 'scanning',
+    'lifetime': timed
+        ? {'kind': 'timed', 'remainingMs': 120000}
+        : {'kind': 'untimed'},
+    'stagedFinalCandidate': false,
+    'signingRound': signingRound,
+  }, id);
 
   UnifiedRequestSelection selectedRequest(String id) {
     final source = UnifiedScanSession.fromReply({
@@ -339,6 +315,7 @@ void main() {
           'phase': 'scanning',
           'lifetime': {'kind': 'timed', 'remainingMs': 120000},
           'stagedFinalCandidate': false,
+          'signingRound': false,
         },
         'requestState': 'scanning',
         'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
@@ -1047,6 +1024,50 @@ void main() {
     expect(controller.responseFailureCode, 'network_mismatch');
   });
 
+  test(
+    'unified request refusals keep exact unsupported update guidance',
+    () async {
+      for (final refusal in [
+        (
+          code: 'unsupported_request',
+          message: ControllerMessageCode.unsupportedRequest,
+        ),
+        (
+          code: 'unsupported_version',
+          message: ControllerMessageCode.unsupportedRequestVersion,
+        ),
+      ]) {
+        final (service, controller) = fixtureController();
+        service.onScanAcknowledge = (_) async =>
+            throw NativeFailure(refusal.code);
+        final adoption = controller.prepareUnifiedSelection(
+          adoptedSession('a' * 64),
+          UnifiedRequestState.scanReady,
+          UnifiedScanProgress.fromNative({
+            'uniqueFragments': 1,
+            'expectedFragments': 1,
+          }),
+          confirmPresentation: () async {},
+        );
+        controller.commitUnifiedSelection(
+          controller.prepareUnifiedSelectionCommit(
+            adoption,
+            const TimedQrLifetime(Duration(seconds: 120)),
+          ),
+        );
+        await flush();
+
+        expect(controller.phase, RequestPhase.idle);
+        expect(controller.message?.code, refusal.message);
+        expect(
+          controllerMessageText(controller.message!),
+          contains('Update Vizor Vault'),
+        );
+        expect(controller.responseFailureCode, refusal.code);
+      }
+    },
+  );
+
   test('explicit adopted close stays failure-detail free', () async {
     final (_, controller) = fixtureController();
     final adoption = controller.prepareUnifiedSelection(
@@ -1343,6 +1364,116 @@ void main() {
   );
 
   test(
+    'independent batch stays bound through one approval and response',
+    () async {
+      final (service, controller) = fixtureController();
+      final envelope = independentBatchReview();
+      service.adoptedReviewResult = {
+        'profile': IndependentBatchReview.profileName,
+        'binding': {
+          'profile': IndependentBatchReview.profileName,
+          'handle': _handle,
+          'batchDigest': envelope['batchDigest'],
+          'reviewHash': envelope['reviewHash'],
+        },
+        'review': envelope['review'],
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+      };
+      final adoption = controller.prepareUnifiedSelection(
+        adoptedSession('a' * 64),
+        UnifiedRequestState.scanReady,
+        UnifiedScanProgress.fromNative({
+          'uniqueFragments': 1,
+          'expectedFragments': 1,
+        }),
+        confirmPresentation: () async {},
+      );
+      controller.commitUnifiedSelection(
+        controller.prepareUnifiedSelectionCommit(
+          adoption,
+          const TimedQrLifetime(Duration(seconds: 120)),
+        ),
+      );
+      await flush();
+
+      final ready = controller.review;
+      expect(ready, isA<SharedIndependentBatchReviewReady>());
+      expect(ready?.network, SpendNetwork.testnet);
+      expect(
+        (ready as SharedIndependentBatchReviewReady).review.items,
+        hasLength(3),
+      );
+
+      await controller.approve();
+      expect(controller.phase, RequestPhase.responded);
+      expect(
+        service.approvalBindings.single,
+        isA<SharedIndependentBatchBinding>(),
+      );
+      expect(
+        (service.approvalBindings.single as SharedIndependentBatchBinding)
+            .batchDigest,
+        '51' * 32,
+      );
+    },
+  );
+
+  test('unified signing-round session adopts and reaches its review', () async {
+    final (service, controller) = fixtureController();
+    final id = 'c' * 64;
+    final adoption = controller.prepareUnifiedSelection(
+      adoptedSession(id, signingRound: true),
+      UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 1,
+        'expectedFragments': 180,
+      }),
+      confirmPresentation: () async {},
+    );
+
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      ),
+    );
+    await flush();
+
+    expect(controller.phase, RequestPhase.reviewing);
+    expect(controller.review, isA<SharedRoundReviewReady>());
+    expect(controller.review?.binding, isA<SharedRoundBinding>());
+    expect(service.roundScanAcknowledgements, [id]);
+  });
+
+  test('adopted ordinary review closes without round-review cleanup', () async {
+    final (service, controller) = fixtureController();
+    final id = 'b' * 64;
+    final adoption = controller.prepareUnifiedSelection(
+      adoptedSession(id),
+      UnifiedRequestState.scanReady,
+      UnifiedScanProgress.fromNative({
+        'uniqueFragments': 1,
+        'expectedFragments': 1,
+      }),
+      confirmPresentation: () async {},
+    );
+    controller.commitUnifiedSelection(
+      controller.prepareUnifiedSelectionCommit(
+        adoption,
+        const TimedQrLifetime(Duration(seconds: 120)),
+      ),
+    );
+    await flush();
+    expect(controller.review, isA<SharedSpendReviewReady>());
+
+    await controller.close();
+
+    expect(service.cancellations, [id]);
+    expect(service.cancelledReviews, isEmpty);
+    expect(service.terminated, isEmpty);
+  });
+
+  test(
     'same-phase grants tighten while native phase changes reset time',
     () async {
       final clock = _Clock();
@@ -1373,199 +1504,6 @@ void main() {
       await value.controller.close();
       expect(source?.isClosed, isTrue);
       expect(value.controller.responseSource, isNull);
-    },
-  );
-
-  test(
-    'linked TEX follows scan, hidden review, approval and response cleanup',
-    () async {
-      final value = rig();
-
-      await value.controller.start();
-      await value.scanReady(remainingMs: 120000);
-      await value.linkedTexReviewReady();
-
-      expect(value.controller.phase, RequestPhase.reviewing);
-      expect(value.controller.review, isA<SharedLinkedTexReviewReady>());
-      final ready = value.controller.review! as SharedLinkedTexReviewReady;
-      expect(ready.binding.toChannelValue().keys, {
-        'profile',
-        'handle',
-        'linkedDigest',
-        'reviewHash',
-      });
-      expect(ready.review.recipientValueZat, 75000);
-
-      await value.controller.approve();
-      expect(value.controller.phase, RequestPhase.responded);
-      expect(value.controller.response?.displayId, _display);
-      expect(
-        value.calls
-            .where((call) => call.method == 'finishSharedSpend')
-            .single
-            .arguments,
-        {
-          'version': 1,
-          'id': value.id,
-          'binding': ready.binding.toChannelValue(),
-        },
-      );
-
-      await value.controller.close();
-      expect(value.controller.phase, RequestPhase.idle);
-      expect(value.controller.hasUnconfirmedResponse, isTrue);
-      expect(
-        value.calls
-            .where((call) => call.method == 'acknowledgeSharedSpendHidden')
-            .single
-            .arguments,
-        {'version': 1, 'id': value.id, 'displayId': _display},
-      );
-    },
-  );
-
-  test(
-    'transparent operation keeps its four-field binding through approval',
-    () async {
-      final value = rig();
-
-      await value.controller.start();
-      await value.scanReady(remainingMs: 120000);
-      await value.transparentOperationReviewReady(
-        presentation: 'linked_payment',
-      );
-
-      expect(value.controller.phase, RequestPhase.reviewing);
-      expect(
-        value.controller.review,
-        isA<SharedTransparentOperationReviewReady>(),
-      );
-      final ready =
-          value.controller.review! as SharedTransparentOperationReviewReady;
-      expect(ready.binding.toChannelValue(), {
-        'profile': 'transparent_operation_v1',
-        'handle': _handle,
-        'operationDigest': transparentOperationFixtureDigest,
-        'reviewHash': transparentOperationFixtureReviewHash,
-      });
-
-      await value.controller.approve();
-      expect(value.controller.phase, RequestPhase.responded);
-      expect(
-        value.calls
-            .where((call) => call.method == 'finishSharedSpend')
-            .single
-            .arguments,
-        {
-          'version': 1,
-          'id': value.id,
-          'binding': ready.binding.toChannelValue(),
-        },
-      );
-    },
-  );
-
-  test(
-    'linked TEX uses each native-reported remaining lifetime verbatim',
-    () async {
-      final clock = _Clock();
-      final finishReply = Completer<Map<String, dynamic>>();
-      final value = rig(clock: clock, finishReply: finishReply);
-
-      await value.controller.start();
-      await value.scanReady(remainingMs: 120000);
-      expect(value.controller.remainingMs, 120000);
-
-      clock.advance(const Duration(seconds: 5));
-      expect(value.controller.remainingMs, 115000);
-      await value.linkedTexReviewReady(remainingMs: 114000);
-      expect(value.controller.remainingMs, 114000);
-
-      clock.advance(const Duration(seconds: 2));
-      expect(value.controller.remainingMs, 112000);
-      final approving = value.controller.approve();
-      expect(value.controller.phase, RequestPhase.authorizing);
-      expect(value.controller.remainingMs, 0);
-
-      finishReply.complete({
-        'version': 1,
-        'id': value.id,
-        'phase': 'response',
-        'displayId': _display,
-        'frameCount': 2,
-        'lifetime': {'kind': 'timed', 'remainingMs': 110000},
-      });
-      await approving;
-
-      expect(value.controller.phase, RequestPhase.responded);
-      expect(value.controller.remainingMs, 110000);
-    },
-  );
-
-  test(
-    'linked TEX denial and background concealment cannot revive approval',
-    () async {
-      final denied = rig();
-      await denied.controller.start();
-      await denied.scanReady();
-      await denied.linkedTexReviewReady();
-      await denied.emit(
-        _event(denied.id!, 'error', <String, dynamic>{'code': 'denied'}),
-      );
-      await denied.waitForClosed();
-      expect(denied.controller.phase, RequestPhase.idle);
-      expect(denied.controller.review, isNull);
-      expect(
-        controllerMessageText(denied.controller.message!),
-        contains('not approved'),
-      );
-      expect(
-        denied.calls.where((call) => call.method == 'finishSharedSpend'),
-        isEmpty,
-      );
-
-      await denied.dispose();
-      rigs.remove(denied);
-
-      final backgrounded = rig();
-      await backgrounded.controller.start();
-      await backgrounded.scanReady();
-      await backgrounded.linkedTexReviewReady();
-      backgrounded.controller.onLifecycle(AppLifecycleState.paused);
-      await backgrounded.waitForClosed();
-      backgrounded.controller.onLifecycle(AppLifecycleState.resumed);
-      await backgrounded.controller.approve();
-
-      expect(backgrounded.controller.review, isNull);
-      expect(backgrounded.controller.hasOwner, isFalse);
-      expect(
-        backgrounded.calls.where((call) => call.method == 'finishSharedSpend'),
-        isEmpty,
-      );
-    },
-  );
-
-  test(
-    'stale linked TEX callback cannot replace the next ordinary owner',
-    () async {
-      final value = rig();
-      await value.controller.start();
-      final staleId = value.id!;
-      await value.scanReady();
-      await value.controller.close();
-
-      await value.controller.start();
-      expect(value.id, staleId);
-      final replacementId = value.controller.operationId!;
-      expect(replacementId, isNot(staleId));
-      await value.emit(
-        _event(staleId, 'review', linkedTexReviewResult(handle: _handle)),
-      );
-      await value.flush();
-
-      expect(value.controller.operationId, replacementId);
-      expect(value.controller.phase, RequestPhase.scanning);
-      expect(value.controller.review, isNull);
     },
   );
 
@@ -1694,6 +1632,49 @@ void main() {
       expect(value.controller.operationId, isNot(previous));
       expect(value.controller.phase, RequestPhase.scanning);
       expect(value.controller.message, isNull);
+    },
+  );
+
+  test(
+    'unsupported request kinds and versions have distinct update guidance',
+    () async {
+      for (final refusal in [
+        (
+          code: 'unsupported_request',
+          message: ControllerMessageCode.unsupportedRequest,
+          detail: 'can’t read this signing request',
+        ),
+        (
+          code: 'unsupported_version',
+          message: ControllerMessageCode.unsupportedRequestVersion,
+          detail: 'format Vizor Vault doesn’t support',
+        ),
+      ]) {
+        final value = rig();
+        await value.controller.start();
+        await value.emit(_event(value.id!, 'error', {'code': refusal.code}));
+        await value.waitForClosed();
+
+        expect(value.controller.phase, RequestPhase.idle);
+        expect(value.controller.review, isNull);
+        expect(value.controller.response, isNull);
+        expect(value.controller.message?.code, refusal.message);
+        expect(
+          controllerMessageText(value.controller.message!),
+          contains(refusal.detail),
+        );
+        expect(
+          controllerMessageText(value.controller.message!),
+          contains('Update Vizor Vault'),
+        );
+        expect(
+          value.calls.where((call) => call.method == 'finishSharedSpend'),
+          isEmpty,
+        );
+
+        await value.dispose();
+        rigs.remove(value);
+      }
     },
   );
 
@@ -1949,6 +1930,7 @@ void main() {
         'handle': _handle,
         'phase': 'scanning',
         'stagedFinalCandidate': false,
+        'signingRound': true,
         'lifetime': {'kind': 'timed', 'remainingMs': 1000},
       });
       await opening;

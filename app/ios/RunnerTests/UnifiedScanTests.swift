@@ -43,6 +43,10 @@ final class UnifiedScanTests: XCTestCase {
     var adoptedOwner: IOSVaultStorageGate.Owner?
     var addressNative: ((VaultQrLifetimeLeaseResult?) -> Void)?
     var roundNative: VaultRoundScanResult?
+    var spendNative: VaultSpendScanResult?
+    var spendNativeCalls = 0
+    var spendAdoptCalls = 0
+    var spendSelected: (session: [String: Any], requestState: String)?
     var roundSelected: (session: [String: Any], requestState: String)?
     var prepareRoundCalls = 0
     var roundAdoptCalls = 0
@@ -55,6 +59,7 @@ final class UnifiedScanTests: XCTestCase {
     var releaseCaptureSucceeds = true
     var releaseCaptureCalls = 0
     var classifications: [IOSAddressClassification] = []
+    var requestMessageType = VAULT_UR_ROUND_REQUEST.rawValue
     let captureRegistry = IOSCaptureCleanupRegistry()
     let captureRoot = NSObject()
     let captureSession = NSObject()
@@ -74,6 +79,10 @@ final class UnifiedScanTests: XCTestCase {
         }
       },
       adoptRoundNative: { _, _, completion in completion(self.roundNative) },
+      adoptSpendNative: { _, _, completion in
+        self.spendNativeCalls += 1
+        completion(self.spendNative)
+      },
       prepareRoundHandle: {
         self.prepareRoundCalls += 1
         return String(repeating: "3", count: 64)
@@ -87,6 +96,10 @@ final class UnifiedScanTests: XCTestCase {
           detectedNetwork: valid ? 2 : 0,
           addressKind: valid ? 1 : 0,
           receiverMask: valid ? 1 : 0)
+      },
+      classifyRequestType: { bytes in
+        String(bytes: bytes, encoding: .utf8)?.hasPrefix("fixture-request:") == true
+          ? self.requestMessageType : VAULT_UR_UNKNOWN.rawValue
       },
       selectedNetwork: { .testnet },
       registerCamera: { _ in self.cameraRegistered },
@@ -129,6 +142,11 @@ final class UnifiedScanTests: XCTestCase {
           return .failure(.storage)
         }
         guard let selected = self.roundSelected else { return .failure(.native) }
+        return .success(selected)
+      },
+      adoptSpend: { _, _, _, _, _ in
+        self.spendAdoptCalls += 1
+        guard let selected = self.spendSelected else { return .failure(.native) }
         return .success(selected)
       },
       cancelSelected: { _, _, _, completion in
@@ -250,6 +268,79 @@ final class UnifiedScanTests: XCTestCase {
     rig.coordinator.acknowledgeCancelledHidden(close) { _ in }
   }
 
+  func testTypedSingleAndBatchAdoptRealSpendHandleWithoutRoundPreparation() throws {
+    for family in [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_BATCH_REQUEST.rawValue] {
+      let rig = Rig(begin: begin())
+      rig.requestMessageType = family
+      let selectedHandle = String(repeating: "04", count: 32)
+      rig.spendNative = VaultSpendScanResult(
+        status: 4, handle: token(4), unique_fragments: 1, expected_fragments: 3)
+      rig.spendSelected = (session: [
+        "version": 1, "id": id, "handle": selectedHandle, "phase": "scanning",
+        "lifetime": ["kind": "untimed"], "stagedFinalCandidate": false,
+        "signingRound": false,
+      ], requestState: "scanning")
+      let started = try rig.coordinator.start(id: id).get()
+      let alias = started["handle"] as! String
+      let admission = rig.installCapture(started)
+      XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .candidate)
+      XCTAssertTrue(rig.fence(admission))
+      var result: Result<[String: Any], IOSVaultFailure>?
+      rig.coordinator.acknowledgeHidden(
+        startedCommand(started, method: "adoptUnifiedScan")) { result = $0 }
+      let selection = try XCTUnwrap(result).get()
+      XCTAssertEqual((selection["session"] as? [String: Any])?["handle"] as? String, selectedHandle)
+      XCTAssertEqual((selection["session"] as? [String: Any])?["signingRound"] as? Bool, false)
+      XCTAssertEqual(rig.spendNativeCalls, 1)
+      XCTAssertEqual(rig.spendAdoptCalls, 1)
+      XCTAssertEqual(rig.prepareRoundCalls, 0)
+      XCTAssertEqual(rig.roundAdoptCalls, 0)
+      retireNewAdmission(rig, response: started)
+    }
+  }
+
+  func testTypedAccountResponsesAndUnknownUrNeverPrepareSigningReview() throws {
+    for family in [VAULT_UR_ACCOUNT.rawValue, VAULT_UR_SIGN_RESPONSE.rawValue,
+                   VAULT_UR_ROUND_RESPONSE.rawValue, VAULT_UR_BATCH_RESPONSE.rawValue,
+                   VAULT_UR_UNKNOWN.rawValue] {
+      let rig = Rig(begin: begin())
+      rig.requestMessageType = family
+      let started = try rig.coordinator.start(id: id).get()
+      let alias = started["handle"] as! String
+      _ = rig.installCapture(started)
+      let fragment = family == VAULT_UR_UNKNOWN.rawValue ? "ur:bytes/unsupported" : "fixture-request:a"
+      XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: fragment), .inactive)
+      XCTAssertEqual(rig.spendNativeCalls, 0)
+      XCTAssertEqual(rig.spendAdoptCalls, 0)
+      XCTAssertEqual(rig.prepareRoundCalls, 0)
+      XCTAssertEqual(rig.roundAdoptCalls, 0)
+      XCTAssertEqual((rig.events.last?["result"] as? [String: Any])?["code"] as? String,
+                     "unsupported_request")
+      retireNewAdmission(rig, response: started)
+    }
+  }
+
+  func testUnsupportedVersionOrTypeAtFirstRoundFrameFailsBeforeSelectedCapture() throws {
+    for status: UInt32 in [22, 23] {
+      let rig = Rig(begin: begin())
+      rig.roundNative = roundFailure(status)
+      let started = try rig.coordinator.start(id: id).get()
+      let alias = started["handle"] as! String
+      let admission = rig.installCapture(started)
+      XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .candidate)
+      XCTAssertTrue(rig.fence(admission))
+      var result: Result<[String: Any], IOSVaultFailure>?
+      rig.coordinator.acknowledgeHidden(
+        startedCommand(started, method: "adoptUnifiedScan")) { result = $0 }
+      XCTAssertEqual(result?.failure, status == 22 ? .unsupportedRequest : .unsupportedVersion)
+      XCTAssertEqual(rig.prepareRoundCalls, 0)
+      XCTAssertEqual(rig.roundAdoptCalls, 0)
+      XCTAssertEqual(rig.spendAdoptCalls, 0)
+      XCTAssertFalse(rig.coordinator.ownsSelectedCapture(handle: selected))
+      retireNewAdmission(rig, response: started)
+    }
+  }
+
   func testAdoptionHasNoHiddenMeaningAndRejectsLegacyWireMethod() {
     XCTAssertNotNil(IOSUnifiedScanCommand.parse(method: "adoptUnifiedScan", arguments: command()))
     XCTAssertNil(IOSUnifiedScanCommand.parse(method: "acknowledgeUnifiedScanHidden", arguments: command()))
@@ -266,7 +357,7 @@ final class UnifiedScanTests: XCTestCase {
     let alias = started["handle"] as! String
     let admission = rig.installCapture(started)
     XCTAssertEqual(
-      rig.coordinator.receive(handle: alias, fragment: "ur:bytes/a"), .candidate)
+      rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .candidate)
     XCTAssertTrue(rig.fence(admission))
 
     var adoption: Result<[String: Any], IOSVaultFailure>?
@@ -315,7 +406,7 @@ final class UnifiedScanTests: XCTestCase {
     let alias = started["handle"] as! String
     let admission = rig.installCapture(started)
     XCTAssertEqual(
-      rig.coordinator.receive(handle: alias, fragment: "ur:bytes/a"), .candidate)
+      rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .candidate)
     XCTAssertTrue(rig.fence(admission))
 
     var adoption: Result<[String: Any], IOSVaultFailure>?
@@ -351,7 +442,7 @@ final class UnifiedScanTests: XCTestCase {
     let started = try rig.coordinator.start(id: id).get()
     let alias = started["handle"] as! String
     let admission = rig.installCapture(started)
-    XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "ur:bytes/a"), .candidate)
+    XCTAssertEqual(rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .candidate)
     XCTAssertTrue(rig.fence(admission))
     var adopted: Result<[String: Any], IOSVaultFailure>?
     rig.coordinator.acknowledgeHidden(startedCommand(started, method: "adoptUnifiedScan")) {
@@ -428,7 +519,7 @@ final class UnifiedScanTests: XCTestCase {
     let alias = started["handle"] as! String
     let admission = rig.installCapture(started)
     XCTAssertEqual(
-      rig.coordinator.receive(handle: alias, fragment: "ur:bytes/a"), .candidate)
+      rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .candidate)
     XCTAssertTrue(rig.fence(admission))
     var adopted: Result<[String: Any], IOSVaultFailure>?
     rig.coordinator.acknowledgeHidden(
@@ -476,7 +567,7 @@ final class UnifiedScanTests: XCTestCase {
     let alias = started["handle"] as! String
     let admission = rig.installCapture(started)
     XCTAssertEqual(
-      rig.coordinator.receive(handle: alias, fragment: "ur:bytes/a"), .candidate)
+      rig.coordinator.receive(handle: alias, fragment: "fixture-request:a"), .candidate)
     XCTAssertFalse(rig.coordinator.candidateRequiresTerminalClose(admission))
     XCTAssertTrue(rig.fence(admission))
 

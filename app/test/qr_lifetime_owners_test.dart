@@ -13,7 +13,7 @@ Future<void> _settle() => Future<void>.delayed(Duration.zero);
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  for (final shape in ['ordinary', 'linked', 'transparent']) {
+  for (final shape in ['ordinary']) {
     test(
       'untimed $shape review and response survive former deadlines but close on background',
       () async {
@@ -35,14 +35,7 @@ void main() {
           expect(controller.phase, RequestPhase.scanning);
           service.emitScanReady(id);
           await _settle();
-          switch (shape) {
-            case 'ordinary':
-              service.emitReview(id);
-            case 'linked':
-              service.emitLinkedTexReview(id);
-            case 'transparent':
-              service.emitTransparentOperationReview(id);
-          }
+          service.emitReview(id);
           await _settle();
           expect(controller.review?.lifetime, isA<UntimedQrLifetime>());
           now += const Duration(hours: 1);

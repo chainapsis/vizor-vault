@@ -605,6 +605,16 @@ void main() {
       expect(controller.hasOwner, isTrue);
       expect(service.cancellations, [id]);
       expect(service.terminated, isEmpty);
+      expect(controller.canRedisplayResponse, isTrue);
+
+      await controller.redisplayResponse();
+      expect(controller.phase, RequestPhase.responded);
+      expect(controller.response?.isSigningRound, isTrue);
+      expect(service.redisplayModes, [true]);
+      final frame = await controller.responseSource!.load(0);
+      expect(frame.isClosed, isFalse);
+      frame.close();
+      await controller.hideResponse();
 
       await controller.close(terminal: true);
       expect(controller.hasOwner, isFalse);

@@ -1,12 +1,3 @@
-import 'package:vault/data/transparent_operation_review.dart';
-
-const transparentOperationFixtureHandle =
-    'dadadadadadadadadadadadadadadadadadadadadadadadadadadadadadada';
-const transparentOperationFixtureDigest =
-    'dbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdb';
-const transparentOperationFixtureReviewHash =
-    'dcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdc';
-
 const _unifiedTestnet =
     'utest193cp07fx3zftz4vaq6aks7c7n96e70fqmmtwwa2vzjq0xhk5pjx64ezxf29erqq29ayjatenuwdvc6l8a364p8dxprvhkh7vputva6ry';
 const _texTestnet = 'textest1qszqgpqyqszqgpqyqszqgpqyqszqgpqyeujf00';
@@ -92,19 +83,3 @@ Map<String, dynamic> transparentOperationReviewFields(String presentation) =>
       },
       _ => throw ArgumentError.value(presentation, 'presentation'),
     };
-
-Map<String, dynamic> transparentOperationReviewResult({
-  String presentation = 'payment',
-  String handle = transparentOperationFixtureHandle,
-  int remainingMs = 120000,
-}) => {
-  'profile': TransparentOperationReview.profileName,
-  'binding': {
-    'profile': TransparentOperationReview.profileName,
-    'handle': handle,
-    'operationDigest': transparentOperationFixtureDigest,
-    'reviewHash': transparentOperationFixtureReviewHash,
-  },
-  'review': transparentOperationReviewFields(presentation),
-  'lifetime': {'kind': 'timed', 'remainingMs': remainingMs},
-};

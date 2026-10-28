@@ -25,7 +25,6 @@ import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
-import 'support/approval_caption_visibility.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart'
     show loadCaptureFonts, precacheVisibleImages;
@@ -33,14 +32,9 @@ import 'support/uiux_round1_capture.dart' show captureCatalogDetailsSheets;
 import 'support/passphrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
-import 'support/transparent_operation_fixtures.dart';
-import 'support/linked_tex_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 
 const _captureEnabled = bool.fromEnvironment('UIUX_ROUND2_CAPTURE');
-const _round4ShieldingDetailsOnly = bool.fromEnvironment(
-  'UIUX_ROUND4_SHIELDING_DETAILS_ONLY',
-);
 const _source = String.fromEnvironment(
   'VAULT_CAPTURE_SOURCE_REVISION',
   defaultValue: 'working-tree',
@@ -173,7 +167,6 @@ typedef _Case = ({
   String? fixture,
   bool canonical,
   bool voting,
-  bool linked,
   int round,
 });
 const _cases = <_Case>[
@@ -183,7 +176,6 @@ const _cases = <_Case>[
     fixture: null,
     canonical: false,
     voting: false,
-    linked: false,
     round: 0,
   ),
   (
@@ -192,7 +184,6 @@ const _cases = <_Case>[
     fixture: 'many-recipients',
     canonical: false,
     voting: false,
-    linked: false,
     round: 0,
   ),
   (
@@ -201,7 +192,6 @@ const _cases = <_Case>[
     fixture: null,
     canonical: true,
     voting: false,
-    linked: false,
     round: 0,
   ),
   (
@@ -210,16 +200,6 @@ const _cases = <_Case>[
     fixture: null,
     canonical: true,
     voting: false,
-    linked: false,
-    round: 0,
-  ),
-  (
-    id: 'linked-tex',
-    flow: 'Linked TEX',
-    fixture: null,
-    canonical: false,
-    voting: false,
-    linked: true,
     round: 0,
   ),
   (
@@ -228,7 +208,6 @@ const _cases = <_Case>[
     fixture: 'max-no-change',
     canonical: false,
     voting: false,
-    linked: false,
     round: 0,
   ),
   (
@@ -237,7 +216,6 @@ const _cases = <_Case>[
     fixture: 'migration-full-precision',
     canonical: false,
     voting: false,
-    linked: false,
     round: 0,
   ),
   (
@@ -246,7 +224,6 @@ const _cases = <_Case>[
     fixture: 'migration-multiple-outputs',
     canonical: true,
     voting: false,
-    linked: false,
     round: 0,
   ),
   (
@@ -255,26 +232,7 @@ const _cases = <_Case>[
     fixture: 'migration-full-precision',
     canonical: true,
     voting: false,
-    linked: false,
     round: 1,
-  ),
-  (
-    id: 'shielding',
-    flow: 'Shielding',
-    fixture: null,
-    canonical: false,
-    voting: false,
-    linked: false,
-    round: 0,
-  ),
-  (
-    id: 'shielding-multiple-inputs',
-    flow: 'Shielding',
-    fixture: null,
-    canonical: false,
-    voting: false,
-    linked: false,
-    round: 0,
   ),
   (
     id: 'voting',
@@ -282,7 +240,6 @@ const _cases = <_Case>[
     fixture: null,
     canonical: true,
     voting: true,
-    linked: false,
     round: 0,
   ),
   (
@@ -291,108 +248,9 @@ const _cases = <_Case>[
     fixture: null,
     canonical: true,
     voting: true,
-    linked: false,
     round: 1,
   ),
 ];
-
-extension on _Case {
-  int get shieldingInputs => switch (id) {
-    'shielding' => 1,
-    'shielding-multiple-inputs' => 3,
-    _ => 0,
-  };
-}
-
-/// Keeps the shared recording fixture intact while varying the shielding input
-/// count through the same production event decoder. Source addresses are not
-/// part of this presentation contract; these are synthetic input-count cases.
-class _ShieldingService implements SharedSpendService {
-  _ShieldingService(this.delegate, this.inputCount);
-  final RecordingSharedSpendService delegate;
-  final int inputCount;
-
-  @override
-  Stream<SharedSpendEvent> get events => delegate.events.map((event) {
-    if (event is SharedLinkedTexReviewReady) {
-      final result = linkedTexReviewResult(handle: sharedSpendFixtureHandle);
-      result['review'] = _mainnetProjection(
-        result['review'] as Map<String, dynamic>,
-      );
-      result['lifetime'] = delegate.autoClose
-          ? {'kind': 'timed', 'remainingMs': 120000}
-          : {'kind': 'untimed'};
-      return SharedSpendEvent.fromNative({
-        'version': 1,
-        'kind': 'sharedSpend',
-        'id': event.id,
-        'phase': 'review',
-        'result': result,
-      });
-    }
-    if (event is! SharedTransparentOperationReviewReady) return event;
-    final result = transparentOperationReviewResult(
-      presentation: 'shielding',
-      handle: sharedSpendFixtureHandle,
-    );
-    final review = jsonDecode(
-      File(
-        '../fixtures/transparent-operations/shield-external-mainnet/review.json',
-      ).readAsStringSync(),
-    ) as Map<String, dynamic>;
-    result['review'] = review;
-    ((review['transactions'] as List).single
-            as Map)['transparent_input_count'] =
-        inputCount;
-    result['lifetime'] = delegate.autoClose
-        ? {'kind': 'timed', 'remainingMs': 120000}
-        : {'kind': 'untimed'};
-    return SharedSpendEvent.fromNative({
-      'version': 1,
-      'kind': 'sharedSpend',
-      'id': event.id,
-      'phase': 'review',
-      'result': result,
-    });
-  });
-
-  @override
-  Future<SharedSpendScanSession> start(String id) => delegate.start(id);
-  @override
-  void prepareAdoptedSession(SharedSpendScanSession session) =>
-      delegate.prepareAdoptedSession(session);
-  @override
-  Future<SharedRoundScanOutcome?> acknowledgeRoundScanHidden(
-    String id,
-    String handle,
-  ) => delegate.acknowledgeRoundScanHidden(id, handle);
-  @override
-  Future<SharedSpendResponse> finish(String id, SharedRequestBinding binding) =>
-      delegate.finish(id, binding);
-  @override
-  Future<SharedSpendResponseFrame> responseFrame(
-    String id,
-    SharedSpendResponse response,
-    int index,
-  ) => delegate.responseFrame(id, response, index);
-  @override
-  Future<void> cancel(String id, {String? handle}) =>
-      delegate.cancel(id, handle: handle);
-  @override
-  Future<void> acknowledgeHidden(String id, {String? displayId}) =>
-      delegate.acknowledgeHidden(id, displayId: displayId);
-  @override
-  Future<void> concealResponse(String id, String displayId) =>
-      delegate.concealResponse(id, displayId);
-  @override
-  Future<SharedSpendResponse> redisplayResponse(String id) =>
-      delegate.redisplayResponse(id);
-  @override
-  Future<bool> cancelReview(String id, SharedRoundBinding binding) =>
-      delegate.cancelReview(id, binding);
-  @override
-  Future<void> terminate(String id) => delegate.terminate(id);
-}
 
 class _Camera implements CameraService {
   _Camera(this.permission);
@@ -536,7 +394,7 @@ class _Rig {
         profile: 'android-strongbox',
       ),
       passphraseService: PassphraseFake(),
-      sharedSpendService: _ShieldingService(service, scenario.shieldingInputs),
+      sharedSpendService: service,
       requestCameraService: _Camera(permission.future),
       waitForHiddenFrame: () async {},
     );
@@ -619,41 +477,10 @@ class _Rig {
     if (!verification.isCompleted) verification.complete();
     await _pump(tester);
     if (!scenario.canonical) {
-      if (scenario.shieldingInputs > 0) {
-        service.emitTransparentOperationReview(
-          app.requests.operationId!,
-          presentation: 'shielding',
-        );
-      } else if (scenario.linked) {
-        service.emitLinkedTexReview(app.requests.operationId!);
-      } else {
-        service.emitReview(app.requests.operationId!, remainingMs: 120000);
-      }
+      service.emitReview(app.requests.operationId!, remainingMs: 120000);
     }
     await _pump(tester);
     expect(app.requests.phase, RequestPhase.reviewing);
-    if (scenario.shieldingInputs > 0) {
-      final ready =
-          app.requests.review! as SharedTransparentOperationReviewReady;
-      expect(ready.review.transactions, hasLength(1));
-      expect(
-        ready.review.transactions.single.transparentInputCount,
-        scenario.shieldingInputs,
-      );
-      expect(ready.review.recipient, isNull);
-      expect(find.text('Review shielding'), findsOneWidget);
-      final approvalLabel = find.byKey(
-        const ValueKey('slide-to-approve-label'),
-      );
-      final textScale = MediaQuery.of(tester.element(approvalLabel)).textScaler
-          .scale(1);
-      expect(
-        visibleApprovalCaption(tester.widget<Text>(approvalLabel)),
-        textScale >= 2 ? 'Shield' : 'Slide to shield',
-      );
-      expect(find.bySemanticsLabel('Slide to shield'), findsOneWidget);
-      expect(find.text('Becomes private'), findsOneWidget);
-    }
   }
 
   Future<void> dispose(WidgetTester tester) async {
@@ -847,8 +674,6 @@ Future<void> _capture(
       'fixture_provenance': {
         'kind': rig.scenario.id == 'batch-forty'
             ? 'synthetic_render_only_40_members'
-            : rig.scenario.shieldingInputs > 0
-            ? 'public_mainnet_shielding_review_with_test_only_lifecycle'
             : 'public_mainnet_economic_review_projection_with_synthetic_bindings',
         'native_request_admission': 'not_run',
         'native_signing': 'not_run',
@@ -1000,46 +825,6 @@ void main() {
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
 
-  if (_round4ShieldingDetailsOnly) {
-    for (final view in _views) {
-      for (final scene in _cases.where((scene) => scene.shieldingInputs > 0)) {
-        testWidgets('round 4 shielding details ${scene.id} ${view.field}', (
-          tester,
-        ) async {
-          _viewport(tester, view);
-          final rig = _Rig(scene);
-          await rig.mount(tester, view);
-          rig.service.emitScanReady(
-            rig.app.requests.operationId!,
-            remainingMs: 120000,
-          );
-          await _pump(tester);
-          await rig.review(tester);
-
-          final details = vaultControl(
-            VaultSemanticIds.reviewTransactionDetails,
-          );
-          await tester.ensureVisible(details);
-          await tester.tap(details);
-          await tester.pumpAndSettle();
-          expect(find.text('Transparent inputs'), findsOneWidget);
-          expect(find.text('${scene.shieldingInputs}'), findsOneWidget);
-          expect(find.text('Shielded output'), findsOneWidget);
-          await _capture(
-            tester,
-            rig,
-            view,
-            '${scene.id}-details',
-            '${scene.shieldingInputs} transparent input(s) in one transaction / support details',
-            note: 'Round 4 changed-label recapture of the production shielding support sheet. Both bottom-inset variants and the full sheet extent are included.',
-          );
-          await rig.dispose(tester);
-        });
-      }
-    }
-    return;
-  }
-
   for (final view in _views) {
     for (final scene in _cases) {
       testWidgets('catalog requests ${scene.id} ${view.field}', (tester) async {
@@ -1075,32 +860,8 @@ void main() {
           view,
           _reviewId(scene),
           'review',
-          note: scene.shieldingInputs == 0
-              ? null
-              : '${scene.shieldingInputs} transparent input(s), one transaction, own shielded output. The production contract exposes input counts, not individual source t-addresses; synthetic presentation evidence only.',
+          note: null,
         );
-        if (scene.shieldingInputs > 0) {
-          final details = vaultControl(
-            VaultSemanticIds.reviewTransactionDetails,
-          );
-          await tester.ensureVisible(details);
-          await tester.tap(details);
-          await tester.pumpAndSettle();
-          expect(find.text('Transparent inputs'), findsOneWidget);
-          expect(find.text('${scene.shieldingInputs}'), findsOneWidget);
-          expect(find.text('Shielded output'), findsOneWidget);
-          await _capture(
-            tester,
-            rig,
-            view,
-            '${scene.id}-details',
-            '${scene.shieldingInputs} transparent input(s) in one transaction / support details',
-            note: 'Actual production shielding support sheet; input counts and the owned Shielded output are visible, individual source addresses are not disclosed by this model.',
-          );
-          await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
-          await tester.pumpAndSettle();
-          expect(find.byType(BottomSheet), findsNothing);
-        }
         if (scene.voting) {
           final details = vaultControl(
             VaultSemanticIds.reviewDelegationDetails,

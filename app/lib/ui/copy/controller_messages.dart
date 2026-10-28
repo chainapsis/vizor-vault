@@ -21,6 +21,8 @@ enum ControllerMessageCode {
   walletAccessFailed,
   signingNetworkUnverified,
   requestResourceLimit,
+  unsupportedRequest,
+  unsupportedRequestVersion,
   saplingUnsupported,
   consensusBranchExpiry,
   cameraAccessRetry,

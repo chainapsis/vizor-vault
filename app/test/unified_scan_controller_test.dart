@@ -52,6 +52,7 @@ UnifiedScanSelection _selection(
         'phase': 'scanning',
         'lifetime': _lifetime(timed, remaining),
         'stagedFinalCandidate': false,
+        'signingRound': false,
       } else
         'lifetime': _lifetime(timed, remaining),
     },
@@ -894,6 +895,34 @@ void main() {
       expect(value.controller.terminalFailure, isNull);
     },
   );
+
+  test('unsupported request errors retain exact update guidance', () async {
+    for (final refusal in [
+      (
+        code: 'unsupported_request',
+        message: ControllerMessageCode.unsupportedRequest,
+      ),
+      (
+        code: 'unsupported_version',
+        message: ControllerMessageCode.unsupportedRequestVersion,
+      ),
+    ]) {
+      final value = rig();
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(value.service.session, 'error', errorCode: refusal.code),
+      );
+      await _flush();
+
+      expect(value.controller.phase, UnifiedScanPhase.idle);
+      expect(value.controller.terminalFailure?.supportCode, refusal.code);
+      expect(value.controller.terminalFailure?.message.code, refusal.message);
+      expect(
+        controllerMessageText(value.controller.terminalFailure!.message),
+        contains('Update Vizor Vault'),
+      );
+    }
+  });
 
   for (final directFailureFirst in [true, false]) {
     test(

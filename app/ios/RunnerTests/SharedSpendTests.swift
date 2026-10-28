@@ -33,113 +33,114 @@ final class SharedSpendTests: XCTestCase {
     return IOSSharedSpendBinding(taking: &value)
   }
 
-  private func linkedBinding(seed: UInt8 = 21) -> IOSSharedSpendBinding {
-    var value = VaultNativeLinkedTexBinding()
+  private func independentBatchBinding(seed: UInt8 = 21) -> IOSSharedSpendBinding {
+    var value = VaultNativeBatchBinding()
     withUnsafeMutableBytes(of: &value) { bytes in
       for index in bytes.indices { bytes[index] = seed &+ UInt8(index / 32) }
     }
     return IOSSharedSpendBinding(taking: &value)
   }
 
-  private func transparentBinding(seed: UInt8 = 41) -> IOSSharedSpendBinding {
-    var value = VaultNativeTransparentOperationBinding()
-    withUnsafeMutableBytes(of: &value) { bytes in
-      for index in bytes.indices { bytes[index] = seed &+ UInt8(index / 32) }
-    }
-    return IOSSharedSpendBinding(taking: &value)
-  }
-
-  private func transparentReviewBytes(
+  private func independentBatchReviewBytes(
     _ binding: IOSSharedSpendBinding,
     mutate: (inout [String: Any]) -> Void = { _ in }
   ) -> Data {
     let expected = binding.dictionary()!
-    let mainnet = IOSVaultNetwork.selected == .mainnet
-    var envelope: [String: Any] = [
-      "ok": true, "handle": expected["handle"]!, "profile": "transparent_operation_v1",
-      "operationDigest": expected["operationDigest"]!, "reviewHash": expected["reviewHash"]!,
-      "review": [
-        "schema_version": 1, "network": IOSVaultNetwork.selected.label,
-        "account_commitment": [UInt8](repeating: 1, count: 32),
-        "presentation_kind": "linked_payment", "amount_zat": 75_000,
-        "total_fee_zat": 25_000, "total_debit_zat": 100_000,
-        "recipient": [
-          "kind": "transparent", "address": (mainnet ? "t1" : "tm") + String(repeating: "1", count: 33),
-          "memo_kind": "none", "memo": NSNull(),
-        ],
-        "owned_internal_outputs": [["pool": "orchard", "amount_zat": 0]],
-        "transaction_count": 2,
-        "transactions": [
-          ["fee_zat": 15_000, "expiry_height": 100, "transparent_input_count": 1,
-           "shielded_input_count": 0, "temporary_output_zat": 85_000, "temporary_input_zat": 0],
-          ["fee_zat": 10_000, "expiry_height": 100, "transparent_input_count": 1,
-           "shielded_input_count": 0, "temporary_output_zat": 0, "temporary_input_zat": 85_000],
-        ],
-      ] as [String: Any],
-    ]
-    mutate(&envelope)
-    return try! JSONSerialization.data(withJSONObject: envelope)
-  }
-
-  private func transparentFrames(_ binding: IOSSharedSpendBinding, count: Int = 1) -> IOSSharedSpendFrames? {
-    let expected = binding.dictionary()!
-    let value: [String: Any] = [
-      "ok": true, "kind": "transparentOperationResponse", "protocolVersion": 1,
-      "profile": "transparent_operation_v1", "operationId": String(repeating: "31", count: 32),
-      "accountCommitment": String(repeating: "32", count: 32),
-      "contextCommitment": String(repeating: "33", count: 32),
-      "operationDigest": expected["operationDigest"]!, "reviewHash": expected["reviewHash"]!,
-      "transactionCount": 2,
-      "frames": Array(repeating: ["size": 21, "modules": String(repeating: "0", count: 441)], count: count),
-    ]
-    let data = try! JSONSerialization.data(withJSONObject: value)
-    return data.withUnsafeBytes {
-      IOSSharedSpendFrames(bytes: UnsafeBufferPointer(
-        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-      ), binding: binding)
+    let batchDigest = stride(from: 0, to: 64, by: 2).map { offset -> Int in
+      let start = expected["batchDigest"]!.index(
+        expected["batchDigest"]!.startIndex, offsetBy: offset)
+      let end = expected["batchDigest"]!.index(start, offsetBy: 2)
+      return Int(expected["batchDigest"]![start..<end], radix: 16)!
     }
-  }
-
-  private func linkedReviewBytes(_ binding: IOSSharedSpendBinding,
-                                 mutate: (inout [String: Any]) -> Void = { _ in }) -> Data {
-    let expected = binding.dictionary()!
-    var envelope: [String: Any] = [
-      "ok": true,
-      "handle": expected["handle"]!,
-      "profile": "linked_tex_v1",
-      "linkedDigest": expected["linkedDigest"]!,
-      "reviewHash": expected["reviewHash"]!,
-      "review": [
+    let accountCommitment = [Int](repeating: 7, count: 32)
+    let emptyMemo = [Int](arrayLiteral: 0xf6) + [Int](repeating: 0, count: 511)
+    let items: [[String: Any]] = (0..<2).map { index in
+      let externalAmount = 200_000 + index * 100_000
+      let fee = 10_000
+      let change = 1_000_000 - externalAmount - fee
+      let review: [String: Any] = [
         "network": IOSVaultNetwork.selected.label,
-        "account_commitment": [UInt8](repeating: 1, count: 32),
-        "expiry_height": 100,
-        "funding_input_zat": 100_000,
-        "shielded_change_zat": 0,
-        "ephemeral_value_zat": 85_000,
-        "funding_fee_zat": 15_000,
-        "recipient_value_zat": 75_000,
-        "payment_fee_zat": 10_000,
-        "total_debit_zat": 100_000,
-        "ephemeral_index": 0,
-        "ephemeral_output_index": 0,
-        "recipient_p2pkh_hash": [UInt8](repeating: 4, count: 20),
-        "recipient_tex_address": (IOSVaultNetwork.selected == .mainnet ? "tex1" : "textest1")
-          + String(repeating: "q", count: 38),
-      ] as [String: Any],
+        "account_commitment": accountCommitment,
+        "transaction_version": 6, "consensus_branch_id": 933_566_043,
+        "pool": "ironwood",
+        "inputs": [[
+          "action_index": 1, "value_zat": 1_000_000,
+          "nullifier": [Int](repeating: 40 + index, count: 32),
+          "randomized_key": [Int](repeating: 50 + index, count: 32),
+        ]],
+        "external": [
+          "action_index": 0, "address": "u(IOSVaultNetwork.selected.label)-recipient-(index)",
+          "receiver": [Int](repeating: 60 + index, count: 43),
+          "amount_zat": externalAmount, "memo": emptyMemo, "memo_kind": "empty",
+        ],
+        "change": [
+          "action_index": 1, "address": "u(IOSVaultNetwork.selected.label)-change-(index)",
+          "receiver": [Int](repeating: 70 + index, count: 43),
+          "amount_zat": change, "memo": emptyMemo, "memo_kind": "empty",
+        ],
+        "fee_zat": fee, "expiry_height": 4_134_060, "action_count": 2,
+      ]
+      return [
+        "index": index,
+        "request_id": [Int](repeating: 10 + index, count: 32),
+        "request_digest": [Int](repeating: 20 + index, count: 32),
+        "review_hash": [Int](repeating: 30 + index, count: 32),
+        "effect_hash": [Int](repeating: 80 + index, count: 32),
+        "review": review,
+      ]
+    }
+    var review: [String: Any] = [
+      "network": IOSVaultNetwork.selected.label,
+      "account_commitment": accountCommitment,
+      "batch_id": [Int](repeating: 0xa1, count: 32),
+      "batch_digest": batchDigest,
+      "items": items,
+      "total_recipient_zat": 500_000,
+      "total_fee_zat": 20_000,
+      "total_debit_zat": 520_000,
     ]
-    mutate(&envelope)
-    return try! JSONSerialization.data(withJSONObject: envelope)
+    mutate(&review)
+    return try! JSONSerialization.data(withJSONObject: review)
   }
 
-  private func linkedReview(_ binding: IOSSharedSpendBinding) -> IOSSharedSpendReview {
-    linkedReviewBytes(binding).withUnsafeBytes {
+  private func independentBatchReview(
+    _ binding: IOSSharedSpendBinding
+  ) -> IOSSharedSpendReview {
+    independentBatchReviewBytes(binding).withUnsafeBytes {
       IOSSharedSpendReview(
-        linkedTexBytes: UnsafeBufferPointer(
+        independentBatchBytes: UnsafeBufferPointer(
           start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-        )
+        ),
+        binding: binding
       )!
     }
   }
+
+  private func independentBatchFrames(
+    _ binding: IOSSharedSpendBinding,
+    mutate: (inout [String: Any]) -> Void = { _ in }
+  ) -> IOSSharedSpendFrames? {
+    let expected = binding.dictionary()!
+    let context = binding.boundIndependentBatchContext()!
+    var value: [String: Any] = [
+      "ok": true, "kind": "independentBatchResponse", "protocolVersion": 1,
+      "profile": "independent_transaction_batch_v1", "batchId": context.batchId,
+      "accountCommitment": context.accountCommitment,
+      "batchDigest": expected["batchDigest"]!, "reviewHash": expected["reviewHash"]!,
+      "itemCount": context.itemCount,
+      "frames": [["size": 21, "modules": String(repeating: "0", count: 441)]],
+    ]
+    mutate(&value)
+    let data = try! JSONSerialization.data(withJSONObject: value)
+    return data.withUnsafeBytes {
+      IOSSharedSpendFrames(
+        bytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+        ), binding: binding
+      )
+    }
+  }
+
 
   private func reviewBytes(_ binding: IOSSharedSpendBinding,
                            mutate: (inout [String: Any]) -> Void = { _ in }) -> Data {
@@ -207,28 +208,6 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
-  private func linkedFrames(_ binding: IOSSharedSpendBinding,
-                            mutate: (inout [String: Any]) -> Void = { _ in }) -> IOSSharedSpendFrames? {
-    let expected = binding.dictionary()!
-    var value: [String: Any] = [
-      "ok": true, "kind": "linkedTexResponse", "protocolVersion": 1,
-      "profile": "linked_tex_v1",
-      "requestId": String(repeating: "31", count: 32),
-      "accountCommitment": String(repeating: "32", count: 32),
-      "texContextCommitment": String(repeating: "33", count: 32),
-      "linkedDigest": expected["linkedDigest"]!,
-      "reviewHash": expected["reviewHash"]!,
-      "frames": [["size": 21, "modules": String(repeating: "01", count: 220) + "0"]],
-    ]
-    mutate(&value)
-    let data = try! JSONSerialization.data(withJSONObject: value)
-    return data.withUnsafeBytes {
-      IOSSharedSpendFrames(
-        bytes: UnsafeBufferPointer(start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count),
-        binding: binding
-      )
-    }
-  }
 
   private func scan(seed: UInt8 = 1, status: UInt32 = 0,
                     unique: UInt32 = 0, expected: UInt32 = 0) -> VaultSpendScanResult {
@@ -536,6 +515,23 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertFalse(owner.matches(extra))
   }
 
+  func testIndependentBatchBindingHasExactNinetySixByteShapeAndErasesSource() {
+    XCTAssertEqual(MemoryLayout<VaultNativeBatchBinding>.size, 96)
+    var native = VaultNativeBatchBinding()
+    withUnsafeMutableBytes(of: &native) { bytes in
+      for index in bytes.indices { bytes[index] = UInt8(index / 32 + 1) }
+    }
+    let owner = IOSSharedSpendBinding(taking: &native)
+    XCTAssertTrue(withUnsafeBytes(of: native) { $0.allSatisfy { $0 == 0 } })
+    let exact = owner.dictionary()!
+    XCTAssertEqual(Set(exact.keys), ["profile", "handle", "batchDigest", "reviewHash"])
+    XCTAssertEqual(exact["profile"], "independent_transaction_batch_v1")
+    XCTAssertTrue(owner.matches(exact))
+    var ordinary = binding().dictionary()!
+    ordinary["profile"] = "independent_transaction_batch_v1"
+    XCTAssertFalse(owner.matches(ordinary))
+  }
+
   func testSigningRoundFramesParseAuthoritativeNativeCamelCaseOnly() {
     let parsed = parseRoundFrames(roundFrameEnvelope(roundIndex: 2))
     XCTAssertEqual(parsed?.operationId, String(repeating: "ab", count: 32))
@@ -759,7 +755,11 @@ final class SharedSpendTests: XCTestCase {
           selectedHandle: String(repeating: "1", count: 64), stopped: nil,
           registerCamera: { _ in true }, cameraStoppedNative: { _ in self.roundHidden(11) }
         )
-        if case .success = result { return true }
+        if case .success(let adoption) = result {
+          XCTAssertEqual(adoption.session["signingRound"] as? Bool, true)
+          XCTAssertEqual(adoption.session["stagedFinalCandidate"] as? Bool, false)
+          return true
+        }
         return false
       }
 
@@ -770,6 +770,169 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertTrue(accepted(unique: 512, expected: 180))
       XCTAssertFalse(accepted(unique: 513, expected: 180))
       XCTAssertFalse(accepted(unique: 512, expected: 181))
+    }
+  }
+
+  func testSharedSpendUnifiedAdoptionUsesSingleAndBatchFragmentBounds() {
+    onMain {
+      func accepted(profile: UInt32, unique: UInt32, expected: UInt32) -> Bool {
+        let gate = IOSVaultStorageGate()
+        var nativePhase = UInt32(2)
+        let coordinator = IOSSharedSpendCoordinator(
+          now: { 100 }, inspectPhase: { _ in self.phase(nativePhase) },
+          inspectProfile: { _ in profile }, foreground: { true },
+          review: { _, _, _, _ in }, finish: { _, _, _, _ in },
+          render: { _, _, _, _, _, _ in },
+          abortHandle: { _ in 0 }, abortLease: { _ in 0 },
+          abortBatchLease: { _ in 0 }, clearCamera: { _ in }, event: { _ in }
+        )
+        let neutralHandle = String(repeating: "f", count: 64)
+        let stopped = IOSUnifiedCaptureStop(
+          handle: neutralHandle,
+          admission: IOSCameraAdmission(
+            token: 1, viewId: 1, handle: neutralHandle, generation: 1, purpose: .unified
+          )
+        )
+        let id = String(repeating: profile == 1 ? "a" : "b", count: 64)
+        let result = coordinator.adoptUnified(
+          id: id, result: scan(seed: UInt8(profile), unique: unique, expected: expected),
+          originalLifetime: .timed(deadline: 200), storageOwner: try! gate.reserveOwner(),
+          stopped: stopped, registerCamera: { _ in false },
+          cameraStoppedNative: { _ in nativePhase = 3; return 0 }
+        )
+        guard case .success = result else { return false }
+        XCTAssertTrue(coordinator.cancel(id: id))
+        coordinator.acknowledgeConcealed(id: id, displayId: nil) { _ = try? $0.get() }
+        return true
+      }
+
+      for profile in [UInt32(1), 4] {
+        XCTAssertTrue(accepted(profile: profile, unique: 128, expected: 128))
+        XCTAssertTrue(accepted(profile: profile, unique: 256, expected: 128))
+        XCTAssertFalse(accepted(profile: profile, unique: 256, expected: 129))
+        XCTAssertFalse(accepted(profile: profile, unique: 257, expected: 128))
+      }
+    }
+  }
+
+  func testSharedSpendUnifiedAdoptionKeepsActualHandleAndStopBoundary() {
+    onMain {
+      func coordinator(
+        nativePhase: @escaping () -> UInt32,
+        profile: @escaping () -> UInt32,
+        events: @escaping ([String: Any]) -> Void
+      ) -> IOSSharedSpendCoordinator {
+        IOSSharedSpendCoordinator(
+          now: { 100 }, inspectPhase: { _ in self.phase(nativePhase()) },
+          inspectProfile: { _ in profile() }, foreground: { true },
+          review: { _, _, _, _ in }, finish: { _, _, _, _ in },
+          render: { _, _, _, _, _, _ in },
+          abortHandle: { _ in 0 }, abortLease: { _ in 0 },
+          abortBatchLease: { _ in 0 }, clearCamera: { _ in }, event: events
+        )
+      }
+
+      var phase = UInt32(1)
+      var profile = UInt32(1)
+      var events: [[String: Any]] = []
+      let progressCoordinator = coordinator(
+        nativePhase: { phase }, profile: { profile }, events: { events.append($0) }
+      )
+      let progressGate = IOSVaultStorageGate()
+      let progress = progressCoordinator.adoptUnified(
+        id: String(repeating: "a", count: 64),
+        result: scan(seed: 10, status: 4, unique: 1, expected: 2),
+        originalLifetime: .timed(deadline: 200),
+        storageOwner: try! progressGate.reserveOwner(), stopped: nil,
+        registerCamera: { _ in XCTFail("An open transferred camera is not re-registered"); return false },
+        cameraStoppedNative: { _ in XCTFail("Progress is not CLOSED"); return 9 }
+      )
+      let progressValue = try! progress.get()
+      let actualHandle = String(repeating: "0a", count: 32)
+      XCTAssertEqual(progressValue.session["handle"] as? String, actualHandle)
+      XCTAssertEqual(progressValue.session["signingRound"] as? Bool, false)
+      XCTAssertEqual(progressValue.requestState, "scanning")
+      XCTAssertTrue(progressCoordinator.owns(
+        id: String(repeating: "a", count: 64), handle: actualHandle
+      ))
+      XCTAssertTrue(progressCoordinator.cancel(id: String(repeating: "a", count: 64)))
+      XCTAssertTrue(progressCoordinator.owns(
+        id: String(repeating: "a", count: 64), handle: actualHandle
+      ), "retirement still owns cancellation join identity")
+      progressCoordinator.acknowledgeConcealed(
+        id: String(repeating: "a", count: 64), displayId: nil
+      ) { _ = try? $0.get() }
+
+      phase = 2
+      profile = 4
+      events.removeAll()
+      let readyCoordinator = coordinator(
+        nativePhase: { phase }, profile: { profile }, events: { events.append($0) }
+      )
+      let neutralHandle = String(repeating: "f", count: 64)
+      let admission = IOSCameraAdmission(
+        token: 1, viewId: 1, handle: neutralHandle, generation: 1, purpose: .unified
+      )
+      let stopped = IOSUnifiedCaptureStop(handle: neutralHandle, admission: admission)
+      let readyGate = IOSVaultStorageGate()
+      let ready = readyCoordinator.adoptUnified(
+        id: String(repeating: "b", count: 64),
+        result: scan(seed: 11, unique: 2, expected: 2),
+        originalLifetime: .timed(deadline: 200),
+        storageOwner: try! readyGate.reserveOwner(), stopped: stopped,
+        registerCamera: { _ in XCTFail("CLOSED capture is transferred, not re-registered"); return false },
+        cameraStoppedNative: { _ in phase = 3; return 0 }
+      )
+      let readyValue = try! ready.get()
+      XCTAssertEqual(readyValue.requestState, "scanReady")
+      XCTAssertEqual(readyValue.session["handle"] as? String, String(repeating: "0b", count: 32))
+      XCTAssertEqual(readyValue.session["signingRound"] as? Bool, false)
+      XCTAssertTrue(events.isEmpty, "Unified adoption publishes only through its caller")
+      XCTAssertTrue(readyCoordinator.cancel(id: String(repeating: "b", count: 64)))
+      readyCoordinator.acknowledgeConcealed(
+        id: String(repeating: "b", count: 64), displayId: nil
+      ) { _ = try? $0.get() }
+    }
+  }
+
+  func testSharedSpendUnifiedAdoptionKeepsCanonicalUnsupportedFailuresTyped() {
+    onMain {
+      for (status, expected): (UInt32, IOSVaultFailure) in [
+        (22, .unsupportedRequest), (23, .unsupportedVersion),
+      ] {
+        let gate = IOSVaultStorageGate()
+        let coordinator = IOSSharedSpendCoordinator(
+          inspectPhase: { _ in self.phase(1) }, foreground: { true },
+          review: { _, _, _, _ in XCTFail() }, finish: { _, _, _, _ in XCTFail() },
+          render: { _, _, _, _, _, _ in XCTFail() },
+          abortHandle: { _ in 0 }, abortLease: { _ in 0 },
+          abortBatchLease: { _ in 0 }, clearCamera: { _ in }, event: { _ in }
+        )
+        var canonical = VaultSpendScanResult()
+        canonical.status = status
+        let canonicalOwner = try! gate.reserveOwner()
+        XCTAssertEqual(
+          coordinator.adoptUnified(
+            id: String(repeating: "c", count: 64), result: canonical,
+            originalLifetime: .untimed, storageOwner: canonicalOwner,
+            stopped: nil, registerCamera: { _ in false }, cameraStoppedNative: { _ in 9 }
+          ).failure,
+          expected
+        )
+        canonicalOwner.close()
+        var malformed = canonical
+        malformed.handle = token(9)
+        let malformedOwner = try! gate.reserveOwner()
+        XCTAssertEqual(
+          coordinator.adoptUnified(
+            id: String(repeating: "d", count: 64), result: malformed,
+            originalLifetime: .untimed, storageOwner: malformedOwner,
+            stopped: nil, registerCamera: { _ in false }, cameraStoppedNative: { _ in 9 }
+          ).failure,
+          .native
+        )
+        malformedOwner.close()
+      }
     }
   }
 
@@ -906,20 +1069,6 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertFalse(acceptsOnlyIntegerNumberTokens("[1E+0]"))
   }
 
-  func testLinkedTexBindingHasDedicatedExactNinetySixByteShape() {
-    XCTAssertEqual(MemoryLayout<VaultNativeLinkedTexBinding>.size, 96)
-    let owner = linkedBinding()
-    let exact = owner.dictionary()!
-    XCTAssertEqual(Set(exact.keys), ["profile", "handle", "linkedDigest", "reviewHash"])
-    XCTAssertEqual(exact["profile"], "linked_tex_v1")
-    XCTAssertTrue(owner.matches(exact))
-    var ordinaryShape = binding().dictionary()!
-    ordinaryShape["profile"] = "linked_tex_v1"
-    XCTAssertFalse(owner.matches(ordinaryShape))
-    var wrongProfile = exact
-    wrongProfile["profile"] = "ordinary"
-    XCTAssertFalse(owner.matches(wrongProfile))
-  }
 
   func testRequestParsersRequireExactDisplayOwnershipShapes() {
     let id = String(repeating: "a", count: 64)
@@ -1120,150 +1269,54 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(mismatch)
   }
 
-  func testLinkedTexReviewParserRequiresExactProfileAndBinding() {
-    let acceptedBinding = linkedBinding()
-    let accepted = linkedReviewBytes(acceptedBinding).withUnsafeBytes {
-      IOSSharedSpendReview(linkedTexBytes: UnsafeBufferPointer(
-        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-      ))
+  func testIndependentBatchReviewBindsExactNativeFactsAndRejectsArithmeticDrift() {
+    let acceptedBinding = independentBatchBinding()
+    let accepted = independentBatchReviewBytes(acceptedBinding).withUnsafeBytes {
+      IOSSharedSpendReview(
+        independentBatchBytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+        ), binding: acceptedBinding
+      )
     }
-    XCTAssertEqual(accepted?.binding.profile, .linkedTexV1)
     XCTAssertEqual(Set(accepted!.channelResult()!.keys), ["profile", "review", "binding"])
+    XCTAssertEqual(
+      accepted!.channelResult()!["profile"] as? String,
+      "independent_transaction_batch_v1"
+    )
+    XCTAssertEqual(acceptedBinding.boundIndependentBatchContext()?.itemCount, 2)
 
-    let changed = linkedBinding(seed: 30)
-    let rejected = linkedReviewBytes(changed) { $0["linkedDigest"] = String(repeating: "0", count: 64) }
-      .withUnsafeBytes {
-        IOSSharedSpendReview(linkedTexBytes: UnsafeBufferPointer(
-          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-        ))
-      }
-    XCTAssertNotNil(rejected, "A self-consistent native envelope is parsed; approval still binds its exact digest")
-    var crossProfile = accepted!.binding.dictionary()!
-    crossProfile["profile"] = "ordinary"
-    XCTAssertFalse(accepted!.binding.matches(crossProfile))
-
-    let invalidReviewMutations: [(inout [String: Any]) -> Void] = [
-      { (review: inout [String: Any]) in
-        review["network"] = IOSVaultNetwork.selected == .mainnet ? "testnet" : "mainnet"
+    for mutate: (inout [String: Any]) -> Void in [
+      { $0["total_debit_zat"] = 520_001 },
+      { $0["items"] = Array(($0["items"] as! [[String: Any]]).prefix(1)) },
+      { value in
+        var items = value["items"] as! [[String: Any]]
+        var child = items[0]["review"] as! [String: Any]
+        child["network"] = IOSVaultNetwork.selected == .mainnet ? "testnet" : "mainnet"
+        items[0]["review"] = child; value["items"] = items
       },
-      { (review: inout [String: Any]) in
-        review["recipient_tex_address"] =
-          (IOSVaultNetwork.selected == .mainnet ? "textest1" : "tex1")
-          + String(repeating: "q", count: 38)
+      { value in
+        var items = value["items"] as! [[String: Any]]
+        var child = items[0]["review"] as! [String: Any]
+        child["fee_zat"] = 10_001
+        items[0]["review"] = child; value["items"] = items
       },
-      { (review: inout [String: Any]) in
-        review["recipient_tex_address"] =
-          (IOSVaultNetwork.selected == .mainnet ? "tex1" : "textest1")
-          + String(repeating: "q", count: 37) + "b"
-      },
-    ]
-    for mutateReview in invalidReviewMutations {
-      let invalid = linkedReviewBytes(acceptedBinding) { envelope in
-        var review = envelope["review"] as! [String: Any]
-        mutateReview(&review)
-        envelope["review"] = review
-      }.withUnsafeBytes {
-        IOSSharedSpendReview(linkedTexBytes: UnsafeBufferPointer(
-          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-        ))
+      { $0["batch_digest"] = [Int](repeating: 0, count: 32) },
+    ] {
+      let owner = independentBatchBinding(seed: 31)
+      let parsed = independentBatchReviewBytes(owner, mutate: mutate).withUnsafeBytes {
+        IOSSharedSpendReview(
+          independentBatchBytes: UnsafeBufferPointer(
+            start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+          ), binding: owner
+        )
       }
-      XCTAssertNil(invalid)
+      XCTAssertNil(parsed)
     }
   }
 
-  func testLinkedTexReviewParserRequiresCanonicalIntegerByteArrays() {
-    func parsed(_ field: String, count: Int, values: [Any]) -> IOSSharedSpendReview? {
-      let owner = linkedBinding()
-      return linkedReviewBytes(owner) { envelope in
-        var review = envelope["review"] as! [String: Any]
-        review[field] = values
-        envelope["review"] = review
-      }.withUnsafeBytes {
-        IOSSharedSpendReview(linkedTexBytes: UnsafeBufferPointer(
-          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-        ))
-      }
-    }
 
-    for (field, count) in [("account_commitment", 32), ("recipient_p2pkh_hash", 20)] {
-      XCTAssertNotNil(parsed(field, count: count, values: [Any](repeating: 7, count: count)))
-      for invalid: Any in [1.5, -0.2, true, -1, 256] {
-        var values = [Any](repeating: 7, count: count)
-        values[count / 2] = invalid
-        XCTAssertNil(parsed(field, count: count, values: values), "\(field) accepted \(invalid)")
-      }
-    }
-  }
 
-  func testTransparentOperationReviewAndResponseUseExactProfileBinding() {
-    let acceptedBinding = transparentBinding()
-    let review = transparentReviewBytes(acceptedBinding).withUnsafeBytes {
-      IOSSharedSpendReview(transparentOperationBytes: UnsafeBufferPointer(
-        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-      ))
-    }
-    XCTAssertEqual(review?.binding.profile, .transparentOperationV1)
-    XCTAssertEqual(Set(review!.channelResult()!.keys), ["profile", "review", "binding"])
-    XCTAssertEqual(Set(review!.binding.dictionary()!.keys),
-                   ["profile", "handle", "operationDigest", "reviewHash"])
 
-    var crossProfile = review!.binding.dictionary()!
-    crossProfile["profile"] = "linked_tex_v1"
-    XCTAssertFalse(review!.binding.matches(crossProfile))
-
-    XCTAssertEqual(transparentFrames(transparentBinding(), count: 12)?.count, 12)
-    XCTAssertNil(transparentFrames(transparentBinding(), count: 13))
-  }
-
-  func testTransparentOperationRecipientMemoContractIsStrict() {
-    func parsed(kind: String, memoKind: String, memo: Any) -> IOSSharedSpendReview? {
-      let owner = transparentBinding()
-      let mainnet = IOSVaultNetwork.selected == .mainnet
-      let address = switch kind {
-      case "transparent": (mainnet ? "t1" : "tm") + String(repeating: "1", count: 33)
-      case "sapling": "ztestsapling1" + String(repeating: "q", count: 74)
-      default: (mainnet ? "u1" : "utest1") + String(repeating: "q", count: 104)
-      }
-      return transparentReviewBytes(owner) { envelope in
-        var review = envelope["review"] as! [String: Any]
-        review["recipient"] = [
-          "kind": kind, "address": address,
-          "memo_kind": memoKind, "memo": memo,
-        ]
-        envelope["review"] = review
-      }.withUnsafeBytes {
-        IOSSharedSpendReview(transparentOperationBytes: UnsafeBufferPointer(
-          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-        ))
-      }
-    }
-    let empty = [0xf6] + [Int](repeating: 0, count: 511)
-    let text = Array("hello".utf8).map(Int.init) + [Int](repeating: 0, count: 507)
-    let arbitrary = [Int](repeating: 0xff, count: 512)
-
-    XCTAssertNotNil(parsed(kind: "unified", memoKind: "empty", memo: empty))
-    XCTAssertNil(parsed(kind: "sapling", memoKind: "text", memo: text))
-    XCTAssertNotNil(parsed(kind: "unified", memoKind: "arbitrary", memo: arbitrary))
-    XCTAssertNil(parsed(kind: "transparent", memoKind: "empty", memo: empty))
-    XCTAssertNil(parsed(kind: "unified", memoKind: "none", memo: NSNull()))
-    XCTAssertNil(parsed(kind: "sapling", memoKind: "text", memo: empty))
-    XCTAssertNil(parsed(kind: "unified", memoKind: "arbitrary", memo: [Int](repeating: 0xff, count: 511)))
-    let wrongNetwork = transparentReviewBytes(transparentBinding()) { envelope in
-      var review = envelope["review"] as! [String: Any]
-      review["recipient"] = [
-        "kind": "unified",
-        "address": (IOSVaultNetwork.selected == .mainnet ? "utest1" : "u1")
-          + String(repeating: "q", count: 104),
-        "memo_kind": "empty", "memo": empty,
-      ]
-      envelope["review"] = review
-    }.withUnsafeBytes {
-      IOSSharedSpendReview(transparentOperationBytes: UnsafeBufferPointer(
-        start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
-      ))
-    }
-    XCTAssertNil(wrongNetwork)
-  }
 
   func testReviewParserRejectsSaplingFactsAcrossSchemaTwoCollections() {
     for field in ["inputs", "outputs", "pool_balances", "required_signatures", "action_counts"] {
@@ -1305,14 +1358,23 @@ final class SharedSpendTests: XCTestCase {
     XCTAssertNil(frames(unknown) { $0["canonicalResponse"] = "00" })
   }
 
-  func testLinkedTexResponseParserRequiresProfileDigestAndReviewHash() {
-    let owner = linkedBinding()
-    XCTAssertEqual(linkedFrames(owner)?.count, 1)
-    XCTAssertNil(linkedFrames(owner) { $0["profile"] = "ordinary" })
-    XCTAssertNil(linkedFrames(owner) { $0["linkedDigest"] = String(repeating: "0", count: 64) })
-    XCTAssertNil(linkedFrames(owner) { $0["reviewHash"] = String(repeating: "0", count: 64) })
-    XCTAssertNil(linkedFrames(owner) { $0["effectHash"] = String(repeating: "0", count: 64) })
+  func testIndependentBatchResponseRequiresExactBindingContextAndCount() {
+    let owner = independentBatchBinding()
+    let review = independentBatchReview(owner)
+    XCTAssertEqual(independentBatchFrames(owner)?.count, 1)
+    XCTAssertNil(independentBatchFrames(owner) { $0["itemCount"] = 3 })
+    XCTAssertNil(independentBatchFrames(owner) { $0["batchId"] = String(repeating: "0", count: 64) })
+    XCTAssertNil(independentBatchFrames(owner) { $0["batchDigest"] = String(repeating: "0", count: 64) })
+    XCTAssertNil(independentBatchFrames(owner) { $0["profile"] = "ordinary" })
+    XCTAssertNil(independentBatchFrames(owner) {
+      $0["frames"] = Array(
+        repeating: ["size": 21, "modules": String(repeating: "0", count: 441)],
+        count: 13
+      )
+    })
+    withExtendedLifetime(review) {}
   }
+
 
   func testPrivacyCoverAllowsLivePhasesAndWaitsForRetirementDrainAndConcealment() {
     onMain {
@@ -1330,7 +1392,7 @@ final class SharedSpendTests: XCTestCase {
         finish: { _, _, _, completion in finishCallback = completion },
         render: { _, _, _, _, _, completion in renderCallback = completion },
         cancelProtected: { cleanupCallback = $0 },
-        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 }, clearCamera: { _ in },
         makeDisplayId: { String(repeating: "d", count: 64) }, event: { _ in }
       )
       XCTAssertFalse(coordinator.requiresPrivacyCover)
@@ -1402,7 +1464,7 @@ final class SharedSpendTests: XCTestCase {
           finish: { _, _, _, _ in XCTFail("No signature is requested") },
           render: { _, _, _, _, _, _ in XCTFail("No response is rendered") },
           cancelProtected: { $0(protectedFailure ? .failure(.storage) : .success(())) },
-          abortHandle: { _ in protectedFailure ? 0 : 1 }, abortLease: { _ in 0 },
+          abortHandle: { _ in protectedFailure ? 0 : 1 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 },
           clearCamera: { _ in }, event: { _ in }
         )
         let id = String(repeating: "a", count: 64)
@@ -1438,7 +1500,7 @@ final class SharedSpendTests: XCTestCase {
       },
       finish: { _, _, _, _ in XCTFail("finish is outside this test") },
       render: { _, _, _, _, _, completion in completion(.failure(.native)) },
-      abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+      abortHandle: { _ in 0 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 }, clearCamera: { _ in },
       event: { events.append($0) }
     )
     let owner = try! gate.reserveOwner()
@@ -1492,7 +1554,7 @@ final class SharedSpendTests: XCTestCase {
         ))))
       },
       render: { _, _, binding, _, _, completion in completion(.success(self.frames(binding)!)) },
-      abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+      abortHandle: { _ in 0 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 }, clearCamera: { _ in },
       makeDisplayId: { String(repeating: "d", count: 64) },
       concealDisplay: { concealed.append($0) },
       event: { events.append($0) }
@@ -1546,32 +1608,40 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
-  func testCoordinatorKeepsLinkedTexTypedAcrossReviewApprovalAndResponse() {
+  func testCoordinatorKeepsIndependentBatchTypedAcrossReviewApprovalAndResponse() {
     onMain {
       let gate = IOSVaultStorageGate()
       var nativePhase: UInt32 = 1
       var finishCalls = 0
+      var ordinaryLeaseAborts = 0
+      var batchLeaseAborts = 0
       var events: [[String: Any]] = []
-      let acceptedBinding = linkedBinding(seed: 1)
+      var displayIds = [String(repeating: "d", count: 64), String(repeating: "e", count: 64)]
+      let acceptedBinding = independentBatchBinding(seed: 1)
       let coordinator = IOSSharedSpendCoordinator(
-        inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 2 },
+        inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 4 },
         foreground: { true },
         review: { _, _, _, completion in
           nativePhase = 5
-          completion(.success(self.linkedReview(acceptedBinding)))
+          completion(.success(self.independentBatchReview(acceptedBinding)))
         },
         finish: { binding, _, _, completion in
           finishCalls += 1
-          XCTAssertEqual(binding.profile, .linkedTexV1)
+          XCTAssertEqual(binding.profile, .independentBatch)
           nativePhase = 8
           completion(.success((self.token(), IOSSharedSpendCanonicalResponse(
-            VaultNativeFinishResult(status: 0, response: VaultMobileBuffer(data: nil, len: 0))
+            VaultNativeFinishResult(
+              status: 0, response: VaultMobileBuffer(data: nil, len: 0)
+            )
           ))))
         },
         render: { _, _, binding, _, _, completion in
-          completion(.success(self.linkedFrames(binding)!))
+          completion(.success(self.independentBatchFrames(binding)!))
         },
-        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+        abortHandle: { _ in 0 },
+        abortLease: { _ in ordinaryLeaseAborts += 1; return 0 },
+        abortBatchLease: { _ in batchLeaseAborts += 1; return 0 },
+        clearCamera: { _ in }, makeDisplayId: { displayIds.removeFirst() },
         event: { events.append($0) }
       )
       let id = String(repeating: "7", count: 64)
@@ -1581,20 +1651,27 @@ final class SharedSpendTests: XCTestCase {
       nativePhase = 2
       _ = coordinator.acceptFrame(scan(), handle: adopted.handle)
       nativePhase = 3
-      XCTAssertTrue(coordinator.cameraStopped(handle: adopted.handle, nativeStatus: 0) { true })
-      coordinator.acknowledgeHidden(id: id) { XCTAssertNotNil(try? $0.get()) }
-      let reviewEvent = events.last!
-      let result = reviewEvent["result"] as! [String: Any]
-      XCTAssertEqual(result["profile"] as? String, "linked_tex_v1")
+      XCTAssertTrue(coordinator.cameraStopped(
+        handle: adopted.handle, nativeStatus: 0
+      ) { true })
+      let eventCount = events.count
+      coordinator.acknowledgeHidden(id: id, emitEvent: false) {
+        XCTAssertNotNil(try? $0.get())
+      }
+      XCTAssertEqual(events.count, eventCount, "Channel reply must not duplicate the review event")
+      let ready = try! coordinator.reviewReadyReply(id: id).get()
+      XCTAssertEqual(ready["phase"] as? String, "review")
+      let result = ready["result"] as! [String: Any]
+      XCTAssertEqual(result["profile"] as? String, "independent_transaction_batch_v1")
       XCTAssertEqual(
         Set((result["binding"] as! [String: Any]).keys),
-        ["profile", "handle", "linkedDigest", "reviewHash"]
+        ["profile", "handle", "batchDigest", "reviewHash"]
       )
 
       var changed = acceptedBinding.dictionary()!
-      changed["linkedDigest"] = String(repeating: "0", count: 64)
+      changed["batchDigest"] = String(repeating: "0", count: 64)
       coordinator.finish(id: id, binding: changed) { XCTAssertEqual($0.failure, .native) }
-      XCTAssertEqual(finishCalls, 0, "Changed binding must fail before protected signing")
+      XCTAssertEqual(finishCalls, 0)
 
       var response: [String: Any]?
       coordinator.finish(id: id, binding: acceptedBinding.dictionary()!) {
@@ -1602,29 +1679,131 @@ final class SharedSpendTests: XCTestCase {
       }
       XCTAssertEqual(finishCalls, 1)
       XCTAssertEqual(response?["phase"] as? String, "response")
+      let firstDisplayId = response!["displayId"] as! String
+      XCTAssertTrue(coordinator.ownsResponse(id: id, displayId: firstDisplayId))
       XCTAssertNotNil(try? coordinator.frame(
-        id: id, displayId: response!["displayId"] as! String, index: 0
+        id: id, displayId: firstDisplayId, index: 0
       ).get())
-      XCTAssertTrue(coordinator.acknowledgeConcealed(
-        id: id, displayId: response!["displayId"] as? String
-      ) { XCTAssertEqual(try? $0.get(), true) })
+      let concealed = try! coordinator.concealResponse(
+        id: id, displayId: firstDisplayId
+      ).get()
+      XCTAssertEqual(concealed["status"] as? String, "hidden")
+      XCTAssertFalse(coordinator.ownsResponse(id: id, displayId: firstDisplayId))
+      var redisplayed: [String: Any]?
+      coordinator.redisplayResponse(id: id) { redisplayed = try? $0.get() }
+      XCTAssertEqual(redisplayed?["phase"] as? String, "response")
+      let secondDisplayId = redisplayed!["displayId"] as! String
+      XCTAssertNotEqual(secondDisplayId, firstDisplayId)
+      XCTAssertTrue(coordinator.ownsResponse(id: id, displayId: secondDisplayId))
+      XCTAssertNotNil(try? coordinator.frame(
+        id: id, displayId: secondDisplayId, index: 0
+      ).get())
+      var terminated: [String: Any]?
+      coordinator.terminate(id: id) { terminated = try? $0.get() }
+      XCTAssertEqual(terminated?["status"] as? String, "closed")
+      XCTAssertEqual(ordinaryLeaseAborts, 0)
+      XCTAssertEqual(batchLeaseAborts, 1)
       XCTAssertFalse(coordinator.hasOwner)
     }
   }
 
-  func testLinkedTexReviewDenialAndBackgroundRetireBeforeReplacement() {
+  func testRecoverableAuthenticationFailureRetainsOrdinaryAndBatchReviewForRetry() {
+    onMain {
+      for (profile, recoverable): (UInt32, IOSVaultFailure) in [
+        (1, .authenticationCancelled), (4, .denied),
+      ] {
+        let gate = IOSVaultStorageGate()
+        var nativePhase = UInt32(1)
+        var finishAttempts = 0
+        var events: [[String: Any]] = []
+        let acceptedBinding = profile == 1
+          ? binding(seed: 9) : independentBatchBinding(seed: 29)
+        let coordinator = IOSSharedSpendCoordinator(
+          now: { 100 }, inspectPhase: { _ in self.phase(nativePhase) },
+          inspectProfile: { _ in profile }, foreground: { true },
+          review: { _, _, _, completion in
+            nativePhase = 5
+            let acceptedReview = profile == 1
+              ? self.review(acceptedBinding)
+              : self.independentBatchReview(acceptedBinding)
+            completion(.success(acceptedReview))
+          },
+          finish: { binding, _, _, completion in
+            XCTAssertEqual(binding.dictionary(), acceptedBinding.dictionary())
+            finishAttempts += 1
+            if finishAttempts == 1 {
+              nativePhase = 5
+              completion(.failure(recoverable))
+            } else {
+              nativePhase = 8
+              completion(.success((self.token(), IOSSharedSpendCanonicalResponse(
+                VaultNativeFinishResult(
+                  status: 0, response: VaultMobileBuffer(data: nil, len: 0)
+                )
+              ))))
+            }
+          },
+          render: { _, _, binding, _, _, completion in
+            let rendered = profile == 1
+              ? self.frames(binding) : self.independentBatchFrames(binding)
+            completion(.success(rendered!))
+          },
+          abortHandle: { _ in 0 }, abortLease: { _ in 0 },
+          abortBatchLease: { _ in 0 }, clearCamera: { _ in },
+          makeDisplayId: { String(repeating: profile == 1 ? "d" : "e", count: 64) },
+          event: { events.append($0) }
+        )
+        let id = String(repeating: profile == 1 ? "6" : "7", count: 64)
+        let adopted = try! coordinator.adopt(
+          id: id, begin: scan(seed: UInt8(profile)), storageOwner: try! gate.reserveOwner()
+        ).get()
+        nativePhase = 2
+        _ = coordinator.acceptFrame(
+          scan(seed: UInt8(profile)), handle: adopted.handle
+        )
+        nativePhase = 3
+        XCTAssertTrue(coordinator.cameraStopped(
+          handle: adopted.handle, nativeStatus: 0
+        ) { true })
+        coordinator.acknowledgeHidden(id: id) { XCTAssertNotNil(try? $0.get()) }
+
+        var firstFailure: IOSVaultFailure?
+        coordinator.finish(id: id, binding: acceptedBinding.dictionary()!) {
+          firstFailure = $0.failure
+        }
+        XCTAssertEqual(firstFailure, recoverable)
+        XCTAssertTrue(coordinator.hasOwner)
+        XCTAssertEqual(events.last?["phase"] as? String, "review")
+        XCTAssertFalse(events.contains { $0["phase"] as? String == "error" })
+
+        var response: [String: Any]?
+        coordinator.finish(id: id, binding: acceptedBinding.dictionary()!) {
+          response = try? $0.get()
+        }
+        XCTAssertEqual(finishAttempts, 2)
+        XCTAssertEqual(response?["phase"] as? String, "response")
+        var terminated: [String: Any]?
+        coordinator.terminate(id: id) { terminated = try? $0.get() }
+        XCTAssertEqual(terminated?["status"] as? String, "closed")
+        XCTAssertFalse(coordinator.hasOwner)
+      }
+    }
+  }
+
+
+  func testReviewDenialAndBackgroundRetireBeforeReplacement() {
     onMain {
       for background in [false, true] {
         let gate = IOSVaultStorageGate()
         var nativePhase: UInt32 = 1
         var reviewCallback: ((Result<IOSSharedSpendReview, IOSVaultFailure>) -> Void)?
         let coordinator = IOSSharedSpendCoordinator(
-          inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 2 },
+          inspectPhase: { _ in self.phase(nativePhase) }, inspectProfile: { _ in 1 },
           foreground: { true },
           review: { _, _, _, completion in reviewCallback = completion },
           finish: { _, _, _, _ in XCTFail("Denied review cannot sign") },
           render: { _, _, _, _, _, _ in XCTFail("Denied review cannot render") },
-          abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+          abortHandle: { _ in 0 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 }, clearCamera: { _ in },
           event: { _ in }
         )
         let id = String(repeating: background ? "8" : "6", count: 64)
@@ -1640,7 +1819,7 @@ final class SharedSpendTests: XCTestCase {
         if background {
           coordinator.interrupt()
           XCTAssertEqual(outcome, .cancelled)
-          reviewCallback?(.success(linkedReview(linkedBinding(seed: 1))))
+          reviewCallback?(.success(review(binding(seed: 1))))
         } else {
           reviewCallback?(.failure(.denied))
           XCTAssertEqual(outcome, .denied)
@@ -1674,7 +1853,7 @@ final class SharedSpendTests: XCTestCase {
         review: { _, _, _, _ in XCTFail("review is outside this test") },
         finish: { _, _, _, _ in XCTFail("finish is outside this test") },
         render: { _, _, _, _, _, _ in XCTFail("render is outside this test") },
-        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 }, clearCamera: { _ in },
         event: { events.append($0) }
       )
       let id = String(repeating: "d", count: 64)
@@ -1701,7 +1880,7 @@ final class SharedSpendTests: XCTestCase {
         review: { _, _, _, _ in XCTFail("resource intake must not read protected review") },
         finish: { _, _, _, _ in XCTFail("resource intake must not sign") },
         render: { _, _, _, _, _, _ in XCTFail("resource intake must not render") },
-        abortHandle: { _ in aborts += 1; return 0 }, abortLease: { _ in 0 },
+        abortHandle: { _ in aborts += 1; return 0 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 },
         clearCamera: { cleared.append($0) }, event: { events.append($0) }
       )
 
@@ -1732,6 +1911,63 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testCoordinatorTypesOnlyCanonicalUnsupportedRequestAndVersionFailures() {
+    onMain {
+      for (status, expectedCode): (UInt32, String) in [
+        (22, "unsupported_request"), (23, "unsupported_version"),
+      ] {
+        let gate = IOSVaultStorageGate()
+        var events: [[String: Any]] = []
+        var reviewCalls = 0
+        let coordinator = IOSSharedSpendCoordinator(
+          inspectPhase: { _ in self.phase(1) }, foreground: { true },
+          review: { _, _, _, _ in reviewCalls += 1 },
+          finish: { _, _, _, _ in XCTFail("unsupported request must not authenticate or sign") },
+          render: { _, _, _, _, _, _ in XCTFail("unsupported request must not publish a response") },
+          abortHandle: { _ in 0 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 },
+          clearCamera: { _ in }, event: { events.append($0) }
+        )
+
+        let canonicalId = String(repeating: status == 22 ? "2" : "3", count: 64)
+        let canonical = try! coordinator.adopt(
+          id: canonicalId, begin: scan(), storageOwner: try! gate.reserveOwner()
+        ).get()
+        var rejection = VaultSpendScanResult()
+        rejection.status = status
+        XCTAssertNil(coordinator.acceptFrame(rejection, handle: canonical.handle))
+        XCTAssertEqual(reviewCalls, 0)
+        XCTAssertEqual(
+          (events.last?["result"] as? [String: Any])?["code"] as? String,
+          expectedCode
+        )
+        XCTAssertFalse(events.contains { $0["phase"] as? String == "response" })
+        XCTAssertTrue(coordinator.acknowledgeConcealed(
+          id: canonicalId, displayId: nil
+        ) { _ = try? $0.get() })
+        XCTAssertFalse(coordinator.hasOwner)
+
+        let malformedId = String(repeating: status == 22 ? "4" : "5", count: 64)
+        let malformed = try! coordinator.adopt(
+          id: malformedId, begin: scan(seed: 2), storageOwner: try! gate.reserveOwner()
+        ).get()
+        XCTAssertNil(coordinator.acceptFrame(
+          scan(seed: 9, status: status, unique: 1, expected: 0),
+          handle: malformed.handle
+        ))
+        XCTAssertEqual(reviewCalls, 0)
+        XCTAssertEqual(
+          (events.last?["result"] as? [String: Any])?["code"] as? String,
+          "native"
+        )
+        XCTAssertFalse(events.contains { $0["phase"] as? String == "response" })
+        XCTAssertTrue(coordinator.acknowledgeConcealed(
+          id: malformedId, displayId: nil
+        ) { _ = try? $0.get() })
+        XCTAssertFalse(coordinator.hasOwner)
+      }
+    }
+  }
+
   func testResourceLimitRejectionRequiresExactCurrentScanningOwnerAndRecoversAfterCleanup() {
     onMain {
       let gate = IOSVaultStorageGate()
@@ -1744,7 +1980,7 @@ final class SharedSpendTests: XCTestCase {
         review: { _, _, _, _ in XCTFail("camera resource rejection must not read review") },
         finish: { _, _, _, _ in XCTFail("camera resource rejection must not sign") },
         render: { _, _, _, _, _, _ in XCTFail("camera resource rejection must not render") },
-        abortHandle: { _ in 0 }, abortLease: { _ in 0 },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 },
         clearCamera: { cleared.append($0) }, event: { events.append($0) }
       )
       let firstId = String(repeating: "c", count: 64)
@@ -1795,7 +2031,7 @@ final class SharedSpendTests: XCTestCase {
         review: { _, _, _, _ in reviewCalls += 1 },
         finish: { _, _, _, _ in XCTFail("unsupported address must not sign") },
         render: { _, _, _, _, _, _ in XCTFail("unsupported address must not render") },
-        abortHandle: { _ in 0 }, abortLease: { _ in 0 },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 },
         clearCamera: { _ in }, event: { events.append($0) }
       )
       let id = String(repeating: "c", count: 64)
@@ -1822,7 +2058,7 @@ final class SharedSpendTests: XCTestCase {
         review: { _, _, _, _ in reviewCalls += 1 },
         finish: { _, _, _, _ in XCTFail("branch expiry must not sign") },
         render: { _, _, _, _, _, _ in XCTFail("branch expiry must not render") },
-        abortHandle: { _ in 0 }, abortLease: { _ in 0 },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 },
         clearCamera: { _ in }, event: { events.append($0) }
       )
       let id = String(repeating: "c", count: 64)
@@ -1849,7 +2085,7 @@ final class SharedSpendTests: XCTestCase {
         review: { _, _, _, _ in reviewCalls += 1 },
         finish: { _, _, _, _ in XCTFail("disabled experimental request must not sign") },
         render: { _, _, _, _, _, _ in XCTFail("disabled experimental request must not render") },
-        abortHandle: { _ in 0 }, abortLease: { _ in 0 },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 },
         clearCamera: { _ in }, event: { events.append($0) }
       )
       let id = String(repeating: "c", count: 64)
@@ -1877,7 +2113,7 @@ final class SharedSpendTests: XCTestCase {
         review: { _, _, _, completion in reviewCallback = completion },
         finish: { _, _, _, _ in XCTFail("finish is outside this test") },
         render: { _, _, _, _, _, _ in XCTFail("render is outside this test") },
-        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, clearCamera: { _ in },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 }, abortBatchLease: { _ in 0 }, clearCamera: { _ in },
         event: { _ in }
       )
       let id = String(repeating: "e", count: 64)
@@ -1924,7 +2160,7 @@ final class SharedSpendTests: XCTestCase {
         finish: { _, _, _, completion in finishCallback = completion },
         render: { _, _, _, _, _, _ in XCTFail("render is outside this test") },
         abortHandle: { _ in 0 },
-        abortLease: { _ in abortedLeases += 1; return 0 },
+        abortLease: { _ in abortedLeases += 1; return 0 }, abortBatchLease: { _ in 0 },
         clearCamera: { _ in }, event: { _ in }
       )
       let id = String(repeating: "f", count: 64)
@@ -1980,7 +2216,7 @@ final class SharedSpendTests: XCTestCase {
         },
         render: { _, _, _, _, _, completion in renderCallback = completion },
         abortHandle: { _ in 0 },
-        abortLease: { _ in abortedLeases += 1; return 0 },
+        abortLease: { _ in abortedLeases += 1; return 0 }, abortBatchLease: { _ in 0 },
         clearCamera: { _ in }, event: { _ in }
       )
       let id = String(repeating: "1", count: 64)
@@ -2692,6 +2928,63 @@ final class SharedSpendTests: XCTestCase {
         events.compactMap { ($0["result"] as? [String: Any])?["code"] as? String },
         ["resource_limit", "consensus_branch_expiry", "one_time_address_verification_disabled", "native"]
       )
+    }
+  }
+
+  func testSigningRoundTypesOnlyCanonicalUnsupportedRequestAndVersionFailures() {
+    onMain {
+      for (status, expectedCode): (UInt32, String) in [
+        (22, "unsupported_request"), (23, "unsupported_version"),
+      ] {
+        let id = String(repeating: status == 22 ? "2" : "3", count: 64)
+        let gate = IOSVaultStorageGate()
+        var alias = 0
+        var events: [[String: Any]] = []
+        let coordinator = IOSSigningRoundCoordinator(
+          foreground: { true },
+          acknowledge: { _, _ in XCTFail("unsupported request must not expose a review") },
+          review: { _, _, _, _ in XCTFail("unsupported request must not read protected review") },
+          finish: { _, _, _, _, _, _ in XCTFail("unsupported request must not authenticate or sign") },
+          redisplay: { _, _, _, _, _ in XCTFail("unsupported request must not publish a response") },
+          frame: { _, _, _, _, _, _, _, _ in XCTFail("unsupported request must not publish a frame") },
+          cancelIntake: { _ in 0 }, concealRequest: { _ in 0 }, terminalCancel: { _ in 0 },
+          clearCamera: { _ in },
+          makeAlias: {
+            defer { alias += 1 }
+            return String(format: "%064llx", UInt64(alias + 1))
+          },
+          event: { events.append($0) }
+        )
+
+        let canonical = try! coordinator.adopt(
+          id: id, begin: roundScan(10), storageOwner: try! gate.reserveOwner()
+        ).get()
+        XCTAssertNil(coordinator.acceptFrame(
+          roundScanFailure(status), handle: canonical.handle
+        ))
+        XCTAssertEqual(
+          (events.last?["result"] as? [String: Any])?["code"] as? String,
+          expectedCode
+        )
+        XCTAssertFalse(events.contains { $0["phase"] as? String == "response" })
+        XCTAssertFalse(coordinator.hasOwner)
+
+        let malformed = try! coordinator.adopt(
+          id: id, begin: roundScan(20), storageOwner: try! gate.reserveOwner()
+        ).get()
+        var malformedFailure = roundScanFailure(status)
+        malformedFailure.scan = token(21)
+        malformedFailure.unique_fragments = 1
+        XCTAssertNil(coordinator.acceptFrame(
+          malformedFailure, handle: malformed.handle
+        ))
+        XCTAssertEqual(
+          (events.last?["result"] as? [String: Any])?["code"] as? String,
+          "native"
+        )
+        XCTAssertFalse(events.contains { $0["phase"] as? String == "response" })
+        XCTAssertFalse(coordinator.hasOwner)
+      }
     }
   }
 

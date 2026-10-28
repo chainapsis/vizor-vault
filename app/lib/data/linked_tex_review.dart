@@ -98,7 +98,6 @@ final class LinkedTexReview {
     required this.recipientTexAddress,
   });
 
-  static const profileName = 'linked_tex_v1';
   static const _keys = {
     'network',
     'account_commitment',

@@ -81,8 +81,7 @@ class AccountDisplay {
           source['accountIndex'] is! int ||
           source['accountIndex'] != 0 ||
           rawFrames is! List ||
-          rawFrames.isEmpty ||
-          rawFrames.length > 6) {
+          rawFrames.length != 1) {
         throw const NativeFailure('invalid_account_display');
       }
       for (final value in rawFrames) {

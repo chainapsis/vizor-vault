@@ -34,8 +34,9 @@ final class IOSSelectedScanMailbox {
   struct Progress: Equatable {
     let unique: UInt32
     let expected: UInt32
-    var valid: Bool {
-      (1...512).contains(unique) && (1...180).contains(expected)
+    func valid(signingRound: Bool) -> Bool {
+      (1...(signingRound ? 512 : 256)).contains(unique) &&
+        (1...(signingRound ? 180 : 128)).contains(expected)
     }
     var wire: [String: Any] { ["uniqueFragments": unique, "expectedFragments": expected] }
   }
@@ -43,6 +44,7 @@ final class IOSSelectedScanMailbox {
   let id: String
   let handle: String
   let generation: Int64
+  private let signingRound: Bool
   private var lifetime: IOSQrLifetime
   private let now: () -> TimeInterval
   private(set) var revision: Int64 = 1
@@ -56,13 +58,14 @@ final class IOSSelectedScanMailbox {
   var currentProgress: Progress { progress }
   var isRetired: Bool { retired }
 
-  init?(id: String, handle: String, generation: Int64, lifetime: IOSQrLifetime,
+  init?(id: String, handle: String, generation: Int64, lifetime: IOSQrLifetime, signingRound: Bool,
         progress: Progress, now: @escaping () -> TimeInterval = IOSMonotonicClock.now,
         changed: @escaping ([String: Any]) -> Void) {
     guard IOSUnifiedScanCommand.identity(id) != nil,
           IOSUnifiedScanCommand.identity(handle) != nil, generation > 0,
-          progress.valid, lifetime.channelValue(now: now()) != nil else { return nil }
+          progress.valid(signingRound: signingRound), lifetime.channelValue(now: now()) != nil else { return nil }
     self.id = id; self.handle = handle; self.generation = generation
+    self.signingRound = signingRound
     self.lifetime = lifetime; self.progress = progress; self.now = now; self.changed = changed
   }
 
@@ -70,7 +73,7 @@ final class IOSSelectedScanMailbox {
   func publishProgress(_ value: Progress, lifetime observed: IOSQrLifetime? = nil) -> Bool {
     precondition(Thread.isMainThread)
     if reconcileExpiredLifetime() { return true }
-    guard !retired, phase == .scanning, value.valid, value.unique >= progress.unique,
+    guard !retired, phase == .scanning, value.valid(signingRound: signingRound), value.unique >= progress.unique,
           value.expected == progress.expected else { return false }
     let tightened: IOSQrLifetime
     if let observed {
@@ -91,7 +94,7 @@ final class IOSSelectedScanMailbox {
   func publishReady(_ value: Progress, captureClosed: () -> Bool) -> Bool {
     precondition(Thread.isMainThread)
     if reconcileExpiredLifetime() { return true }
-    guard !retired, value.valid else { return false }
+    guard !retired, value.valid(signingRound: signingRound) else { return false }
     if phase == .scanReady { return progress == value }
     guard phase == .scanning else { return false }
     guard captureClosed() else { return false }

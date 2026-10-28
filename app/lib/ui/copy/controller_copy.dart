@@ -39,6 +39,8 @@ String controllerMessageText(
   ControllerMessageCode.signingNetworkUnverified =>
     'The signing network could not be verified.',
   ControllerMessageCode.requestResourceLimit => 'This request exceeds the supported limits. Return to your wallet app to prepare a new request.',
+  ControllerMessageCode.unsupportedRequest => "Vizor Vault can’t read this signing request. Update Vizor Vault, then create a new request in your wallet app.",
+  ControllerMessageCode.unsupportedRequestVersion => "This signing request uses a format Vizor Vault doesn’t support. Update Vizor Vault, then create a new request in your wallet app.",
   ControllerMessageCode.saplingUnsupported => 'This transaction uses Sapling, which Vizor Vault can’t sign. Use other funds, or ask the recipient for a Unified Address or transparent address.',
   ControllerMessageCode.consensusBranchExpiry => 'This transaction expires before the selected network upgrade starts. Return to your wallet app to prepare a new request.',
   ControllerMessageCode.cameraAccessRetry =>

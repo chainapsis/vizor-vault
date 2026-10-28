@@ -72,6 +72,7 @@ void main() {
               'handle': sharedSpendFixtureHandle,
               'phase': 'scanning',
               'stagedFinalCandidate': false,
+              'signingRound': true,
               'lifetime': {'kind': 'timed', 'remainingMs': 120000},
             },
             'acknowledgeSigningScanHidden' => {

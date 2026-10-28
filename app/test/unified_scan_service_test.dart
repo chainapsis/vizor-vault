@@ -28,6 +28,7 @@ Map<String, dynamic> _selection({
   int remaining = 800,
   String handle = _selected,
   String requestState = 'scanning',
+  bool signingRound = false,
 }) => {
   'version': 1,
   'id': _id,
@@ -42,6 +43,7 @@ Map<String, dynamic> _selection({
       'phase': 'scanning',
       'lifetime': _lifetime(timed: timed, remaining: remaining),
       'stagedFinalCandidate': false,
+      'signingRound': signingRound,
     } else
       'lifetime': _lifetime(timed: timed, remaining: remaining),
   },
@@ -82,7 +84,9 @@ void main() {
         null,
         {'uniqueFragments': 0, 'expectedFragments': 9},
         {'uniqueFragments': true, 'expectedFragments': 9},
+        {'uniqueFragments': 257, 'expectedFragments': 9},
         {'uniqueFragments': 513, 'expectedFragments': 9},
+        {'uniqueFragments': 1, 'expectedFragments': 129},
         {'uniqueFragments': 1, 'expectedFragments': 181},
         {'uniqueFragments': 1, 'expectedFragments': 0},
         {'uniqueFragments': 1, 'expectedFragments': 9, 'pixels': <int>[]},
@@ -108,6 +112,33 @@ void main() {
       expect(parsed.progress.expectedFragments, 17);
     },
   );
+
+  test('unified request selection accepts explicit signing-round sessions', () {
+    final neutral = UnifiedScanSession.fromReply(_start(), _id);
+    final selection = UnifiedScanSelection.fromReply(
+      {
+        ..._selection(signingRound: true),
+        'progress': {'uniqueFragments': 1, 'expectedFragments': 180},
+      },
+      neutral,
+      neutral.lifetime,
+    ) as UnifiedRequestSelection;
+
+    expect(selection.session.signingRound, isTrue);
+    expect(selection.progress.expectedFragments, 180);
+  });
+
+  test('unified request selection requires an explicit session mode', () {
+    final neutral = UnifiedScanSession.fromReply(_start(), _id);
+    final reply = _selection();
+    (reply['session'] as Map<String, dynamic>).remove('signingRound');
+
+    expect(
+      () => UnifiedScanSelection.fromReply(reply, neutral, neutral.lifetime),
+      throwsA(isA<NativeFailure>()),
+    );
+  });
+
   test('selected mailbox accepts only exact phase-specific snapshots', () {
     final neutral = UnifiedScanSession.fromReply(_start(), _id);
     final selection = UnifiedScanSelection.fromReply(
@@ -158,6 +189,25 @@ void main() {
     }
   });
 
+  test('selected mailbox preserves signing-round progress limits', () {
+    final neutral = UnifiedScanSession.fromReply(_start(), _id);
+    final selection = UnifiedScanSelection.fromReply(
+      {
+        ..._selection(signingRound: true),
+        'progress': {'uniqueFragments': 1, 'expectedFragments': 180},
+      },
+      neutral,
+      neutral.lifetime,
+    ) as UnifiedRequestSelection;
+
+    final parsed = SelectedScanState.fromReply({
+      ..._selectedSnapshot(),
+      'progress': {'uniqueFragments': 3, 'expectedFragments': 180},
+    }, selection) as SelectedScanSnapshot;
+
+    expect(parsed.progress?.expectedFragments, 180);
+  });
+
   test(
     'selected mailbox rejects extra, stale, impossible, and extending state',
     () {
@@ -182,6 +232,10 @@ void main() {
         {
           ..._selectedSnapshot(),
           'progress': {'uniqueFragments': 0, 'expectedFragments': 9},
+        },
+        {
+          ..._selectedSnapshot(),
+          'progress': {'uniqueFragments': 1, 'expectedFragments': 129},
         },
         {
           'version': 1,
@@ -387,6 +441,18 @@ void main() {
       'result': {'code': 'expired'},
     });
     expect((error as UnifiedScanError).failure.code, 'expired');
+
+    for (final code in ['unsupported_request', 'unsupported_version']) {
+      final refusal = UnifiedScanEvent.fromNative({
+        'version': 1,
+        'id': _id,
+        'handle': _neutral,
+        'generation': 7,
+        'phase': 'error',
+        'result': {'code': code},
+      });
+      expect((refusal as UnifiedScanError).failure.code, code);
+    }
   });
 
   test('guidance codes accept only their exact network shape', () {
@@ -516,6 +582,20 @@ void main() {
               ),
         ),
       );
+
+      for (final code in ['unsupported_request', 'unsupported_version']) {
+        platformCode = 'vault_$code';
+        await expectLater(
+          service.start(_id),
+          throwsA(
+            isA<NativeFailure>().having(
+              (failure) => failure.code,
+              'code',
+              code,
+            ),
+          ),
+        );
+      }
 
       platformCode = 'vendor-secret-code';
       await expectLater(

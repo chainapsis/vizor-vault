@@ -60,6 +60,8 @@ const _responseFailureCodes = {
   'camera_permission',
   'network_mismatch',
   'resource_limit',
+  'unsupported_request',
+  'unsupported_version',
   'unsupported_address',
   'one_time_address_verification_disabled',
   'consensus_branch_expiry',
@@ -92,6 +94,7 @@ final class _SharedRequestOperation {
   bool retainedOwner = false;
   SharedReviewReady? responseReview;
   bool responseIsVoting = false;
+  bool? retainedResponseIsSigningRound;
   ProtectedReadReturn readReturn = ProtectedReadReturn.notAttempted;
   int selectedStateEpoch = 0;
 }
@@ -934,7 +937,7 @@ final class SharedRequestController extends ChangeNotifier {
           current.cleanup != null) {
         return;
       }
-      if (session.id != current.id) {
+      if (session.id != current.id || !session.signingRound) {
         throw const NativeFailure('invalid_shared_spend_session');
       }
       if (session.stagedFinalCandidate) {
@@ -1156,21 +1159,31 @@ final class SharedRequestController extends ChangeNotifier {
       if (outcome == null) return;
       switch (outcome) {
         case SharedRoundReviewed(:final ready, :final replaced):
-          if (replaced) {
-            if (!current.stagedFinalCandidate ||
-                !current.canonicalRound ||
-                !current.retainedOwner ||
-                current.id == ready.id) {
+          if (ready is SharedRoundReviewReady) {
+            if (replaced) {
+              if (!current.stagedFinalCandidate ||
+                  !current.canonicalRound ||
+                  !current.retainedOwner ||
+                  current.id == ready.id) {
+                throw const NativeFailure('invalid_shared_spend_event');
+              }
+              // A native-validated round zero replaces the prior operation.
+              current.capturedLifetime = null;
+            } else if (current.stagedFinalCandidate) {
               throw const NativeFailure('invalid_shared_spend_event');
             }
-            // A native-validated round zero replaces the prior operation.
-            current.capturedLifetime = null;
-          } else if (current.stagedFinalCandidate) {
-            throw const NativeFailure('invalid_shared_spend_event');
+            current.stagedFinalCandidate = false;
+            current.canonicalRound = true;
+            current.id = ready.id;
+          } else {
+            if (replaced ||
+                current.stagedFinalCandidate ||
+                current.canonicalRound ||
+                current.id != ready.id) {
+              throw const NativeFailure('invalid_shared_spend_event');
+            }
+            current.stagedFinalCandidate = false;
           }
-          current.stagedFinalCandidate = false;
-          current.canonicalRound = true;
-          current.id = ready.id;
           _acceptReview(current, ready);
         case SharedRoundReplay(:final response):
           if (current.stagedFinalCandidate) {
@@ -1273,6 +1286,7 @@ final class SharedRequestController extends ChangeNotifier {
     _retainedResponseTimer?.cancel();
     final presentedReview = review ?? _review;
     current.responseReview = presentedReview;
+    current.retainedResponseIsSigningRound = pending.isSigningRound;
     current.finishResult = pending;
     current.displayId = pending.displayId;
     current.roundBinding = null;
@@ -1535,7 +1549,14 @@ final class SharedRequestController extends ChangeNotifier {
     );
     _notify();
     try {
-      final pending = await _service.redisplayResponse(current.id);
+      final signingRound = current.retainedResponseIsSigningRound;
+      if (signingRound == null) {
+        throw const NativeFailure('invalid_shared_spend_response');
+      }
+      final pending = await _service.redisplayResponse(
+        current.id,
+        signingRound: signingRound,
+      );
       if (_disposed ||
           !identical(_operation, current) ||
           current.cleanup != null ||
@@ -1739,7 +1760,9 @@ final class SharedRequestController extends ChangeNotifier {
               ..canonicalRound = true
               ..retainedOwner = true
               ..responseReview = current.responseReview
-              ..responseIsVoting = current.responseIsVoting)
+              ..responseIsVoting = current.responseIsVoting
+              ..retainedResponseIsSigningRound =
+                  current.retainedResponseIsSigningRound)
           : null;
     }
     if (failed || !retainOwner) _retainedResponseTimer?.cancel();
@@ -1863,6 +1886,12 @@ final class SharedRequestController extends ChangeNotifier {
     ),
     NativeFailure(code: 'network_mismatch') => wrongNetworkMessage,
     NativeFailure(code: 'resource_limit') when !signing => resourceLimitMessage,
+    NativeFailure(code: 'unsupported_request') => const ControllerMessage(
+      ControllerMessageCode.unsupportedRequest,
+    ),
+    NativeFailure(code: 'unsupported_version') => const ControllerMessage(
+      ControllerMessageCode.unsupportedRequestVersion,
+    ),
     NativeFailure(code: 'unsupported_address') when !signing =>
       unsupportedAddressMessage,
     NativeFailure(code: 'one_time_address_verification_disabled') =>

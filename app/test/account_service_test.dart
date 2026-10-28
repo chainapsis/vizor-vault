@@ -74,7 +74,7 @@ void main() {
       (v) => v['accountCommitment'] = '0' * 64,
       (v) => v['seedFingerprint'] = '0' * 64,
       (v) => v['frames'] = [],
-      (v) => v['frames'] = List.filled(7, (v['frames'] as List).first),
+      (v) => v['frames'] = List.filled(2, (v['frames'] as List).first),
       (v) => v['frames'][0]['size'] = 93.0,
       (v) => v['frames'][0]['size'] = 70,
       (v) => v['frames'][0]['size'] = 121,

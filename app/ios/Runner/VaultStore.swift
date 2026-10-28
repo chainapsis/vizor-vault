@@ -8,6 +8,7 @@ enum IOSVaultFailure: Error, Equatable {
   case authenticationCancelled
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress, consensusBranchExpiry, oneTimeAddressVerificationDisabled
+  case unsupportedRequest, unsupportedVersion
   case custodyMissing, custodyCorrupt
   /// Request or native-selected transaction network mismatch.
   case networkMismatch
@@ -17,6 +18,8 @@ enum IOSVaultFailure: Error, Equatable {
     case .custodyCorrupt: return "vault_custody_corrupt"
     case .alreadyExists: return "vault_already_exists"
     case .resourceLimit: return "vault_resource_limit"
+    case .unsupportedRequest: return "vault_unsupported_request"
+    case .unsupportedVersion: return "vault_unsupported_version"
     case .unsupportedAddress: return "vault_unsupported_address"
     case .consensusBranchExpiry: return "vault_consensus_branch_expiry"
     case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
@@ -774,8 +777,6 @@ private final class IOSSigningLeaseOwner {
 
 enum IOSAccountExportKind: UInt32 {
   case account = 1
-  case texAccountExtension = 6
-  case pairingContext = 9
 }
 
 /// Owns one selected-context export lease from consent until the rendered QR
@@ -1254,45 +1255,6 @@ private final class IOSVaultStore {
         guard admission.isCurrent(admissionTicket) else { return .failure(.cancelled) }
         let reviewed: Result<IOSVaultReadResult, IOSVaultFailure>? = owner.withToken { token in
           let profile = sessions.requestProfile(token)
-          if profile == 3 {
-            let buffer = IOSNativeVaultBuffer(sessions.reviewTransparentOperation(token))
-            guard buffer.status == 0 else {
-              guard buffer.withBytes({ _ in true }) == nil else { return .failure(.storage) }
-              switch buffer.status {
-              case 2: return .failure(.cancelled)
-              case 5: return .failure(.expired)
-              case 7: return .failure(.unavailable)
-              case 11: return .failure(.networkMismatch)
-              case 21: return .failure(.oneTimeAddressVerificationDisabled)
-
-              default: return .failure(.native)
-              }
-            }
-            guard let review = buffer.withBytes({ IOSSharedSpendReview(transparentOperationBytes: $0) }) ?? nil,
-                  review.binding.handleHex() == IOSSharedSpendBinding.hex(token),
-                  isCurrent(), admission.isCurrent(admissionTicket), owner.transfer()
-            else { return .failure(.cancelled) }
-            return .success(.sharedSpendReview(review))
-          }
-          if profile == 2 {
-            let buffer = IOSNativeVaultBuffer(sessions.reviewLinkedTex(token))
-            guard buffer.status == 0 else {
-              guard buffer.withBytes({ _ in true }) == nil else { return .failure(.storage) }
-              switch buffer.status {
-              case 2: return .failure(.cancelled)
-              case 5: return .failure(.expired)
-              case 7: return .failure(.unavailable)
-              case 11: return .failure(.networkMismatch)
-
-              default: return .failure(.native)
-              }
-            }
-            guard let review = buffer.withBytes({ IOSSharedSpendReview(linkedTexBytes: $0) }) ?? nil,
-                  review.binding.handleHex() == IOSSharedSpendBinding.hex(token),
-                  isCurrent(), admission.isCurrent(admissionTicket), owner.transfer()
-            else { return .failure(.cancelled) }
-            return .success(.sharedSpendReview(review))
-          }
           guard profile == 1 else { return .failure(.native) }
           var native = sessions.reviewSpend(token)
           var nativeBinding = native.binding
@@ -1307,6 +1269,8 @@ private final class IOSVaultStore {
             case 5: return .failure(.expired)
             case 11: return .failure(.networkMismatch)
             case 21: return .failure(.oneTimeAddressVerificationDisabled)
+            case 22: return .failure(.unsupportedRequest)
+            case 23: return .failure(.unsupportedVersion)
 
             default: return .failure(.native)
             }
@@ -1335,7 +1299,7 @@ private final class IOSVaultStore {
             ? sessions.finish(lease, protected) : sessions.finishSpend(lease, protected)
           let response = IOSSharedSpendCanonicalResponse(
             native,
-            maximumBytes: owner.profile == .transparentOperationV1 ? 8 * 1024 : 64 * 1024
+            maximumBytes: 64 * 1024
           )
           guard response.status == 0, response.withBytes({ !$0.isEmpty }) == true,
                 isCurrent(), admission.isCurrent(admissionTicket),
@@ -1346,6 +1310,8 @@ private final class IOSVaultStore {
             case 5: return .failure(.expired)
             case 11: return .failure(.networkMismatch)
             case 21: return .failure(.oneTimeAddressVerificationDisabled)
+            case 22: return .failure(.unsupportedRequest)
+            case 23: return .failure(.unsupportedVersion)
 
             default: return .failure(.native)
             }
@@ -1375,6 +1341,8 @@ private final class IOSVaultStore {
             case 5: failure = .expired
             case 11: failure = .networkMismatch
             case 21: failure = .oneTimeAddressVerificationDisabled
+            case 22: failure = .unsupportedRequest
+            case 23: failure = .unsupportedVersion
             default: failure = .native
             }
             diagnostics?.fail(failure.diagnosticReason, nativeStatus: native.status)
@@ -1475,27 +1443,35 @@ private final class IOSVaultStore {
     guard admission.isCurrent(admissionTicket), isCurrent() else { return .failure(.cancelled) }
     let reviewed: Result<IOSVaultReadResult, IOSVaultFailure>? = owner.withToken { token in
       let profile = sessions.requestProfile(token)
-      if profile == 3 || profile == 2 {
-        let native = profile == 3 ? sessions.reviewTransparentOperation(token) : sessions.reviewLinkedTex(token)
-        let buffer = IOSNativeVaultBuffer(native)
-        guard buffer.status == 0 else {
-          guard buffer.withBytes({ _ in true }) == nil else { return .failure(.storage) }
-          switch buffer.status {
+      if profile == 4 {
+        var native = sessions.reviewIndependentBatch(token)
+        var nativeBinding = native.binding
+        let emptyAllocation = native.review_json.data == nil && native.review_json.len == 0
+        withUnsafeMutableBytes(of: &native.binding) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+        let buffer = IOSNativeVaultBuffer(
+          VaultNativeFinishResult(status: native.status, response: native.review_json))
+        native.review_json = VaultMobileBuffer(data: nil, len: 0)
+        defer { buffer.close() }
+        guard native.status == 0 else {
+          let emptyBinding = withUnsafeBytes(of: nativeBinding) { $0.allSatisfy { $0 == 0 } }
+          withUnsafeMutableBytes(of: &nativeBinding) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+          guard emptyBinding, emptyAllocation else { return .failure(.storage) }
+          switch native.status {
           case 2: return .failure(.cancelled)
           case 5: return .failure(.expired)
-          case 7, 14, 15: return .failure(.unavailable)
           case 11: return .failure(.networkMismatch)
+          case 14, 15: return .failure(.unavailable)
           case 21: return .failure(.oneTimeAddressVerificationDisabled)
+          case 22: return .failure(.unsupportedRequest)
+          case 23: return .failure(.unsupportedVersion)
           default: return .failure(.native)
           }
         }
-        let parsed = profile == 3
-          ? buffer.withBytes({ IOSSharedSpendReview(transparentOperationBytes: $0) })
-          : buffer.withBytes({ IOSSharedSpendReview(linkedTexBytes: $0) })
-        guard let review = parsed ?? nil,
-              review.binding.handleHex() == IOSSharedSpendBinding.hex(token),
+        let binding = IOSSharedSpendBinding(taking: &nativeBinding)
+        guard binding.handleHex() == IOSSharedSpendBinding.hex(token),
+              let review = buffer.withBytes({ IOSSharedSpendReview(independentBatchBytes: $0, binding: binding) }) ?? nil,
               isCurrent(), admission.isCurrent(admissionTicket), owner.transfer()
-        else { return .failure(.cancelled) }
+        else { binding.close(); return .failure(.cancelled) }
         return .success(.sharedSpendReview(review))
       }
       guard profile == 1 else { return .failure(.native) }
@@ -1513,6 +1489,8 @@ private final class IOSVaultStore {
         case 11: return .failure(.networkMismatch)
         case 14, 15: return .failure(.unavailable)
         case 21: return .failure(.oneTimeAddressVerificationDisabled)
+        case 22: return .failure(.unsupportedRequest)
+        case 23: return .failure(.unsupportedVersion)
         default: return .failure(.native)
         }
       }
@@ -1552,6 +1530,8 @@ private final class IOSVaultStore {
       case 11: return .failure(.networkMismatch)
       case 13: return .failure(.resourceLimit)
       case 21: return .failure(.oneTimeAddressVerificationDisabled)
+      case 22: return .failure(.unsupportedRequest)
+      case 23: return .failure(.unsupportedVersion)
       default: return .failure(.native)
       }
     }
@@ -1889,19 +1869,16 @@ protocol IOSVaultNativeSessions {
   func cancelHandle(_ handle: VaultNativeToken) -> UInt32
   func reset() -> Bool
   func reviewSpend(_ handle: VaultNativeToken) -> VaultSpendReviewResult
+  func reviewIndependentBatch(_ handle: VaultNativeToken) -> VaultIndependentBatchReviewResult
   func requestProfile(_ handle: VaultNativeToken) -> UInt32
-  func reviewLinkedTex(_ handle: VaultNativeToken) -> VaultNativeFinishResult
-  func reviewTransparentOperation(_ handle: VaultNativeToken) -> VaultNativeFinishResult
   func beginSpend(_ binding: VaultSpendBinding) -> VaultNativeLeaseResult
-  func beginLinkedTex(_ binding: VaultNativeLinkedTexBinding) -> VaultNativeLeaseResult
-  func beginTransparentOperation(_ binding: VaultNativeTransparentOperationBinding) -> VaultNativeLeaseResult
   func status(_ lease: VaultNativeToken) -> UInt32
   func finishSpend(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult
   func renderSpend(_ lease: VaultNativeToken, _ response: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult
   func beginAccountExport(_ kind: IOSAccountExportKind, _ intent: UnsafeBufferPointer<UInt8>) -> VaultQrLifetimeLeaseResult
   func finishAccountExport(_ lease: VaultNativeToken) -> VaultNativeFinishResult
   func cancelAccountExport(_ lease: VaultNativeToken) -> UInt32
-  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult
+  func renderAccount(_ pairing: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult
   func beginPassphraseContext() -> VaultPassphraseContextBeginResult
   func submitPassphraseContext(
     _ context: VaultNativeToken, _ first: UnsafeBufferPointer<UInt8>,
@@ -1945,20 +1922,11 @@ extension IOSVaultNativeSessions {
   func reviewSpend(_ handle: VaultNativeToken) -> VaultSpendReviewResult {
     vault_custody_spend_review(handle)
   }
+  func reviewIndependentBatch(_ handle: VaultNativeToken) -> VaultIndependentBatchReviewResult {
+    vault_custody_independent_batch_review(handle)
+  }
   func requestProfile(_ handle: VaultNativeToken) -> UInt32 { vault_request_profile(handle) }
-  func reviewLinkedTex(_ handle: VaultNativeToken) -> VaultNativeFinishResult {
-    vault_custody_linked_tex_review(handle)
-  }
-  func reviewTransparentOperation(_ handle: VaultNativeToken) -> VaultNativeFinishResult {
-    vault_custody_transparent_operation_review(handle)
-  }
   func beginSpend(_ binding: VaultSpendBinding) -> VaultNativeLeaseResult { vault_spend_begin(binding) }
-  func beginLinkedTex(_ binding: VaultNativeLinkedTexBinding) -> VaultNativeLeaseResult {
-    vault_native_begin_linked_tex(binding)
-  }
-  func beginTransparentOperation(_ binding: VaultNativeTransparentOperationBinding) -> VaultNativeLeaseResult {
-    vault_native_begin_transparent_operation(binding)
-  }
   func status(_ lease: VaultNativeToken) -> UInt32 { vault_native_status(lease) }
   func finishSpend(_ lease: VaultNativeToken, _ protected: UnsafeBufferPointer<UInt8>) -> VaultNativeFinishResult {
     vault_custody_spend_finish(lease, protected.baseAddress, protected.count)
@@ -1994,8 +1962,8 @@ extension IOSVaultNativeSessions {
   func cancelAccountExport(_ lease: VaultNativeToken) -> UInt32 {
     vault_custody_export_cancel(lease)
   }
-  func renderPairingContext(_ pairing: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
-    vault_custody_render_pairing_context(pairing.baseAddress, pairing.count)
+  func renderAccount(_ pairing: UnsafeBufferPointer<UInt8>) -> VaultNativeDisplayResult {
+    vault_custody_render_account(pairing.baseAddress, pairing.count)
   }
   func beginPassphraseContext() -> VaultPassphraseContextBeginResult { vault_passphrase_context_begin() }
   func submitPassphraseContext(
@@ -2913,9 +2881,7 @@ final class IOSVaultCoordinator {
       let begunValue: VaultNativeLeaseResult?
       switch binding.profile {
       case .ordinary: begunValue = binding.withValue { sessions.beginSpend($0) }
-      case .linkedTexV1: begunValue = binding.withLinkedTexValue { sessions.beginLinkedTex($0) }
-      case .transparentOperationV1:
-        begunValue = binding.withTransparentOperationValue { sessions.beginTransparentOperation($0) }
+      case .independentBatch: begunValue = binding.withIndependentBatchValue { sessions.beginIndependentBatch($0) }
       }
       guard var begun = begunValue else { return .inactive }
       defer { withUnsafeMutableBytes(of: &begun.lease) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
@@ -3229,6 +3195,8 @@ final class IOSVaultCoordinator {
         case 13: failure = .resourceLimit
         case 20: failure = .consensusBranchExpiry
         case 21: failure = .oneTimeAddressVerificationDisabled
+        case 22: failure = .unsupportedRequest
+        case 23: failure = .unsupportedVersion
         default: failure = .native
         }
         diagnostics.fail(failure.diagnosticReason, nativeStatus: native.status)
@@ -3345,7 +3313,7 @@ final class IOSVaultCoordinator {
     defer { if !retained { custody.close(released: !hasCleanupFault) } }
     let failure: IOSVaultFailure? = admission.transitionWithTicket { admissionTicket in
       var begin = intent.withUnsafeBufferPointer {
-        sessions.beginAccountExport(.pairingContext, $0)
+        sessions.beginAccountExport(.account, $0)
       }
       defer { withUnsafeMutableBytes(of: &begin.lease) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
       let nonzero = withUnsafeBytes(of: begin.lease) { $0.contains { $0 != 0 } }
@@ -3374,7 +3342,7 @@ final class IOSVaultCoordinator {
         return .expired
       }
       let owner = IOSAccountExportOwner(
-        id: id, kind: .pairingContext, deadline: actionDeadline, token: &begin.lease,
+        id: id, kind: .account, deadline: actionDeadline, token: &begin.lease,
         cancel: sessions.cancelAccountExport
       )
       discloseAccount(ticket: ticket, owner: owner, custody: custody,
@@ -3415,7 +3383,7 @@ final class IOSVaultCoordinator {
           guard self.lifetime.isCurrent(ticket), custody.isCurrent,
                 self.admission.isCurrent(admissionTicket), self.now() < owner.deadline
           else { return .failure(.cancelled) }
-          let display = IOSNativeVaultBuffer(self.sessions.renderPairingContext(bytes))
+          let display = IOSNativeVaultBuffer(self.sessions.renderAccount(bytes))
           guard self.lifetime.isCurrent(ticket), custody.isCurrent,
                 self.admission.isCurrent(admissionTicket), self.now() < owner.deadline
           else { display.close(); return .failure(.cancelled) }

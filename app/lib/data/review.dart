@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'signer_network.dart';
 import 'qr_lifetime.dart';
+import 'spend_review.dart';
 
 sealed class ReviewedOperation {
   String get handle;
@@ -362,7 +363,23 @@ class IndependentBatchItemReview {
   int get recipientZat => external['amount_zat'] as int;
   int get totalDebitZat => recipientZat + feeZat;
   int get expiryHeight => fields['expiry_height'] as int;
+  SpendPool get pool => switch (fields['pool']) {
+    'transparent' => SpendPool.transparent,
+    'sapling' => SpendPool.sapling,
+    'orchard' => SpendPool.orchard,
+    'ironwood' => SpendPool.ironwood,
+    _ => throw const FormatException('Invalid native batch item pool'),
+  };
   String get memoHex => _memoHex(external);
+  String? get memoText {
+    if (external['memo_kind'] != 'text') return null;
+    final bytes = _memo(external).toList();
+    while (bytes.isNotEmpty && bytes.last == 0) {
+      bytes.removeLast();
+    }
+    return escapeControls(utf8.decode(bytes));
+  }
+
   String get requestIdHex => _hex(requestId);
   String get requestDigestHex => _hex(requestDigest);
   String get reviewHashHex => _hex(reviewHash);
@@ -396,7 +413,7 @@ class IndependentBatchReview implements ReviewedOperation {
           fields is! Map<String, dynamic>) {
         throw const FormatException('Invalid native batch envelope');
       }
-      return IndependentBatchReview._(
+      return IndependentBatchReview._validated(
         handle: handle,
         batchDigest: batchDigest,
         reviewHash: reviewHash,
@@ -408,6 +425,42 @@ class IndependentBatchReview implements ReviewedOperation {
       throw const FormatException('Invalid native batch review');
     }
   }
+
+  factory IndependentBatchReview.fromSharedNative({
+    required String handle,
+    required String batchDigest,
+    required String reviewHash,
+    required Object? review,
+  }) {
+    try {
+      final fields = _freezeJson(jsonDecode(jsonEncode(review)));
+      if (fields is! Map<String, dynamic>) {
+        throw const FormatException('Invalid native batch review');
+      }
+      return IndependentBatchReview._validated(
+        handle: handle,
+        batchDigest: batchDigest,
+        reviewHash: reviewHash,
+        fields: fields,
+      );
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw const FormatException('Invalid native batch review');
+    }
+  }
+
+  factory IndependentBatchReview._validated({
+    required String handle,
+    required String batchDigest,
+    required String reviewHash,
+    required Map<String, dynamic> fields,
+  }) => IndependentBatchReview._(
+    handle: handle,
+    batchDigest: batchDigest,
+    reviewHash: reviewHash,
+    fields: fields,
+  );
 
   IndependentBatchReview._({
     required this.handle,
@@ -452,6 +505,11 @@ class IndependentBatchReview implements ReviewedOperation {
   int get totalRecipientZat => fields['total_recipient_zat'] as int;
   int get totalFeeZat => fields['total_fee_zat'] as int;
   int get totalDebitZat => fields['total_debit_zat'] as int;
+  SpendNetwork get network => switch (fields['network']) {
+    'mainnet' => SpendNetwork.mainnet,
+    'testnet' => SpendNetwork.testnet,
+    _ => throw const FormatException('Invalid native batch network'),
+  };
   String get batchIdHex => _hex((fields['batch_id'] as List).cast<int>());
   String get accountCommitmentHex =>
       _hex((fields['account_commitment'] as List).cast<int>());

@@ -7,7 +7,6 @@ import '../data/native_service.dart';
 import '../data/presentation_preferences_service.dart';
 import '../data/shared_spend_service.dart';
 import '../data/spend_review.dart';
-import '../data/transparent_operation_review.dart';
 import 'action_dock.dart';
 import 'copy/controller_copy.dart';
 import 'copy/controller_messages.dart';
@@ -15,8 +14,8 @@ import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'independent_batch_review_body.dart';
 import 'lazy_qr_frame_player.dart';
-import 'linked_tex_review_body.dart';
 import 'qr_camera.dart';
 import 'qr_presentation_surface.dart';
 import 'request_controller.dart' show RequestPhase;
@@ -29,7 +28,6 @@ import 'shared_request_controller.dart';
 import 'slide_to_approve.dart';
 import 'spend_review_body.dart';
 import 'task_components.dart';
-import 'transparent_operation_review_body.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
 
@@ -279,11 +277,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       final frozen = controller.review;
       final ordinaryReady = frozen is SharedSpendReviewReady ? frozen : null;
       final roundReady = frozen is SharedRoundReviewReady ? frozen : null;
-      final linkedReady = frozen is SharedLinkedTexReviewReady ? frozen : null;
-      final operationReady = frozen is SharedTransparentOperationReviewReady
+      final batchReady = frozen is SharedIndependentBatchReviewReady
           ? frozen
           : null;
       final roundReview = roundReady?.review;
+      final batchReview = batchReady?.review;
       final votingRound = roundReview?.voting;
       final singleRoundReview = switch (roundReview) {
         final value? when value.isPayment && value.members.length == 1 =>
@@ -291,8 +289,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
         _ => null,
       };
       final review = ordinaryReady?.review.review;
-      final linkedReview = linkedReady?.review;
-      final operationReview = operationReady?.review;
       final response = controller.response;
       final source = controller.responseSource;
       final id = controller.operationId;
@@ -311,10 +307,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                 output.pool == SpendPool.orchard ||
                 output.pool == SpendPool.ironwood,
           );
-      final shielding =
-          operationReview?.presentationKind ==
-              TransparentOperationPresentation.shielding ||
-          roundShielding;
+      final shielding = roundShielding;
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
       final internalMove =
@@ -338,13 +331,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           ? ScreenCopy.approveInternalMove
           : batchRound
           ? ScreenCopy.approveTransactions(roundReview.members.length)
-          : linkedReview != null ||
-                operationReview?.presentationKind ==
-                    TransparentOperationPresentation.linkedPayment
-          ? ScreenCopy.approveLinkedTransactions
+          : batchReview != null
+          ? ScreenCopy.approveTransactions(batchReview.items.length)
           : ScreenCopy.approvePayment;
       final responseAmount =
           votingRound?.delegatedAmountZat ??
+          batchReview?.totalRecipientZat ??
           (singleRoundReview == null
               ? null
               : singleRoundReview.payments.isEmpty
@@ -356,8 +348,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           (roundReview?.isPayment == true
               ? roundReview!.externalOutgoingZat
               : null) ??
-          operationReview?.amountZat ??
-          linkedReview?.recipientValueZat ??
           (review == null
               ? 0
               : review.payments.isEmpty
@@ -376,17 +366,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           ? ScreenCopy.moveFundsVerb
           : batchRound && roundReview.externalOutgoingZat == 0
           ? ScreenCopy.moveFundsVerb
+          : batchReview != null
+          ? ScreenCopy.sendAmountVerb(formatReviewZecAmount(responseAmount))
           : presentationReview != null && presentationReview.payments.isEmpty
           ? ScreenCopy.keepInWalletVerb
           : ScreenCopy.sendAmountVerb(formatReviewZecAmount(responseAmount));
       final responseDestination = votingRound != null
           ? votingRound.roundName
-          : operationReview != null
-          ? operationReview.recipient == null
-                ? ScreenCopy.shieldedBalance(widget.accountName.signingLabel)
-                : compactReviewAddress(operationReview.recipient!.address)
-          : linkedReview != null
-          ? compactReviewAddress(linkedReview.recipientTexAddress)
+          : batchReview != null
+          ? ScreenCopy.recipients(batchReview.items.length)
           : batchRound
           ? ScreenCopy.transactionCount(roundReview.members.length)
           : presentationReview == null || presentationReview.payments.isEmpty
@@ -421,6 +409,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                 : shielding
                 ? ScreenCopy.reviewShielding
                 : batchRound
+                ? ScreenCopy.reviewTransactions
+                : batchReview != null
                 ? ScreenCopy.reviewTransactions
                 : privateRoundTransfer
                 ? ScreenCopy.reviewTransfer
@@ -644,15 +634,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                   accountName:
                                                       widget.accountName,
                                                 )
-                                              else if (linkedReview != null)
-                                                LinkedTexReviewBody(
-                                                  review: linkedReview,
-                                                  accountName:
-                                                      widget.accountName,
-                                                )
-                                              else if (operationReview != null)
-                                                TransparentOperationReviewBody(
-                                                  review: operationReview,
+                                              else if (batchReview != null)
+                                                IndependentBatchReviewBody(
+                                                  review: batchReview,
                                                   accountName:
                                                       widget.accountName,
                                                 )
@@ -670,9 +654,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                       HazeScopeLine(
                                         labels: [
                                           (roundReview?.network ??
-                                                      linkedReview?.network ??
-                                                      operationReview
-                                                          ?.network ??
+                                                      batchReview?.network ??
                                                       review!.network) ==
                                                   SpendNetwork.mainnet
                                               ? ScreenCopy.zcashMainnet
@@ -708,18 +690,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                     : VaultSemanticIds
                                                           .reviewDelegationDetails,
                                               )
-                                            : linkedReview != null
-                                            ? LinkedTexReviewBody(
-                                                review: linkedReview,
-                                                accountName: widget.accountName,
-                                                showSigningAccount: false,
-                                                detailsSemanticsIdentifier:
-                                                    VaultSemanticIds
-                                                        .reviewTransactionDetails,
-                                              )
-                                            : operationReview != null
-                                            ? TransparentOperationReviewBody(
-                                                review: operationReview,
+                                            : batchReview != null
+                                            ? IndependentBatchReviewBody(
+                                                review: batchReview,
                                                 accountName: widget.accountName,
                                                 showSigningAccount: false,
                                                 detailsSemanticsIdentifier:

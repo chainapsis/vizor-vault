@@ -41,6 +41,24 @@ void main() {
     );
   });
 
+  test('shared native factory validates a bare batch review', () {
+    final envelope = independentBatchReview();
+    final review = IndependentBatchReview.fromSharedNative(
+      handle: envelope['handle'] as String,
+      batchDigest: envelope['batchDigest'] as String,
+      reviewHash: envelope['reviewHash'] as String,
+      review: envelope['review'],
+    );
+
+    expect(review.items, hasLength(3));
+    expect(review.batchDigest, '51' * 32);
+    expect(review.totalDebitZat, 680000);
+    expect(
+      () => (review.fields['items'] as List).add(<String, Object?>{}),
+      throwsUnsupportedError,
+    );
+  });
+
   test('rejects malformed parent envelopes, bindings and item counts', () {
     final mutations = <void Function(Map<String, dynamic>)>[
       (value) => value.remove('profile'),

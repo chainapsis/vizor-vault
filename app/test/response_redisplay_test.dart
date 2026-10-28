@@ -5,7 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/copy/app_copy.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/qr_lifetime.dart';
+import 'package:vault/data/review.dart';
 import 'package:vault/data/shared_spend_service.dart';
+import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
@@ -19,6 +22,7 @@ import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/independent_batch_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 
@@ -34,6 +38,56 @@ Future<void> _sign(
 ) async {
   await controller.start();
   service.emitScanReady(controller.operationId!);
+  await _flush();
+  expect(controller.phase, RequestPhase.reviewing);
+  await controller.approve();
+  expect(controller.phase, RequestPhase.responded);
+}
+
+Future<void> _adoptAndSign(
+  SharedRequestController controller,
+  RecordingSharedSpendService service, {
+  required String id,
+  bool batch = false,
+}) async {
+  if (batch) {
+    final envelope = independentBatchReview();
+    service.adoptedReviewResult = {
+      'profile': IndependentBatchReview.profileName,
+      'binding': {
+        'profile': IndependentBatchReview.profileName,
+        'handle': sharedSpendFixtureHandle,
+        'batchDigest': envelope['batchDigest'],
+        'reviewHash': envelope['reviewHash'],
+      },
+      'review': envelope['review'],
+      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+    };
+  }
+  final session = SharedSpendScanSession.fromUnifiedReply({
+    'version': 1,
+    'id': id,
+    'handle': sharedSpendFixtureHandle,
+    'phase': 'scanning',
+    'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+    'stagedFinalCandidate': false,
+    'signingRound': false,
+  }, id);
+  final adoption = controller.prepareUnifiedSelection(
+    session,
+    UnifiedRequestState.scanReady,
+    UnifiedScanProgress.fromNative({
+      'uniqueFragments': 1,
+      'expectedFragments': 1,
+    }),
+    confirmPresentation: () async {},
+  );
+  controller.commitUnifiedSelection(
+    controller.prepareUnifiedSelectionCommit(
+      adoption,
+      const TimedQrLifetime(Duration(seconds: 120)),
+    ),
+  );
   await _flush();
   expect(controller.phase, RequestPhase.reviewing);
   await controller.approve();
@@ -160,7 +214,72 @@ void main() {
     expect(controller.canRedisplayResponse, isFalse);
     await controller.redisplayResponse();
     expect(service.redisplays, [id]);
+    expect(service.redisplayModes, [true]);
   });
+
+  for (final batch in [false, true]) {
+    test(
+      '${batch ? 'batch' : 'ordinary'} response keeps non-round mode through conceal and redisplay',
+      () async {
+        final service = RecordingSharedSpendService()..installChannel();
+        final controller = SharedRequestController(
+          service,
+          waitForHiddenFrame: () async {},
+          camera: RequestCamera(),
+        );
+        addTearDown(() async {
+          await controller.close(terminal: true);
+          controller.dispose();
+          await service.dispose();
+        });
+        await _adoptAndSign(
+          controller,
+          service,
+          id: batch ? 'b' * 64 : 'a' * 64,
+          batch: batch,
+        );
+        expect(controller.response?.isSigningRound, isFalse);
+
+        await controller.hideResponse();
+        await controller.redisplayResponse();
+
+        expect(service.redisplayModes, [false]);
+        expect(controller.response?.isSigningRound, isFalse);
+        final frame = await controller.responseSource!.load(0);
+        expect(frame.isClosed, isFalse);
+        frame.close();
+      },
+    );
+  }
+
+  test(
+    'round response keeps round mode through conceal and redisplay',
+    () async {
+      final service = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: RequestCamera(),
+      );
+      addTearDown(() async {
+        await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      await _sign(controller, service);
+      expect(controller.response?.isSigningRound, isTrue);
+
+      await controller.hideResponse();
+      await controller.redisplayResponse();
+
+      expect(service.redisplayModes, [true]);
+      expect(controller.response?.isSigningRound, isTrue);
+      final frame = await controller.responseSource!.load(0);
+      expect(frame.isClosed, isFalse);
+      frame.close();
+    },
+  );
 
   test('remaining-round exit fence expires with its exact authority', () async {
     late RecordingSharedSpendService service;
@@ -259,10 +378,13 @@ void main() {
       });
       await _sign(controller, service);
       final id = controller.operationId!;
-      final reply = await PlatformSharedSpendService().redisplayResponse(id);
+      final reply = await PlatformSharedSpendService().redisplayResponse(
+        id,
+        signingRound: true,
+      );
       await controller.hideResponse();
       final gate = Completer<SharedSpendResponse>();
-      service.onRedisplay = (_) => gate.future;
+      service.onRedisplay = (_, _) => gate.future;
       final pending = controller.redisplayResponse();
       expect(controller.phase, RequestPhase.verifying);
       controller.onLifecycle(AppLifecycleState.paused);
@@ -293,7 +415,7 @@ void main() {
     });
     await _sign(controller, service);
     await controller.hideResponse();
-    service.onRedisplay = (_) async => throw const NativeFailure('expired');
+    service.onRedisplay = (_, _) async => throw const NativeFailure('expired');
     await controller.redisplayResponse();
     expect(controller.response, isNull);
     expect(controller.canRedisplayResponse, isFalse);

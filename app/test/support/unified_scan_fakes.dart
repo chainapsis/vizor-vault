@@ -62,6 +62,7 @@ final class RecordingUnifiedScanService implements UnifiedScanService {
           'phase': 'scanning',
           'lifetime': _lifetime(110000),
           'stagedFinalCandidate': false,
+          'signingRound': false,
         } else
           'lifetime': _lifetime(110000),
       },

@@ -174,7 +174,6 @@ final class TransparentOperationReview {
     required this.transactions,
   });
 
-  static const profileName = 'transparent_operation_v1';
   static const _keys = {
     'schema_version',
     'network',

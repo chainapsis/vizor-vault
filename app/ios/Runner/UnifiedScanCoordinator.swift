@@ -110,6 +110,10 @@ final class IOSUnifiedScanCoordinator {
     VaultNativeToken, IOSUnifiedFrozenFrame,
     @escaping (VaultRoundScanResult?) -> Void
   ) -> Void
+  typealias SpendNative = (
+    VaultNativeToken, IOSUnifiedFrozenFrame,
+    @escaping (VaultSpendScanResult?) -> Void
+  ) -> Void
   typealias AdoptAddress = (
     String, VaultQrLifetimeLeaseResult, IOSQrLifetime,
     IOSVaultStorageGate.Owner, IOSUnifiedFrozenFrame, IOSUnifiedCaptureStop, IOSVaultNetwork,
@@ -118,6 +122,10 @@ final class IOSUnifiedScanCoordinator {
   typealias AdoptRound = (
     String, VaultRoundScanResult, IOSQrLifetime,
     IOSVaultStorageGate.Owner, String, IOSUnifiedCaptureStop?
+  ) -> Result<(session: [String: Any], requestState: String), IOSVaultFailure>
+  typealias AdoptSpend = (
+    String, VaultSpendScanResult, IOSQrLifetime,
+    IOSVaultStorageGate.Owner, IOSUnifiedCaptureStop?
   ) -> Result<(session: [String: Any], requestState: String), IOSVaultFailure>
   typealias CancelSelected = (
     IOSUnifiedScanCommand.Selection, String, String,
@@ -138,6 +146,7 @@ final class IOSUnifiedScanCoordinator {
     let network: IOSVaultNetwork
     var phase: Phase = .scanning
     var selection: IOSUnifiedScanCommand.Selection?
+    var requestType: UInt32?
     var frame: IOSUnifiedFrozenFrame?
     var stop: IOSUnifiedCaptureStop?
     var sourceAdmission: IOSCameraAdmission?
@@ -197,9 +206,11 @@ final class IOSUnifiedScanCoordinator {
   private let beginNative: () -> VaultQrLifetimeLeaseResult
   private let adoptAddressNative: AddressNative
   private let adoptRoundNative: RoundNative
+  private let adoptSpendNative: SpendNative
   private let prepareRoundHandle: () -> String?
   private let cancelNeutral: (VaultNativeToken) -> UInt32
   private let classifyAddress: ([UInt8]) -> IOSAddressClassification?
+  private let classifyRequestType: ([UInt8]) -> UInt32
   private let selectedNetwork: () -> IOSVaultNetwork
   private let registerCamera: (String) -> Bool
   private let clearCamera: (String) -> Void
@@ -209,6 +220,7 @@ final class IOSUnifiedScanCoordinator {
   private let releaseCaptureRoot: (IOSCaptureCleanupRecord) -> Bool
   private let adoptAddress: AdoptAddress
   private let adoptRound: AdoptRound
+  private let adoptSpend: AdoptSpend
   private let cancelSelected: CancelSelected
   private let event: ([String: Any]) -> Void
   private let selectedStateChanged: ([String: Any]) -> Void
@@ -225,9 +237,13 @@ final class IOSUnifiedScanCoordinator {
     beginNative: @escaping () -> VaultQrLifetimeLeaseResult,
     adoptAddressNative: @escaping AddressNative,
     adoptRoundNative: @escaping RoundNative,
+    adoptSpendNative: @escaping SpendNative,
     prepareRoundHandle: @escaping () -> String? = { nil },
     cancelNeutral: @escaping (VaultNativeToken) -> UInt32,
     classifyAddress: @escaping ([UInt8]) -> IOSAddressClassification?,
+    classifyRequestType: @escaping ([UInt8]) -> UInt32 = { bytes in
+      bytes.withUnsafeBufferPointer { vault_ur_message_type($0.baseAddress, $0.count) }
+    },
     selectedNetwork: @escaping () -> IOSVaultNetwork,
     registerCamera: @escaping (String) -> Bool,
     clearCamera: @escaping (String) -> Void,
@@ -237,14 +253,17 @@ final class IOSUnifiedScanCoordinator {
     releaseCaptureRoot: @escaping (IOSCaptureCleanupRecord) -> Bool = { _ in false },
     adoptAddress: @escaping AdoptAddress,
     adoptRound: @escaping AdoptRound,
+    adoptSpend: @escaping AdoptSpend,
     cancelSelected: @escaping CancelSelected,
     selectedStateChanged: @escaping ([String: Any]) -> Void,
     event: @escaping ([String: Any]) -> Void
   ) {
     self.now = now; self.storageGate = storageGate; self.beginNative = beginNative
     self.adoptAddressNative = adoptAddressNative; self.adoptRoundNative = adoptRoundNative
+    self.adoptSpendNative = adoptSpendNative; self.adoptSpend = adoptSpend
     self.prepareRoundHandle = prepareRoundHandle
     self.cancelNeutral = cancelNeutral; self.classifyAddress = classifyAddress
+    self.classifyRequestType = classifyRequestType
     self.selectedNetwork = selectedNetwork
     self.registerCamera = registerCamera; self.clearCamera = clearCamera
     self.closeCamera = closeCamera
@@ -499,11 +518,20 @@ final class IOSUnifiedScanCoordinator {
       retireNeutral(current, failure: .expired); return .inactive
     }
     let bytes = Array(fragment.utf8)
-    let isRound = !bytes.isEmpty && bytes.count <= IOSQrFrameValidator.maximumFragmentBytes &&
-      bytes.allSatisfy { $0 < 128 } && fragment.hasPrefix("ur:bytes/") && fragment == fragment.lowercased()
+    let boundedAscii = !bytes.isEmpty && bytes.count <= IOSQrFrameValidator.maximumFragmentBytes &&
+      bytes.allSatisfy { $0 < 128 }
+    let messageType = boundedAscii ? classifyRequestType(bytes) : VAULT_UR_UNKNOWN.rawValue
+    let requestTypes = [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_ROUND_REQUEST.rawValue,
+                        VAULT_UR_BATCH_REQUEST.rawValue]
+    let isRequest = boundedAscii && requestTypes.contains(messageType) && fragment == fragment.lowercased()
+    if boundedAscii && ((!requestTypes.contains(messageType) && messageType != VAULT_UR_UNKNOWN.rawValue) ||
+                        (messageType == VAULT_UR_UNKNOWN.rawValue && fragment.hasPrefix("ur:"))) {
+      retireNeutral(current, failure: .unsupportedRequest)
+      return .inactive
+    }
     var isAddress = false
     var classifiedInput = false
-    if !isRound, (1...4096).contains(bytes.count),
+    if !isRequest, (1...4096).contains(bytes.count),
        bytes.allSatisfy({ $0 <= 0x7f }) {
       classifiedInput = true
       guard let classified = classifyAddress(bytes) else {
@@ -533,7 +561,7 @@ final class IOSUnifiedScanCoordinator {
         }
       }
     }
-    guard isRound || isAddress else {
+    guard isRequest || isAddress else {
       if !classifiedInput && bytes.count <= 4096 && bytes.contains(where: { !(0x21...0x7e).contains($0) }) {
         guard publishGuidance(("unsupported_qr", nil), on: current) else { return .inactive }
       }
@@ -543,7 +571,8 @@ final class IOSUnifiedScanCoordinator {
       retireNeutral(current, failure: .storage); return .inactive
     }
     current.lastGuidance = nil
-    current.selection = isRound ? .request : .address
+    current.selection = isRequest ? .request : .address
+    current.requestType = isRequest ? messageType : nil
     current.frame = IOSUnifiedFrozenFrame(bytes)
     current.phase = .frozen
     return .candidate
@@ -638,6 +667,7 @@ final class IOSUnifiedScanCoordinator {
               let mailbox = IOSSelectedScanMailbox(
                 id: current.id, handle: selected.selectedHandle,
                 generation: current.generation, lifetime: lifetime,
+                signingRound: current.requestType == VAULT_UR_ROUND_REQUEST.rawValue,
                 progress: .init(unique: unique, expected: expected), now: self.now,
                 changed: self.selectedStateChanged) else {
           self.cancelSelected(selection, current.id, selected.selectedHandle) { _ in }
@@ -681,16 +711,89 @@ final class IOSUnifiedScanCoordinator {
         }
       }
     case .request:
+      if current.requestType == VAULT_UR_SIGN_REQUEST.rawValue ||
+         current.requestType == VAULT_UR_BATCH_REQUEST.rawValue {
+        var receivedResult = false
+        adoptSpendNative(current.handle, frame) { result in
+          guard !receivedResult else { return }
+          receivedResult = true
+          var handedOff = false
+          let failSpend: (IOSVaultFailure) -> Void = { failure in
+            if !handedOff, let result, Self.nonzero(result.handle),
+               !Self.released(self.cancelNeutral(result.handle)) {
+              self.hasCleanupFault = true
+              current.storageOwner.block()
+              fail(.storage)
+            } else { fail(failure) }
+          }
+          guard self.operation === current, current.phase == .transferring,
+                let result else {
+            failSpend(self.operation === current ? .storage : .cancelled)
+            return
+          }
+          if result.status != 0 && result.status != 4 {
+            let canonical = !Self.nonzero(result.handle) && result.unique_fragments == 0 &&
+              result.expected_fragments == 0
+            failSpend(canonical ? Self.failure(result.status) : .native)
+            return
+          }
+          let ready = result.status == 0
+          guard let selectedHandle = Self.hex(result.handle),
+                selectedHandle != current.alias,
+                self.bindRequestCapture(selectedHandle, ready: ready, on: current) else {
+            failSpend(.storage)
+            return
+          }
+          let adopt: (IOSUnifiedCaptureStop?) -> Void = { stop in
+            guard self.operation === current, current.phase == .transferring else {
+              failSpend(.cancelled)
+              return
+            }
+            switch self.adoptSpend(
+              current.id, result, current.lifetime, current.storageOwner, stop) {
+            case .failure(let failure): failSpend(failure)
+            case .success(let selected):
+              handedOff = true
+              guard IOSUnifiedScanCommand.identity(selected.session["handle"]) == selectedHandle else {
+                self.cancelSelected(.request, current.id, selectedHandle) { _ in }
+                fail(.storage)
+                return
+              }
+              receive(SelectionSession(
+                selection: .request, selectedHandle: selectedHandle,
+                session: selected.session, requestState: selected.requestState,
+                progress: ["uniqueFragments": result.unique_fragments,
+                           "expectedFragments": result.expected_fragments]))
+            }
+          }
+          if ready {
+            guard let admission = current.sourceAdmission,
+                  self.closeCamera(admission, { stop in
+                    guard let stop else { failSpend(.storage); return }
+                    current.stop = stop
+                    adopt(stop)
+                  }) else {
+              failSpend(.storage)
+              return
+            }
+          } else { adopt(nil) }
+        }
+        return
+      }
+      guard current.requestType == VAULT_UR_ROUND_REQUEST.rawValue else {
+        fail(.unsupportedRequest)
+        return
+      }
       adoptRoundNative(current.handle, frame) { result in
         guard self.operation === current, current.phase == .transferring,
               let result else {
           fail(self.operation === current ? .storage : .cancelled); return
         }
-        if result.status == 13, !Self.nonzero(result.scan),
+        if [UInt32(11), 13, 19, 20, 21, 22, 23].contains(result.status), !Self.nonzero(result.scan),
            result.unique_fragments == 0, result.expected_fragments == 0,
            result.lifetime_kind == 0, result.remaining_ms == 0,
            result.frame_state == 0 {
-          fail(.resourceLimit)
+          fail(Self.failure(result.status))
           return
         }
         let ready = result.status == 0 && result.frame_state == 3
@@ -1270,6 +1373,11 @@ final class IOSUnifiedScanCoordinator {
     case 9: return .storage
     case 11: return .networkMismatch
     case 13: return .resourceLimit
+    case 19: return .unsupportedAddress
+    case 20: return .consensusBranchExpiry
+    case 21: return .oneTimeAddressVerificationDisabled
+    case 22: return .unsupportedRequest
+    case 23: return .unsupportedVersion
     default: return .native
     }
   }

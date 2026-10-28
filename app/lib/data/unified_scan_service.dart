@@ -17,6 +17,8 @@ const _stableUnifiedFailureCodes = {
   'camera_permission',
   'network_mismatch',
   'resource_limit',
+  'unsupported_request',
+  'unsupported_version',
   'storage',
   'native',
 };
@@ -297,7 +299,11 @@ sealed class UnifiedScanSelection {
         selection = UnifiedRequestSelection._(
           selected,
           state,
-          UnifiedScanProgress.fromNative(map['progress']),
+          UnifiedScanProgress.fromNative(
+            map['progress'],
+            maximumUniqueFragments: selected.signingRound ? 512 : 256,
+            maximumExpectedFragments: selected.signingRound ? 180 : 128,
+          ),
         );
       case 'address':
         selection = UnifiedAddressSelection._(
@@ -327,7 +333,11 @@ final class UnifiedScanProgress {
   final int uniqueFragments;
   final int expectedFragments;
 
-  factory UnifiedScanProgress.fromNative(Object? value) {
+  factory UnifiedScanProgress.fromNative(
+    Object? value, {
+    int maximumUniqueFragments = 512,
+    int maximumExpectedFragments = 180,
+  }) {
     final map = _exactMap(value, const {
       'uniqueFragments',
       'expectedFragments',
@@ -337,9 +347,9 @@ final class UnifiedScanProgress {
     if (unique is! int ||
         expected is! int ||
         unique < 1 ||
-        unique > 512 ||
+        unique > maximumUniqueFragments ||
         expected < 1 ||
-        expected > 180) {
+        expected > maximumExpectedFragments) {
       throw const NativeFailure('invalid_unified_scan_progress');
     }
     return UnifiedScanProgress._(unique, expected);
@@ -448,7 +458,13 @@ sealed class SelectedScanState {
           revision,
           phase,
           consumed,
-          progress: UnifiedScanProgress.fromNative(map['progress']),
+          progress: UnifiedScanProgress.fromNative(
+            map['progress'],
+            maximumUniqueFragments: selection.session.signingRound ? 512 : 256,
+            maximumExpectedFragments: selection.session.signingRound
+                ? 180
+                : 128,
+          ),
           lifetime: lifetime,
         );
       }

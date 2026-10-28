@@ -151,6 +151,8 @@ final class UnifiedScanController extends ChangeNotifier {
     'camera_permission',
     'network_mismatch',
     'resource_limit',
+    'unsupported_request',
+    'unsupported_version',
     'storage',
     'native',
   };
@@ -938,6 +940,12 @@ final class UnifiedScanController extends ChangeNotifier {
     ),
     'network_mismatch' => networkMismatchMessage,
     'resource_limit' => SharedRequestController.resourceLimitMessage,
+    'unsupported_request' => const ControllerMessage(
+      ControllerMessageCode.unsupportedRequest,
+    ),
+    'unsupported_version' => const ControllerMessage(
+      ControllerMessageCode.unsupportedRequestVersion,
+    ),
     'busy' => const ControllerMessage(
       ControllerMessageCode.scannerResourceBusy,
     ),
