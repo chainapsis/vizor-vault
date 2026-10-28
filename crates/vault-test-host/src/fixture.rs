@@ -724,7 +724,7 @@ pub fn build_multiple_recipient_fixture_for_seed(
     )
 }
 
-/// Builds the Orchard-only account shape used by the public native vault.
+/// Builds the canonical Orchard + transparent account shape used by the public native vault.
 pub fn build_multiple_recipient_vault_fixture_for_seed(
     seed: &[u8],
     recipient_count: usize,
@@ -744,7 +744,7 @@ pub fn build_multiple_recipient_vault_fixture_for_seed_and_network(
     build_multiple_recipient_fixture_for_seed_and_network(seed, recipient_count, true, network)
 }
 
-/// Builds a fresh Orchard-only multiple-recipient fixture in the standard NU7 era.
+/// Builds a fresh canonical-account multiple-recipient fixture in the standard NU7 era.
 pub fn build_multiple_recipient_vault_nu7_fixture_for_seed_and_network(
     seed: &[u8],
     recipient_count: usize,

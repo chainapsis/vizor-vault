@@ -221,11 +221,11 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         maximum_frames,
         None,
         "raw-envelope",
-        "rejected-after-complete-reassembly",
+        "rejected-at-fragment-preflight",
         "not-admitted-through-static-app-fixture",
         true,
         json!({
-            "expectedStage": "seal_protocol message decode",
+            "expectedStage": "seal_protocol UR fragment preflight",
             "observedError": format!("{maximum_error:?}"),
             "boundary": "exactly MAX_ENVELOPE_BYTES",
         }),
@@ -236,8 +236,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let over_maximum_frames =
         frames_for_raw_envelope(&over_maximum, UrMessageType::SignRequest.as_str())?;
     let over_maximum_error = reassembly_error(&over_maximum_frames)?;
+    let claimed_payload_length = u32::try_from(cbor_byte_string(&over_maximum)?.len())?;
     ensure!(
-        over_maximum_error == ProtocolError::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1),
+        over_maximum_error == ProtocolError::ClaimedMessageLength(claimed_payload_length),
         "over-maximum envelope failed unexpectedly: {over_maximum_error:?}"
     );
     signer_cases.push(write_case(
@@ -248,11 +249,11 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         over_maximum_frames,
         None,
         "raw-envelope",
-        "rejected-after-complete-reassembly",
+        "rejected-at-fragment-preflight",
         "not-admitted-through-static-app-fixture",
         true,
         json!({
-            "expectedStage": "seal_protocol UR bytes-envelope decode",
+            "expectedStage": "seal_protocol UR fragment preflight",
             "observedError": format!("{over_maximum_error:?}"),
             "boundary": "MAX_ENVELOPE_BYTES + 1",
         }),

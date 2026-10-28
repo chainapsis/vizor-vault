@@ -125,9 +125,16 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
 }
 
 pub fn write_vault_request_fixture(destination: &Path) -> Result<()> {
+    let staged;
+    let request = if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
+        staged = fs::read(Path::new(&root).join("fixtures/native-vault/request.cbor"))?;
+        staged.as_slice()
+    } else {
+        VAULT_REQUEST
+    };
     write_message(
         destination,
-        VAULT_REQUEST,
+        request,
         MAX_FRAGMENT_DATA_BYTES,
         UrMessageType::SignRequest,
         "SigningRequest",
@@ -160,7 +167,13 @@ pub fn write_native_producer_response_fixture(
     bytes: &[u8],
 ) -> Result<()> {
     crate::native_producer_spend_fixture::verify_response(profile, bytes)?;
-    write_message(destination, bytes, 400, UrMessageType::SignResponse, "NativeProducerSigningResponse")?;
+    write_message(
+        destination,
+        bytes,
+        400,
+        UrMessageType::SignResponse,
+        "NativeProducerSigningResponse",
+    )?;
     write_response_matrices(destination, bytes, "native producer response")
 }
 
@@ -215,7 +228,8 @@ pub fn write_native_corpus_request_fixture(
             "network": network(case.network()),
             "source": {
                 "producer_commit": NATIVE_CORPUS_PRODUCER_COMMIT,
-                "corpus_index_sha256": NATIVE_CORPUS_INDEX_SHA256,
+                "corpus_index_sha256": crate::native_producer_corpus::index_sha256()
+                    .unwrap_or_else(|| NATIVE_CORPUS_INDEX_SHA256.to_owned()),
             },
             "account_export": file_commitment(account_export),
             "request": file_commitment(request),
@@ -241,7 +255,13 @@ pub fn write_native_corpus_response_fixture(
     create_fresh_directory(destination)?;
     fs::write(destination.join("response.cbor"), response)?;
     let qr = destination.join("response-qr");
-    write_message(&qr, response, 400, UrMessageType::SignResponse, "NativeCorpusSigningResponse")?;
+    write_message(
+        &qr,
+        response,
+        400,
+        UrMessageType::SignResponse,
+        "NativeCorpusSigningResponse",
+    )?;
     write_response_matrices(&qr, response, "native corpus response")?;
     fs::write(
         destination.join("manifest.json"),
@@ -251,7 +271,8 @@ pub fn write_native_corpus_response_fixture(
             "network": network(case.network()),
             "source": {
                 "producer_commit": NATIVE_CORPUS_PRODUCER_COMMIT,
-                "corpus_index_sha256": NATIVE_CORPUS_INDEX_SHA256,
+                "corpus_index_sha256": crate::native_producer_corpus::index_sha256()
+                    .unwrap_or_else(|| NATIVE_CORPUS_INDEX_SHA256.to_owned()),
             },
             "response": file_commitment(response),
             "signature_count": signature_count,
@@ -279,7 +300,9 @@ pub fn verify_native_corpus_account_frames(
     let fixture = crate::native_producer_corpus::validate_case(case)?;
     ensure!(fixture.case == case, "native corpus case identity differs");
     let account_export = case.account_export_bytes();
-    let Message::AccountExport(envelope) = Message::decode_for_ur_type(UrMessageType::Account.as_str(), account_export)? else {
+    let Message::AccountExport(envelope) =
+        Message::decode_for_ur_type(UrMessageType::Account.as_str(), account_export)?
+    else {
         anyhow::bail!("expected native corpus account export");
     };
     ensure!(
@@ -304,11 +327,11 @@ pub fn write_native_immediate_request_fixture(
     create_fresh_directory(destination)?;
     fs::write(
         destination.join("source-index.json"),
-        crate::native_immediate_corpus::INDEX_BYTES,
+        crate::native_immediate_corpus::index_bytes(),
     )?;
     fs::write(
         destination.join("cases.json"),
-        crate::native_immediate_corpus::CASES_BYTES,
+        crate::native_immediate_corpus::cases_bytes(),
     )?;
     fs::write(destination.join("account-export.cbor"), &account_export)?;
     fs::write(destination.join("request.cbor"), request)?;
@@ -329,7 +352,8 @@ pub fn write_native_immediate_request_fixture(
         IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS,
     )?;
     let request_primary_frame_count = UrFragmentEncoder::new(
-        &Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request).context("decode native Immediate request")?,
+        &Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request)
+            .context("decode native Immediate request")?,
         IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
     )?
     .fragment_count();
@@ -355,13 +379,13 @@ pub fn write_native_immediate_request_fixture(
             "network": network(case.network()),
             "source": {
                 "producer_commit": crate::native_immediate_corpus::PRODUCER_COMMIT,
-                "corpus_index_sha256": crate::native_immediate_corpus::INDEX_SHA256,
+                "corpus_index_sha256": crate::native_immediate_corpus::index_sha256(),
             },
             "account_export": file_commitment(&account_export),
             "request": file_commitment(request),
             "expected_review": file_commitment(&review),
-            "source_index": file_commitment(crate::native_immediate_corpus::INDEX_BYTES),
-            "cases": file_commitment(crate::native_immediate_corpus::CASES_BYTES),
+            "source_index": file_commitment(crate::native_immediate_corpus::index_bytes()),
+            "cases": file_commitment(crate::native_immediate_corpus::cases_bytes()),
             "account_ur_type": UrMessageType::Account.as_str(),
             "request_ur_type": UrMessageType::SignRequest.as_str(),
             "expected_response_ur_type": UrMessageType::SignResponse.as_str(),
@@ -407,7 +431,13 @@ pub fn write_native_immediate_response_fixture(
     create_fresh_directory(destination)?;
     fs::write(destination.join("response.cbor"), response)?;
     let qr = destination.join("response-qr");
-    write_message(&qr, response, 400, UrMessageType::SignResponse, "ImmediateSigningResponse")?;
+    write_message(
+        &qr,
+        response,
+        400,
+        UrMessageType::SignResponse,
+        "ImmediateSigningResponse",
+    )?;
     write_response_matrices(&qr, response, "native Immediate response")?;
     fs::write(
         destination.join("manifest.json"),
@@ -417,7 +447,7 @@ pub fn write_native_immediate_response_fixture(
             "network": network(case.network()),
             "source": {
                 "producer_commit": crate::native_immediate_corpus::PRODUCER_COMMIT,
-                "corpus_index_sha256": crate::native_immediate_corpus::INDEX_SHA256,
+                "corpus_index_sha256": crate::native_immediate_corpus::index_sha256(),
             },
             "response": file_commitment(response),
             "signature_count": signature_count,
@@ -441,7 +471,9 @@ pub fn verify_native_immediate_account_frames(
     case: crate::native_immediate_corpus::NativeImmediateCase,
 ) -> Result<()> {
     let account_export = case.account_export_bytes()?;
-    let Message::AccountExport(envelope) = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &account_export)? else {
+    let Message::AccountExport(envelope) =
+        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &account_export)?
+    else {
         anyhow::bail!("expected native Immediate account export");
     };
     ensure!(
@@ -459,13 +491,25 @@ pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
         "expected signing response"
     );
     ensure!(message.encode()? == bytes, "response must be canonical");
-    write_message(destination, bytes, 256, UrMessageType::SignResponse, "SigningResponse")
+    write_message(
+        destination,
+        bytes,
+        256,
+        UrMessageType::SignResponse,
+        "SigningResponse",
+    )
 }
 
 /// Match the shared native response renderer's 400-byte transport profile.
 pub fn write_shared_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     crate::shared_spend_fixture::verify_response(bytes)?;
-    write_message(destination, bytes, 400, UrMessageType::SignResponse, "SigningResponse")?;
+    write_message(
+        destination,
+        bytes,
+        400,
+        UrMessageType::SignResponse,
+        "SigningResponse",
+    )?;
     write_response_matrices(destination, bytes, "shared response")
 }
 
@@ -505,11 +549,11 @@ pub fn verify_shared_response_frames(path: &Path, original: &[u8]) -> Result<()>
 /// account binding visible at this independent host boundary.
 pub fn verify_account_export_frames(path: &Path, original: &[u8]) -> Result<()> {
     ensure!(
-        !original.is_empty()
-            && original.len() <= 2 * 1024,
+        !original.is_empty() && original.len() <= 2 * 1024,
         "account export exceeds bound"
     );
-    let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), original).context("decode account export")?;
+    let message = Message::decode_for_ur_type(UrMessageType::Account.as_str(), original)
+        .context("decode account export")?;
     ensure!(
         message.encode()? == original,
         "account export is not canonical"
@@ -522,7 +566,10 @@ pub fn verify_account_export_frames(path: &Path, original: &[u8]) -> Result<()> 
     let base = Message::AccountExport(envelope.clone());
     let base_bytes = base.encode().context("encode canonical base account")?;
     ensure!(
-        matches!(Message::decode_for_ur_type(UrMessageType::Account.as_str(), &base_bytes)?, Message::AccountExport(_)),
+        matches!(
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &base_bytes)?,
+            Message::AccountExport(_)
+        ),
         "account export is not canonical"
     );
     verify_frames(path, original, 6, UrMessageType::Account)?;
@@ -574,7 +621,16 @@ fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, V
     let compiled = material
         .account_export()
         .map_err(|_| anyhow::anyhow!("derive public protected-vault account"))?;
-    let Message::AccountExport(frozen) = Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT)? else {
+    let staged;
+    let canonical = if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
+        staged = fs::read(Path::new(&root).join("fixtures/native-vault/account-export.cbor"))?;
+        staged.as_slice()
+    } else {
+        ACCOUNT
+    };
+    let Message::AccountExport(frozen) =
+        Message::decode_for_ur_type(UrMessageType::Account.as_str(), canonical)?
+    else {
         anyhow::bail!("protected-vault fixture is not an account message");
     };
     ensure!(
@@ -582,11 +638,13 @@ fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, V
             && Message::AccountExport(compiled.clone())
                 .encode()?
                 .as_slice()
-                == ACCOUNT,
+                == canonical,
         "public BIP39 projection differs from the canonical current fixture"
     );
     let bytes = Message::AccountExport(compiled.clone()).encode()?;
-    let Message::AccountExport(decoded) = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes)? else {
+    let Message::AccountExport(decoded) =
+        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes)?
+    else {
         anyhow::bail!("compiled protected-vault fixture is not an account message");
     };
     ensure!(
@@ -1406,7 +1464,14 @@ mod tests {
         );
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("frames.json");
-        write_message(directory.path(), original, 256, UrMessageType::BatchResponse, "IndependentBatchResponse").unwrap();
+        write_message(
+            directory.path(),
+            original,
+            256,
+            UrMessageType::BatchResponse,
+            "IndependentBatchResponse",
+        )
+        .unwrap();
         verify_independent_response_frames(&path, original).unwrap();
         assert!(verify_response_frames(&path, original).is_err());
         assert!(verify_independent_response_frames(&path, ACCOUNT).is_err());
@@ -1439,7 +1504,14 @@ mod tests {
         let original = synthetic_vault_account_context().unwrap();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("frames.json");
-        write_message(directory.path(), &original, 256, UrMessageType::Account, "AccountExport").unwrap();
+        write_message(
+            directory.path(),
+            &original,
+            256,
+            UrMessageType::Account,
+            "AccountExport",
+        )
+        .unwrap();
         verify_account_export_frames(&path, &original).unwrap();
         assert!(verify_account_export_frames(&path, ACCOUNT).is_err());
 
@@ -1450,10 +1522,13 @@ mod tests {
         assert!(verify_account_export_frames(&path, &original).is_err());
 
         let base_only = Message::AccountExport(
-            AccountExport::new(match Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT).unwrap() {
-                Message::AccountExport(account) => account,
-                _ => unreachable!(),
-            })
+            AccountExport::new(
+                match Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT).unwrap()
+                {
+                    Message::AccountExport(account) => account,
+                    _ => unreachable!(),
+                },
+            )
             .unwrap(),
         )
         .encode()
@@ -1476,23 +1551,20 @@ mod tests {
         assert_eq!(manifest["frames"].as_array().unwrap().len(), 1);
         verify_vault_account_context_frames(&path, &expected).unwrap();
 
-        let Message::AccountExport(envelope) = Message::decode_for_ur_type(UrMessageType::Account.as_str(), &expected).unwrap()
+        let Message::AccountExport(envelope) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &expected).unwrap()
         else {
             panic!("account export fixture")
         };
         assert_ne!(
-            Message::AccountExport(envelope.clone())
-                .encode()
-                .unwrap(),
+            Message::AccountExport(envelope.clone()).encode().unwrap(),
             ACCOUNT
         );
         assert!(verify_vault_account_context_frames(&path, ACCOUNT).is_err());
 
         let mut foreign = envelope.as_ref().clone();
         foreign.seed_fingerprint = vault_protocol::SeedFingerprint::new([0x17; 32]);
-        let foreign = Message::AccountExport(foreign)
-            .encode()
-            .unwrap();
+        let foreign = Message::AccountExport(foreign).encode().unwrap();
         assert!(verify_vault_account_context_frames(&path, &foreign).is_err());
 
         let report: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -1512,22 +1584,18 @@ mod tests {
             bytes,
             Message::AccountExport(compiled.clone()).encode().unwrap()
         );
-        let Message::AccountExport(pairing) =
-            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &synthetic_vault_account_context().unwrap()).unwrap()
-        else {
+        let Message::AccountExport(pairing) = Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            &synthetic_vault_account_context().unwrap(),
+        )
+        .unwrap() else {
             panic!("account export context")
         };
         assert_ne!(pairing.canonical_ufvk, compiled.canonical_ufvk);
-        assert_ne!(
-            pairing.account_commitment,
-            compiled.account_commitment
-        );
+        assert_ne!(pairing.account_commitment, compiled.account_commitment);
         assert_eq!(pairing.network, compiled.network);
         assert_eq!(pairing.account_index, compiled.account_index);
-        assert_eq!(
-            pairing.seed_fingerprint,
-            compiled.seed_fingerprint
-        );
+        assert_eq!(pairing.seed_fingerprint, compiled.seed_fingerprint);
         vault_core::AccountContext::from_account_export(&pairing).unwrap();
 
         let directory = tempfile::tempdir().unwrap();

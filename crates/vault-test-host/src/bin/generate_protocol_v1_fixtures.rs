@@ -22,6 +22,8 @@ const NATIVE_MULTIPLE_RECIPIENT: &str =
 const NATIVE_INDEPENDENT_BATCH: &str =
     "crates/vault-mobile/test-fixtures/independent-batch-native-vault";
 const NATIVE_CORPUS: &str = "fixtures/native-producer-roundtrip";
+const NATIVE_VAULT: &str = "fixtures/native-vault";
+const NATIVE_IMMEDIATE: &str = "fixtures/native-immediate-producer";
 const APPROVED_SCHEDULE: &str = "fixtures/approved-schedule-producer";
 const GOVERNANCE_BIP39: &str = "crates/vault-core/tests/fixtures/governance-bip39-v1";
 const GOVERNANCE_RAW: &str = "crates/vault-core/tests/fixtures/governance-v3";
@@ -89,6 +91,7 @@ fn main() -> Result<()> {
 fn stage_existing_public_families(source_root: &Path, stage: &Path) -> Result<()> {
     let status = Command::new("cargo")
         .current_dir(source_root)
+        .env("VAULT_PROTOCOL_V1_STAGED_ROOT", stage)
         .args([
             "run",
             "--locked",
@@ -254,6 +257,7 @@ fn stage_runtime_inputs(source_root: &Path, stage: &Path) -> Result<()> {
     create_parent(&signing_round)?;
     let status = Command::new("cargo")
         .current_dir(source_root)
+        .env("VAULT_PROTOCOL_V1_STAGED_ROOT", stage)
         .args([
             "run",
             "--locked",
@@ -281,6 +285,10 @@ fn run_host_producer(
     create_parent(destination)?;
     let status = Command::new("cargo")
         .current_dir(source_root)
+        .env(
+            "VAULT_PROTOCOL_V1_STAGED_ROOT",
+            destination_ancestor(destination)?,
+        )
         .args([
             "run",
             "--locked",
@@ -297,6 +305,13 @@ fn run_host_producer(
         .with_context(|| format!("run {command} runtime input producer"))?;
     ensure!(status.success(), "{command} runtime input producer failed");
     Ok(())
+}
+
+fn destination_ancestor(destination: &Path) -> Result<&Path> {
+    destination
+        .ancestors()
+        .find(|candidate| candidate.join("fixtures").is_dir())
+        .context("locate coordinated fixture stage")
 }
 
 fn create_parent(path: &Path) -> Result<()> {
@@ -331,6 +346,8 @@ fn write_root_manifest(stage: &Path) -> Result<()> {
             },
             "families": {
                 "nativeProducer": NATIVE_CORPUS,
+                "nativeVault": NATIVE_VAULT,
+                "nativeImmediate": NATIVE_IMMEDIATE,
                 "approvedSchedule": APPROVED_SCHEDULE,
                 "governanceBip39": GOVERNANCE_BIP39,
                 "governanceRaw": GOVERNANCE_RAW,

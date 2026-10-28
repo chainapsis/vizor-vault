@@ -47,7 +47,10 @@ fn carriers() -> Result<Carriers> {
         validated.review.required_signatures.len() == 17,
         "producer fixture no longer requires 17 signatures"
     );
-    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), source.request_bytes())?;
+    let message = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignRequest.as_str(),
+        source.request_bytes(),
+    )?;
     ensure!(
         message.encode()? == source.request_bytes(),
         "producer request is not canonical"
@@ -101,7 +104,11 @@ fn carriers() -> Result<Carriers> {
         "ordinary producer recovery no longer has 104 source parts"
     );
     let unique = non_completing_fountain_frames(&ur_payload, RECOVERY_FRAGMENT_DATA_BYTES)?;
-    let decoded_ascii = "x".repeat(DECODED_ASCII_BYTES);
+    let prefix = format!("ur:{}/", UrMessageType::SignRequest.as_str());
+    let decoded_ascii = format!(
+        "{prefix}{}",
+        "x".repeat(DECODED_ASCII_BYTES - prefix.len())
+    );
 
     for frame in attempt
         .frames
@@ -165,7 +172,7 @@ fn non_completing_fountain_frames(
         fragment_data_bytes,
         UrMessageType::SignRequest.as_str(),
     )
-        .map_err(|error| anyhow::anyhow!("create upstream UR encoder: {error:?}"))?;
+    .map_err(|error| anyhow::anyhow!("create upstream UR encoder: {error:?}"))?;
     let mut fountain_encoder = ur::fountain::Encoder::new(payload, fragment_data_bytes)
         .map_err(|error| anyhow::anyhow!("create upstream fountain encoder: {error:?}"))?;
     ensure!(
@@ -376,7 +383,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
             "syntheticOnly": true,
             "sourceCase": source.label(),
             "sourceProducerCommit": native_immediate_corpus::PRODUCER_COMMIT,
-            "sourceIndexSha256": native_immediate_corpus::INDEX_SHA256,
+            "sourceIndexSha256": native_immediate_corpus::index_sha256(),
             "requestBytes": source.request_bytes().len(),
             "requestSha256": hex::encode(Sha256::digest(source.request_bytes())),
             "expectedReviewSha256": hex::encode(Sha256::digest(&expected_review)),

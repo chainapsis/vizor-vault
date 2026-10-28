@@ -46,8 +46,12 @@ fn run() -> Result<()> {
         fs::symlink_metadata(&destination).is_err(),
         "destination already exists"
     );
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../vault-core/tests/fixtures/signing-round-v1");
+    let root = if let Some(stage) = env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
+        PathBuf::from(stage)
+            .join(vault_test_host::signing_round_verification_fixture::FIXTURE_RELATIVE_DESTINATION)
+    } else {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../vault-core/tests/fixtures/signing-round-v1")
+    };
     let expected = checksum_inventory(&root)?;
     let parent = destination.parent().context("destination has no parent")?;
     fs::create_dir_all(parent).context("create destination parent")?;

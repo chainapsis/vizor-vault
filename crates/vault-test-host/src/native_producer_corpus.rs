@@ -4,8 +4,13 @@
 //! module applies the captured response or invokes online proof verification.
 //! The corpus is public test evidence; it is not a transaction producer.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::io::Cursor;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Cursor,
+    path::Path,
+    sync::OnceLock,
+};
 
 use anyhow::{Context, Result, ensure};
 use pczt::{
@@ -15,6 +20,7 @@ use pczt::{
         signer::{Signer, SpendAuthSignature, extract_orchard_spend_auth_signatures},
     },
 };
+use sha2::{Digest, Sha256};
 use vault_core::{
     AccountContext,
     native_vault::{VaultDraft, VaultMaterial},
@@ -156,6 +162,9 @@ impl NativeCorpusCase {
     }
 
     fn bytes(self) -> CorpusBytes {
+        if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
+            return load_staged_corpus(Path::new(&root), self);
+        }
         match self {
             Self::TestnetMaximumNoChange => corpus!("testnet-maximum-no-change"),
             Self::TestnetOrdinary => corpus!("testnet-ordinary"),
@@ -195,6 +204,47 @@ impl NativeCorpusCase {
     }
     pub fn final_transaction(self) -> &'static [u8] {
         self.bytes().final_transaction
+    }
+}
+
+fn load_staged_corpus(root: &Path, case: NativeCorpusCase) -> CorpusBytes {
+    static STAGED: OnceLock<[CorpusBytes; 6]> = OnceLock::new();
+    let all = STAGED.get_or_init(|| NativeCorpusCase::ALL.map(|case| load_staged_case(root, case)));
+    all[NativeCorpusCase::ALL
+        .iter()
+        .position(|candidate| *candidate == case)
+        .expect("native corpus case index")]
+}
+
+pub(crate) fn index_sha256() -> Option<String> {
+    let root = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT")?;
+    let bytes =
+        fs::read(Path::new(&root).join("fixtures/native-producer-roundtrip/INDEX.json")).ok()?;
+    Some(hex::encode(Sha256::digest(bytes)))
+}
+
+fn load_staged_case(root: &Path, case: NativeCorpusCase) -> CorpusBytes {
+    let directory = root
+        .join("fixtures/native-producer-roundtrip")
+        .join(case.label());
+    let read = |name: &str| -> &'static [u8] {
+        Box::leak(
+            fs::read(directory.join(name))
+                .unwrap_or_else(|error| panic!("read staged native corpus {name}: {error}"))
+                .into_boxed_slice(),
+        )
+    };
+    CorpusBytes {
+        source_manifest: read("manifest.json"),
+        account_export: read("account-export.cbor"),
+        compact: read("compact.pczt"),
+        original: read("original.pczt"),
+        proven_original: read("proven-original.pczt"),
+        request: read("request.cbor"),
+        response: read("response.cbor"),
+        signed: read("signed.pczt"),
+        signed_proven: read("signed-proven.pczt"),
+        final_transaction: read("final.tx"),
     }
 }
 

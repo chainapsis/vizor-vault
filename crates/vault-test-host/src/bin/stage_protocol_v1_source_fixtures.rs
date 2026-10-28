@@ -27,6 +27,7 @@ const NATIVE_CORPUS: &str = "fixtures/native-producer-roundtrip";
 const APPROVED_SCHEDULE: &str = "fixtures/approved-schedule-producer";
 const GOVERNANCE_BIP39: &str = "crates/vault-core/tests/fixtures/governance-bip39-v1";
 const GOVERNANCE_RAW: &str = "crates/vault-core/tests/fixtures/governance-v3";
+const NATIVE_IMMEDIATE: &str = "fixtures/native-immediate-producer";
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
@@ -49,7 +50,67 @@ fn main() -> Result<()> {
     currentize_approved_schedule(&source_root, &destination)?;
     currentize_governance_bip39(&source_root, &destination)?;
     currentize_governance_raw(&source_root, &destination)?;
+    currentize_native_immediate(&source_root, &destination)?;
     Ok(())
+}
+
+fn currentize_native_immediate(source_root: &Path, destination: &Path) -> Result<()> {
+    let source = source_root.join(NATIVE_IMMEDIATE);
+    let target = destination.join(NATIVE_IMMEDIATE);
+    copy_tree(&source, &target)?;
+    let mut cases = read_json(&target.join("cases.json"))?;
+    for case in cases["cases"]
+        .as_array_mut()
+        .context("native Immediate cases")?
+    {
+        let label = case["case"].as_str().context("native Immediate case")?;
+        let network = if label.starts_with("main-") {
+            NetworkId::Mainnet
+        } else if label.starts_with("test-") {
+            NetworkId::Testnet
+        } else {
+            bail!("unknown native Immediate network: {label}")
+        };
+        let (account, _) = bip39_account(network)?;
+        let directory = target.join(label);
+        let request_path = directory.join("request.cbor");
+        let response_path = directory.join("response.cbor");
+        let request =
+            decode_legacy_signing_request(&fs::read(&request_path)?, account.account_commitment)?;
+        let request_bytes = Message::SigningRequest(request.clone()).encode()?;
+        let response = decode_legacy_signing_response(&fs::read(&response_path)?, &request)?;
+        let response_bytes = Message::SigningResponse(response).encode()?;
+        fs::write(&request_path, &request_bytes)?;
+        fs::write(&response_path, &response_bytes)?;
+        for file in case["files"]
+            .as_array_mut()
+            .context("native Immediate case files")?
+        {
+            let relative = file["path"]
+                .as_str()
+                .context("native Immediate case file path")?;
+            if relative == "request.cbor" {
+                *file = descriptor(relative, &request_bytes);
+            } else if relative == "response.cbor" {
+                *file = descriptor(relative, &response_bytes);
+            }
+        }
+    }
+    write_json(&target.join("cases.json"), &cases)?;
+
+    let mut index = read_json(&target.join("INDEX.json"))?;
+    for file in index["files"]
+        .as_array_mut()
+        .context("native Immediate index files")?
+    {
+        let relative = file["path"]
+            .as_str()
+            .context("native Immediate index path")?
+            .to_owned();
+        let bytes = fs::read(target.join(&relative))?;
+        *file = descriptor(&relative, &bytes);
+    }
+    write_json(&target.join("INDEX.json"), &index)
 }
 
 fn currentize_native_corpus(source_root: &Path, destination: &Path) -> Result<()> {

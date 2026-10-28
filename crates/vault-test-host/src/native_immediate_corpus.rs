@@ -4,7 +4,7 @@
 //! funding. This module is a verifier, not a second transaction planner. The
 //! wire message remains the ordinary sign-request/sign-response contract.
 
-use std::{collections::BTreeSet, io::Cursor, sync::OnceLock};
+use std::{collections::BTreeSet, fs, io::Cursor, path::Path, sync::OnceLock};
 
 use anyhow::{Context, Result, ensure};
 use pczt::{
@@ -18,7 +18,6 @@ use pczt::{
     },
 };
 use serde::Deserialize;
-#[cfg(test)]
 use sha2::{Digest, Sha256};
 use vault_core::{
     native_vault::VaultDraft,
@@ -145,6 +144,9 @@ impl NativeImmediateCase {
     }
 
     fn bytes(self) -> CorpusBytes {
+        if let Some(root) = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT") {
+            return load_staged_corpus(Path::new(&root), self);
+        }
         match self {
             Self::MainnetThree => corpus!("main-immediate-3"),
             Self::MainnetSeventeen => corpus!("main-immediate-17"),
@@ -202,6 +204,61 @@ impl NativeImmediateCase {
                 ("test-immediate-17/transaction.bin", bytes.transaction),
             ],
         }
+    }
+}
+
+pub(crate) fn index_bytes() -> &'static [u8] {
+    staged_file("INDEX.json").unwrap_or(INDEX_BYTES)
+}
+
+pub(crate) fn cases_bytes() -> &'static [u8] {
+    staged_file("cases.json").unwrap_or(CASES_BYTES)
+}
+
+pub(crate) fn index_sha256() -> String {
+    hex::encode(Sha256::digest(index_bytes()))
+}
+
+fn staged_file(name: &str) -> Option<&'static [u8]> {
+    let root = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT")?;
+    Some(Box::leak(
+        fs::read(
+            Path::new(&root)
+                .join("fixtures/native-immediate-producer")
+                .join(name),
+        )
+        .unwrap_or_else(|error| panic!("read staged native Immediate {name}: {error}"))
+        .into_boxed_slice(),
+    ))
+}
+
+fn load_staged_corpus(root: &Path, case: NativeImmediateCase) -> CorpusBytes {
+    static STAGED: OnceLock<[CorpusBytes; 4]> = OnceLock::new();
+    let all =
+        STAGED.get_or_init(|| NativeImmediateCase::ALL.map(|case| load_staged_case(root, case)));
+    all[NativeImmediateCase::ALL
+        .iter()
+        .position(|candidate| *candidate == case)
+        .expect("native Immediate case index")]
+}
+
+fn load_staged_case(root: &Path, case: NativeImmediateCase) -> CorpusBytes {
+    let directory = root
+        .join("fixtures/native-immediate-producer")
+        .join(case.label());
+    let read = |name: &str| -> &'static [u8] {
+        Box::leak(
+            fs::read(directory.join(name))
+                .unwrap_or_else(|error| panic!("read staged native Immediate {name}: {error}"))
+                .into_boxed_slice(),
+        )
+    };
+    CorpusBytes {
+        original: read("original.pczt"),
+        request: read("request.cbor"),
+        response: read("response.cbor"),
+        review: read("review.json"),
+        transaction: read("transaction.bin"),
     }
 }
 
@@ -294,10 +351,12 @@ fn validate_case_bytes(
     let account_export = material
         .account_export()
         .map_err(|_| anyhow::anyhow!("derive public native account export"))?;
-    let account = vault_core::signing_account::SigningAccountContext::from_account_export(
-        &account_export,
+    let account =
+        vault_core::signing_account::SigningAccountContext::from_account_export(&account_export)?;
+    let message = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignRequest.as_str(),
+        request_bytes,
     )?;
-    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), request_bytes)?;
     ensure!(message.encode()? == request_bytes, "non-canonical request");
     let Message::SigningRequest(request) = message else {
         anyhow::bail!("Immediate request is not a sign-request")
@@ -308,7 +367,10 @@ fn validate_case_bytes(
 
     ensure_original_continuity(original_bytes, request.pczt())?;
 
-    let response = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), response_bytes)?;
+    let response = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignResponse.as_str(),
+        response_bytes,
+    )?;
     ensure!(
         response.encode()? == response_bytes,
         "non-canonical response"
@@ -602,9 +664,8 @@ pub fn verify_and_finalize_case_response(
         let export = material
             .account_export()
             .map_err(|_| anyhow::anyhow!("derive fresh public native account export"))?;
-        let context = vault_core::signing_account::SigningAccountContext::from_account_export(
-            &export,
-        )?;
+        let context =
+            vault_core::signing_account::SigningAccountContext::from_account_export(&export)?;
         preflight_spend_v2(
             SpendPolicyV2::provisional(case.network()),
             validated.request.clone(),
@@ -728,9 +789,11 @@ mod tests {
         }
 
         let left = validate_case(NativeImmediateCase::MainnetThree).unwrap();
-        let Message::SigningResponse(wrong) =
-            Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), NativeImmediateCase::TestnetThree.bytes().response).unwrap()
-        else {
+        let Message::SigningResponse(wrong) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignResponse.as_str(),
+            NativeImmediateCase::TestnetThree.bytes().response,
+        )
+        .unwrap() else {
             panic!("expected response")
         };
         assert!(
@@ -745,7 +808,11 @@ mod tests {
         let case = NativeImmediateCase::MainnetThree;
         let bytes = case.bytes();
 
-        let Message::SigningRequest(request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), bytes.request).unwrap() else {
+        let Message::SigningRequest(request) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignRequest.as_str(),
+            bytes.request,
+        )
+        .unwrap() else {
             panic!("expected request")
         };
         let wrong_network = match case.network() {
@@ -829,8 +896,11 @@ mod tests {
                 signatures.last_mut().unwrap().action_index = 99;
             },
         ] {
-            let Message::SigningResponse(mut response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), bytes.response).unwrap()
-            else {
+            let Message::SigningResponse(mut response) = Message::decode_for_ur_type(
+                vault_protocol::UrMessageType::SignResponse.as_str(),
+                bytes.response,
+            )
+            .unwrap() else {
                 panic!("expected response")
             };
             mutation(&mut response.signatures);
@@ -847,8 +917,11 @@ mod tests {
             );
         }
 
-        let Message::SigningResponse(mut duplicate) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), bytes.response).unwrap()
-        else {
+        let Message::SigningResponse(mut duplicate) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignResponse.as_str(),
+            bytes.response,
+        )
+        .unwrap() else {
             panic!("expected response")
         };
         duplicate.signatures.push(duplicate.signatures[0].clone());

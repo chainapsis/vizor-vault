@@ -63,7 +63,11 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
 fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let source = NativeImmediateCase::TestnetSeventeen;
     let source_validated = native_immediate_corpus::validate_case(source)?;
-    let Message::SigningRequest(source_request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), source.request_bytes())? else {
+    let Message::SigningRequest(source_request) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignRequest.as_str(),
+        source.request_bytes(),
+    )?
+    else {
         bail!("Immediate source request is not a sign-request")
     };
     ensure!(
@@ -84,7 +88,10 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     )?;
     let boundary_payload = Message::SigningRequest(boundary_request.clone()).encode()?;
 
-    let pairing = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &source.account_export_bytes()?)?;
+    let pairing = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::Account.as_str(),
+        &source.account_export_bytes()?,
+    )?;
     let Message::AccountExport(pairing) = pairing else {
         bail!("Immediate account artifact is not an account export")
     };
@@ -190,7 +197,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "syntheticOnly": true,
         "sourceCase": source.label(),
         "sourceProducerCommit": native_immediate_corpus::PRODUCER_COMMIT,
-        "sourceIndexSha256": native_immediate_corpus::INDEX_SHA256,
+        "sourceIndexSha256": native_immediate_corpus::index_sha256(),
         "sourceRequestSha256": digest_hex(source.request_bytes()),
         "sourceRequestBytes": source.request_bytes().len(),
         "sourcePcztBytes": source_request.pczt().len(),
@@ -438,7 +445,7 @@ fn frames_for_raw_envelope(envelope: &[u8], fragment_data_bytes: usize) -> Resul
         fragment_data_bytes,
         UrMessageType::SignRequest.as_str(),
     )
-        .map_err(|error| anyhow::anyhow!("create UR encoder: {error:?}"))?;
+    .map_err(|error| anyhow::anyhow!("create UR encoder: {error:?}"))?;
     ensure!(
         encoder.fragment_count() <= MAX_FRAGMENT_COUNT as usize,
         "carrier exceeds source-part cap"
@@ -527,10 +534,11 @@ mod tests {
             "exact unchanged test-immediate-17 producer request"
         );
 
-        let Message::SigningRequest(boundary) =
-            Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &fs::read(destination.join("pczt-at-limit/payload.cbor")).unwrap())
-                .unwrap()
-        else {
+        let Message::SigningRequest(boundary) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignRequest.as_str(),
+            &fs::read(destination.join("pczt-at-limit/payload.cbor")).unwrap(),
+        )
+        .unwrap() else {
             panic!("boundary request is not a sign-request")
         };
         assert_eq!(boundary.pczt().len(), PCZT_LIMIT);
@@ -560,8 +568,11 @@ mod tests {
     #[test]
     fn canonical_wrapped_oversized_inputs_reset_before_unchanged_recovery() {
         let source = NativeImmediateCase::TestnetSeventeen;
-        let Message::SigningRequest(request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), source.request_bytes()).unwrap()
-        else {
+        let Message::SigningRequest(request) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignRequest.as_str(),
+            source.request_bytes(),
+        )
+        .unwrap() else {
             panic!("Immediate source request is not a sign-request")
         };
         let boundary = exact_boundary_pczt(request.pczt()).unwrap();
