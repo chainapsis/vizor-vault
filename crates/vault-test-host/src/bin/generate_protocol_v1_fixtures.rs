@@ -109,19 +109,31 @@ fn stage_existing_public_families(source_root: &Path, stage: &Path) -> Result<()
 }
 
 fn stage_generated_families(source_root: &Path, stage: &Path) -> Result<()> {
+    vault_test_host::vault_fixture::write_fixture(&stage.join(NATIVE_VAULT))
+        .context("generate native Vault fixture")?;
     generate_to_absent_destination(
         &stage.join(FIXTURE_RELATIVE_DESTINATION),
         InjectedFailure::None,
+    )
+    .context("generate signing-round fixtures")?;
+    fs::create_dir_all(
+        stage
+            .join(NATIVE_MULTIPLE_RECIPIENT)
+            .parent()
+            .context("native mobile fixture parent")?,
     )?;
     vault_test_host::native_vault_multiple_recipient_fixture::write_public_native_vault_fixture(
         &stage.join(NATIVE_MULTIPLE_RECIPIENT),
-    )?;
+    )
+    .context("generate native multiple-recipient fixture")?;
     vault_test_host::native_vault_independent_batch_fixture::write_public_native_vault_batch_fixture(
         &stage.join(NATIVE_INDEPENDENT_BATCH),
-    )?;
+    )
+    .context("generate native independent-batch fixture")?;
     vault_test_host::independent_batch_fixture::write_public_vectors(
         &stage.join(INDEPENDENT_BATCH),
-    )?;
+    )
+    .context("generate independent-batch fixture")?;
 
     // Guard against accidentally staging the removed linked-TEX wire family.
     ensure!(

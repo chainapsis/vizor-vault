@@ -762,13 +762,13 @@ pub fn build_multiple_recipient_vault_nu7_fixture_for_seed_and_network(
 pub fn build_multiple_recipient_fixture_for_seed_and_network(
     seed: &[u8],
     recipient_count: usize,
-    orchard_only: bool,
+    canonical_vault_account: bool,
     network: vault_protocol::NetworkId,
 ) -> Result<MultipleRecipientFixtureBuild> {
     build_multiple_recipient_fixture_for_seed_and_network_at_height(
         seed,
         recipient_count,
-        orchard_only,
+        canonical_vault_account,
         network,
         synthetic_nu6_3_target_height(network)?,
     )
@@ -777,7 +777,7 @@ pub fn build_multiple_recipient_fixture_for_seed_and_network(
 fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
     seed: &[u8],
     recipient_count: usize,
-    orchard_only: bool,
+    canonical_vault_account: bool,
     network: vault_protocol::NetworkId,
     target_height: u32,
 ) -> Result<MultipleRecipientFixtureBuild> {
@@ -799,14 +799,8 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
         "synthetic fixture coin type changed"
     );
     let account = zip32::AccountId::ZERO;
-    let account_ufvk = if orchard_only {
-        use zcash_address::unified::{Encoding, Fvk, Ufvk};
-        let key = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
-            .map_err(|_| anyhow::anyhow!("derive synthetic Orchard key"))?;
-        Ufvk::try_from_items(vec![Fvk::Orchard(
-            orchard::keys::FullViewingKey::from(&key).to_bytes(),
-        )])?
-        .encode(&params.network_type())
+    let account_ufvk = if canonical_vault_account {
+        canonical_vault_ufvk(&params, seed, account)?
     } else {
         zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
             .map_err(|error| anyhow::anyhow!("derive synthetic sender key: {error:?}"))?
@@ -1041,11 +1035,31 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
     })
 }
 
+fn canonical_vault_ufvk(params: &Network, seed: &[u8], account: zip32::AccountId) -> Result<String> {
+    use zcash_address::unified::{Encoding, Fvk, Ufvk};
+
+    let full = zcash_keys::keys::UnifiedSpendingKey::from_seed(params, seed, account)
+        .map_err(|error| anyhow::anyhow!("derive synthetic Vault key: {error:?}"))?
+        .to_unified_full_viewing_key();
+    let orchard = full.orchard().context("synthetic Vault Orchard key")?;
+    let transparent: [u8; 65] = full
+        .transparent()
+        .context("synthetic Vault transparent key")?
+        .serialize()
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("synthetic Vault transparent key length"))?;
+    Ok(Ufvk::try_from_items(vec![
+        Fvk::Orchard(orchard.to_bytes()),
+        Fvk::P2pkh(transparent),
+    ])?
+    .encode(&params.network_type()))
+}
+
 fn build_for_seed(
     variant: FixtureVariant,
     create_proof: bool,
     seed: &[u8],
-    orchard_only: bool,
+    canonical_vault_account: bool,
     network: vault_protocol::NetworkId,
     values: OrdinaryFixtureValues<'_>,
 ) -> Result<FixtureBuild> {
@@ -1053,7 +1067,7 @@ fn build_for_seed(
         variant,
         create_proof,
         seed,
-        orchard_only,
+        canonical_vault_account,
         network,
         values,
         synthetic_nu6_3_target_height(network)?,
@@ -1064,7 +1078,7 @@ fn build_for_seed_at_height(
     variant: FixtureVariant,
     create_proof: bool,
     seed: &[u8],
-    orchard_only: bool,
+    canonical_vault_account: bool,
     network: vault_protocol::NetworkId,
     values: OrdinaryFixtureValues<'_>,
     target_height: u32,
@@ -1089,14 +1103,8 @@ fn build_for_seed_at_height(
         "synthetic fixture coin type changed"
     );
     let account = zip32::AccountId::ZERO;
-    let account_ufvk = if orchard_only {
-        use zcash_address::unified::{Encoding, Fvk, Ufvk};
-        let sk = orchard::keys::SpendingKey::from_zip32_seed(seed, coin_type, account)
-            .map_err(|_| anyhow::anyhow!("derive synthetic Orchard key"))?;
-        Ufvk::try_from_items(vec![Fvk::Orchard(
-            orchard::keys::FullViewingKey::from(&sk).to_bytes(),
-        )])?
-        .encode(&params.network_type())
+    let account_ufvk = if canonical_vault_account {
+        canonical_vault_ufvk(&params, seed, account)?
     } else {
         zcash_keys::keys::UnifiedSpendingKey::from_seed(&params, seed, account)
             .map_err(|e| anyhow::anyhow!("derive synthetic unified spending key: {e:?}"))?

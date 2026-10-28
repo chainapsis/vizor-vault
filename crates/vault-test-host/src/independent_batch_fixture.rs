@@ -27,7 +27,7 @@ use crate::{
     finalization::{FinalizedTransaction, verify_and_finalize},
     fixture::{
         FEE_VALUE, FixtureBuild, INDEPENDENT_BATCH_EXTERNAL_VALUES, SYNTHETIC_SENDER_SEED,
-        build_fixture, build_independent_batch_item_for_seed_and_network, mutate_expiry_height,
+        build_independent_batch_item_for_seed_and_network, mutate_expiry_height,
         resign_dummy_action, sha256,
     },
 };
@@ -63,7 +63,7 @@ pub enum BatchHostVerificationError {
 }
 
 pub fn sign_independent_batch_fixture() -> Result<SignedIndependentBatchFixture> {
-    sign_independent_batch_fixture_for_seed(&SYNTHETIC_SENDER_SEED, false)
+    sign_independent_batch_fixture_for_seed(&SYNTHETIC_SENDER_SEED, true)
 }
 
 pub fn sign_independent_batch_fixture_for_seed(
@@ -258,7 +258,12 @@ pub fn verify_and_finalize_independent_batch(
 }
 
 pub fn build_conflicting_batch_request() -> Result<(AccountExport, IndependentBatchRequest)> {
-    let fixture = build_fixture()?;
+    let fixture = build_independent_batch_item_for_seed_and_network(
+        &SYNTHETIC_SENDER_SEED,
+        0,
+        true,
+        NetworkId::Testnet,
+    )?;
     let account_export = account_export(&fixture.account_ufvk)?;
     let account = AccountContext::from_ufvk(
         NetworkId::Testnet,
