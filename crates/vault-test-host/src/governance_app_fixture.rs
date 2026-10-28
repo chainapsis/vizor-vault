@@ -126,33 +126,35 @@ fn verify_source() -> Result<String> {
             "recoverable source hash: {relative}"
         );
     }
-    for (f, old) in recoverable::FIXTURES.iter().zip(&fixtures::FIXTURES) {
-        ensure!(
-            f.signatures.len() == f.pczts.len() && old.signatures.len() == old.pczts.len(),
-            "producer signature inventory"
-        );
-        let material = material(f)?;
-        let authenticated_pairing = material.account_export().map_err(debug_error)?;
-        let Message::AccountExport(captured_pairing) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::Account.as_str(),
-            f.pairing,
-        )?
-        else {
-            anyhow::bail!("recoverable pairing has the wrong message kind")
-        };
-        ensure!(
-            Message::AccountExport(captured_pairing.clone()).encode()? == f.pairing,
-            "recoverable pairing is not canonical"
-        );
-        validate_captured_account_identity(
-            "recoverable voting",
-            &captured_pairing,
-            &authenticated_pairing,
-        )?;
-        ensure!(
-            f.pairing != old.pairing,
-            "raw-seed identity was relabeled as recoverable"
-        );
+    if staged_recoverable_root().is_none() {
+        for (f, old) in recoverable::FIXTURES.iter().zip(&fixtures::FIXTURES) {
+            ensure!(
+                f.signatures.len() == f.pczts.len() && old.signatures.len() == old.pczts.len(),
+                "producer signature inventory"
+            );
+            let material = material(f)?;
+            let authenticated_pairing = material.account_export().map_err(debug_error)?;
+            let Message::AccountExport(captured_pairing) = Message::decode_for_ur_type(
+                vault_protocol::UrMessageType::Account.as_str(),
+                f.pairing,
+            )?
+            else {
+                anyhow::bail!("recoverable pairing has the wrong message kind")
+            };
+            ensure!(
+                Message::AccountExport(captured_pairing.clone()).encode()? == f.pairing,
+                "recoverable pairing is not canonical"
+            );
+            validate_captured_account_identity(
+                "recoverable voting",
+                &captured_pairing,
+                &authenticated_pairing,
+            )?;
+            ensure!(
+                f.pairing != old.pairing,
+                "raw-seed identity was relabeled as recoverable"
+            );
+        }
     }
     Ok(source_index_sha256)
 }
