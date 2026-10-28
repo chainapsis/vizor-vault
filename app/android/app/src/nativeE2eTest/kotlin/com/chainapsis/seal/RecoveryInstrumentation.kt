@@ -2244,7 +2244,6 @@ class RecoveryInstrumentation : Instrumentation() {
         activity: E2EMainActivity,
         case: String = "base-ordinary-ironwood",
         equivalentCase: String? = "base-owned-transparent-two-round",
-        frozenPeerSha256: String = "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9",
     ): String {
         stage = "signing-round authenticated pairing identity"
         scrollFlutterToTop()
@@ -2260,17 +2259,36 @@ class RecoveryInstrumentation : Instrumentation() {
             currentFlutterQrFrame(FlutterQrFrameKind.ACCOUNT, accountQr) != null &&
                 flutterNode(FlutterControlId.ACCOUNT_EXPORT_HIDE, action = true)?.isVisibleToUser == true
         }
-        val frozenPeer = targetContext.assets.open(
-            "signing-round-v1/$case/account-pairing.cbor",
-        ).use { it.readBytes() }
-        check(sha256(frozenPeer) == frozenPeerSha256)
+        val index = targetContext.assets.open("signing-round-v1/index.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8))
+        }
+        check(index.keys().asSequence().toSet() == setOf("schema", "network", "urTypes", "cases", "files"))
+        check(index.getString("schema") == "seal.signing-round-app-e2e-fixtures.v1")
+        check(index.getString("network") == "testnet")
+        val urTypes = index.getJSONObject("urTypes")
+        check(urTypes.keys().asSequence().toSet() == setOf("account", "roundRequest", "roundResponse"))
+        checkUrMessageType(urTypes.getString("account"), VaultUrMessageType.ACCOUNT)
+        checkUrMessageType(urTypes.getString("roundRequest"), VaultUrMessageType.ROUND_REQUEST)
+        checkUrMessageType(urTypes.getString("roundResponse"), VaultUrMessageType.ROUND_RESPONSE)
+        fun readAccountExport(caseName: String): ByteArray {
+            val path = "$caseName/account-export.cbor"
+            val files = index.getJSONArray("files")
+            val descriptor = (0 until files.length()).map { files.getJSONObject(it) }.single {
+                it.getString("path") == path
+            }
+            check(descriptor.keys().asSequence().toSet() == setOf("path", "bytes", "sha256"))
+            val bytes = targetContext.assets.open("signing-round-v1/$path").use { it.readBytes() }
+            check(bytes.size == descriptor.getInt("bytes"))
+            check(sha256(bytes) == descriptor.getString("sha256"))
+            return bytes
+        }
+        val expectedAccount = readAccountExport(case)
         equivalentCase?.let {
-            val equivalent = targetContext.assets.open(
-                "signing-round-v1/$it/account-pairing.cbor",
-            ).use { bytes -> bytes.readBytes() }
-            check(frozenPeer.contentEquals(equivalent))
+            val equivalent = readAccountExport(it)
+            check(expectedAccount.contentEquals(equivalent))
         }
         val exported = activity.pairingContextExport ?: error("Missing signing-round pairing context")
+        check(exported.contentEquals(expectedAccount))
         val exportedSha256 = sha256(exported)
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitSharedSpendHome()
@@ -3011,17 +3029,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 activity,
                 case = "nfkd-hidden-owned-transparent-two-round",
                 equivalentCase = null,
-                frozenPeerSha256 = "1ea8a3cd86ec6857124601bfb215583e99ca79616d448255747427dfb7dccce2",
             )
         } else {
             verifySigningRoundPairing(activity)
         }
-        val expectedPairing = if (hiddenOnly) {
-            "1ea8a3cd86ec6857124601bfb215583e99ca79616d448255747427dfb7dccce2"
-        } else {
-            "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9"
-        }
-        check(pairingSha256 == expectedPairing)
         val hiddenPairingEvidence = if (hiddenOnly) {
             check(E2EVaultKeys.protectedReads.get() == pairingReads)
             val events = activity.testAuth.snapshot()
@@ -3169,7 +3180,6 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitSharedSpendHome()
         val pairingSha256 = verifySigningRoundPairing(activity)
-        check(pairingSha256 == "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9")
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.appFaultCounters.reset(); activity.testAuth.resetEvidence() }
         val ordinary = signingRoundAsset("base-ordinary-ironwood", 0)
@@ -4387,8 +4397,22 @@ class RecoveryInstrumentation : Instrumentation() {
         check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "To your wallet app")
         val expected = targetContext.assets.open(
-            "native-vault-producer/$profile/account-pairing.cbor",
+            "native-vault-producer/$profile/account-export.cbor",
         ).use { it.readBytes() }
+        val descriptor = targetContext.assets.open("native-vault-producer/$profile/manifest.json").use {
+            JSONObject(it.readBytes().toString(Charsets.UTF_8))
+        }
+        check(descriptor.getString("schema") == "vizor.native-vault-roundtrip.fixture.v1")
+        check(descriptor.getString("fixture") == "testnet-$profile")
+        check(descriptor.getString("network") == "testnet")
+        checkUrMessageType(descriptor.getString("account_ur_type"), VaultUrMessageType.ACCOUNT)
+        checkUrMessageType(descriptor.getString("request_ur_type"), VaultUrMessageType.SIGN_REQUEST)
+        checkUrMessageType(descriptor.getString("response_ur_type"), VaultUrMessageType.SIGN_RESPONSE)
+        val account = descriptor.getJSONObject("files").getJSONObject("account")
+        check(account.keys().asSequence().toSet() == setOf("path", "bytes", "sha256"))
+        check(account.getString("path") == "account-export.cbor")
+        check(account.getInt("bytes") == expected.size)
+        check(account.getString("sha256") == sha256(expected))
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated pairing context")
         check(exported.contentEquals(expected))
@@ -4408,19 +4432,55 @@ class RecoveryInstrumentation : Instrumentation() {
         check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "To your wallet app")
         val expected = targetContext.assets.open(
-            "native-producer-roundtrip/$case/account-pairing.cbor",
+            "native-producer-roundtrip/$case/account-export.cbor",
         ).use { it.readBytes() }
-        val sourceManifest = targetContext.assets.open(
+        val sourceManifestBytes = targetContext.assets.open(
             "native-producer-roundtrip/$case/source-manifest.json",
         ).use { it.readBytes() }
+        val sourceManifest = JSONObject(sourceManifestBytes.toString(Charsets.UTF_8))
         val request = targetContext.assets.open(
             "native-producer-roundtrip/$case/request.cbor",
         ).use { it.readBytes() }
         val generatedManifest = targetContext.assets.open(
             "native-producer-roundtrip/$case/manifest.json",
         ).use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
+        check(generatedManifest.keys().asSequence().toSet() == setOf(
+            "schema", "case", "network", "source", "account_ur_type", "request_ur_type",
+            "expected_response_ur_type", "account_export", "request", "expected_review",
+            "source_manifest", "proof_or_finalization_verified",
+        ))
+        check(generatedManifest.getString("schema") == "vizor.native-corpus-ui-fixture.v1")
         check(generatedManifest.getString("case") == case)
         check(generatedManifest.getString("network") == case.substringBefore('-'))
+        checkUrMessageType(generatedManifest.getString("account_ur_type"), VaultUrMessageType.ACCOUNT)
+        checkUrMessageType(generatedManifest.getString("request_ur_type"), VaultUrMessageType.SIGN_REQUEST)
+        checkUrMessageType(generatedManifest.getString("expected_response_ur_type"), VaultUrMessageType.SIGN_RESPONSE)
+        val account = generatedManifest.getJSONObject("account_export")
+        check(account.keys().asSequence().toSet() == setOf("bytes", "sha256"))
+        check(account.getInt("bytes") == expected.size)
+        check(account.getString("sha256") == sha256(expected))
+        val requestDescriptor = generatedManifest.getJSONObject("request")
+        check(requestDescriptor.keys().asSequence().toSet() == setOf("bytes", "sha256"))
+        check(requestDescriptor.getInt("bytes") == request.size)
+        check(requestDescriptor.getString("sha256") == sha256(request))
+        check(sourceManifest.keys().asSequence().toSet() == setOf(
+            "schema", "source", "fixture", "network", "native_network", "native_nu6_3_activation",
+            "account_index", "public_entropy_hex", "public_seed_kind", "base_account_commitment",
+            "funding_source", "compact_source", "producer", "review", "proof", "files",
+            "account_export_derivation", "account_ur_type", "request_ur_type", "response_ur_type",
+            "admission", "synthetic_only",
+        ))
+        check(sourceManifest.getString("schema") == "vizor.native-vault-roundtrip.fixture.v1")
+        check(sourceManifest.getString("fixture") == case)
+        check(sourceManifest.getString("network") == case.substringBefore('-'))
+        checkUrMessageType(sourceManifest.getString("account_ur_type"), VaultUrMessageType.ACCOUNT)
+        checkUrMessageType(sourceManifest.getString("request_ur_type"), VaultUrMessageType.SIGN_REQUEST)
+        checkUrMessageType(sourceManifest.getString("response_ur_type"), VaultUrMessageType.SIGN_RESPONSE)
+        val sourceAccount = sourceManifest.getJSONObject("files").getJSONObject("account")
+        check(sourceAccount.keys().asSequence().toSet() == setOf("path", "bytes", "sha256"))
+        check(sourceAccount.getString("path") == "account-export.cbor")
+        check(sourceAccount.getInt("bytes") == expected.size)
+        check(sourceAccount.getString("sha256") == sha256(expected))
         val exported = activity.pairingContextExport
             ?: error("Missing authenticated corpus pairing context")
         check(exported.contentEquals(expected))
@@ -4438,7 +4498,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 "expectedReviewSha256",
                 generatedManifest.getJSONObject("expected_review").getString("sha256"),
             )
-            .put("sourceManifestSha256", sha256(sourceManifest))
+            .put("sourceManifestSha256", sha256(sourceManifestBytes))
     }
 
     private fun verifyNativeImmediatePairing(activity: E2EMainActivity, case: String): JSONObject {
@@ -4450,7 +4510,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(activity.testAuth.dialog?.isShowing != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "To your wallet app")
         val root = "native-immediate-producer/$case"
-        val expected = targetContext.assets.open("$root/account-pairing.cbor").use { it.readBytes() }
+        val expected = targetContext.assets.open("$root/account-export.cbor").use { it.readBytes() }
         val request = targetContext.assets.open("$root/request.cbor").use { it.readBytes() }
         val sourceIndex = targetContext.assets.open("$root/source-index.json").use { it.readBytes() }
         val cases = targetContext.assets.open("$root/cases.json").use { it.readBytes() }
@@ -4463,8 +4523,28 @@ class RecoveryInstrumentation : Instrumentation() {
         val network = nativeImmediateNetwork(case)
         val expectedFrames = if (case.endsWith("-3")) 22 else 104
         val transport = generatedManifest.getJSONObject("request_transport")
+        check(generatedManifest.getString("schema") == "vizor.native-immediate-ui-fixture.v1")
         check(generatedManifest.getString("case") == case)
         check(generatedManifest.getString("network") == network)
+        checkUrMessageType(generatedManifest.getString("account_ur_type"), VaultUrMessageType.ACCOUNT)
+        checkUrMessageType(generatedManifest.getString("request_ur_type"), VaultUrMessageType.SIGN_REQUEST)
+        checkUrMessageType(generatedManifest.getString("expected_response_ur_type"), VaultUrMessageType.SIGN_RESPONSE)
+        val account = generatedManifest.getJSONObject("account_export")
+        check(account.keys().asSequence().toSet() == setOf("bytes", "sha256"))
+        check(account.getInt("bytes") == expected.size)
+        check(account.getString("sha256") == sha256(expected))
+        val requestDescriptor = generatedManifest.getJSONObject("request")
+        check(requestDescriptor.keys().asSequence().toSet() == setOf("bytes", "sha256"))
+        check(requestDescriptor.getInt("bytes") == request.size)
+        check(requestDescriptor.getString("sha256") == sha256(request))
+        val sourceDescriptor = generatedManifest.getJSONObject("source_index")
+        check(sourceDescriptor.keys().asSequence().toSet() == setOf("bytes", "sha256"))
+        check(sourceDescriptor.getInt("bytes") == sourceIndex.size)
+        check(sourceDescriptor.getString("sha256") == sha256(sourceIndex))
+        val casesDescriptor = generatedManifest.getJSONObject("cases")
+        check(casesDescriptor.keys().asSequence().toSet() == setOf("bytes", "sha256"))
+        check(casesDescriptor.getInt("bytes") == cases.size)
+        check(casesDescriptor.getString("sha256") == sha256(cases))
         check(generatedManifest.getLong("target_amount_zat") > 0)
         check(generatedManifest.getLong("external_payment_zat") == 0L)
         check(generatedManifest.getLong("external_debit_zat") == generatedManifest.getLong("fee_zat"))
@@ -4863,6 +4943,17 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun sha256(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
         .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    private fun checkUrMessageType(type: String, expected: VaultUrMessageType) {
+        val header = "ur:$type/".toByteArray(Charsets.US_ASCII)
+        try {
+            check(NativeBridge.urMessageType(header) == expected.nativeValue) {
+                "Published UR type does not match the SDK message family"
+            }
+        } finally {
+            header.fill(0)
+        }
+    }
 
     private fun sendCameraDiagnostic(activity: E2EMainActivity) {
         var preview: Bitmap? = null
