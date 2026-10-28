@@ -40,6 +40,21 @@ viewing-only disclosure after consent/slide with no fresh OS prompt. Turning the
 setting OFF is a distinct device-credential-only authorization with no custody
 read or reusable signing authorization; actual platform prompting remains OPEN.
 
+## Experimental one-time address verification
+
+One-time address verification is an explicit Vault Settings opt-in and defaults
+to OFF. Its non-secret preference uses native presentation storage; it grants no
+custody access. Missing or unreadable state cannot enable the native policy.
+With the setting OFF, newly disclosed account QR codes omit capability bit 0x10.
+Native request validation rejects one-time address metadata before review,
+authentication or signing, even when the connected Companion still remembers
+that capability from an earlier connection. Enabling preserves the same
+transaction, receiver, nullifier, change and signature checks; it does not enable
+blind signing or one-time-note voting. Standard signing and voting remain
+available independently. Account identity, request binding and wire versions
+remain unchanged. The unconfirmed derivation-domain reservation prevents a
+formal release claim; physical acceptance is reported separately.
+
 ## Explicit wallet removal authorization
 
 Opening removal instructions or its native final confirmation does not authenticate.

@@ -27,6 +27,18 @@ while the visible/saved value stays ON. Cancellation keeps ON. A storage retry
 stays in Settings and never becomes a wallet-corruption/removal screen. See the
 [native lifetime contract](QR_TRANSPORT.md#qr-presentation-lifetime).
 
+## Experimental verification setting
+
+Settings has an **Experimental** section with **One-time address verification**,
+default OFF. Changing it needs no authentication. A successful native save
+controls new account QR disclosures; the existing same-account reconnect in
+Vizor refreshes advertised capabilities without deleting account data. Local
+OFF also refuses one-time requests from a Companion with stale capabilities,
+before review or a credential prompt. The refusal explains that the feature is
+off and offers **Open Vault Settings**. Ordinary signing and voting retain their
+existing flow. Experimental verification remains an opt-in for small-value
+attended testing rather than a formal release claim.
+
 ## Experience principles
 
 - The signer shows only what it derives locally: parsed requests, vault-derived ownership and its own state. It never shows a balance, fiat price, history, chain tip, confirmation, sync state or "latest" claim.
