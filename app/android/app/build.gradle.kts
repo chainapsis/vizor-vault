@@ -1,3 +1,4 @@
+import java.io.File
 import java.security.MessageDigest
 import java.util.Properties
 import groovy.json.JsonSlurper
@@ -337,6 +338,59 @@ abstract class GenerateE2eAssets : DefaultTask() {
     }
 }
 
+// Published protocol inputs replace producer actions only in the test lane.
+// A supplied but invalid root is an error; it never falls back to regeneration.
+val protocolStagedRoot = providers.environmentVariable("VAULT_PROTOCOL_V1_STAGED_ROOT").orNull?.let {
+    require(it.isNotBlank()) { "VAULT_PROTOCOL_V1_STAGED_ROOT is empty" }
+    file(it).canonicalFile.also { root ->
+        require(root.isDirectory && root.resolve("protocol-v1-manifest.json").isFile) {
+            "Published protocol input root or manifest is missing"
+        }
+    }
+}
+
+fun Task.usePublishedProtocolInput(family: String, suffix: String = "", destination: () -> File) {
+    val root = protocolStagedRoot ?: return
+    val manifestFile = root.resolve("protocol-v1-manifest.json")
+    val manifest = JsonSlurper().parse(manifestFile) as? Map<*, *>
+        ?: throw GradleException("Invalid published protocol manifest")
+    require(manifest["schema"] == "vizor.vault-protocol-fixtures.v1")
+    val generation = manifest["generation"] as? Map<*, *>
+        ?: throw GradleException("Missing coordinated generation record")
+    require(generation["coordinatedPass"] == true && generation["syntheticPublicMaterialOnly"] == true)
+    val families = manifest["families"] as? Map<*, *> ?: throw GradleException("Missing protocol families")
+    val runtime = families["runtimeInputs"] as? Map<*, *> ?: throw GradleException("Missing runtime inputs")
+    val base = runtime[family] as? String ?: throw GradleException("Missing runtime family: $family")
+    val relative = if (suffix.isEmpty()) base else "$base/$suffix"
+    val source = root.resolve(relative).canonicalFile
+    require(!File(relative).isAbsolute && source.toPath().startsWith(root.toPath()) && source.isDirectory) {
+        "Invalid published runtime family path"
+    }
+    val records = (manifest["files"] as? List<*>)?.map {
+        it as? Map<*, *> ?: throw GradleException("Invalid published file record")
+    }?.filter { (it["path"] as? String)?.startsWith("$relative/") == true }
+        ?: throw GradleException("Missing published file inventory")
+    require(records.isNotEmpty()) { "Published runtime family is empty: $relative" }
+    inputs.file(manifestFile)
+    inputs.dir(source)
+    // Replace Exec/doFirst producer actions instead of invoking any generator.
+    actions.clear()
+    doLast {
+        val names = records.map { record ->
+            val path = record["path"] as String
+            val input = root.resolve(path).canonicalFile
+            require(input.toPath().startsWith(source.toPath()) && input.isFile)
+            require(input.length() == (record["bytes"] as Number).toLong()) { "Published input size mismatch: $path" }
+            val digest = MessageDigest.getInstance("SHA-256").digest(input.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            require(digest == record["sha256"]) { "Published input hash mismatch: $path" }
+            input.relativeTo(source).invariantSeparatorsPath
+        }
+        project.sync { from(source) { include(names) }; into(destination()) }
+        logger.lifecycle("Copied ${names.size} published protocol inputs for $family$suffix")
+    }
+}
+
 val e2eRequestQr = layout.buildDirectory.dir("generated/e2eRequestQr")
 val e2eCompiledAccount = layout.buildDirectory.dir("generated/e2eCompiledAccount")
 val e2eNativeProducerQr = layout.buildDirectory.dir("generated/e2eNativeProducerQr")
@@ -360,10 +414,11 @@ val generateE2eNativeProducerQr = nativeProducerProfiles.map { profile ->
             e2eNativeProducerQr.get().dir(profile).asFile.absolutePath,
         )
         inputs.files(
-            rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/account-pairing.cbor"),
+            rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/account-export.cbor"),
             rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/manifest.json"),
             rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/request.cbor"),
         )
+        usePublishedProtocolInput("nativeProducerQr", profile) { e2eNativeProducerQr.get().dir(profile).asFile }
         outputs.dir(e2eNativeProducerQr.map { it.dir(profile) })
         outputs.upToDateWhen { false }
     }
@@ -390,10 +445,11 @@ val generateE2eNativeCorpusQr = nativeCorpusCases.map { case ->
             e2eNativeCorpusQr.get().dir(case).asFile.absolutePath,
         )
         inputs.files(
-            rootProject.file("../../fixtures/native-producer-roundtrip/$case/account-pairing.cbor"),
+            rootProject.file("../../fixtures/native-producer-roundtrip/$case/account-export.cbor"),
             rootProject.file("../../fixtures/native-producer-roundtrip/$case/request.cbor"),
             rootProject.file("../../fixtures/native-producer-roundtrip/$case/manifest.json"),
         )
+        usePublishedProtocolInput("nativeCorpusQr", case) { e2eNativeCorpusQr.get().dir(case).asFile }
         outputs.dir(e2eNativeCorpusQr.map { it.dir(case) })
         outputs.upToDateWhen { false }
     }
@@ -426,6 +482,7 @@ val generateE2eNativeImmediateQr = nativeImmediateCases.map { case ->
             rootProject.file("../../fixtures/native-immediate-producer/$case/review.json"),
             rootProject.file("../../fixtures/native-immediate-producer/$case/transaction.bin"),
         )
+        usePublishedProtocolInput("nativeImmediateQr", case) { e2eNativeImmediateQr.get().dir(case).asFile }
         outputs.dir(e2eNativeImmediateQr.map { it.dir(case) })
         outputs.upToDateWhen { false }
     }
@@ -436,6 +493,7 @@ val generateE2eCompiledAccount by tasks.registering(Exec::class) {
         "vault-compiled-account-fixture", e2eCompiledAccount.get().asFile.absolutePath)
     outputs.file(e2eCompiledAccount.map { it.file("compiled-account-export.cbor") })
     outputs.upToDateWhen { false }
+    usePublishedProtocolInput("compiledAccount") { e2eCompiledAccount.get().asFile }
 }
 
 val generateE2eAppFaults by tasks.registering(Exec::class) {
@@ -454,6 +512,7 @@ val generateE2eAppFaults by tasks.registering(Exec::class) {
     )
     outputs.dir(e2eAppFaults)
     outputs.upToDateWhen { false }
+    usePublishedProtocolInput("appFaults") { e2eAppFaults.get().asFile }
 }
 
 val generateE2eSigningRound by tasks.registering(Exec::class) {
@@ -474,6 +533,7 @@ val generateE2eSigningRound by tasks.registering(Exec::class) {
     inputs.dir(rootProject.file("../../crates/vault-core/tests/fixtures/governance-bip39-v1"))
     outputs.dir(e2eSigningRound)
     outputs.upToDateWhen { false }
+    usePublishedProtocolInput("signingRound") { e2eSigningRound.get().asFile }
 }
 
 val generateE2eRequestQr by tasks.registering(Exec::class) {
@@ -482,6 +542,7 @@ val generateE2eRequestQr by tasks.registering(Exec::class) {
         "vault-request-qr-fixture", e2eRequestQr.get().asFile.absolutePath)
     outputs.dir(e2eRequestQr)
     outputs.upToDateWhen { false }
+    usePublishedProtocolInput("requestQr") { e2eRequestQr.get().asFile }
 }
 
 val generateE2eReceiveQr by tasks.registering(Exec::class) {
@@ -492,6 +553,7 @@ val generateE2eReceiveQr by tasks.registering(Exec::class) {
     inputs.files(rootProject.file("../../scripts/receive-address-qr.swift"),
         rootProject.file("../../fixtures/native-vault/receive-addresses.json"))
     outputs.file(e2eRequestQr.map { it.file("receive-qr-decoded.json") })
+    usePublishedProtocolInput("requestQr") { e2eRequestQr.get().asFile }
 }
 
 val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
@@ -541,6 +603,7 @@ if (intakeBudgetE2e.get()) {
     val generateIntakeBudgetAssets by tasks.registering(GenerateIntakeBudgetAssets::class) {
         inputs.files(rootProject.file("../../crates/vault-test-host/src/intake_budget_fixture.rs"))
         output.set(layout.buildDirectory.dir("generated/intakeBudgetAssets"))
+        usePublishedProtocolInput("intakeBudgets") { output.get().asFile.resolve("intake-budgets") }
         outputs.upToDateWhen { false }
     }
     androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->
@@ -567,6 +630,7 @@ if (byteBoundaryE2e.get()) {
     val generateByteBoundaryAssets by tasks.registering(GenerateByteBoundaryAssets::class) {
         inputs.files(rootProject.file("../../crates/vault-test-host/src/byte_boundary_fixture.rs"))
         output.set(layout.buildDirectory.dir("generated/byteBoundaryAssets"))
+        usePublishedProtocolInput("byteBoundaries") { output.get().asFile.resolve("byte-boundaries") }
         outputs.upToDateWhen { false }
     }
     androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->
@@ -599,9 +663,10 @@ if (sourcePartBoundaryE2e.get()) {
         inputs.files(
             rootProject.file("../../crates/vault-test-host/src/transport_boundary_fixture.rs"),
             rootProject.file("../../crates/vault-test-host/src/ufvk_round_measurement.rs"),
-            rootProject.file("../../crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-pairing.cbor"),
+            rootProject.file("../../crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.cbor"),
         )
         output.set(layout.buildDirectory.dir("generated/sourcePartBoundaryAssets"))
+        usePublishedProtocolInput("sourcePartBoundary") { output.get().asFile.resolve("source-part-boundary") }
         outputs.upToDateWhen { false }
     }
     androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->
