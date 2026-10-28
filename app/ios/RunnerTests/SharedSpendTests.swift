@@ -2685,12 +2685,12 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertNotNil(afterWrongPrefix)
       XCTAssertEqual(reviewCalls, 1)
       XCTAssertEqual(finishCalls, 1)
-      XCTAssertEqual(redisplayCalls, 4)
-      XCTAssertEqual(redisplayDeadlines, [136, 136, 136, 136])
+      XCTAssertEqual(redisplayCalls, 5)
+      XCTAssertEqual(redisplayDeadlines, [136, 136, 136, 136, 136])
       XCTAssertFalse(coordinator.hasCleanupFault)
       XCTAssertEqual(
         events.compactMap { ($0["result"] as? [String: Any])?["code"] as? String },
-        ["resource_limit", "consensus_branch_expiry", "native"]
+        ["resource_limit", "consensus_branch_expiry", "one_time_address_verification_disabled", "native"]
       )
     }
   }
