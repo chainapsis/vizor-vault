@@ -1,3 +1,10 @@
+//! Host-only transition for retained public source artifacts.
+//!
+//! This binary reads the unreleased pre-v1 fixture envelopes only to preserve
+//! their public PCZT, proof, signature, and transaction evidence. It emits
+//! exclusively protocol-v1 account, request, and response maps and is never
+//! linked into the SDK, Vault, or Companion.
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -7,7 +14,10 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::native_vault::{VaultDraft, VaultMaterial};
-use vault_protocol::{AccountExport, Message, NetworkId, SeedFingerprint, UrMessageType};
+use vault_protocol::{
+    AccountCommitment, AccountExport, ActionSignature, Message, NetworkId, PoolId, RequestId,
+    ReviewHash, SeedFingerprint, SigningRequest, SigningResponse, UrMessageType,
+};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
 use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_protocol::consensus::{Network, Parameters};
@@ -53,12 +63,25 @@ fn currentize_native_corpus(source_root: &Path, destination: &Path) -> Result<()
     for fixture in fixtures {
         let label = fixture["fixture"].as_str().context("native fixture")?;
         let network = parse_network(fixture["network"].as_str().context("native network")?)?;
-        let account = bip39_account(network)?;
+        let (account_export, account) = bip39_account(network)?;
         let directory = target.join(label);
         remove_if_present(&directory.join("account-pairing.cbor"))?;
         fs::write(directory.join("account-export.cbor"), &account)?;
         let mut manifest = read_json(&directory.join("manifest.json"))?;
+        let request_path = directory.join("request.cbor");
+        let response_path = directory.join("response.cbor");
+        let request = decode_legacy_signing_request(
+            &fs::read(&request_path)?,
+            account_export.account_commitment,
+        )?;
+        let request_bytes = Message::SigningRequest(request.clone()).encode()?;
+        let response = decode_legacy_signing_response(&fs::read(&response_path)?, &request)?;
+        let response_bytes = Message::SigningResponse(response).encode()?;
+        fs::write(&request_path, &request_bytes)?;
+        fs::write(&response_path, &response_bytes)?;
         manifest["files"]["account"] = descriptor("account-export.cbor", &account);
+        manifest["files"]["request"] = descriptor("request.cbor", &request_bytes);
+        manifest["files"]["response"] = descriptor("response.cbor", &response_bytes);
         let manifest_object = manifest
             .as_object_mut()
             .context("native manifest object")?;
@@ -67,6 +90,7 @@ fn currentize_native_corpus(source_root: &Path, destination: &Path) -> Result<()
         manifest["account_export_derivation"] = bip39_provenance();
         manifest["account_ur_type"] = json!(UrMessageType::Account.as_str());
         manifest["request_ur_type"] = json!(UrMessageType::SignRequest.as_str());
+        manifest["response_ur_type"] = json!(UrMessageType::SignResponse.as_str());
         let manifest_bytes = pretty(&manifest)?;
         fs::write(directory.join("manifest.json"), &manifest_bytes)?;
         fixture["manifest"] = descriptor("manifest.json", &manifest_bytes);
@@ -107,6 +131,30 @@ fn currentize_approved_schedule(source_root: &Path, destination: &Path) -> Resul
         manifest["account_export_derivation"] =
             raw_seed_provenance("public raw 32-byte zero seed");
         manifest["account_ur_type"] = json!(UrMessageType::Account.as_str());
+        manifest["request_ur_type"] = json!(UrMessageType::SignRequest.as_str());
+        let nodes = manifest["nodes"]
+            .as_array_mut()
+            .context("approved schedule nodes")?;
+        for node in nodes {
+            let request_descriptor = node["single_request"]
+                .as_object_mut()
+                .context("approved schedule request descriptor")?;
+            let relative = request_descriptor["path"]
+                .as_str()
+                .context("approved schedule request path")?
+                .to_owned();
+            let path = directory.join(&relative);
+            let request = decode_legacy_signing_request(
+                &fs::read(&path)?,
+                account.account_commitment,
+            )?;
+            let bytes = Message::SigningRequest(request).encode()?;
+            fs::write(&path, &bytes)?;
+            *request_descriptor = descriptor(&relative, &bytes)
+                .as_object()
+                .context("request descriptor object")?
+                .clone();
+        }
         let manifest_bytes = pretty(&manifest)?;
         fs::write(directory.join("manifest.json"), &manifest_bytes)?;
         fixture["manifest"] = descriptor("manifest.json", &manifest_bytes);
@@ -134,7 +182,7 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
             .as_str()
             .context("governance scenario")?;
         let network = parse_network(scenario["network"].as_str().context("governance network")?)?;
-        let account = bip39_account(network)?;
+        let (_, account) = bip39_account(network)?;
         let directory = target.join(label);
         remove_if_present(&directory.join("pairing.cbor"))?;
         fs::write(directory.join("account-export.cbor"), &account)?;
@@ -220,7 +268,7 @@ fn currentize_governance_raw(source_root: &Path, destination: &Path) -> Result<(
     Ok(())
 }
 
-fn bip39_account(network: NetworkId) -> Result<Vec<u8>> {
+fn bip39_account(network: NetworkId) -> Result<(AccountExport, Vec<u8>)> {
     let mut words = [0_u16; 24];
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, network)
@@ -236,7 +284,69 @@ fn bip39_account(network: NetworkId) -> Result<Vec<u8>> {
     let account = material
         .account_export()
         .map_err(|_| anyhow::anyhow!("derive public BIP39 account"))?;
-    Ok(Message::AccountExport(account).encode()?)
+    let bytes = Message::AccountExport(account.clone()).encode()?;
+    Ok((account, bytes))
+}
+
+fn decode_legacy_signing_request(
+    bytes: &[u8],
+    expected_account: AccountCommitment,
+) -> Result<SigningRequest> {
+    let mut decoder = minicbor::Decoder::new(bytes);
+    ensure!(decoder.array()? == Some(7), "legacy signing request shape");
+    ensure!(decoder.u8()? == 1, "legacy signing request version");
+    ensure!(decoder.u8()? == 2, "legacy signing request kind");
+    let request_id = RequestId(read_fixed::<32>(&mut decoder)?);
+    let network = NetworkId::try_from(decoder.u8()?)?;
+    let account = AccountCommitment::new(read_fixed::<32>(&mut decoder)?);
+    ensure!(account == expected_account, "legacy request account differs");
+    let pczt = decoder.bytes()?.to_vec();
+    let _legacy_digest = read_fixed::<32>(&mut decoder)?;
+    ensure!(decoder.position() == bytes.len(), "legacy request trailing bytes");
+    Ok(SigningRequest::new(request_id, network, account, pczt)?)
+}
+
+fn decode_legacy_signing_response(
+    bytes: &[u8],
+    request: &SigningRequest,
+) -> Result<SigningResponse> {
+    let mut decoder = minicbor::Decoder::new(bytes);
+    ensure!(decoder.array()? == Some(7), "legacy signing response shape");
+    ensure!(decoder.u8()? == 1, "legacy signing response version");
+    ensure!(decoder.u8()? == 3, "legacy signing response kind");
+    let request_id = RequestId(read_fixed::<32>(&mut decoder)?);
+    let account = AccountCommitment::new(read_fixed::<32>(&mut decoder)?);
+    let _legacy_digest = read_fixed::<32>(&mut decoder)?;
+    let review_hash = ReviewHash::new(read_fixed::<32>(&mut decoder)?);
+    let count = decoder
+        .array()?
+        .context("legacy signing response signatures")? as usize;
+    let mut signatures = Vec::with_capacity(count);
+    for _ in 0..count {
+        ensure!(decoder.array()? == Some(3), "legacy signature shape");
+        signatures.push(ActionSignature {
+            pool: PoolId::try_from(decoder.u8()?)?,
+            action_index: decoder.u32()?,
+            signature: read_fixed::<64>(&mut decoder)?,
+        });
+    }
+    ensure!(decoder.position() == bytes.len(), "legacy response trailing bytes");
+    ensure!(request_id == request.request_id, "legacy response request differs");
+    ensure!(account == request.account_commitment, "legacy response account differs");
+    Ok(SigningResponse::new(
+        request_id,
+        account,
+        request.request_digest,
+        review_hash,
+        signatures,
+    )?)
+}
+
+fn read_fixed<const N: usize>(decoder: &mut minicbor::Decoder<'_>) -> Result<[u8; N]> {
+    decoder
+        .bytes()?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("expected {N} bytes"))
 }
 
 fn raw_seed_account(network: NetworkId, seed: &[u8]) -> Result<(AccountExport, Vec<u8>)> {
