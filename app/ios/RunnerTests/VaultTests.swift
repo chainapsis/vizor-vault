@@ -10026,12 +10026,11 @@ private struct TestAccountExport {
 
   init(_ bytes: Data) throws {
     var reader = TestCborReader(bytes)
-    guard try reader.array() == 8, try reader.unsigned() == 1,
+    guard try reader.array() == 7, try reader.unsigned() == 1,
           try reader.unsigned() == 1, [1, 2].contains(try reader.unsigned()),
           try reader.unsigned() == 0 else { throw TestPairingDecodeError.invalid }
     seedFingerprint = try reader.data()
     _ = try reader.string()
-    _ = try reader.unsigned()
     accountCommitment = try reader.data()
     try reader.finish()
     guard seedFingerprint.count == 32, accountCommitment.count == 32 else {
