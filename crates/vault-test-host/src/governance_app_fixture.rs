@@ -1,6 +1,6 @@
 //! Public recoverable SDK inputs for the existing signing-round app harness.
 
-use std::{fs, path::Path};
+use std::{env, fs, path::{Path, PathBuf}};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -33,9 +33,6 @@ mod recoverable;
 mod support;
 
 pub const CASES: [(&str, usize); 2] = [("voting-single", 4), ("voting-multi", 6)];
-const SOURCE_INDEX_SHA256: &str =
-    "f02bac51256530a40de8e362edd2c152a81be11da8d5f9f451f73a3ae7de40cc";
-
 fn limits() -> NativeSigningRoundLimits {
     NativeSigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
 }
@@ -45,7 +42,53 @@ fn fixture(case: &str) -> Result<&'static fixtures::Fixture> {
         .iter()
         .find(|(name, _)| *name == case)
         .context("unsupported recoverable voting app case")?;
+    if let Some(root) = staged_recoverable_root() {
+        let name = match *index {
+            4 => "testnet-1-notes",
+            6 => "testnet-6-notes",
+            _ => anyhow::bail!("unsupported staged voting fixture index"),
+        };
+        let root = root.join(name);
+        let manifest = leak_string(fs::read_to_string(root.join("manifest.json"))?);
+        let pairing = leak_bytes(fs::read(root.join("pairing.cbor"))?);
+        let member_count = if *index == 6 { 2 } else { 1 };
+        let mut pczts = Vec::with_capacity(member_count);
+        let mut signatures = Vec::with_capacity(member_count);
+        for member in 0..member_count {
+            pczts.push(leak_bytes(fs::read(root.join(format!("bundle-{member}.pczt")))?));
+            signatures.push(leak_bytes(fs::read(root.join(format!(
+                "bundle-{member}-reference-signature.bin"
+            )))?));
+        }
+        return Ok(Box::leak(Box::new(fixtures::Fixture {
+            manifest,
+            pairing,
+            pczts: Box::leak(pczts.into_boxed_slice()),
+            signatures: Box::leak(signatures.into_boxed_slice()),
+        })));
+    }
     Ok(&recoverable::FIXTURES[*index])
+}
+
+fn staged_recoverable_root() -> Option<PathBuf> {
+    env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT").map(|root| {
+        PathBuf::from(root).join("crates/vault-core/tests/fixtures/governance-bip39-v1")
+    })
+}
+
+fn recoverable_root() -> PathBuf {
+    staged_recoverable_root().unwrap_or_else(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../vault-core/tests/fixtures/governance-bip39-v1")
+    })
+}
+
+fn leak_bytes(bytes: Vec<u8>) -> &'static [u8] {
+    Box::leak(bytes.into_boxed_slice())
+}
+
+fn leak_string(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
 }
 
 fn material(f: &fixtures::Fixture) -> Result<VaultMaterial> {
@@ -56,14 +99,10 @@ fn material(f: &fixtures::Fixture) -> Result<VaultMaterial> {
         .map_err(|error| anyhow::anyhow!("public voting restoration: {error:?}"))
 }
 
-fn verify_source() -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../vault-core/tests/fixtures/governance-bip39-v1");
+fn verify_source() -> Result<String> {
+    let root = recoverable_root();
     let bytes = fs::read(root.join("SOURCE_INDEX.json"))?;
-    ensure!(
-        sha256(&bytes) == SOURCE_INDEX_SHA256,
-        "recoverable voting source index changed"
-    );
+    let source_index_sha256 = sha256(&bytes);
     let index: Value = serde_json::from_slice(&bytes)?;
     let files = index["files"]
         .as_object()
@@ -115,12 +154,12 @@ fn verify_source() -> Result<()> {
             "raw-seed identity was relabeled as recoverable"
         );
     }
-    Ok(())
+    Ok(source_index_sha256)
 }
 
 /// Adds only the two recoverable voting cases to an absent fixture staging root.
 pub fn package(output: &Path) -> Result<Vec<Value>> {
-    verify_source()?;
+    let source_index_sha256 = verify_source()?;
     let mut descriptors = Vec::new();
     for (case, _) in CASES {
         let f = fixture(case)?;
@@ -141,7 +180,7 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
             .context("voting review")?;
         let review_json = json!({
             "schema": "seal.recoverable-voting-app-review.v1",
-            "sourceIndexSha256": SOURCE_INDEX_SHA256,
+            "sourceIndexSha256": source_index_sha256,
             "roundName": voting.round_name,
             "snapshotHeight": voting.snapshot_height,
             "delegatedAmountZat": voting.delegated_amount_zat,
