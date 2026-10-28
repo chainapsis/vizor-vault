@@ -50,7 +50,7 @@ fn fixture(case: &str) -> Result<&'static fixtures::Fixture> {
         };
         let root = root.join(name);
         let manifest = leak_string(fs::read_to_string(root.join("manifest.json"))?);
-        let pairing = leak_bytes(fs::read(root.join("pairing.cbor"))?);
+        let pairing = leak_bytes(fs::read(root.join("account-export.cbor"))?);
         let member_count = if *index == 6 { 2 } else { 1 };
         let mut pczts = Vec::with_capacity(member_count);
         let mut signatures = Vec::with_capacity(member_count);
