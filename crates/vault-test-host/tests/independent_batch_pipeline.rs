@@ -4,6 +4,7 @@ use vault_core::{
     independent_batch::{
         IndependentBatchError, IndependentBatchPolicy, validate_independent_batch_request,
     },
+    signing_account::SigningAccountContext,
     validate_signing_request,
 };
 use vault_protocol::{
@@ -117,7 +118,7 @@ fn mainnet_and_testnet_batches_sign_and_finalize_under_exact_network_policy() {
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
         let signed = sign_independent_batch_fixture_for_seed_and_network(
             &SYNTHETIC_SENDER_SEED,
-            false,
+            true,
             network,
         )
         .unwrap();
@@ -125,12 +126,7 @@ fn mainnet_and_testnet_batches_sign_and_finalize_under_exact_network_policy() {
         assert_eq!(signed.account_export.network, network);
         assert_eq!(signed.finalized.len(), signed.request.items.len());
 
-        let account = AccountContext::from_ufvk(
-            network,
-            &signed.account_export.canonical_ufvk,
-            signed.account_export.account_commitment,
-        )
-        .unwrap();
+        let account = SigningAccountContext::from_account_export(&signed.account_export).unwrap();
         let wrong = match network {
             NetworkId::Mainnet => NetworkId::Testnet,
             NetworkId::Testnet => NetworkId::Mainnet,

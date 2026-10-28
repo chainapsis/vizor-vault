@@ -35,7 +35,8 @@ fn operation(
     let view = material
         .process_viewing_identity_with_passphrase(passphrase)
         .unwrap();
-    let account = SigningAccountContext::from_account_export(view.account_export()).unwrap();
+    let export = view.account_export().unwrap();
+    let account = SigningAccountContext::from_account_export(&export).unwrap();
     let validated = validate_spend_v2(
         SpendPolicyV2::provisional(request.network),
         request,
