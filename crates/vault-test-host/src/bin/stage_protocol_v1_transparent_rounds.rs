@@ -20,7 +20,8 @@ use vault_core::{
 };
 use vault_protocol::{
     AccountCommitment, ActionSignature, Message, NetworkId, PoolId, RequestId, ReviewHash,
-    SigningRequest, SigningResponse, UrMessageType, encode_ur_fragments,
+    SigningRequest, SigningResponse, UrMessageType, compute_account_commitment,
+    encode_ur_fragments,
     logical_manifest::{
         LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
         LogicalSigningManifest,
@@ -30,6 +31,8 @@ use vault_protocol::{
         SigningRoundResponseItem,
     },
 };
+use zcash_keys::keys::UnifiedFullViewingKey;
+use zcash_protocol::consensus::Network;
 
 const FAMILIES: [&str; 2] = [
     "fixtures/transparent-operations",
@@ -113,10 +116,10 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     let account = material
         .account_export()
         .map_err(|_| anyhow::anyhow!("{label}: derive account export"))?;
-    ensure!(
-        producer["canonical_ufvk"].as_str() == Some(account.canonical_ufvk.as_str()),
-        "{label}: producer UFVK differs from current account export"
-    );
+    let producer_ufvk = producer["canonical_ufvk"]
+        .as_str()
+        .context("producer canonical UFVK")?;
+    verify_legacy_account_provenance(label, producer, producer_ufvk, &account)?;
     let account_bytes = Message::AccountExport(account.clone()).encode()?;
 
     let legacy_request = decode_legacy_operation_request(&fs::read(source.join("request.cbor"))?)
@@ -125,9 +128,11 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         legacy_request.network == network,
         "{label}: network differs"
     );
+    let legacy_account_commitment =
+        compute_account_commitment(network, account.account_index, producer_ufvk)?;
     ensure!(
-        legacy_request.account_commitment == account.account_commitment,
-        "{label}: account commitment differs"
+        legacy_request.account_commitment == legacy_account_commitment,
+        "{label}: removed wrapper is not bound to its declared O+S+T account"
     );
     let legacy_response =
         decode_legacy_operation_response(&fs::read(source.join("response.cbor"))?)
@@ -135,6 +140,10 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     ensure!(
         legacy_response.operation_id == legacy_request.operation_id,
         "{label}: operation response identity differs"
+    );
+    ensure!(
+        legacy_response.account_commitment == legacy_account_commitment,
+        "{label}: operation response account differs"
     );
     ensure!(
         legacy_response.children.len() == legacy_request.transactions.len(),
@@ -327,12 +336,14 @@ struct LegacyOperationEdge {
 #[derive(Debug)]
 struct LegacyOperationResponse {
     operation_id: RequestId,
+    account_commitment: AccountCommitment,
     children: Vec<LegacySigningResponse>,
 }
 
 #[derive(Debug)]
 struct LegacySigningResponse {
     request_id: RequestId,
+    account_commitment: AccountCommitment,
     signatures: Vec<ActionSignature>,
 }
 
@@ -390,7 +401,7 @@ fn decode_legacy_operation_response(bytes: &[u8]) -> Result<LegacyOperationRespo
     ensure!(decoder.u8()? == 1, "legacy operation response version");
     ensure!(decoder.u8()? == 16, "legacy operation response kind");
     let operation_id = RequestId(read_fixed::<32>(&mut decoder)?);
-    let _account = read_fixed::<32>(&mut decoder)?;
+    let account_commitment = AccountCommitment::new(read_fixed::<32>(&mut decoder)?);
     let _context = read_fixed::<32>(&mut decoder)?;
     let _operation_digest = read_fixed::<32>(&mut decoder)?;
     let _aggregate_review = read_fixed::<32>(&mut decoder)?;
@@ -398,7 +409,12 @@ fn decode_legacy_operation_response(bytes: &[u8]) -> Result<LegacyOperationRespo
     ensure!((1..=2).contains(&count), "legacy operation response count");
     let mut children = Vec::with_capacity(count);
     for _ in 0..count {
-        children.push(decode_legacy_signing_response(decoder.bytes()?)?);
+        let child = decode_legacy_signing_response(decoder.bytes()?)?;
+        ensure!(
+            child.account_commitment == account_commitment,
+            "legacy child response account differs"
+        );
+        children.push(child);
     }
     ensure!(
         decoder.position() == bytes.len(),
@@ -406,6 +422,7 @@ fn decode_legacy_operation_response(bytes: &[u8]) -> Result<LegacyOperationRespo
     );
     Ok(LegacyOperationResponse {
         operation_id,
+        account_commitment,
         children,
     })
 }
@@ -416,7 +433,7 @@ fn decode_legacy_signing_response(bytes: &[u8]) -> Result<LegacySigningResponse>
     ensure!(decoder.u8()? == 1, "legacy signing response version");
     ensure!(decoder.u8()? == 3, "legacy signing response kind");
     let request_id = RequestId(read_fixed::<32>(&mut decoder)?);
-    let _account = read_fixed::<32>(&mut decoder)?;
+    let account_commitment = AccountCommitment::new(read_fixed::<32>(&mut decoder)?);
     let _request_digest = read_fixed::<32>(&mut decoder)?;
     let _review_hash = read_fixed::<32>(&mut decoder)?;
     let count = decoder.array()?;
@@ -435,8 +452,67 @@ fn decode_legacy_signing_response(bytes: &[u8]) -> Result<LegacySigningResponse>
     );
     Ok(LegacySigningResponse {
         request_id,
+        account_commitment,
         signatures,
     })
+}
+
+fn verify_legacy_account_provenance(
+    label: &str,
+    producer: &Value,
+    producer_ufvk: &str,
+    current: &vault_protocol::AccountExport,
+) -> Result<()> {
+    ensure!(
+        producer["account_index"].as_u64() == Some(u64::from(current.account_index)),
+        "{label}: producer account index differs"
+    );
+    ensure!(
+        producer["seed_fingerprint_hex"].as_str()
+            == Some(hex::encode(current.seed_fingerprint.as_bytes()).as_str()),
+        "{label}: producer seed fingerprint differs"
+    );
+
+    let params = match current.network {
+        NetworkId::Mainnet => Network::MainNetwork,
+        NetworkId::Testnet => Network::TestNetwork,
+    };
+    let legacy = UnifiedFullViewingKey::decode(&params, producer_ufvk)
+        .map_err(|error| anyhow::anyhow!("{label}: decode producer O+S+T UFVK: {error}"))?;
+    let projected = UnifiedFullViewingKey::decode(&params, &current.canonical_ufvk)
+        .map_err(|error| anyhow::anyhow!("{label}: decode current O+T UFVK: {error}"))?;
+    let legacy_orchard = legacy
+        .orchard()
+        .context("producer UFVK has no Orchard component")?;
+    let projected_orchard = projected
+        .orchard()
+        .context("current UFVK has no Orchard component")?;
+    ensure!(
+        legacy_orchard.to_bytes() == projected_orchard.to_bytes(),
+        "{label}: producer Orchard component differs"
+    );
+    let legacy_transparent: [u8; 65] = legacy
+        .transparent()
+        .context("producer UFVK has no transparent component")?
+        .serialize()
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("{label}: producer transparent key length"))?;
+    let projected_transparent: [u8; 65] = projected
+        .transparent()
+        .context("current UFVK has no transparent component")?
+        .serialize()
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("{label}: current transparent key length"))?;
+    ensure!(
+        legacy_transparent == projected_transparent,
+        "{label}: producer transparent component differs"
+    );
+    ensure!(
+        producer["transparent_account_pubkey_hex"].as_str()
+            == Some(hex::encode(projected_transparent).as_str()),
+        "{label}: producer transparent account key differs"
+    );
+    Ok(())
 }
 
 fn read_fixed<const N: usize>(decoder: &mut LegacyDecoder<'_>) -> Result<[u8; N]> {
