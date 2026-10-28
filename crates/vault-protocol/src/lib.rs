@@ -271,11 +271,6 @@ std::thread_local! {
     pub(crate) static ACTION_SIGNATURE_DROPS: std::cell::Cell<SensitiveCleanupStats> = const {
         std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
     };
-    pub(crate) static DER_SIGNATURE_DROPS: std::cell::Cell<SensitiveCleanupStats> = const {
-        std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
-    };
-    pub(crate) static DER_SIGNATURE_CONSTRUCTOR_CLEANUPS: std::cell::Cell<SensitiveCleanupStats> =
-        const { std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 }) };
     pub(crate) static UFVK_TEMP_CLEANUPS: std::cell::Cell<SensitiveCleanupStats> = const {
         std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
     };
@@ -293,24 +288,6 @@ pub(crate) fn record_pczt_constructor_cleanup(cleared: bool) {
 #[cfg(test)]
 pub(crate) fn record_action_signature_drop(cleared: bool) {
     ACTION_SIGNATURE_DROPS.with(|stats| {
-        let mut value = stats.get();
-        value.record(cleared);
-        stats.set(value);
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn record_der_signature_drop(cleared: bool) {
-    DER_SIGNATURE_DROPS.with(|stats| {
-        let mut value = stats.get();
-        value.record(cleared);
-        stats.set(value);
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn record_der_signature_constructor_cleanup(cleared: bool) {
-    DER_SIGNATURE_CONSTRUCTOR_CLEANUPS.with(|stats| {
         let mut value = stats.get();
         value.record(cleared);
         stats.set(value);
@@ -814,22 +791,6 @@ pub(crate) fn encode_signing_response<W: minicbor::encode::Write>(
         .map_err(|_| Error::CborEncode)?;
     map_codec::signatures(encoder, &value.signatures)?;
     map_codec::encode_software_version(encoder, value.software_version)
-}
-
-#[cfg(test)]
-pub(crate) fn encode_signing_response_sensitive(
-    value: &SigningResponse,
-) -> Result<Zeroizing<Vec<u8>>, Error> {
-    validate_signing_response(value)?;
-    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
-    encode_signing_response(&mut counter, value)?;
-    let measured = counter.into_writer().len();
-    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
-    encode_signing_response(&mut encoder, value)?;
-    encoder
-        .into_writer()
-        .finish()
-        .map_err(|_| Error::CborEncode)
 }
 
 fn encode_batch_request_item<W: minicbor::encode::Write>(
@@ -2128,6 +2089,10 @@ mod boundary_tests {
         }
     }
 
+    fn decode_sign_request(body: &[u8]) -> Result<Message, Error> {
+        Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), body)
+    }
+
     #[test]
     fn request_encoder_enforces_exact_source_part_boundaries() {
         let full_envelope = vec![0; MAX_ENVELOPE_BYTES];
@@ -2135,12 +2100,18 @@ mod boundary_tests {
             full_envelope.clone(),
             400,
             SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            UrMessageType::RoundRequest.as_str(),
         )
         .unwrap();
         assert_eq!(request.fragment_count(), 180);
         assert_eq!(
-            UrFragmentEncoder::from_public_envelope(full_envelope, 400, STANDARD_UR_ADMISSION,)
-                .map(|_| ()),
+            UrFragmentEncoder::from_public_envelope(
+                full_envelope,
+                400,
+                STANDARD_UR_ADMISSION,
+                UrMessageType::SignRequest.as_str(),
+            )
+            .map(|_| ()),
             Err(Error::FragmentCountLimit(180))
         );
 
@@ -2148,6 +2119,7 @@ mod boundary_tests {
             vec![0; 35_997],
             200,
             SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            UrMessageType::RoundRequest.as_str(),
         )
         .unwrap();
         assert_eq!(exact_200.fragment_count(), 180);
@@ -2156,6 +2128,7 @@ mod boundary_tests {
                 vec![0; 35_998],
                 200,
                 SIGNING_ROUND_REQUEST_UR_ADMISSION,
+                UrMessageType::RoundRequest.as_str(),
             )
             .map(|_| ()),
             Err(Error::FragmentCountLimit(181))
@@ -2172,7 +2145,7 @@ mod boundary_tests {
         fill_bounded_seen(&mut unique, MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS - 1);
         assert!(matches!(
             unique
-                .receive(&fragments[0], Duration::ZERO, Message::decode)
+                .receive(&fragments[0], Duration::ZERO, decode_sign_request)
                 .unwrap(),
             BoundedReceiveStatus::Incomplete {
                 unique_fragments: MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
@@ -2180,7 +2153,7 @@ mod boundary_tests {
             }
         ));
         assert!(matches!(
-            unique.receive(&fragments[1], Duration::from_secs(1), Message::decode),
+            unique.receive(&fragments[1], Duration::from_secs(1), decode_sign_request),
             Err(Error::UniqueFragmentLimit)
         ));
         assert!(unique.seen.is_empty());
@@ -2192,14 +2165,14 @@ mod boundary_tests {
         cumulative.cumulative_bytes =
             MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES - fragments[0].len();
         cumulative
-            .receive(&fragments[0], Duration::ZERO, Message::decode)
+            .receive(&fragments[0], Duration::ZERO, decode_sign_request)
             .unwrap();
         assert_eq!(
             cumulative.cumulative_bytes,
             MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES
         );
         assert!(matches!(
-            cumulative.receive(&fragments[0], Duration::from_secs(1), Message::decode),
+            cumulative.receive(&fragments[0], Duration::from_secs(1), decode_sign_request,),
             Err(Error::CumulativeByteLimit)
         ));
         assert_eq!(cumulative.cumulative_bytes, 0);

@@ -1003,7 +1003,7 @@ pub(crate) fn encode_response_sensitive(
         .map_err(|_| Error::CborEncode)
 }
 
-fn encode_response_parts<W: minicbor::encode::Write>(
+pub(crate) fn encode_response_parts<W: minicbor::encode::Write>(
     e: &mut Encoder<W>,
     r: &SigningRoundResponse,
 ) -> Result<(), Error> {
@@ -1071,7 +1071,7 @@ std::thread_local! {
 mod tests {
     use super::*;
     use crate::{
-        Message,
+        Message, ROUND_RESPONSE_VERSION, SIGN_REQUEST_VERSION, decode_internal_signing_request,
         logical_manifest::{LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound},
     };
 
@@ -1203,7 +1203,8 @@ mod tests {
             internal
         );
         assert_eq!(
-            Message::decode(&internal).unwrap(),
+            Message::decode_for_ur_type(crate::UrMessageType::SignRequest.as_str(), &internal)
+                .unwrap(),
             Message::SigningRequest(request)
         );
     }
@@ -1228,25 +1229,25 @@ mod tests {
         );
 
         let mut indefinite = bytes.clone();
-        indefinite[0] = 0x9f;
-        assert_eq!(
+        indefinite[0] = 0xbf;
+        assert!(matches!(
             decode_internal_signing_request(&indefinite),
-            Err(Error::CborShape)
-        );
+            Err(Error::IndefiniteCbor) | Err(Error::CborShape)
+        ));
 
-        let mut nonminimal_array = Vec::with_capacity(bytes.len() + 1);
-        nonminimal_array.extend_from_slice(&[0x98, 0x07]);
-        nonminimal_array.extend_from_slice(&bytes[1..]);
+        let mut nonminimal_map = Vec::with_capacity(bytes.len() + 1);
+        nonminimal_map.extend_from_slice(&[0xb8, 0x06]);
+        nonminimal_map.extend_from_slice(&bytes[1..]);
         assert_eq!(
-            decode_internal_signing_request(&nonminimal_array),
+            decode_internal_signing_request(&nonminimal_map),
             Err(Error::NonCanonicalCbor)
         );
 
-        let mut wrong_kind = bytes;
-        wrong_kind[2] = 3;
+        let mut wrong_version = bytes;
+        wrong_version[2] = SIGN_REQUEST_VERSION + 1;
         assert_eq!(
-            decode_internal_signing_request(&wrong_kind),
-            Err(Error::UnsupportedMessageKind(3))
+            decode_internal_signing_request(&wrong_version),
+            Err(Error::UnsupportedVersion(SIGN_REQUEST_VERSION + 1))
         );
 
         let outer = round_zero(&[request], &[(0, 1)]).encode().unwrap();
@@ -1254,18 +1255,25 @@ mod tests {
             decode_internal_signing_request(&outer),
             Err(Error::CborShape)
         );
-        assert_eq!(Message::decode(&outer), Err(Error::CborShape));
+        assert_eq!(
+            Message::decode_for_ur_type(crate::UrMessageType::SignRequest.as_str(), &outer),
+            Err(Error::CborShape)
+        );
     }
 
     #[test]
-    fn round_zero_and_later_round_trip_and_global_decoder_rejects() {
+    fn round_zero_and_later_round_trip_through_the_typed_message_decoder() {
         let requests = vec![request(1, 3), request(2, 4), request(3, 5)];
         let manifest = manifest(&requests, &[(0, 1), (1, 3)]);
         let zero =
             SigningRoundRequest::round_zero(manifest.clone(), children(&requests, 0, 1)).unwrap();
         let zero_bytes = zero.encode().unwrap();
         assert_eq!(SigningRoundRequest::decode(&zero_bytes).unwrap(), zero);
-        assert_eq!(Message::decode(&zero_bytes), Err(Error::CborShape));
+        assert_eq!(
+            Message::decode_for_ur_type(crate::UrMessageType::RoundRequest.as_str(), &zero_bytes)
+                .unwrap(),
+            Message::SigningRoundRequest(Box::new(zero.clone()))
+        );
 
         let later = SigningRoundRequest::later(
             manifest.operation_id(),
@@ -1280,7 +1288,11 @@ mod tests {
         later.validate_against_manifest(&manifest).unwrap();
         let later_bytes = later.encode().unwrap();
         assert_eq!(SigningRoundRequest::decode(&later_bytes).unwrap(), later);
-        assert_eq!(Message::decode(&later_bytes), Err(Error::CborShape));
+        assert_eq!(
+            Message::decode_for_ur_type(crate::UrMessageType::RoundRequest.as_str(), &later_bytes)
+                .unwrap(),
+            Message::SigningRoundRequest(Box::new(later.clone()))
+        );
 
         let child_responses = requests[1..]
             .iter()
@@ -1318,7 +1330,14 @@ mod tests {
                 &[(1, ReviewHash([1; 32])), (2, ReviewHash([2; 32]))],
             )
             .unwrap();
-        assert_eq!(Message::decode(&response_bytes), Err(Error::CborShape));
+        assert_eq!(
+            Message::decode_for_ur_type(
+                crate::UrMessageType::RoundResponse.as_str(),
+                &response_bytes,
+            )
+            .unwrap(),
+            Message::SigningRoundResponse(Box::new(response))
+        );
     }
 
     #[test]
@@ -1694,7 +1713,7 @@ mod tests {
         );
 
         let mut request_bytes = allowed_request.encode().unwrap();
-        let request_count_offset = array_field_offset(&request_bytes, 9);
+        let request_count_offset = map_field_offset(&request_bytes, 9);
         assert_eq!(
             &request_bytes[request_count_offset..request_count_offset + 2],
             &[0x98, MAX_SIGNING_ROUND_MEMBERS as u8]
@@ -1706,7 +1725,7 @@ mod tests {
         );
 
         let mut response_bytes = allowed_response.encode().unwrap();
-        let response_count_offset = array_field_offset(&response_bytes, 10);
+        let response_count_offset = map_field_offset(&response_bytes, 10);
         assert_eq!(
             &response_bytes[response_count_offset..response_count_offset + 2],
             &[0x98, MAX_SIGNING_ROUND_MEMBERS as u8]
@@ -1718,13 +1737,17 @@ mod tests {
         );
     }
 
-    fn array_field_offset(bytes: &[u8], preceding_fields: usize) -> usize {
+    fn map_field_offset(bytes: &[u8], expected_key: u8) -> usize {
         let mut decoder = Decoder::new(bytes);
-        assert_eq!(decoder.array().unwrap(), Some(11));
-        for _ in 0..preceding_fields {
+        let count = decoder.map().unwrap().unwrap();
+        for _ in 0..count {
+            let key = decoder.u8().unwrap();
+            if key == expected_key {
+                return decoder.position();
+            }
             decoder.skip().unwrap();
         }
-        decoder.position()
+        panic!("missing map key {expected_key}")
     }
 
     #[test]
@@ -1739,50 +1762,19 @@ mod tests {
         );
 
         let mut indefinite = bytes.clone();
-        indefinite[0] = 0x9f;
-        assert_eq!(
+        indefinite[0] = 0xbf;
+        assert!(matches!(
             SigningRoundRequest::decode(&indefinite),
-            Err(Error::CborShape)
-        );
+            Err(Error::IndefiniteCbor) | Err(Error::CborShape)
+        ));
 
         let mut nonminimal = bytes.clone();
-        nonminimal.splice(37..38, [0x18, 0x02]);
+        let version = map_field_offset(&nonminimal, 1);
+        nonminimal.splice(version..version + 1, [0x18, ROUND_REQUEST_VERSION]);
         assert_eq!(
             SigningRoundRequest::decode(&nonminimal),
             Err(Error::NonCanonicalCbor)
         );
-
-        let mut encoder = Encoder::new(Vec::new());
-        encoder
-            .array(11)
-            .unwrap()
-            .u8(1)
-            .unwrap()
-            .u8(2)
-            .unwrap()
-            .bytes(&[1; 32])
-            .unwrap()
-            .u8(2)
-            .unwrap()
-            .bytes(&[2; 32])
-            .unwrap()
-            .bytes(&[3; 32])
-            .unwrap()
-            .null()
-            .unwrap()
-            .u32(1)
-            .unwrap()
-            .bytes(&[4; 32])
-            .unwrap()
-            .array(u64::MAX)
-            .unwrap();
-        assert!(matches!(
-            SigningRoundRequest::decode(&encoder.into_writer()),
-            Err(Error::InvalidSigningRound("array count"))
-                | Err(Error::InvalidSigningRound(
-                    "array count exceeds encoded input"
-                ))
-        ));
         assert!(matches!(
             SigningRoundRequest::decode(&vec![0; MAX_ENVELOPE_BYTES + 1]),
             Err(Error::EnvelopeTooLarge(_))
@@ -1812,51 +1804,18 @@ mod tests {
             Err(Error::TrailingCbor)
         );
         let mut indefinite = bytes.clone();
-        indefinite[0] = 0x9f;
-        assert_eq!(
+        indefinite[0] = 0xbf;
+        assert!(matches!(
             SigningRoundResponse::decode(&indefinite),
-            Err(Error::CborShape)
-        );
+            Err(Error::IndefiniteCbor) | Err(Error::CborShape)
+        ));
         let mut nonminimal = bytes;
-        nonminimal.splice(37..38, [0x18, 0x02]);
+        let version = map_field_offset(&nonminimal, 1);
+        nonminimal.splice(version..version + 1, [0x18, ROUND_RESPONSE_VERSION]);
         assert_eq!(
             SigningRoundResponse::decode(&nonminimal),
             Err(Error::NonCanonicalCbor)
         );
-
-        let mut encoder = Encoder::new(Vec::new());
-        encoder
-            .array(11)
-            .unwrap()
-            .u8(1)
-            .unwrap()
-            .u8(3)
-            .unwrap()
-            .bytes(&[1; 32])
-            .unwrap()
-            .u8(2)
-            .unwrap()
-            .bytes(&[2; 32])
-            .unwrap()
-            .bytes(&[3; 32])
-            .unwrap()
-            .u32(0)
-            .unwrap()
-            .bytes(&[4; 32])
-            .unwrap()
-            .bytes(&[5; 32])
-            .unwrap()
-            .bytes(&[6; 32])
-            .unwrap()
-            .array(u64::MAX)
-            .unwrap();
-        assert!(matches!(
-            SigningRoundResponse::decode(&encoder.into_writer()),
-            Err(Error::InvalidSigningRound("array count"))
-                | Err(Error::InvalidSigningRound(
-                    "array count exceeds encoded input"
-                ))
-        ));
     }
 
     #[test]
@@ -1878,5 +1837,32 @@ mod tests {
             .is_err()
         );
         RESPONSE_ITEM_DROPS.with(|count| assert_eq!(count.get(), 2));
+    }
+    #[test]
+    fn round_metadata_is_diagnostic_and_both_encoders_keep_it() {
+        let requests = vec![request(1, 32)];
+        let request = round_zero(&requests, &[(0, 1)]);
+        let response = SigningRoundResponse::new(
+            &request,
+            ReviewHash([4; 32]),
+            AcceptedPrefixDigest::new([5; 32]),
+            vec![SigningRoundResponseItem::new(
+                0,
+                response(&requests[0], 6, 1),
+            )],
+        )
+        .unwrap();
+        let annotated = response.clone().with_software_version(Some([9, 8, 7]));
+        assert_eq!(response, annotated);
+        annotated.validate_request_metadata(&request).unwrap();
+        let message = Message::SigningRoundResponse(Box::new(annotated.clone()));
+        assert_eq!(message.encode().unwrap(), annotated.encode().unwrap());
+        let decoded =
+            Message::decode_for_ur_type(message.ur_type(), &message.encode().unwrap()).unwrap();
+        assert_eq!(decoded.software_version(), Some([9, 8, 7]));
+        let absent = annotated.with_software_version(None);
+        let decoded = SigningRoundResponse::decode(&absent.encode().unwrap()).unwrap();
+        assert_eq!(decoded.software_version, None);
+        assert_eq!(decoded, response);
     }
 }

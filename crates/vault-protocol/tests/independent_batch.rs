@@ -55,7 +55,10 @@ fn canonical_batch_messages_round_trip_with_frozen_bindings() {
     assert_eq!(request.total_debit_zat, 330_003);
     let request_message = Message::IndependentBatchRequest(request.clone());
     let request_wire = request_message.encode().unwrap();
-    assert_eq!(Message::decode(&request_wire).unwrap(), request_message);
+    assert_eq!(
+        Message::decode_for_ur_type(UrMessageType::BatchRequest.as_str(), &request_wire).unwrap(),
+        request_message,
+    );
     let fragments = encode_ur_fragments(&request_message).unwrap();
     let mut reassembler = UrReassembler::new();
     let mut complete = None;
@@ -72,7 +75,10 @@ fn canonical_batch_messages_round_trip_with_frozen_bindings() {
     let response = IndependentBatchResponse::new(&request, response_items(&request)).unwrap();
     let response_message = Message::IndependentBatchResponse(response.clone());
     let response_wire = response_message.encode().unwrap();
-    assert_eq!(Message::decode(&response_wire).unwrap(), response_message);
+    assert_eq!(
+        Message::decode_for_ur_type(UrMessageType::BatchResponse.as_str(), &response_wire).unwrap(),
+        response_message,
+    );
     response.verify_binding(&request).unwrap();
 
     assert_eq!(

@@ -253,28 +253,7 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
             }
             digest(e, 10, r.round_digest.as_bytes())?;
         }
-        Message::SigningRoundResponse(r) => {
-            start(e, 10, ROUND_RESPONSE_VERSION)?;
-            digest(e, 2, r.operation_id.as_bytes())?;
-            uint(e, 3, r.network as u64)?;
-            digest(e, 4, r.account_commitment.as_bytes())?;
-            digest(e, 5, r.manifest_digest.as_bytes())?;
-            uint(e, 6, r.round_index.into())?;
-            digest(e, 7, r.round_digest.as_bytes())?;
-            digest(e, 8, r.aggregate_review_hash.as_bytes())?;
-            digest(e, 9, r.accepted_prefix_digest.as_bytes())?;
-            key(e, 10)?;
-            enc!(e.array(r.children.len() as u64));
-            for child in &r.children {
-                enc!(e.map(5));
-                uint(e, 1, child.global_ordinal.into())?;
-                digest(e, 2, child.response.request_id.as_bytes())?;
-                digest(e, 3, child.response.request_digest.as_bytes())?;
-                digest(e, 4, child.response.review_hash.as_bytes())?;
-                key(e, 5)?;
-                signatures(e, &child.response.signatures)?;
-            }
-        }
+        Message::SigningRoundResponse(r) => crate::signing_round::encode_response_parts(e, r)?,
     }
     Ok(())
 }
@@ -309,18 +288,27 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                     .map_err(|_| Error::CborDecode)?
                     .to_owned(),
             )?;
-            if a.account_commitment.0 != fixed(&f, 6)? {
-                return Err(Error::AccountCommitmentMismatch);
-            }
-            if let Some(value) = f.get(20) {
-                a.software_version = Some(software(value)?);
-            }
-            if let Some(value) = f.get(21) {
-                let name = Decoder::new(value).str().map_err(|_| Error::CborDecode)?;
-                if name.len() > 64 {
-                    return Err(Error::ResourceLimit);
+            let checked = (|| {
+                if a.account_commitment.0 != fixed(&f, 6)? {
+                    return Err(Error::AccountCommitmentMismatch);
                 }
-                a.display_name = Some(name.to_owned());
+                if let Some(value) = f.get(20) {
+                    a.software_version = Some(software(value)?);
+                }
+                if let Some(value) = f.get(21) {
+                    let name = Decoder::new(value).str().map_err(|_| Error::CborDecode)?;
+                    if name.len() > 64 {
+                        return Err(Error::ResourceLimit);
+                    }
+                    a.display_name = Some(name.to_owned());
+                }
+                Ok(())
+            })();
+            if let Err(error) = checked {
+                a.canonical_ufvk.zeroize();
+                #[cfg(test)]
+                record_ufvk_temp_cleanup(a.canonical_ufvk.is_empty());
+                return Err(error);
             }
             Ok(Message::AccountExport(a))
         }
