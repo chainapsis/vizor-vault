@@ -123,11 +123,20 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     let legacy_account = decode_legacy_account_export(&fs::read(source.join("account.cbor"))?)
         .with_context(|| format!("{label}: decode retained account envelope"))?;
     ensure!(
-        legacy_account.network == network
-            && legacy_account.account_index == account.account_index
-            && legacy_account.seed_fingerprint == account.seed_fingerprint
-            && legacy_account.canonical_ufvk == producer_ufvk,
-        "{label}: retained account envelope differs from declared provenance"
+        legacy_account.network == network,
+        "{label}: retained account envelope network differs"
+    );
+    ensure!(
+        legacy_account.account_index == account.account_index,
+        "{label}: retained account envelope index differs"
+    );
+    ensure!(
+        legacy_account.seed_fingerprint == account.seed_fingerprint,
+        "{label}: retained account envelope fingerprint differs"
+    );
+    ensure!(
+        legacy_account.canonical_ufvk == account.canonical_ufvk,
+        "{label}: retained account envelope O+T UFVK differs"
     );
     ensure!(
         legacy_account.account_commitment == account.account_commitment,
