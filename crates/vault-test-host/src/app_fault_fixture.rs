@@ -213,6 +213,10 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
     let maximum_frames = frames_for_raw_envelope(&maximum, UrMessageType::SignRequest.as_str())?;
     let maximum_error = reassembly_error(&maximum_frames)?;
+    ensure!(
+        maximum_error == ProtocolError::TrailingCbor,
+        "maximum envelope failed unexpectedly: {maximum_error:?}"
+    );
     signer_cases.push(write_case(
         destination,
         "signer",
@@ -221,11 +225,11 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         maximum_frames,
         None,
         "raw-envelope",
-        "rejected-at-fragment-preflight",
+        "rejected-after-complete-reassembly",
         "not-admitted-through-static-app-fixture",
         true,
         json!({
-            "expectedStage": "seal_protocol UR fragment preflight",
+            "expectedStage": "seal_protocol message decode",
             "observedError": format!("{maximum_error:?}"),
             "boundary": "exactly MAX_ENVELOPE_BYTES",
         }),
@@ -236,7 +240,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let over_maximum_frames =
         frames_for_raw_envelope(&over_maximum, UrMessageType::SignRequest.as_str())?;
     let over_maximum_error = reassembly_error(&over_maximum_frames)?;
-    let claimed_payload_length = u32::try_from(cbor_byte_string(&over_maximum)?.len())?;
+    let claimed_payload_length = u32::try_from(over_maximum.len())?;
     ensure!(
         over_maximum_error == ProtocolError::ClaimedMessageLength(claimed_payload_length),
         "over-maximum envelope failed unexpectedly: {over_maximum_error:?}"
@@ -1310,11 +1314,10 @@ fn frames_for_message(message: &Message) -> Result<Vec<String>> {
 }
 
 fn frames_for_raw_envelope(envelope: &[u8], ur_type: &str) -> Result<Vec<String>> {
-    let payload = cbor_byte_string(envelope)?;
-    if payload.len() <= FRAGMENT_DATA_BYTES {
-        return Ok(vec![ur::encode(&payload, ur_type)]);
+    if envelope.len() <= FRAGMENT_DATA_BYTES {
+        return Ok(vec![ur::encode(envelope, ur_type)]);
     }
-    let mut encoder = ur::Encoder::new(&payload, FRAGMENT_DATA_BYTES, ur_type)
+    let mut encoder = ur::Encoder::new(envelope, FRAGMENT_DATA_BYTES, ur_type)
         .map_err(|error| anyhow::anyhow!("create UR encoder: {error:?}"))?;
     let count = encoder.fragment_count();
     ensure!(
@@ -1328,26 +1331,6 @@ fn frames_for_raw_envelope(envelope: &[u8], ur_type: &str) -> Result<Vec<String>
                 .map_err(|error| anyhow::anyhow!("encode UR fragment: {error:?}"))
         })
         .collect()
-}
-
-fn cbor_byte_string(bytes: &[u8]) -> Result<Vec<u8>> {
-    let length = bytes.len();
-    let mut encoded = Vec::with_capacity(length + 5);
-    match length {
-        0..=23 => encoded.push(0x40 | length as u8),
-        24..=0xff => encoded.extend_from_slice(&[0x58, length as u8]),
-        0x100..=0xffff => {
-            encoded.push(0x59);
-            encoded.extend_from_slice(&(length as u16).to_be_bytes());
-        }
-        _ if u32::try_from(length).is_ok() => {
-            encoded.push(0x5a);
-            encoded.extend_from_slice(&(length as u32).to_be_bytes());
-        }
-        _ => bail!("fixture envelope is too large for canonical CBOR"),
-    }
-    encoded.extend_from_slice(bytes);
-    Ok(encoded)
 }
 
 fn reassembly_error(frames: &[String]) -> Result<ProtocolError> {

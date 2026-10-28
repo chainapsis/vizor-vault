@@ -168,7 +168,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
             expected_packet_category: "resource_limit",
             protocol_terminal: Some(format!(
                 "{:?}",
-                Error::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1)
+                Error::ClaimedMessageLength((MAX_ENVELOPE_BYTES + 1) as u32)
             )),
             expected_review: None,
             source_relation: "synthetic version-only sign-request map one byte above the cap",
@@ -408,7 +408,7 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
         "{} exceeds cumulative cap",
         carrier.id
     );
-    let ur_payload = cbor_byte_string(&carrier.payload)?;
+    let ur_payload = &carrier.payload;
     Ok(json!({
         "id": carrier.id,
         "frames": frames_path,
@@ -439,9 +439,8 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
 }
 
 fn frames_for_raw_envelope(envelope: &[u8], fragment_data_bytes: usize) -> Result<Vec<String>> {
-    let payload = cbor_byte_string(envelope)?;
     let mut encoder = ur::Encoder::new(
-        &payload,
+        envelope,
         fragment_data_bytes,
         UrMessageType::SignRequest.as_str(),
     )
@@ -469,25 +468,6 @@ fn reassemble(frames: &[String]) -> Result<Message, Error> {
         }
     }
     Err(Error::InvalidUrFraming)
-}
-
-fn cbor_byte_string(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut encoded = Vec::with_capacity(bytes.len() + 5);
-    match bytes.len() {
-        0..=23 => encoded.push(0x40 | bytes.len() as u8),
-        24..=0xff => encoded.extend_from_slice(&[0x58, bytes.len() as u8]),
-        0x100..=0xffff => {
-            encoded.push(0x59);
-            encoded.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
-        }
-        length if u32::try_from(length).is_ok() => {
-            encoded.push(0x5a);
-            encoded.extend_from_slice(&(length as u32).to_be_bytes());
-        }
-        _ => bail!("fixture envelope is too large for canonical CBOR"),
-    }
-    encoded.extend_from_slice(bytes);
-    Ok(encoded)
 }
 
 fn digest_hex(bytes: &[u8]) -> String {
