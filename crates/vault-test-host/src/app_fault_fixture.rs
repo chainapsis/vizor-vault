@@ -189,10 +189,8 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     )?);
 
     let malformed = vec![0xa1, 0x01, 0x01];
-    let malformed_frames = frames_for_raw_envelope(
-        &malformed,
-        UrMessageType::SignRequest.as_str(),
-    )?;
+    let malformed_frames =
+        frames_for_raw_envelope(&malformed, UrMessageType::SignRequest.as_str())?;
     let malformed_error = reassembly_error(&malformed_frames)?;
     signer_cases.push(write_case(
         destination,
@@ -213,10 +211,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
 
     let mut maximum = vec![0_u8; MAX_ENVELOPE_BYTES];
     maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
-    let maximum_frames = frames_for_raw_envelope(
-        &maximum,
-        UrMessageType::SignRequest.as_str(),
-    )?;
+    let maximum_frames = frames_for_raw_envelope(&maximum, UrMessageType::SignRequest.as_str())?;
     let maximum_error = reassembly_error(&maximum_frames)?;
     signer_cases.push(write_case(
         destination,
@@ -238,10 +233,8 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
 
     let mut over_maximum = vec![0_u8; MAX_ENVELOPE_BYTES + 1];
     over_maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
-    let over_maximum_frames = frames_for_raw_envelope(
-        &over_maximum,
-        UrMessageType::SignRequest.as_str(),
-    )?;
+    let over_maximum_frames =
+        frames_for_raw_envelope(&over_maximum, UrMessageType::SignRequest.as_str())?;
     let over_maximum_error = reassembly_error(&over_maximum_frames)?;
     ensure!(
         over_maximum_error == ProtocolError::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1),
@@ -1021,11 +1014,7 @@ fn write_return_artifact(
     let message = Message::SigningResponse(response.clone());
     let payload = message.encode()?;
     ensure!(
-        decode_canonical(
-            &payload,
-            vault_protocol::UrMessageType::SignResponse,
-            name,
-        )? == message,
+        decode_canonical(&payload, vault_protocol::UrMessageType::SignResponse, name,)? == message,
         "{name} typed round trip differs"
     );
     let frames = frames_for_message(&message)?;
@@ -1156,7 +1145,8 @@ fn donor_response_signature(bytes: &[u8], index: usize) -> Result<ActionSignatur
         bytes,
         vault_protocol::UrMessageType::SignResponse,
         "donor response",
-    )? else {
+    )?
+    else {
         bail!("donor response has the wrong kind")
     };
     response
@@ -1172,10 +1162,17 @@ fn current_fixture(profile: NativeProducerProfile) -> Result<CurrentFixture> {
 
     let response_bytes = frozen_response(profile)?;
     verify_response(profile, response_bytes)?;
-    let Message::SigningResponse(response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), response_bytes)? else {
+    let Message::SigningResponse(response) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignResponse.as_str(),
+        response_bytes,
+    )?
+    else {
         bail!("{} frozen response has the wrong kind", profile.label());
     };
-    let pairing = match Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), profile.account_export_bytes())? {
+    let pairing = match Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::Account.as_str(),
+        profile.account_export_bytes(),
+    )? {
         Message::AccountExport(pairing) => pairing,
         _ => bail!("{} pairing has the wrong kind", profile.label()),
     };
@@ -1202,7 +1199,10 @@ fn write_response_case(
     details: Value,
 ) -> Result<Value> {
     verify_response(profile, payload)?;
-    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), payload)?;
+    let message = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignResponse.as_str(),
+        payload,
+    )?;
     let Message::SigningResponse(response) = message else {
         bail!("{name} is not an ordinary response");
     };
@@ -1544,7 +1544,11 @@ mod tests {
 
         let mut wrong_account = frozen_a_file_inputs();
         let request_bytes = fs::read(&wrong_account.request.path).unwrap();
-        let Message::SigningRequest(request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &request_bytes).unwrap() else {
+        let Message::SigningRequest(request) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignRequest.as_str(),
+            &request_bytes,
+        )
+        .unwrap() else {
             panic!("frozen A request has the wrong kind")
         };
         let request = SigningRequest::new(
@@ -1595,11 +1599,8 @@ mod tests {
 
         let mut maximum = vec![0_u8; MAX_ENVELOPE_BYTES];
         maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
-        let maximum_frames = frames_for_raw_envelope(
-            &maximum,
-            UrMessageType::SignRequest.as_str(),
-        )
-        .unwrap();
+        let maximum_frames =
+            frames_for_raw_envelope(&maximum, UrMessageType::SignRequest.as_str()).unwrap();
         let maximum_error = reassembly_error(&maximum_frames).unwrap();
         assert_ne!(
             maximum_error,
@@ -1616,11 +1617,8 @@ mod tests {
         over_maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
         assert_eq!(
             reassembly_error(
-                &frames_for_raw_envelope(
-                    &over_maximum,
-                    UrMessageType::SignRequest.as_str(),
-                )
-                .unwrap(),
+                &frames_for_raw_envelope(&over_maximum, UrMessageType::SignRequest.as_str(),)
+                    .unwrap(),
             )
             .unwrap(),
             ProtocolError::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1)
@@ -1688,7 +1686,11 @@ mod tests {
 
     fn decode_response_file(path: &Path) -> SigningResponse {
         let bytes = fs::read(path).unwrap();
-        let Message::SigningResponse(response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), &bytes).unwrap() else {
+        let Message::SigningResponse(response) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignResponse.as_str(),
+            &bytes,
+        )
+        .unwrap() else {
             panic!("generated response has the wrong kind")
         };
         assert_eq!(

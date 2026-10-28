@@ -718,7 +718,8 @@ fn verify_mobile_response_bytes(bytes: &[u8], vault: bool) -> Result<()> {
 }
 
 fn verify_response_bytes(bytes: &[u8], vault_network: Option<NetworkId>) -> Result<()> {
-    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), bytes)?;
+    let message =
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), bytes)?;
     if message.encode()? != bytes {
         bail!("response must be canonical");
     }
@@ -751,7 +752,11 @@ fn verify_response_bytes(bytes: &[u8], vault_network: Option<NetworkId>) -> Resu
             include_bytes!("../../../fixtures/ordinary-send/proven.pczt"),
         ),
     };
-    let Message::SigningRequest(request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), request_bytes)? else {
+    let Message::SigningRequest(request) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignRequest.as_str(),
+        request_bytes,
+    )?
+    else {
         bail!("invalid request fixture");
     };
     let manifest: serde_json::Value = serde_json::from_slice(manifest_bytes)?;
@@ -976,6 +981,7 @@ fn generate(destination: PathBuf) -> Result<()> {
         request_digest: signed.response.request_digest,
         review_hash: signed.response.review_hash,
         signatures: foreign_bound_response.signatures,
+        software_version: signed.response.software_version,
     };
     let foreign_error = verify_and_finalize(
         &fixture.proven_pczt,
@@ -1281,8 +1287,11 @@ fn generate(destination: PathBuf) -> Result<()> {
         .rposition(|window| window == signed.request.request_digest.as_bytes())
         .context("request digest bytes occur in canonical request wire")?;
     digest_wire[digest_offset] ^= 1;
-    let digest_decode_error = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &digest_wire)
-        .expect_err("incorrect digest wire must fail protocol decoding");
+    let digest_decode_error = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignRequest.as_str(),
+        &digest_wire,
+    )
+    .expect_err("incorrect digest wire must fail protocol decoding");
     let digest_descriptor = json!({
         "name": "incorrect-request-digest",
         "malformed_request_artifact": "negative/incorrect-request-digest.cbor",

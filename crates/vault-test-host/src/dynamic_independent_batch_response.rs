@@ -6,8 +6,9 @@ use anyhow::{Context, Result, ensure};
 use pczt::{Pczt, roles::redactor::Redactor};
 use serde_json::json;
 use vault_core::{
-    AccountContext, Policy,
+    Policy,
     independent_batch::{IndependentBatchPolicy, validate_independent_batch_request},
+    signing_account::SigningAccountContext,
     validate_signing_request,
 };
 use vault_protocol::{Message, NetworkId, ReceiveStatus, SigningRequest, UrReassembler};
@@ -33,7 +34,11 @@ pub fn verify_dynamic_captured_independent_batch_response(
     response_path: &Path,
 ) -> Result<serde_json::Value> {
     let account_bytes = read_bounded(account_path, MAX_ACCOUNT_EXPORT_BYTES, "account export")?;
-    let Message::AccountExport(account) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &account_bytes)? else {
+    let Message::AccountExport(account) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::Account.as_str(),
+        &account_bytes,
+    )?
+    else {
         anyhow::bail!("captured account export is invalid")
     };
     let request_bytes = read_bounded(
@@ -97,15 +102,15 @@ pub fn verify_dynamic_captured_independent_batch_response(
     );
 
     let response_bytes = read_captured_response(response_path)?;
-    let Message::IndependentBatchResponse(response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchResponse.as_str(), &response_bytes)? else {
+    let Message::IndependentBatchResponse(response) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::BatchResponse.as_str(),
+        &response_bytes,
+    )?
+    else {
         anyhow::bail!("captured message is not an independent batch response")
     };
     response.verify_binding(&request)?;
-    let context = AccountContext::from_ufvk(
-        account.network,
-        &account.canonical_ufvk,
-        account.account_commitment,
-    )?;
+    let context = SigningAccountContext::from_account_export(&account)?;
     let validated = validate_independent_batch_request(
         IndependentBatchPolicy::bounded(NetworkId::Testnet),
         &request,
@@ -164,9 +169,12 @@ pub fn verify_dynamic_captured_independent_batch_response(
             item.pczt().to_vec(),
         )
         .with_context(|| format!("rebuild immutable batch item {index}"))?;
-        let ordinary_validated =
-            validate_signing_request(Policy::nu6_3(request.network), &ordinary, &context)
-                .with_context(|| format!("validate immutable batch item {index}"))?;
+        let ordinary_validated = validate_signing_request(
+            Policy::nu6_3(request.network),
+            &ordinary,
+            context.account_context(),
+        )
+        .with_context(|| format!("validate immutable batch item {index}"))?;
         ensure!(
             ordinary.request_digest == item.request_digest
                 && ordinary_validated.review_hash() == &item.review_hash

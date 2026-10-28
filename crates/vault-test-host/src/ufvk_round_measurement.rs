@@ -30,13 +30,13 @@ use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use vault_core::{
     AccountContext,
     native_vault::VaultDraft,
+    signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningRoundLimits},
     spend_v2::{SpendPolicyV2, preflight_spend_v2},
-    signing_account::SigningAccountContext,
 };
 use vault_protocol::{
-    AccountExport, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES,
-    MAX_SEQUENCE_NUMBER, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS,
+    AccountExport, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, MAX_SEQUENCE_NUMBER,
+    MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS,
     MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES, MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
     MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
     MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, RequestId, SeedFingerprint, SigningRequest,
@@ -167,7 +167,8 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
     let pairing = reference_account;
     let message = Message::AccountExport(pairing.clone());
     let bytes = message.encode()?;
-    let decoded = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &bytes)?;
+    let decoded =
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &bytes)?;
     ensure!(
         decoded == message && decoded.encode()? == bytes,
         "public source-part pairing is not canonical"
@@ -348,7 +349,9 @@ pub fn read_private_account_export(
     );
     let canonical = Message::AccountExport(pairing.clone()).encode()?;
     ensure!(
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &canonical)?.encode()? == canonical,
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &canonical)?
+            .encode()?
+            == canonical,
         "account export is not canonical"
     );
     SigningAccountContext::from_account_export(&pairing)
@@ -357,7 +360,9 @@ pub fn read_private_account_export(
 }
 
 fn decode_account_input(bytes: &[u8], expected_network: NetworkId) -> Result<Message> {
-    if let Ok(message) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), bytes) {
+    if let Ok(message) =
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), bytes)
+    {
         ensure!(message.encode()? == bytes, "account CBOR is not canonical");
         return Ok(message);
     }
@@ -560,11 +565,7 @@ fn build_shape_from_variants(
     })
 }
 
-fn build_member(
-    pairing: &AccountExport,
-    ordinal: usize,
-    signature_count: usize,
-) -> Result<Member> {
+fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize) -> Result<Member> {
     ensure!(
         (1..=3).contains(&signature_count),
         "unsupported measurement signature count"
@@ -1206,14 +1207,16 @@ fn build_signed_test_response(
 
 fn read_pairing(root: &Path) -> Result<AccountExport> {
     let bytes = read_bounded(&root.join("account-export.cbor"), 16 * 1024)?;
-    let Message::AccountExport(pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &bytes)? else {
+    let Message::AccountExport(pairing) =
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &bytes)?
+    else {
         bail!("measurement pairing file has wrong message kind")
     };
     ensure!(
         Message::AccountExport(pairing.clone()).encode()? == bytes,
         "measurement pairing is not canonical"
     );
-    Ok(*pairing)
+    Ok(pairing)
 }
 
 fn effect_hash(pczt: &Pczt) -> Result<[u8; 32]> {
@@ -1311,7 +1314,10 @@ mod tests {
         let bytes = include_bytes!(
             "../../vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/account-export.cbor"
         );
-        let Message::AccountExport(pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), bytes).unwrap() else {
+        let Message::AccountExport(pairing) =
+            Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), bytes)
+                .unwrap()
+        else {
             panic!("public pairing kind")
         };
         *pairing
@@ -1489,9 +1495,7 @@ mod tests {
     #[test]
     fn private_account_input_rejects_network_permissions_and_corruption() {
         let pairing = public_mainnet_pairing();
-        let bytes = Message::AccountExport(pairing)
-            .encode()
-            .unwrap();
+        let bytes = Message::AccountExport(pairing).encode().unwrap();
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("pairing.cbor");
         fs::write(&path, &bytes).unwrap();
@@ -1500,11 +1504,7 @@ mod tests {
         assert!(read_private_account_export(&path, NetworkId::Testnet).is_err());
 
         let raw_path = temp.path().join("account.ufvk");
-        fs::write(
-            &raw_path,
-            public_mainnet_pairing().canonical_ufvk,
-        )
-        .unwrap();
+        fs::write(&raw_path, public_mainnet_pairing().canonical_ufvk).unwrap();
         fs::set_permissions(&raw_path, fs::Permissions::from_mode(0o600)).unwrap();
         let raw = read_private_account_export(&raw_path, NetworkId::Mainnet).unwrap();
         assert_eq!(

@@ -46,10 +46,10 @@ use vault_protocol::{
 
 use crate::{
     fixture::{
-        SYNTHETIC_VAULT_SEED, build_independent_batch_item_for_seed_and_network,
-        signer_view_bytes, txid_from_io_finalized_pczt,
+        SYNTHETIC_VAULT_SEED, build_independent_batch_item_for_seed_and_network, signer_view_bytes,
+        txid_from_io_finalized_pczt,
     },
-    native_producer_corpus::validate_captured_pairing_identity,
+    native_producer_corpus::validate_captured_account_identity,
     round_tex_fixture::build_owned_round_tex_fixture_for_seed_and_network,
 };
 
@@ -440,22 +440,26 @@ pub fn compare_trees_by_static_contract(left: &Path, right: &Path) -> Result<()>
         let right_case = right.join(&relative);
         let left_pairing_bytes = fs::read(left_case.join("account-export.cbor"))?;
         let right_pairing_bytes = fs::read(right_case.join("account-export.cbor"))?;
-        let Message::AccountExport(left_pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &left_pairing_bytes)?
+        let Message::AccountExport(left_pairing) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::Account.as_str(),
+            &left_pairing_bytes,
+        )?
         else {
             bail!("left fixture pairing kind")
         };
-        let Message::AccountExport(right_pairing) =
-            Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &right_pairing_bytes)?
+        let Message::AccountExport(right_pairing) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::Account.as_str(),
+            &right_pairing_bytes,
+        )?
         else {
             bail!("right fixture pairing kind")
         };
         ensure!(
             Message::AccountExport(left_pairing.clone()).encode()? == left_pairing_bytes
-                && Message::AccountExport(right_pairing.clone()).encode()?
-                    == right_pairing_bytes,
+                && Message::AccountExport(right_pairing.clone()).encode()? == right_pairing_bytes,
             "non-canonical account pairing"
         );
-        validate_captured_pairing_identity(case.directory, &left_pairing, &right_pairing)?;
+        validate_captured_account_identity(case.directory, &left_pairing, &right_pairing)?;
         let left_manifest =
             LogicalSigningManifest::decode(&fs::read(left_case.join("manifest.cbor"))?)?;
         let right_manifest =
@@ -757,7 +761,14 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
         ),
     };
     let (identity, pairing, seed) = selected_identity(&material, hidden.as_ref())?;
-    let built = build_members(case, &seed, identity.account_export().account_commitment())?;
+    let built = build_members(
+        case,
+        &seed,
+        identity
+            .account_export()
+            .map_err(debug_error)?
+            .account_commitment,
+    )?;
     let members = built.members;
     let manifest = build_manifest(case, &members, built.edge)?;
     let base = PathBuf::from(network_label(case.network)).join(case.directory);
@@ -1265,7 +1276,11 @@ pub fn verify_captured_signing_round_response(
     let base = root.join("testnet").join(case.directory);
     let manifest = LogicalSigningManifest::decode(&fs::read(base.join("manifest.cbor"))?)?;
     let pairing_bytes = fs::read(base.join("account-export.cbor"))?;
-    let Message::AccountExport(pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &pairing_bytes)? else {
+    let Message::AccountExport(pairing) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::Account.as_str(),
+        &pairing_bytes,
+    )?
+    else {
         bail!("fixture pairing kind");
     };
     ensure!(
@@ -1280,7 +1295,7 @@ pub fn verify_captured_signing_round_response(
         ),
     };
     let (identity, expected_pairing, _) = selected_identity(&material, hidden.as_ref())?;
-    validate_captured_pairing_identity(case.directory, &pairing, &expected_pairing)?;
+    validate_captured_account_identity(case.directory, &pairing, &expected_pairing)?;
     ensure!(
         manifest.network() == case.network
             && manifest.account_commitment() == pairing.account_commitment
@@ -1429,12 +1444,8 @@ fn verify_transparent_signatures(
         "transparent original effect binding"
     );
     let context = signing_context(pairing)?;
-    let reviewed = validate_transparent_inputs(
-        request.network(),
-        &pczt,
-        context.transparent_context(),
-        64,
-    )?;
+    let reviewed =
+        validate_transparent_inputs(request.network(), &pczt, context.transparent_context(), 64)?;
     ensure!(
         reviewed == live_review.transparent_inputs,
         "selected pairing transparent facts"
@@ -1709,7 +1720,11 @@ fn replay_cases(root: &Path) -> Result<()> {
             "manifest canonical replay"
         );
         let pairing_bytes = fs::read(base.join("account-export.cbor"))?;
-        let Message::AccountExport(pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &pairing_bytes)? else {
+        let Message::AccountExport(pairing) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::Account.as_str(),
+            &pairing_bytes,
+        )?
+        else {
             bail!("fixture pairing kind");
         };
         ensure!(
@@ -1725,7 +1740,7 @@ fn replay_cases(root: &Path) -> Result<()> {
             ),
         };
         let (identity, expected_pairing, _) = selected_identity(&material, hidden.as_ref())?;
-        validate_captured_pairing_identity(case.directory, &pairing, &expected_pairing)?;
+        validate_captured_account_identity(case.directory, &pairing, &expected_pairing)?;
         let count = if case.shape == CaseShape::Ordinary {
             1
         } else {

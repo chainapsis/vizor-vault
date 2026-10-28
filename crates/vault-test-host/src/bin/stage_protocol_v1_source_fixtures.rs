@@ -82,9 +82,7 @@ fn currentize_native_corpus(source_root: &Path, destination: &Path) -> Result<()
         manifest["files"]["account"] = descriptor("account-export.cbor", &account);
         manifest["files"]["request"] = descriptor("request.cbor", &request_bytes);
         manifest["files"]["response"] = descriptor("response.cbor", &response_bytes);
-        let manifest_object = manifest
-            .as_object_mut()
-            .context("native manifest object")?;
+        let manifest_object = manifest.as_object_mut().context("native manifest object")?;
         manifest_object.remove("pairing_derivation");
         manifest_object.remove("request_kind");
         manifest["account_export_derivation"] = bip39_provenance();
@@ -111,12 +109,12 @@ fn currentize_approved_schedule(source_root: &Path, destination: &Path) -> Resul
     let fixtures = index["fixtures"]
         .as_array_mut()
         .context("approved schedule fixtures")?;
-    let (_, account) = raw_seed_account(NetworkId::Testnet, &[0; 32])?;
+    let (account, account_bytes) = raw_seed_account(NetworkId::Testnet, &[0; 32])?;
     for fixture in fixtures {
         let label = fixture["fixture"].as_str().context("approved fixture")?;
         let directory = target.join(label);
         remove_if_present(&directory.join("account-pairing.cbor"))?;
-        fs::write(directory.join("account-export.cbor"), &account)?;
+        fs::write(directory.join("account-export.cbor"), &account_bytes)?;
         let mut manifest = read_json(&directory.join("manifest.json"))?;
         ensure!(
             manifest["public_seed_hex"] == "00".repeat(32),
@@ -127,9 +125,8 @@ fn currentize_approved_schedule(source_root: &Path, destination: &Path) -> Resul
             .context("schedule manifest object")?;
         object.remove("account_pairing");
         object.remove("pairing_derivation");
-        manifest["account_export"] = descriptor("account-export.cbor", &account);
-        manifest["account_export_derivation"] =
-            raw_seed_provenance("public raw 32-byte zero seed");
+        manifest["account_export"] = descriptor("account-export.cbor", &account_bytes);
+        manifest["account_export_derivation"] = raw_seed_provenance("public raw 32-byte zero seed");
         manifest["account_ur_type"] = json!(UrMessageType::Account.as_str());
         manifest["request_ur_type"] = json!(UrMessageType::SignRequest.as_str());
         let nodes = manifest["nodes"]
@@ -144,10 +141,8 @@ fn currentize_approved_schedule(source_root: &Path, destination: &Path) -> Resul
                 .context("approved schedule request path")?
                 .to_owned();
             let path = directory.join(&relative);
-            let request = decode_legacy_signing_request(
-                &fs::read(&path)?,
-                account.account_commitment,
-            )?;
+            let request =
+                decode_legacy_signing_request(&fs::read(&path)?, account.account_commitment)?;
             let bytes = Message::SigningRequest(request).encode()?;
             fs::write(&path, &bytes)?;
             *request_descriptor = descriptor(&relative, &bytes)
@@ -163,8 +158,7 @@ fn currentize_approved_schedule(source_root: &Path, destination: &Path) -> Resul
         .as_object_mut()
         .context("schedule index object")?
         .remove("pairing_derivation");
-    index["account_export_derivation"] =
-        raw_seed_provenance("public raw 32-byte zero seed");
+    index["account_export_derivation"] = raw_seed_provenance("public raw 32-byte zero seed");
     write_json(&target.join("INDEX.json"), &index)
 }
 
@@ -292,17 +286,23 @@ fn decode_legacy_signing_request(
     bytes: &[u8],
     expected_account: AccountCommitment,
 ) -> Result<SigningRequest> {
-    let mut decoder = minicbor::Decoder::new(bytes);
-    ensure!(decoder.array()? == Some(7), "legacy signing request shape");
+    let mut decoder = LegacyDecoder::new(bytes);
+    ensure!(decoder.array()? == 7, "legacy signing request shape");
     ensure!(decoder.u8()? == 1, "legacy signing request version");
     ensure!(decoder.u8()? == 2, "legacy signing request kind");
     let request_id = RequestId(read_fixed::<32>(&mut decoder)?);
     let network = NetworkId::try_from(decoder.u8()?)?;
     let account = AccountCommitment::new(read_fixed::<32>(&mut decoder)?);
-    ensure!(account == expected_account, "legacy request account differs");
+    ensure!(
+        account == expected_account,
+        "legacy request account differs"
+    );
     let pczt = decoder.bytes()?.to_vec();
     let _legacy_digest = read_fixed::<32>(&mut decoder)?;
-    ensure!(decoder.position() == bytes.len(), "legacy request trailing bytes");
+    ensure!(
+        decoder.position() == bytes.len(),
+        "legacy request trailing bytes"
+    );
     Ok(SigningRequest::new(request_id, network, account, pczt)?)
 }
 
@@ -310,29 +310,36 @@ fn decode_legacy_signing_response(
     bytes: &[u8],
     request: &SigningRequest,
 ) -> Result<SigningResponse> {
-    let mut decoder = minicbor::Decoder::new(bytes);
-    ensure!(decoder.array()? == Some(7), "legacy signing response shape");
+    let mut decoder = LegacyDecoder::new(bytes);
+    ensure!(decoder.array()? == 7, "legacy signing response shape");
     ensure!(decoder.u8()? == 1, "legacy signing response version");
     ensure!(decoder.u8()? == 3, "legacy signing response kind");
     let request_id = RequestId(read_fixed::<32>(&mut decoder)?);
     let account = AccountCommitment::new(read_fixed::<32>(&mut decoder)?);
     let _legacy_digest = read_fixed::<32>(&mut decoder)?;
     let review_hash = ReviewHash::new(read_fixed::<32>(&mut decoder)?);
-    let count = decoder
-        .array()?
-        .context("legacy signing response signatures")? as usize;
+    let count = decoder.array()?;
     let mut signatures = Vec::with_capacity(count);
     for _ in 0..count {
-        ensure!(decoder.array()? == Some(3), "legacy signature shape");
+        ensure!(decoder.array()? == 3, "legacy signature shape");
         signatures.push(ActionSignature {
             pool: PoolId::try_from(decoder.u8()?)?,
             action_index: decoder.u32()?,
             signature: read_fixed::<64>(&mut decoder)?,
         });
     }
-    ensure!(decoder.position() == bytes.len(), "legacy response trailing bytes");
-    ensure!(request_id == request.request_id, "legacy response request differs");
-    ensure!(account == request.account_commitment, "legacy response account differs");
+    ensure!(
+        decoder.position() == bytes.len(),
+        "legacy response trailing bytes"
+    );
+    ensure!(
+        request_id == request.request_id,
+        "legacy response request differs"
+    );
+    ensure!(
+        account == request.account_commitment,
+        "legacy response account differs"
+    );
     Ok(SigningResponse::new(
         request_id,
         account,
@@ -342,11 +349,100 @@ fn decode_legacy_signing_response(
     )?)
 }
 
-fn read_fixed<const N: usize>(decoder: &mut minicbor::Decoder<'_>) -> Result<[u8; N]> {
+fn read_fixed<const N: usize>(decoder: &mut LegacyDecoder<'_>) -> Result<[u8; N]> {
     decoder
         .bytes()?
         .try_into()
         .map_err(|_| anyhow::anyhow!("expected {N} bytes"))
+}
+
+/// Minimal reader for the two unreleased fixed-array envelopes accepted only
+/// by this host transition. It is deliberately not a protocol decoder.
+struct LegacyDecoder<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
+impl<'a> LegacyDecoder<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, position: 0 }
+    }
+
+    fn position(&self) -> usize {
+        self.position
+    }
+
+    fn array(&mut self) -> Result<usize> {
+        let (major, value) = self.head()?;
+        ensure!(major == 4, "legacy value is not an array");
+        usize::try_from(value).context("legacy array length")
+    }
+
+    fn u8(&mut self) -> Result<u8> {
+        let value = self.unsigned()?;
+        u8::try_from(value).context("legacy u8")
+    }
+
+    fn u32(&mut self) -> Result<u32> {
+        let value = self.unsigned()?;
+        u32::try_from(value).context("legacy u32")
+    }
+
+    fn bytes(&mut self) -> Result<&'a [u8]> {
+        let (major, value) = self.head()?;
+        ensure!(major == 2, "legacy value is not bytes");
+        let length = usize::try_from(value).context("legacy byte length")?;
+        let end = self
+            .position
+            .checked_add(length)
+            .context("legacy byte range overflow")?;
+        let value = self
+            .bytes
+            .get(self.position..end)
+            .context("truncated legacy bytes")?;
+        self.position = end;
+        Ok(value)
+    }
+
+    fn unsigned(&mut self) -> Result<u64> {
+        let (major, value) = self.head()?;
+        ensure!(major == 0, "legacy value is not unsigned");
+        Ok(value)
+    }
+
+    fn head(&mut self) -> Result<(u8, u64)> {
+        let first = *self
+            .bytes
+            .get(self.position)
+            .context("truncated legacy value")?;
+        self.position += 1;
+        let major = first >> 5;
+        let additional = first & 0x1f;
+        let value = match additional {
+            value @ 0..=23 => u64::from(value),
+            24 => u64::from(self.take_array::<1>()?[0]),
+            25 => u64::from(u16::from_be_bytes(self.take_array()?)),
+            26 => u64::from(u32::from_be_bytes(self.take_array()?)),
+            27 => u64::from_be_bytes(self.take_array()?),
+            _ => bail!("indefinite or reserved legacy CBOR item"),
+        };
+        Ok((major, value))
+    }
+
+    fn take_array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let end = self
+            .position
+            .checked_add(N)
+            .context("legacy scalar range overflow")?;
+        let value = self
+            .bytes
+            .get(self.position..end)
+            .context("truncated legacy scalar")?
+            .try_into()
+            .expect("slice length checked");
+        self.position = end;
+        Ok(value)
+    }
 }
 
 fn raw_seed_account(network: NetworkId, seed: &[u8]) -> Result<(AccountExport, Vec<u8>)> {

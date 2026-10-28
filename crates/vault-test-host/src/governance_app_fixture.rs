@@ -6,12 +6,12 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::{
-    governance::{CONTEXT_KEY, GovernanceContext, PaddingOpening, RealNoteOpening},
+    governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key},
     native_operation::NativeSigningRoundLimits,
     native_vault::{VaultDraft, VaultMaterial},
+    signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningPurpose},
     spend_v2::SpendPolicyV2,
-    signing_account::SigningAccountContext,
 };
 use vault_protocol::{
     Message, UrFragmentEncoder, UrMessageType,
@@ -51,12 +51,9 @@ fn fixture(case: &str) -> Result<&'static fixtures::Fixture> {
 fn material(f: &fixtures::Fixture) -> Result<VaultMaterial> {
     let mut words = [0; 24];
     words[23] = 102;
-    VaultDraft::restore_for_network(
-        &words,
-        fixtures::paired(f).account_export().network,
-    )
-    .and_then(VaultDraft::complete_restore)
-    .map_err(|error| anyhow::anyhow!("public voting restoration: {error:?}"))
+    VaultDraft::restore_for_network(&words, fixtures::account(f).account_export().network)
+        .and_then(VaultDraft::complete_restore)
+        .map_err(|error| anyhow::anyhow!("public voting restoration: {error:?}"))
 }
 
 fn verify_source() -> Result<()> {
@@ -97,7 +94,10 @@ fn verify_source() -> Result<()> {
         );
         let material = material(f)?;
         let authenticated_pairing = material.account_export().map_err(debug_error)?;
-        let Message::AccountExport(captured_pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), f.pairing)?
+        let Message::AccountExport(captured_pairing) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::Account.as_str(),
+            f.pairing,
+        )?
         else {
             anyhow::bail!("recoverable pairing has the wrong message kind")
         };
@@ -235,7 +235,7 @@ pub fn verify_response(case: &str, response: &[u8]) -> Result<CapturedSigningRou
     verify_source()?;
     let f = fixture(case)?;
     let request: SigningRoundRequest = recoverable::request(f);
-    let context = fixtures::paired(f);
+    let context = fixtures::account(f);
     let prepared = rounds::prepare_round_zero(
         &context,
         SpendPolicyV2::provisional(request.network()),

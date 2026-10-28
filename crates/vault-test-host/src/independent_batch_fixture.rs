@@ -14,6 +14,7 @@ use vault_core::{
         IndependentBatchPolicy, sign_independent_batch_authorized,
         validate_independent_batch_request,
     },
+    signing_account::SigningAccountContext,
     validate_signing_request,
 };
 use vault_protocol::{
@@ -89,12 +90,9 @@ pub fn sign_independent_batch_fixture_for_seed_and_network(
         "independent batch fixtures must use one account"
     );
     let account_export = account_export_for_seed(&fixtures[0].account_ufvk, seed, network)?;
-    let account = AccountContext::from_ufvk(
-        network,
-        &fixtures[0].account_ufvk,
-        account_export.account_commitment,
-    )
-    .context("construct independent batch account context")?;
+    let signing_account = SigningAccountContext::from_account_export(&account_export)
+        .context("construct independent batch signing account context")?;
+    let account = signing_account.account_context();
 
     let mut request_items = Vec::with_capacity(fixtures.len());
     let mut reviews = Vec::with_capacity(fixtures.len());
@@ -140,7 +138,7 @@ pub fn sign_independent_batch_fixture_for_seed_and_network(
     let validated = validate_independent_batch_request(
         IndependentBatchPolicy::bounded(network),
         &request,
-        &account,
+        &signing_account,
     )
     .map_err(|error| anyhow::anyhow!("validate independent batch authority: {error}"))?;
     ensure!(

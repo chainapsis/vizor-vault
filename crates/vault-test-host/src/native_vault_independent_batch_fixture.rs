@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 use anyhow::{Result, ensure};
 use serde_json::json;
-use vault_core::AccountContext;
+use vault_core::signing_account::SigningAccountContext;
 use vault_protocol::{Message, UrFragmentEncoder};
 
 use crate::{
@@ -43,11 +43,7 @@ pub fn write_public_native_vault_batch_fixture(destination: &Path) -> Result<()>
             vault_protocol::NetworkId::Testnet,
         ),
         &signed.request,
-        &vault_core::AccountContext::from_ufvk(
-            signed.account_export.network,
-            &signed.account_export.canonical_ufvk,
-            signed.account_export.account_commitment,
-        )?,
+        &SigningAccountContext::from_account_export(&signed.account_export)?,
     )?;
 
     fs::create_dir(destination)?;
@@ -132,29 +128,33 @@ pub fn write_public_native_vault_batch_fixture(destination: &Path) -> Result<()>
 /// Independently verifies a captured complete response against every exact
 /// original PCZT in the public fixture.
 pub fn verify_captured_response(fixture_directory: &Path, response_path: &Path) -> Result<()> {
-    let Message::AccountExport(account) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &fs::read(fixture_directory.join("account-export.cbor"))?)?
+    let Message::AccountExport(account) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::Account.as_str(),
+        &fs::read(fixture_directory.join("account-export.cbor"))?,
+    )?
     else {
         anyhow::bail!("fixture account export is invalid")
     };
-    let Message::IndependentBatchRequest(request) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchRequest.as_str(), &fs::read(fixture_directory.join("request.cbor"))?)?
+    let Message::IndependentBatchRequest(request) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::BatchRequest.as_str(),
+        &fs::read(fixture_directory.join("request.cbor"))?,
+    )?
     else {
         anyhow::bail!("fixture request is invalid")
     };
     let response_bytes = read_captured_response(response_path)?;
-    let Message::IndependentBatchResponse(response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchResponse.as_str(), &response_bytes)? else {
+    let Message::IndependentBatchResponse(response) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::BatchResponse.as_str(),
+        &response_bytes,
+    )?
+    else {
         anyhow::bail!("captured message is not an independent batch response")
     };
     ensure!(
         request.items.len() == response.items.len() && (2..=4).contains(&request.items.len()),
         "captured batch is incomplete or outside the fixed item bound"
     );
-    let context = AccountContext::from_ufvk(
-        account.network,
-        &account.canonical_ufvk,
-        account.account_commitment,
-    )?;
+    let context = SigningAccountContext::from_account_export(&account)?;
     let validated = vault_core::independent_batch::validate_independent_batch_request(
         vault_core::independent_batch::IndependentBatchPolicy::bounded(
             vault_protocol::NetworkId::Testnet,
