@@ -2491,7 +2491,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
         check(expected.getString("schema") == "seal.recoverable-voting-app-review.v1")
         check(expected.getString("sourceIndexSha256") ==
-            "f02bac51256530a40de8e362edd2c152a81be11da8d5f9f451f73a3ae7de40cc")
+            "c899dbddac2427987a1c685bdb646b7f5c344a575ed2c3fca95961687c9711b0")
         check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
         revealFlutter("Account 0")
         revealFlutter("Zcash testnet")
