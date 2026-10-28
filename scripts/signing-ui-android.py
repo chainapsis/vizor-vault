@@ -19,8 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
 TEST_ID = TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
-# Current live exporter identity; frozen corpus hashes remain fixture-owned.
-PAIRING_SHA256 = "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc"
+# Current default-OFF kind-9 disclosure; canonical and frozen pins stay separate.
+PAIRING_SHA256 = "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
 HEX = set("0123456789abcdef")
 SIGNING_SYNTHETIC_ONLY = [
     "vault custody", "authentication", "decoded camera frames",

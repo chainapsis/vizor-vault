@@ -431,6 +431,30 @@ mod tests {
         let vault = material(102);
         let payload = vault.protected_payload().unwrap();
         crate::install_viewing_for_test(payload.as_slice());
+        let capture =
+            std::env::var_os("VAULT_PUBLIC_PAIRING_EXPORT_DIR").map(std::path::PathBuf::from);
+        if capture.is_some() {
+            let generation = [1; 32];
+            // SAFETY: The public fixture buffers remain readable for each synchronous call.
+            let switch = unsafe {
+                crate::vault_network_switch_begin(2, generation.as_ptr(), generation.len())
+            };
+            assert_eq!(switch.status, VaultNativeStatus::Ok);
+            assert_eq!(
+                unsafe {
+                    crate::vault_network_switch_prepare(
+                        switch.token,
+                        payload.as_ptr(),
+                        payload.len(),
+                    )
+                },
+                VaultNativeStatus::Ok
+            );
+            assert_eq!(
+                crate::vault_network_switch_commit(switch.token),
+                VaultNativeStatus::Ok
+            );
+        }
         let canonical = viewing_api::snapshot()
             .unwrap()
             .identity
@@ -470,6 +494,66 @@ mod tests {
             decode(ACCOUNT_PAIRING_ENVELOPE_KIND),
             Message::AccountPairingEnvelopeV1(off)
         );
+        if let Some(directory) = capture {
+            std::fs::create_dir_all(&directory).unwrap();
+            for hidden in [false, true] {
+                if hidden {
+                    open_hidden(payload.as_slice(), "Café".as_bytes(), b"Cafe\xcc\x81");
+                }
+                let label = if hidden { "hidden" } else { "base" };
+                let before = viewing_api::snapshot()
+                    .unwrap()
+                    .identity
+                    .account_pairing_envelope()
+                    .unwrap();
+                let before = Message::AccountPairingEnvelopeV1(Box::new(before))
+                    .encode()
+                    .unwrap();
+                assert_eq!(
+                    crate::vault_one_time_address_verification_policy_set(0),
+                    VaultNativeStatus::Ok
+                );
+                let off = copied(export_for_test(ACCOUNT_PAIRING_ENVELOPE_KIND));
+                assert_eq!(
+                    crate::vault_one_time_address_verification_policy_set(1),
+                    VaultNativeStatus::Ok
+                );
+                let on = copied(export_for_test(ACCOUNT_PAIRING_ENVELOPE_KIND));
+                let Message::AccountPairingEnvelopeV1(mut projected) =
+                    Message::decode(&off).unwrap()
+                else {
+                    panic!("kind9")
+                };
+                assert_eq!(projected.base_account.capabilities.0, 7);
+                projected.base_account.capabilities.0 |=
+                    vault_protocol::AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
+                assert_eq!(
+                    Message::AccountPairingEnvelopeV1(projected)
+                        .encode()
+                        .unwrap(),
+                    on.as_slice()
+                );
+                let after = viewing_api::snapshot()
+                    .unwrap()
+                    .identity
+                    .account_pairing_envelope()
+                    .unwrap();
+                let after = Message::AccountPairingEnvelopeV1(Box::new(after))
+                    .encode()
+                    .unwrap();
+                assert_eq!(before, after);
+                assert_eq!(before, on.as_slice());
+                for (suffix, bytes) in [
+                    ("off", off.as_slice()),
+                    ("on", on.as_slice()),
+                    ("canonical-before", before.as_slice()),
+                    ("canonical-after", after.as_slice()),
+                ] {
+                    std::fs::write(directory.join(format!("{label}-{suffix}.cbor")), bytes)
+                        .unwrap();
+                }
+            }
+        }
     }
 
     #[test]
