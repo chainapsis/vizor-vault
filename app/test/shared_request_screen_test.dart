@@ -448,7 +448,11 @@ Future<void> _closeController(
   await closing;
 }
 
-Future<void> _mountScreen(WidgetTester tester, _ScreenRig rig) async {
+Future<void> _mountScreen(
+  WidgetTester tester,
+  _ScreenRig rig, {
+  Future<void> Function()? onOpenVaultSettings,
+}) async {
   await tester.pumpWidget(
     MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -463,6 +467,7 @@ Future<void> _mountScreen(WidgetTester tester, _ScreenRig rig) async {
           onExit: rig.closeFromScreen,
           cameraBuilder: rig.camera.build,
           presentationService: rig.presentation,
+          onOpenVaultSettings: onOpenVaultSettings,
         ),
       ),
     ),
@@ -2714,6 +2719,46 @@ void main() {
       await _closeController(tester, value.controller);
     });
   }
+
+  testWidgets(
+    'experimental refusal stays before review and opens Vault Settings',
+    (tester) async {
+      final value = rig();
+      var settingsCalls = 0;
+      await value.controller.start();
+      await _mountScreen(
+        tester,
+        value,
+        onOpenVaultSettings: () async {
+          settingsCalls++;
+          await value.closeFromScreen();
+        },
+      );
+      await value.emit(
+        _event(value.id!, 'error', {
+          'code': 'one_time_address_verification_disabled',
+        }),
+      );
+      await value.flush();
+      await _pumpFrames(tester, count: 6);
+
+      expect(find.text('Experimental feature is off'), findsOneWidget);
+      expect(
+        find.text(
+          'Enable one-time address verification in Settings to use this request.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(SlideToApprove), findsNothing);
+      expect(find.text('Try again'), findsNothing);
+      expect(find.text('Open Vault Settings').hitTestable(), findsOneWidget);
+
+      await tester.tap(find.text('Open Vault Settings').hitTestable());
+      await _pumpFrames(tester, count: 6);
+      expect(settingsCalls, 1);
+      expect(value.exitCompleted, isTrue);
+    },
+  );
   for (final viewport in captureViewports) {
     for (final scene in [
       'scan',

@@ -55,6 +55,7 @@ const _stableErrorCodes = {
   'network_mismatch',
   'resource_limit',
   'unsupported_address',
+  'one_time_address_verification_disabled',
   'consensus_branch_expiry',
 };
 

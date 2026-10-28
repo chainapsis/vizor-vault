@@ -130,6 +130,8 @@ abstract final class ShellCopy {
       'Create or restore your wallet first.';
   static const networkSwitch = 'Network switch';
   static const protection = 'Protection';
+  static const experimental = 'Experimental';
+  static const oneTimeAddressVerification = 'One-time address verification';
   static const protectedBy = 'Protected by';
   static const notSetUp = 'Not set up';
   static const unlockYourPhoneToTurnAutomaticClosingOff =

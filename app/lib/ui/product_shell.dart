@@ -1155,7 +1155,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     controller.accountNames.addListener(_observeSuccessorPresentation);
     controller.accountAvatars.addListener(_observeSuccessorPresentation);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(controller.qrAutoClose.load());
+      if (!mounted) return;
+      unawaited(controller.qrAutoClose.load());
+      unawaited(controller.oneTimeAddressVerification.load());
     });
   }
 
@@ -1175,6 +1177,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     controller.addListener(_observeNetworkPaintStart);
     controller.accountNames.addListener(_observeSuccessorPresentation);
     controller.accountAvatars.addListener(_observeSuccessorPresentation);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(controller.oneTimeAddressVerification.load());
+    });
   }
 
   @override
@@ -1220,6 +1225,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
               dimension: 16,
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
+          ),
+        ),
+    ],
+  );
+
+  Widget _oneTimeAddressVerificationSetting(BuildContext context) => Stack(
+    children: [
+      VaultIdentifiedSemantics(
+        identifier: VaultSemanticIds.settingsOneTimeAddressVerification,
+        child: HazeSettingsToggleTile(
+          key: const ValueKey('one-time-address-verification-switch'),
+          title: const Text(ShellCopy.oneTimeAddressVerification),
+          value: controller.oneTimeAddressVerification.enabled,
+          onChanged:
+              !controller.busy && !controller.oneTimeAddressVerification.busy
+              ? (enabled) =>
+                    unawaited(controller.setOneTimeAddressVerification(enabled))
+              : null,
+        ),
+      ),
+      if (controller.oneTimeAddressVerification.changing)
+        const PositionedDirectional(
+          end: 14,
+          bottom: 14,
+          child: SizedBox.square(
+            dimension: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
           ),
         ),
     ],
@@ -1685,6 +1717,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Text(AppCopy.message(message)),
                 ),
             ],
+            _group(context, ShellCopy.experimental, [
+              _oneTimeAddressVerificationSetting(context),
+              if (controller.oneTimeAddressVerification.message
+                  case final message?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(controllerMessageText(message)),
+                ),
+            ]),
             _group(context, null, [
               FutureBuilder<AppVersionMetadata?>(
                 future: _version,

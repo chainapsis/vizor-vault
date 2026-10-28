@@ -622,6 +622,11 @@ void main() {
     ) as SharedSpendError;
     expect(unsupported.failure.code, 'unsupported_address');
 
+    final experimental = SharedSpendEvent.fromNative(
+      _event('error', {'code': 'one_time_address_verification_disabled'}),
+    ) as SharedSpendError;
+    expect(experimental.failure.code, 'one_time_address_verification_disabled');
+
     final branchExpiry = SharedSpendEvent.fromNative(
       _event('error', {'code': 'consensus_branch_expiry'}),
     ) as SharedSpendError;

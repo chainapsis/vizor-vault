@@ -5,6 +5,7 @@ import 'package:vault/ui/copy/model_copy.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/connection_state_service.dart';
@@ -1221,6 +1222,12 @@ void main() {
         findsNothing,
       );
       expect(find.text('Security'), findsNothing);
+      expect(find.text('Experimental'), findsOneWidget);
+      final experimental = tester.widget<HazeSettingsToggleTile>(
+        find.byKey(const ValueKey('one-time-address-verification-switch')),
+      );
+      expect(experimental.value, isFalse);
+      expect(experimental.subtitle, isNull);
       expect(
         tester
             .widget<HazeSettingsToggleTile>(
@@ -1246,6 +1253,47 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'experimental toggle is disabled while native read is pending',
+      (tester) async {
+        await pumpLockedHome(tester);
+        const channel = MethodChannel('com.chainapsis.seal/native');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final read = Completer<Object?>();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          return switch (call.method) {
+            'oneTimeAddressVerificationRead' => read.future,
+            'qrAutoCloseRead' => {
+              'version': 1,
+              'enabled': true,
+              'revision': 1,
+              'retryRequired': false,
+            },
+            'appVersion' => {'version': 1, 'name': 'host test', 'build': 'd9'},
+            _ => null,
+          };
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump();
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('one-time-address-verification-switch')),
+          160,
+        );
+        final toggle = tester.widget<HazeSettingsToggleTile>(
+          find.byKey(const ValueKey('one-time-address-verification-switch')),
+        );
+        expect(toggle.value, isFalse);
+        expect(toggle.onChanged, isNull);
+
+        read.complete({'version': 1, 'enabled': false});
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
   group('connection-state advisory', () {
     setUpAll(loadCaptureFonts);

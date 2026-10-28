@@ -54,6 +54,9 @@ enum ControllerMessageCode {
   qrSettingUnchecked,
   qrSettingUnlockRequired,
   qrSettingCheckBeforeContinuing,
+  experimentalSettingUnchecked,
+  experimentalSettingSaveFailed,
+  oneTimeAddressVerificationDisabled,
   connectionSettingsOpenFailed,
 }
 

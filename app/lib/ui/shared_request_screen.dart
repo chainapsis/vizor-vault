@@ -125,6 +125,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
     final pending = controller.busy || receiving;
     final refusal =
         controller.message == SharedRequestController.unsupportedAddressMessage;
+    final experimentalFeatureOff =
+        controller.message ==
+        SharedRequestController.oneTimeAddressVerificationDisabledMessage;
     final wrongNetwork =
         controller.message == SharedRequestController.wrongNetworkMessage;
     final cameraSettings =
@@ -191,6 +194,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (experimentalFeatureOff && widget.onOpenVaultSettings != null)
+                HazeButton(
+                  label: ScreenCopy.openVaultSettings,
+                  semanticsIdentifier: VaultSemanticIds.settingsEntry,
+                  onPressed: widget.onOpenVaultSettings,
+                ),
               if (wrongNetwork && widget.onOpenVaultSettings != null)
                 HazeButton(
                   label: ScreenCopy.openVaultSettings,
@@ -224,7 +233,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                 semanticsIdentifier: VaultSemanticIds.actionCloseRequest,
                 kind:
                     _needsNewPreparation(controller) &&
-                        !(wrongNetwork && widget.onOpenVaultSettings != null)
+                        !((wrongNetwork || experimentalFeatureOff) &&
+                            widget.onOpenVaultSettings != null)
                     ? HazeButtonKind.primary
                     : HazeButtonKind.secondary,
                 onPressed: widget.onExit,
@@ -855,6 +865,7 @@ bool _needsNewPreparation(SharedRequestController controller) => {
   SharedRequestController.wrongNetworkMessage,
   SharedRequestController.resourceLimitMessage,
   SharedRequestController.unsupportedAddressMessage,
+  SharedRequestController.oneTimeAddressVerificationDisabledMessage,
   SharedRequestController.consensusBranchExpiryMessage,
 }.contains(controller.message);
 
@@ -889,6 +900,13 @@ bool _needsNewPreparation(SharedRequestController controller) => {
   }
   if (message == SharedRequestController.wrongNetworkMessage) {
     return (icon: Icons.swap_horiz_rounded, title: ScreenCopy.wrongNetwork);
+  }
+  if (message ==
+      SharedRequestController.oneTimeAddressVerificationDisabledMessage) {
+    return (
+      icon: Icons.science_outlined,
+      title: ScreenCopy.experimentalFeatureIsOff,
+    );
   }
   if (message.code == ControllerMessageCode.cameraPermissionRequired ||
       message.code == ControllerMessageCode.cameraAccessReturnAndRetry ||

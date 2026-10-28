@@ -16,6 +16,7 @@ import '../data/camera_service.dart';
 import '../data/native_service.dart';
 import '../data/native_outcome.dart';
 import '../data/native_support_diagnostic.dart';
+import '../data/one_time_address_verification_service.dart';
 import '../data/privacy_events.dart';
 import '../data/qr_auto_close_service.dart';
 import '../data/qr_lifetime.dart';
@@ -33,6 +34,7 @@ import 'vault_problem.dart';
 import 'app_state.dart';
 import 'private_operation.dart';
 import 'qr_auto_close_controller.dart';
+import 'one_time_address_verification_controller.dart';
 
 export 'app_state.dart' show AppStage;
 import 'request_controller.dart' show RequestPhase;
@@ -211,6 +213,7 @@ class AppController extends ChangeNotifier {
     VaultService? vaultService,
     NetworkService? networkService,
     QrAutoCloseService? qrAutoCloseService,
+    OneTimeAddressVerificationService? oneTimeAddressVerificationService,
     RecoveryService? recoveryService,
     PhraseService? phraseService,
     PassphraseService? passphraseService,
@@ -233,6 +236,10 @@ class AppController extends ChangeNotifier {
        _network = networkService ?? PlatformNetworkService(),
        qrAutoClose = QrAutoCloseController(
          qrAutoCloseService ?? PlatformQrAutoCloseService(),
+       ),
+       oneTimeAddressVerification = OneTimeAddressVerificationController(
+         oneTimeAddressVerificationService ??
+             PlatformOneTimeAddressVerificationService(),
        ),
        _recovery = recoveryService ?? PlatformRecoveryService(),
        _phrase = phraseService ?? PlatformPhraseService(),
@@ -281,6 +288,7 @@ class AppController extends ChangeNotifier {
     )..addListener(_forwardAccountNameChange);
     signer.addListener(_forwardSignerChange);
     qrAutoClose.addListener(_forwardAccountNameChange);
+    oneTimeAddressVerification.addListener(_forwardAccountNameChange);
     requests.addListener(_forwardSignerChange);
     addresses.addListener(_forwardSignerChange);
     _privacySubscription = _account.privacyRevocations.listen((id) {
@@ -296,6 +304,7 @@ class AppController extends ChangeNotifier {
 
   final VaultController signer;
   final QrAutoCloseController qrAutoClose;
+  final OneTimeAddressVerificationController oneTimeAddressVerification;
   late final AccountDisplayNameController accountNames;
   late final AccountAvatarController accountAvatars;
   final SharedRequestController requests;
@@ -979,6 +988,7 @@ class AppController extends ChangeNotifier {
   bool get busy =>
       networkBusy ||
       qrAutoClose.changing ||
+      oneTimeAddressVerification.changing ||
       signer.busy ||
       inventoryBusy ||
       _inventoryAuthenticating ||
@@ -2985,6 +2995,20 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> setOneTimeAddressVerification(bool value) async {
+    if (busy || section != AppSection.settings || stage != AppStage.shell) {
+      return;
+    }
+    final lease = _beginOperation(PrivateOperationKind.experimentalPreference);
+    if (lease == null) return;
+    try {
+      await oneTimeAddressVerification.set(value);
+    } finally {
+      _settleOperation(lease, PrivateCloseOutcome.released);
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   void openSyntheticReview() {
     if (busy || stage == AppStage.storageBlocked) return;
     _dispatch(AppEvent.openSyntheticReview);
@@ -3185,6 +3209,8 @@ class AppController extends ChangeNotifier {
     signer.removeListener(_forwardSignerChange);
     qrAutoClose.removeListener(_forwardAccountNameChange);
     qrAutoClose.dispose();
+    oneTimeAddressVerification.removeListener(_forwardAccountNameChange);
+    oneTimeAddressVerification.dispose();
     accountAvatars.removeListener(_forwardAccountNameChange);
     accountAvatars.dispose();
     accountNames.removeListener(_forwardAccountNameChange);

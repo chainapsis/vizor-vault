@@ -1,0 +1,69 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/native_service.dart';
+import 'package:vault/data/one_time_address_verification_service.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('com.chainapsis.seal/native');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final service = PlatformOneTimeAddressVerificationService();
+
+  Matcher unavailable() => throwsA(
+    isA<NativeFailure>().having(
+      (failure) => failure.code,
+      'code',
+      'one_time_address_verification_setting_unavailable',
+    ),
+  );
+
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test('read and set use the exact versioned native contract', () async {
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return {
+        'version': 1,
+        'enabled': call.method == 'oneTimeAddressVerificationSet',
+      };
+    });
+
+    expect((await service.read()).enabled, isFalse);
+    expect((await service.set(enabled: true)).enabled, isTrue);
+    expect(calls.map((call) => call.method), [
+      'oneTimeAddressVerificationRead',
+      'oneTimeAddressVerificationSet',
+    ]);
+    expect(calls[0].arguments, {'version': 1});
+    expect(calls[1].arguments, {'version': 1, 'enabled': true});
+  });
+
+  test('rejects every non-canonical native response', () async {
+    for (final response in <Object?>[
+      null,
+      const <String, Object?>{},
+      {'version': 1.0, 'enabled': false},
+      {'version': 2, 'enabled': false},
+      {'version': 1, 'enabled': 0},
+      {'version': 1, 'enabled': false, 'extra': false},
+    ]) {
+      messenger.setMockMethodCallHandler(channel, (_) async => response);
+      await expectLater(service.read(), unavailable());
+    }
+  });
+
+  test('bounds channel failures to a setting-scoped failure', () async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => throw PlatformException(
+        code: 'vault_custody_corrupt',
+        message: 'private details',
+      ),
+    );
+
+    await expectLater(service.read(), unavailable());
+    await expectLater(service.set(enabled: true), unavailable());
+  });
+}

@@ -28,6 +28,7 @@ abstract final class ScreenCopy {
   static const details = 'Details';
   static const detailsForSupport = 'Details for support';
   static const settings = 'Settings';
+  static const experimentalFeatureIsOff = 'Experimental feature is off';
   static const save = 'Save';
   static const saving = 'Saving';
 

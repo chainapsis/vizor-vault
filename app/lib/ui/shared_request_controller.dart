@@ -61,6 +61,7 @@ const _responseFailureCodes = {
   'network_mismatch',
   'resource_limit',
   'unsupported_address',
+  'one_time_address_verification_disabled',
   'consensus_branch_expiry',
 };
 
@@ -198,6 +199,9 @@ final class SharedRequestController extends ChangeNotifier {
   );
   static const unsupportedAddressMessage = ControllerMessage(
     ControllerMessageCode.saplingUnsupported,
+  );
+  static const oneTimeAddressVerificationDisabledMessage = ControllerMessage(
+    ControllerMessageCode.oneTimeAddressVerificationDisabled,
   );
   static const consensusBranchExpiryMessage = ControllerMessage(
     ControllerMessageCode.consensusBranchExpiry,
@@ -1861,6 +1865,8 @@ final class SharedRequestController extends ChangeNotifier {
     NativeFailure(code: 'resource_limit') when !signing => resourceLimitMessage,
     NativeFailure(code: 'unsupported_address') when !signing =>
       unsupportedAddressMessage,
+    NativeFailure(code: 'one_time_address_verification_disabled') =>
+      oneTimeAddressVerificationDisabledMessage,
     NativeFailure(code: 'consensus_branch_expiry') when !signing =>
       consensusBranchExpiryMessage,
     CustodyFault() => walletAccessMessage,

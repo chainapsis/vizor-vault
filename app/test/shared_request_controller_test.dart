@@ -2204,6 +2204,33 @@ void main() {
     },
   );
 
+  test(
+    'experimental refusal during signing keeps its Settings action copy',
+    () async {
+      final (service, controller) = fixtureController();
+      service.onFinish = (_, _) async =>
+          throw const NativeFailure('one_time_address_verification_disabled');
+      await controller.start();
+      final id = controller.operationId!;
+      service.emitScanReady(id);
+      await flush();
+      service.emitReview(id);
+
+      await controller.approve();
+
+      expect(
+        controller.message,
+        SharedRequestController.oneTimeAddressVerificationDisabledMessage,
+      );
+      expect(
+        controllerMessageText(controller.message!),
+        'Enable one-time address verification in Settings to use this request.',
+      );
+      expect(controller.review, isNull);
+      expect(controller.canStart, isTrue);
+    },
+  );
+
   test('authentication cancellation restores the exact review and original deadline', () async {
     final clock = _Clock();
     final (service, controller) = fixtureController(now: clock.call);
