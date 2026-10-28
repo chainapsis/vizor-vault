@@ -2,11 +2,10 @@ use vault_protocol::transparent_operation::{
     TRANSPARENT_OPERATION_REQUEST_KIND, TRANSPARENT_OPERATION_RESPONSE_KIND,
 };
 use vault_protocol::{
-    AccountCapabilities, AccountCommitment, AccountExport, AccountPairingEnvelopeV1,
-    ActionSignature, Error, MAX_ACTION_SIGNATURES, MAX_PCZT_BYTES, Message, NetworkId,
-    OperationEdge, OperationTransaction, PROTOCOL_VERSION, PoolId, RequestDigest, RequestId,
-    ReviewHash, SeedFingerprint, SigningResponse, TransparentOperationRequest,
-    TransparentOperationResponse,
+    AccountCommitment, AccountExport, AccountPairingEnvelopeV1, ActionSignature, Error,
+    MAX_ACTION_SIGNATURES, MAX_PCZT_BYTES, Message, NetworkId, OperationEdge, OperationTransaction,
+    PROTOCOL_VERSION, PoolId, RequestDigest, RequestId, ReviewHash, SeedFingerprint,
+    SigningResponse, TransparentOperationRequest, TransparentOperationResponse,
 };
 
 fn pairing(network: NetworkId, account_index: u32) -> AccountPairingEnvelopeV1 {
@@ -15,7 +14,6 @@ fn pairing(network: NetworkId, account_index: u32) -> AccountPairingEnvelopeV1 {
         account_index,
         SeedFingerprint([0x11; 32]),
         "synthetic-orchard-and-p2pkh-ufvk".to_owned(),
-        AccountCapabilities(AccountCapabilities::KNOWN_MASK),
     )
     .unwrap();
     AccountPairingEnvelopeV1::new(account).unwrap()
@@ -135,11 +133,11 @@ fn account_request_and_response_round_trip_on_both_networks() {
 }
 
 #[test]
-fn same_account_context_is_policy_bound_without_another_account_kind() {
+fn same_account_context_binds_fingerprint_and_canonical_identity() {
     let original = account(NetworkId::Testnet);
     let expected = original.operation_context_commitment().unwrap();
     let mut future = original.clone();
-    future.base_account.capabilities.0 |= 1 << 31;
+    future.base_account.seed_fingerprint.0[0] ^= 1;
     assert_eq!(
         future.base_account.account_commitment,
         original.base_account.account_commitment
@@ -166,7 +164,6 @@ fn same_account_context_is_policy_bound_without_another_account_kind() {
         original.base_account.account_index,
         original.base_account.seed_fingerprint,
         "synthetic-orchard-and-a-different-p2pkh-ufvk".to_owned(),
-        original.base_account.capabilities,
     )
     .unwrap();
     let changed = AccountPairingEnvelopeV1::new(changed_base).unwrap();

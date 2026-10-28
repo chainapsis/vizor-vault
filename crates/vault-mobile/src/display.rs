@@ -13,8 +13,8 @@ use vault_core::{
     transparent_operation::TransparentOperationContext,
 };
 use vault_protocol::{
-    AccountCapabilities, LINKED_TEX_SIGHASH_ALL, Message, NetworkId, PROTOCOL_VERSION, PoolId,
-    UrFragmentEncoder, signing_round::SigningRoundResponse,
+    LINKED_TEX_SIGHASH_ALL, Message, NetworkId, PROTOCOL_VERSION, PoolId, UrFragmentEncoder,
+    signing_round::SigningRoundResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -82,7 +82,6 @@ struct TexAccountExtensionDisplay {
     account_index: u32,
     ordinary_account_commitment: String,
     tex_context_commitment: String,
-    capabilities: u32,
     frames: Vec<QrFrame>,
 }
 
@@ -188,9 +187,6 @@ pub(super) fn pairing_account_display(bytes: &[u8]) -> Result<Vec<u8>, StableErr
     let Message::AccountPairingEnvelopeV1(envelope) = &message else {
         return Err(StableError::InvalidAccount);
     };
-    if envelope.base_account.capabilities.0 & AccountCapabilities::SIGN_SHARED_SPEND_V2 == 0 {
-        return Err(StableError::InvalidAccount);
-    }
     AccountContext::from_pairing_envelope(envelope).map_err(|_| StableError::InvalidAccount)?;
     TransparentOperationContext::from_pairing(envelope).map_err(|_| StableError::InvalidAccount)?;
     account_message_display(&message, &envelope.base_account, bytes)
@@ -205,8 +201,6 @@ fn account_message_display(
         return Err(StableError::WrongNetwork);
     }
     if account.account_index != 0
-        || account.capabilities.0 & AccountCapabilities::LEGACY_ORDINARY_MASK
-            != AccountCapabilities::LEGACY_ORDINARY_MASK
         || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
             != bytes
     {
@@ -234,9 +228,6 @@ pub(crate) fn tex_account_extension_display(bytes: &[u8]) -> Result<Vec<u8>, Sta
     };
     if extension.network != selected_network()
         || extension.account_index != 0
-        || !extension
-            .capabilities
-            .supports(vault_protocol::TexCapabilities::SIGN_LINKED_TEX)
         || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
             != bytes
     {
@@ -254,7 +245,6 @@ pub(crate) fn tex_account_extension_display(bytes: &[u8]) -> Result<Vec<u8>, Sta
         account_index: extension.account_index,
         ordinary_account_commitment: hex::encode(extension.ordinary_account_commitment.0),
         tex_context_commitment: hex::encode(extension.tex_context_commitment.0),
-        capabilities: extension.capabilities.0,
         frames: qr_frames(&message)?,
     })
 }
@@ -924,7 +914,6 @@ mod tests {
                 0,
                 vault_protocol::SeedFingerprint::new([0x42; 32]),
                 "u".repeat(ufvk_bytes),
-                capabilities,
             )
             .unwrap();
             let message = Message::AccountExport(account);
@@ -1036,14 +1025,9 @@ mod tests {
                 "invalid".to_owned(),
             ),
         ] {
-            let candidate = vault_protocol::AccountExport::new(
-                network,
-                index,
-                account.seed_fingerprint,
-                ufvk,
-                AccountCapabilities(capabilities),
-            )
-            .unwrap();
+            let candidate =
+                vault_protocol::AccountExport::new(network, index, account.seed_fingerprint, ufvk)
+                    .unwrap();
             assert!(
                 account_display(&hex::encode(
                     Message::AccountExport(candidate).encode().unwrap()

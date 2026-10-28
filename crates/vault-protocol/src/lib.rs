@@ -33,7 +33,7 @@ pub use transparent_operation::{
 pub use linked_tex::{
     LINKED_TEX_SIGHASH_ALL, LinkedTexDigest, LinkedTexFundingRequest, LinkedTexPaymentRequest,
     LinkedTexPaymentResponse, LinkedTexRequest, LinkedTexResponse, TexAccountExtension,
-    TexCapabilities, TexContextCommitment, TransparentDerSignature,
+    TexContextCommitment, TransparentDerSignature,
 };
 pub use view_context::{
     ACCOUNT_PAIRING_ENVELOPE_KIND, AccountPairingEnvelopeV1, MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES,
@@ -161,46 +161,12 @@ digest_type!(BatchId);
 digest_type!(BatchDigest);
 digest_type!(EffectHash);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AccountCapabilities(pub u32);
-
-impl AccountCapabilities {
-    pub const VERIFY_ORCHARD_RECEIVE: u32 = 1 << 0;
-    pub const SIGN_IRONWOOD: u32 = 1 << 1;
-    /// Supports the versioned schema-2 single-transaction validator and signer.
-    pub const SIGN_SHARED_SPEND_V2: u32 = 1 << 2;
-    /// Supports one approval over a bounded bundle of independent schema-2 spends.
-    pub const SIGN_INDEPENDENT_SPEND_BUNDLE_V1: u32 = 1 << 3;
-    /// Supports verified one-time/refund Ironwood inputs under the selected O+T account.
-    pub const SIGN_ONE_TIME_IVK_V1: u32 = 1 << 4;
-    pub const LEGACY_ORDINARY_MASK: u32 = Self::VERIFY_ORCHARD_RECEIVE | Self::SIGN_IRONWOOD;
-    pub const KNOWN_MASK: u32 = Self::LEGACY_ORDINARY_MASK
-        | Self::SIGN_SHARED_SPEND_V2
-        | Self::SIGN_INDEPENDENT_SPEND_BUNDLE_V1
-        | Self::SIGN_ONE_TIME_IVK_V1;
-
-    /// Retains the raw wire word, including features unknown to this build.
-    pub fn new(bits: u32) -> Result<Self, Error> {
-        Ok(Self(bits))
-    }
-
-    pub const fn known_bits(self) -> u32 {
-        self.0 & Self::KNOWN_MASK
-    }
-
-    /// Unknown bits cannot satisfy a known-feature requirement.
-    pub const fn supports(self, required: u32) -> bool {
-        self.known_bits() & required == required
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountExport {
     pub network: NetworkId,
     pub account_index: u32,
     pub seed_fingerprint: SeedFingerprint,
     pub canonical_ufvk: String,
-    pub capabilities: AccountCapabilities,
     pub account_commitment: AccountCommitment,
 }
 
@@ -210,12 +176,10 @@ impl AccountExport {
         account_index: u32,
         seed_fingerprint: SeedFingerprint,
         canonical_ufvk: String,
-        capabilities: AccountCapabilities,
     ) -> Result<Self, Error> {
         let mut canonical_ufvk = Zeroizing::new(canonical_ufvk);
         let account_commitment = match (|| {
             validate_ufvk(&canonical_ufvk)?;
-            AccountCapabilities::new(capabilities.0)?;
             compute_account_commitment(network, account_index, &canonical_ufvk)
         })() {
             Ok(commitment) => commitment,
@@ -231,7 +195,6 @@ impl AccountExport {
             account_index,
             seed_fingerprint,
             canonical_ufvk: std::mem::take(&mut *canonical_ufvk),
-            capabilities,
             account_commitment,
         })
     }
@@ -802,7 +765,7 @@ impl Message {
         match self {
             Self::AccountExport(value) => {
                 encoder
-                    .array(8)
+                    .array(7)
                     .map_err(|_| Error::CborEncode)?
                     .u8(PROTOCOL_VERSION)
                     .map_err(|_| Error::CborEncode)?
@@ -815,8 +778,6 @@ impl Message {
                     .bytes(value.seed_fingerprint.as_bytes())
                     .map_err(|_| Error::CborEncode)?
                     .str(&value.canonical_ufvk)
-                    .map_err(|_| Error::CborEncode)?
-                    .u32(value.capabilities.0)
                     .map_err(|_| Error::CborEncode)?
                     .bytes(value.account_commitment.as_bytes())
                     .map_err(|_| Error::CborEncode)?;
@@ -907,21 +868,18 @@ impl Message {
         }
         let kind = decoder.u8().map_err(|_| Error::CborDecode)?;
         let mut message = match kind {
-            1 if length == 8 => {
+            1 if length == 7 => {
                 let network = NetworkId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?;
                 let account_index = decoder.u32().map_err(|_| Error::CborDecode)?;
                 let seed_fingerprint = SeedFingerprint(read_fixed::<32>(&mut decoder)?);
                 let canonical_ufvk = decoder.str().map_err(|_| Error::CborDecode)?;
                 validate_ufvk(canonical_ufvk)?;
-                let capabilities =
-                    AccountCapabilities::new(decoder.u32().map_err(|_| Error::CborDecode)?)?;
                 let claimed = AccountCommitment(read_fixed::<32>(&mut decoder)?);
                 let mut account = AccountExport::new(
                     network,
                     account_index,
                     seed_fingerprint,
                     canonical_ufvk.to_owned(),
-                    capabilities,
                 )?;
                 if account.account_commitment != claimed {
                     account.canonical_ufvk.zeroize();
@@ -1014,7 +972,7 @@ impl Message {
                     items,
                 )?)
             }
-            6 if length == 8 => {
+            6 if length == 7 => {
                 Self::TexAccountExtension(linked_tex::decode_account_extension(&mut decoder)?)
             }
             7 if length == 14 => {
@@ -1031,7 +989,7 @@ impl Message {
             15 if length == 10 => Self::TransparentOperationRequest(Box::new(
                 transparent_operation::decode_request(&mut decoder)?,
             )),
-            16 if length == 8 => Self::TransparentOperationResponse(Box::new(
+            16 if length == 7 => Self::TransparentOperationResponse(Box::new(
                 transparent_operation::decode_response(&mut decoder)?,
             )),
             9 if bytes.len() > MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES => {
@@ -1063,7 +1021,6 @@ impl Message {
         match self {
             Self::AccountExport(value) => {
                 validate_ufvk(&value.canonical_ufvk)?;
-                AccountCapabilities::new(value.capabilities.0)?;
                 if compute_account_commitment(
                     value.network,
                     value.account_index,
@@ -2419,7 +2376,6 @@ pub enum Error {
     UnsupportedMessageKind(u8),
     UnsupportedNetwork(u8),
     UnsupportedPool(u8),
-    UnsupportedCapabilities(u32),
     CborEncode,
     CborDecode,
     CborShape,
@@ -2449,7 +2405,6 @@ pub enum Error {
     BatchBindingMismatch,
     BatchItemBindingMismatch(usize),
     BatchResponseItemCount { expected: usize, actual: usize },
-    UnsupportedTexCapabilities(u32),
     InvalidTexAccountIndex(u32),
     InvalidTexAccountPubKey,
     TexContextCommitmentMismatch,

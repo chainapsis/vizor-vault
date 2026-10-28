@@ -64,7 +64,7 @@ pub(crate) fn decode_pairing(decoder: &mut Decoder<'_>) -> Result<AccountPairing
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AccountCapabilities, NetworkId, SeedFingerprint};
+    use crate::{NetworkId, SeedFingerprint};
 
     fn account() -> AccountExport {
         AccountExport::new(
@@ -72,11 +72,6 @@ mod tests {
             0,
             SeedFingerprint::new([3; 32]),
             "uviewtest1test-canonical-placeholder".to_owned(),
-            AccountCapabilities::new(
-                AccountCapabilities::LEGACY_ORDINARY_MASK
-                    | AccountCapabilities::SIGN_SHARED_SPEND_V2,
-            )
-            .unwrap(),
         )
         .unwrap()
     }

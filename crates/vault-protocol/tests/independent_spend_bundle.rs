@@ -666,7 +666,6 @@ fn nested_and_noncanonical_children_are_rejected_before_admission() {
         0,
         vault_protocol::SeedFingerprint([1; 32]),
         "synthetic-ufvk".to_owned(),
-        vault_protocol::AccountCapabilities(vault_protocol::AccountCapabilities::KNOWN_MASK),
     )
     .unwrap();
     let unrelated = Message::AccountExport(account).encode().unwrap();

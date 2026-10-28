@@ -80,12 +80,8 @@ fn protected_review(handle: VaultNativeToken) -> Result<Zeroizing<Vec<u8>>, Vaul
             return Err(status);
         }
     };
-    let context =
-        crate::one_time_policy::select_context(&snapshot.identity, request.context_commitment())
-            .inspect_err(|_| {
-                retire_claim(handle.bytes);
-            })?;
-    let validated = request.validate(&context).map_err(|error| {
+    let context = snapshot.identity.transparent_operation();
+    let validated = request.validate(context).map_err(|error| {
         spend_api::transparent_operation_preflight_failure(&error)
             .unwrap_or(VaultNativeStatus::SigningFailed)
     });

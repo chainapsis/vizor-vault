@@ -33,37 +33,12 @@ macro_rules! digest_type {
 digest_type!(TexContextCommitment);
 digest_type!(LinkedTexDigest);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TexCapabilities(pub u32);
-
-impl TexCapabilities {
-    pub const SIGN_LINKED_TEX: u32 = 1;
-    pub const KNOWN_MASK: u32 = Self::SIGN_LINKED_TEX;
-
-    pub fn new(bits: u32) -> Result<Self, Error> {
-        if bits == 0 {
-            return Err(Error::UnsupportedTexCapabilities(bits));
-        }
-        Ok(Self(bits))
-    }
-
-    pub const fn known_bits(self) -> u32 {
-        self.0 & Self::KNOWN_MASK
-    }
-
-    /// Unknown bits cannot satisfy a known-feature requirement.
-    pub const fn supports(self, required: u32) -> bool {
-        self.known_bits() & required == required
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TexAccountExtension {
     pub network: NetworkId,
     pub account_index: u32,
     pub ordinary_account_commitment: AccountCommitment,
     pub transparent_account_pubkey: [u8; 65],
-    pub capabilities: TexCapabilities,
     pub tex_context_commitment: TexContextCommitment,
 }
 
@@ -73,26 +48,22 @@ impl TexAccountExtension {
         account_index: u32,
         ordinary_account_commitment: AccountCommitment,
         transparent_account_pubkey: [u8; 65],
-        capabilities: TexCapabilities,
     ) -> Result<Self, Error> {
         if account_index != 0 {
             return Err(Error::InvalidTexAccountIndex(account_index));
         }
-        TexCapabilities::new(capabilities.0)?;
         validate_account_pubkey(&transparent_account_pubkey)?;
         let tex_context_commitment = compute_tex_context_commitment(
             network,
             account_index,
             ordinary_account_commitment,
             &transparent_account_pubkey,
-            capabilities,
         )?;
         Ok(Self {
             network,
             account_index,
             ordinary_account_commitment,
             transparent_account_pubkey,
-            capabilities,
             tex_context_commitment,
         })
     }
@@ -103,7 +74,6 @@ impl TexAccountExtension {
             self.account_index,
             self.ordinary_account_commitment,
             self.transparent_account_pubkey,
-            self.capabilities,
         )?;
         if rebuilt.tex_context_commitment != self.tex_context_commitment {
             return Err(Error::TexContextCommitmentMismatch);
@@ -524,7 +494,7 @@ pub(crate) fn encode_account_extension<W: minicbor::encode::Write>(
     e: &mut Encoder<W>,
     v: &TexAccountExtension,
 ) -> Result<(), Error> {
-    e.array(8)
+    e.array(7)
         .map_err(|_| Error::CborEncode)?
         .u8(PROTOCOL_VERSION)
         .map_err(|_| Error::CborEncode)?
@@ -538,8 +508,6 @@ pub(crate) fn encode_account_extension<W: minicbor::encode::Write>(
         .map_err(|_| Error::CborEncode)?
         .bytes(&v.transparent_account_pubkey)
         .map_err(|_| Error::CborEncode)?
-        .u32(v.capabilities.0)
-        .map_err(|_| Error::CborEncode)?
         .bytes(v.tex_context_commitment.as_bytes())
         .map_err(|_| Error::CborEncode)?;
     Ok(())
@@ -550,9 +518,8 @@ pub(crate) fn decode_account_extension(d: &mut Decoder<'_>) -> Result<TexAccount
     let account_index = d.u32().map_err(|_| Error::CborDecode)?;
     let account = AccountCommitment(read_fixed(d)?);
     let pubkey = read_fixed(d)?;
-    let caps = TexCapabilities::new(d.u32().map_err(|_| Error::CborDecode)?)?;
     let claimed = TexContextCommitment(read_fixed(d)?);
-    let value = TexAccountExtension::new(network, account_index, account, pubkey, caps)?;
+    let value = TexAccountExtension::new(network, account_index, account, pubkey)?;
     if value.tex_context_commitment != claimed {
         return Err(Error::TexContextCommitmentMismatch);
     }
@@ -899,10 +866,9 @@ fn compute_tex_context_commitment(
     index: u32,
     account: AccountCommitment,
     pubkey: &[u8; 65],
-    caps: TexCapabilities,
 ) -> Result<TexContextCommitment, Error> {
     let mut e = Encoder::new(Vec::new());
-    e.array(5)
+    e.array(4)
         .map_err(|_| Error::CborEncode)?
         .u8(network as u8)
         .map_err(|_| Error::CborEncode)?
@@ -911,8 +877,6 @@ fn compute_tex_context_commitment(
         .bytes(account.as_bytes())
         .map_err(|_| Error::CborEncode)?
         .bytes(pubkey)
-        .map_err(|_| Error::CborEncode)?
-        .u32(caps.0)
         .map_err(|_| Error::CborEncode)?;
     Ok(TexContextCommitment(domain_hash(
         TEX_CONTEXT_DOMAIN,

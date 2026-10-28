@@ -593,8 +593,7 @@ mod tests {
     use crate::spend_v2::SpendError;
     use crate::transparent_inputs::TransparentOutputClassification;
     use vault_protocol::{
-        AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, OperationEdge,
-        OperationTransaction, RequestId,
+        AccountExport, AccountPairingEnvelopeV1, OperationEdge, OperationTransaction, RequestId,
     };
     use zcash_address::unified::{Encoding, Fvk, Ufvk};
     use zcash_keys::keys::UnifiedFullViewingKey;
@@ -633,7 +632,6 @@ mod tests {
             account.account_index,
             account.seed_fingerprint,
             paired_ufvk,
-            AccountCapabilities::new(AccountCapabilities::KNOWN_MASK).unwrap(),
         )
         .unwrap();
         let paired = AccountPairingEnvelopeV1::new(paired_account).unwrap();

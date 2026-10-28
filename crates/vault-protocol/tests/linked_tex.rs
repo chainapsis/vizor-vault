@@ -2,7 +2,7 @@ use vault_protocol::{
     AccountCommitment, ActionSignature, EffectHash, Error, LinkedTexFundingRequest,
     LinkedTexPaymentRequest, LinkedTexPaymentResponse, LinkedTexRequest, LinkedTexResponse,
     MAX_ACTION_SIGNATURES, Message, NetworkId, PROTOCOL_VERSION, PoolId, RequestId, ReviewHash,
-    SigningResponse, TexAccountExtension, TexCapabilities,
+    SigningResponse, TexAccountExtension,
 };
 use zcash_address::{ToAddress, ZcashAddress};
 use zcash_protocol::consensus::NetworkType;
@@ -10,14 +10,7 @@ use zcash_protocol::consensus::NetworkType;
 fn extension_for_network(network: NetworkId) -> TexAccountExtension {
     let mut pubkey = [0x42; 65];
     pubkey[32] = 2;
-    TexAccountExtension::new(
-        network,
-        0,
-        AccountCommitment([0x22; 32]),
-        pubkey,
-        TexCapabilities::new(TexCapabilities::SIGN_LINKED_TEX).unwrap(),
-    )
-    .unwrap()
+    TexAccountExtension::new(network, 0, AccountCommitment([0x22; 32]), pubkey).unwrap()
 }
 
 fn request() -> LinkedTexRequest {
@@ -144,47 +137,10 @@ fn account_extension_and_complete_pair_are_canonical_roundtrips() {
         assert_eq!(extension_wire[2], 6);
         assert_eq!(Message::decode(&extension_wire).unwrap(), extension_message);
 
-        let original = extension_for_network(network);
         assert_eq!(
-            TexCapabilities::new(0),
-            Err(Error::UnsupportedTexCapabilities(0))
+            minicbor::Decoder::new(&extension_wire).array().unwrap(),
+            Some(7)
         );
-        for raw in [TexCapabilities::SIGN_LINKED_TEX | (1 << 31), 1 << 31] {
-            let caps = TexCapabilities::new(raw).unwrap();
-            assert_eq!(caps.0, raw);
-            assert_eq!(caps.known_bits(), raw & TexCapabilities::KNOWN_MASK);
-            assert_eq!(
-                caps.supports(TexCapabilities::SIGN_LINKED_TEX),
-                raw != 1 << 31
-            );
-            assert!(!caps.supports(1 << 31));
-            let future = TexAccountExtension::new(
-                network,
-                0,
-                original.ordinary_account_commitment,
-                original.transparent_account_pubkey,
-                caps,
-            )
-            .unwrap();
-            assert_ne!(
-                future.tex_context_commitment,
-                original.tex_context_commitment
-            );
-            let wire = Message::TexAccountExtension(future.clone())
-                .encode()
-                .unwrap();
-            assert_eq!(
-                Message::decode(&wire),
-                Ok(Message::TexAccountExtension(future.clone()))
-            );
-            let mut tampered = future;
-            tampered.capabilities.0 ^= 1 << 30;
-            assert_eq!(
-                Message::TexAccountExtension(tampered).encode(),
-                Err(Error::TexContextCommitmentMismatch)
-            );
-        }
-
         let request = request_for_network(network);
         assert_eq!(request.total_recipient_zat, 50_000);
         assert_eq!(request.total_fee_zat, 20_000);
@@ -266,4 +222,52 @@ fn existing_ordinary_fixture_remains_byte_identical() {
     let bytes = include_bytes!("../../../fixtures/ordinary-send/account-export.cbor");
     let message = Message::decode(bytes).unwrap();
     assert_eq!(message.encode().unwrap(), bytes);
+}
+
+#[test]
+fn tex_extension_uses_four_identity_components_and_rejects_removed_slot() {
+    use sha2::{Digest, Sha256};
+    let value = extension_for_network(NetworkId::Testnet);
+    let mut preimage = minicbor::Encoder::new(Vec::new());
+    preimage
+        .array(4)
+        .unwrap()
+        .u8(value.network as u8)
+        .unwrap()
+        .u32(value.account_index)
+        .unwrap()
+        .bytes(value.ordinary_account_commitment.as_bytes())
+        .unwrap()
+        .bytes(&value.transparent_account_pubkey)
+        .unwrap();
+    let mut hash = Sha256::new();
+    hash.update(b"zcash-offline-signer/tex-account/v1");
+    hash.update([0]);
+    hash.update(preimage.into_writer());
+    assert_eq!(
+        value.tex_context_commitment.as_bytes().as_slice(),
+        hash.finalize().as_slice()
+    );
+    for bits in [0, 1, u32::MAX] {
+        let mut old = minicbor::Encoder::new(Vec::new());
+        old.array(8)
+            .unwrap()
+            .u8(PROTOCOL_VERSION)
+            .unwrap()
+            .u8(6)
+            .unwrap()
+            .u8(value.network as u8)
+            .unwrap()
+            .u32(value.account_index)
+            .unwrap()
+            .bytes(value.ordinary_account_commitment.as_bytes())
+            .unwrap()
+            .bytes(&value.transparent_account_pubkey)
+            .unwrap()
+            .u32(bits)
+            .unwrap()
+            .bytes(value.tex_context_commitment.as_bytes())
+            .unwrap();
+        assert_eq!(Message::decode(&old.into_writer()), Err(Error::CborShape));
+    }
 }

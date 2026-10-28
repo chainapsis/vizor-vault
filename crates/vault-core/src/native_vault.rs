@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use bip39::{Language, Mnemonic};
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{
-    AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, IndependentBatchResponse,
-    LinkedTexResponse, SeedFingerprint, SigningResponse, TexAccountExtension, TexCapabilities,
-    TransparentOperationResponse, independent_spend_bundle::IndependentSpendBundleResponse,
+    AccountExport, AccountPairingEnvelopeV1, IndependentBatchResponse, LinkedTexResponse,
+    SeedFingerprint, SigningResponse, TexAccountExtension, TransparentOperationResponse,
+    independent_spend_bundle::IndependentSpendBundleResponse,
 };
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
 use zcash_protocol::consensus::Parameters as _;
@@ -405,11 +405,9 @@ pub(crate) struct VaultViewingIdentityBinding {
     legacy_account_commitment: vault_protocol::AccountCommitment,
     paired_account_commitment: vault_protocol::AccountCommitment,
     orchard_fvk: [u8; 96],
-    base_account_capabilities: u32,
     seed_fingerprint: [u8; 32],
     transparent_account_pubkey: [u8; 65],
     tex_context_commitment: vault_protocol::TexContextCommitment,
-    tex_capabilities: u32,
 }
 
 impl VaultProcessViewingIdentity {
@@ -440,18 +438,11 @@ impl VaultProcessViewingIdentity {
         let canonical = Ufvk::try_from_items(receivers)
             .map_err(|_| VaultError::DerivationFailed)?
             .encode(&crate::network_params(binding.network).network_type());
-        let capabilities = AccountCapabilities::new(if paired {
-            binding.base_account_capabilities
-        } else {
-            AccountCapabilities::LEGACY_ORDINARY_MASK
-        })
-        .map_err(|_| VaultError::DerivationFailed)?;
         let mut export = AccountExport::new(
             binding.network,
             binding.account_index,
             SeedFingerprint::new(binding.seed_fingerprint),
             canonical,
-            capabilities,
         )
         .map_err(|_| VaultError::DerivationFailed)?;
         let (bound, context) = if paired {
@@ -477,20 +468,6 @@ impl VaultProcessViewingIdentity {
     /// and lifetime belong to the caller's selected native viewing lease.
     pub fn account_pairing_envelope(&self) -> Result<AccountPairingEnvelopeV1, VaultError> {
         AccountPairingEnvelopeV1::new(self.viewing_export(true)?)
-            .map_err(|_| VaultError::DerivationFailed)
-    }
-
-    /// Derives either exact context retained by installed paired wallets.
-    /// The process identity and its immutable signing binding stay canonical.
-    pub fn transparent_operation_projection(
-        &self,
-        one_time_enabled: bool,
-    ) -> Result<TransparentOperationContext, VaultError> {
-        let mut pairing = TemporaryAccountPairingEnvelope::new(self.account_pairing_envelope()?);
-        if !one_time_enabled {
-            pairing.0.base_account.capabilities.0 &= !AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
-        }
-        TransparentOperationContext::from_pairing(pairing.envelope())
             .map_err(|_| VaultError::DerivationFailed)
     }
 
@@ -711,16 +688,11 @@ impl VaultMaterial {
             .encode(&params.network_type());
         let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
             .ok_or(VaultError::DerivationFailed)?;
-        let capabilities = AccountCapabilities::new(
-            AccountCapabilities::VERIFY_ORCHARD_RECEIVE | AccountCapabilities::SIGN_IRONWOOD,
-        )
-        .map_err(|_| VaultError::DerivationFailed)?;
         AccountExport::new(
             self.network,
             0,
             SeedFingerprint::new(fingerprint.to_bytes()),
             ufvk,
-            capabilities,
         )
         .map_err(|_| VaultError::DerivationFailed)
     }
@@ -757,18 +729,11 @@ impl VaultMaterial {
         .encode(&params.network_type());
         let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
             .ok_or(VaultError::DerivationFailed)?;
-        let capabilities = AccountCapabilities::new(
-            AccountCapabilities::LEGACY_ORDINARY_MASK
-                | AccountCapabilities::SIGN_SHARED_SPEND_V2
-                | AccountCapabilities::SIGN_ONE_TIME_IVK_V1,
-        )
-        .map_err(|_| VaultError::DerivationFailed)?;
         AccountExport::new(
             self.network,
             0,
             SeedFingerprint::new(fingerprint.to_bytes()),
             ufvk,
-            capabilities,
         )
         .map_err(|_| VaultError::DerivationFailed)
     }
@@ -798,14 +763,11 @@ impl VaultMaterial {
             .as_slice()
             .try_into()
             .map_err(|_| VaultError::DerivationFailed)?;
-        let capabilities = TexCapabilities::new(TexCapabilities::SIGN_LINKED_TEX)
-            .map_err(|_| VaultError::DerivationFailed)?;
         TexAccountExtension::new(
             self.network,
             0,
             ordinary_account_commitment,
             transparent_account_pubkey,
-            capabilities,
         )
         .map_err(|_| VaultError::DerivationFailed)
     }
@@ -985,11 +947,9 @@ impl VaultMaterial {
             legacy_account_commitment: historical_commitment,
             paired_account_commitment: paired_base.account_commitment,
             orchard_fvk: legacy_account.orchard_fvk.to_bytes(),
-            base_account_capabilities: paired_base.capabilities.0,
             seed_fingerprint: *paired_base.seed_fingerprint.as_bytes(),
             transparent_account_pubkey,
             tex_context_commitment: tex_extension.tex_context_commitment,
-            tex_capabilities: tex_extension.capabilities.0,
         };
         Ok(VaultProcessViewingIdentity {
             legacy_account,
@@ -1812,7 +1772,6 @@ mod tests {
             paired.account_index,
             paired.seed_fingerprint,
             with_sapling,
-            paired.capabilities,
         )
         .unwrap();
         assert!(
@@ -1833,7 +1792,6 @@ mod tests {
             paired.account_index,
             paired.seed_fingerprint,
             invalid_transparent,
-            paired.capabilities,
         )
         .unwrap();
         assert!(
@@ -2400,7 +2358,6 @@ mod tests {
             correct.account_index,
             correct.seed_fingerprint,
             substituted_ufvk,
-            correct.capabilities,
         )
         .unwrap();
         assert_ne!(substituted.account_commitment, correct.account_commitment);

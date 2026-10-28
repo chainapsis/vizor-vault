@@ -307,7 +307,6 @@ fn account_export_clears_ufvk_on_invalid_canonical_input() {
             0,
             SeedFingerprint([0x51; 32]),
             "owned-sensitive-ufvké".to_owned(),
-            AccountCapabilities(u32::MAX),
         ),
         Err(Error::InvalidCanonicalUfvk)
     ));
@@ -328,7 +327,7 @@ fn account_export_decode_clears_constructed_ufvk_on_commitment_mismatch() {
     claimed[0] ^= 1;
     let mut encoder = minicbor::Encoder::new(Vec::new());
     encoder
-        .array(8)
+        .array(7)
         .unwrap()
         .u8(PROTOCOL_VERSION)
         .unwrap()
@@ -341,8 +340,6 @@ fn account_export_decode_clears_constructed_ufvk_on_commitment_mismatch() {
         .bytes(&[0x52; 32])
         .unwrap()
         .str(ufvk)
-        .unwrap()
-        .u32(AccountCapabilities::KNOWN_MASK)
         .unwrap()
         .bytes(&claimed)
         .unwrap();
@@ -368,7 +365,6 @@ fn account_pairing_constructor_clears_owned_ufvk_when_validation_fails() {
         0,
         SeedFingerprint([0x53; 32]),
         "owned-sensitive-pairing-ufvk".to_owned(),
-        AccountCapabilities(AccountCapabilities::KNOWN_MASK),
     )
     .unwrap();
     account.account_commitment.0[0] ^= 1;
@@ -817,7 +813,6 @@ fn message_encoding_uses_the_same_canonical_body_with_a_measured_bounded_writer(
         0,
         SeedFingerprint([3; 32]),
         "uviewtest1synthetic".to_owned(),
-        AccountCapabilities::new(1).unwrap(),
     )
     .unwrap();
     let linked = linked_request();

@@ -48,25 +48,6 @@ impl Claim {
     }
 }
 
-pub(crate) fn select_context(
-    identity: &vault_core::native_vault::VaultProcessViewingIdentity,
-    requested: vault_protocol::OperationContextCommitment,
-) -> Result<vault_core::transparent_operation::TransparentOperationContext, VaultNativeStatus> {
-    for enabled in [false, true] {
-        let context = identity
-            .transparent_operation_projection(enabled)
-            .map_err(|_| VaultNativeStatus::BindingMismatch)?;
-        let commitment = context
-            .paired_account()
-            .operation_context_commitment()
-            .map_err(|_| VaultNativeStatus::BindingMismatch)?;
-        if commitment == requested {
-            return Ok(context);
-        }
-    }
-    Err(VaultNativeStatus::BindingMismatch)
-}
-
 /// Updates native policy only when every private operation has retired.
 /// Persistence is owned by each native platform before it publishes success.
 #[unsafe(no_mangle)]

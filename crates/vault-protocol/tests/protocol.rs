@@ -121,7 +121,6 @@ fn account_export_commitment_is_recomputed_on_decode() {
         0,
         SeedFingerprint([3; 32]),
         "uviewtest1synthetic".to_owned(),
-        AccountCapabilities(1),
     )
     .unwrap();
     let mut encoded = Message::AccountExport(account).encode().unwrap();
@@ -133,64 +132,47 @@ fn account_export_commitment_is_recomputed_on_decode() {
 }
 
 #[test]
-fn shared_and_bundle_capabilities_round_trip_without_changing_account_identity() {
-    let legacy = AccountExport::new(
+fn account_export_has_exact_current_fields_and_unchanged_identity() {
+    let account = AccountExport::new(
         NetworkId::Testnet,
         0,
         SeedFingerprint([3; 32]),
         "uviewtest1synthetic".to_owned(),
-        AccountCapabilities(AccountCapabilities::LEGACY_ORDINARY_MASK),
     )
     .unwrap();
-    let shared = AccountExport::new(
-        NetworkId::Testnet,
-        0,
-        SeedFingerprint([3; 32]),
-        "uviewtest1synthetic".to_owned(),
-        // Preserve the existing 0x0f golden vector independently of registry growth.
-        AccountCapabilities(
-            AccountCapabilities::LEGACY_ORDINARY_MASK
-                | AccountCapabilities::SIGN_SHARED_SPEND_V2
-                | AccountCapabilities::SIGN_INDEPENDENT_SPEND_BUNDLE_V1,
-        ),
-    )
-    .unwrap();
-    assert_eq!(legacy.account_commitment, shared.account_commitment);
-    let encoded = Message::AccountExport(shared.clone()).encode().unwrap();
     assert_eq!(
-        hex(&encoded),
+        hex(account.account_commitment.as_bytes()),
+        "a62c001f2749a03ae6b707ded4b085f53990bccd187d37fead36abec547b90ab"
+    );
+    let wire = Message::AccountExport(account.clone()).encode().unwrap();
+    assert_eq!(
+        hex(&wire),
         concat!(
-            "88010102005820",
+            "87010102005820",
             "0303030303030303030303030303030303030303030303030303030303030303",
             "737576696577746573743173796e746865746963",
-            "0f5820a62c001f2749a03ae6b707ded4b085f53990bccd187d37fead36abec547b90ab"
+            "5820a62c001f2749a03ae6b707ded4b085f53990bccd187d37fead36abec547b90ab"
         )
     );
     assert_eq!(
-        Message::decode(&encoded),
-        Ok(Message::AccountExport(shared))
+        Message::decode(&wire),
+        Ok(Message::AccountExport(account.clone()))
     );
+    let paired = Message::AccountPairingEnvelopeV1(Box::new(
+        AccountPairingEnvelopeV1::new(account).unwrap(),
+    ));
+    let wire = paired.encode().unwrap();
+    let mut decoder = minicbor::Decoder::new(&wire);
+    assert_eq!(decoder.array().unwrap(), Some(3));
+    assert_eq!(decoder.u8().unwrap(), PROTOCOL_VERSION);
+    assert_eq!(decoder.u8().unwrap(), 9);
     assert_eq!(
-        AccountCapabilities::new(AccountCapabilities::KNOWN_MASK),
-        Ok(AccountCapabilities(AccountCapabilities::KNOWN_MASK))
+        minicbor::Decoder::new(decoder.bytes().unwrap())
+            .array()
+            .unwrap(),
+        Some(7)
     );
-    for raw in [AccountCapabilities::KNOWN_MASK | (1 << 31), 1 << 31] {
-        let capabilities = AccountCapabilities::new(raw).unwrap();
-        assert_eq!(capabilities.0, raw);
-        assert_eq!(
-            capabilities.known_bits(),
-            raw & AccountCapabilities::KNOWN_MASK
-        );
-        assert_eq!(
-            capabilities.supports(AccountCapabilities::LEGACY_ORDINARY_MASK),
-            raw != 1 << 31
-        );
-        assert!(!capabilities.supports(1 << 31));
-        let mut future = legacy.clone();
-        future.capabilities = capabilities;
-        let wire = Message::AccountExport(future.clone()).encode().unwrap();
-        assert_eq!(Message::decode(&wire), Ok(Message::AccountExport(future)));
-    }
+    assert_eq!(Message::decode(&wire), Ok(paired));
 }
 
 #[test]
@@ -285,7 +267,6 @@ fn standard_ur_bytes_round_trips_single_and_reordered_multi_part_messages() {
             0,
             SeedFingerprint([1; 32]),
             "uview1synthetic".to_owned(),
-            AccountCapabilities(3),
         )
         .unwrap(),
     );
@@ -424,7 +405,6 @@ fn encode_revalidates_publicly_mutable_typed_fields() {
         0,
         SeedFingerprint([0; 32]),
         "uviewtest1synthetic".to_owned(),
-        AccountCapabilities(3),
     )
     .unwrap();
     account.account_commitment.0[0] ^= 1;
@@ -709,27 +689,47 @@ fn completed_envelope_size_has_a_distinct_resource_error_and_resets() {
 }
 
 #[test]
-fn one_time_capability_is_inclusive_and_keeps_unknown_wire_bits() {
-    let feature = AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
-    assert_eq!(feature, 0x10);
-    let required = AccountCapabilities::LEGACY_ORDINARY_MASK
-        | AccountCapabilities::SIGN_SHARED_SPEND_V2
-        | feature;
-    for raw in [
-        required,
-        required | AccountCapabilities::SIGN_INDEPENDENT_SPEND_BUNDLE_V1,
-        required | (1 << 31),
-    ] {
-        let caps = AccountCapabilities::new(raw).unwrap();
-        assert!(caps.supports(required));
-        assert_eq!(caps.0, raw);
-        assert_eq!(caps.known_bits(), raw & AccountCapabilities::KNOWN_MASK);
-        assert!(!caps.supports(1 << 31));
-    }
-    assert!(
-        !AccountCapabilities::new(required & !feature)
+fn account_exports_reject_every_removed_feature_slot() {
+    let account = AccountExport::new(
+        NetworkId::Testnet,
+        0,
+        SeedFingerprint([3; 32]),
+        "uviewtest1synthetic".to_owned(),
+    )
+    .unwrap();
+    for bits in [0, 7, 23, u32::MAX] {
+        let mut encoder = minicbor::Encoder::new(Vec::new());
+        encoder
+            .array(8)
             .unwrap()
-            .supports(feature)
-    );
-    assert!(!AccountCapabilities::new(1 << 31).unwrap().supports(feature));
+            .u8(PROTOCOL_VERSION)
+            .unwrap()
+            .u8(1)
+            .unwrap()
+            .u8(account.network as u8)
+            .unwrap()
+            .u32(account.account_index)
+            .unwrap()
+            .bytes(account.seed_fingerprint.as_bytes())
+            .unwrap()
+            .str(&account.canonical_ufvk)
+            .unwrap()
+            .u32(bits)
+            .unwrap()
+            .bytes(account.account_commitment.as_bytes())
+            .unwrap();
+        let old = encoder.into_writer();
+        assert_eq!(Message::decode(&old), Err(Error::CborShape));
+        let mut outer = minicbor::Encoder::new(Vec::new());
+        outer
+            .array(3)
+            .unwrap()
+            .u8(PROTOCOL_VERSION)
+            .unwrap()
+            .u8(9)
+            .unwrap()
+            .bytes(&old)
+            .unwrap();
+        assert!(Message::decode(&outer.into_writer()).is_err());
+    }
 }

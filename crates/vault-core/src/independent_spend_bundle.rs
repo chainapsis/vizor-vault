@@ -902,12 +902,12 @@ const fn pool_index(pool: ReviewPoolV2) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_protocol::{
-        AccountCapabilities, AccountExport, AccountPairingEnvelopeV1, NetworkId, RequestId,
-        SeedFingerprint, SigningRequest,
-    };
     #[cfg(feature = "native-vault")]
     use vault_protocol::{AccountCommitment, ActionSignature, Message, RequestDigest};
+    use vault_protocol::{
+        AccountExport, AccountPairingEnvelopeV1, NetworkId, RequestId, SeedFingerprint,
+        SigningRequest,
+    };
     use zcash_address::unified::{Encoding, Fvk, Ufvk};
     use zcash_keys::keys::UnifiedSpendingKey;
     use zcash_protocol::consensus::{Network, Parameters as _};
@@ -944,7 +944,6 @@ mod tests {
             0,
             SeedFingerprint::new(fingerprint.to_bytes()),
             canonical_legacy.clone(),
-            AccountCapabilities::new(AccountCapabilities::LEGACY_ORDINARY_MASK).unwrap(),
         )
         .unwrap();
         let base = AccountExport::new(
@@ -952,7 +951,6 @@ mod tests {
             0,
             SeedFingerprint::new(fingerprint.to_bytes()),
             canonical_paired,
-            AccountCapabilities::new(AccountCapabilities::KNOWN_MASK).unwrap(),
         )
         .unwrap();
         let legacy = AccountContext::from_ufvk(

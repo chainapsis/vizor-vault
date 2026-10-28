@@ -2651,7 +2651,6 @@ mod tests {
             account.account_index,
             account.seed_fingerprint,
             account.canonical_ufvk,
-            account.capabilities,
         )
         .unwrap();
         let foreign_request = SigningRequest::new(

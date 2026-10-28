@@ -21,7 +21,7 @@ use transparent::{
 };
 use vault_protocol::{
     ActionSignature, LinkedTexPaymentResponse, LinkedTexRequest, LinkedTexResponse, PoolId,
-    ReviewHash, SigningResponse, TexAccountExtension, TexCapabilities,
+    ReviewHash, SigningResponse, TexAccountExtension,
 };
 use zcash_keys::address::Address;
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
@@ -312,9 +312,6 @@ pub fn validate_linked_tex_request(
         || extension.account_index != 0
         || extension.ordinary_account_commitment != account.account_commitment
         || extension.tex_context_commitment != request.tex_context_commitment
-        || !extension
-            .capabilities
-            .supports(TexCapabilities::SIGN_LINKED_TEX)
         || request.account_commitment != account.account_commitment
     {
         return Err(LinkedTexError::ExtensionMismatch);
@@ -846,7 +843,6 @@ mod tests {
                 extension.account_index,
                 extension.ordinary_account_commitment,
                 extension.transparent_account_pubkey,
-                TexCapabilities::new(bits).unwrap(),
             )
             .unwrap();
             // A feature superset does not authorize changing an accepted context.

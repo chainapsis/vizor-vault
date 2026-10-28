@@ -140,16 +140,11 @@ fn export_message(
 ) -> Result<Message, VaultNativeStatus> {
     let identity = viewing.identity();
     Ok(match kind {
-        ExportKind::Account => {
-            let mut export = identity
+        ExportKind::Account => Message::AccountExport(
+            identity
                 .account_export()
-                .map_err(|_| VaultNativeStatus::BindingMismatch)?;
-            export.capabilities = vault_protocol::AccountCapabilities::new(
-                export.capabilities.0 | vault_protocol::AccountCapabilities::SIGN_SHARED_SPEND_V2,
-            )
-            .map_err(|_| VaultNativeStatus::BindingMismatch)?;
-            Message::AccountExport(export)
-        }
+                .map_err(|_| VaultNativeStatus::BindingMismatch)?,
+        ),
         ExportKind::TexAccountExtension => {
             Message::TexAccountExtension(identity.tex_extension().clone())
         }

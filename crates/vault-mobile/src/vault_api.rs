@@ -7,7 +7,7 @@ use vault_core::native_vault::{
     english_word,
 };
 #[cfg(test)]
-use vault_protocol::{AccountCapabilities, AccountExport, AccountPairingEnvelopeV1};
+use vault_protocol::{AccountExport, AccountPairingEnvelopeV1};
 
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(300);
 #[cfg(test)]
@@ -857,14 +857,9 @@ fn network_status(payload: &[u8]) -> VaultNativeStatus {
 pub(super) fn compiled_account_export(
     material: &VaultMaterial,
 ) -> Result<AccountExport, VaultNativeStatus> {
-    let mut export = material
+    let export = material
         .account_export()
         .map_err(|_| VaultNativeStatus::Internal)?;
-    // Storage remains on the historical capability set. Only the actual
-    // compiled mobile account export advertises the schema-2 single contract.
-    export.capabilities =
-        AccountCapabilities::new(export.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2)
-            .map_err(|_| VaultNativeStatus::Internal)?;
     Ok(export)
 }
 
@@ -872,12 +867,9 @@ pub(super) fn compiled_account_export(
 fn compiled_paired_account_export(
     material: &VaultMaterial,
 ) -> Result<AccountExport, VaultNativeStatus> {
-    let mut export = material
+    let export = material
         .paired_account_export()
         .map_err(|_| VaultNativeStatus::Internal)?;
-    export.capabilities =
-        AccountCapabilities::new(export.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2)
-            .map_err(|_| VaultNativeStatus::Internal)?;
     Ok(export)
 }
 
@@ -886,12 +878,9 @@ fn compiled_paired_account_export_with_passphrase(
     material: &VaultMaterial,
     passphrase: &vault_core::passphrase::NativePassphrase,
 ) -> Result<AccountExport, VaultNativeStatus> {
-    let mut export = material
+    let export = material
         .paired_account_export_with_passphrase(passphrase)
         .map_err(|_| VaultNativeStatus::Internal)?;
-    export.capabilities =
-        AccountCapabilities::new(export.capabilities.0 | AccountCapabilities::SIGN_SHARED_SPEND_V2)
-            .map_err(|_| VaultNativeStatus::Internal)?;
     Ok(export)
 }
 
@@ -1506,7 +1495,6 @@ mod tests {
                 extension.account_index,
                 extension.ordinary_account_commitment,
                 extension.transparent_account_pubkey,
-                vault_protocol::TexCapabilities::new(bits).unwrap(),
             )
             .unwrap();
             let bytes = Message::TexAccountExtension(future.clone())
