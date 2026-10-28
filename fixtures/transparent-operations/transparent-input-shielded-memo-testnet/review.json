@@ -1,6 +1,4 @@
 {
-  "schema_version": 1,
-  "network": "testnet",
   "account_commitment": [
     203,
     81,
@@ -35,14 +33,18 @@
     206,
     128
   ],
-  "presentation_kind": "payment",
   "amount_zat": 100000,
-  "total_fee_zat": 15000,
-  "total_debit_zat": 115000,
+  "network": "testnet",
+  "owned_internal_outputs": [
+    {
+      "amount_zat": 135000,
+      "pool": "ironwood"
+    }
+  ],
+  "presentation_kind": "payment",
   "recipient": {
-    "kind": "unified",
     "address": "utest1ljr6akzqrwl3jtseyvx8r0f507vvs2exq7uae5yhte4h9tp5s8vddt2evr75tt9d7g4mqpsqk2qjpcp82vm95hvzqz09lh6z7evshg5dkh09u40h86tf9fcmnx3cshdzamets73c5w7lhxq9zkszy7xlwmy54eqfakcpg9stf46z7pprluwtlqg5ypvmh3t2zanctfjdh06fuffzsce",
-    "memo_kind": "text",
+    "kind": "unified",
     "memo": [
       83,
       121,
@@ -556,23 +558,21 @@
       0,
       0,
       0
-    ]
+    ],
+    "memo_kind": "text"
   },
-  "owned_internal_outputs": [
-    {
-      "pool": "ironwood",
-      "amount_zat": 135000
-    }
-  ],
+  "schema_version": 1,
+  "total_debit_zat": 115000,
+  "total_fee_zat": 15000,
   "transaction_count": 1,
   "transactions": [
     {
-      "fee_zat": 15000,
       "expiry_height": 4134140,
-      "transparent_input_count": 1,
+      "fee_zat": 15000,
       "shielded_input_count": 0,
+      "temporary_input_zat": 0,
       "temporary_output_zat": 0,
-      "temporary_input_zat": 0
+      "transparent_input_count": 1
     }
   ]
 }

@@ -11,14 +11,14 @@
     "reviewBytes": 8388608,
     "signatures": 64
   },
-  "manifestDigest": "c05e77dfc5ed5799b5fd133275b321e277840a8baa4542e80068e334bde3db54",
+  "manifestDigest": "30d510541a9704275f3a4cb21d8a1bd0dd4abdb637fcbe22e60b6cde1ec66dd9",
   "memberCount": 2,
   "members": [
     {
       "effectHash": "56ab068d82fef271b9a6ab17f2cd68a0779858ca2a2cb2a87a8fdb4cf120ae58",
       "ordinal": 0,
       "originalBytes": 4756,
-      "originalSha256": "3466f4e83a6903e2dd97da9e25b933d0c0816aac51c5fda4c009a2286bc2aaf4",
+      "originalSha256": "60043dd5b6078d5291680f9b2e0ba10ec1f5008a7963e4a67313ebf36b3cc6c0",
       "requiredSignatures": [
         {
           "actionIndex": 1,
@@ -27,13 +27,13 @@
       ],
       "shieldedSighash": "56ab068d82fef271b9a6ab17f2cd68a0779858ca2a2cb2a87a8fdb4cf120ae58",
       "signerBytes": 1333,
-      "signerSha256": "cb9fc3af5d274da3eff61ad595165008bf27571f93fb4d30fa1202d9f5963f78"
+      "signerSha256": "47fea7ad06d95dd788d77995715c0b69ea2656d7a9d5809ec79929bec30ed174"
     },
     {
       "effectHash": "2c430c8e61e02c954a075e4bf058749454aed03c263ca2ced3e272186c6dd8a9",
       "ordinal": 1,
       "originalBytes": 4756,
-      "originalSha256": "bf5ac9d4631716fe98b292797d5df70e36dac83a077850ff447c36237e9bbaeb",
+      "originalSha256": "128ca4fce18c74b4c85566436785f7e0b0fb6448cb8bda8eb076f21744551432",
       "requiredSignatures": [
         {
           "actionIndex": 1,
@@ -42,7 +42,7 @@
       ],
       "shieldedSighash": "2c430c8e61e02c954a075e4bf058749454aed03c263ca2ced3e272186c6dd8a9",
       "signerBytes": 1333,
-      "signerSha256": "ff6037a67096ff9b0cffeea4ecc6b3a6575cb4bf1c1d9875b8939256cb644669"
+      "signerSha256": "0af281602ca92a7948e1b1a48770abeb495022ca92325abc80c7a8cbbfcb6360"
     }
   ],
   "network": "mainnet",
@@ -52,13 +52,13 @@
   "roundCount": 2,
   "rounds": [
     {
-      "prefixDigest": "e6cf254a9a1b81345cbb140b729fb7e0a9f3abe2724825ee1c969b86937abed9",
-      "requestDigest": "a4a3a309c117af6abf4f30f27eb4d656c5cbfe600a71db9909f5aae374b131e5",
+      "prefixDigest": "5a746018409b6a37bf4c22cdb6e7d35af556d40bc1dfafc889d6f5f92efd1c29",
+      "requestDigest": "eefacee1e2eb694331c2b8c252b3fdf967c6e1f96106a12e2a7f85dc239ec0b8",
       "roundIndex": 0
     },
     {
-      "prefixDigest": "1fcb059c696dc2ae4eeeda3a252d9b86b45013ad13c6e44a91287ae5c0d6e2a5",
-      "requestDigest": "bd1ad579c2a64433e64826f29f4650f9a39b3c8da3c4ea5cb608a682c5a7eca2",
+      "prefixDigest": "819b288309130aec9339f3c821838636bb5eef5abfd3cd31c5230d184de313a8",
+      "requestDigest": "c4f0e646499491fb43d7216ca1c872d018845be5dcb81b6dfda060db5594fddf",
       "roundIndex": 1
     }
   ],

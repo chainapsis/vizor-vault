@@ -1,11 +1,11 @@
 {
-  "aggregateReviewBinding": "200f6fbc2956395f62253860711aeb4253d2c37612701cab60bd5c5c263253ed",
+  "aggregateReviewBinding": "6ad79f891ead4b1cd76a36b2df07b6764918abdce957ac8065fa35cb59618eb6",
   "feeZat": 10000,
   "finalRound": true,
   "memberReviewHashes": [
     {
       "ordinal": 1,
-      "reviewHash": "778b705aba175add1a2e7cb5df9e4ebedcf1d7e96dd14b203b25585c39644437"
+      "reviewHash": "4d76a287a51fe2107e4588e0146a7c7639fd53cc5c0b3b6f6f69cffb9a6df055"
     }
   ],
   "members": [
@@ -13,7 +13,7 @@
       "effectHash": "48f7395d192b53fefd890548b491beab4f93d31704d8670d378d81dbd7314e2d",
       "ordinal": 1,
       "originalBytes": 4759,
-      "originalSha256": "c9848c056cd8e9d1bc23a2b026efac2c4d30ee1d4c3771846cdf5be970efd3f1",
+      "originalSha256": "4351ed95a7db734d8b45761bf14d934613e2ab099d9c39928cfa93279e468acc",
       "requiredSignatures": [
         {
           "actionIndex": 1,
@@ -22,7 +22,7 @@
       ],
       "shieldedSighash": "48f7395d192b53fefd890548b491beab4f93d31704d8670d378d81dbd7314e2d",
       "signerBytes": 1336,
-      "signerSha256": "223d7e79c739dd73a17be78980ae59ee816208653c5a549c9549f42824eadda8"
+      "signerSha256": "cdf97970479c372dd46d92023f977ff6bf0ef3fb52292cea2ccb67b3b729d2a7"
     }
   ],
   "pools": [
@@ -48,8 +48,8 @@
       "pool": "ironwood"
     }
   ],
-  "projectedPrefixDigest": "87403cb7d130a4fcd027318e7fd0c0a3505b949ee3fd8e725cf8a17e051fe213",
-  "roundDigest": "af6fddd1da1a1e9127fb708f22643108fa657bc86e707a5a32494dba0781013c",
+  "projectedPrefixDigest": "af39f30820c86d6847b561474b9fa0643126e999724e6eec98354bcec4de06fc",
+  "roundDigest": "00c24622674fd5afc890fe24c75b07fb48cd3893e7481407eb969a2fe287453b",
   "roundIndex": 1,
   "totalLeavingZat": 360000,
   "verifiedIntermediates": []

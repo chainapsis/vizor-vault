@@ -1,22 +1,25 @@
 {
-  "synthetic_only": true,
-  "funded": false,
-  "proven": false,
-  "generator_source": "79c15e93",
-  "generator_test": "vault_core::one_time_spend::tests::native_one_time_round_signs_selected_base_and_hidden_accounts",
-  "export_environment": "VAULT_OTIVK_REQUEST_EXPORT_PATH",
-  "base_fixture": "fixtures/producer-contract/ordinary-multi-input/signer.pczt",
-  "identity": "public BIP39 256-bit entropy-zero vector; Testnet canonical O+T account 0; empty passphrase",
-  "transformation": "SDK retargets note recipients, FVKs, nullifiers, randomized keys and output commitments to the selected native identity. No proving or consensus acceptance.",
-  "address_sources": [
-    "refund",
-    "one_time",
-    "standard"
+  "files": [
+    {
+      "bytes": 2116,
+      "path": "one-time-mixed-request.cbor",
+      "sha256": "cc0987ecc616ad6d19f8bc209686ef720726157a95d6e2b52cc3d5c519f878b8"
+    },
+    {
+      "bytes": 2144,
+      "path": "one-time-mixed-request.receive.cbor",
+      "sha256": "1f5631a395b669e7402cbe67c69b221c5c1968b811ce2d42f28582f6fe9b80d5"
+    },
+    {
+      "bytes": 2144,
+      "path": "one-time-mixed-request.refund.cbor",
+      "sha256": "debb479cb5af487f038096f4364f1f30fac2b1f1dca3a27928c5515ae14b84ad"
+    }
   ],
-  "sdk": "zakura-one-time-ivk =0.0.1-rc4",
-  "file": {
-    "path": "one-time-mixed-request.cbor",
-    "bytes": 2115,
-    "sha256": "a0f8a4ab0aa6ae8f049127b3d90957c966b1d8d8b53b4bc60408aafebeefe0e7"
-  }
+  "funded": false,
+  "identity": "public BIP39 256-bit entropy-zero vector; Testnet canonical O+T account 0; empty passphrase",
+  "metadata_key": "zos:one_time_ivk",
+  "proven": false,
+  "schema": "vizor.protocol-v1-one-time-fixtures.v1",
+  "synthetic_only": true
 }

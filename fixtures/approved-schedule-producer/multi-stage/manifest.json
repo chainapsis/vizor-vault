@@ -1,10 +1,16 @@
 {
-  "account_index": 0,
-  "account_pairing": {
-    "bytes": 388,
-    "path": "account-pairing.cbor",
-    "sha256": "2113f188830dcb0ab160cf8ab8a472405f12a3b784444e5fa18180fbb14bfe28"
+  "account_export": {
+    "bytes": 387,
+    "path": "account-export.cbor",
+    "sha256": "9ff4236cbcaab5da603e45691d7d977fd8ea1b7cf4ac979a95927cbfcefaba3a"
   },
+  "account_export_derivation": {
+    "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export",
+    "authority": "public raw 32-byte zero seed",
+    "producer_artifacts": "retained from the original producer source"
+  },
+  "account_index": 0,
+  "account_ur_type": "zos-account",
   "admission": "test-only producer projection; no whole-operation approval, signer or wire profile",
   "base_account_commitment": "efda40b15a84df0d2413061199907382e75a5b2388a0b211144cbe6540718b3e",
   "base_account_ufvk": "uviewtest1ejlk52efsrqywsrp3trpd7xddqdm6gcfzu3rfn94qu5gmh0rzyarlpx20cvvfawm3ksklj840xrx8zdz906fxp0t57nd7jr4dj9g63xnks5ev5xyr5uayyaskpyzchr0ym3x2laj92zw2eh57g3q8ljp0ad74jazalwja3qt5ltqv38tx097msj850gwjw7gtp6wprtkl725pvrl0jwsghg2qnknkyez9myma3uh3htendnrg3gga35qwhf7dfu9wjssxxdnsm8d2ll5d7k3e3klwrlchxc4dcc5g6cy",
@@ -44,9 +50,9 @@
       },
       "role": "preparation",
       "single_request": {
-        "bytes": 10418,
+        "bytes": 10423,
         "path": "nodes/000/single-request.cbor",
-        "sha256": "35efc037e3402b39f9718555852e189b236c384081cb5bc79b540e1321d8c27f"
+        "sha256": "3bf377afeb7febb731059fb97ca676fafe629be3f097724afd9c87ab809d46bc"
       },
       "single_review_diagnostic": {
         "effect_hash": "e1ad22b1627bd674920005e11bd16b9b9705bb675de0d2e63a6c1486def43416",
@@ -110,9 +116,9 @@
       },
       "role": "preparation",
       "single_request": {
-        "bytes": 9716,
+        "bytes": 9721,
         "path": "nodes/001/single-request.cbor",
-        "sha256": "5a0f4a15f41b99c15bc05bd01ff17493b775ff8ef184619ec1244a140b28a95c"
+        "sha256": "43ad71c65e3fdce63d57bc5b8a4ef0e7ac159ca4f637a22f475b8a7a604afc29"
       },
       "single_review_diagnostic": {
         "effect_hash": "5a99512eccb790034ad3e9db76a7662c7dc31d1d7a914a343068026c4b0b2ec8",
@@ -212,9 +218,9 @@
       },
       "role": "preparation",
       "single_request": {
-        "bytes": 9716,
+        "bytes": 9721,
         "path": "nodes/002/single-request.cbor",
-        "sha256": "a9657187ecf17dcd5d2a8730b8753c79cbdb4082a36e02e78ad304c01e92b77a"
+        "sha256": "7e76917965caa7dbd82c03ecfb9fe66444311ec32ff2a4b55c422f21f62fcc6c"
       },
       "single_review_diagnostic": {
         "effect_hash": "12e579565142ef40de6947e11a351f86ec3ed0f3a0660a20ccb90e7e35f36fcb",
@@ -314,9 +320,9 @@
       },
       "role": "preparation",
       "single_request": {
-        "bytes": 9716,
+        "bytes": 9721,
         "path": "nodes/003/single-request.cbor",
-        "sha256": "d201f9a2492c2a306d62ed82a55384d72cd411db655a3ab67f5f95cca8b18eba"
+        "sha256": "ac58bd6f008248715dc7834ddbaba42a5c03bf73077a4a7919c155953213cbe1"
       },
       "single_review_diagnostic": {
         "effect_hash": "b5842b391610e6ea8e420cb0a33a57e53f1b85bb079a17d1b82921d73eae3b63",
@@ -416,9 +422,9 @@
       },
       "role": "preparation",
       "single_request": {
-        "bytes": 9716,
+        "bytes": 9721,
         "path": "nodes/004/single-request.cbor",
-        "sha256": "5a5bcc0f08ad44cf6ba33118512a403b4e6c90fb338007a2edbc78c2c50e9f18"
+        "sha256": "f5ae11585479da2df29a53634e116f3467795516f5af90f5d362814226f7a243"
       },
       "single_review_diagnostic": {
         "effect_hash": "d7bc3733a4d42187fd3ccae17a0139cb26e1e63251bc83566366ae70d08c0244",
@@ -516,9 +522,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/005/single-request.cbor",
-        "sha256": "632d80ca4a452b8547799fec47e872288f505946af0dfc8c38d79044f44c33a0"
+        "sha256": "7950f546d1bef3c7c5a1c9edaac43369caa15d9f3652560baf1a8237e70f387a"
       },
       "single_review_diagnostic": {
         "effect_hash": "83b61f8316e353a878d6e81e02dbb549a889802be271f8d027d6ccc35229aece",
@@ -560,9 +566,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/006/single-request.cbor",
-        "sha256": "df69d31e87d6084cab56b96cd264afb051ac8b4b16eadc9e06be1aeb637cbd91"
+        "sha256": "1fcb51bbbcb81b261d3f5a5a98abf9ab8cf42fb380eea96877ef5fb859810470"
       },
       "single_review_diagnostic": {
         "effect_hash": "7611ed295b0404c8957325940254f020599d337e5bb10ee6a60ddd5a36d0931c",
@@ -604,9 +610,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/007/single-request.cbor",
-        "sha256": "b37a13cd089eab7bff68569ca96f7a2c84863d10f5e5c176ea36594613bd7eca"
+        "sha256": "1e3f9f8e44cebfa487720a786fab7440591e4efe3ba181b2313de822940553e6"
       },
       "single_review_diagnostic": {
         "effect_hash": "e5666d6c27d6e87ba3a2862d2032c1dee123fde26a67a66bb9a20d18cdb4f0e8",
@@ -648,9 +654,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/008/single-request.cbor",
-        "sha256": "2682b0eb7fdea8a1efbb730372a047956edc988d91f5423f7364f09921bdb2ac"
+        "sha256": "c70572bd69c5a75540fff0ffcab27b69d3d2c4a77fb0f0f20b7f1ff9cd4c4982"
       },
       "single_review_diagnostic": {
         "effect_hash": "5f4ffee3f755f10ce4b30a7140477edb362eeec3422970ad0adbbb0bec1bbcc0",
@@ -692,9 +698,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/009/single-request.cbor",
-        "sha256": "55438ccb93ffeac275024dca44648e5bbcacdc7a4dc6e8ccb3df16d1b74e129d"
+        "sha256": "0ab3c4ccf8b0b170b95fd323d3833d0a27cc9e19537b1e62bdeb4b31b98946ba"
       },
       "single_review_diagnostic": {
         "effect_hash": "8c0f1ad967ea8af92af119fb0cd84161d2840bccb96ab06959decd96d4d22750",
@@ -736,9 +742,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/010/single-request.cbor",
-        "sha256": "3d75d024aa3c730d41652c819bec310c028e28b2eab8dea42e3982acf9f4c318"
+        "sha256": "903f56fc35a37a69ae3d1bbea83e98f1ab055c1c9e3f416c2c1cb90e3e83f7b0"
       },
       "single_review_diagnostic": {
         "effect_hash": "c68e388f334b174dfd93b410440dce338091c637672040702522b2d4af3b2cb2",
@@ -780,9 +786,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/011/single-request.cbor",
-        "sha256": "6355a963108b7a20ddb3b179250125b11deefd8fdf878186c16f3beb0b60dd55"
+        "sha256": "c892fe05b2d30899636229a0f458e3eec86a95d8f693222a2391e183f8694c60"
       },
       "single_review_diagnostic": {
         "effect_hash": "11300da07988c7cdebde0d886bf3d6dae10e8808599d7c8ae3ece899132a006b",
@@ -824,9 +830,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/012/single-request.cbor",
-        "sha256": "dcb03dba02af1f5635548bb57a79c7c9f066a5e2059e45bbdd341ef50ccc87b5"
+        "sha256": "bcd966cc69536d669ffe77611b6927d9a32bc80b0a7c7360538f23737685842b"
       },
       "single_review_diagnostic": {
         "effect_hash": "eccf24e680ce98df57034048224d810cb1ca264b6026e67ec835f516372ea6b0",
@@ -868,9 +874,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/013/single-request.cbor",
-        "sha256": "f711b157ae63fcf101169c9ca688b60174aee9d2337ef4207282cd156098992d"
+        "sha256": "946b620e984954310624b5726534faa6c3be3676c6baa83c2c5cd79b2a3306a6"
       },
       "single_review_diagnostic": {
         "effect_hash": "91fb1aa3f6641a51296d18de03c2552c4743fdec4e705dbf78cad65dac2f0053",
@@ -912,9 +918,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/014/single-request.cbor",
-        "sha256": "4be4735fbc60be8366a217b339abf9cee37f4716fb707a4d8220d0b57eac3a04"
+        "sha256": "7bb1ed031c43b421a4d1bfad565e02ffb3e1337cdc879debb94ed14e4ba4f55c"
       },
       "single_review_diagnostic": {
         "effect_hash": "2420f09e1f85b53c77580dc6fe8e8aa2d9b4546b94da043f17ec8b562c81b941",
@@ -956,9 +962,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/015/single-request.cbor",
-        "sha256": "bca34692cb499a789f7fc8e9d39d7efbaad308411a6b20e1de811fe86bc20225"
+        "sha256": "422d7e3b2319aadc1b7644ba63e796f31aa66b70240ea4719b52b36133aad5f3"
       },
       "single_review_diagnostic": {
         "effect_hash": "992d069a0823ab2867f654179db6375a6aafcf739a9c4e26603c373d9c9cfe0a",
@@ -1000,9 +1006,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/016/single-request.cbor",
-        "sha256": "bbe4252104ea4f457d5b98bea198fd9bd05e095daaf7f2ca135b801465771b19"
+        "sha256": "dba76b8c7abcee556cfbd84cd681d35302bc2011a34d75c0d8d8d47310f8c62f"
       },
       "single_review_diagnostic": {
         "effect_hash": "ecc5a6ba817b12b36e680701b1208ac3f828662c086f6b4d5acc62d28356de08",
@@ -1044,9 +1050,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/017/single-request.cbor",
-        "sha256": "117f2f0d2f9810a1e1de1f54d944a88028da26d557c5f8fb4fdae77149c57fe1"
+        "sha256": "614753c0e2115da22cb3cce27696d4afb11a77c0ef11ff5e4564063ceec17bee"
       },
       "single_review_diagnostic": {
         "effect_hash": "c123221f496cd7553a610fd6c5f1da8d6a1d0b8caeb042a22aff50d156de9b8e",
@@ -1088,9 +1094,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/018/single-request.cbor",
-        "sha256": "e49f543d2339d02ee203e18aa33902dced9f1d72981bfd735a4b0bb646618737"
+        "sha256": "870144826e627b1076f85c51914b609f7f26df346b84594ec8fd52baee0be3d5"
       },
       "single_review_diagnostic": {
         "effect_hash": "0e1a4291a421a822471847bbc355e34f6c58c1442a634c4625ab053674d78703",
@@ -1132,9 +1138,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/019/single-request.cbor",
-        "sha256": "f309a09c857a42cdc7812886c7d11e26e7c96f23cff3857f712160a9c7bb1fbe"
+        "sha256": "a0a1272076c3e1c819c4def1cdbace92d2e8753f3b0ff93b65504e111e3e1ab3"
       },
       "single_review_diagnostic": {
         "effect_hash": "2dd52f36e7aa885dc286d3a76e298fc48d81a9cc3d2d7d140d74b1df58b76125",
@@ -1176,9 +1182,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/020/single-request.cbor",
-        "sha256": "c40527db70061cf1c8de8e21d3bbea52b7a43d0ea4adb879983ae31704f917b7"
+        "sha256": "39558767fb98f4cf080ae2edc5430bced21d8a08efd06524134f2e86f71d8b3a"
       },
       "single_review_diagnostic": {
         "effect_hash": "9ea1d3bb67d0dc4425de20ecc42ea9fbbde4f7a19ab2e26a020214e62ed4e216",
@@ -1220,9 +1226,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/021/single-request.cbor",
-        "sha256": "07f12ce0620d75b9e2b00b0becd17442f90116efb085d860d12f1e24978de22c"
+        "sha256": "99119454b3d4215fe78b904789751be3d90d4cb670a3a8bea5e57c9c4cf9ab66"
       },
       "single_review_diagnostic": {
         "effect_hash": "14774308006b83082d06e396995f8621f00d07ff685a0e12706d9307ff919b18",
@@ -1264,9 +1270,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/022/single-request.cbor",
-        "sha256": "bc68a4790c1b2a73a676f314a41b8ba637943723a00331f2d90eac27d96acc07"
+        "sha256": "de3e556f86ef1ff0e9f84420ae4284241f3eaa9f4f3955ab9a96b38326d56e24"
       },
       "single_review_diagnostic": {
         "effect_hash": "2e03fe9eb322e9c1f870fb47fc0ed47d4ab9e6473d9f1d947d3da0f7227f891d",
@@ -1308,9 +1314,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/023/single-request.cbor",
-        "sha256": "aaf8658059b56aef72f9069957eef4c0fcdbd587646091c4c27693ddc157776d"
+        "sha256": "44daea708ccb18ff2072100e53146b531620d394a267ca86f1864cf579abd2d5"
       },
       "single_review_diagnostic": {
         "effect_hash": "444b43e5ac482a473b0abd19ba449cfa7fc1383331580c275b5ce6a6325e998f",
@@ -1352,9 +1358,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/024/single-request.cbor",
-        "sha256": "ff827bd0b8cd34eeabf3c3658c3a09d7f8cfa8135c7ff3809300f428145a0980"
+        "sha256": "15dc80bbfec6de4a26259142e3dd3209e230e62c7d6ec2145308b59a558d3ef5"
       },
       "single_review_diagnostic": {
         "effect_hash": "7668385db3dd40ca5ff0348fec8627573fe9b44c41acf898a7ea90e1479e2e35",
@@ -1396,9 +1402,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/025/single-request.cbor",
-        "sha256": "aeb8bdb7a4df1b3013feaffa0358e51fe6065ef7d1e6e81da1c55adad9e0bf33"
+        "sha256": "1171c420e0b2016ba288106d22021850cb687a37db1163397432834d35456cb9"
       },
       "single_review_diagnostic": {
         "effect_hash": "2e2a7f165db238925dfa987d46c3c5f98b8d1857b165f1013731a4e874e5f0a9",
@@ -1440,9 +1446,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/026/single-request.cbor",
-        "sha256": "6c819f40d235f8921cd71225079b9f2f76b1e7eda7d22f7d7ade01795704165d"
+        "sha256": "fde387222bff9bafa975af2839ad67bf7931bdd1c53a4dd0799497582bd72f9f"
       },
       "single_review_diagnostic": {
         "effect_hash": "7467918c654ef0eb2689f0d9936b637bcabffacfce28eb52d2eeaa6ed8dff9e3",
@@ -1484,9 +1490,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/027/single-request.cbor",
-        "sha256": "4bda847077cbd71ab5f04e5c86152a79d045cea4fbd439227674e4c660eb7c85"
+        "sha256": "76d9572e2ab09d5eb1d3dc8b05a00abd590cbf105060860f37ce7a6122551d50"
       },
       "single_review_diagnostic": {
         "effect_hash": "5a4ca99347c27f4d872c340bb354ca80d6ba3e010bbcbe79644560de31c71c54",
@@ -1528,9 +1534,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/028/single-request.cbor",
-        "sha256": "e6aa9f78f2e560fdcce895647faeffbc85bd4189801c07ab7969c87df48e365e"
+        "sha256": "117f2df9154625d6a289ffac571bc24e11fc9657749c9b08dd6aba92f1c2b41c"
       },
       "single_review_diagnostic": {
         "effect_hash": "5e051b4b6066cfe9518e7247326157c47a63a54f83a8ad37c5d977322165922c",
@@ -1572,9 +1578,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/029/single-request.cbor",
-        "sha256": "ba96acc566d8de081f8bd8826e42f4c398fe044813ac809c94dc9e55c4f7ce36"
+        "sha256": "e3dca56ccdf6e340e45537268b24c7c725823179ed041f399c9cee540a0a5965"
       },
       "single_review_diagnostic": {
         "effect_hash": "ca2fa7028ed1bb71ed785ee1a833bd7a325bbf513a28ac3a5083c33f6868fbfd",
@@ -1616,9 +1622,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/030/single-request.cbor",
-        "sha256": "94c790375a4c22cc9d6d4f9b6c8746e9658de27c9e4bb47e4eb1badaf870c6ca"
+        "sha256": "4885b11bce483b86141dcbd380d1b76d440748988273cc2c6ac49461a27fe52e"
       },
       "single_review_diagnostic": {
         "effect_hash": "44e9344d7d18fe994e4d57c6d4ee4849c3071fc4e970a1589078494040be6812",
@@ -1660,9 +1666,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/031/single-request.cbor",
-        "sha256": "9f6beb1ef2b5e63f03bf1fdf110298e628b7bd802471cfbeae6850e5df3ce0e7"
+        "sha256": "286002a5cc5f4d5052f2cd97708f75308f36370fda24b2974091fb5865d70b07"
       },
       "single_review_diagnostic": {
         "effect_hash": "487e5a8f476c9b3e54377b7fc6af1fcbe66446759478924b972ebff89f9b63c6",
@@ -1704,9 +1710,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/032/single-request.cbor",
-        "sha256": "ae5de014f37f04a2c2fda5d0811a76f1dff7cc9213d0820564d76bd67523e1f0"
+        "sha256": "d4d9aea6d9149b2caa6a55c29511885cf8c7ef198c659ec09ebc9fa12db56c82"
       },
       "single_review_diagnostic": {
         "effect_hash": "463fbe31c31f676522a5cf5c04b2c85e3a247946636ffd5a009193ec18d3e5e2",
@@ -1748,9 +1754,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/033/single-request.cbor",
-        "sha256": "40eb408d41b27a03aeb90da7f65e2042d49131c294b1ed1971a1565b9e852674"
+        "sha256": "2ac61fb566f53d3ffb0f138ceb43936dd780c8fad18f0ff7f0d953119a0f682d"
       },
       "single_review_diagnostic": {
         "effect_hash": "6cdecd3cb3975fe35f8fec8b741bac783edb7ce4b187cd4479b20be0291de80a",
@@ -1792,9 +1798,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/034/single-request.cbor",
-        "sha256": "225894bd08e83fd0e29c18e84dbc8ca6ee628e652dc5a637c2647cbeb60a455a"
+        "sha256": "43dc94bb23bc5e618f73c77234abc4e8323ad6083797ce83ceae44d797df765f"
       },
       "single_review_diagnostic": {
         "effect_hash": "513d9ea1d3f2049bcfada7f5f475b852a05e3dedbd0302fa26a09999a7cf7069",
@@ -1836,9 +1842,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/035/single-request.cbor",
-        "sha256": "8736c455976231fc105a19c49a35ce6bbb234d2c7b3f218caf0bed4ceb0939c5"
+        "sha256": "3292c8a2c22a8cf6832b293ecdc4da8da218f2b8a53779cbd495b63aabe6f6c5"
       },
       "single_review_diagnostic": {
         "effect_hash": "5b3dfdff04cb6f95fe0b42f060a4a0c278c2491940616d9ec9cbcc39b82e08a5",
@@ -1880,9 +1886,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/036/single-request.cbor",
-        "sha256": "c28c02cce64ce23e182afa142fa6e948918638a47806e0519b04173978606e09"
+        "sha256": "e7acdf73573bdcd8234a9357da7ab18ab52b743129d09d4181b4402987383e8a"
       },
       "single_review_diagnostic": {
         "effect_hash": "376cf197f70fe6b76f15fe0e857d1ec15a0677b5f5e3b4babacebe7318cc69b4",
@@ -1924,9 +1930,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/037/single-request.cbor",
-        "sha256": "c814d70804751d652494a2654fa7ef1de207c84a49d7fdd829929f1d472626b9"
+        "sha256": "0d09c30b178c02df87abfc61e5d30871fbff2902b9204a5a6c18b638fd13517c"
       },
       "single_review_diagnostic": {
         "effect_hash": "00c8b8daa682acd6acf0a9252790b4d833821a3481cd3ad2738fcb547208ca92",
@@ -1968,9 +1974,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/038/single-request.cbor",
-        "sha256": "73f1ab5adce4dcf6b519ad3be8b3a940c6872865fe9cabeffdabc190c32b2989"
+        "sha256": "bac6d7b3e4db70cda15487ddc1842bd120b6b8e4325f8bfdc93d86019e427a1f"
       },
       "single_review_diagnostic": {
         "effect_hash": "f6847a158618b3d91f48a8085ba6401c82e31c5ea0dbfa950f29543af91f2288",
@@ -2012,9 +2018,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/039/single-request.cbor",
-        "sha256": "4395c309ed3bf6901d35e84b9a82af94fb56fba368a04a68c34d917277d67298"
+        "sha256": "1da8328e581f3f5cba02620f3f6b579773cd234fa156e082803febf2ad5ba59e"
       },
       "single_review_diagnostic": {
         "effect_hash": "59da6e8a98a973c7b6e89ebd0b57da7f71f42214538e1fec4bfbae6698e0165b",
@@ -2056,9 +2062,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/040/single-request.cbor",
-        "sha256": "54301e679b87cd6b82190379f1aa938d73a1c6ddaf243903164a30cb590a3456"
+        "sha256": "2a47da0928ba42908450846620fd7f6832d3a349daadcc25995a419348e17490"
       },
       "single_review_diagnostic": {
         "effect_hash": "cfd5c46a2d66b6fae53e171312606eb5b52518079583bcf7ddc1e00175984a64",
@@ -2100,9 +2106,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/041/single-request.cbor",
-        "sha256": "bb65cf16ac38aeb064847e691c1bf51befde0f5ff0cfe5f5c612b08afcd3a1f7"
+        "sha256": "86540d958d7ec463b2017b302e82c024e0859151d50981c9ed6fcfe822739ea7"
       },
       "single_review_diagnostic": {
         "effect_hash": "59a50ca8705cb1536faf9324c00b057aa03f58c3e556b52b8f7902aea3fda0d0",
@@ -2144,9 +2150,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/042/single-request.cbor",
-        "sha256": "658d1e4965a0b06919b6dd5adceccf4b7d6d8958b6e8f32795d73fb5fc12268a"
+        "sha256": "cb39cc5b293ee35ac206cccff48cd0caac8672df9215e61d7789faa3b0f252f7"
       },
       "single_review_diagnostic": {
         "effect_hash": "79f0993217e8d05fd1d3eda24aaa9cd1b257b99565492f48981f13fc89ced17f",
@@ -2188,9 +2194,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/043/single-request.cbor",
-        "sha256": "090c4fc2d571cf5440a9328a44c11ac8817d7602766e3ea9512bb0cd15c0af48"
+        "sha256": "db9c3cb1311823317b3e36d9c310adc58a149454a76f26160a07028f1e809f1d"
       },
       "single_review_diagnostic": {
         "effect_hash": "bc91de424ca96ac267ddf376274087216c445d24c540a9dde9d1d818013c2639",
@@ -2232,9 +2238,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/044/single-request.cbor",
-        "sha256": "6f6a615e5116f11a86edb6381d1cff3b28fa389639b61b9907f0d790cddd5c74"
+        "sha256": "d40fdc80527ec9b19edee0a097a130dd941bd0d18814a129227876da3953ac3f"
       },
       "single_review_diagnostic": {
         "effect_hash": "ca110025953d8354f27bfba713371ea004a9bc3e5a466d1df80758715d3f8930",
@@ -2276,9 +2282,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/045/single-request.cbor",
-        "sha256": "203e44489206a1cf4cff9139102b3f5874ec78c25b455a7dfeae05e01f37a3de"
+        "sha256": "378a360b3a12aca152f0a14edee0f29e0d3c063477a98c4a1fc2c73062980637"
       },
       "single_review_diagnostic": {
         "effect_hash": "7ef5218a0753355f3ab2ddddf830c7d739ae38fa2508e689ae94d2f08a19276e",
@@ -2320,9 +2326,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/046/single-request.cbor",
-        "sha256": "198fec62d2ed002ad4719b56760c1c26e8f365f07f0c12eda58dd06faa478f68"
+        "sha256": "9c52c30e166b697414a818019ed9f20c1add2559a02aa2c68463a68552f0eb2e"
       },
       "single_review_diagnostic": {
         "effect_hash": "53c73e8599123e10d1b25c3733ebfade3fdc91d7e7fcc918a204e0e6cf18057c",
@@ -2364,9 +2370,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/047/single-request.cbor",
-        "sha256": "9d2766f1f11be404cdfb6bfb9d550f963bc78c972f7ed78012998eb1f21b54a2"
+        "sha256": "a7a8ebd68ccc2634d3976da0d88f61543c503749819ab83f0d795ef8dde94a99"
       },
       "single_review_diagnostic": {
         "effect_hash": "e4b7f6a835149231635cba9c3238346d09a02093763fc4a4c3eac716ac285678",
@@ -2408,9 +2414,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/048/single-request.cbor",
-        "sha256": "7e3450c327b543707394759dabbd1a149bc57957b53f8fafc4688686f1180516"
+        "sha256": "ad3cd7120d70f2d2a2d12f1f3071c989bbeb07256ddf2e91563a4c5b40d20e2e"
       },
       "single_review_diagnostic": {
         "effect_hash": "2c67352905b086d30654610f00c7e1d41230203e9b42ed15350494fe2985e211",
@@ -2452,9 +2458,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/049/single-request.cbor",
-        "sha256": "ea30bc5cf1b3d341d82763c960c81b617e0bd572785367c344a96b9c10f61e53"
+        "sha256": "586de114a25359606143fe32b2d7f8b29ab047582aa444f7701c68511be49dee"
       },
       "single_review_diagnostic": {
         "effect_hash": "3164a51e91d4bce8066c554695c964c3c3a95e9f10192e7d230fbc9d02c1686a",
@@ -2496,9 +2502,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/050/single-request.cbor",
-        "sha256": "a8a0b33d39c14c7844ae94b0202b680f3f82c17b10666c990b23aebc4cecc2a7"
+        "sha256": "0683eeb9720b7c2055828514d9cf76f3301954e2a0d50871720aac4f8dab83fd"
       },
       "single_review_diagnostic": {
         "effect_hash": "a62598f3a386f05c5f6a9be3a785e9dd962ead9a9af5ef5c38ca44e999b918cd",
@@ -2540,9 +2546,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/051/single-request.cbor",
-        "sha256": "b112f185b2aa24fddca6ecf1723438fa60e26a840e6a7c2803fefb5f1642c995"
+        "sha256": "e619516d89dd9118747b4f8032a62ac3bfa84d45ea6a0aa8b2da1348477df3c9"
       },
       "single_review_diagnostic": {
         "effect_hash": "20232b40497bd1c04a2822fa97dbe9a1288c8754d4ffee5fbf274acc869c96cf",
@@ -2584,9 +2590,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/052/single-request.cbor",
-        "sha256": "f219e747ebe2d1b8e3c9caee1e00763b0bcf8c128ded90e48c42b574d724004b"
+        "sha256": "e955d94acaaedb8aa2d5553ec89168387dece8239438340ac92fa43d5adbd46d"
       },
       "single_review_diagnostic": {
         "effect_hash": "66088801e3620edfd28d875393663140cc82319ce6d43c6b100e273aca902777",
@@ -2628,9 +2634,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/053/single-request.cbor",
-        "sha256": "618761b76dc14605abed154251f3fc7044eee4af23401a0c16176d5893ccb6ce"
+        "sha256": "564269d122ad084e3a8a7a0a4f951c15090c27a176ea1409cc15ecce193b0182"
       },
       "single_review_diagnostic": {
         "effect_hash": "386e656dedee6b01e4f0c87f31a2149aed307f161f6c4ec3373dcee724f9fde4",
@@ -2672,9 +2678,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/054/single-request.cbor",
-        "sha256": "1f026d8b40617d51d579b95806ac20f47171b7c953563582185ef768c1dd4b0e"
+        "sha256": "7ba514c17ed9065c460d2290b995ff646f98e324bc2e528168c216d48b427599"
       },
       "single_review_diagnostic": {
         "effect_hash": "0bf3ef833a68891355326e97281e55222a5f474e9276790f0c8e2297e88e4f10",
@@ -2716,9 +2722,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/055/single-request.cbor",
-        "sha256": "7ecb4e93ed7884e9ab9754bd0ca3e809713d6f9934061536178f8778d9706548"
+        "sha256": "f07de4e377ef8dbfcc1ed298bd235f7ab4206b2b32324a207e15010d65afb48d"
       },
       "single_review_diagnostic": {
         "effect_hash": "602edeeaa29d4f563b127ba0baa89d5dbaa22f50eb41392408e0fd1c04ec825d",
@@ -2760,9 +2766,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/056/single-request.cbor",
-        "sha256": "6080eb93454b23f1ebddfd3af2e55730716ec8e8b0beb6601275a556f7b3c2d2"
+        "sha256": "11cfa1f9cfcef261b1b394d943c9dc58396a83045f85ad7e49a3586eaa0de0f1"
       },
       "single_review_diagnostic": {
         "effect_hash": "10650b3162c4463296146534e3a3a8f1cfb535de2f9bad8ae5cc1167bf71ad9a",
@@ -2804,9 +2810,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/057/single-request.cbor",
-        "sha256": "40ec8037164aa4e5f1f56ef5d6a73a51180243e140f15c530910a7b6dfba441e"
+        "sha256": "ec966ad9a733878c90a905e84d06a5f43987eaff4cd275f10e0faf6ee34d6719"
       },
       "single_review_diagnostic": {
         "effect_hash": "841ba90c8ba985baf1f01e485a439ffaf3e591636eeef2c36df0614f8f3ad0c7",
@@ -2848,9 +2854,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/058/single-request.cbor",
-        "sha256": "03027ba9e0b01e0ab355c6889190ee7bedce54de69aa7d9f678071df8aca314f"
+        "sha256": "9f6950b63d090c82fe92af703bb168ad574aa412798c1fa686ac70a4cdadbee3"
       },
       "single_review_diagnostic": {
         "effect_hash": "6ef0eb6a704e5ef1b69c996bdfbb6a30b89179f35c9281dc353542355aeb4d3e",
@@ -2892,9 +2898,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/059/single-request.cbor",
-        "sha256": "efc579c5f3852188b79bbed6f68d692f478758a1c935d1d8e0874b84d0d34a2a"
+        "sha256": "a7f973ce9e90cf720341d9a1c50f185ba41bc30173830eb1a79c46036bf25eeb"
       },
       "single_review_diagnostic": {
         "effect_hash": "6136e94bd0de9b57c4309905b518af197c792bce17a1d8faaa0d93a28f9be96a",
@@ -2936,9 +2942,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/060/single-request.cbor",
-        "sha256": "29de06f434c6332563f568f578dc62dd72af827cc697678f746f111487ea768b"
+        "sha256": "eb6ad4ddcf1c305379d3dc8bf366f0e33792306fe11069a01d4a5e53510bacfa"
       },
       "single_review_diagnostic": {
         "effect_hash": "8bb62d2f90cd7fde5a6437c2d61a1fc24abf8db3e09b422579f25a46a40f7085",
@@ -2954,14 +2960,10 @@
       }
     }
   ],
-  "pairing_derivation": {
-    "authority": "public raw 32-byte zero seed",
-    "pairing": "derived by current Vault canonical Orchard-plus-P2PKH kind-9 construction",
-    "producer_artifacts": "retained from the original producer source"
-  },
   "preparation_count": 5,
   "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "public_seed_kind": "raw SDK test seed, not BIP39 entropy",
+  "request_ur_type": "zos-sign-request",
   "schedule": {
     "entries": [
       {

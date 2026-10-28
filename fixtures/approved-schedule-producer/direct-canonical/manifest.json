@@ -1,10 +1,16 @@
 {
-  "account_index": 0,
-  "account_pairing": {
-    "bytes": 388,
-    "path": "account-pairing.cbor",
-    "sha256": "2113f188830dcb0ab160cf8ab8a472405f12a3b784444e5fa18180fbb14bfe28"
+  "account_export": {
+    "bytes": 387,
+    "path": "account-export.cbor",
+    "sha256": "9ff4236cbcaab5da603e45691d7d977fd8ea1b7cf4ac979a95927cbfcefaba3a"
   },
+  "account_export_derivation": {
+    "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export",
+    "authority": "public raw 32-byte zero seed",
+    "producer_artifacts": "retained from the original producer source"
+  },
+  "account_index": 0,
+  "account_ur_type": "zos-account",
   "admission": "test-only producer projection; no whole-operation approval, signer or wire profile",
   "base_account_commitment": "efda40b15a84df0d2413061199907382e75a5b2388a0b211144cbe6540718b3e",
   "base_account_ufvk": "uviewtest1ejlk52efsrqywsrp3trpd7xddqdm6gcfzu3rfn94qu5gmh0rzyarlpx20cvvfawm3ksklj840xrx8zdz906fxp0t57nd7jr4dj9g63xnks5ev5xyr5uayyaskpyzchr0ym3x2laj92zw2eh57g3q8ljp0ad74jazalwja3qt5ltqv38tx097msj850gwjw7gtp6wprtkl725pvrl0jwsghg2qnknkyez9myma3uh3htendnrg3gga35qwhf7dfu9wjssxxdnsm8d2ll5d7k3e3klwrlchxc4dcc5g6cy",
@@ -42,9 +48,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 2561,
+        "bytes": 2566,
         "path": "nodes/000/single-request.cbor",
-        "sha256": "675dceb47d5b4f77de7578783d6c999ed550121aa7e378b33725cc81a5b1980f"
+        "sha256": "c920d225406f865f575158b18093d7daeb64cc3d9953009a33e7b2f4c8284d73"
       },
       "single_review_diagnostic": {
         "effect_hash": "2e72d048e0912566c0e21fab33c19e77ef0650d848f62b922f4494772813da1d",
@@ -60,14 +66,10 @@
       }
     }
   ],
-  "pairing_derivation": {
-    "authority": "public raw 32-byte zero seed",
-    "pairing": "derived by current Vault canonical Orchard-plus-P2PKH kind-9 construction",
-    "producer_artifacts": "retained from the original producer source"
-  },
   "preparation_count": 0,
   "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "public_seed_kind": "raw SDK test seed, not BIP39 entropy",
+  "request_ur_type": "zos-sign-request",
   "schedule": {
     "entries": [
       {

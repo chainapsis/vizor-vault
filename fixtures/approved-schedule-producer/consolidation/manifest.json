@@ -1,10 +1,16 @@
 {
-  "account_index": 0,
-  "account_pairing": {
-    "bytes": 388,
-    "path": "account-pairing.cbor",
-    "sha256": "2113f188830dcb0ab160cf8ab8a472405f12a3b784444e5fa18180fbb14bfe28"
+  "account_export": {
+    "bytes": 387,
+    "path": "account-export.cbor",
+    "sha256": "9ff4236cbcaab5da603e45691d7d977fd8ea1b7cf4ac979a95927cbfcefaba3a"
   },
+  "account_export_derivation": {
+    "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export",
+    "authority": "public raw 32-byte zero seed",
+    "producer_artifacts": "retained from the original producer source"
+  },
+  "account_index": 0,
+  "account_ur_type": "zos-account",
   "admission": "test-only producer projection; no whole-operation approval, signer or wire profile",
   "base_account_commitment": "efda40b15a84df0d2413061199907382e75a5b2388a0b211144cbe6540718b3e",
   "base_account_ufvk": "uviewtest1ejlk52efsrqywsrp3trpd7xddqdm6gcfzu3rfn94qu5gmh0rzyarlpx20cvvfawm3ksklj840xrx8zdz906fxp0t57nd7jr4dj9g63xnks5ev5xyr5uayyaskpyzchr0ym3x2laj92zw2eh57g3q8ljp0ad74jazalwja3qt5ltqv38tx097msj850gwjw7gtp6wprtkl725pvrl0jwsghg2qnknkyez9myma3uh3htendnrg3gga35qwhf7dfu9wjssxxdnsm8d2ll5d7k3e3klwrlchxc4dcc5g6cy",
@@ -44,9 +50,9 @@
       },
       "role": "preparation",
       "single_request": {
-        "bytes": 18403,
+        "bytes": 18408,
         "path": "nodes/000/single-request.cbor",
-        "sha256": "a4d1ddc859965097c008444d2be2895b764a151d625d37911500c21acfd2ea82"
+        "sha256": "d77d14b2e6415e91c3b623614dd116d470d974430dad134128c32695897a7e6d"
       },
       "single_review_diagnostic": {
         "effect_hash": "59c468f5f60cea601097a2a1efd7eed677d6b0bb7db497d84599d23f000f693b",
@@ -150,9 +156,9 @@
       },
       "role": "preparation",
       "single_request": {
-        "bytes": 9871,
+        "bytes": 9876,
         "path": "nodes/001/single-request.cbor",
-        "sha256": "05f5b1f79f30e96bbb34fe1a3c09a5ac1cc37c0b4d1d097eba8cd6c9db0bd43c"
+        "sha256": "08dcb3e15dc823b9d927b7713b64dbec8575c654379bd86cfaa774d5b1afa9a9"
       },
       "single_review_diagnostic": {
         "effect_hash": "e187d9594723851ae8f6f511bec0a7158e3a35c917bf1b69bf3f27599bbe0b28",
@@ -202,9 +208,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1980,
+        "bytes": 1985,
         "path": "nodes/002/single-request.cbor",
-        "sha256": "e02151f306de9329dea93492bab9e0948d5934e6f09241a2c85eaee4e6d6ae31"
+        "sha256": "47e83629bf7545dfadd2893daea83dc6547cd75a7a8ee05eb0a76fa6bdbd47b8"
       },
       "single_review_diagnostic": {
         "effect_hash": "ba098c3034eb1d6675b1ecc75ef4a23b49120ea6882229427af019c8cfe5d1c8",
@@ -220,14 +226,10 @@
       }
     }
   ],
-  "pairing_derivation": {
-    "authority": "public raw 32-byte zero seed",
-    "pairing": "derived by current Vault canonical Orchard-plus-P2PKH kind-9 construction",
-    "producer_artifacts": "retained from the original producer source"
-  },
   "preparation_count": 2,
   "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "public_seed_kind": "raw SDK test seed, not BIP39 entropy",
+  "request_ur_type": "zos-sign-request",
   "schedule": {
     "entries": [
       {

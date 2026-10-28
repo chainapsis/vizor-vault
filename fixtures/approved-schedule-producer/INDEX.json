@@ -1,43 +1,43 @@
 {
+  "account_export_derivation": {
+    "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export",
+    "authority": "public raw 32-byte zero seed",
+    "producer_artifacts": "retained from the original producer source"
+  },
   "fixtures": [
     {
       "fixture": "direct-canonical",
       "manifest": {
-        "bytes": 6299,
+        "bytes": 6387,
         "path": "manifest.json",
-        "sha256": "6092f7380c5cc487bd063fffd9a7ebe7f518142063341c24afe7639b0a74a63f"
+        "sha256": "ed6581b06c2deb26a35b9919c473aa22ececa48d6860341066bc981744553924"
       }
     },
     {
       "fixture": "consolidation",
       "manifest": {
-        "bytes": 10834,
+        "bytes": 10922,
         "path": "manifest.json",
-        "sha256": "bc2e6476f480b76aaf25fe357111b119862f3978017cbc0c7ba41e677e384825"
+        "sha256": "6579f2b95566361cbe74913b7aa2df98bc27f821896c6de13cb434eeae0b11c2"
       }
     },
     {
       "fixture": "fanout",
       "manifest": {
-        "bytes": 30319,
+        "bytes": 30407,
         "path": "manifest.json",
-        "sha256": "afbcd6de86f0093ee2b98ee42406d9dfdd9ec3c29d8516c8c7c5f0c736d76e42"
+        "sha256": "cdf4a73cd665e3ae648148439d578431df17062ce9123579ebe29dbf0e935056"
       }
     },
     {
       "fixture": "multi-stage",
       "manifest": {
-        "bytes": 109062,
+        "bytes": 109150,
         "path": "manifest.json",
-        "sha256": "dcdaf29a398ceeed9c4c5fd3a95af10bc896170dcc450a9bc5aee6f33b5e5f6c"
+        "sha256": "1da9502408bbfb2f966f12adac2a61db09a30c1bd925210a8fcbf8412abed176"
       }
     }
   ],
-  "pairing_derivation": {
-    "authority": "public raw 32-byte zero seed",
-    "pairing": "derived by current Vault canonical Orchard-plus-P2PKH kind-9 construction",
-    "producer_artifacts": "retained from the original producer source"
-  },
   "schema": "vizor.producer-approved-schedule.index.v1",
   "source": {
     "commit": "cee14604d3e6ef7855f44a277ce63f9303a1183e",

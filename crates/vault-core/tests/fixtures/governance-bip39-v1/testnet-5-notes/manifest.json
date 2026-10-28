@@ -1,6 +1,17 @@
 {
   "account_commitment_hex": "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80",
+  "account_export": {
+    "bytes": 387,
+    "path": "account-export.cbor",
+    "sha256": "cc87997665c22b71a4fc139ffb8800997f5a97464ade3cf3a1b86bb99f25142d"
+  },
+  "account_export_derivation": {
+    "account_export": "derived by the current VaultMaterial semantic account export",
+    "authority": "public BIP39 256-bit entropy-zero vector, empty passphrase, account 0",
+    "producer_artifacts": "retained from the original producer source"
+  },
   "account_index": 0,
+  "account_ur_type": "zos-account",
   "account_uuid": "7144fc37-8351-4c45-8f0b-7bf0c2bbb1d3",
   "bundle_policy": {
     "bundle_addition_threshold_zatoshi": null,
@@ -135,16 +146,6 @@
     "broadcast",
     "application-runtime"
   ],
-  "pairing": {
-    "bytes": 388,
-    "path": "pairing.cbor",
-    "sha256": "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9"
-  },
-  "pairing_derivation": {
-    "authority": "public BIP39 256-bit entropy-zero vector, empty passphrase, account 0",
-    "pairing": "derived by current VaultMaterial canonical kind-9 construction",
-    "producer_artifacts": "retained from the original producer source"
-  },
   "producer": "zcash_voting::PreparedDelegationBundle::keystone_request",
   "provenance": {
     "amount_rule": "derive quantized weight from exact note metadata and verify VAN plus constrained rho; never trust a detached host amount or the zero-value payment fields",

@@ -1,65 +1,65 @@
 {
+  "account_export_derivation": {
+    "account_export": "derived by the current VaultMaterial semantic account export",
+    "authority": "public BIP39 256-bit entropy-zero vector, empty passphrase, account 0",
+    "producer_artifacts": "retained from the original producer source"
+  },
   "fixtures": [
     {
       "fixture": "testnet-ordinary",
       "manifest": {
-        "bytes": 9230,
+        "bytes": 9340,
         "path": "manifest.json",
-        "sha256": "e3310b5d42ea0588a401f68c085ceb2c97f4a9b6ee16100bdd37538ca4b452c3"
+        "sha256": "12f56874f0a3116df372ac6020d8195a492cea04fb4b2ad7756f773000e027fa"
       },
       "network": "testnet"
     },
     {
       "fixture": "testnet-self-payment",
       "manifest": {
-        "bytes": 9239,
+        "bytes": 9349,
         "path": "manifest.json",
-        "sha256": "4ff279a7457f678628d32537a5db533c9059fbc11eb929a9fd5a3173f8530fc7"
+        "sha256": "564a876c207d16726fefc2c549d5965b490fda0067987943485b912c111e56ea"
       },
       "network": "testnet"
     },
     {
       "fixture": "testnet-maximum-no-change",
       "manifest": {
-        "bytes": 8976,
+        "bytes": 9086,
         "path": "manifest.json",
-        "sha256": "5c29d7bda80aecfc6c6b1d05dc8317d8419c5f44f72f3f8945d8d2ef3d7d52c9"
+        "sha256": "b5ac8f55397ce5c4408f11aa776912454290b4977c4596322a95ab31be0d1cf3"
       },
       "network": "testnet"
     },
     {
       "fixture": "mainnet-ordinary",
       "manifest": {
-        "bytes": 9222,
+        "bytes": 9332,
         "path": "manifest.json",
-        "sha256": "169594400237255e7885bda726043db25506ba7711fdd54e0b8a9ebd34bcebb3"
+        "sha256": "7a8ec2766a310f2cb60da8fa4a6724cc2a4a69a0a02a330bf69736c2df1b260f"
       },
       "network": "mainnet"
     },
     {
       "fixture": "mainnet-self-payment",
       "manifest": {
-        "bytes": 9231,
+        "bytes": 9341,
         "path": "manifest.json",
-        "sha256": "4d817a94ac6be9cc4b19c788994480ab2d4ddee2a456dd3e91d13ca3a57879cd"
+        "sha256": "749627a582587a492aa779a04a7fb13d591d8af98f9902b66ce16a6159462dd6"
       },
       "network": "mainnet"
     },
     {
       "fixture": "mainnet-maximum-no-change",
       "manifest": {
-        "bytes": 8972,
+        "bytes": 9082,
         "path": "manifest.json",
-        "sha256": "db81389019427c8d4148503812414db5e3fd8ff5f1ffdddb8d94edffdec0323a"
+        "sha256": "ed84dcd4242aafc4dbdc4eab59321c6b776b753b19d4d7912a61cd351e1378e2"
       },
       "network": "mainnet"
     }
   ],
-  "pairing_derivation": {
-    "authority": "public BIP39 256-bit entropy-zero vector, empty passphrase, account 0",
-    "pairing": "derived by current VaultMaterial canonical kind-9 construction",
-    "producer_artifacts": "retained from the original producer source"
-  },
   "proof_mode": true,
   "schema": "vizor.native-vault-roundtrip.index.v1",
   "source": {

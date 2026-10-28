@@ -1,13 +1,19 @@
 {
+  "account_export_derivation": {
+    "account_export": "derived by the current VaultMaterial semantic account export",
+    "authority": "public BIP39 256-bit entropy-zero vector, empty passphrase, account 0",
+    "producer_artifacts": "retained from the original producer source"
+  },
   "account_index": 0,
+  "account_ur_type": "zos-account",
   "admission": "public O/T producer/response/optional proof evidence only; durable funding/RPC, paired-device and named-chain gates remain separate",
   "base_account_commitment": "2d76d597363efbeff47247e7d3f408fc0036147f031e65cc01f151270b1d4297",
   "compact_source": "exact native signing request payload, with private owner marker absent; wallet-held original owner retained",
   "files": {
     "account": {
-      "bytes": 384,
-      "path": "account-pairing.cbor",
-      "sha256": "d9afad0fd7fbbbc742e600e0b440b7c92e7fe52b7a1021325c2eab1b3ce24ee2"
+      "bytes": 383,
+      "path": "account-export.cbor",
+      "sha256": "c1ce496b0cbe804bc55fd5f23321ffd58a0abc0e8a791c726ad4b0dfa8369491"
     },
     "compact": {
       "bytes": 3155,
@@ -30,14 +36,14 @@
       "sha256": "92bdfbccd71f5dd1e083fa4d9d604b5e85ebde0a79e8e88045cec7a31c14608d"
     },
     "request": {
-      "bytes": 3264,
+      "bytes": 3269,
       "path": "request.cbor",
-      "sha256": "75cfa65aedeb4be1e97ea068a948234492df80fb7f9a61326c4de98ef4c01d8d"
+      "sha256": "578939d88e8c14593e0b38d08c5f198cdacea023d2adc6b07c6210821f8c6beb"
     },
     "response": {
-      "bytes": 278,
+      "bytes": 288,
       "path": "response.cbor",
-      "sha256": "aca36d07b2fc983b579aa5d4d9b841a8e647474218ff47fc6194a5c2f1ed0806"
+      "sha256": "3f25e1bbd5335d12f1d395c7be9844d4adfd0ccdab013c4f0b38759b637c769a"
     },
     "signed": {
       "bytes": 9756,
@@ -55,11 +61,6 @@
   "native_network": "Main",
   "native_nu6_3_activation": 3428143,
   "network": "mainnet",
-  "pairing_derivation": {
-    "authority": "public BIP39 256-bit entropy-zero vector, empty passphrase, account 0",
-    "pairing": "derived by current VaultMaterial canonical kind-9 construction",
-    "producer_artifacts": "retained from the original producer source"
-  },
   "producer": {
     "change_values": [
       {
@@ -95,7 +96,8 @@
   },
   "public_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "public_seed_kind": "BIP39 zero256 entropy,24 words,empty passphrase,64-byte derived seed; actual native network key derivation",
-  "request_kind": 2,
+  "request_ur_type": "zos-sign-request",
+  "response_ur_type": "zos-sign-response",
   "review": {
     "action_counts": [
       {
