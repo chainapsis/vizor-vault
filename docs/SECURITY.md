@@ -44,7 +44,12 @@ read or reusable signing authorization; actual platform prompting remains OPEN.
 
 One-time address verification is an explicit Vault Settings opt-in and defaults
 to OFF. Its non-secret preference uses native presentation storage; it grants no
-custody access. Missing or unreadable state cannot enable the native policy.
+custody access. Missing, unreadable or unfinished preference state cannot enable
+the native policy. A durable pending marker precedes a value change and is removed only
+after native policy publication. Once that marker is durable, an interrupted
+change returns OFF on the next launch; a write failure before that point keeps
+the previous acknowledged durable preference and reports a setting error. A successful final unlink with uncertain directory durability is
+reported as committed, with a possible conservative OFF after power loss.
 With the setting OFF, newly disclosed account QR codes omit capability bit 0x10.
 Native request validation rejects one-time address metadata before review,
 authentication or signing, even when the connected Companion still remembers
