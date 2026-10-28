@@ -1368,11 +1368,22 @@ enum IOSCanonicalPairedE2E {
       }
     }
     fileprivate static func validCycle(_ frames: [String]) -> Bool {
-      guard (1...128).contains(frames.count), Set(frames).count == frames.count else { return false }
+      guard let first = frames.first else { return false }
+      func messageType(_ frame: String) -> UInt32 {
+        Array(frame.utf8).withUnsafeBufferPointer {
+          vault_ur_message_type($0.baseAddress, $0.count)
+        }
+      }
+      let family = messageType(first)
+      guard [VAULT_UR_SIGN_REQUEST.rawValue, VAULT_UR_ROUND_REQUEST.rawValue,
+             VAULT_UR_BATCH_REQUEST.rawValue].contains(family),
+            (1...(family == VAULT_UR_ROUND_REQUEST.rawValue ? 180 : 128)).contains(frames.count),
+            Set(frames).count == frames.count else { return false }
       return frames.enumerated().allSatisfy { index, frame in
-        guard frame.utf8.count <= 4096, IOSQrFrameValidator.isValidFragment(frame) else { return false }
+        guard IOSQrFrameValidator.isValidFragment(frame), messageType(frame) == family else { return false }
         let pieces = frame.split(separator: "/", omittingEmptySubsequences: false)
-        guard pieces.count == 3, pieces[0] == "ur:bytes", !pieces[2].isEmpty else { return false }
+        if pieces.count == 2 { return frames.count == 1 && !pieces[1].isEmpty }
+        guard pieces.count == 3, !pieces[2].isEmpty else { return false }
         let sequence = pieces[1].split(separator: "-")
         return sequence.count == 2 && Int(sequence[0]) == index + 1 && Int(sequence[1]) == frames.count
       }
