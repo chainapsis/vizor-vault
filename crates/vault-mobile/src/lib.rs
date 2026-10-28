@@ -2046,7 +2046,7 @@ mod tests {
         let begun = scan_begin(&mut owner, now);
         assert_eq!(
             scan_frame(&mut owner, &begun["handle"], "not-a-ur", now),
-            json!({"ok": false, "error": "invalid_fragment"})
+            json!({"ok": false, "error": "unsupported_request"})
         );
         assert_eq!(
             call(
@@ -2114,7 +2114,10 @@ mod tests {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
         let begun = scan_begin(&mut owner, now);
-        let oversized = "x".repeat(vault_protocol::MAX_UR_FRAGMENT_BYTES + 1);
+        let oversized = format!(
+            "ur:zos-sign-request/{}",
+            "x".repeat(vault_protocol::MAX_UR_FRAGMENT_BYTES)
+        );
         assert_eq!(
             scan_frame(&mut owner, &begun["handle"], &oversized, now),
             json!({"ok": false, "error": "transport_limit"})
@@ -2214,7 +2217,7 @@ mod tests {
                 &mut owner,
                 json!({
                     "op": "open",
-                    "account": hex::encode(ACCOUNT),
+                    "account": hex::encode(account()),
                     "request": "00",
                 }),
                 now,
@@ -2416,12 +2419,12 @@ mod tests {
     #[test]
     fn foreign_network_account_and_request_are_rejected_before_validation() {
         let Message::AccountExport(account) =
-            Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT).unwrap()
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), account()).unwrap()
         else {
             panic!("wrong account fixture kind")
         };
         let Message::SigningRequest(request) =
-            Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), REQUEST).unwrap()
+            Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request()).unwrap()
         else {
             panic!("wrong request fixture kind")
         };

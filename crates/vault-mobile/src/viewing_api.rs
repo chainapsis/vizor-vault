@@ -1622,7 +1622,7 @@ mod tests {
         };
         assert_eq!(owners(), 1);
         let intent = [0x79; 32];
-        let begun = unsafe { crate::vault_custody_export_begin(9, intent.as_ptr(), intent.len()) };
+        let begun = unsafe { crate::vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
         assert_eq!(begun.status, VaultNativeStatus::Ok);
         assert_eq!(owners(), 1);
         let result = crate::vault_custody_export_finish(begun.lease);

@@ -499,10 +499,8 @@ fn install_hidden_selection(first: &[u8], confirmation: &[u8]) -> InstalledSelec
     }
 }
 
-/// Builds a real PCZT from the NFKD-derived seed. The fixture's historical
-/// Orchard-only UFVK text differs from the selected canonical O+T account;
-/// the request is nevertheless bound to the selected O+T account commitment
-/// and validation uses the selected native identity rather than that text.
+/// Builds a real PCZT from the NFKD-derived seed. The fixture and selected
+/// native identity use the same passphrase-derived canonical O+T account.
 pub(super) fn nfkd_hidden_request(selection: &InstalledSelection) -> SigningRequest {
     assert!(selection.hidden_context.is_some());
     let passphrase =
@@ -524,7 +522,7 @@ pub(super) fn nfkd_hidden_request(selection: &InstalledSelection) -> SigningRequ
         crate::selected_network(),
     )
     .unwrap();
-    assert_ne!(fixture.account_ufvk, account.canonical_ufvk);
+    assert_eq!(fixture.account_ufvk, account.canonical_ufvk);
     SigningRequest::new(
         RequestId::new([0xc8; 32]),
         crate::selected_network(),

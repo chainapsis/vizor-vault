@@ -730,8 +730,7 @@ mod tests {
         assert_eq!(encoder.fragment_count(), 1);
         let text = encoder.next_fragment().unwrap();
         assert!(text.len() <= vault_protocol::MAX_UR_FRAGMENT_BYTES);
-        let qr = QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M).unwrap();
-        assert!(qr.width() > MAX_SIDE);
+        assert!(QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M).is_err());
         assert!(matches!(
             account_qr_frames(&maximum),
             Err(StableError::TransportLimit)
@@ -791,21 +790,28 @@ mod tests {
         else {
             panic!()
         };
-        for (network, index, ufvk) in [
+        assert!(
+            vault_protocol::AccountExport::new(
+                selected_network(),
+                1,
+                account.seed_fingerprint,
+                account.canonical_ufvk.clone(),
+            )
+            .is_err()
+        );
+        for (network, ufvk) in [
             (
                 if selected_network() == NetworkId::Mainnet {
                     NetworkId::Testnet
                 } else {
                     NetworkId::Mainnet
                 },
-                0,
                 account.canonical_ufvk.clone(),
             ),
-            (selected_network(), 1, account.canonical_ufvk.clone()),
-            (selected_network(), 0, "invalid".to_owned()),
+            (selected_network(), "invalid".to_owned()),
         ] {
             let candidate =
-                vault_protocol::AccountExport::new(network, index, account.seed_fingerprint, ufvk)
+                vault_protocol::AccountExport::new(network, 0, account.seed_fingerprint, ufvk)
                     .unwrap();
             assert!(
                 account_display(&hex::encode(

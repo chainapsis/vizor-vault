@@ -1334,6 +1334,7 @@ fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
 fn map_prepare(error: vault_core::native_operation::SigningRoundPrepareError) -> VaultNativeStatus {
     use vault_core::native_operation::SigningRoundPrepareError;
     match error {
+        SigningRoundPrepareError::Binding => VaultNativeStatus::BindingMismatch,
         SigningRoundPrepareError::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
         SigningRoundPrepareError::ResourceLimit | SigningRoundPrepareError::Arithmetic => {
             VaultNativeStatus::ResourceLimit
@@ -8753,7 +8754,7 @@ mod tests {
                 limits(),
             )
             .err(),
-            Some(VaultNativeStatus::BindingMismatch)
+            Some(VaultNativeStatus::InvalidInput)
         );
         assert!(matches!(
             crate::OWNER.get().unwrap().lock().unwrap().state,
@@ -8808,7 +8809,7 @@ mod tests {
                 limits(),
             )
             .err(),
-            Some(VaultNativeStatus::BindingMismatch)
+            Some(VaultNativeStatus::InvalidInput)
         );
         {
             let viewing = viewing_api::owner().lock().unwrap();
@@ -8832,7 +8833,7 @@ mod tests {
                 limits(),
             )
             .err(),
-            Some(VaultNativeStatus::BindingMismatch)
+            Some(VaultNativeStatus::InvalidInput)
         );
         let viewing = viewing_api::owner().lock().unwrap();
         assert!(viewing.accepted_round.is_none());
@@ -8864,7 +8865,7 @@ mod tests {
 
             assert_eq!(
                 try_next_request_through_intake(&requests.later(digest)).err(),
-                Some(VaultNativeStatus::BindingMismatch)
+                Some(VaultNativeStatus::InvalidInput)
             );
             assert_exact_predecessor(&prior);
 
@@ -9405,7 +9406,7 @@ mod tests {
             release_cleanup_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
             assert_eq!(
                 worker.join().unwrap().err(),
-                Some(VaultNativeStatus::BindingMismatch)
+                Some(VaultNativeStatus::InvalidInput)
             );
             assert!(old_wrapper.upgrade().is_none());
             assert!(old_response.upgrade().is_none());

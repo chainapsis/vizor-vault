@@ -1271,7 +1271,7 @@ mod tests {
         let neutral = crate::vault_unified_scan_begin();
         for rejected in ["not-a-ur", "UR:BYTES/TEST"] {
             let result = adopt_first(neutral.lease, rejected);
-            assert_eq!(result.status, VaultNativeStatus::InvalidInput);
+            assert_eq!(result.status, VaultNativeStatus::UnsupportedRequest);
             assert_eq!(result.scan.bytes, [0; 32]);
         }
         // SAFETY: Pointer validation rejects these shapes before reading bytes.
@@ -1284,7 +1284,7 @@ mod tests {
                 MAX_UR_FRAGMENT_BYTES + 1,
             )
         };
-        assert_eq!(oversized.status, VaultNativeStatus::InvalidInput);
+        assert_eq!(oversized.status, VaultNativeStatus::ResourceLimit);
         assert_eq!(
             crate::vault_native_cancel_handle(neutral.lease),
             VaultNativeStatus::Ok
@@ -1440,19 +1440,31 @@ mod tests {
     #[test]
     fn c_round_frame_rejects_pointer_length_and_utf8_before_codec_with_zero_payload() {
         let bad = [0xff];
-        for result in [
+        for (result, expected_status) in [
             // SAFETY: null is rejected before dereference.
-            unsafe { vault_round_scan_frame(empty_token(), std::ptr::null(), 1) },
+            (
+                unsafe { vault_round_scan_frame(empty_token(), std::ptr::null(), 1) },
+                VaultNativeStatus::InvalidInput,
+            ),
             // SAFETY: non-null region is readable and zero is rejected before slicing.
-            unsafe { vault_round_scan_frame(empty_token(), bad.as_ptr(), 0) },
+            (
+                unsafe { vault_round_scan_frame(empty_token(), bad.as_ptr(), 0) },
+                VaultNativeStatus::InvalidInput,
+            ),
             // SAFETY: the length cap is rejected before dereference.
-            unsafe {
-                vault_round_scan_frame(empty_token(), bad.as_ptr(), MAX_UR_FRAGMENT_BYTES + 1)
-            },
+            (
+                unsafe {
+                    vault_round_scan_frame(empty_token(), bad.as_ptr(), MAX_UR_FRAGMENT_BYTES + 1)
+                },
+                VaultNativeStatus::ResourceLimit,
+            ),
             // SAFETY: the one-byte region is readable; UTF-8 validation rejects it.
-            unsafe { vault_round_scan_frame(empty_token(), bad.as_ptr(), 1) },
+            (
+                unsafe { vault_round_scan_frame(empty_token(), bad.as_ptr(), 1) },
+                VaultNativeStatus::InvalidInput,
+            ),
         ] {
-            assert_eq!(result.status, VaultNativeStatus::InvalidInput);
+            assert_eq!(result.status, expected_status);
             assert_eq!(result.scan.bytes, [0; 32]);
             assert_eq!(result.unique_fragments, 0);
             assert_eq!(result.expected_fragments, 0);
