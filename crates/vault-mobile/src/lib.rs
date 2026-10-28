@@ -1472,7 +1472,6 @@ mod tests {
     const TAMPERED_REQUEST: &[u8] = include_bytes!(
         "../../../fixtures/ordinary-send/negative/incorrect-note-commitment-request.cbor"
     );
-    const OVERSIZED_LINKED_TEX_SIGNATURE_COUNT_UR: &str = "ur:bytes/hkadbzloadayhdcxbybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybybyhdcxcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcpcphdcxeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeoeohdcxfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfyfylphdcxgogogogogogogogogogogogogogogogogogogogogogogogogogogogogogogogohdcxiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyiyhdcxktktktktktktktktktktktktktktktktktktktktktktktktktktktktktktktkthdcxlolololololololololololololololololololololololololololololololomegwlsgwft";
 
     #[test]
     fn runtime_network_defaults_to_mainnet() {
@@ -1496,7 +1495,6 @@ mod tests {
             .unwrap()
     }
 
-    #[cfg(any())]
     #[test]
     fn all_profile_admission_keeps_the_build_selected_account_network() {
         let foreign = match selected_network() {
@@ -1509,23 +1507,13 @@ mod tests {
             SigningProfile::IndependentTransactionBatchV1,
         ] {
             let export = account_for(selected_network());
-            let context = AccountContext::from_ufvk(
-                export.network,
-                &export.canonical_ufvk,
-                export.account_commitment,
-            )
-            .unwrap();
+            let context = SigningAccountContext::from_account_export(&export).unwrap();
             let mut owner = SessionOwner::default();
             owner
                 .scan_begin_account(context, profile, 0, Instant::now())
                 .unwrap();
             let export = account_for(foreign);
-            let context = AccountContext::from_ufvk(
-                export.network,
-                &export.canonical_ufvk,
-                export.account_commitment,
-            )
-            .unwrap();
+            let context = SigningAccountContext::from_account_export(&export).unwrap();
             let mut owner = SessionOwner::default();
             assert!(matches!(
                 owner.scan_begin_account(context, profile, 0, Instant::now()),
@@ -1535,9 +1523,8 @@ mod tests {
         }
     }
 
-    #[cfg(any())]
     #[test]
-    fn every_generic_scan_profile_preserves_the_unsupported_sapling_reason() {
+    fn current_scan_profiles_preserve_the_unsupported_sapling_reason() {
         assert!(matches!(
             validation_failure(vault_core::Error::UnsupportedSapling),
             StableError::UnsupportedAddress
@@ -1549,12 +1536,6 @@ mod tests {
                     source: vault_core::Error::UnsupportedSapling,
                 },
             ),
-            StableError::UnsupportedAddress
-        ));
-        assert!(matches!(
-            linked_tex_validation_failure(vault_core::linked_tex::LinkedTexError::Pczt(
-                vault_core::Error::UnsupportedSapling,
-            )),
             StableError::UnsupportedAddress
         ));
     }
@@ -1638,36 +1619,6 @@ mod tests {
                 include_bytes!("../../../fixtures/native-vault/request.cbor").to_vec(),
             ),
             NetworkId::Mainnet => mainnet_vault_wires().clone(),
-        })
-    }
-
-    #[cfg(any())]
-    pub(crate) fn selected_linked_tex_wires() -> &'static (Vec<u8>, Vec<u8>) {
-        static WIRES: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
-        WIRES.get_or_init(|| match selected_network() {
-            NetworkId::Testnet => (
-                include_bytes!("../test-fixtures/linked-tex-native-vault/request.cbor").to_vec(),
-                include_bytes!(
-                    "../test-fixtures/linked-tex-native-vault/tex-account-extension.cbor"
-                )
-                .to_vec(),
-            ),
-            NetworkId::Mainnet => {
-                let fixture =
-                    vault_test_host::linked_tex_fixture::build_linked_tex_request_for_network(
-                        selected_network(),
-                    )
-                    .unwrap();
-                assert_eq!(fixture.seed, vault_test_host::fixture::SYNTHETIC_VAULT_SEED);
-                (
-                    Message::LinkedTexRequest(Box::new(fixture.request))
-                        .encode()
-                        .unwrap(),
-                    Message::TexAccountExtension(fixture.extension)
-                        .encode()
-                        .unwrap(),
-                )
-            }
         })
     }
 
@@ -2129,32 +2080,6 @@ mod tests {
         }
     }
 
-    #[cfg(any())]
-    #[test]
-    fn ordinary_scan_rejects_oversized_linked_tex_signature_count() {
-        let now = Instant::now();
-        let mut owner = SessionOwner::default();
-        let begun = scan_begin(&mut owner, now);
-
-        assert_eq!(
-            scan_frame(
-                &mut owner,
-                &begun["handle"],
-                OVERSIZED_LINKED_TEX_SIGNATURE_COUNT_UR,
-                now + Duration::from_millis(1),
-            ),
-            json!({"ok": false, "error": "invalid_fragment"})
-        );
-        assert_eq!(
-            call(
-                &mut owner,
-                json!({"op": "review", "handle": begun["handle"]}),
-                now + Duration::from_millis(2),
-            ),
-            json!({"ok": false, "error": "invalid_handle"})
-        );
-    }
-
     #[test]
     fn transport_limits_clear_the_scan_and_bound_duplicate_ingest() {
         let now = Instant::now();
@@ -2538,39 +2463,6 @@ mod tests {
             );
             vault_mobile_free(oversized);
         }
-    }
-
-    #[cfg(any())]
-    #[test]
-    fn linked_tex_native_binding_has_a_distinct_fixed_layout() {
-        use std::mem::{align_of, offset_of, size_of};
-        assert_eq!(size_of::<VaultNativeLinkedTexBinding>(), 96);
-        assert_eq!(align_of::<VaultNativeLinkedTexBinding>(), 1);
-        assert_eq!(offset_of!(VaultNativeLinkedTexBinding, handle), 0);
-        assert_eq!(offset_of!(VaultNativeLinkedTexBinding, linked_digest), 32);
-        assert_eq!(offset_of!(VaultNativeLinkedTexBinding, review_hash), 64);
-        assert_eq!(size_of::<VaultNativeBatchBinding>(), 96);
-        assert_eq!(size_of::<VaultNativeBinding>(), 128);
-    }
-
-    #[cfg(any())]
-    #[test]
-    fn transparent_operation_native_binding_has_a_fixed_layout() {
-        use std::mem::{align_of, offset_of, size_of};
-        assert_eq!(size_of::<VaultNativeTransparentOperationBinding>(), 96);
-        assert_eq!(align_of::<VaultNativeTransparentOperationBinding>(), 1);
-        assert_eq!(
-            offset_of!(VaultNativeTransparentOperationBinding, handle),
-            0
-        );
-        assert_eq!(
-            offset_of!(VaultNativeTransparentOperationBinding, operation_digest),
-            32
-        );
-        assert_eq!(
-            offset_of!(VaultNativeTransparentOperationBinding, review_hash),
-            64
-        );
     }
 
     #[test]

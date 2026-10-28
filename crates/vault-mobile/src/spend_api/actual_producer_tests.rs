@@ -24,7 +24,7 @@ fn assert_account_matches_current_schema(exported: &[u8], expected: &[u8]) {
     else {
         panic!("account export")
     };
-    vault_core::SigningAccountContext::from_account_export(&account).unwrap();
+    vault_core::signing_account::SigningAccountContext::from_account_export(&account).unwrap();
     let Message::AccountExport(current_expected) =
         Message::decode_for_ur_type(UrMessageType::Account.as_str(), expected).unwrap()
     else {
@@ -49,7 +49,7 @@ fn assert_account_export(profile: NativeProducerProfile, payload: &[u8]) {
     let exported = crate::export_api::export_for_test(1);
     assert_eq!(exported.status, VaultNativeStatus::Ok);
     let bytes = copied_buffer(exported.response);
-    assert_account_matches_current_schema(&bytes, profile.account_bytes());
+    assert_account_matches_current_schema(&bytes, profile.account_export_bytes());
     let rendered = unsafe { vault_custody_render_account(bytes.as_ptr(), bytes.len()) };
     assert_eq!(rendered.status, VaultNativeStatus::Ok);
     assert!(!copied_buffer(rendered.display).is_empty());
@@ -293,19 +293,18 @@ fn run_corpus_flow(case: NativeCorpusCase) {
     let payload = material.protected_payload().unwrap();
 
     crate::install_viewing_for_test(payload.as_slice());
-    let exported = crate::export_api::export_for_test(9);
+    let exported = crate::export_api::export_for_test(1);
     assert_eq!(exported.status, VaultNativeStatus::Ok, "{}", case.label());
-    let pairing = copied_buffer(exported.response);
-    assert_pairing_matches_current_schema(&pairing, case.pairing_bytes());
-    let pairing_display =
-        unsafe { vault_custody_render_pairing_context(pairing.as_ptr(), pairing.len()) };
+    let account = copied_buffer(exported.response);
+    assert_account_matches_current_schema(&account, case.account_export_bytes());
+    let account_display = unsafe { vault_custody_render_account(account.as_ptr(), account.len()) };
     assert_eq!(
-        pairing_display.status,
+        account_display.status,
         VaultNativeStatus::Ok,
         "{}",
         case.label()
     );
-    assert!(!copied_buffer(pairing_display.display).is_empty());
+    assert!(!copied_buffer(account_display.display).is_empty());
 
     let (_, reviewed) = scan_corpus_to_review(case, payload.as_slice());
     assert_eq!(std::mem::size_of::<VaultSpendBinding>(), 224);

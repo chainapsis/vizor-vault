@@ -1247,81 +1247,6 @@ mod tests {
         )
     }
 
-    #[cfg(any())]
-    fn reviewed_linked_tex(
-        owner: &mut SessionOwner,
-        now: Instant,
-    ) -> (VaultNativeLinkedTexBinding, Value) {
-        let (account, extension) = synthetic_vault(true)
-            .into_linked_tex_review_context()
-            .unwrap();
-        let request = Message::decode(&crate::tests::selected_linked_tex_wires().0).unwrap();
-        let Message::LinkedTexRequest(linked) = &request else {
-            panic!("linked TEX fixture request")
-        };
-        vault_core::linked_tex::validate_linked_tex_request(
-            Policy::nu6_3(selected_network()),
-            linked,
-            &extension,
-            &account,
-        )
-        .unwrap_or_else(|error| panic!("public synthetic linked TEX fixture: {error:?}"));
-        let handle = owner
-            .scan_begin_linked_tex(account, extension, 0, now)
-            .unwrap();
-        let mut review = Value::Null;
-        for fragment in vault_protocol::encode_ur_fragments(&request).unwrap() {
-            review = command(
-                owner,
-                json!({
-                    "op": "scanframe", "handle": hex::encode(handle), "fragment": fragment,
-                }),
-                now,
-            );
-        }
-        assert_eq!(review["ok"], true, "{review}");
-        assert_eq!(review["profile"], "linked_tex_v1");
-        assert!(review.get("effectHash").is_none());
-        let field = |name: &str| -> [u8; 32] {
-            hex::decode(review[name].as_str().unwrap())
-                .unwrap()
-                .try_into()
-                .unwrap()
-        };
-        (
-            VaultNativeLinkedTexBinding {
-                handle: VaultNativeToken { bytes: handle },
-                linked_digest: field("linkedDigest"),
-                review_hash: field("reviewHash"),
-            },
-            review,
-        )
-    }
-
-    #[cfg(any())]
-    fn begin_linked_tex(
-        owner: &mut SessionOwner,
-        now: Instant,
-    ) -> (VaultNativeLinkedTexBinding, VaultNativeToken) {
-        let (binding, _) = reviewed_linked_tex(owner, now);
-        let lease = owner.begin_native_linked_tex(binding, now).unwrap();
-        (binding, lease)
-    }
-
-    #[cfg(any())]
-    fn responded_linked_tex() -> (
-        Arc<Mutex<SessionOwner>>,
-        VaultNativeLinkedTexBinding,
-        VaultNativeToken,
-        Zeroizing<Vec<u8>>,
-    ) {
-        let mut owner = SessionOwner::default();
-        let (binding, lease) = begin_linked_tex(&mut owner, Instant::now());
-        let owner = Arc::new(Mutex::new(owner));
-        let response = finish_authenticated(&owner, lease, synthetic_payload(true)).unwrap();
-        (owner, binding, lease, response)
-    }
-
     #[test]
     fn empty_hidden_context_uses_selected_generic_finish_and_restores_base() {
         let _guard = crate::global_c_abi_test_guard();
@@ -1330,16 +1255,16 @@ mod tests {
         let hidden_generation = viewing_api::snapshot().unwrap().generation;
 
         let mut current = SessionOwner::default();
-        let (_, lease) = begin_linked_tex(&mut current, Instant::now());
+        let (_, lease) = begin(&mut current, Instant::now());
         let SessionState::Authorizing(authorizing) = &mut current.state else {
-            panic!("authorizing linked operation")
+            panic!("authorizing ordinary operation")
         };
         authorizing.viewing_generation = hidden_generation;
         let owner = Mutex::new(current);
         let response = finish_authenticated(&owner, lease, payload.clone()).unwrap();
         assert!(matches!(
-            Message::decode(&response).unwrap(),
-            Message::LinkedTexResponse(_)
+            Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &response).unwrap(),
+            Message::SigningResponse(_)
         ));
 
         let close = crate::vault_passphrase_context_close_begin();
@@ -1352,9 +1277,9 @@ mod tests {
         let base_generation = viewing_api::snapshot().unwrap().generation;
 
         let mut current = SessionOwner::default();
-        let (_, lease) = begin_linked_tex(&mut current, Instant::now());
+        let (_, lease) = begin(&mut current, Instant::now());
         let SessionState::Authorizing(authorizing) = &mut current.state else {
-            panic!("authorizing linked operation")
+            panic!("authorizing ordinary operation")
         };
         authorizing.viewing_generation = base_generation;
         assert!(finish_authenticated(&Mutex::new(current), lease, payload).is_ok());
@@ -1538,7 +1463,6 @@ mod tests {
         );
     }
 
-    #[cfg(any())]
     #[test]
     fn closing_hidden_after_signing_fences_generic_response_publication() {
         let _guard = crate::global_c_abi_test_guard();
@@ -1547,9 +1471,9 @@ mod tests {
         let generation = viewing_api::snapshot().unwrap().generation;
         let now = Instant::now();
         let mut current = SessionOwner::default();
-        let (_, lease) = begin_linked_tex(&mut current, now);
+        let (_, lease) = begin(&mut current, now);
         let SessionState::Authorizing(authorizing) = &mut current.state else {
-            panic!("authorizing linked operation")
+            panic!("authorizing ordinary operation")
         };
         authorizing.viewing_generation = generation;
         let owner = Mutex::new(current);
@@ -1558,23 +1482,15 @@ mod tests {
                 owner.take_native_operation(lease, now)
             })
             .unwrap();
-        let NativeSigningOperation::LinkedTex(operation) = operation.unwrap() else {
-            panic!("linked operation")
+        let NativeSigningOperation::Ordinary(operation) = operation.unwrap() else {
+            panic!("ordinary operation")
         };
         let material = vault_api::selected_material(payload.as_slice()).unwrap();
         let response = material
-            .finish_linked_tex_with_passphrase(
-                *operation,
-                &lease.bytes,
-                authorization.passphrase().unwrap(),
-            )
+            .finish_with_passphrase(operation, &lease.bytes, authorization.passphrase().unwrap())
             .unwrap();
         drop(material);
-        let encoded = Zeroizing::new(
-            Message::LinkedTexResponse(Box::new(response))
-                .encode()
-                .unwrap(),
-        );
+        let encoded = Zeroizing::new(Message::SigningResponse(response).encode().unwrap());
         let close = crate::vault_passphrase_context_close_begin();
         assert_eq!(close.status, VaultNativeStatus::Ok);
         assert_eq!(close.close.bytes, context.bytes);
@@ -1599,333 +1515,6 @@ mod tests {
         drop(authorization);
         assert_eq!(
             crate::vault_passphrase_context_close_commit(close.close),
-            VaultNativeStatus::Ok
-        );
-    }
-
-    #[cfg(any())]
-    #[test]
-    fn linked_tex_native_owner_signs_finalizes_and_renders_only_the_complete_pair() {
-        let now = Instant::now();
-        let mut owner = SessionOwner::default();
-        let (binding, review) = reviewed_linked_tex(&mut owner, now);
-        assert_eq!(review["review"]["total_debit_zat"], 100_000);
-        assert_eq!(review["review"]["funding_fee_zat"], 15_000);
-        assert_eq!(review["review"]["payment_fee_zat"], 10_000);
-        let lease = owner.begin_native_linked_tex(binding, now).unwrap();
-        let shared = Mutex::new(owner);
-        let response = finish_authenticated(&shared, lease, synthetic_payload(true)).unwrap();
-        assert!(response.len() <= MAX_RESPONSE_DISPLAY_INPUT);
-        assert!(matches!(
-            finish_authenticated(&shared, lease, synthetic_payload(true)),
-            Err(VaultNativeStatus::InvalidLease)
-        ));
-        let Message::LinkedTexResponse(signed) = Message::decode(&response).unwrap() else {
-            panic!("complete linked response")
-        };
-        assert_eq!(signed.funding.signatures.len(), 1);
-        assert_eq!(signed.payment.input_index, 0);
-
-        let Message::LinkedTexRequest(request) =
-            Message::decode(&crate::tests::selected_linked_tex_wires().0).unwrap()
-        else {
-            panic!("linked request fixture")
-        };
-        assert_eq!(
-            review["review"]["recipient_tex_address"].as_str(),
-            Some(request.original_tex_address.as_str())
-        );
-        signed.verify_binding(&request).unwrap();
-        if selected_network() == NetworkId::Testnet {
-            let (funding, payment) =
-                vault_test_host::linked_tex_fixture::verify_and_finalize_linked_tex(
-                    include_bytes!("../test-fixtures/linked-tex-native-vault/funding-proven.pczt"),
-                    &request,
-                    &signed,
-                )
-                .unwrap();
-            assert_eq!(funding.effect_hash, *request.funding.effect_hash.as_bytes());
-            assert_eq!(payment.effect_hash, *request.payment.effect_hash.as_bytes());
-            assert!(!funding.bytes.is_empty());
-            assert!(!payment.bytes.is_empty());
-        }
-        if selected_network() == NetworkId::Testnet {
-            let mut invalid_signature = signed.clone();
-            let mut payment_signature = invalid_signature.payment.signature.as_bytes().to_vec();
-            *payment_signature.last_mut().unwrap() ^= 1;
-            invalid_signature.payment.signature =
-                vault_protocol::TransparentDerSignature::new(payment_signature).unwrap();
-            let error = vault_test_host::linked_tex_fixture::verify_and_finalize_linked_tex(
-                include_bytes!("../test-fixtures/linked-tex-native-vault/funding-proven.pczt"),
-                &request,
-                &invalid_signature,
-            )
-            .unwrap_err();
-            assert!(
-                error.to_string().contains("payment signature"),
-                "unexpected verification error: {error:#}"
-            );
-        }
-
-        let (retained, authority) = {
-            let owner = shared.lock().unwrap();
-            let SessionState::Responded(pending) = &owner.state else {
-                panic!("responded owner")
-            };
-            (*pending.binding, pending.authority)
-        };
-        let expected_funding_index = signed.funding.signatures[0].action_index;
-        assert_eq!(authority.action_count, 2);
-        assert_eq!(authority.linked_funding_index, Some(expected_funding_index));
-        let mut wrong_location = signed.clone();
-        wrong_location.funding.signatures[0].action_index ^= 1;
-        let wrong_location = Message::LinkedTexResponse(wrong_location).encode().unwrap();
-        assert!(display::signing_response_display(&wrong_location, &retained, authority).is_err());
-        let mut wrong_review = signed.clone();
-        wrong_review.payment.review_hash.0[0] ^= 1;
-        let wrong_review = Message::LinkedTexResponse(wrong_review).encode().unwrap();
-        assert!(display::signing_response_display(&wrong_review, &retained, authority).is_err());
-
-        let display = render_response_with(
-            &shared,
-            lease,
-            response.clone(),
-            display::signing_response_display,
-        )
-        .unwrap();
-        let display: Value = serde_json::from_slice(&display).unwrap();
-        assert_eq!(display["kind"], "linkedTexResponse");
-        assert_eq!(display["profile"], "linked_tex_v1");
-        assert_eq!(display["linkedDigest"], hex::encode(binding.linked_digest));
-        assert_eq!(display["reviewHash"], hex::encode(binding.review_hash));
-        assert!(display.get("effectHash").is_none());
-        assert!(matches!(
-            render_response_with(&shared, lease, response, display::signing_response_display),
-            Err(VaultNativeStatus::InvalidLease)
-        ));
-        assert_eq!(
-            shared.lock().unwrap().abort_native(lease, Instant::now()),
-            VaultNativeStatus::Ok
-        );
-    }
-
-    #[cfg(any())]
-    #[test]
-    fn linked_tex_native_bindings_and_profile_crossovers_fail_closed() {
-        let now = Instant::now();
-        for field in 0..2 {
-            let mut owner = SessionOwner::default();
-            let (mut binding, _) = reviewed_linked_tex(&mut owner, now);
-            if field == 0 {
-                binding.linked_digest[0] ^= 1;
-            } else {
-                binding.review_hash[0] ^= 1;
-            }
-            assert!(matches!(
-                owner.begin_native_linked_tex(binding, now),
-                Err(VaultNativeStatus::BindingMismatch)
-            ));
-            assert!(matches!(owner.state, SessionState::Idle));
-        }
-
-        let mut owner = SessionOwner::default();
-        let (binding, _) = reviewed_linked_tex(&mut owner, now);
-        let ordinary = VaultNativeBinding {
-            handle: binding.handle,
-            request_digest: binding.linked_digest,
-            review_hash: binding.review_hash,
-            effect_hash: [0; 32],
-        };
-        assert!(matches!(
-            owner.begin_native(ordinary, now),
-            Err(VaultNativeStatus::BindingMismatch)
-        ));
-
-        let (binding, _) = reviewed_linked_tex(&mut owner, now);
-        let batch = VaultNativeBatchBinding {
-            handle: binding.handle,
-            batch_digest: binding.linked_digest,
-            review_hash: binding.review_hash,
-        };
-        assert!(matches!(
-            owner.begin_native_independent_batch(batch, now),
-            Err(VaultNativeStatus::BindingMismatch)
-        ));
-
-        let ordinary = reviewed(&mut owner, now);
-        let linked = VaultNativeLinkedTexBinding {
-            handle: ordinary.handle,
-            linked_digest: ordinary.request_digest,
-            review_hash: ordinary.review_hash,
-        };
-        assert!(matches!(
-            owner.begin_native_linked_tex(linked, now),
-            Err(VaultNativeStatus::BindingMismatch)
-        ));
-        assert!(matches!(owner.state, SessionState::Idle));
-    }
-
-    #[cfg(any())]
-    #[test]
-    fn linked_tex_wrong_seed_and_original_deadline_are_terminal() {
-        let now = Instant::now();
-        let mut owner = SessionOwner::default();
-        let (binding, _) = reviewed_linked_tex(&mut owner, now);
-        let SessionState::Reviewing(pending) = &mut owner.state else {
-            panic!("reviewing linked TEX request")
-        };
-        pending
-            .lifetime
-            .set_deadline_for_test(now + SESSION_TIMEOUT);
-        assert!(matches!(
-            owner.begin_native_linked_tex(binding, now + SESSION_TIMEOUT),
-            Err(VaultNativeStatus::Expired)
-        ));
-        assert!(matches!(owner.state, SessionState::Idle));
-
-        let (binding, _) = reviewed_linked_tex(&mut owner, now);
-        let lease = owner.begin_native_linked_tex(binding, now).unwrap();
-        let shared = Mutex::new(owner);
-        assert!(matches!(
-            finish_authenticated(&shared, lease, synthetic_payload(false)),
-            Err(VaultNativeStatus::SigningFailed)
-        ));
-        assert!(matches!(shared.lock().unwrap().state, SessionState::Idle));
-        assert!(matches!(
-            finish_authenticated(&shared, lease, synthetic_payload(true)),
-            Err(VaultNativeStatus::InvalidLease)
-        ));
-    }
-
-    #[cfg(any())]
-    #[test]
-    fn linked_tex_cancelled_review_cannot_authorize_a_retry() {
-        let now = Instant::now();
-        let mut owner = SessionOwner::default();
-        let (old, _) = reviewed_linked_tex(&mut owner, now);
-        owner.cancel_handle(old.handle.bytes, now).unwrap();
-        let (current, _) = reviewed_linked_tex(&mut owner, now);
-        assert_ne!(old.handle.bytes, current.handle.bytes);
-        assert_eq!(old.linked_digest, current.linked_digest);
-        assert_eq!(old.review_hash, current.review_hash);
-        assert!(matches!(
-            owner.begin_native_linked_tex(old, now),
-            Err(VaultNativeStatus::InvalidHandle)
-        ));
-        assert!(owner.review_for_handle(current.handle.bytes).is_ok());
-        let lease = owner.begin_native_linked_tex(current, now).unwrap();
-        let owner = Mutex::new(owner);
-        let response = finish_authenticated(&owner, lease, synthetic_payload(true)).unwrap();
-        assert!(matches!(
-            Message::decode(&response).unwrap(),
-            Message::LinkedTexResponse(_)
-        ));
-        assert_eq!(
-            owner.lock().unwrap().abort_native(lease, Instant::now()),
-            VaultNativeStatus::Ok
-        );
-    }
-
-    #[cfg(any())]
-    #[test]
-    fn linked_tex_cancel_or_reset_discards_the_complete_late_pair() {
-        let now = Instant::now();
-        for reset in [false, true] {
-            let mut owner = SessionOwner::default();
-            let (binding, lease) = begin_linked_tex(&mut owner, now);
-            let operation = owner.take_native_operation(lease, now).unwrap();
-            assert_eq!(owner.native_status(lease, now), VaultNativeStatus::Pending);
-            let interrupt = if reset {
-                json!({"op":"reset"})
-            } else {
-                json!({"op":"cancel", "handle":hex::encode(binding.handle.bytes)})
-            };
-            assert_eq!(command(&mut owner, interrupt, now), json!({"ok":true}));
-            let (_, replacement) = begin_linked_tex(&mut owner, now);
-            let NativeSigningOperation::LinkedTex(operation) = operation else {
-                panic!("linked TEX operation")
-            };
-            let complete = synthetic_vault(true)
-                .finish_linked_tex(*operation, &lease.bytes)
-                .unwrap();
-            assert_eq!(complete.funding.signatures.len(), 1);
-            assert_eq!(complete.payment.input_index, 0);
-            let response = Zeroizing::new(
-                Message::LinkedTexResponse(Box::new(complete))
-                    .encode()
-                    .unwrap(),
-            );
-            assert!(matches!(
-                owner.commit_native_response(lease, Ok(response), now),
-                Err(VaultNativeStatus::InvalidLease)
-            ));
-            assert_eq!(
-                owner.abort_native(lease, now),
-                VaultNativeStatus::InvalidLease
-            );
-            assert_eq!(owner.native_status(replacement, now), VaultNativeStatus::Ok);
-            let owner = Mutex::new(owner);
-            assert!(finish_authenticated(&owner, replacement, synthetic_payload(true)).is_ok());
-            assert_eq!(
-                owner
-                    .lock()
-                    .unwrap()
-                    .abort_native(replacement, Instant::now()),
-                VaultNativeStatus::Ok
-            );
-        }
-    }
-
-    #[cfg(any())]
-    #[test]
-    fn linked_tex_cancelled_render_cannot_publish_or_abort_a_replacement() {
-        let (owner, _, lease, response) = responded_linked_tex();
-        let (entered, ready) = std::sync::mpsc::sync_channel(0);
-        let (resume, resumed) = std::sync::mpsc::sync_channel(0);
-        let worker_owner = Arc::clone(&owner);
-        let worker = thread::spawn(move || {
-            render_response_with(
-                &worker_owner,
-                lease,
-                response,
-                |bytes, binding, authority| {
-                    entered.send(()).map_err(|_| StableError::InternalError)?;
-                    resumed
-                        .recv_timeout(Duration::from_secs(8))
-                        .map_err(|_| StableError::InternalError)?;
-                    display::signing_response_display(bytes, binding, authority)
-                },
-            )
-        });
-        ready
-            .recv_timeout(Duration::from_secs(8))
-            .expect("renderer reached the controlled boundary");
-        let replacement = {
-            let mut current = owner.lock().unwrap();
-            assert_eq!(
-                current.abort_native(lease, Instant::now()),
-                VaultNativeStatus::Ok
-            );
-            begin_linked_tex(&mut current, Instant::now()).1
-        };
-        resume.send(()).unwrap();
-        assert!(matches!(
-            worker.join().unwrap(),
-            Err(VaultNativeStatus::InvalidLease)
-        ));
-        assert_eq!(
-            owner
-                .lock()
-                .unwrap()
-                .native_status(replacement, Instant::now()),
-            VaultNativeStatus::Ok
-        );
-        assert!(finish_authenticated(&owner, replacement, synthetic_payload(true)).is_ok());
-        assert_eq!(
-            owner
-                .lock()
-                .unwrap()
-                .abort_native(replacement, Instant::now()),
             VaultNativeStatus::Ok
         );
     }
@@ -2170,12 +1759,7 @@ mod tests {
             BatchId, EffectHash, IndependentBatchRequest, IndependentBatchRequestItem,
         };
         let account = selected_account();
-        let context = AccountContext::from_ufvk(
-            selected_network(),
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
+        let context = SigningAccountContext::from_account_export(&account).unwrap();
         let mut originals = Vec::new();
         let mut items = Vec::new();
         for index in 0..3 {
@@ -2197,7 +1781,7 @@ mod tests {
             let validated = vault_core::validate_signing_request(
                 Policy::nu6_3(selected_network()),
                 &request,
-                &context,
+                context.account_context(),
             )
             .unwrap();
             let review = validated.review();

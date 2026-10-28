@@ -115,9 +115,10 @@ mod tests {
                         vault_one_time_address_verification_policy_set(u32::from(enabled)),
                         VaultNativeStatus::Ok
                     );
+                    assert_eq!(identity.signing_account().account_export(), &canonical);
                     assert_eq!(
-                        identity.transparent_context().account_context(),
-                        identity.signing_account().account_context()
+                        identity.signing_account().transparent_context().network(),
+                        identity.signing_account().account_context().network()
                     );
                     assert_eq!(identity.account_export().unwrap(), canonical);
                 }

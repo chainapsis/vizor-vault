@@ -6,10 +6,9 @@ use vault_core::{
     passphrase::NativePassphrase,
 };
 use vault_protocol::{
-    AccountPairingEnvelopeV1, Message, NetworkId, PoolId, RequestId, SigningRequest,
+    AccountExport, Message, NetworkId, PoolId, RequestId, SigningRequest, UrMessageType,
     logical_manifest::{
-        LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound, LogicalOperationId,
-        LogicalSigningManifest,
+        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
     },
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
@@ -49,7 +48,7 @@ pub(super) struct ExpectedIntermediate {
 pub(super) struct RetainedRoundFixture {
     pub(super) label: &'static str,
     pub(super) network: NetworkId,
-    pub(super) pairing: AccountPairingEnvelopeV1,
+    pub(super) account: AccountExport,
     pub(super) request: SigningRoundRequest,
     pub(super) fee_zat: u64,
     pub(super) total_leaving_zat: u64,
@@ -223,41 +222,29 @@ fn retained_transparent_single(
         manifest["producer_manifest"]["mnemonic_entropy_hex"].as_str(),
         Some("00".repeat(32).as_str())
     );
-    let Message::AccountPairingEnvelopeV1(pairing) =
-        Message::decode(&read_bound(&root, &manifest, "account.cbor")).unwrap()
-    else {
-        panic!("{label} pairing shape")
-    };
-    // The retained producer currently stores this signer PCZT inside the
-    // historical kind-15 envelope. This test-only loader unwraps its one child;
-    // remove the envelope dependency when the producer emits internal children.
-    let Message::TransparentOperationRequest(operation) =
-        Message::decode(&read_bound(&root, &manifest, "request.cbor")).unwrap()
-    else {
-        panic!("{label} transparent operation shape")
-    };
-    assert_eq!(operation.network, crate::selected_network());
-    assert_eq!(
-        operation.account_commitment,
-        pairing.base_account.account_commitment
-    );
-    assert!(operation.edge.is_none());
-    assert!(operation.tex_recipient.is_none());
-    let [transaction] = operation.transactions.as_slice() else {
-        panic!("{label} must contain exactly one transaction")
-    };
-    let request = SigningRequest::new(
-        transaction.request_id,
-        operation.network,
-        operation.account_commitment,
-        transaction.pczt().to_vec(),
+    let Message::AccountExport(account) = Message::decode_for_ur_type(
+        UrMessageType::Account.as_str(),
+        &read_bound(&root, &manifest, "account.cbor"),
     )
-    .unwrap();
+    .unwrap() else {
+        panic!("{label} account shape")
+    };
+    let Message::SigningRoundRequest(request) = Message::decode_for_ur_type(
+        UrMessageType::RoundRequest.as_str(),
+        &read_bound(&root, &manifest, "request.cbor"),
+    )
+    .unwrap() else {
+        panic!("{label} signing round shape")
+    };
+    assert_eq!(request.network(), crate::selected_network());
+    assert_eq!(request.account_commitment(), account.account_commitment);
+    assert_eq!(request.children().len(), 1);
+    assert!(request.manifest().unwrap().edges().is_empty());
     RetainedRoundFixture {
         label,
         network: crate::selected_network(),
-        pairing: *pairing,
-        request: final_one_child_round(request),
+        account,
+        request: *request,
         fee_zat,
         total_leaving_zat,
         pools: Some(pools),
@@ -316,25 +303,26 @@ fn retained_single(case: RetainedRoundCase) -> RetainedRoundFixture {
         manifest["public_entropy_hex"].as_str(),
         Some("00".repeat(32).as_str())
     );
-    let Message::AccountPairingEnvelopeV1(pairing) =
-        Message::decode(&read_bound(&root, &manifest, "account")).unwrap()
-    else {
-        panic!("{label} pairing shape")
+    let Message::AccountExport(account) = Message::decode_for_ur_type(
+        UrMessageType::Account.as_str(),
+        &read_bound(&root, &manifest, "account"),
+    )
+    .unwrap() else {
+        panic!("{label} account shape")
     };
-    let Message::SigningRequest(request) =
-        Message::decode(&read_bound(&root, &manifest, "request")).unwrap()
-    else {
+    let Message::SigningRequest(request) = Message::decode_for_ur_type(
+        UrMessageType::SignRequest.as_str(),
+        &read_bound(&root, &manifest, "request"),
+    )
+    .unwrap() else {
         panic!("{label} request shape")
     };
     assert_eq!(request.network, crate::selected_network());
-    assert_eq!(
-        request.account_commitment,
-        pairing.base_account.account_commitment
-    );
+    assert_eq!(request.account_commitment, account.account_commitment);
     RetainedRoundFixture {
         label,
         network: crate::selected_network(),
-        pairing: *pairing,
+        account,
         request: final_one_child_round(request),
         fee_zat,
         total_leaving_zat,
@@ -367,88 +355,41 @@ fn retained_linked(prefix: &str, network: NetworkId) -> RetainedRoundFixture {
         manifest["producer_manifest"]["mnemonic_entropy_hex"].as_str(),
         Some("00".repeat(32).as_str())
     );
-    let Message::AccountPairingEnvelopeV1(pairing) =
-        Message::decode(&read_bound(&root, &manifest, "account.cbor")).unwrap()
-    else {
-        panic!("{label} pairing shape")
-    };
-    let Message::TransparentOperationRequest(linked) =
-        Message::decode(&read_bound(&root, &manifest, "request.cbor")).unwrap()
-    else {
-        panic!("{label} linked request shape")
-    };
-    assert_eq!(linked.transactions.len(), 2);
-    assert_eq!(linked.network, network);
-    assert_eq!(
-        linked.account_commitment,
-        pairing.base_account.account_commitment
-    );
-    let children = linked
-        .transactions
-        .iter()
-        .map(|transaction| {
-            SigningRequest::new(
-                transaction.request_id,
-                linked.network,
-                linked.account_commitment,
-                transaction.pczt().to_vec(),
-            )
-            .unwrap()
-        })
-        .collect::<Vec<_>>();
-    let manifest_children = children
-        .iter()
-        .enumerate()
-        .map(|(ordinal, child)| {
-            LogicalManifestChild::new(
-                u32::try_from(ordinal).unwrap(),
-                child.request_id,
-                child.request_digest,
-            )
-        })
-        .collect::<Vec<_>>();
-    let edge = linked.edge.expect("retained linked edge");
-    let logical_manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new(*linked.operation_id.as_bytes()),
-        linked.network,
-        linked.account_commitment,
-        manifest_children,
-        vec![LogicalManifestRound::new(0, 0, 2)],
-        vec![LogicalManifestEdge::new(
-            0,
-            PoolId::Transparent,
-            edge.parent_output_index,
-            1,
-            PoolId::Transparent,
-            edge.child_input_index,
-        )],
+    let Message::AccountExport(account) = Message::decode_for_ur_type(
+        UrMessageType::Account.as_str(),
+        &read_bound(&root, &manifest, "account.cbor"),
     )
-    .unwrap();
-    let request = SigningRoundRequest::round_zero(
-        logical_manifest,
-        children
-            .into_iter()
-            .enumerate()
-            .map(|(ordinal, child)| {
-                SigningRoundRequestChild::new(u32::try_from(ordinal).unwrap(), child)
-            })
-            .collect(),
+    .unwrap() else {
+        panic!("{label} account shape")
+    };
+    let Message::SigningRoundRequest(request) = Message::decode_for_ur_type(
+        UrMessageType::RoundRequest.as_str(),
+        &read_bound(&root, &manifest, "request.cbor"),
     )
-    .unwrap();
+    .unwrap() else {
+        panic!("{label} signing round shape")
+    };
+    assert_eq!(request.children().len(), 2);
+    assert_eq!(request.network(), network);
+    assert_eq!(request.account_commitment(), account.account_commitment);
+    let [edge] = request.manifest().unwrap().edges() else {
+        panic!("{label} retained linked edge")
+    };
+    let intermediate = ExpectedIntermediate {
+        parent_ordinal: edge.parent_ordinal(),
+        pool: edge.parent_pool(),
+        action_index: edge.parent_output_index(),
+        value_zat: 110_000,
+    };
     RetainedRoundFixture {
         label,
         network,
-        pairing: *pairing,
-        request,
+        account,
+        request: *request,
         fee_zat: 25_000,
         total_leaving_zat: 125_000,
         pools: None,
-        intermediate: Some(ExpectedIntermediate {
-            parent_ordinal: 0,
-            pool: PoolId::Transparent,
-            action_index: edge.parent_output_index,
-            value_zat: 110_000,
-        }),
+        intermediate: Some(intermediate),
     }
 }
 
@@ -478,7 +419,11 @@ pub(super) fn install_base_selection() -> InstalledSelection {
     let selected = crate::viewing_api::snapshot().unwrap();
     assert_ne!(selected.generation, 0);
     InstalledSelection {
-        account_commitment: selected.identity.paired_account().account_commitment(),
+        account_commitment: selected
+            .identity
+            .signing_account()
+            .account_context()
+            .account_commitment(),
         material,
         payload,
         generation: selected.generation,
@@ -542,7 +487,11 @@ fn install_hidden_selection(first: &[u8], confirmation: &[u8]) -> InstalledSelec
     assert_ne!(selected.generation, 0);
     assert_ne!(selected.generation, base_generation);
     InstalledSelection {
-        account_commitment: selected.identity.paired_account().account_commitment(),
+        account_commitment: selected
+            .identity
+            .signing_account()
+            .account_context()
+            .account_commitment(),
         material,
         payload,
         generation: selected.generation,
@@ -551,7 +500,7 @@ fn install_hidden_selection(first: &[u8], confirmation: &[u8]) -> InstalledSelec
 }
 
 /// Builds a real PCZT from the NFKD-derived seed. The fixture's historical
-/// Orchard-only UFVK text differs from the selected canonical O+T pairing;
+/// Orchard-only UFVK text differs from the selected canonical O+T account;
 /// the request is nevertheless bound to the selected O+T account commitment
 /// and validation uses the selected native identity rather than that text.
 pub(super) fn nfkd_hidden_request(selection: &InstalledSelection) -> SigningRequest {
@@ -560,7 +509,7 @@ pub(super) fn nfkd_hidden_request(selection: &InstalledSelection) -> SigningRequ
         NativePassphrase::from_utf8(Zeroizing::new("Café".as_bytes().to_vec())).unwrap();
     let account = selection
         .material
-        .paired_account_export_with_passphrase(&passphrase)
+        .account_export_with_passphrase(&passphrase)
         .unwrap();
     assert_eq!(account.account_commitment, selection.account_commitment);
     let seed = hex::decode(concat!(

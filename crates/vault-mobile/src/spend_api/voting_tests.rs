@@ -1,6 +1,7 @@
 use super::*;
 use vault_core::{
-    governance::{CONTEXT_KEY, GovernanceContext, PaddingOpening, RealNoteOpening},
+    governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key},
+    signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningMemberReview, SigningRoundLimits},
 };
 use vault_protocol::{
@@ -22,8 +23,8 @@ fn prepared(f: &fixtures::Fixture) -> rounds::PreparedCustodyFreeRound {
         .map(|i| {
             SigningRequest::new(
                 RequestId::new([i as u8; 32]),
-                account.network,
-                account.account_commitment,
+                account.network(),
+                account.account_commitment(),
                 fixtures::decorate(f, i),
             )
             .unwrap()
@@ -31,8 +32,8 @@ fn prepared(f: &fixtures::Fixture) -> rounds::PreparedCustodyFreeRound {
         .collect();
     let manifest = LogicalSigningManifest::new(
         LogicalOperationId::new([0x67; 32]),
-        account.network,
-        account.account_commitment,
+        account.network(),
+        account.account_commitment(),
         requests
             .iter()
             .enumerate()
@@ -53,7 +54,7 @@ fn prepared(f: &fixtures::Fixture) -> rounds::PreparedCustodyFreeRound {
     .unwrap();
     rounds::prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(account.network),
+        SpendPolicyV2::provisional(account.network()),
         request,
         SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap(),
     )

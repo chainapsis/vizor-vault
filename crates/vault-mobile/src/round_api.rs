@@ -5865,8 +5865,8 @@ mod tests {
         },
         signing_round::SigningRoundRequestChild,
     };
-    use vault_test_host::linked_tex_fixture::{
-        OwnedLinkedFixtureBuild, build_owned_linked_fixture_for_seed_and_network,
+    use vault_test_host::round_tex_fixture::{
+        OwnedLinkedFixtureBuild, build_owned_round_tex_fixture_for_seed_and_network,
     };
 
     fn limits() -> NativeSigningRoundLimits {
@@ -6423,8 +6423,7 @@ mod tests {
 
     fn independent_two_round_requests() -> IndependentRoundPair {
         let account = retained_round_fixture(RetainedRoundCase::Ordinary)
-            .pairing
-            .base_account
+            .account
             .account_commitment;
         let requests = [0_usize, 1].map(|ordinal| {
             let fixture =
@@ -6449,8 +6448,7 @@ mod tests {
 
     fn independent_three_round_requests() -> IndependentRoundSequence {
         let account = retained_round_fixture(RetainedRoundCase::Ordinary)
-            .pairing
-            .base_account
+            .account
             .account_commitment;
         let requests = [0_usize, 1, 2].map(|ordinal| {
             let fixture =
@@ -6747,7 +6745,7 @@ mod tests {
         operation_tag: u8,
     ) {
         let generated =
-            build_owned_linked_fixture_for_seed_and_network(seed, crate::selected_network())
+            build_owned_round_tex_fixture_for_seed_and_network(seed, crate::selected_network())
                 .unwrap();
         let committed_child = generated.payment_pczt.clone();
         let requests = owned_dependent_rounds(
@@ -7935,7 +7933,7 @@ mod tests {
         let request = final_one_child_round(child);
         let identity = &selected.identity;
         let peer = vault_core::signing_round_verification::prepare_round_zero(
-            identity.transparent_operation(),
+            identity.signing_account(),
             SpendPolicyV2::provisional(crate::selected_network()),
             request.clone(),
             limits(),
@@ -8031,7 +8029,7 @@ mod tests {
             assert!(!fixture.label.is_empty());
             assert_eq!(fixture.network, crate::selected_network());
             assert_eq!(
-                fixture.pairing.base_account.account_commitment,
+                fixture.account.account_commitment,
                 selection.account_commitment
             );
             assert_eq!(
@@ -8791,9 +8789,11 @@ mod tests {
         let selection = install_nfkd_hidden_selection();
         let base_seed = vault_test_host::fixture::SYNTHETIC_VAULT_SEED;
 
-        let foreign_fixture =
-            build_owned_linked_fixture_for_seed_and_network(&base_seed, crate::selected_network())
-                .unwrap();
+        let foreign_fixture = build_owned_round_tex_fixture_for_seed_and_network(
+            &base_seed,
+            crate::selected_network(),
+        )
+        .unwrap();
         let foreign_child = foreign_fixture.payment_pczt.clone();
         let foreign = owned_dependent_rounds(
             foreign_fixture,
@@ -8816,7 +8816,7 @@ mod tests {
             assert!(viewing.closing_round.is_none());
         }
 
-        let mut stripped_parent = build_owned_linked_fixture_for_seed_and_network(
+        let mut stripped_parent = build_owned_round_tex_fixture_for_seed_and_network(
             &nfkd_seed(),
             crate::selected_network(),
         )
@@ -8844,7 +8844,7 @@ mod tests {
         {
             let _guard = crate::lock_process_owner_for_test();
             let selection = install_base_selection();
-            let fixture = build_owned_linked_fixture_for_seed_and_network(
+            let fixture = build_owned_round_tex_fixture_for_seed_and_network(
                 &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
                 crate::selected_network(),
             )
@@ -8892,7 +8892,7 @@ mod tests {
         {
             let _guard = crate::lock_process_owner_for_test();
             let selection = install_base_selection();
-            let fixture = build_owned_linked_fixture_for_seed_and_network(
+            let fixture = build_owned_round_tex_fixture_for_seed_and_network(
                 &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
                 crate::selected_network(),
             )
@@ -9329,7 +9329,7 @@ mod tests {
         {
             let _guard = crate::lock_process_owner_for_test();
             let selection = install_base_selection();
-            let fixture = build_owned_linked_fixture_for_seed_and_network(
+            let fixture = build_owned_round_tex_fixture_for_seed_and_network(
                 &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
                 crate::selected_network(),
             )

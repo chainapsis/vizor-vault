@@ -3406,52 +3406,6 @@ mod tests {
         );
     }
 
-    #[cfg(any())]
-    #[test]
-    fn transparent_operation_typed_resource_errors_map_without_string_matching() {
-        use vault_core::{spend_v2::SpendError, transparent_operation::OperationError};
-        for error in [
-            SpendError::ResourceBytes("measured".to_owned()),
-            SpendError::ResourceCollections,
-            SpendError::ResourceActions,
-            SpendError::ResourceSignatures,
-            SpendError::ResourceReviewItems,
-            SpendError::ResourceReviewBytes,
-        ] {
-            assert_eq!(
-                transparent_operation_preflight_failure(&OperationError::Validation(error)),
-                Some(VaultNativeStatus::ResourceLimit)
-            );
-        }
-        assert_eq!(
-            transparent_operation_preflight_failure(&OperationError::Validation(
-                SpendError::UnsupportedSapling,
-            )),
-            Some(VaultNativeStatus::UnsupportedSapling)
-        );
-        assert_eq!(
-            transparent_operation_preflight_failure(&OperationError::Topology("shape")),
-            None
-        );
-    }
-
-    #[cfg(any())]
-    #[test]
-    fn linked_tex_unsupported_sapling_maps_without_string_matching() {
-        assert_eq!(
-            linked_tex_preflight_failure(&vault_core::linked_tex::LinkedTexError::Pczt(
-                vault_core::Error::UnsupportedSapling,
-            )),
-            VaultNativeStatus::UnsupportedSapling
-        );
-        assert_eq!(
-            linked_tex_preflight_failure(&vault_core::linked_tex::LinkedTexError::Topology(
-                "shape",
-            )),
-            VaultNativeStatus::InvalidInput
-        );
-    }
-
     #[test]
     fn wrong_network_precedes_pczt_branch_discovery_and_retires_the_native_scan() {
         let _process_owner = lock_process_owner_for_test();
@@ -3598,39 +3552,6 @@ mod tests {
             vault_spend_phase(scan.handle).status,
             VaultNativeStatus::InvalidHandle
         );
-    }
-
-    #[cfg(any())]
-    #[test]
-    fn shared_spend_scan_excludes_the_closed_linked_tex_scan_owner() {
-        let now = Instant::now();
-        let handle = [0xa7; HANDLE_BYTES];
-        let mut owner = SessionOwner {
-            state: SessionState::SpendScanning(SpendScanningSession {
-                handle,
-                opened_at: now,
-                lifetime: qr_lifetime::QrLifetime::capture(SCAN_TIMEOUT).unwrap(),
-                reassembler: UrReassembler::new(),
-            }),
-        };
-        let (account, extension) = vault_material().into_linked_tex_review_context().unwrap();
-        assert!(matches!(
-            owner.scan_begin_linked_tex(account, extension, 0, now),
-            Err(StableError::SessionPending)
-        ));
-        assert_eq!(owner.active_handle(), Some(handle));
-        owner.cancel_handle(handle, now).unwrap();
-        let (account, extension) = vault_material().into_linked_tex_review_context().unwrap();
-        let linked = owner
-            .scan_begin_linked_tex(account, extension, 0, now)
-            .unwrap();
-        assert!(matches!(owner.state, SessionState::Scanning(_)));
-        assert!(matches!(
-            owner.cancel_handle(handle, now),
-            Err(StableError::InvalidHandle)
-        ));
-        assert_eq!(owner.active_handle(), Some(linked));
-        owner.cancel_handle(linked, now).unwrap();
     }
 
     #[test]

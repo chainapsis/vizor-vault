@@ -86,7 +86,7 @@ fn sign_and_verify(
     };
     let identity = selection.material.process_viewing_identity().unwrap();
     let prepared = vault_core::signing_round_verification::prepare_round_zero(
-        identity.transparent_operation(),
+        identity.signing_account(),
         SpendPolicyV2::provisional_exact(crate::selected_network(), branch),
         request,
         vault_core::signing_round_verification::SigningRoundLimits::new(
@@ -126,7 +126,7 @@ fn retained_nu63_self_max_and_transparent_refund_shielding_remain_supported() {
     ] {
         let fixture = retained_round_fixture(case);
         assert_eq!(
-            fixture.pairing.base_account.account_commitment,
+            fixture.account.account_commitment,
             selection.account_commitment,
         );
         let pools = sign_and_verify(&selection, fixture.request, SupportedConsensusBranch::Nu6_3);
@@ -239,7 +239,7 @@ fn native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_author
     let identity = selection.material.process_viewing_identity().unwrap();
     assert!(
         vault_core::signing_round_verification::prepare_round_zero(
-            identity.transparent_operation(),
+            identity.signing_account(),
             SpendPolicyV2::provisional_exact(
                 crate::selected_network(),
                 SupportedConsensusBranch::Nu7

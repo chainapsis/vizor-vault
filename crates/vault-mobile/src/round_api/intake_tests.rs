@@ -53,8 +53,7 @@ fn app_fixture_request(case: &str, round: u32) -> SigningRoundRequest {
 
 fn expanded_source_count_request() -> SigningRoundRequest {
     let account = retained_round_fixture(RetainedRoundCase::Ordinary)
-        .pairing
-        .base_account
+        .account
         .account_commitment;
     let pczt = std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -250,8 +249,7 @@ pub(crate) fn abi_release_redisplay_pause() {
 
 fn independent_rounds() -> IndependentRounds {
     let account = retained_round_fixture(RetainedRoundCase::Ordinary)
-        .pairing
-        .base_account
+        .account
         .account_commitment;
     let requests = [0_usize, 1].map(|ordinal| {
         let fixture = vault_test_host::fixture::build_independent_batch_item_for_seed_and_network(
