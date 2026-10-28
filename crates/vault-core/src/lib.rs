@@ -15,6 +15,7 @@ pub mod independent_spend_bundle;
 pub mod linked_tex;
 pub mod multiple_recipient;
 pub mod spend_v2;
+pub mod signing_account;
 pub mod transparent_inputs;
 pub mod transparent_operation;
 pub mod verified_facts;
@@ -353,6 +354,20 @@ impl AccountContext {
             transparent_account_pubkey,
             canonical_o_t,
         })
+    }
+
+    /// Builds the validation identity from semantic account values, never QR bytes.
+    pub fn from_account_export(export: &vault_protocol::AccountExport) -> Result<Self, Error> {
+        if export.account_index != ACCOUNT_INDEX {
+            return Err(Error::InvalidAccountContext(
+                "account export is not for account zero".to_owned(),
+            ));
+        }
+        Self::from_ufvk(
+            export.network,
+            &export.canonical_ufvk,
+            export.account_commitment,
+        )
     }
 
     /// Builds the host's non-secret context from one explicitly paired

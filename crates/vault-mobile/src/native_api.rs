@@ -253,6 +253,10 @@ pub enum VaultNativeStatus {
     ConsensusBranchExpiry = 20,
     /// Experimental one-time input verification is locally disabled.
     OneTimeAddressVerificationDisabled = 21,
+    /// The scanned UR family is not a supported request.
+    UnsupportedRequest = 22,
+    /// The known request family uses an unsupported data version.
+    UnsupportedVersion = 23,
 }
 
 #[repr(C)]

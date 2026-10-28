@@ -18,6 +18,17 @@ void vault_mobile_free(VaultMobileBuffer buffer);
 
 /* Current native-selected protocol network: mainnet = 1, testnet = 2. */
 uint32_t vault_signer_network(void);
+/* Type-only SDK classification; never a signing/admission grant. */
+typedef enum VaultUrMessageType {
+  VAULT_UR_UNKNOWN = 0, VAULT_UR_ACCOUNT = 1,
+  VAULT_UR_SIGN_REQUEST = 2, VAULT_UR_SIGN_RESPONSE = 3,
+  VAULT_UR_ROUND_REQUEST = 4, VAULT_UR_ROUND_RESPONSE = 5,
+  VAULT_UR_BATCH_REQUEST = 6, VAULT_UR_BATCH_RESPONSE = 7
+} VaultUrMessageType;
+/* Fixed local refusal statuses; never serialized as response QR data. */
+enum { VAULT_STATUS_UNSUPPORTED_REQUEST = 22, VAULT_STATUS_UNSUPPORTED_VERSION = 23 };
+uint32_t vault_ur_message_type(const uint8_t *fragment, size_t len);
+
 /* Direct native custody only. These values never cross a Flutter channel. */
 typedef struct VaultNativeToken {
   uint8_t bytes[32];
@@ -44,8 +55,8 @@ uint32_t vault_network_switch_prepare(
     VaultNativeToken token, const uint8_t *payload, size_t len);
 uint32_t vault_network_switch_commit(VaultNativeToken token);
 uint32_t vault_network_switch_cancel(VaultNativeToken token);
-/* Exact native route after keyless preflight: 0 unknown, 1 shared spend,
- * 2 linked TEX, 3 general transparent operation.
+/* Exact native route after keyless preflight: 0 unknown, 1 single spend,
+ * 4 independent transaction batch; rounds have their closed owner API.
  * The token is an owned handle/lease, never inferred by byte size. */
 uint32_t vault_request_profile(VaultNativeToken token);
 
@@ -63,6 +74,16 @@ typedef struct VaultNativeBatchBinding {
   uint8_t batch_digest[32];
   uint8_t review_hash[32];
 } VaultNativeBatchBinding;
+
+/* Native-reviewed batch facts and immutable observed approval binding. */
+typedef struct VaultIndependentBatchReviewResult {
+  uint32_t status;
+  VaultNativeBatchBinding binding;
+  VaultMobileBuffer review_json;
+} VaultIndependentBatchReviewResult;
+VaultIndependentBatchReviewResult vault_custody_independent_batch_review(
+    VaultNativeToken handle);
+
 
 /* Distinct linked-pair authority, even though its size equals the batch binding. */
 typedef struct VaultNativeLinkedTexBinding {
@@ -408,7 +429,7 @@ VaultNativeDisplayResult vault_custody_render_tex_account_extension(
     const uint8_t *input, size_t len);
 /* Native QR renderer for the exact kind-9 bytes; returns bounded metadata and
  * modules without publishing the pairing CBOR through the Dart channel. */
-VaultNativeDisplayResult vault_custody_render_pairing_context(
+VaultNativeDisplayResult vault_custody_render_account(
     const uint8_t *input, size_t len);
 /* Validate the complete canonical Mainnet custody record. Noncanonical
  * record domains fail; request-network checks are separate. */
