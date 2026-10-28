@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -11,7 +10,6 @@ import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
-import 'package:vault/data/review.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
@@ -23,7 +21,6 @@ import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
-import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -489,59 +486,6 @@ Future<void> _completeApprovalSlide(
   );
   await gesture.up();
   await _pumpFrames(tester, count: 6);
-}
-
-Future<void> _dragReviewGutterUntilVisible(
-  WidgetTester tester, {
-  required Finder target,
-  required String targetName,
-  required ScrollController controller,
-  required Rect cancelRect,
-  required Rect slideRect,
-}) async {
-  final scroll = find.byKey(const ValueKey('shared-request-scroll'));
-  for (var attempt = 0; attempt < 24; attempt++) {
-    if (target.hitTestable().evaluate().length == 1) return;
-
-    final viewport = tester.getRect(scroll);
-    final before = controller.offset;
-    final gesture = await tester.startGesture(
-      Offset(viewport.right - 12, viewport.bottom - 96),
-    );
-    await gesture.moveBy(
-      const Offset(0, -120),
-      timeStamp: const Duration(milliseconds: 180),
-    );
-    await gesture.up();
-    await tester.pumpAndSettle();
-
-    expect(
-      controller.offset,
-      greaterThan(before),
-      reason: '$targetName did not advance after short gutter drag $attempt',
-    );
-    expect(
-      tester.getRect(find.byKey(const ValueKey('review-cancel-request'))),
-      cancelRect,
-    );
-    expect(
-      tester.getRect(find.byKey(const ValueKey('slide-to-approve-control'))),
-      slideRect,
-    );
-    expect(
-      find.byKey(const ValueKey('review-cancel-request')).hitTestable(),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('slide-to-approve-control')).hitTestable(),
-      findsOneWidget,
-    );
-  }
-  expect(
-    target.hitTestable(),
-    findsOneWidget,
-    reason: '$targetName never entered the review viewport',
-  );
 }
 
 Future<void> _captureRouteGuidance(

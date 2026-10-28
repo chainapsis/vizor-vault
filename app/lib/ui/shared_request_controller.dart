@@ -342,8 +342,8 @@ final class SharedRequestController extends ChangeNotifier {
       _active &&
       !_responseCompletedNormally &&
       phase == RequestPhase.idle &&
-      _operation?.canonicalRound == true &&
       _operation?.retainedOwner == true &&
+      _operation?.retainedResponseIsSigningRound != null &&
       _operation?.cleanup == null &&
       _retainedResponseLifetime != null &&
       (_retainedResponseLifetime is UntimedQrLifetime ||
@@ -1611,6 +1611,16 @@ final class SharedRequestController extends ChangeNotifier {
     if (current?.cleanup case final pending?) {
       if (terminal) current!.terminalCleanup = true;
       return pending;
+    }
+    if (!terminal &&
+        message != null &&
+        current?.retainedOwner == true &&
+        current?.retainedResponseIsSigningRound != null &&
+        _response == null) {
+      // A failed successor makes the concealed verified response the recovery
+      // surface again. A plain close is user cancellation and deliberately
+      // preserves the completed state instead.
+      _responseCompletedNormally = false;
     }
     if (!terminal &&
         phase == RequestPhase.idle &&

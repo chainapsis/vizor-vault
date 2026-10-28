@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -59,6 +61,9 @@ void main() {
         );
 
         final channelCalls = <MethodCall>[];
+        final service = RecordingSharedSpendService();
+        addTearDown(service.dispose);
+        final acknowledgement = Completer<Map<String, dynamic>>();
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         messenger.setMockMethodCallHandler(_sharedChannel, (call) async {
@@ -75,11 +80,7 @@ void main() {
               'signingRound': true,
               'lifetime': {'kind': 'timed', 'remainingMs': 120000},
             },
-            'acknowledgeSigningScanHidden' => {
-              'version': 1,
-              'id': id,
-              'phase': 'reviewing',
-            },
+            'acknowledgeSigningScanHidden' => acknowledgement.future,
             'finishSharedSpend' => {
               'version': 1,
               'id': id,
@@ -132,8 +133,6 @@ void main() {
           () => messenger.setMockMethodCallHandler(_sharedChannel, null),
         );
 
-        final service = RecordingSharedSpendService();
-        addTearDown(service.dispose);
         final unified = RecordingUnifiedScanService();
         addTearDown(unified.dispose);
         final vault = MemoryVaultService(
@@ -228,7 +227,7 @@ void main() {
         expect(find.text('Review payment'), findsNothing);
         expect(service.approvals, isEmpty);
         expect(service.roundScanAcknowledgements, [firstId]);
-        service.emitReview(firstId);
+        acknowledgement.complete(service.adoptedReviewReply(firstId));
         await _pumpSharedRoute(tester);
 
         expect(

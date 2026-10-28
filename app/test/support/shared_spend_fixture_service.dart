@@ -219,6 +219,20 @@ final class RecordingSharedSpendService implements SharedSpendService {
 
   Map<String, dynamic> roundReview(String id) => _roundReview(id);
 
+  Map<String, dynamic> adoptedReviewReply(String id) => {
+    'version': 1,
+    'kind': 'sharedSpend',
+    'id': id,
+    'phase': 'review',
+    'result':
+        adoptedReviewResult ??
+        {
+          'binding': _binding(),
+          'review': _review,
+          'lifetime': _lifetime(120000),
+        },
+  };
+
   Map<String, dynamic> defaultRoundReview(String id) => _defaultRoundReview(id);
 
   Map<String, dynamic> votingRoundReview(String id, {int memberCount = 2}) =>
@@ -305,19 +319,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
       },
       'acknowledgeSigningScanHidden' =>
         _signingRoundById[id] == false
-            ? {
-                'version': 1,
-                'kind': 'sharedSpend',
-                'id': id,
-                'phase': 'review',
-                'result':
-                    adoptedReviewResult ??
-                    {
-                      'binding': _binding(),
-                      'review': _review,
-                      'lifetime': _lifetime(120000),
-                    },
-              }
+            ? adoptedReviewReply(id)
             : replayAfterFirstReview && roundScanAcknowledgements.length > 1
             ? {
                 'version': 1,

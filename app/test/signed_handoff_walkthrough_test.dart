@@ -38,6 +38,8 @@ void main() {
       (tester) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
         final calls = <MethodCall>[];
+        final service = RecordingSharedSpendService();
+        addTearDown(service.dispose);
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         messenger.setMockMethodCallHandler(_sharedChannel, (call) async {
@@ -54,11 +56,7 @@ void main() {
               'signingRound': true,
               'lifetime': {'kind': 'timed', 'remainingMs': 120000},
             },
-            'acknowledgeSigningScanHidden' => {
-              'version': 1,
-              'id': id,
-              'phase': 'reviewing',
-            },
+            'acknowledgeSigningScanHidden' => service.adoptedReviewReply(id),
             'finishSharedSpend' => {
               'version': 1,
               'id': id,
@@ -112,9 +110,7 @@ void main() {
         );
 
         final signer = VaultController(CustodyObservationNative());
-        final service = RecordingSharedSpendService();
         final unified = RecordingUnifiedScanService();
-        addTearDown(service.dispose);
         addTearDown(unified.dispose);
         final app = AppController(
           signer,
@@ -169,8 +165,6 @@ void main() {
 
         final firstId = unified.starts.single;
         service.emitScanReady(firstId);
-        await _pumpSharedRoute(tester);
-        service.emitReview(firstId);
         await _pumpSharedRoute(tester);
         expect(find.text('Review payment'), findsOneWidget);
 
@@ -258,20 +252,20 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       final calls = <MethodCall>[];
+      final service = RecordingSharedSpendService();
+      addTearDown(service.dispose);
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(
         _sharedChannel,
-        (call) => _sharedReply(call, calls),
+        (call) => _sharedReply(call, calls, service),
       );
       addTearDown(
         () => messenger.setMockMethodCallHandler(_sharedChannel, null),
       );
 
       final signer = VaultController(CustodyObservationNative());
-      final service = RecordingSharedSpendService();
       final unified = RecordingUnifiedScanService();
-      addTearDown(service.dispose);
       addTearDown(unified.dispose);
       addTearDown(signer.dispose);
       await tester.pumpWidget(
@@ -337,8 +331,6 @@ void main() {
       expect(find.byKey(const ValueKey('request-camera')), findsOneWidget);
       service.emitScanReady(responseId);
       await _pumpSharedRoute(tester);
-      service.emitReview(responseId);
-      await _pumpSharedRoute(tester);
       expect(find.text('Review payment'), findsOneWidget);
       final semantics = tester.ensureSemantics();
       tester.semantics.tap(
@@ -391,7 +383,11 @@ void main() {
   );
 }
 
-Future<Object?> _sharedReply(MethodCall call, List<MethodCall> calls) async {
+Future<Object?> _sharedReply(
+  MethodCall call,
+  List<MethodCall> calls,
+  RecordingSharedSpendService service,
+) async {
   calls.add(call);
   final arguments = Map<String, dynamic>.from(call.arguments as Map);
   final id = arguments['id'] as String;
@@ -405,11 +401,7 @@ Future<Object?> _sharedReply(MethodCall call, List<MethodCall> calls) async {
       'signingRound': true,
       'lifetime': {'kind': 'timed', 'remainingMs': 120000},
     },
-    'acknowledgeSigningScanHidden' => {
-      'version': 1,
-      'id': id,
-      'phase': 'reviewing',
-    },
+    'acknowledgeSigningScanHidden' => service.adoptedReviewReply(id),
     'finishSharedSpend' => {
       'version': 1,
       'id': id,

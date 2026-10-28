@@ -10,7 +10,6 @@ import '../data/spend_review.dart';
 import 'action_dock.dart';
 import 'copy/controller_copy.dart';
 import 'copy/controller_messages.dart';
-import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';

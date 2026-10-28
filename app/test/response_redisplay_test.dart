@@ -90,6 +90,8 @@ Future<void> _adoptAndSign(
   );
   await _flush();
   expect(controller.phase, RequestPhase.reviewing);
+  await controller.acknowledgeRenderedReview(controller.review!);
+  expect(controller.canApprove, isTrue);
   await controller.approve();
   expect(controller.phase, RequestPhase.responded);
 }

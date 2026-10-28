@@ -21,6 +21,20 @@ final String _ownedTransparentReviewSource = File(
 Map<String, dynamic> _ownedTransparentReview() =>
     jsonDecode(_ownedTransparentReviewSource) as Map<String, dynamic>;
 
+void _prepareRoundSession(RecordingSharedSpendService service) {
+  service.prepareAdoptedSession(
+    SharedSpendScanSession.fromUnifiedReply({
+      'version': 1,
+      'id': _id,
+      'handle': sharedSpendFixtureHandle,
+      'phase': 'scanning',
+      'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+      'stagedFinalCandidate': false,
+      'signingRound': true,
+    }, _id),
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
@@ -225,6 +239,7 @@ void main() {
       final service = RecordingSharedSpendService(canonicalRound: true)
         ..installChannel();
       addTearDown(service.dispose);
+      _prepareRoundSession(service);
 
       final outcome = await service.acknowledgeRoundScanHidden(
         _id,
@@ -232,7 +247,9 @@ void main() {
       );
 
       expect(outcome, isA<SharedRoundReviewed>());
-      final review = (outcome as SharedRoundReviewed).ready.review;
+      final ready = (outcome as SharedRoundReviewed).ready;
+      expect(ready, isA<SharedRoundReviewReady>());
+      final review = (ready as SharedRoundReviewReady).review;
       expect(review.operationId, _id);
       expect(review.members, hasLength(1));
       expect(review.members.single.review.review.schemaVersion, 3);
@@ -250,6 +267,7 @@ void main() {
       final service = RecordingSharedSpendService(canonicalRound: true)
         ..installChannel();
       addTearDown(service.dispose);
+      _prepareRoundSession(service);
 
       await service.acknowledgeRoundScanHidden(_id, sharedSpendFixtureHandle);
 

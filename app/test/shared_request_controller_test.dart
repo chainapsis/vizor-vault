@@ -15,6 +15,7 @@ import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
+import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/private_operation.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
@@ -627,8 +628,6 @@ void main() {
         ),
       );
       await flush();
-      service.emitReview(id);
-      await flush();
       final frozen = controller.review!;
       expect(controller.phase, RequestPhase.reviewing);
       expect(controller.canApprove, isFalse);
@@ -731,8 +730,6 @@ void main() {
         ),
       );
       await flush();
-      service.emitReview(id);
-      await flush();
       await controller.acknowledgeRenderedReview(controller.review!);
       expect(confirmations, 1);
 
@@ -769,8 +766,6 @@ void main() {
           const TimedQrLifetime(Duration(seconds: 120)),
         ),
       );
-      await flush();
-      service.emitReview(id);
       await flush();
       final rendered = controller.acknowledgeRenderedReview(controller.review!);
       await flush();
@@ -888,8 +883,6 @@ void main() {
           const TimedQrLifetime(Duration(seconds: 120)),
         ),
       );
-      await flush();
-      service.emitReview(id);
       await flush();
 
       blockFrames = true;
@@ -1192,8 +1185,6 @@ void main() {
           ),
         );
         await flush();
-        service.emitReview(id);
-        await flush();
         final frozen = controller.review!;
         expect(controller.canApprove, isFalse);
         blockFrame = true;
@@ -1242,8 +1233,6 @@ void main() {
           const TimedQrLifetime(Duration(seconds: 120)),
         ),
       );
-      await flush();
-      service.emitReview(id);
       await flush();
       final receipt = controller.acknowledgeRenderedReview(controller.review!);
       await flush();
@@ -1404,6 +1393,8 @@ void main() {
         hasLength(3),
       );
 
+      await controller.acknowledgeRenderedReview(ready);
+      expect(controller.canApprove, isTrue);
       await controller.approve();
       expect(controller.phase, RequestPhase.responded);
       expect(
