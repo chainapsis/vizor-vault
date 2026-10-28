@@ -790,7 +790,7 @@ pub(crate) mod tests {
         let index_bytes = fs::read(approved_root.join("INDEX.json")).unwrap();
         assert_eq!(
             hex_sha256(&index_bytes),
-            "a28939f92ceeec1818a2ebce47373d95504e4092b1ca47b7149f0858d8609f59"
+            "2a633fe9419d186b49d839d6b6ac4430a467eb679d96278243d902fa9c75adb9"
         );
         let index: Value = serde_json::from_slice(&index_bytes).unwrap();
         assert_eq!(
@@ -814,7 +814,7 @@ pub(crate) mod tests {
         assert_eq!(fixture["node_count"].as_u64(), Some(expected_nodes as u64));
         assert_eq!(fixture["source"], index["source"]);
 
-        let account_bytes = read_verified(&root, &fixture["account_pairing"]);
+        let account_bytes = read_verified(&root, &fixture["account_export"]);
         let Message::AccountExport(export) =
             Message::decode_for_ur_type(UrMessageType::Account.as_str(), &account_bytes).unwrap()
         else {

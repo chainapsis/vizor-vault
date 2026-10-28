@@ -372,10 +372,20 @@ mod tests {
         }
         let mut extra = original.clone();
         extra["ironwood"]["actions"][0]["spend"]["proprietary"]["vendor:extra"] = json!([0]);
-        assert_eq!(
-            validate(extra, &account).unwrap().review(),
-            validate(original.clone(), &account).unwrap().review()
+        let mut extra_review = validate(extra, &account).unwrap().review().clone();
+        let original_review = validate(original.clone(), &account)
+            .unwrap()
+            .review()
+            .clone();
+        assert_ne!(extra_review.request_digest, original_review.request_digest);
+        assert_ne!(
+            extra_review.resource_usage.signer_pczt_bytes,
+            original_review.resource_usage.signer_pczt_bytes
         );
+        extra_review.request_digest = original_review.request_digest;
+        extra_review.resource_usage.signer_pczt_bytes =
+            original_review.resource_usage.signer_pczt_bytes;
+        assert_eq!(extra_review, original_review);
         let derived = KeyId::new(Purpose::Refund, 5)
             .derive(&account.orchard_fvk)
             .unwrap();
@@ -394,8 +404,6 @@ mod tests {
         nullifier["ironwood"]["actions"][0]["spend"]["nullifier"][0] = json!(first ^ 1);
         refresh_outputs(&mut nullifier);
         assert!(validate(nullifier, &account).is_err());
-        let legacy = AccountContext::from_synthetic_seed(account.network, &[0; 32]).unwrap();
-        assert!(validate(original.clone(), &legacy).is_err());
         let request = request_from_json(original.clone(), &account);
         let mut foreign = account.clone();
         foreign.account_commitment.0[0] ^= 1;

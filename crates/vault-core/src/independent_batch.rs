@@ -509,7 +509,9 @@ mod tests {
         ));
         let Message::SigningRequest(multiple) = Message::decode_for_ur_type(
             UrMessageType::SignRequest.as_str(),
-            include_bytes!("../../../fixtures/multiple-recipient/request.cbor"),
+            include_bytes!(
+                "../../vault-mobile/test-fixtures/multiple-recipient-native-vault/request.cbor"
+            ),
         )
         .unwrap() else {
             panic!("multiple recipient fixture")
@@ -542,7 +544,7 @@ mod tests {
                 .iter()
                 .map(|item| item.review.expiry_height)
                 .collect::<Vec<_>>(),
-            vec![10_000_040; 3]
+            vec![4_134_060; 3]
         );
         let projection = validated.response_projection(400).unwrap();
         let response = sign_independent_batch_authorized(

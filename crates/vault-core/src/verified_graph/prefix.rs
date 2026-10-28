@@ -940,7 +940,7 @@ mod tests {
             name: "consolidation",
             nodes: 3,
             edges: 2,
-            manifest_digest: "9911d5677963560173aa59c006b8c91b762419f222749a231b561ffcd4b616d5",
+            manifest_digest: "3dedd5a66d80b9e766e5efbf9ed3dd65ca9f5ce0071aaefbae5271f3bff16977",
             partitions: &[(0, 1), (1, 3)],
         },
         C2Shape {
@@ -1126,7 +1126,7 @@ mod tests {
         let original = prefix.digest;
         assert_eq!(
             hex(&original),
-            "72a969e9cfbe6d1917fdc8eb2cce10c9feee1780b4e4e5d5095879506401576c",
+            "c9f14c2bf3b1df777a1f706ba32905af26973dbf3859eb3978a434ae281ff47d",
             "allocation-free ordering must preserve the stable-sort canonical bytes"
         );
         prefix.members.reverse();

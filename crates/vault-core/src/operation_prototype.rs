@@ -776,7 +776,7 @@ fn load_approved_fixture(
         return Err(ProjectionError::Fixture("fixture identity".to_owned()));
     }
 
-    let account_bytes = fs::read(root.join("account-pairing.cbor"))
+    let account_bytes = fs::read(root.join("account-export.cbor"))
         .map_err(|e| ProjectionError::Fixture(e.to_string()))?;
     let (account, account_commitment) =
         authenticated_account_context(&account_bytes, authenticated_seed)?;
@@ -1915,9 +1915,9 @@ fn projects_all_four_actual_producer_graphs_from_pczt_facts() {
             assert_eq!(
                 projection.digest,
                 [
-                    0x18, 0x23, 0xc6, 0x93, 0x62, 0x35, 0x4d, 0xb1, 0x0f, 0x18, 0x25, 0xce, 0xb9,
-                    0x19, 0x8d, 0x8d, 0xbc, 0x5a, 0xb2, 0x5c, 0x58, 0xe6, 0xee, 0x83, 0x62, 0x53,
-                    0x29, 0x4d, 0x2c, 0x18, 0x24, 0x2c,
+                    0xb1, 0x6b, 0x97, 0x31, 0x39, 0x70, 0xfb, 0x6f, 0xc8, 0x48, 0x3b, 0x7b, 0xdb,
+                    0xd8, 0x7a, 0xc0, 0x91, 0x04, 0x1d, 0x40, 0x0a, 0x77, 0xc8, 0xf2, 0x6b, 0x78,
+                    0x31, 0xdd, 0xd9, 0x18, 0x50, 0x87,
                 ],
                 "protected aggregate review golden changed"
             );
@@ -2199,8 +2199,8 @@ fn validates_all_actual_approved_schedules_under_the_paired_seed() {
             1usize,
             2_452usize,
             [
-                191, 146, 187, 3, 13, 4, 248, 67, 126, 210, 173, 50, 147, 88, 22, 148, 214, 217, 3,
-                239, 43, 251, 204, 110, 78, 213, 67, 231, 173, 102, 35, 110,
+                207, 225, 9, 244, 23, 228, 221, 241, 43, 119, 9, 92, 207, 239, 212, 115, 24, 100,
+                124, 139, 47, 190, 129, 34, 38, 141, 169, 173, 253, 100, 84, 13,
             ],
         ),
         (
@@ -2209,8 +2209,8 @@ fn validates_all_actual_approved_schedules_under_the_paired_seed() {
             1,
             29_927,
             [
-                138, 164, 10, 76, 85, 127, 195, 244, 24, 254, 178, 137, 132, 202, 152, 137, 0, 128,
-                17, 69, 73, 168, 12, 200, 110, 175, 25, 73, 179, 43, 38, 56,
+                218, 122, 183, 93, 81, 183, 60, 139, 169, 145, 247, 247, 66, 144, 254, 186, 71, 37,
+                250, 48, 110, 157, 92, 182, 250, 196, 198, 130, 159, 161, 178, 43,
             ],
         ),
         (
@@ -2219,8 +2219,8 @@ fn validates_all_actual_approved_schedules_under_the_paired_seed() {
             14,
             36_369,
             [
-                184, 14, 66, 30, 69, 70, 190, 255, 158, 123, 94, 88, 172, 38, 193, 236, 132, 139,
-                198, 80, 202, 42, 182, 249, 154, 117, 37, 214, 169, 91, 78, 170,
+                29, 163, 6, 31, 69, 201, 245, 211, 73, 138, 42, 143, 102, 228, 36, 79, 232, 8, 167,
+                87, 83, 44, 155, 160, 171, 118, 67, 143, 190, 182, 13, 130,
             ],
         ),
         (
@@ -2229,8 +2229,8 @@ fn validates_all_actual_approved_schedules_under_the_paired_seed() {
             56,
             153_513,
             [
-                71, 196, 133, 125, 3, 220, 73, 152, 18, 73, 110, 164, 90, 248, 205, 37, 40, 14, 52,
-                7, 19, 57, 235, 145, 72, 207, 222, 220, 185, 58, 205, 242,
+                193, 40, 80, 223, 153, 15, 101, 125, 177, 26, 34, 247, 171, 225, 222, 246, 169,
+                165, 132, 46, 170, 44, 240, 56, 132, 219, 82, 131, 172, 230, 119, 200,
             ],
         ),
     ];

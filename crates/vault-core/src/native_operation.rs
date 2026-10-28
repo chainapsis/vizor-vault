@@ -932,17 +932,23 @@ mod tests {
         signing_round::{AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild},
     };
 
+    fn public_vault_seed() -> [u8; 64] {
+        bip39::Mnemonic::from_entropy(&[0; 32])
+            .unwrap()
+            .to_seed_normalized("")
+    }
+
     fn reviewed() -> ValidatedRequest {
         let Message::AccountExport(account) = Message::decode_for_ur_type(
             UrMessageType::Account.as_str(),
-            include_bytes!("../../../fixtures/ordinary-send/account-export.cbor"),
+            include_bytes!("../../../fixtures/native-vault/account-export.cbor"),
         )
         .unwrap() else {
             panic!("account fixture");
         };
         let Message::SigningRequest(request) = Message::decode_for_ur_type(
             UrMessageType::SignRequest.as_str(),
-            include_bytes!("../../../fixtures/ordinary-send/request.cbor"),
+            include_bytes!("../../../fixtures/native-vault/request.cbor"),
         )
         .unwrap() else {
             panic!("request fixture");
@@ -996,14 +1002,18 @@ mod tests {
     fn reviewed_multiple() -> ValidatedMultipleRecipientRequest {
         let Message::AccountExport(account) = Message::decode_for_ur_type(
             UrMessageType::Account.as_str(),
-            include_bytes!("../../../fixtures/multiple-recipient/account-export.cbor"),
+            include_bytes!(
+                "../../vault-mobile/test-fixtures/multiple-recipient-native-vault/account-export.cbor"
+            ),
         )
         .unwrap() else {
             panic!("account fixture");
         };
         let Message::SigningRequest(request) = Message::decode_for_ur_type(
             UrMessageType::SignRequest.as_str(),
-            include_bytes!("../../../fixtures/multiple-recipient/request.cbor"),
+            include_bytes!(
+                "../../vault-mobile/test-fixtures/multiple-recipient-native-vault/request.cbor"
+            ),
         )
         .unwrap() else {
             panic!("request fixture");
@@ -1292,7 +1302,7 @@ mod tests {
         let other_binding = binding(&other_request);
         let other = NativeOperation::begin(other_request, other_binding).unwrap();
         assert_ne!(lease, *other.lease_bytes());
-        let response = operation.finish(&lease, &[0x53; 32]).unwrap();
+        let response = operation.finish(&lease, &public_vault_seed()).unwrap();
         assert_eq!(response.request_digest, expected_digest);
         assert!(!response.signatures.is_empty());
     }
@@ -1305,7 +1315,7 @@ mod tests {
         let mut lease = *operation.lease_bytes();
         lease[0] ^= 1;
         assert!(matches!(
-            operation.finish(&lease, &[0x53; 32]),
+            operation.finish(&lease, &public_vault_seed()),
             Err(FinishError::LeaseMismatch)
         ));
         let request = reviewed();
@@ -1325,7 +1335,7 @@ mod tests {
         let observed = multiple_binding(&request);
         let operation = NativeOperation::begin_multiple_recipient(request, observed).unwrap();
         let lease = *operation.lease_bytes();
-        let response = operation.finish(&lease, &[0x53; 32]).unwrap();
+        let response = operation.finish(&lease, &public_vault_seed()).unwrap();
         assert_eq!(response.request_digest, expected_digest);
         assert_eq!(response.signatures.len(), 1);
 

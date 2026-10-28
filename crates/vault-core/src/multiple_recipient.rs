@@ -536,19 +536,27 @@ mod tests {
     use super::*;
     use vault_protocol::{Message, UrMessageType};
 
-    const SEED: [u8; 32] = [0x53; 32];
+    fn fixture_seed() -> [u8; 64] {
+        bip39::Mnemonic::from_entropy(&[0; 32])
+            .unwrap()
+            .to_seed_normalized("")
+    }
 
     fn fixture() -> (AccountContext, SigningRequest) {
         let Message::AccountExport(account) = Message::decode_for_ur_type(
             UrMessageType::Account.as_str(),
-            include_bytes!("../../../fixtures/multiple-recipient/account-export.cbor"),
+            include_bytes!(
+                "../../vault-mobile/test-fixtures/multiple-recipient-native-vault/account-export.cbor"
+            ),
         )
         .unwrap() else {
             panic!("account fixture")
         };
         let Message::SigningRequest(request) = Message::decode_for_ur_type(
             UrMessageType::SignRequest.as_str(),
-            include_bytes!("../../../fixtures/multiple-recipient/request.cbor"),
+            include_bytes!(
+                "../../vault-mobile/test-fixtures/multiple-recipient-native-vault/request.cbor"
+            ),
         )
         .unwrap() else {
             panic!("request fixture")
@@ -594,7 +602,7 @@ mod tests {
         let required = validated.required_signatures.len();
         let response = sign_multiple_recipient_authorized(
             AuthorizedMultipleRecipientRequest { validated },
-            &SEED,
+            &fixture_seed(),
         )
         .unwrap();
         assert_eq!(response.signatures.len(), required);

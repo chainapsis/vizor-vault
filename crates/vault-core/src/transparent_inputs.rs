@@ -749,7 +749,6 @@ pub(crate) fn with_public_fixture_transparent_input(
 mod tests {
     use super::*;
     use pczt::roles::redactor::Redactor;
-    use vault_protocol::{Message, UrMessageType};
 
     thread_local! {
         static SIGNATURE_DROPS: std::cell::Cell<(usize, usize)> = const {
@@ -764,9 +763,6 @@ mod tests {
         });
     }
 
-    const ACCOUNT: &[u8] = include_bytes!(
-        "../../vault-mobile/test-fixtures/linked-tex-native-vault/account-export.cbor"
-    );
     const PAYMENT: &[u8] = include_bytes!(
         "../../vault-mobile/test-fixtures/linked-tex-native-vault/payment-signer.pczt"
     );
@@ -775,11 +771,23 @@ mod tests {
     );
 
     fn fixture() -> (NetworkId, Pczt, AccountContext, TransparentAccountContext) {
-        let Message::AccountExport(export) =
-            Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT).unwrap()
-        else {
-            panic!("account export fixture");
-        };
+        use crate::native_vault::VaultDraft;
+        use zeroize::Zeroizing;
+
+        let draft =
+            VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Testnet)
+                .unwrap();
+        let words = draft.word_indices().unwrap();
+        let answers = Zeroizing::new(
+            draft
+                .confirmation_positions()
+                .map(|position| words[position as usize]),
+        );
+        let export = draft
+            .confirm(answers.as_slice())
+            .unwrap()
+            .account_export()
+            .unwrap();
         let signing =
             crate::signing_account::SigningAccountContext::from_account_export(&export).unwrap();
         let ordinary = signing.account_context().clone();
