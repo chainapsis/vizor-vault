@@ -1,39 +1,31 @@
-//! Canonical closed-codec request and response for one logical signing round.
+//! Typed request and response for one logical signing round.
 //!
-//! These kind-2/kind-3 eleven-field envelopes are deliberately not admitted by
-//! [`crate::Message`]. The current seven-field kind-2/kind-3 messages remain the
-//! canonical child primitives until the complete unified pipeline is ported.
-//!
-//! This codec binds public metadata. It does not authenticate declared graph
-//! edges, reconstruct native prefix state, validate PCZT facts, verify
-//! signatures, or authorize signing. In particular, a later-round prefix digest
-//! is only a comparison value for already-owned native state.
+//! The map codec binds semantic public metadata. It does not authenticate
+//! declared graph edges, reconstruct native prefix state, validate PCZT facts,
+//! verify signatures, or authorize signing. A later-round prefix digest is only
+//! a comparison value for already-owned native state.
 
 use std::{collections::HashSet, time::Duration};
 
-use minicbor::{Decoder, Encoder, data::Type};
+#[cfg(test)]
+use crate::{ActionSignature, MAX_ACTION_SIGNATURES, RequestId};
+#[cfg(test)]
+use minicbor::Decoder;
+use minicbor::Encoder;
 use sha2::{Digest as _, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    AccountCommitment, ActionSignature, BoundedReceiveStatus, BoundedUrReassembler, Error,
-    MAX_ACTION_SIGNATURES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES,
-    MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS, NetworkId, PROTOCOL_VERSION,
-    PoolId, RequestDigest, RequestId, ReviewHash, SIGNING_ROUND_REQUEST_UR_ADMISSION,
-    STANDARD_UR_ADMISSION, SigningRequest, SigningResponse, decode_internal_signing_request,
-    encode_internal_signing_request, encode_signing_response,
+    AccountCommitment, BoundedReceiveStatus, BoundedUrReassembler, Error, MAX_ENVELOPE_BYTES,
+    MAX_PCZT_BYTES, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS, NetworkId,
+    PoolId, ROUND_REQUEST_VERSION, ReviewHash, SIGNING_ROUND_REQUEST_UR_ADMISSION,
+    STANDARD_UR_ADMISSION, SigningRequest, SigningResponse, encode_internal_signing_request,
     logical_manifest::{LogicalManifestDigest, LogicalOperationId, LogicalSigningManifest},
-    read_fixed,
     sensitive::{CountingWriter, SensitiveWriter},
     validate_action_signatures,
 };
 
-pub const UNIFIED_SIGNING_ROUND_REQUEST_KIND: u8 = 2;
-pub const UNIFIED_SIGNING_ROUND_RESPONSE_KIND: u8 = 3;
-
-const ROUND_REQUEST_DOMAIN: &[u8] = b"zcash-offline-signer/unified-spend-round/request/v1\0";
-const REQUEST_CHILD_MIN_ENCODED_BYTES: usize = 112;
-const RESPONSE_CHILD_MIN_ENCODED_BYTES: usize = 212;
+const ROUND_REQUEST_DOMAIN: &[u8] = b"zcash-offline-signer/unified-spend-round/request/v2\0";
 
 /// Bounded transport progress for one closed-codec signing-round request.
 #[derive(Debug, PartialEq, Eq)]
@@ -49,11 +41,8 @@ pub enum SigningRoundRequestReceiveStatus {
     Complete(Box<SigningRoundRequest>),
 }
 
-/// Reassembles only closed-codec [`SigningRoundRequest`] values.
-///
-/// This uses the closed signing-round request admission profile without
-/// admitting the eleven-field envelope to
-/// [`crate::Message`]. Any error clears the pending session.
+/// Reassembles only the typed signing-round request family.
+/// Any error clears the pending session.
 pub struct SigningRoundRequestReassembler {
     inner: BoundedUrReassembler,
 }
@@ -71,7 +60,8 @@ impl SigningRoundRequestReassembler {
             inner: BoundedUrReassembler::new(
                 crate::ReassemblyLifetime::Timed,
                 SIGNING_ROUND_REQUEST_UR_ADMISSION,
-            ),
+            )
+            .with_family(crate::UrMessageType::RoundRequest),
         }
     }
 
@@ -83,7 +73,8 @@ impl SigningRoundRequestReassembler {
             inner: BoundedUrReassembler::new(
                 crate::ReassemblyLifetime::Untimed,
                 SIGNING_ROUND_REQUEST_UR_ADMISSION,
-            ),
+            )
+            .with_family(crate::UrMessageType::RoundRequest),
         }
     }
 
@@ -169,7 +160,8 @@ impl SigningRoundResponseReassembler {
             inner: BoundedUrReassembler::new(
                 crate::ReassemblyLifetime::Timed,
                 STANDARD_UR_ADMISSION,
-            ),
+            )
+            .with_family(crate::UrMessageType::RoundResponse),
         }
     }
 
@@ -181,7 +173,8 @@ impl SigningRoundResponseReassembler {
             inner: BoundedUrReassembler::new(
                 crate::ReassemblyLifetime::Untimed,
                 STANDARD_UR_ADMISSION,
-            ),
+            )
+            .with_family(crate::UrMessageType::RoundResponse),
         }
     }
 
@@ -251,8 +244,8 @@ impl AcceptedPrefixDigest {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigningRoundRequestChild {
-    global_ordinal: u32,
-    request: SigningRequest,
+    pub(crate) global_ordinal: u32,
+    pub(crate) request: SigningRequest,
 }
 
 impl SigningRoundRequestChild {
@@ -274,15 +267,15 @@ impl SigningRoundRequestChild {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigningRoundRequest {
-    operation_id: LogicalOperationId,
-    network: NetworkId,
-    account_commitment: AccountCommitment,
-    manifest_digest: LogicalManifestDigest,
-    manifest: Option<LogicalSigningManifest>,
-    round_index: u32,
-    expected_prefix_digest: Option<AcceptedPrefixDigest>,
-    children: Vec<SigningRoundRequestChild>,
-    round_digest: SigningRoundDigest,
+    pub(crate) operation_id: LogicalOperationId,
+    pub(crate) network: NetworkId,
+    pub(crate) account_commitment: AccountCommitment,
+    pub(crate) manifest_digest: LogicalManifestDigest,
+    pub(crate) manifest: Option<LogicalSigningManifest>,
+    pub(crate) round_index: u32,
+    pub(crate) expected_prefix_digest: Option<AcceptedPrefixDigest>,
+    pub(crate) children: Vec<SigningRoundRequestChild>,
+    pub(crate) round_digest: SigningRoundDigest,
 }
 
 impl SigningRoundRequest {
@@ -339,7 +332,7 @@ impl SigningRoundRequest {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn from_parts(
+    pub(crate) fn from_parts(
         operation_id: LogicalOperationId,
         network: NetworkId,
         account_commitment: AccountCommitment,
@@ -381,66 +374,13 @@ impl SigningRoundRequest {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
-        check_input_envelope(bytes)?;
-        let mut decoder = Decoder::new(bytes);
-        if decoder.array().map_err(|_| Error::CborDecode)? != Some(11) {
-            return Err(Error::CborShape);
+        match crate::Message::decode_for_ur_type(
+            crate::UrMessageType::RoundRequest.as_str(),
+            bytes,
+        )? {
+            crate::Message::SigningRoundRequest(value) => Ok(*value),
+            _ => Err(Error::CborShape),
         }
-        let version = decoder.u8().map_err(|_| Error::CborDecode)?;
-        if version != PROTOCOL_VERSION {
-            return Err(Error::UnsupportedVersion(version));
-        }
-        let kind = decoder.u8().map_err(|_| Error::CborDecode)?;
-        if kind != UNIFIED_SIGNING_ROUND_REQUEST_KIND {
-            return Err(Error::UnsupportedMessageKind(kind));
-        }
-        let operation_id = LogicalOperationId::new(read_fixed::<32>(&mut decoder)?);
-        let network = NetworkId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?;
-        let account_commitment = AccountCommitment(read_fixed::<32>(&mut decoder)?);
-        let manifest_digest = LogicalManifestDigest::new(read_fixed::<32>(&mut decoder)?);
-        let manifest = decode_optional_manifest(&mut decoder)?;
-        let round_index = decoder.u32().map_err(|_| Error::CborDecode)?;
-        let expected_prefix_digest = decode_optional_prefix(&mut decoder)?;
-        let count = read_count(&mut decoder, bytes.len(), REQUEST_CHILD_MIN_ENCODED_BYTES)?;
-        if count > MAX_SIGNING_ROUND_MEMBERS {
-            return Err(invalid("too many round members"));
-        }
-        let mut children = Vec::with_capacity(count);
-        for _ in 0..count {
-            if decoder.array().map_err(|_| Error::CborDecode)? != Some(2) {
-                return Err(Error::CborShape);
-            }
-            let global_ordinal = decoder.u32().map_err(|_| Error::CborDecode)?;
-            let child_bytes = decoder.bytes().map_err(|_| Error::CborDecode)?;
-            if child_bytes.len() > MAX_ENVELOPE_BYTES {
-                return Err(Error::EnvelopeTooLarge(child_bytes.len()));
-            }
-            let request = decode_internal_signing_request(child_bytes)?;
-            children.push(SigningRoundRequestChild::new(global_ordinal, request));
-        }
-        let claimed_digest = SigningRoundDigest(read_fixed::<32>(&mut decoder)?);
-        if decoder.position() != bytes.len() {
-            return Err(Error::TrailingCbor);
-        }
-        let mut value = Self::from_parts(
-            operation_id,
-            network,
-            account_commitment,
-            manifest_digest,
-            manifest,
-            round_index,
-            expected_prefix_digest,
-            children,
-        )?;
-        if value.round_digest != claimed_digest {
-            return Err(invalid("round digest"));
-        }
-        value.validate_against_embedded_manifest()?;
-        if Zeroizing::new(value.encode()?).as_slice() != bytes {
-            return Err(Error::NonCanonicalCbor);
-        }
-        value.round_digest = claimed_digest;
-        Ok(value)
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
@@ -512,7 +452,7 @@ impl SigningRoundRequest {
         Ok(())
     }
 
-    fn validate_against_embedded_manifest(&self) -> Result<(), Error> {
+    pub(crate) fn validate_against_embedded_manifest(&self) -> Result<(), Error> {
         if let Some(manifest) = &self.manifest {
             self.validate_against_manifest(manifest)?;
         }
@@ -601,10 +541,10 @@ impl<'a> From<&'a SigningRoundRequest> for RequestParts<'a> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigningRoundResponseItem {
-    global_ordinal: u32,
-    response: SigningResponse,
+    pub(crate) global_ordinal: u32,
+    pub(crate) response: SigningResponse,
 }
 
 impl SigningRoundResponseItem {
@@ -634,17 +574,17 @@ impl Drop for SigningRoundResponseItem {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigningRoundResponse {
-    operation_id: LogicalOperationId,
-    network: NetworkId,
-    account_commitment: AccountCommitment,
-    manifest_digest: LogicalManifestDigest,
-    round_index: u32,
-    round_digest: SigningRoundDigest,
-    aggregate_review_hash: ReviewHash,
-    accepted_prefix_digest: AcceptedPrefixDigest,
-    children: Vec<SigningRoundResponseItem>,
+    pub(crate) operation_id: LogicalOperationId,
+    pub(crate) network: NetworkId,
+    pub(crate) account_commitment: AccountCommitment,
+    pub(crate) manifest_digest: LogicalManifestDigest,
+    pub(crate) round_index: u32,
+    pub(crate) round_digest: SigningRoundDigest,
+    pub(crate) aggregate_review_hash: ReviewHash,
+    pub(crate) accepted_prefix_digest: AcceptedPrefixDigest,
+    pub(crate) children: Vec<SigningRoundResponseItem>,
 }
 
 impl SigningRoundResponse {
@@ -672,66 +612,13 @@ impl SigningRoundResponse {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
-        check_input_envelope(bytes)?;
-        let mut decoder = Decoder::new(bytes);
-        if decoder.array().map_err(|_| Error::CborDecode)? != Some(11) {
-            return Err(Error::CborShape);
+        match crate::Message::decode_for_ur_type(
+            crate::UrMessageType::RoundResponse.as_str(),
+            bytes,
+        )? {
+            crate::Message::SigningRoundResponse(value) => Ok(*value),
+            _ => Err(Error::CborShape),
         }
-        let version = decoder.u8().map_err(|_| Error::CborDecode)?;
-        if version != PROTOCOL_VERSION {
-            return Err(Error::UnsupportedVersion(version));
-        }
-        let kind = decoder.u8().map_err(|_| Error::CborDecode)?;
-        if kind != UNIFIED_SIGNING_ROUND_RESPONSE_KIND {
-            return Err(Error::UnsupportedMessageKind(kind));
-        }
-        let operation_id = LogicalOperationId::new(read_fixed::<32>(&mut decoder)?);
-        let network = NetworkId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?;
-        let account_commitment = AccountCommitment(read_fixed::<32>(&mut decoder)?);
-        let manifest_digest = LogicalManifestDigest::new(read_fixed::<32>(&mut decoder)?);
-        let round_index = decoder.u32().map_err(|_| Error::CborDecode)?;
-        let round_digest = SigningRoundDigest(read_fixed::<32>(&mut decoder)?);
-        let aggregate_review_hash = ReviewHash(read_fixed::<32>(&mut decoder)?);
-        let accepted_prefix_digest = AcceptedPrefixDigest(read_fixed::<32>(&mut decoder)?);
-        let count = read_count(&mut decoder, bytes.len(), RESPONSE_CHILD_MIN_ENCODED_BYTES)?;
-        if count > MAX_SIGNING_ROUND_MEMBERS {
-            return Err(invalid("too many round members"));
-        }
-        let mut children = Vec::with_capacity(count);
-        for _ in 0..count {
-            if decoder.array().map_err(|_| Error::CborDecode)? != Some(2) {
-                return Err(Error::CborShape);
-            }
-            let global_ordinal = decoder.u32().map_err(|_| Error::CborDecode)?;
-            let child_bytes = decoder.bytes().map_err(|_| Error::CborDecode)?;
-            if child_bytes.len() > MAX_ENVELOPE_BYTES {
-                return Err(Error::EnvelopeTooLarge(child_bytes.len()));
-            }
-            let response = decode_child_response_sensitive(child_bytes)?;
-            children.push(SigningRoundResponseItem::new(
-                global_ordinal,
-                response.take(),
-            ));
-        }
-        if decoder.position() != bytes.len() {
-            return Err(Error::TrailingCbor);
-        }
-        let value = Self {
-            operation_id,
-            network,
-            account_commitment,
-            manifest_digest,
-            round_index,
-            round_digest,
-            aggregate_review_hash,
-            accepted_prefix_digest,
-            children,
-        };
-        validate_response_shape(&value)?;
-        if encode_response_sensitive(&value)?.as_slice() != bytes {
-            return Err(Error::NonCanonicalCbor);
-        }
-        Ok(value)
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
@@ -891,7 +778,7 @@ fn validate_request_shape(
     Ok(())
 }
 
-fn validate_response_shape(value: &SigningRoundResponse) -> Result<(), Error> {
+pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<(), Error> {
     if value.children.is_empty() {
         return Err(invalid("empty round"));
     }
@@ -957,24 +844,29 @@ fn compute_round_digest(parts: RequestParts<'_>) -> Result<SigningRoundDigest, E
 }
 
 fn encode_request_prefix<W: minicbor::encode::Write>(
-    encoder: &mut Encoder<W>,
-    parts: RequestParts<'_>,
+    e: &mut Encoder<W>,
+    p: RequestParts<'_>,
 ) -> Result<(), Error> {
-    encoder
-        .array(10)
-        .and_then(|e| e.u8(PROTOCOL_VERSION))
-        .and_then(|e| e.u8(UNIFIED_SIGNING_ROUND_REQUEST_KIND))
-        .and_then(|e| e.bytes(parts.operation_id.as_bytes()))
-        .and_then(|e| e.u8(parts.network as u8))
-        .and_then(|e| e.bytes(parts.account_commitment.as_bytes()))
-        .and_then(|e| e.bytes(parts.manifest_digest.as_bytes()))
+    e.array(9)
+        .and_then(|e| e.u8(ROUND_REQUEST_VERSION))
+        .and_then(|e| e.bytes(p.operation_id.as_bytes()))
+        .and_then(|e| e.u8(p.network as u8))
+        .and_then(|e| e.bytes(p.account_commitment.as_bytes()))
+        .and_then(|e| e.bytes(p.manifest_digest.as_bytes()))
         .map_err(|_| Error::CborEncode)?;
-    encode_optional_manifest(encoder, parts.manifest)?;
-    encoder
-        .u32(parts.round_index)
+    encode_optional_manifest(e, p.manifest)?;
+    e.u32(p.round_index).map_err(|_| Error::CborEncode)?;
+    encode_optional_prefix(e, p.expected_prefix_digest)?;
+    e.array(p.children.len() as u64)
         .map_err(|_| Error::CborEncode)?;
-    encode_optional_prefix(encoder, parts.expected_prefix_digest)?;
-    encode_request_children(encoder, parts.children)
+    for child in p.children {
+        e.array(3)
+            .and_then(|e| e.u32(child.global_ordinal))
+            .and_then(|e| e.bytes(child.request.request_id.as_bytes()))
+            .and_then(|e| e.bytes(child.request.request_digest.as_bytes()))
+            .map_err(|_| Error::CborEncode)?;
+    }
+    Ok(())
 }
 
 fn encode_request(parts: RequestParts<'_>) -> Result<Vec<u8>, Error> {
@@ -993,45 +885,54 @@ fn encode_request(parts: RequestParts<'_>) -> Result<Vec<u8>, Error> {
     Ok(std::mem::take(&mut *bytes))
 }
 fn encode_request_body<W: minicbor::encode::Write>(
-    encoder: &mut Encoder<W>,
-    parts: RequestParts<'_>,
+    e: &mut Encoder<W>,
+    p: RequestParts<'_>,
 ) -> Result<(), Error> {
-    encoder
-        .array(11)
-        .and_then(|e| e.u8(PROTOCOL_VERSION))
-        .and_then(|e| e.u8(UNIFIED_SIGNING_ROUND_REQUEST_KIND))
-        .and_then(|e| e.bytes(parts.operation_id.as_bytes()))
-        .and_then(|e| e.u8(parts.network as u8))
-        .and_then(|e| e.bytes(parts.account_commitment.as_bytes()))
-        .and_then(|e| e.bytes(parts.manifest_digest.as_bytes()))
+    let digest = compute_round_digest(p)?;
+    e.map(8 + u64::from(p.manifest.is_some()) + u64::from(p.expected_prefix_digest.is_some()))
+        .and_then(|e| e.u8(1))
+        .and_then(|e| e.u8(ROUND_REQUEST_VERSION))
+        .and_then(|e| e.u8(2))
+        .and_then(|e| e.bytes(p.operation_id.as_bytes()))
+        .and_then(|e| e.u8(3))
+        .and_then(|e| e.u8(p.network as u8))
+        .and_then(|e| e.u8(4))
+        .and_then(|e| e.bytes(p.account_commitment.as_bytes()))
+        .and_then(|e| e.u8(5))
+        .and_then(|e| e.bytes(p.manifest_digest.as_bytes()))
         .map_err(|_| Error::CborEncode)?;
-    encode_optional_manifest(encoder, parts.manifest)?;
-    encoder
-        .u32(parts.round_index)
-        .map_err(|_| Error::CborEncode)?;
-    encode_optional_prefix(encoder, parts.expected_prefix_digest)?;
-    encode_request_children(encoder, parts.children)?;
-    encoder
-        .bytes(compute_round_digest(parts)?.as_bytes())
-        .map_err(|_| Error::CborEncode)?;
-    Ok(())
-}
-
-fn encode_request_children<W: minicbor::encode::Write>(
-    encoder: &mut Encoder<W>,
-    children: &[SigningRoundRequestChild],
-) -> Result<(), Error> {
-    encoder
-        .array(children.len() as u64)
-        .map_err(|_| Error::CborEncode)?;
-    for child in children {
-        let encoded = Zeroizing::new(encode_internal_signing_request(&child.request)?);
-        encoder
-            .array(2)
-            .and_then(|e| e.u32(child.global_ordinal))
-            .and_then(|e| e.bytes(&encoded))
+    if let Some(manifest) = p.manifest {
+        let bytes = manifest.encode()?;
+        e.u8(6)
+            .and_then(|e| e.bytes(&bytes))
             .map_err(|_| Error::CborEncode)?;
     }
+    e.u8(7)
+        .and_then(|e| e.u32(p.round_index))
+        .map_err(|_| Error::CborEncode)?;
+    if let Some(prefix) = p.expected_prefix_digest {
+        e.u8(8)
+            .and_then(|e| e.bytes(prefix.as_bytes()))
+            .map_err(|_| Error::CborEncode)?;
+    }
+    e.u8(9)
+        .and_then(|e| e.array(p.children.len() as u64))
+        .map_err(|_| Error::CborEncode)?;
+    for child in p.children {
+        e.map(4)
+            .and_then(|e| e.u8(1))
+            .and_then(|e| e.u32(child.global_ordinal))
+            .and_then(|e| e.u8(2))
+            .and_then(|e| e.bytes(child.request.request_id.as_bytes()))
+            .and_then(|e| e.u8(3))
+            .and_then(|e| e.bytes(child.request.pczt()))
+            .and_then(|e| e.u8(4))
+            .and_then(|e| e.bytes(child.request.request_digest.as_bytes()))
+            .map_err(|_| Error::CborEncode)?;
+    }
+    e.u8(10)
+        .and_then(|e| e.bytes(digest.as_bytes()))
+        .map_err(|_| Error::CborEncode)?;
     Ok(())
 }
 
@@ -1061,35 +962,6 @@ fn encode_optional_prefix<W: minicbor::encode::Write>(
     }
 }
 
-fn decode_optional_manifest(
-    decoder: &mut Decoder<'_>,
-) -> Result<Option<LogicalSigningManifest>, Error> {
-    match decoder.datatype().map_err(|_| Error::CborDecode)? {
-        Type::Null => {
-            decoder.null().map_err(|_| Error::CborDecode)?;
-            Ok(None)
-        }
-        Type::Bytes => {
-            let bytes = decoder.bytes().map_err(|_| Error::CborDecode)?;
-            Ok(Some(LogicalSigningManifest::decode(bytes)?))
-        }
-        _ => Err(Error::CborShape),
-    }
-}
-
-fn decode_optional_prefix(
-    decoder: &mut Decoder<'_>,
-) -> Result<Option<AcceptedPrefixDigest>, Error> {
-    match decoder.datatype().map_err(|_| Error::CborDecode)? {
-        Type::Null => {
-            decoder.null().map_err(|_| Error::CborDecode)?;
-            Ok(None)
-        }
-        Type::Bytes => Ok(Some(AcceptedPrefixDigest(read_fixed::<32>(decoder)?))),
-        _ => Err(Error::CborShape),
-    }
-}
-
 pub(crate) fn encode_response_sensitive(
     value: &SigningRoundResponse,
 ) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -1109,173 +981,46 @@ pub(crate) fn encode_response_sensitive(
 }
 
 fn encode_response_parts<W: minicbor::encode::Write>(
-    encoder: &mut Encoder<W>,
-    value: &SigningRoundResponse,
+    e: &mut Encoder<W>,
+    r: &SigningRoundResponse,
 ) -> Result<(), Error> {
-    encoder
-        .array(11)
-        .and_then(|e| e.u8(PROTOCOL_VERSION))
-        .and_then(|e| e.u8(UNIFIED_SIGNING_ROUND_RESPONSE_KIND))
-        .and_then(|e| e.bytes(value.operation_id.as_bytes()))
-        .and_then(|e| e.u8(value.network as u8))
-        .and_then(|e| e.bytes(value.account_commitment.as_bytes()))
-        .and_then(|e| e.bytes(value.manifest_digest.as_bytes()))
-        .and_then(|e| e.u32(value.round_index))
-        .and_then(|e| e.bytes(value.round_digest.as_bytes()))
-        .and_then(|e| e.bytes(value.aggregate_review_hash.as_bytes()))
-        .and_then(|e| e.bytes(value.accepted_prefix_digest.as_bytes()))
-        .and_then(|e| e.array(value.children.len() as u64))
+    e.map(10)
+        .and_then(|e| e.u8(1))
+        .and_then(|e| e.u8(crate::ROUND_RESPONSE_VERSION))
+        .and_then(|e| e.u8(2))
+        .and_then(|e| e.bytes(r.operation_id.as_bytes()))
+        .and_then(|e| e.u8(3))
+        .and_then(|e| e.u8(r.network as u8))
+        .and_then(|e| e.u8(4))
+        .and_then(|e| e.bytes(r.account_commitment.as_bytes()))
+        .and_then(|e| e.u8(5))
+        .and_then(|e| e.bytes(r.manifest_digest.as_bytes()))
+        .and_then(|e| e.u8(6))
+        .and_then(|e| e.u32(r.round_index))
+        .and_then(|e| e.u8(7))
+        .and_then(|e| e.bytes(r.round_digest.as_bytes()))
+        .and_then(|e| e.u8(8))
+        .and_then(|e| e.bytes(r.aggregate_review_hash.as_bytes()))
+        .and_then(|e| e.u8(9))
+        .and_then(|e| e.bytes(r.accepted_prefix_digest.as_bytes()))
+        .and_then(|e| e.u8(10))
+        .and_then(|e| e.array(r.children.len() as u64))
         .map_err(|_| Error::CborEncode)?;
-    for child in &value.children {
-        let encoded = encode_child_response_sensitive(&child.response)?;
-        encoder
-            .array(2)
+    for child in &r.children {
+        e.map(5)
+            .and_then(|e| e.u8(1))
             .and_then(|e| e.u32(child.global_ordinal))
-            .and_then(|e| e.bytes(&encoded))
+            .and_then(|e| e.u8(2))
+            .and_then(|e| e.bytes(child.response.request_id.as_bytes()))
+            .and_then(|e| e.u8(3))
+            .and_then(|e| e.bytes(child.response.request_digest.as_bytes()))
+            .and_then(|e| e.u8(4))
+            .and_then(|e| e.bytes(child.response.review_hash.as_bytes()))
+            .and_then(|e| e.u8(5))
             .map_err(|_| Error::CborEncode)?;
+        crate::map_codec::signatures(e, &child.response.signatures)?;
     }
     Ok(())
-}
-
-fn encode_child_response_sensitive(value: &SigningResponse) -> Result<Zeroizing<Vec<u8>>, Error> {
-    let mut counter = Encoder::new(CountingWriter::default());
-    encode_signing_response(&mut counter, value)?;
-    let measured = counter.into_writer().len();
-    let mut encoder = Encoder::new(SensitiveWriter::with_capacity(measured));
-    encode_signing_response(&mut encoder, value)?;
-    encoder
-        .into_writer()
-        .finish()
-        .map_err(|_| Error::CborEncode)
-}
-
-struct SensitiveSigningResponse(Option<SigningResponse>);
-
-impl SensitiveSigningResponse {
-    fn take(mut self) -> SigningResponse {
-        self.0.take().expect("sensitive response is present")
-    }
-}
-
-impl Drop for SensitiveSigningResponse {
-    fn drop(&mut self) {
-        if let Some(response) = &mut self.0 {
-            for signature in &mut response.signatures {
-                signature.signature.zeroize();
-            }
-        }
-    }
-}
-
-fn decode_child_response_sensitive(bytes: &[u8]) -> Result<SensitiveSigningResponse, Error> {
-    let mut decoder = Decoder::new(bytes);
-    if decoder.array().map_err(|_| Error::CborDecode)? != Some(7) {
-        return Err(Error::CborShape);
-    }
-    let version = decoder.u8().map_err(|_| Error::CborDecode)?;
-    if version != PROTOCOL_VERSION {
-        return Err(Error::UnsupportedVersion(version));
-    }
-    let kind = decoder.u8().map_err(|_| Error::CborDecode)?;
-    if kind != 3 {
-        return Err(invalid("child response kind"));
-    }
-    let request_id = RequestId(read_fixed::<32>(&mut decoder)?);
-    let account_commitment = AccountCommitment(read_fixed::<32>(&mut decoder)?);
-    let request_digest = RequestDigest(read_fixed::<32>(&mut decoder)?);
-    let review_hash = ReviewHash(read_fixed::<32>(&mut decoder)?);
-    let count = read_count(&mut decoder, bytes.len(), 69)?;
-    if count > MAX_ACTION_SIGNATURES {
-        return Err(Error::ActionSignatureCount(count));
-    }
-    let mut signatures = ZeroizingSignatures::with_capacity(count);
-    for _ in 0..count {
-        if decoder.array().map_err(|_| Error::CborDecode)? != Some(3) {
-            return Err(Error::CborShape);
-        }
-        signatures.push(ActionSignature {
-            pool: PoolId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?,
-            action_index: decoder.u32().map_err(|_| Error::CborDecode)?,
-            signature: read_fixed::<64>(&mut decoder)?,
-        });
-    }
-    if decoder.position() != bytes.len() {
-        return Err(Error::TrailingCbor);
-    }
-    validate_action_signatures(signatures.as_slice())?;
-    if signatures
-        .as_slice()
-        .iter()
-        .any(|signature| signature.pool == PoolId::Sapling)
-    {
-        return Err(invalid("Sapling signature"));
-    }
-    let response = SigningResponse {
-        request_id,
-        account_commitment,
-        request_digest,
-        review_hash,
-        signatures: signatures.take(),
-    };
-    let response = SensitiveSigningResponse(Some(response));
-    if encode_child_response_sensitive(response.0.as_ref().expect("response present"))?.as_slice()
-        != bytes
-    {
-        return Err(Error::NonCanonicalCbor);
-    }
-    Ok(response)
-}
-
-struct ZeroizingSignatures(Option<Vec<ActionSignature>>);
-
-impl ZeroizingSignatures {
-    fn with_capacity(capacity: usize) -> Self {
-        Self(Some(Vec::with_capacity(capacity)))
-    }
-
-    fn push(&mut self, value: ActionSignature) {
-        self.0.as_mut().expect("signatures present").push(value);
-    }
-
-    fn as_slice(&self) -> &[ActionSignature] {
-        self.0.as_deref().expect("signatures present")
-    }
-
-    fn take(mut self) -> Vec<ActionSignature> {
-        self.0.take().expect("signatures present")
-    }
-}
-
-impl Drop for ZeroizingSignatures {
-    fn drop(&mut self) {
-        if let Some(signatures) = &mut self.0 {
-            for signature in signatures {
-                signature.signature.zeroize();
-            }
-        }
-    }
-}
-
-fn read_count(
-    decoder: &mut Decoder<'_>,
-    input_len: usize,
-    minimum_item_bytes: usize,
-) -> Result<usize, Error> {
-    let raw = decoder
-        .array()
-        .map_err(|_| Error::CborDecode)?
-        .ok_or(Error::IndefiniteCbor)?;
-    let count = usize::try_from(raw).map_err(|_| invalid("array count"))?;
-    if count == 0 {
-        return Err(invalid("empty round"));
-    }
-    let remaining = input_len
-        .checked_sub(decoder.position())
-        .ok_or(Error::CborDecode)?;
-    if count > remaining / minimum_item_bytes {
-        return Err(invalid("array count exceeds encoded input"));
-    }
-    Ok(count)
 }
 
 fn check_input_envelope(bytes: &[u8]) -> Result<(), Error> {

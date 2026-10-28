@@ -1,8 +1,7 @@
 //! Canonical wire messages and bounded UR transport for Vizor Vault.
 //!
-//! The UR layer uses the registered `ur:bytes` type. Product and vendor identity
-//! live outside the UR type; the decoded CBOR message carries this protocol's
-//! version and semantics.
+//! Each message family has a typed UR and its own version. Bodies are
+//! deterministic CBOR maps; semantic binding hashes have separate preimages.
 
 use crc::{CRC_32_ISO_HDLC, Crc};
 use sha2::{Digest as _, Sha256};
@@ -12,14 +11,12 @@ use std::sync::LazyLock;
 use std::time::Duration;
 use zeroize::{Zeroize, Zeroizing};
 
-pub mod independent_spend_bundle;
-mod linked_tex;
 pub mod logical_manifest;
+mod map_cbor;
+mod map_codec;
 mod resource_policy;
 mod sensitive;
 pub mod signing_round;
-pub mod transparent_operation;
-mod view_context;
 mod wire;
 pub use wire::{
     ACCOUNT_VERSION, BATCH_REQUEST_VERSION, BATCH_RESPONSE_VERSION, PROTOCOL_NAMESPACE,
@@ -30,28 +27,11 @@ pub use wire::{
 pub use resource_policy::{
     PhaseBudget, PhaseBudgetPolicy, QrTransportProfile, QrTransportShape, ResourcePolicyError,
 };
-pub use transparent_operation::{
-    OperationContextCommitment, OperationDigest, OperationEdge, OperationTransaction,
-    TransparentOperationRequest, TransparentOperationResponse,
-    compute_operation_context_commitment,
-};
-
-pub use linked_tex::{
-    LINKED_TEX_SIGHASH_ALL, LinkedTexDigest, LinkedTexFundingRequest, LinkedTexPaymentRequest,
-    LinkedTexPaymentResponse, LinkedTexRequest, LinkedTexResponse, TexAccountExtension,
-    TexContextCommitment, TransparentDerSignature,
-};
-pub use view_context::{
-    ACCOUNT_PAIRING_ENVELOPE_KIND, AccountPairingEnvelopeV1, MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES,
-};
-
-pub const PROTOCOL_VERSION: u8 = 1;
-pub const UR_TYPE: &str = "bytes";
 
 // Provisional software limits. Physical camera/device testing may lower them.
 pub const MAX_PCZT_BYTES: usize = 64 * 1024;
 pub const MAX_ENVELOPE_BYTES: usize = 70 * 1024;
-pub const MAX_UR_PAYLOAD_BYTES: usize = MAX_ENVELOPE_BYTES + 9;
+pub const MAX_UR_PAYLOAD_BYTES: usize = MAX_ENVELOPE_BYTES;
 pub const DEFAULT_FRAGMENT_DATA_BYTES: usize = 800;
 pub const MAX_FRAGMENT_DATA_BYTES: usize = 1536;
 pub const MAX_UR_FRAGMENT_BYTES: usize = 4096;
@@ -174,6 +154,8 @@ pub struct AccountExport {
     pub seed_fingerprint: SeedFingerprint,
     pub canonical_ufvk: String,
     pub account_commitment: AccountCommitment,
+    pub software_version: Option<[u16; 3]>,
+    pub display_name: Option<String>,
 }
 
 impl AccountExport {
@@ -185,6 +167,9 @@ impl AccountExport {
     ) -> Result<Self, Error> {
         let mut canonical_ufvk = Zeroizing::new(canonical_ufvk);
         let account_commitment = match (|| {
+            if account_index != 0 {
+                return Err(Error::InvalidAccountIndex(account_index));
+            }
             validate_ufvk(&canonical_ufvk)?;
             compute_account_commitment(network, account_index, &canonical_ufvk)
         })() {
@@ -202,7 +187,20 @@ impl AccountExport {
             seed_fingerprint,
             canonical_ufvk: std::mem::take(&mut *canonical_ufvk),
             account_commitment,
+            software_version: None,
+            display_name: None,
         })
+    }
+    pub fn with_software_version(mut self, version: Option<[u16; 3]>) -> Self {
+        self.software_version = version;
+        self
+    }
+    pub fn with_display_name(mut self, name: Option<String>) -> Result<Self, Error> {
+        if name.as_ref().is_some_and(|name| name.len() > 64) {
+            return Err(Error::ResourceLimit);
+        }
+        self.display_name = name;
+        Ok(self)
     }
 }
 
@@ -353,92 +351,21 @@ fn validate_signing_request(value: &SigningRequest) -> Result<(), Error> {
     Ok(())
 }
 
-fn encode_signing_request_body<W: minicbor::encode::Write>(
-    encoder: &mut minicbor::Encoder<W>,
-    value: &SigningRequest,
-) -> Result<(), Error> {
-    encoder
-        .array(7)
-        .map_err(|_| Error::CborEncode)?
-        .u8(PROTOCOL_VERSION)
-        .map_err(|_| Error::CborEncode)?
-        .u8(2)
-        .map_err(|_| Error::CborEncode)?
-        .bytes(value.request_id.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .u8(value.network as u8)
-        .map_err(|_| Error::CborEncode)?
-        .bytes(value.account_commitment.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .bytes(&value.pczt)
-        .map_err(|_| Error::CborEncode)?
-        .bytes(value.request_digest.as_bytes())
-        .map_err(|_| Error::CborEncode)?;
-    Ok(())
-}
-
-fn decode_signing_request_body(
-    decoder: &mut minicbor::Decoder<'_>,
-) -> Result<SigningRequest, Error> {
-    let request_id = RequestId(read_fixed::<32>(decoder)?);
-    let network = NetworkId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?;
-    let account = AccountCommitment(read_fixed::<32>(decoder)?);
-    let pczt = decoder.bytes().map_err(|_| Error::CborDecode)?;
-    validate_pczt(pczt)?;
-    let claimed = RequestDigest(read_fixed::<32>(decoder)?);
-    let request = SigningRequest::new(request_id, network, account, pczt.to_vec())?;
-    if request.request_digest != claimed {
-        return Err(Error::RequestDigestMismatch);
-    }
-    Ok(request)
-}
-
 /// Encodes the current seven-field signing request as a typed internal child.
 ///
 /// This helper is crate-private so a future top-level kind-2 envelope can
 /// change shape without recursively routing its children through `Message`.
 pub(crate) fn encode_internal_signing_request(value: &SigningRequest) -> Result<Vec<u8>, Error> {
-    validate_signing_request(value)?;
-    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
-    encode_signing_request_body(&mut counter, value)?;
-    let measured = counter.into_writer().len();
-    if measured > MAX_ENVELOPE_BYTES {
-        return Err(Error::EnvelopeTooLarge(measured));
-    }
-    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
-    encode_signing_request_body(&mut encoder, value)?;
-    let mut bytes = encoder
-        .into_writer()
-        .finish()
-        .map_err(|_| Error::CborEncode)?;
-    Ok(std::mem::take(&mut *bytes))
+    Message::SigningRequest(value.clone()).encode()
 }
 
 /// Decodes only the canonical seven-field internal signing request.
+#[cfg(test)]
 pub(crate) fn decode_internal_signing_request(bytes: &[u8]) -> Result<SigningRequest, Error> {
-    if bytes.len() > MAX_ENVELOPE_BYTES {
-        return Err(Error::EnvelopeTooLarge(bytes.len()));
+    match Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), bytes)? {
+        Message::SigningRequest(request) => Ok(request),
+        _ => Err(Error::CborShape),
     }
-    let mut decoder = minicbor::Decoder::new(bytes);
-    if decoder.array().map_err(|_| Error::CborDecode)? != Some(7) {
-        return Err(Error::CborShape);
-    }
-    let version = decoder.u8().map_err(|_| Error::CborDecode)?;
-    if version != PROTOCOL_VERSION {
-        return Err(Error::UnsupportedVersion(version));
-    }
-    let kind = decoder.u8().map_err(|_| Error::CborDecode)?;
-    if kind != 2 {
-        return Err(Error::UnsupportedMessageKind(kind));
-    }
-    let request = decode_signing_request_body(&mut decoder)?;
-    if decoder.position() != bytes.len() {
-        return Err(Error::TrailingCbor);
-    }
-    if Zeroizing::new(encode_internal_signing_request(&request)?).as_slice() != bytes {
-        return Err(Error::NonCanonicalCbor);
-    }
-    Ok(request)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -703,22 +630,6 @@ impl IndependentBatchResponse {
         }
         Ok(())
     }
-
-    fn from_wire(
-        batch_id: BatchId,
-        account_commitment: AccountCommitment,
-        batch_digest: BatchDigest,
-        items: Vec<IndependentBatchResponseItem>,
-    ) -> Result<Self, Error> {
-        let response = Self {
-            batch_id,
-            account_commitment,
-            batch_digest,
-            items,
-        };
-        validate_batch_response_structure(&response)?;
-        Ok(response)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -728,378 +639,88 @@ pub enum Message {
     SigningResponse(SigningResponse),
     IndependentBatchRequest(IndependentBatchRequest),
     IndependentBatchResponse(IndependentBatchResponse),
-    TexAccountExtension(TexAccountExtension),
-    LinkedTexRequest(Box<LinkedTexRequest>),
-    LinkedTexResponse(Box<LinkedTexResponse>),
-    AccountPairingEnvelopeV1(Box<AccountPairingEnvelopeV1>),
-    TransparentOperationRequest(Box<TransparentOperationRequest>),
-    TransparentOperationResponse(Box<TransparentOperationResponse>),
+    SigningRoundRequest(Box<signing_round::SigningRoundRequest>),
+    SigningRoundResponse(Box<signing_round::SigningRoundResponse>),
 }
 
 impl Message {
+    pub fn message_type(&self) -> UrMessageType {
+        match self {
+            Self::AccountExport(_) => UrMessageType::Account,
+            Self::SigningRequest(_) => UrMessageType::SignRequest,
+            Self::SigningResponse(_) => UrMessageType::SignResponse,
+            Self::IndependentBatchRequest(_) => UrMessageType::BatchRequest,
+            Self::IndependentBatchResponse(_) => UrMessageType::BatchResponse,
+            Self::SigningRoundRequest(_) => UrMessageType::RoundRequest,
+            Self::SigningRoundResponse(_) => UrMessageType::RoundResponse,
+        }
+    }
+    pub fn ur_type(&self) -> &'static str {
+        self.message_type().as_str()
+    }
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let mut bytes = self.encode_sensitive()?;
         Ok(std::mem::take(&mut *bytes))
     }
-
     pub(crate) fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         self.validate_for_encode()?;
         let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
-        self.encode_to(&mut counter)?;
-        let measured = counter.into_writer().len();
-        if matches!(self, Self::AccountPairingEnvelopeV1(_))
-            && measured > MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES
+        map_codec::encode(self, &mut counter)?;
+        let length = counter.into_writer().len();
+        if length > MAX_ENVELOPE_BYTES || (matches!(self, Self::AccountExport(_)) && length > 2048)
         {
-            return Err(Error::AccountPairingEnvelopeTooLarge(measured));
+            return Err(Error::EnvelopeTooLarge(length));
         }
-        if measured > MAX_ENVELOPE_BYTES {
-            return Err(Error::EnvelopeTooLarge(measured));
-        }
-        let mut encoder =
-            minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
-        self.encode_to(&mut encoder)?;
+        let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(length));
+        map_codec::encode(self, &mut encoder)?;
         encoder
             .into_writer()
             .finish()
             .map_err(|_| Error::CborEncode)
     }
-
-    fn encode_to<W: minicbor::encode::Write>(
-        &self,
-        encoder: &mut minicbor::Encoder<W>,
-    ) -> Result<(), Error> {
-        match self {
-            Self::AccountExport(value) => {
-                encoder
-                    .array(7)
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(PROTOCOL_VERSION)
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(1)
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(value.network as u8)
-                    .map_err(|_| Error::CborEncode)?
-                    .u32(value.account_index)
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.seed_fingerprint.as_bytes())
-                    .map_err(|_| Error::CborEncode)?
-                    .str(&value.canonical_ufvk)
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.account_commitment.as_bytes())
-                    .map_err(|_| Error::CborEncode)?;
-            }
-            Self::SigningRequest(value) => {
-                encode_signing_request_body(encoder, value)?;
-            }
-            Self::SigningResponse(value) => {
-                encode_signing_response(encoder, value)?;
-            }
-            Self::IndependentBatchRequest(value) => {
-                encoder
-                    .array(10)
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(PROTOCOL_VERSION)
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(4)
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.batch_id.as_bytes())
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(value.network as u8)
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.account_commitment.as_bytes())
-                    .map_err(|_| Error::CborEncode)?
-                    .array(value.items.len() as u64)
-                    .map_err(|_| Error::CborEncode)?;
-                for item in &value.items {
-                    encode_batch_request_item(encoder, item)?;
-                }
-                encoder
-                    .u64(value.total_recipient_zat)
-                    .map_err(|_| Error::CborEncode)?
-                    .u64(value.total_fee_zat)
-                    .map_err(|_| Error::CborEncode)?
-                    .u64(value.total_debit_zat)
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.batch_digest.as_bytes())
-                    .map_err(|_| Error::CborEncode)?;
-            }
-            Self::IndependentBatchResponse(value) => {
-                encoder
-                    .array(6)
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(PROTOCOL_VERSION)
-                    .map_err(|_| Error::CborEncode)?
-                    .u8(5)
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.batch_id.as_bytes())
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.account_commitment.as_bytes())
-                    .map_err(|_| Error::CborEncode)?
-                    .bytes(value.batch_digest.as_bytes())
-                    .map_err(|_| Error::CborEncode)?
-                    .array(value.items.len() as u64)
-                    .map_err(|_| Error::CborEncode)?;
-                for item in &value.items {
-                    encode_batch_response_item(encoder, item)?;
-                }
-            }
-            Self::TexAccountExtension(value) => {
-                linked_tex::encode_account_extension(encoder, value)?
-            }
-            Self::LinkedTexRequest(value) => linked_tex::encode_request(encoder, value)?,
-            Self::LinkedTexResponse(value) => linked_tex::encode_response(encoder, value)?,
-            Self::AccountPairingEnvelopeV1(value) => view_context::encode_pairing(encoder, value)?,
-            Self::TransparentOperationRequest(value) => {
-                transparent_operation::encode_request(encoder, value)?
-            }
-            Self::TransparentOperationResponse(value) => {
-                transparent_operation::encode_response(encoder, value)?
-            }
-        }
-        Ok(())
+    pub fn decode_for_ur_type(ur_type: &str, bytes: &[u8]) -> Result<Self, Error> {
+        map_codec::decode(UrMessageType::from_ur_type(ur_type), bytes)
     }
-
-    pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
-        if bytes.len() > MAX_ENVELOPE_BYTES {
-            return Err(Error::EnvelopeTooLarge(bytes.len()));
-        }
-        let mut decoder = minicbor::Decoder::new(bytes);
-        let length = decoder
-            .array()
-            .map_err(|_| Error::CborDecode)?
-            .ok_or(Error::IndefiniteCbor)?;
-        let version = decoder.u8().map_err(|_| Error::CborDecode)?;
-        if version != PROTOCOL_VERSION {
-            return Err(Error::UnsupportedVersion(version));
-        }
-        let kind = decoder.u8().map_err(|_| Error::CborDecode)?;
-        let mut message = match kind {
-            1 if length == 7 => {
-                let network = NetworkId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?;
-                let account_index = decoder.u32().map_err(|_| Error::CborDecode)?;
-                let seed_fingerprint = SeedFingerprint(read_fixed::<32>(&mut decoder)?);
-                let canonical_ufvk = decoder.str().map_err(|_| Error::CborDecode)?;
-                validate_ufvk(canonical_ufvk)?;
-                let claimed = AccountCommitment(read_fixed::<32>(&mut decoder)?);
-                let mut account = AccountExport::new(
-                    network,
-                    account_index,
-                    seed_fingerprint,
-                    canonical_ufvk.to_owned(),
-                )?;
-                if account.account_commitment != claimed {
-                    account.canonical_ufvk.zeroize();
-                    #[cfg(test)]
-                    record_ufvk_temp_cleanup(account.canonical_ufvk.is_empty());
-                    return Err(Error::AccountCommitmentMismatch);
-                }
-                Self::AccountExport(account)
-            }
-            2 if length == 7 => Self::SigningRequest(decode_signing_request_body(&mut decoder)?),
-            3 if length == 7 => {
-                let request_id = RequestId(read_fixed::<32>(&mut decoder)?);
-                let account_commitment = AccountCommitment(read_fixed::<32>(&mut decoder)?);
-                let request_digest = RequestDigest(read_fixed::<32>(&mut decoder)?);
-                let review_hash = ReviewHash(read_fixed::<32>(&mut decoder)?);
-                let count = decoder
-                    .array()
-                    .map_err(|_| Error::CborDecode)?
-                    .ok_or(Error::IndefiniteCbor)? as usize;
-                if count == 0 || count > MAX_ACTION_SIGNATURES {
-                    return Err(Error::ActionSignatureCount(count));
-                }
-                let mut signatures = Vec::with_capacity(count);
-                for _ in 0..count {
-                    if decoder.array().map_err(|_| Error::CborDecode)? != Some(3) {
-                        return Err(Error::CborShape);
-                    }
-                    signatures.push(ActionSignature {
-                        pool: PoolId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?,
-                        action_index: decoder.u32().map_err(|_| Error::CborDecode)?,
-                        signature: read_fixed::<64>(&mut decoder)?,
-                    });
-                }
-                Self::SigningResponse(SigningResponse::new(
-                    request_id,
-                    account_commitment,
-                    request_digest,
-                    review_hash,
-                    signatures,
-                )?)
-            }
-            4 if length == 10 => {
-                let batch_id = BatchId(read_fixed::<32>(&mut decoder)?);
-                let network = NetworkId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?;
-                let account_commitment = AccountCommitment(read_fixed::<32>(&mut decoder)?);
-                let count = read_batch_item_count(&mut decoder)?;
-                let mut items = Vec::with_capacity(count);
-                for _ in 0..count {
-                    items.push(decode_batch_request_item(
-                        &mut decoder,
-                        network,
-                        account_commitment,
-                    )?);
-                }
-                let claimed_recipient = decoder.u64().map_err(|_| Error::CborDecode)?;
-                let claimed_fee = decoder.u64().map_err(|_| Error::CborDecode)?;
-                let claimed_debit = decoder.u64().map_err(|_| Error::CborDecode)?;
-                let claimed_digest = BatchDigest(read_fixed::<32>(&mut decoder)?);
-                let request =
-                    IndependentBatchRequest::new(batch_id, network, account_commitment, items)?;
-                if (
-                    request.total_recipient_zat,
-                    request.total_fee_zat,
-                    request.total_debit_zat,
-                ) != (claimed_recipient, claimed_fee, claimed_debit)
-                {
-                    return Err(Error::BatchAmountMismatch);
-                }
-                if request.batch_digest != claimed_digest {
-                    return Err(Error::BatchDigestMismatch);
-                }
-                Self::IndependentBatchRequest(request)
-            }
-            5 if length == 6 => {
-                let batch_id = BatchId(read_fixed::<32>(&mut decoder)?);
-                let account_commitment = AccountCommitment(read_fixed::<32>(&mut decoder)?);
-                let batch_digest = BatchDigest(read_fixed::<32>(&mut decoder)?);
-                let count = read_batch_item_count(&mut decoder)?;
-                let mut items = Vec::with_capacity(count);
-                for _ in 0..count {
-                    items.push(decode_batch_response_item(
-                        &mut decoder,
-                        account_commitment,
-                    )?);
-                }
-                Self::IndependentBatchResponse(IndependentBatchResponse::from_wire(
-                    batch_id,
-                    account_commitment,
-                    batch_digest,
-                    items,
-                )?)
-            }
-            6 if length == 7 => {
-                Self::TexAccountExtension(linked_tex::decode_account_extension(&mut decoder)?)
-            }
-            7 if length == 14 => {
-                Self::LinkedTexRequest(Box::new(linked_tex::decode_request(&mut decoder)?))
-            }
-            8 if length == 8 => {
-                Self::LinkedTexResponse(Box::new(linked_tex::decode_response(&mut decoder)?))
-            }
-            9 if length == 3 && bytes.len() <= MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES => {
-                Self::AccountPairingEnvelopeV1(Box::new(view_context::decode_pairing(
-                    &mut decoder,
-                )?))
-            }
-            15 if length == 10 => Self::TransparentOperationRequest(Box::new(
-                transparent_operation::decode_request(&mut decoder)?,
-            )),
-            16 if length == 8 => Self::TransparentOperationResponse(Box::new(
-                transparent_operation::decode_response(&mut decoder)?,
-            )),
-            9 if bytes.len() > MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES => {
-                return Err(Error::AccountPairingEnvelopeTooLarge(bytes.len()));
-            }
-            1..=9 | 15..=16 => return Err(Error::CborShape),
-            10 | 11 => return Err(Error::UnsupportedMessageKind(kind)),
-            _ => return Err(Error::UnsupportedMessageKind(kind)),
-        };
-        if decoder.position() != bytes.len() {
-            clear_temporary_account_export(&mut message);
-            return Err(Error::TrailingCbor);
-        }
-        let canonical = match message.encode_sensitive() {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                clear_temporary_account_export(&mut message);
-                return Err(error);
-            }
-        };
-        if canonical.as_slice() != bytes {
-            clear_temporary_account_export(&mut message);
-            return Err(Error::NonCanonicalCbor);
-        }
-        Ok(message)
-    }
-
     fn validate_for_encode(&self) -> Result<(), Error> {
         match self {
-            Self::AccountExport(value) => {
-                validate_ufvk(&value.canonical_ufvk)?;
-                if compute_account_commitment(
-                    value.network,
-                    value.account_index,
-                    &value.canonical_ufvk,
-                )? != value.account_commitment
+            Self::AccountExport(a) => {
+                if a.account_index != 0 {
+                    return Err(Error::InvalidAccountIndex(a.account_index));
+                }
+                if a.display_name.as_ref().is_some_and(|name| name.len() > 64) {
+                    return Err(Error::ResourceLimit);
+                }
+                validate_ufvk(&a.canonical_ufvk)?;
+                if compute_account_commitment(a.network, a.account_index, &a.canonical_ufvk)?
+                    != a.account_commitment
                 {
                     return Err(Error::AccountCommitmentMismatch);
                 }
             }
-            Self::SigningRequest(value) => {
-                validate_signing_request(value)?;
-            }
-            Self::SigningResponse(value) => {
-                if value.signatures.is_empty() || value.signatures.len() > MAX_ACTION_SIGNATURES {
-                    return Err(Error::ActionSignatureCount(value.signatures.len()));
-                }
-                for pair in value.signatures.windows(2) {
-                    let left = (pair[0].pool as u8, pair[0].action_index);
-                    let right = (pair[1].pool as u8, pair[1].action_index);
-                    if left == right {
-                        return Err(Error::DuplicateActionSignature {
-                            pool: pair[0].pool,
-                            action_index: pair[0].action_index,
-                        });
-                    }
-                    if left > right {
-                        return Err(Error::NonCanonicalActionOrder);
-                    }
-                }
-            }
-            Self::IndependentBatchRequest(value) => {
+            Self::SigningRequest(r) => validate_signing_request(r)?,
+            Self::SigningResponse(r) => validate_signing_response(r)?,
+            Self::IndependentBatchRequest(r) => {
                 let rebuilt = IndependentBatchRequest::new(
-                    value.batch_id,
-                    value.network,
-                    value.account_commitment,
-                    value.items.clone(),
+                    r.batch_id,
+                    r.network,
+                    r.account_commitment,
+                    r.items.clone(),
                 )?;
-                if rebuilt.total_recipient_zat != value.total_recipient_zat
-                    || rebuilt.total_fee_zat != value.total_fee_zat
-                    || rebuilt.total_debit_zat != value.total_debit_zat
+                if rebuilt.total_recipient_zat != r.total_recipient_zat
+                    || rebuilt.total_fee_zat != r.total_fee_zat
+                    || rebuilt.total_debit_zat != r.total_debit_zat
                 {
                     return Err(Error::BatchAmountMismatch);
                 }
-                if rebuilt.batch_digest != value.batch_digest {
+                if rebuilt.batch_digest != r.batch_digest {
                     return Err(Error::BatchDigestMismatch);
                 }
             }
-            Self::IndependentBatchResponse(value) => {
-                validate_batch_response_structure(value)?;
-            }
-            Self::TexAccountExtension(value) => value.validate()?,
-            Self::LinkedTexRequest(value) => value.validate()?,
-            Self::LinkedTexResponse(value) => value.validate()?,
-            Self::AccountPairingEnvelopeV1(value) => value.validate()?,
-            Self::TransparentOperationRequest(value) => value.validate()?,
-            Self::TransparentOperationResponse(value) => value.validate()?,
+            Self::IndependentBatchResponse(r) => validate_batch_response_structure(r)?,
+            Self::SigningRoundRequest(r) => r.validate_against_embedded_manifest()?,
+            Self::SigningRoundResponse(r) => signing_round::validate_response_shape(r)?,
         }
         Ok(())
-    }
-}
-
-fn clear_temporary_account_export(message: &mut Message) {
-    let canonical_ufvk = match message {
-        Message::AccountExport(account) => Some(&mut account.canonical_ufvk),
-        Message::AccountPairingEnvelopeV1(envelope) => {
-            Some(&mut envelope.base_account.canonical_ufvk)
-        }
-        _ => None,
-    };
-    if let Some(canonical_ufvk) = canonical_ufvk {
-        canonical_ufvk.zeroize();
-        #[cfg(test)]
-        record_ufvk_temp_cleanup(canonical_ufvk.is_empty());
     }
 }
 
@@ -1108,36 +729,23 @@ pub(crate) fn encode_signing_response<W: minicbor::encode::Write>(
     value: &SigningResponse,
 ) -> Result<(), Error> {
     encoder
-        .array(7)
-        .map_err(|_| Error::CborEncode)?
-        .u8(PROTOCOL_VERSION)
-        .map_err(|_| Error::CborEncode)?
-        .u8(3)
-        .map_err(|_| Error::CborEncode)?
-        .bytes(value.request_id.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .bytes(value.account_commitment.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .bytes(value.request_digest.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .bytes(value.review_hash.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .array(value.signatures.len() as u64)
+        .map(6)
+        .and_then(|e| e.u8(1))
+        .and_then(|e| e.u8(SIGN_RESPONSE_VERSION))
+        .and_then(|e| e.u8(2))
+        .and_then(|e| e.bytes(value.request_id.as_bytes()))
+        .and_then(|e| e.u8(3))
+        .and_then(|e| e.bytes(value.account_commitment.as_bytes()))
+        .and_then(|e| e.u8(4))
+        .and_then(|e| e.bytes(value.request_digest.as_bytes()))
+        .and_then(|e| e.u8(5))
+        .and_then(|e| e.bytes(value.review_hash.as_bytes()))
+        .and_then(|e| e.u8(6))
         .map_err(|_| Error::CborEncode)?;
-    for signature in &value.signatures {
-        encoder
-            .array(3)
-            .map_err(|_| Error::CborEncode)?
-            .u8(signature.pool as u8)
-            .map_err(|_| Error::CborEncode)?
-            .u32(signature.action_index)
-            .map_err(|_| Error::CborEncode)?
-            .bytes(&signature.signature)
-            .map_err(|_| Error::CborEncode)?;
-    }
-    Ok(())
+    map_codec::signatures(encoder, &value.signatures)
 }
 
+#[cfg(test)]
 pub(crate) fn encode_signing_response_sensitive(
     value: &SigningResponse,
 ) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -1179,126 +787,6 @@ fn encode_batch_request_item<W: minicbor::encode::Write>(
         .u64(item.total_debit_zat)
         .map_err(|_| Error::CborEncode)?;
     Ok(())
-}
-
-fn decode_batch_request_item(
-    decoder: &mut minicbor::Decoder<'_>,
-    network: NetworkId,
-    account_commitment: AccountCommitment,
-) -> Result<IndependentBatchRequestItem, Error> {
-    if decoder.array().map_err(|_| Error::CborDecode)? != Some(9) {
-        return Err(Error::CborShape);
-    }
-    let index = decoder.u32().map_err(|_| Error::CborDecode)?;
-    let request_id = RequestId(read_fixed::<32>(decoder)?);
-    let pczt = decoder.bytes().map_err(|_| Error::CborDecode)?;
-    let claimed_request_digest = RequestDigest(read_fixed::<32>(decoder)?);
-    let review_hash = ReviewHash(read_fixed::<32>(decoder)?);
-    let effect_hash = EffectHash(read_fixed::<32>(decoder)?);
-    let recipient_zat = decoder.u64().map_err(|_| Error::CborDecode)?;
-    let fee_zat = decoder.u64().map_err(|_| Error::CborDecode)?;
-    let total_debit_zat = decoder.u64().map_err(|_| Error::CborDecode)?;
-    let item = IndependentBatchRequestItem::new(
-        index,
-        request_id,
-        network,
-        account_commitment,
-        pczt.to_vec(),
-        review_hash,
-        effect_hash,
-        recipient_zat,
-        fee_zat,
-        total_debit_zat,
-    )?;
-    if item.request_digest != claimed_request_digest {
-        return Err(Error::RequestDigestMismatch);
-    }
-    Ok(item)
-}
-
-fn encode_batch_response_item<W: minicbor::encode::Write>(
-    encoder: &mut minicbor::Encoder<W>,
-    item: &IndependentBatchResponseItem,
-) -> Result<(), Error> {
-    encoder
-        .array(6)
-        .map_err(|_| Error::CborEncode)?
-        .u32(item.index)
-        .map_err(|_| Error::CborEncode)?
-        .bytes(item.response.request_id.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .bytes(item.response.request_digest.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .bytes(item.response.review_hash.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .bytes(item.effect_hash.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .array(item.response.signatures.len() as u64)
-        .map_err(|_| Error::CborEncode)?;
-    for signature in &item.response.signatures {
-        encoder
-            .array(3)
-            .map_err(|_| Error::CborEncode)?
-            .u8(signature.pool as u8)
-            .map_err(|_| Error::CborEncode)?
-            .u32(signature.action_index)
-            .map_err(|_| Error::CborEncode)?
-            .bytes(&signature.signature)
-            .map_err(|_| Error::CborEncode)?;
-    }
-    Ok(())
-}
-
-fn decode_batch_response_item(
-    decoder: &mut minicbor::Decoder<'_>,
-    account_commitment: AccountCommitment,
-) -> Result<IndependentBatchResponseItem, Error> {
-    if decoder.array().map_err(|_| Error::CborDecode)? != Some(6) {
-        return Err(Error::CborShape);
-    }
-    let index = decoder.u32().map_err(|_| Error::CborDecode)?;
-    let request_id = RequestId(read_fixed::<32>(decoder)?);
-    let request_digest = RequestDigest(read_fixed::<32>(decoder)?);
-    let review_hash = ReviewHash(read_fixed::<32>(decoder)?);
-    let effect_hash = EffectHash(read_fixed::<32>(decoder)?);
-    let count = decoder
-        .array()
-        .map_err(|_| Error::CborDecode)?
-        .ok_or(Error::IndefiniteCbor)? as usize;
-    if count == 0 || count > MAX_ACTION_SIGNATURES {
-        return Err(Error::ActionSignatureCount(count));
-    }
-    let mut signatures = Vec::with_capacity(count);
-    for _ in 0..count {
-        if decoder.array().map_err(|_| Error::CborDecode)? != Some(3) {
-            return Err(Error::CborShape);
-        }
-        signatures.push(ActionSignature {
-            pool: PoolId::try_from(decoder.u8().map_err(|_| Error::CborDecode)?)?,
-            action_index: decoder.u32().map_err(|_| Error::CborDecode)?,
-            signature: read_fixed::<64>(decoder)?,
-        });
-    }
-    Ok(IndependentBatchResponseItem {
-        index,
-        effect_hash,
-        response: SigningResponse::new(
-            request_id,
-            account_commitment,
-            request_digest,
-            review_hash,
-            signatures,
-        )?,
-    })
-}
-
-fn read_batch_item_count(decoder: &mut minicbor::Decoder<'_>) -> Result<usize, Error> {
-    let count = decoder
-        .array()
-        .map_err(|_| Error::CborDecode)?
-        .ok_or(Error::IndefiniteCbor)? as usize;
-    validate_batch_item_count(count)?;
-    Ok(count)
 }
 
 fn validate_batch_item_count(count: usize) -> Result<(), Error> {
@@ -1443,7 +931,7 @@ fn encode_independent_batch_digest_preimage<W: minicbor::encode::Write>(
     encoder
         .array(8)
         .map_err(|_| Error::CborEncode)?
-        .u8(PROTOCOL_VERSION)
+        .u8(BATCH_REQUEST_VERSION)
         .map_err(|_| Error::CborEncode)?
         .bytes(batch_id.as_bytes())
         .map_err(|_| Error::CborEncode)?
@@ -1562,7 +1050,7 @@ pub fn compute_request_digest(
     encoder
         .array(5)
         .map_err(|_| Error::CborEncode)?
-        .u8(PROTOCOL_VERSION)
+        .u8(SIGN_REQUEST_VERSION)
         .map_err(|_| Error::CborEncode)?
         .bytes(request_id.as_bytes())
         .map_err(|_| Error::CborEncode)?
@@ -1618,15 +1106,51 @@ pub struct UrFragmentEncoder {
 
 impl UrFragmentEncoder {
     pub fn new(message: &Message, fragment_data_bytes: usize) -> Result<Self, Error> {
+        let kind = message.message_type();
+        if matches!(
+            kind,
+            UrMessageType::SignResponse
+                | UrMessageType::BatchResponse
+                | UrMessageType::RoundResponse
+        ) {
+            return Self::from_sensitive_envelope(
+                message.encode_sensitive()?,
+                fragment_data_bytes,
+                kind.as_str(),
+            );
+        }
+        if kind == UrMessageType::Account {
+            return Self::for_account(message);
+        }
         Self::from_public_envelope(
             message.encode()?,
             fragment_data_bytes,
-            STANDARD_UR_ADMISSION,
+            if kind == UrMessageType::RoundRequest {
+                SIGNING_ROUND_REQUEST_UR_ADMISSION
+            } else {
+                STANDARD_UR_ADMISSION
+            },
+            kind.as_str(),
         )
     }
 
-    /// Encodes a closed-codec signing-round request without admitting it to
-    /// the global [`Message`] decoder.
+    /// Encodes an account in exactly one UR. The renderer separately checks
+    /// actual QR capacity at its error-correction level.
+    pub fn for_account(message: &Message) -> Result<Self, Error> {
+        if !matches!(message, Message::AccountExport(_)) {
+            return Err(Error::UnsupportedRequest);
+        }
+        let body = message.encode()?;
+        Ok(Self {
+            inner: None,
+            single: Some(encode_single_primary_fragment(&body, message.ur_type())?),
+            sensitive_primary: None,
+            fragment_count: 1,
+            emitted: 0,
+        })
+    }
+
+    /// Encodes a typed signing-round request.
     pub fn for_signing_round_request(
         request: &signing_round::SigningRoundRequest,
         fragment_data_bytes: usize,
@@ -1635,6 +1159,7 @@ impl UrFragmentEncoder {
             request.encode()?,
             fragment_data_bytes,
             SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            UrMessageType::RoundRequest.as_str(),
         )
     }
 
@@ -1642,6 +1167,7 @@ impl UrFragmentEncoder {
         envelope: Vec<u8>,
         fragment_data_bytes: usize,
         limits: UrAdmissionLimits,
+        ur_type: &'static str,
     ) -> Result<Self, Error> {
         if fragment_data_bytes == 0 || fragment_data_bytes > MAX_FRAGMENT_DATA_BYTES {
             return Err(Error::FragmentDataLimit(fragment_data_bytes));
@@ -1653,7 +1179,7 @@ impl UrFragmentEncoder {
         if bytes.len() <= fragment_data_bytes {
             return Ok(Self {
                 inner: None,
-                single: Some(ur::encode(&bytes, UR_TYPE)),
+                single: Some(ur::encode(&bytes, ur_type)),
                 sensitive_primary: None,
                 fragment_count: 1,
                 emitted: 0,
@@ -1664,7 +1190,7 @@ impl UrFragmentEncoder {
             return Err(Error::FragmentCountLimit(fragment_count as u32));
         }
         let inner =
-            ur::Encoder::new(&bytes, fragment_data_bytes, UR_TYPE).map_err(|_| Error::UrEncode)?;
+            ur::Encoder::new(&bytes, fragment_data_bytes, ur_type).map_err(|_| Error::UrEncode)?;
         if inner.fragment_count() != fragment_count {
             return Err(Error::UrEncode);
         }
@@ -1688,13 +1214,6 @@ impl UrFragmentEncoder {
     /// Zeroization bounds Rust-owned live buffers in this encoder. It cannot
     /// guarantee erasure of allocator, operating-system, or camera/display
     /// copies after a returned frame leaves this process boundary.
-    pub fn for_independent_spend_bundle_response(
-        response: &independent_spend_bundle::IndependentSpendBundleResponse,
-        fragment_data_bytes: usize,
-    ) -> Result<Self, Error> {
-        let envelope = independent_spend_bundle::encode_response_sensitive(response)?;
-        Self::from_sensitive_envelope(envelope, fragment_data_bytes)
-    }
 
     /// Encodes a closed-codec signing-round response as a zeroizing primary UR
     /// cycle without admitting it to the global [`Message`] decoder.
@@ -1703,19 +1222,25 @@ impl UrFragmentEncoder {
         fragment_data_bytes: usize,
     ) -> Result<Self, Error> {
         let envelope = signing_round::encode_response_sensitive(response)?;
-        Self::from_sensitive_envelope(envelope, fragment_data_bytes)
+        Self::from_sensitive_envelope(
+            envelope,
+            fragment_data_bytes,
+            UrMessageType::RoundResponse.as_str(),
+        )
     }
 
     fn from_sensitive_envelope(
         envelope: Zeroizing<Vec<u8>>,
         fragment_data_bytes: usize,
+        ur_type: &'static str,
     ) -> Result<Self, Error> {
         validate_fragment_data_bytes(fragment_data_bytes)?;
         if envelope.is_empty() || envelope.len() > MAX_ENVELOPE_BYTES {
             return Err(Error::EnvelopeTooLarge(envelope.len()));
         }
         let payload = encode_ur_bytes_payload_sensitive(&envelope)?;
-        let sensitive_primary = SensitivePrimaryEncoder::new(payload, fragment_data_bytes)?;
+        let sensitive_primary =
+            SensitivePrimaryEncoder::new(payload, fragment_data_bytes, ur_type)?;
         let fragment_count = sensitive_primary.fragment_count;
         Ok(Self {
             inner: None,
@@ -1765,6 +1290,7 @@ fn validate_fragment_data_bytes(fragment_data_bytes: usize) -> Result<(), Error>
 }
 
 struct SensitivePrimaryEncoder {
+    ur_type: &'static str,
     payload: Zeroizing<Vec<u8>>,
     fragment_count: usize,
     fragment_length: usize,
@@ -1774,7 +1300,11 @@ struct SensitivePrimaryEncoder {
 }
 
 impl SensitivePrimaryEncoder {
-    fn new(payload: Zeroizing<Vec<u8>>, fragment_data_bytes: usize) -> Result<Self, Error> {
+    fn new(
+        payload: Zeroizing<Vec<u8>>,
+        fragment_data_bytes: usize,
+        ur_type: &'static str,
+    ) -> Result<Self, Error> {
         if payload.is_empty() || payload.len() > MAX_UR_PAYLOAD_BYTES {
             return Err(Error::EnvelopeTooLarge(payload.len()));
         }
@@ -1786,6 +1316,7 @@ impl SensitivePrimaryEncoder {
         let message_length = u32::try_from(payload.len()).map_err(|_| Error::UrEncode)?;
         let checksum = Crc::<u32>::new(&CRC_32_ISO_HDLC).checksum(&payload);
         Ok(Self {
+            ur_type,
             payload,
             fragment_count,
             fragment_length,
@@ -1801,7 +1332,7 @@ impl SensitivePrimaryEncoder {
         }
         let sequence = self.emitted + 1;
         let fragment = if self.fragment_count == 1 {
-            encode_single_primary_fragment(&self.payload)?
+            encode_single_primary_fragment(&self.payload, self.ur_type)?
         } else {
             self.encode_multipart_primary_fragment(sequence)?
         };
@@ -1831,8 +1362,11 @@ impl SensitivePrimaryEncoder {
             self.checksum,
             &part,
         )?;
-        let prefix_len =
-            "ur:bytes/".len() + decimal_len(sequence) + 1 + decimal_len(sequence_count) + 1;
+        let prefix_len = (3 + self.ur_type.len() + 1)
+            + decimal_len(sequence)
+            + 1
+            + decimal_len(sequence_count)
+            + 1;
         let encoded_len = prefix_len
             .checked_add(bytewords_minimal_len(cbor.len())?)
             .ok_or(Error::UrEncode)?;
@@ -1840,16 +1374,19 @@ impl SensitivePrimaryEncoder {
             return Err(Error::UrFragmentTooLarge(encoded_len));
         }
         let mut result = sensitive::SensitiveString::with_capacity(encoded_len);
-        write!(&mut result, "ur:bytes/{sequence}-{sequence_count}/")
-            .map_err(|_| Error::UrEncode)?;
+        write!(
+            &mut result,
+            "ur:{}/{sequence}-{sequence_count}/",
+            self.ur_type
+        )
+        .map_err(|_| Error::UrEncode)?;
         append_minimal_bytewords(&mut result, &cbor)?;
         result.finish().map_err(|_| Error::UrEncode)
     }
 }
 
-fn encode_single_primary_fragment(payload: &[u8]) -> Result<String, Error> {
-    let encoded_len = "ur:bytes/"
-        .len()
+fn encode_single_primary_fragment(payload: &[u8], ur_type: &'static str) -> Result<String, Error> {
+    let encoded_len = (3 + ur_type.len() + 1)
         .checked_add(bytewords_minimal_len(payload.len())?)
         .ok_or(Error::UrEncode)?;
     if encoded_len > MAX_UR_FRAGMENT_BYTES {
@@ -1857,7 +1394,7 @@ fn encode_single_primary_fragment(payload: &[u8]) -> Result<String, Error> {
     }
     let mut result = sensitive::SensitiveString::with_capacity(encoded_len);
     result
-        .push_ascii(b"ur:bytes/")
+        .push_ascii(format!("ur:{ur_type}/").as_bytes())
         .map_err(|_| Error::UrEncode)?;
     append_minimal_bytewords(&mut result, payload)?;
     result.finish().map_err(|_| Error::UrEncode)
@@ -1920,18 +1457,10 @@ fn encode_fountain_part_to<W: minicbor::encode::Write>(
 }
 
 fn encode_ur_bytes_payload_sensitive(envelope: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
-    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
-    counter.bytes(envelope).map_err(|_| Error::CborEncode)?;
-    let measured = counter.into_writer().len();
-    if measured > MAX_UR_PAYLOAD_BYTES {
+    if envelope.len() > MAX_ENVELOPE_BYTES {
         return Err(Error::EnvelopeTooLarge(envelope.len()));
     }
-    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
-    encoder.bytes(envelope).map_err(|_| Error::CborEncode)?;
-    encoder
-        .into_writer()
-        .finish()
-        .map_err(|_| Error::CborEncode)
+    Ok(Zeroizing::new(envelope.to_vec()))
 }
 
 fn decimal_len(value: u32) -> usize {
@@ -2003,10 +1532,13 @@ pub enum ReceiveStatus {
 }
 
 pub struct UrReassembler {
+    requests_only: bool,
     inner: BoundedUrReassembler,
 }
 
 struct BoundedUrReassembler {
+    family: Option<UrMessageType>,
+    expected_family: Option<UrMessageType>,
     decoder: ur::Decoder,
     lifetime: ReassemblyLifetime,
     limits: UrAdmissionLimits,
@@ -2041,6 +1573,7 @@ impl UrReassembler {
     /// Creates a reassembler with the canonical 120-second timeout.
     pub fn new() -> Self {
         Self {
+            requests_only: false,
             inner: BoundedUrReassembler::new(ReassemblyLifetime::Timed, STANDARD_UR_ADMISSION),
         }
     }
@@ -2050,10 +1583,31 @@ impl UrReassembler {
     /// Clock-regression and resource-limit checks remain active.
     pub fn new_untimed() -> Self {
         Self {
+            requests_only: false,
             inner: BoundedUrReassembler::new(ReassemblyLifetime::Untimed, STANDARD_UR_ADMISSION),
         }
     }
 
+    pub fn new_for(kind: UrMessageType) -> Self {
+        let mut value = Self::new();
+        value.inner.expected_family = Some(kind);
+        value
+    }
+    pub fn new_untimed_for(kind: UrMessageType) -> Self {
+        let mut value = Self::new_untimed();
+        value.inner.expected_family = Some(kind);
+        value
+    }
+    pub fn new_requests() -> Self {
+        let mut value = Self::new();
+        value.requests_only = true;
+        value
+    }
+    pub fn new_untimed_requests() -> Self {
+        let mut value = Self::new_untimed();
+        value.requests_only = true;
+        value
+    }
     pub fn reset(&mut self) {
         self.inner.reset();
     }
@@ -2064,8 +1618,15 @@ impl UrReassembler {
     }
 
     pub fn receive(&mut self, fragment: &str, now: Duration) -> Result<ReceiveStatus, Error> {
+        let kind = ur_message_type(fragment);
+        if kind == UrMessageType::Unknown || (self.requests_only && !kind.is_request()) {
+            self.reset();
+            return Err(Error::UnsupportedRequest);
+        }
         self.inner
-            .receive(fragment, now, Message::decode)
+            .receive(fragment, now, |body| {
+                Message::decode_for_ur_type(kind.as_str(), body)
+            })
             .map(|status| match status {
                 BoundedReceiveStatus::Incomplete {
                     unique_fragments,
@@ -2089,6 +1650,8 @@ impl UrReassembler {
 impl BoundedUrReassembler {
     fn new(lifetime: ReassemblyLifetime, limits: UrAdmissionLimits) -> Self {
         Self {
+            family: None,
+            expected_family: None,
             decoder: ur::Decoder::default(),
             lifetime,
             limits,
@@ -2102,8 +1665,14 @@ impl BoundedUrReassembler {
         }
     }
 
+    fn with_family(mut self, family: UrMessageType) -> Self {
+        self.expected_family = Some(family);
+        self
+    }
     fn reset(&mut self) {
+        let expected = self.expected_family;
         *self = Self::new(self.lifetime, self.limits);
+        self.expected_family = expected;
     }
 
     fn receive<T>(
@@ -2125,6 +1694,25 @@ impl BoundedUrReassembler {
         now: Duration,
         decode: impl FnOnce(&[u8]) -> Result<T, Error>,
     ) -> Result<BoundedReceiveStatus<T>, Error> {
+        let family = ur_message_type(fragment);
+        if family == UrMessageType::Unknown {
+            return Err(Error::UnsupportedRequest);
+        }
+        if self
+            .expected_family
+            .is_some_and(|expected| expected != family)
+        {
+            return Err(Error::UnsupportedRequest);
+        }
+        if self.family.is_some_and(|active| active != family) {
+            return Err(Error::MixedSession);
+        }
+        if self.family.is_none() {
+            if family == UrMessageType::RoundRequest {
+                self.limits = SIGNING_ROUND_REQUEST_UR_ADMISSION;
+            }
+            self.family = Some(family);
+        }
         if self.last_observed_at.is_some_and(|last| now < last) {
             return Err(Error::ClockWentBackwards);
         }
@@ -2227,9 +1815,12 @@ fn preflight(fragment: &str, max_source_parts: u32) -> Result<Preflight, Error> 
     if !fragment.is_ascii() {
         return Err(Error::InvalidUrFraming);
     }
-    let rest = fragment
-        .strip_prefix("ur:bytes/")
-        .ok_or(Error::InvalidUrType)?;
+    let kind = ur_message_type(fragment);
+    if kind == UrMessageType::Unknown {
+        return Err(Error::UnsupportedRequest);
+    }
+    let prefix = format!("ur:{}/", kind.as_str());
+    let rest = fragment.strip_prefix(&prefix).ok_or(Error::InvalidUrType)?;
     let pieces: Vec<&str> = rest.split('/').collect();
     if pieces.len() == 1 {
         let (kind, bytes) = ur::decode(fragment).map_err(|_| Error::InvalidUrFraming)?;
@@ -2335,34 +1926,20 @@ fn encode_fountain_part(
 }
 
 fn encode_ur_bytes_payload(envelope: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut encoder = minicbor::Encoder::new(Vec::new());
-    encoder.bytes(envelope).map_err(|_| Error::CborEncode)?;
-    let bytes = encoder.into_writer();
-    if bytes.len() > MAX_UR_PAYLOAD_BYTES {
+    if envelope.len() > MAX_ENVELOPE_BYTES {
         return Err(Error::EnvelopeTooLarge(envelope.len()));
     }
-    Ok(bytes)
+    Ok(envelope.to_vec())
 }
 
 fn decode_ur_bytes_payload<T>(
     bytes: &[u8],
     decode: impl FnOnce(&[u8]) -> Result<T, Error>,
 ) -> Result<T, Error> {
-    if bytes.len() > MAX_UR_PAYLOAD_BYTES {
+    if bytes.len() > MAX_ENVELOPE_BYTES {
         return Err(Error::EnvelopeTooLarge(bytes.len()));
     }
-    let mut decoder = minicbor::Decoder::new(bytes);
-    let envelope = decoder.bytes().map_err(|_| Error::InvalidUrBytesCbor)?;
-    if decoder.position() != bytes.len() {
-        return Err(Error::InvalidUrBytesCbor);
-    }
-    if envelope.len() > MAX_ENVELOPE_BYTES {
-        return Err(Error::EnvelopeTooLarge(envelope.len()));
-    }
-    if encode_ur_bytes_payload(envelope)?.as_slice() != bytes {
-        return Err(Error::NonCanonicalCbor);
-    }
-    decode(envelope)
+    decode(bytes)
 }
 
 fn parse_canonical_u32(value: &str) -> Result<u32, Error> {
@@ -2379,6 +1956,9 @@ pub enum Error {
     InvalidSigningRound(&'static str),
     InvalidTransparentOperation(&'static str),
     UnsupportedVersion(u8),
+    InvalidAccountIndex(u32),
+    UnsupportedRequest,
+    ResourceLimit,
     UnsupportedMessageKind(u8),
     UnsupportedNetwork(u8),
     UnsupportedPool(u8),
