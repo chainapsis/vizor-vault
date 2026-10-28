@@ -779,7 +779,7 @@ pub(crate) mod tests {
         let index_bytes = fs::read(approved_root.join("INDEX.json")).unwrap();
         assert_eq!(
             hex_sha256(&index_bytes),
-            "8adaf1578a2c2239c9f27ac74e1ea3f1c8e3577b82a181cf249b7365fa6c7096"
+            "a28939f92ceeec1818a2ebce47373d95504e4092b1ca47b7149f0858d8609f59"
         );
         let index: Value = serde_json::from_slice(&index_bytes).unwrap();
         assert_eq!(

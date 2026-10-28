@@ -936,28 +936,28 @@ mod tests {
             name: "direct-canonical",
             nodes: 1,
             edges: 0,
-            manifest_digest: "139c7a67347a3c22bae35f4e56889e2e5addea0771ee093c57538b8adab5c948",
+            manifest_digest: "f355257f04294764a57ddd271b705906ec010fb9febf9501a0242ea3d743bf1c",
             partitions: &[(0, 1)],
         },
         C2Shape {
             name: "consolidation",
             nodes: 3,
             edges: 2,
-            manifest_digest: "3d6f1c5da1c13606f794d1e122f051fadee6249de223c58bc851a2a2e952aadb",
+            manifest_digest: "9911d5677963560173aa59c006b8c91b762419f222749a231b561ffcd4b616d5",
             partitions: &[(0, 1), (1, 3)],
         },
         C2Shape {
             name: "fanout",
             nodes: 15,
             edges: 14,
-            manifest_digest: "ceaae7177bb714f509f057461d65d6b3849c0006ca3b37b39ace4e89f6b59dcf",
+            manifest_digest: "2fadaabbb875edecfc37fba9b35092183b0cb009a553cf0091269308488ddd63",
             partitions: &[(0, 8), (8, 15)],
         },
         C2Shape {
             name: "multi-stage",
             nodes: 61,
             edges: 60,
-            manifest_digest: "92112360bfe66c4b303e535cb6257845180aed9730cff2e36d6cb27f369d343c",
+            manifest_digest: "b12c3e777928dd440cd563d7039ad5e9c5e2cffed9f086f44f4638333c1d7370",
             partitions: &[
                 (0, 2),
                 (2, 4),
@@ -1129,7 +1129,7 @@ mod tests {
         let original = prefix.digest;
         assert_eq!(
             hex(&original),
-            "40c1e203238b2e929d74d8f7493f70722ead7475a1ac2bb41f01c31f5c32e810",
+            "72a969e9cfbe6d1917fdc8eb2cce10c9feee1780b4e4e5d5095879506401576c",
             "allocation-free ordering must preserve the stable-sort canonical bytes"
         );
         prefix.members.reverse();

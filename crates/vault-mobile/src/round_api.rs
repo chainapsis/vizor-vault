@@ -6808,6 +6808,27 @@ mod tests {
             intermediate.value_zat(),
             requests.fixture.ephemeral_value_zat
         );
+        if let Some(path) = std::env::var_os("VAULT_OWNED_TRANSPARENT_ROUND_REVIEW_EXPORT_PATH") {
+            let path = std::path::PathBuf::from(path);
+            std::fs::write(&path, second_review.review_json()).unwrap();
+            std::fs::write(
+                path.with_extension("request.cbor"),
+                second_request.encode().unwrap(),
+            )
+            .unwrap();
+            let pairing = viewing_api::snapshot()
+                .unwrap()
+                .identity
+                .account_pairing_envelope()
+                .unwrap();
+            std::fs::write(
+                path.with_extension("pairing.cbor"),
+                vault_protocol::Message::AccountPairingEnvelopeV1(Box::new(pairing))
+                    .encode()
+                    .unwrap(),
+            )
+            .unwrap();
+        }
         let second_binding = second_review.review_binding();
         let second_child_hashes = reviewed_child_hashes(second_review.review_payload());
         let second_approved = reviewing_owner_binding(second.review());

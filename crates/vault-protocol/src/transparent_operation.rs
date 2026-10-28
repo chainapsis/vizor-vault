@@ -22,7 +22,7 @@ pub struct OperationContextCommitment(pub [u8; 32]);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OperationDigest(pub [u8; 32]);
 
-/// Binds policy-enabled public context on the same account's single Connect QR.
+/// Binds the exact canonical public context on the account's single Connect QR.
 pub fn compute_operation_context_commitment(
     pairing: &AccountPairingEnvelopeV1,
 ) -> Result<OperationContextCommitment, Error> {

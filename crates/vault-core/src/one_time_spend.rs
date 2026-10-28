@@ -821,6 +821,23 @@ mod tests {
                 context,
             )
             .unwrap();
+            let original_bytes = std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../vault-mobile/test-fixtures")
+                    .join(format!("one-time-mixed-request.direct-{suffix}.cbor")),
+            )
+            .unwrap();
+            let vault_protocol::Message::TransparentOperationRequest(original) =
+                vault_protocol::Message::decode(&original_bytes).unwrap()
+            else {
+                panic!("direct public source request")
+            };
+            assert_eq!(request.operation_id, original.operation_id);
+            assert_eq!(request.network, original.network);
+            assert_eq!(request.account_commitment, original.account_commitment);
+            assert_eq!(request.transactions, original.transactions);
+            assert_eq!(request.edge, original.edge);
+            assert_eq!(request.tex_recipient, original.tex_recipient);
             if let Some(path) = std::env::var_os("VAULT_OTIVK_REQUEST_EXPORT_PATH") {
                 let path =
                     std::path::PathBuf::from(path).with_extension(format!("direct-{suffix}.cbor"));

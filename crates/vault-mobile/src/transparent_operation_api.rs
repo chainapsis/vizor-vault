@@ -295,6 +295,99 @@ mod tests {
     }
 
     #[test]
+    fn removed_feature_contexts_refuse_before_review_or_signing_lease() {
+        use sha2::{Digest, Sha256};
+
+        let _global = crate::global_c_abi_test_guard();
+        let material = material();
+        let words = material.word_indices().unwrap();
+        let canonical = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap();
+        let payload = Zeroizing::new(canonical.protected_payload().unwrap().to_vec());
+        crate::install_viewing_for_test(payload.as_slice());
+        let generation = [1u8; 32];
+        let switch =
+            unsafe { crate::vault_network_switch_begin(2, generation.as_ptr(), generation.len()) };
+        assert_eq!(switch.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            unsafe {
+                crate::vault_network_switch_prepare(switch.token, payload.as_ptr(), payload.len())
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_network_switch_commit(switch.token),
+            VaultNativeStatus::Ok
+        );
+        reset();
+        let network = NetworkId::Testnet;
+        let original = request(&material);
+        let pairing = viewing_api::snapshot()
+            .unwrap()
+            .identity
+            .account_pairing_envelope()
+            .unwrap();
+        let current_context = pairing.operation_context_commitment().unwrap();
+        for removed_word in [7, 23] {
+            // Explicit negative vectors only: restore the removed slot and its
+            // historical full-context hash, without a compatibility decoder.
+            let mut old_account = Message::AccountExport(pairing.base_account.clone())
+                .encode()
+                .unwrap();
+            assert_eq!(old_account[0], 0x87);
+            old_account[0] = 0x88;
+            let slot = old_account.len() - 34;
+            assert_eq!(&old_account[slot..slot + 2], &[0x58, 0x20]);
+            old_account.insert(slot, removed_word);
+            let length = u16::try_from(old_account.len()).unwrap();
+            assert!(length > 255);
+            let mut old_pairing = vec![0x83, 1, 9, 0x59];
+            old_pairing.extend_from_slice(&length.to_be_bytes());
+            old_pairing.extend_from_slice(&old_account);
+            assert!(Message::decode(&old_pairing).is_err());
+            let mut hash = Sha256::new();
+            hash.update(b"zcash-offline-signer/account-operation-context/v1\0");
+            hash.update(&old_pairing);
+            let stale_context = vault_protocol::OperationContextCommitment(hash.finalize().into());
+            assert_ne!(stale_context, current_context);
+            for enabled in [0, 1] {
+                assert_eq!(
+                    crate::vault_one_time_address_verification_policy_set(enabled),
+                    VaultNativeStatus::Ok
+                );
+                let request = TransparentOperationRequest::new(
+                    original.operation_id,
+                    network,
+                    pairing.base_account.account_commitment,
+                    stale_context,
+                    original.transactions.clone(),
+                    original.edge,
+                    original.tex_recipient.clone(),
+                )
+                .unwrap();
+                let handle = scan(&request);
+                assert_eq!(
+                    review(handle, payload.as_slice()),
+                    Err(VaultNativeStatus::BindingMismatch)
+                );
+                assert_eq!(vault_request_profile(handle), 0);
+                native_api::with_owner(|owner| assert!(matches!(owner.state, SessionState::Idle)))
+                    .unwrap();
+                let begin = vault_native_begin_transparent_operation(
+                    VaultNativeTransparentOperationBinding {
+                        handle,
+                        operation_digest: request.operation_digest.0,
+                        review_hash: [0; 32],
+                    },
+                );
+                assert_eq!(begin.status, VaultNativeStatus::InvalidHandle);
+            }
+        }
+    }
+
+    #[test]
     fn one_time_policy_standard_direct_current_context_preserves_real_signing() {
         let _global = crate::global_c_abi_test_guard();
         // Select Testnet by deriving this same canonical public custody record.
@@ -327,25 +420,19 @@ mod tests {
                 crate::vault_one_time_address_verification_policy_set(local),
                 VaultNativeStatus::Ok
             );
-            let original = request(&material);
+            let request = request(&material);
             let context = viewing_api::snapshot()
                 .unwrap()
                 .identity
                 .transparent_operation()
                 .clone();
-            let request = TransparentOperationRequest::new(
-                original.operation_id,
-                original.network,
-                original.account_commitment,
+            assert_eq!(
+                request.context_commitment,
                 context
                     .paired_account()
                     .operation_context_commitment()
-                    .unwrap(),
-                original.transactions.clone(),
-                original.edge,
-                original.tex_recipient.clone(),
-            )
-            .unwrap();
+                    .unwrap()
+            );
             let handle = scan(&request);
             let reviewed = review(handle, &payload).unwrap();
             let approved = vault_native_begin_transparent_operation(binding(&reviewed));
@@ -430,26 +517,19 @@ mod tests {
         .unwrap() else {
             panic!("public direct one-time operation")
         };
-        let original = request;
 
         let context = viewing_api::snapshot()
             .unwrap()
             .identity
             .transparent_operation()
             .clone();
-        let request = TransparentOperationRequest::new(
-            original.operation_id,
-            original.network,
-            original.account_commitment,
+        assert_eq!(
+            request.context_commitment,
             context
                 .paired_account()
                 .operation_context_commitment()
-                .unwrap(),
-            original.transactions.clone(),
-            original.edge,
-            original.tex_recipient.clone(),
-        )
-        .unwrap();
+                .unwrap()
+        );
         let handle = scan(&request);
         let reviewed = review(handle, &payload).unwrap();
         let approved = vault_native_begin_transparent_operation(binding(&reviewed));
