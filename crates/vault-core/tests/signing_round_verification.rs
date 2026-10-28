@@ -76,7 +76,7 @@ fn read(path: impl AsRef<Path>) -> Vec<u8> {
 fn account_export(case: &Path) -> AccountExport {
     let Message::AccountExport(export) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
-        &read(case.join("account-pairing.cbor")),
+        &read(case.join("account-export.cbor")),
     )
     .expect("canonical account export") else {
         panic!("account export fixture kind");
@@ -369,7 +369,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     )
     .unwrap();
     let mut items = clone_response_items(&response);
-    items[0].response_mut().signatures[0].action_index = 1;
+    items[0].response_mut().signatures[0].action_index ^= 1;
     let wrong_coordinate = SigningRoundResponse::new(
         &request,
         expected_review,
@@ -393,8 +393,12 @@ fn response_mutations_reach_the_intended_verification_layer() {
     .unwrap();
     let mut items = clone_response_items(&response);
     let mut extra = items[0].response.signatures[0].clone();
-    extra.action_index = 1;
+    extra.action_index ^= 1;
     items[0].response_mut().signatures.push(extra.clone());
+    items[0]
+        .response_mut()
+        .signatures
+        .sort_by_key(|signature| signature.action_index);
     let extra_coordinate = SigningRoundResponse::new(
         &request,
         expected_review,
@@ -424,6 +428,10 @@ fn response_mutations_reach_the_intended_verification_layer() {
 
     let mut items = clone_response_items(&response);
     items[0].response_mut().signatures.push(extra);
+    items[0]
+        .response_mut()
+        .signatures
+        .sort_by_key(|signature| signature.action_index);
     items[0].response_mut().signatures.reverse();
     assert!(matches!(
         SigningRoundResponse::new(
@@ -1111,19 +1119,19 @@ fn verify_inventory() {
     );
     assert_eq!(
         provenance["captureHeadBeforeCases"],
-        provenance["acceptedBase"]
+        "a68bad4cc34a8eb24d33cded815b91e167b723ad"
     );
     assert_eq!(
         provenance["captureHeadAfterCasesBeforeProvenancePublication"],
-        provenance["acceptedBase"]
+        "a68bad4cc34a8eb24d33cded815b91e167b723ad"
     );
     assert_eq!(
         provenance["cargoLockSha256"].as_str(),
-        Some("20820fd7114587869a51da8fd04becf4505d5e20323c2596ff7bc250cd338da0")
+        Some("ab41800375a34cc59c8e4fad39e2f872750c17e9ee0cee6e7db0b4a3ce59850a")
     );
     assert_eq!(
         provenance["sourceClosureDigest"].as_str(),
-        Some("4aab19f5af0751adfdc5addf811597238d8261285f15855f64668005455700aa")
+        Some("6c967fbd46eaa71023c9eff195887dc1ff2c8caecd3aab9309de670c034f7909")
     );
     assert_eq!(
         provenance["sourceClosureBinding"]["kind"].as_str(),
@@ -1136,12 +1144,16 @@ fn verify_inventory() {
     assert_eq!(
         provenance["intendedReleaseCommand"].as_str(),
         Some(
-            "cargo run --locked --offline -p seal-test-host --bin generate_signing_round_verification_fixture"
+            "cargo run --locked --offline -p vault-test-host --bin generate_signing_round_verification_fixture"
         )
     );
     assert_eq!(
         provenance["actualInvocation"],
-        serde_json::json!(["target/debug/generate_signing_round_verification_fixture"])
+        serde_json::json!([
+            "artifacts/cargo-target-v1-host-compile/debug/generate_protocol_v1_fixtures",
+            "/Users/rowan/keplr-workspace/vizor-vault-protocol-v1-fixtures-20261028",
+            "/Users/rowan/keplr-workspace/vizor-vault-protocol-v1-fixtures-20261028/artifacts/protocol-v1-fixtures-20261028"
+        ])
     );
     let expected_cases = [
         "testnet/base-ordinary-ironwood",
@@ -1176,7 +1188,7 @@ fn verify_inventory() {
         })
         .collect::<BTreeSet<_>>();
     for required in [
-        ("account-pairing.cbor", "exact_bytes"),
+        ("account-export.cbor", "exact_bytes"),
         ("manifest.cbor", "exact_bytes"),
         ("manifest.cbor", "randomized_bound_and_verified"),
         ("members/*-original.pczt", "randomized_bound_and_verified"),
@@ -1196,24 +1208,24 @@ fn verify_inventory() {
     let source_manifest = provenance["sourceManifest"].as_array().unwrap();
     let expected_sources = [
         (
-            "crates/seal-test-host/src/lib.rs",
-            2516,
-            "b43866bb2d4f514b9579850bf9ba7ada2c03e01347f028059d48903abe7f4bea",
+            "crates/vault-test-host/src/lib.rs",
+            2581,
+            "d30f62cec6aba0ee3eca8969e369e188ad7a07349509e1de9ccf369395dc927d",
         ),
         (
-            "crates/seal-test-host/src/signing_round_verification_fixture.rs",
-            72415,
-            "0d9c0d2bc784fc40bb06af4d125d3d4cb9b3d21ff976235390a539bbe0133fb9",
+            "crates/vault-test-host/src/signing_round_verification_fixture.rs",
+            85047,
+            "20fc35f5de4fe03f4ca571966b834da9191507693929ce9ed5acce9ffdfdbd07",
         ),
         (
-            "crates/seal-test-host/src/bin/generate_signing_round_verification_fixture.rs",
-            522,
-            "25b60089d437a633d5e1bb5ad90ca1b52ac047cdf4422ca09af949d4be245967",
+            "crates/vault-test-host/src/bin/generate_signing_round_verification_fixture.rs",
+            523,
+            "cdf2279b6523112274208b55185b717489b285cb0cd8f4ea7a9ae34ff9dc100f",
         ),
         (
-            "crates/seal-test-host/tests/signing_round_verification_fixture.rs",
-            10862,
-            "d5e0d8c0ff88d65a82787d8605ff4113e303cb818236052ae36a9bb759163af1",
+            "crates/vault-test-host/tests/signing_round_verification_fixture.rs",
+            10866,
+            "4d7de38e27161b624b98ddccf3eca43b805c882162f4044d8fd81e747b455af2",
         ),
     ];
     assert_eq!(source_manifest.len(), expected_sources.len());
@@ -1241,7 +1253,7 @@ fn verify_inventory() {
         let bytes = read(root.join(relative));
         assert_eq!(descriptor["bytes"], bytes.len());
         assert_eq!(descriptor["sha256"], hex(&Sha256::digest(&bytes)));
-        let expected_class = if relative.ends_with("account-pairing.cbor") {
+        let expected_class = if relative.ends_with("account-export.cbor") {
             "exact_bytes"
         } else {
             "randomized_bound_and_verified"
