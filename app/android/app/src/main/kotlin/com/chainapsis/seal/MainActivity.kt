@@ -365,19 +365,29 @@ open class MainActivity : FlutterActivity() {
         SystemVaultScheduler(),
         object : UnifiedScanNative {
             override fun begin() = rustAdmission.transition { NativeBridge.unifiedScanBegin() }
+            override fun messageType(fragment: ByteArray) = NativeBridge.urMessageType(fragment)
             override fun classifyAddress(address: ByteArray) = rustAdmission.transition { NativeBridge.classifyAddressCandidate(address) }
             override fun selectedNetwork() = rustAdmission.transition { NativeBridge.signerNetwork() }
             override fun adoptAddress(neutral: ByteArray, address: ByteArray) = rustAdmission.transition { NativeBridge.unifiedScanAdoptAddress(neutral, address) }
+            override fun adoptSpend(neutral: ByteArray, fragment: ByteArray) = rustAdmission.transition { NativeBridge.unifiedScanAdoptSpend(neutral, fragment) }
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray) = rustAdmission.transition { NativeBridge.unifiedScanAdoptRound(neutral, fragment) }
             override fun cancel(neutral: ByteArray) = rustAdmission.transition { NativeBridge.cancelNativeHandle(neutral) }
         },
         object : UnifiedScanTarget {
-            override fun request(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
+            override fun spend(id: String, first: UnifiedSpendAdoption, capture: ScanCaptureRecord,
+                activate: Boolean): Result<Map<String, Any?>> = rustAdmission.transition {
+                sharedSpends.adoptUnifiedSpend(id, first, capture, activate).map { adopted ->
+                    mapOf("version" to 1, "id" to id, "handle" to adopted.handle, "phase" to "scanning",
+                        "lifetime" to (adopted.lifetime.channelValue(SystemClock.elapsedRealtime()) ?: throw VaultFailure(VaultFailureCode.EXPIRED)),
+                        "stagedFinalCandidate" to false, "signingRound" to false)
+                }
+            }
+            override fun round(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
                 activate: Boolean): Result<Map<String, Any?>> = rustAdmission.transition {
                 sharedSpends.adoptUnifiedRound(id, round, capture, activate).map { adopted ->
                     mapOf("version" to 1, "id" to id, "handle" to adopted.handle, "phase" to "scanning",
                         "lifetime" to (adopted.lifetime.channelValue(SystemClock.elapsedRealtime()) ?: throw VaultFailure(VaultFailureCode.EXPIRED)),
-                        "stagedFinalCandidate" to false)
+                        "stagedFinalCandidate" to false, "signingRound" to true)
                 }
             }
             override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray,
@@ -388,16 +398,21 @@ open class MainActivity : FlutterActivity() {
                 }
             }
             override fun current(id: String, selection: String, handle: String) = when (selection) {
-                "request" -> sharedSpends.ownsUnifiedRound(id, handle)
+                "request" -> sharedSpends.ownsUnifiedRound(id, handle) || sharedSpends.ownsUnifiedSpend(id, handle)
                 "address" -> addressScans.owns(id, handle)
                 else -> false
             }
             override fun cameraStopped(id: String, handle: String) = rustAdmission.transition {
-                sharedSpends.ownsUnifiedRound(id, handle) && sharedSpends.cameraStopped(handle)
+                (sharedSpends.ownsUnifiedRound(id, handle) || sharedSpends.ownsUnifiedSpend(id, handle)) &&
+                    sharedSpends.cameraStopped(handle)
             }
             override fun cancel(id: String, selection: String, handle: String?, completion: (Result<Unit>) -> Unit) {
                 if (handle == null || !current(id, selection, handle)) { completion(Result.success(Unit)); return }
-                if (selection == "request") sharedSpends.terminateRound(id) { completion(it.map { Unit }) }
+                if (selection == "request" && sharedSpends.ownsUnifiedRound(id, handle)) {
+                    sharedSpends.terminateRound(id) { completion(it.map { Unit }) }
+                } else if (selection == "request") {
+                    sharedSpends.cancelUnifiedSpend(id, handle, completion)
+                }
                 else addressScans.cancelAndDrain(id, completion)
             }
             override fun hidden(id: String, selection: String, completion: (Result<Unit>) -> Unit) {
@@ -709,6 +724,7 @@ open class MainActivity : FlutterActivity() {
                     "version" to 1, "id" to id, "handle" to started.handle,
                     "phase" to "scanning", "lifetime" to lifetime,
                     "stagedFinalCandidate" to started.stagedFinalCandidate,
+                    "signingRound" to true,
                 )) },
                 failed = { code ->
                     val deliver = { result.success(sharedSpendError(id, code.name.lowercase(java.util.Locale.ROOT))) }
@@ -727,19 +743,26 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun handleRoundCall(call: MethodCall, result: MethodChannel.Result): Boolean {
-        val methods = setOf("startSigningScan", "acknowledgeSigningScanHidden", "concealSharedSpendResponse",
-            "redisplaySharedSpendResponse", "cancelSharedSpendReview", "terminateSigningOperation")
         val source = call.arguments as? Map<*, *>
         val id = source?.let { VaultReviewScanRequest.parse(mapOf("version" to it["version"], "id" to it["id"])) }
         val round = id != null && sharedSpends.ownsRound(id)
-        val selected = call.method in methods ||
-            call.method == "finishSharedSpend" && (source?.containsKey("reviewId") == true || round) ||
-            call.method == "cancelSigningScan" && (source?.containsKey("handle") == true || round)
+        val handle = source?.get("handle") as? String
+        val selected = when (call.method) {
+            "startSigningScan" -> true
+            "acknowledgeSigningScanHidden" -> round ||
+                (id != null && handle != null && sharedSpends.ownsUnifiedRound(id, handle))
+            "concealSharedSpendResponse", "redisplaySharedSpendResponse",
+            "cancelSharedSpendReview", "terminateSigningOperation" -> round
+            "finishSharedSpend" -> round
+            "cancelSigningScan" -> round ||
+                (id != null && handle != null && sharedSpends.ownsUnifiedRound(id, handle))
+            else -> false
+        }
         if (!selected) return false
         fun invalid() = result.error("invalid_argument", "Invalid signing request.", null)
         fun failed(error: Throwable) {
             val code = (error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
-            result.error("vault_${code.name.lowercase(java.util.Locale.ROOT)}", "The signing request did not complete.",
+            result.error(vaultChannelCode(code), vaultChannelMessage(code, "The signing request did not complete."),
                 (error as? VaultFailure)?.diagnostic?.wire())
         }
         fun reply(value: Map<String, Any?>) {
@@ -903,7 +926,7 @@ open class MainActivity : FlutterActivity() {
                 is VaultBeginRejection -> failure.code
                 else -> VaultFailureCode.STORAGE
             }
-            result.error(vaultChannelCode(code), "Scan did not complete.", null)
+            result.error(vaultChannelCode(code), vaultChannelMessage(code, "Scan did not complete."), null)
         }
         fun deliver(outcome: Result<Map<String, Any?>>) {
             outcome.fold({ value ->
@@ -1369,14 +1392,29 @@ open class MainActivity : FlutterActivity() {
                         ) }
                     }
                     "acknowledgeSigningScanHidden" -> {
-                        val id = VaultReviewScanRequest.parse(call.arguments)
-                        if (id == null) result.error("invalid_argument", "Invalid hidden acknowledgement.", null)
-                        else if (!sharedSpends.acknowledgeCaptureHidden(id)) {
+                        val source = call.arguments as? Map<*, *>
+                        val id = source?.takeIf {
+                            it.keys == setOf("version", "id") || it.keys == setOf("version", "id", "handle")
+                        }?.let { VaultReviewScanRequest.parse(mapOf("version" to it["version"], "id" to it["id"])) }
+                        val rawHandle = source?.get("handle")
+                        val handle = rawHandle as? String
+                        if (id == null || (rawHandle != null && (handle == null ||
+                                !CameraFramePolicy.isValidHandle(handle) || !sharedSpends.ownsUnifiedSpend(id, handle)))) {
+                            result.error("invalid_argument", "Invalid hidden acknowledgement.", null)
+                        }
+                        else if (!sharedSpends.acknowledgeCaptureHidden(id) { reviewed -> reviewed.fold(
+                            result::success,
+                            { failure ->
+                                val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+                                result.error(vaultChannelCode(code),
+                                    vaultChannelMessage(code, "The signing request did not complete."), null)
+                            },
+                        ) }) {
                             result.success(mapOf(
                                 "version" to 1, "kind" to "sharedSpend", "id" to id,
                                 "phase" to "error", "result" to mapOf("code" to "cancelled"),
                             ))
-                        } else result.success(mapOf("version" to 1, "id" to id, "phase" to "reviewing"))
+                        }
                     }
                     "sharedSpendResponseFrame" -> {
                         val source = call.arguments as? Map<*, *>
@@ -1413,8 +1451,16 @@ open class MainActivity : FlutterActivity() {
                         ))
                     }
                     "cancelSigningScan" -> {
-                        val id = VaultReviewScanRequest.parse(call.arguments)
-                        if (id == null) result.error("invalid_argument", "Invalid signing cancellation.", null)
+                        val source = call.arguments as? Map<*, *>
+                        val id = source?.takeIf {
+                            it.keys == setOf("version", "id") || it.keys == setOf("version", "id", "handle")
+                        }?.let { VaultReviewScanRequest.parse(mapOf("version" to it["version"], "id" to it["id"])) }
+                        val rawHandle = source?.get("handle")
+                        val handle = rawHandle as? String
+                        if (id == null || (rawHandle != null && (handle == null ||
+                                !CameraFramePolicy.isValidHandle(handle) || !sharedSpends.ownsUnifiedSpend(id, handle)))) {
+                            result.error("invalid_argument", "Invalid signing cancellation.", null)
+                        }
                         else {
                             val ownedDisplay = sharedSpends.displayId(id)
                             val cancelled = sharedSpends.cancel(id)
@@ -1905,10 +1951,10 @@ open class MainActivity : FlutterActivity() {
             failed(VaultFailureCode.CANCELLED)
             return
         }
-        nativeVault.exportPairingContext(id) { completion ->
+        nativeVault.exportAccount(id) { completion ->
             val failure = completion.exceptionOrNull()
-            if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@exportPairingContext }
-            if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@exportPairingContext }
+            if (failure != null) { failed((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE); return@exportAccount }
+            if (accountRevealId != id) { failed(VaultFailureCode.CANCELLED); return@exportAccount }
             val accepted = completion.getOrThrow()
             val lifetime = accepted.second
             val display = runCatching {
@@ -1918,7 +1964,7 @@ open class MainActivity : FlutterActivity() {
             }
             if (display.isFailure) {
                 nativeVault.cancel { cleanup -> failed(if (cleanup.isFailure) VaultFailureCode.STORAGE else (display.exceptionOrNull() as? VaultFailure)?.code ?: VaultFailureCode.NATIVE) }
-                return@exportPairingContext
+                return@exportAccount
             }
             publishAccountDisplayAfterRetirement(
                 nativeDisplay = display.getOrThrow(),
@@ -2638,7 +2684,17 @@ open class MainActivity : FlutterActivity() {
         VaultFailureCode.AUTHENTICATION_REQUIRED -> "vault_authentication_required"
         VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED -> "one_time_address_verification_disabled"
         VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE -> "one_time_address_verification_setting_unavailable"
+        VaultFailureCode.UNSUPPORTED_REQUEST -> "vault_unsupported_request"
+        VaultFailureCode.UNSUPPORTED_VERSION -> "vault_unsupported_version"
         else -> "vault_${code.name.lowercase(java.util.Locale.ROOT)}"
+    }
+
+    private fun vaultChannelMessage(code: VaultFailureCode, fallback: String): String = when (code) {
+        VaultFailureCode.UNSUPPORTED_REQUEST ->
+            "Vizor Vault cannot read this request type. Update Vizor Vault, then scan a new request."
+        VaultFailureCode.UNSUPPORTED_VERSION ->
+            "Vizor Vault cannot read this request version. Update Vizor Vault, then scan a new request."
+        else -> fallback
     }
 
     private fun randomPrivateId(): String = ByteArray(32).also(SecureRandom()::nextBytes)

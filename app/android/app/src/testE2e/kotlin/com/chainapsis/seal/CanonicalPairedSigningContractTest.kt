@@ -31,9 +31,9 @@ class CanonicalPairedSigningContractTest {
     @Test
     fun `primary cycle requires one exact ordered multipart pass`() {
         val frames = listOf(
-            "ur:bytes/1-3/lpadamcs",
-            "ur:bytes/2-3/oeadgdst",
-            "ur:bytes/3-3/axhdclao",
+            "ur:test-request/1-3/lpadamcs",
+            "ur:test-request/2-3/oeadgdst",
+            "ur:test-request/3-3/axhdclao",
         )
         assertEquals(frames, CanonicalPairedSigningContract.validatePrimaryCycle(frames))
         assertThrows(IllegalArgumentException::class.java) {
@@ -44,7 +44,7 @@ class CanonicalPairedSigningContractTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             CanonicalPairedSigningContract.validatePrimaryCycle(
-                listOf("ur:bytes/1-4/lpadamcs", "ur:bytes/2-4/oeadgdst"),
+                listOf("ur:test-request/1-4/lpadamcs", "ur:test-request/2-4/oeadgdst"),
             )
         }
         assertThrows(IllegalStateException::class.java) {
@@ -54,7 +54,7 @@ class CanonicalPairedSigningContractTest {
 
     @Test
     fun `frame-cycle hash binds order and framing`() {
-        val frames = listOf("ur:bytes/1-2/lpadamcs", "ur:bytes/2-2/oeadgdst")
+        val frames = listOf("ur:test-request/1-2/lpadamcs", "ur:test-request/2-2/oeadgdst")
         assertEquals(
             CanonicalPairedSigningContract.sha256(
                 "${frames[0]}\n${frames[1]}\n".encodeToByteArray(),

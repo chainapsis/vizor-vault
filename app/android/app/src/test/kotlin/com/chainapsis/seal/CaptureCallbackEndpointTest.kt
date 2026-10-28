@@ -81,6 +81,7 @@ class CaptureCallbackEndpointTest {
             1,
             2,
             AndroidQrLifetime.Untimed,
+            SelectedScanTransportBounds.SPEND,
         )
         assertFalse(endpoint.rebindConsumerEpoch(2, 3))
         assertTrue(endpoint.rebindConsumerEpoch(1, selected.consumerEpoch))

@@ -10,43 +10,43 @@ class TwoAppSigningContractTest {
     @Test
     fun `response capture admits only the expected multipart frame pixels`() {
         val frames = listOf(
-            "ur:bytes/1-3/lpadamcs",
-            "ur:bytes/2-3/oeadgdst",
-            "ur:bytes/3-3/axhdclao",
+            "ur:test-request/1-3/lpadamcs",
+            "ur:test-request/2-3/oeadgdst",
+            "ur:test-request/3-3/axhdclao",
         )
 
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[0], 2, 3))
         assertTrue(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[1], 2, 3))
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[2], 2, 3))
-        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:bytes/2-4/oeadgdst", 2, 3))
-        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:bytes/2-3/UPPERCASE", 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:test-request/2-4/oeadgdst", 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:test-request/2-3/UPPERCASE", 2, 3))
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[1], 0, 3))
         assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("a".repeat(4097), 2, 3))
     }
 
     @Test
     fun `request frames require bounded byte UR values`() {
-        val values = listOf("ur:bytes/1-2/lpadamcs", "ur:bytes/2-2/oeadgdst")
+        val values = listOf("ur:test-request/1-2/lpadamcs", "ur:test-request/2-2/oeadgdst")
 
         assertEquals(values, TwoAppSigningContract.validateFrames(values))
         assertThrows(IllegalArgumentException::class.java) {
             TwoAppSigningContract.validateFrames(emptyList())
         }
         assertThrows(IllegalArgumentException::class.java) {
-            TwoAppSigningContract.validateFrames(List(129) { "ur:bytes/lpadamcs" })
+            TwoAppSigningContract.validateFrames(List(129) { "ur:test-request/lpadamcs" })
         }
         assertThrows(IllegalArgumentException::class.java) {
             TwoAppSigningContract.validateFrames(listOf("https://example.invalid/request"))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            TwoAppSigningContract.validateFrames(listOf("ur:bytes/UPPERCASE"))
+            TwoAppSigningContract.validateFrames(listOf("ur:test-request/UPPERCASE"))
         }
     }
 
     @Test
     fun `request envelope rejects expanded scope and wrong namespace`() {
         val fields = setOf("schema", "syntheticOnly", "namespace", "frames")
-        val frames = listOf("ur:bytes/lpadamcs")
+        val frames = listOf("ur:test-request/lpadamcs")
 
         assertEquals(
             frames,
@@ -86,7 +86,7 @@ class TwoAppSigningContractTest {
         val namespace = "0123456789abcdef"
         val responseHash = "a5".repeat(32)
         val profile = TwoAppSigningProfile.MULTIPLE_RECIPIENT
-        val frames = listOf("ur:bytes/lpadamcs")
+        val frames = listOf("ur:test-request/lpadamcs")
 
         assertEquals(
             frames,
@@ -145,9 +145,9 @@ class TwoAppSigningContractTest {
         val responseHash = "a5".repeat(32)
         val profile = TwoAppSigningProfile.INDEPENDENT_BATCH
         val frames = listOf(
-            "ur:bytes/1-3/lpadamcs",
-            "ur:bytes/2-3/oeadgdst",
-            "ur:bytes/3-3/axhdclao",
+            "ur:test-request/1-3/lpadamcs",
+            "ur:test-request/2-3/oeadgdst",
+            "ur:test-request/3-3/axhdclao",
         )
         val screenshotHashes = listOf("11".repeat(32), "22".repeat(32), "33".repeat(32))
 

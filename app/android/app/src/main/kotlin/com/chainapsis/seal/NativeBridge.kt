@@ -8,6 +8,7 @@ internal object NativeBridge {
     }
 
     external fun call(payload: ByteArray): ByteArray
+    external fun urMessageType(fragment: ByteArray): Int
     external fun signerNetwork(): Int
     external fun qrLifetimePolicy(): ByteArray
     external fun qrLifetimePolicySet(kind: Int): ByteArray
@@ -29,8 +30,6 @@ internal object NativeBridge {
     // Direct native custody entry points. Never dispatch these over a channel.
     external fun beginNativeOperation(binding: ByteArray): ByteArray
     external fun beginIndependentBatchOperation(binding: ByteArray): ByteArray
-    external fun beginLinkedTexOperation(binding: ByteArray): ByteArray
-    external fun beginTransparentOperation(binding: ByteArray): ByteArray
     external fun nativeOperationStatus(lease: ByteArray): Int
     external fun rollbackNativeOperation(lease: ByteArray): ByteArray
     external fun abortNativeOperation(lease: ByteArray, reason: Int): Int
@@ -44,12 +43,11 @@ internal object NativeBridge {
     external fun spendPhase(token: ByteArray): ByteArray
     external fun spendRequestProfile(token: ByteArray): Int
     external fun vaultSpendReview(handle: ByteArray): ByteArray
-    external fun vaultLinkedTexReview(handle: ByteArray): ByteArray
-    external fun vaultTransparentOperationReview(handle: ByteArray): ByteArray
+    external fun vaultIndependentBatchReview(handle: ByteArray): ByteArray
     external fun spendBegin(binding: ByteArray): ByteArray
+    external fun spendBeginIndependentBatch(binding: ByteArray): ByteArray
     external fun vaultSpendFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
-    external fun vaultLinkedTexFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
-    external fun vaultTransparentOperationFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
+    external fun vaultIndependentBatchFinish(lease: ByteArray, authenticated: ByteBuffer): ByteArray
     external fun spendRenderResponse(lease: ByteArray, response: ByteArray): ByteArray
     external fun spendStatus(lease: ByteArray): Int
     external fun spendRollback(lease: ByteArray): ByteArray
@@ -58,6 +56,7 @@ internal object NativeBridge {
     // memory and must never be serialized over a Flutter channel.
     external fun unifiedScanBegin(): ByteArray?
     external fun unifiedScanAdoptAddress(neutral: ByteArray, address: ByteArray): ByteArray?
+    external fun unifiedScanAdoptSpend(neutral: ByteArray, fragment: ByteArray): ByteArray?
     external fun unifiedScanAdoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray?
     external fun roundScanBegin(): ByteArray
     external fun roundScanFrame(scan: ByteArray, fragment: ByteArray): ByteArray
@@ -101,7 +100,7 @@ internal object NativeBridge {
     external fun vaultExportBegin(kind: Int, intent: ByteArray): ByteArray
     external fun vaultExportFinish(token: ByteArray): ByteArray
     external fun vaultExportCancel(token: ByteArray): Int
-    external fun vaultRenderPairingContext(pairing: ByteArray): ByteArray
+    external fun vaultRenderAccount(account: ByteArray): ByteArray
     external fun vaultBeginReviewScan(): ByteArray
     external fun vaultBeginMultipleRecipientReviewScan(): ByteArray
     external fun vaultBeginIndependentBatchReviewScan(): ByteArray

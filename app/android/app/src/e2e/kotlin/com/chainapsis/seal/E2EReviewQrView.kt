@@ -518,16 +518,6 @@ internal class E2EReviewQrView(
                     "independent-batch-native-vault/request-frames.json"
                 activity.intent.getBooleanExtra("vaultMultipleRecipient", false) ->
                     "multiple-recipient-native-vault/request-frames.json"
-                activity.intent.getStringExtra("vaultSharedRouteCase") != null -> {
-                    val case = checkNotNull(activity.intent.getStringExtra("vaultSharedRouteCase"))
-                    check(case in setOf(
-                        "linked-ordinary-shielded-parent-testnet",
-                        "linked-ordinary-transparent-parent-testnet",
-                        "ordinary-transparent-external-testnet",
-                        "shield-ephemeral-testnet",
-                    ))
-                    "transparent-operations/$case/request-frames.json"
-                }
                 activity.intent.getStringExtra("vaultNativeImmediateCase") != null -> {
                     val case = checkNotNull(activity.intent.getStringExtra("vaultNativeImmediateCase"))
                     check(case in setOf(

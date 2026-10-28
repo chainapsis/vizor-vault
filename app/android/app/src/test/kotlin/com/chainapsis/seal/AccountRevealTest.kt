@@ -14,7 +14,7 @@ class AccountRevealTest {
         }
     }
 
-    @Test fun pairingDisplayRequiresBoundedSuccessfulNativeJson() {
+    @Test fun accountDisplayRequiresBoundedSuccessfulNativeJson() {
         val valid = "{\"ok\":true,\"kind\":\"account\",\"frames\":[]}".encodeToByteArray()
         assertSame(valid, AccountReveal.validateDisplay(valid))
         for (invalid in listOf(
@@ -38,7 +38,7 @@ class AccountRevealTest {
         fun packet(status: Int = 0, kind: Int = 0, remaining: Int = 0, body: ByteArray = json) =
             java.nio.ByteBuffer.allocate(12 + body.size).putInt(status).putInt(kind).putInt(remaining).put(body).array()
         val valid = packet()
-        val displayed = consumeNativePairingDisplayPacket(valid)
+        val displayed = consumeNativeAccountDisplayPacket(valid)
         assertArrayEquals(json, displayed); assertTrue(valid.all { it == 0.toByte() })
         displayed.fill(0)
         for (invalid in listOf(
@@ -49,11 +49,11 @@ class AccountRevealTest {
             packet(body = ByteArray(96 * 1024 + 1)),
             java.nio.ByteBuffer.allocate(4 + json.size).putInt(0).put(json).array(),
         )) {
-            try { consumeNativePairingDisplayPacket(invalid); fail("Invalid current pairing packet accepted") }
+            try { consumeNativeAccountDisplayPacket(invalid); fail("Invalid current pairing packet accepted") }
             catch (_: VaultFailure) { assertTrue(invalid.all { it == 0.toByte() }) }
         }
         val expired = packet(status = 5, body = byteArrayOf())
-        try { consumeNativePairingDisplayPacket(expired); fail("Expired renderer accepted") }
+        try { consumeNativeAccountDisplayPacket(expired); fail("Expired renderer accepted") }
         catch (failure: VaultFailure) { assertEquals(VaultFailureCode.EXPIRED, failure.code); assertTrue(expired.all { it == 0.toByte() }) }
         val rejectedBody = "{\"ok\":false}".encodeToByteArray()
         try { AccountReveal.validateOwnedDisplay(rejectedBody); fail("Rejected body retained") }

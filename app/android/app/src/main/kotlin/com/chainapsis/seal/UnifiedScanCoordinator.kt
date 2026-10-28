@@ -5,9 +5,11 @@ import java.util.Locale
 
 internal interface UnifiedScanNative {
     fun begin(): ByteArray?
+    fun messageType(fragment: ByteArray): Int
     fun classifyAddress(address: ByteArray): ByteArray
     fun selectedNetwork(): Int
     fun adoptAddress(neutral: ByteArray, address: ByteArray): ByteArray?
+    fun adoptSpend(neutral: ByteArray, fragment: ByteArray): ByteArray?
     fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray?
     fun cancel(neutral: ByteArray): Int
 }
@@ -15,7 +17,8 @@ internal interface UnifiedScanNative {
 internal interface UnifiedScanTarget {
     fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray, stop: UnifiedStoppedTransfer,
         network: Int): Result<Map<String, Any?>>
-    fun request(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>>
+    fun spend(id: String, first: UnifiedSpendAdoption, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>>
+    fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>>
     fun cameraStopped(id: String, handle: String): Boolean
     fun current(id: String, selection: String, handle: String): Boolean
     fun cancel(id: String, selection: String, handle: String?, completion: (Result<Unit>) -> Unit)
@@ -54,6 +57,7 @@ internal class AndroidUnifiedScanCoordinator(
         var frame: ByteArray? = null
         var frameAdmission: CameraAdmission? = null
         var inputSelection: String? = null
+        var requestType: VaultUrMessageType? = null
         var stopped: Result<UnifiedCaptureStop>? = null
         var stopping = false
         var lastGuidance: Pair<String, String?>? = null
@@ -118,8 +122,14 @@ internal class AndroidUnifiedScanCoordinator(
             val current = operation?.takeIf { it.key.handle == admission.handle && it.phase == Phase.SCANNING } ?: return false
             live(current)
             if (bytes.size > CameraFramePolicy.MAX_FRAGMENT_BYTES) { retire(current, VaultFailureCode.RESOURCE_LIMIT); return true }
-            val request = bytes.size >= 9 && bytes.all { it.toInt() in 0..127 } &&
-                bytes.toString(Charsets.US_ASCII).startsWith("ur:bytes/") && bytes.none { it.toInt() in 65..90 }
+            val ascii = bytes.size >= 4 && bytes.all { it.toInt() in 0..127 }
+            val ur = ascii && bytes.toString(Charsets.US_ASCII).startsWith("ur:")
+            val messageType = if (ur) VaultUrMessageType.fromNative(native.messageType(bytes)) else null
+            val request = messageType?.isSigningRequest == true
+            if (ur && !request) {
+                retire(current, VaultFailureCode.UNSUPPORTED_REQUEST)
+                return true
+            }
             var classifiedInput = false
             val address = if (!request && bytes.size in 1..4096 && bytes.all { it.toInt() in 0..127 }) {
                 classifiedInput = true
@@ -144,6 +154,7 @@ internal class AndroidUnifiedScanCoordinator(
             current.capture = capture; current.lastGuidance = null
             current.frame = bytes; retained = true; current.frameAdmission = admission
             current.inputSelection = if (request) "request" else "address"
+            current.requestType = messageType
             current.phase = Phase.STOPPING
             if (request) capture.fence { scheduler.main {
                 if (operation === current && current.phase == Phase.STOPPING) try {
@@ -195,13 +206,29 @@ internal class AndroidUnifiedScanCoordinator(
             var selectedLifetime: AndroidQrLifetime = active.lifetime
             val selection = checkNotNull(active.inputSelection)
             val session = try {
-                if (selection == "request") UnifiedRoundAdoption.consume(native.adoptRound(active.token, bytes), active.lifetime, scheduler.now()).use { round ->
-                    if (round.scan.contentEquals(active.token)) fail(VaultFailureCode.STORAGE)
-                    active.selection = selection; ready = round.ready
-                    selectedLifetime = round.lifetime
-                    progress = mapOf("uniqueFragments" to round.unique, "expectedFragments" to round.expected)
-                    try { target.request(active.key.id, round, capture, active.phase == Phase.TRANSFERRING && foreground()).getOrThrow() }
-                    finally { active.selectedHandle = capture.selectedBinding?.handle }
+                if (selection == "request") when (active.requestType) {
+                    VaultUrMessageType.ROUND_REQUEST -> UnifiedRoundAdoption.consume(
+                        native.adoptRound(active.token, bytes), active.lifetime, scheduler.now(),
+                    ).use { round ->
+                        if (round.scan.contentEquals(active.token)) fail(VaultFailureCode.STORAGE)
+                        active.selection = selection; ready = round.ready
+                        selectedLifetime = round.lifetime
+                        progress = mapOf("uniqueFragments" to round.unique, "expectedFragments" to round.expected)
+                        try { target.round(active.key.id, round, capture, active.phase == Phase.TRANSFERRING && foreground()).getOrThrow() }
+                        finally { active.selectedHandle = capture.selectedBinding?.handle }
+                    }
+                    VaultUrMessageType.SIGN_REQUEST,
+                    VaultUrMessageType.BATCH_REQUEST -> UnifiedSpendAdoption.consume(
+                        native.adoptSpend(active.token, bytes), active.lifetime,
+                    ).use { spend ->
+                        if (spend.scan.contentEquals(active.token)) fail(VaultFailureCode.STORAGE)
+                        active.selection = selection; ready = spend.complete
+                        selectedLifetime = spend.lifetime
+                        progress = mapOf("uniqueFragments" to spend.unique, "expectedFragments" to spend.expected)
+                        try { target.spend(active.key.id, spend, capture, active.phase == Phase.TRANSFERRING && foreground()).getOrThrow() }
+                        finally { active.selectedHandle = capture.selectedBinding?.handle }
+                    }
+                    else -> fail(VaultFailureCode.UNSUPPORTED_REQUEST)
                 } else consumeUnifiedLease(native.adoptAddress(active.token, bytes), scheduler.now()).use { lease ->
                     if (lease.lease.contentEquals(active.token) || !capture.closedAndDrained) fail(VaultFailureCode.STORAGE)
                     active.selection = selection
@@ -391,9 +418,10 @@ internal class AndroidUnifiedScanCoordinator(
     private fun code(failure: Exception) = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
     private fun validateSession(current: Operation, session: Map<String, Any?>, selection: String, observedAt: Long) {
         val fields = setOf("version", "id", "handle", "lifetime") +
-            if (selection == "request") setOf("phase", "stagedFinalCandidate") else emptySet()
+            if (selection == "request") setOf("phase", "stagedFinalCandidate", "signingRound") else emptySet()
         if (session.keys != fields || session["version"] !is Int || session["version"] != 1 || session["id"] != current.key.id ||
-            selection == "request" && (session["phase"] != "scanning" || session["stagedFinalCandidate"] != false)) fail(VaultFailureCode.STORAGE)
+            selection == "request" && (session["phase"] != "scanning" || session["stagedFinalCandidate"] != false ||
+                session["signingRound"] != (current.requestType == VaultUrMessageType.ROUND_REQUEST))) fail(VaultFailureCode.STORAGE)
         val life = session["lifetime"] as? Map<*, *> ?: fail(VaultFailureCode.STORAGE)
         if (!AndroidQrLifetime.validatesChannelValue(life)) fail(VaultFailureCode.STORAGE)
         when (val original = current.lifetime) {

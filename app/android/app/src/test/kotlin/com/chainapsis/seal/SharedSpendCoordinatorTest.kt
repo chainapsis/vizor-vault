@@ -147,6 +147,8 @@ private class SharedSpendProtectedFake : SharedSpendProtectedAccess {
             .flatMap { value -> List(32) { value.toInt(16).toByte() } }.toByteArray()
         val transparentBinding = listOf("01", "88", "33")
             .flatMap { value -> List(32) { value.toInt(16).toByte() } }.toByteArray()
+        val independentBatchBinding = listOf("01", "99", "33")
+            .flatMap { value -> List(32) { value.toInt(16).toByte() } }.toByteArray()
 
     }
 }
@@ -161,11 +163,20 @@ class SharedSpendCoordinatorTest {
         var camera = false
         init {
             native.requestProfile = profile
+            if (profile == SharedSpendProfile.INDEPENDENT_BATCH) {
+                native.render = ByteBuffer.allocate(13)
+                    .putInt(0)
+                    .putInt(AndroidQrLifetime.TIMED_TAG)
+                    .putInt(native.remainingMs)
+                    .put(1)
+                    .array()
+            }
             protected.reviewResult = Result.success(
                 when (profile) {
                     SharedSpendProfile.SHARED_SPEND -> SharedSpendProtectedFake.binding.copyOf()
                     SharedSpendProfile.LINKED_TEX_V1 -> SharedSpendProtectedFake.linkedBinding.copyOf()
                     SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> SharedSpendProtectedFake.transparentBinding.copyOf()
+                    SharedSpendProfile.INDEPENDENT_BATCH -> SharedSpendProtectedFake.independentBatchBinding.copyOf()
                 },
             )
         }
@@ -177,6 +188,7 @@ class SharedSpendCoordinatorTest {
                     SharedSpendProfile.SHARED_SPEND -> SharedSpendBinding.parse(bytes)
                     SharedSpendProfile.LINKED_TEX_V1 -> LinkedTexBinding.parse(bytes)
                     SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> TransparentOperationBinding.parse(bytes)
+                    SharedSpendProfile.INDEPENDENT_BATCH -> IndependentBatchBinding.parse(bytes)
                 }?.let { binding -> SharedSpendReview(binding, mapOf("network" to "testnet")) }
             },
             { _, _, _ -> listOf(SharedSpendFrame(0, 1, 21, "1" + "0".repeat(440))) },
@@ -195,7 +207,7 @@ class SharedSpendCoordinatorTest {
         assertTrue(f.camera)
         assertTrue(f.coordinator.allowsCamera(f.handle))
         assertFalse(f.coordinator.allowsTerminalResponse(f.handle))
-        assertTrue(f.coordinator.scanFrame(f.handle, "ur:bytes/test".encodeToByteArray()).getOrThrow().complete)
+        assertTrue(f.coordinator.scanFrame(f.handle, "ur:test-request/test".encodeToByteArray()).getOrThrow().complete)
         assertEquals(0, f.protected.reviews)
         assertTrue(f.coordinator.awaitingCaptureStop(f.handle))
         assertFalse(f.coordinator.allowsCamera(f.handle))
@@ -214,6 +226,23 @@ class SharedSpendCoordinatorTest {
         assertEquals(1, f.protected.reviews)
         assertFalse(f.camera)
         assertEquals("review", f.events.last()["phase"])
+    }
+
+    @Test fun selectedSpendReturnsReviewEnvelopeWithoutPublishingADuplicateEvent() {
+        val f = Fixture()
+        f.coordinator.start(f.id).getOrThrow()
+        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+        assertTrue(f.coordinator.cameraStopped(f.handle))
+        val before = f.events.size
+        var reviewed: Result<Map<String, Any?>>? = null
+
+        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id) { reviewed = it })
+
+        val envelope = reviewed!!.getOrThrow()
+        assertEquals(setOf("version", "kind", "id", "phase", "result"), envelope.keys)
+        assertEquals("sharedSpend", envelope["kind"])
+        assertEquals("review", envelope["phase"])
+        assertEquals(before, f.events.size)
     }
 
     @Test fun untimedQrPhasesKeepProtectedActionsFiniteWithoutPresentationTimers() {
@@ -285,6 +314,21 @@ class SharedSpendCoordinatorTest {
         assertEquals("expired", (timeout.events.last()["result"] as Map<*, *>)["code"])
     }
 
+    @Test fun ordinaryAndBatchScanPacketsKeepTheSpendTransportBounds() {
+        val accepted = Fixture()
+        accepted.coordinator.start(accepted.id).getOrThrow()
+        accepted.native.framePacket = SharedSpendNativeFake.scanPacket(4, accepted.native.handle, 256, 128)
+        assertFalse(accepted.coordinator.scanFrame(accepted.handle, byteArrayOf(1)).getOrThrow().complete)
+
+        for ((unique, expected) in listOf(257 to 128, 256 to 129)) {
+            val rejected = Fixture()
+            rejected.coordinator.start(rejected.id).getOrThrow()
+            rejected.native.framePacket = SharedSpendNativeFake.scanPacket(4, rejected.native.handle, unique, expected)
+            assertTrue(rejected.coordinator.scanFrame(rejected.handle, byteArrayOf(1)).isFailure)
+            assertFalse(rejected.coordinator.hasOwner)
+        }
+    }
+
     @Test fun workerScanFailureRevokesNativeBeforeMainThreadProtectedCleanup() {
         for ((expected, configure) in listOf<Pair<VaultFailureCode, (Fixture) -> Unit>>(
             VaultFailureCode.NATIVE to { it.native.malformedFrame = true },
@@ -297,7 +341,7 @@ class SharedSpendCoordinatorTest {
             configure(f)
 
             f.scheduler.workerCall {
-                outcome = f.coordinator.scanFrame(f.handle, "ur:bytes/test".encodeToByteArray())
+                outcome = f.coordinator.scanFrame(f.handle, "ur:test-request/test".encodeToByteArray())
             }
 
             assertEquals(expected, (outcome!!.exceptionOrNull() as VaultFailure).code)
@@ -326,7 +370,7 @@ class SharedSpendCoordinatorTest {
         var outcome: Result<SharedSpendScanProgress>? = null
 
         f.scheduler.workerCall {
-            outcome = f.coordinator.scanFrame(f.handle, "ur:bytes/test".encodeToByteArray())
+            outcome = f.coordinator.scanFrame(f.handle, "ur:test-request/test".encodeToByteArray())
         }
 
         assertEquals(
@@ -373,7 +417,7 @@ class SharedSpendCoordinatorTest {
         val f = Fixture()
         f.protected.reviewResult = Result.failure(VaultFailure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED))
         f.coordinator.start(f.id).getOrThrow()
-        f.coordinator.scanFrame(f.handle, "ur:bytes/test".encodeToByteArray()).getOrThrow()
+        f.coordinator.scanFrame(f.handle, "ur:test-request/test".encodeToByteArray()).getOrThrow()
         assertTrue(f.coordinator.cameraStopped(f.handle))
         f.coordinator.acknowledgeCaptureHidden(f.id)
         assertEquals(0, f.native.begins)
@@ -388,7 +432,7 @@ class SharedSpendCoordinatorTest {
         var outcome: Result<SharedSpendScanProgress>? = null
 
         f.scheduler.workerCall {
-            outcome = f.coordinator.scanFrame(f.handle, "ur:bytes/test".encodeToByteArray())
+            outcome = f.coordinator.scanFrame(f.handle, "ur:test-request/test".encodeToByteArray())
         }
 
         assertEquals(
@@ -408,7 +452,7 @@ class SharedSpendCoordinatorTest {
         var outcome: Result<SharedSpendScanProgress>? = null
 
         f.scheduler.workerCall {
-            outcome = f.coordinator.scanFrame(f.handle, "ur:bytes/test".encodeToByteArray())
+            outcome = f.coordinator.scanFrame(f.handle, "ur:test-request/test".encodeToByteArray())
         }
 
         assertEquals(
@@ -430,7 +474,7 @@ class SharedSpendCoordinatorTest {
         var outcome: Result<SharedSpendScanProgress>? = null
 
         f.scheduler.workerCall {
-            outcome = f.coordinator.scanFrame(f.handle, "ur:bytes/test".encodeToByteArray())
+            outcome = f.coordinator.scanFrame(f.handle, "ur:test-request/test".encodeToByteArray())
         }
 
         assertEquals(
@@ -627,39 +671,43 @@ class SharedSpendCoordinatorTest {
         assertFalse(f.coordinator.hasOwner)
     }
 
-    @Test fun linkedTexUsesTypedReviewAndFreshSigningAuthentication() {
-        val f = Fixture(SharedSpendProfile.LINKED_TEX_V1)
+    @Test fun removedLegacyProfilesRetireBeforeProtectedAuthentication() {
+        listOf(
+            SharedSpendProfile.LINKED_TEX_V1,
+            SharedSpendProfile.TRANSPARENT_OPERATION_V1,
+        ).forEach { profile ->
+            val f = Fixture(profile)
+            f.coordinator.start(f.id).getOrThrow()
+            val failure = f.coordinator.scanFrame(f.handle, byteArrayOf(1)).exceptionOrNull()
+            assertEquals(VaultFailureCode.UNSUPPORTED_REQUEST, (failure as VaultFailure).code)
+            assertEquals(0, f.protected.reviews)
+            assertEquals(0, f.native.begins)
+            assertEquals(0, f.protected.finishes)
+            assertFalse(f.coordinator.hasOwner)
+        }
+    }
+
+    @Test fun independentBatchUsesExactBindingAndSharedProtectedLifecycle() {
+        val f = Fixture(SharedSpendProfile.INDEPENDENT_BATCH)
         f.coordinator.start(f.id).getOrThrow()
         f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
-        assertEquals(0, f.protected.reviews)
         assertTrue(f.coordinator.cameraStopped(f.handle))
-        assertEquals(0, f.protected.reviews)
-        f.native.remainingMs = 31_000
         assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
-        assertEquals(1, f.protected.reviews)
-        assertEquals(SharedSpendProfile.LINKED_TEX_V1, f.protected.reviewProfile)
-        assertEquals(f.scheduler.clock + 31_000, f.protected.reviewDeadline)
+        assertEquals(SharedSpendProfile.INDEPENDENT_BATCH, f.protected.reviewProfile)
 
         @Suppress("UNCHECKED_CAST")
         val result = f.events.last()["result"] as Map<String, Any?>
-        assertEquals("linked_tex_v1", result["profile"])
+        assertEquals("independent_transaction_batch_v1", result["profile"])
         @Suppress("UNCHECKED_CAST")
         val binding = result["binding"] as Map<String, String>
-        assertEquals(setOf("profile", "handle", "linkedDigest", "reviewHash"), binding.keys)
-        assertEquals("linked_tex_v1", binding["profile"])
-        assertEquals(31_000, f.scheduler.timers.last().milliseconds)
+        assertEquals(setOf("profile", "handle", "batchDigest", "reviewHash"), binding.keys)
 
         var finished: Result<SharedSpendResponse>? = null
-        f.native.remainingMs = 12_000
         f.coordinator.finish(f.id, binding) { finished = it }
-        assertEquals(12_000, finished!!.getOrThrow().lifetime.remainingMilliseconds(f.scheduler.clock))
-        assertEquals(12_000, f.scheduler.timers.last().milliseconds)
-        assertEquals(SharedSpendProfile.LINKED_TEX_V1, f.native.begunProfile)
-        assertEquals(SharedSpendProfile.LINKED_TEX_V1, f.protected.finishProfile)
-        assertEquals(f.scheduler.clock + 12_000, f.protected.finishDeadline)
-        assertEquals(SharedSpendProfile.LINKED_TEX_V1, f.native.renderedProfile)
-        assertEquals(1, f.protected.reviews)
-        assertEquals(1, f.protected.finishes)
+        assertEquals(1, finished!!.getOrThrow().frameCount)
+        assertEquals(SharedSpendProfile.INDEPENDENT_BATCH, f.native.begunProfile)
+        assertEquals(SharedSpendProfile.INDEPENDENT_BATCH, f.protected.finishProfile)
+        assertEquals(SharedSpendProfile.INDEPENDENT_BATCH, f.native.renderedProfile)
     }
 
     @Test fun authenticationCancellationRestoresExactReviewForFreshApproval() {
@@ -689,65 +737,6 @@ class SharedSpendCoordinatorTest {
         assertNotNull(retried!!.getOrThrow().displayId)
         assertEquals(2, f.protected.finishes)
         assertTrue(f.coordinator.hasOwner)
-    }
-
-    @Test fun linkedTexMalformedAndCrossProfileApprovalsRejectBeforeProtectedRead() {
-        val f = Fixture(SharedSpendProfile.LINKED_TEX_V1)
-        f.coordinator.start(f.id).getOrThrow()
-        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
-        f.coordinator.cameraStopped(f.handle)
-        f.coordinator.acknowledgeCaptureHidden(f.id)
-        @Suppress("UNCHECKED_CAST")
-        val binding = (f.events.last()["result"] as Map<String, Any?>)["binding"] as Map<String, String>
-
-        val malformed = binding + ("reviewHash" to "f".repeat(63))
-        var malformedResult: Result<SharedSpendResponse>? = null
-        f.coordinator.finish(f.id, malformed) { malformedResult = it }
-        assertEquals(VaultFailureCode.CANCELLED, (malformedResult!!.exceptionOrNull() as VaultFailure).code)
-
-        val ordinary = mapOf(
-            "handle" to binding.getValue("handle"),
-            "requestId" to "11".repeat(32),
-            "requestDigest" to "22".repeat(32),
-            "accountCommitment" to "44".repeat(32),
-            "reviewHash" to binding.getValue("reviewHash"),
-            "effectHash" to "55".repeat(32),
-            "shieldedSighash" to "66".repeat(32),
-        )
-        var crossProfile: Result<SharedSpendResponse>? = null
-        f.coordinator.finish(f.id, ordinary) { crossProfile = it }
-        assertEquals(VaultFailureCode.CANCELLED, (crossProfile!!.exceptionOrNull() as VaultFailure).code)
-        assertEquals(0, f.native.begins)
-        assertEquals(0, f.protected.finishes)
-        assertTrue(f.coordinator.hasOwner)
-    }
-
-    @Test fun transparentOperationUsesExactBindingAndGenericNativeLifecycle() {
-        val f = Fixture(SharedSpendProfile.TRANSPARENT_OPERATION_V1)
-        f.coordinator.start(f.id).getOrThrow()
-        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
-        assertTrue(f.coordinator.cameraStopped(f.handle))
-        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
-        assertEquals(SharedSpendProfile.TRANSPARENT_OPERATION_V1, f.protected.reviewProfile)
-
-        @Suppress("UNCHECKED_CAST")
-        val result = f.events.last()["result"] as Map<String, Any?>
-        assertEquals("transparent_operation_v1", result["profile"])
-        @Suppress("UNCHECKED_CAST")
-        val binding = result["binding"] as Map<String, String>
-        assertEquals(setOf("profile", "handle", "operationDigest", "reviewHash"), binding.keys)
-
-        var rejected: Result<SharedSpendResponse>? = null
-        f.coordinator.finish(f.id, binding + ("profile" to "linked_tex_v1")) { rejected = it }
-        assertEquals(VaultFailureCode.CANCELLED, (rejected!!.exceptionOrNull() as VaultFailure).code)
-        assertEquals(0, f.protected.finishes)
-
-        var finished: Result<SharedSpendResponse>? = null
-        f.coordinator.finish(f.id, binding) { finished = it }
-        assertEquals(1, finished!!.getOrThrow().frameCount)
-        assertEquals(SharedSpendProfile.TRANSPARENT_OPERATION_V1, f.native.begunProfile)
-        assertEquals(SharedSpendProfile.TRANSPARENT_OPERATION_V1, f.protected.finishProfile)
-        assertEquals(SharedSpendProfile.TRANSPARENT_OPERATION_V1, f.native.renderedProfile)
     }
 
     @Test fun transparentOperationRecipientMemoContractIsStrict() {
@@ -911,24 +900,9 @@ class SharedSpendCoordinatorTest {
         assertFalse(signingRoundResponseFrameCountAllowed(33))
     }
 
-    @Test fun linkedTexBackgroundDuringReviewAuthenticationDiscardsLateResult() {
-        val f = Fixture(SharedSpendProfile.LINKED_TEX_V1)
-        f.protected.delayReview = true
-        f.coordinator.start(f.id).getOrThrow()
-        f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
-        f.coordinator.cameraStopped(f.handle)
-        assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
-        f.foreground = false
-        f.coordinator.interrupt()
-        f.protected.completeReview()
-        assertEquals(0, f.native.begins)
-        assertEquals(0, f.protected.finishes)
-        assertFalse(f.coordinator.hasOwner)
-    }
-
     @Test fun unknownCompletedProfileRetiresBeforeProtectedAuthentication() {
         val f = Fixture()
-        // A profile getter outside the recognized 1/2/3 contract must fail closed.
+        // A profile getter outside the live ordinary/batch contract must fail closed.
         val invalidNative = object : SharedSpendNative by f.native {
             override fun requestProfile(token: ByteArray) = 0
         }

@@ -240,9 +240,6 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var afterExport: (() -> Unit)? = null
     val exportPackets = mutableListOf<ByteArray>()
     var exportStatus = 0
-    var pairingExports = 0
-    val pairingExportPackets = mutableListOf<ByteArray>()
-    var pairingExportStatus = 0
     val exportTokenReferences = mutableListOf<ByteArray>()
     var signingStatus = 0
     var afterSigning: (() -> Unit)? = null
@@ -250,11 +247,9 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     var signatures = 0
     var spendReviews = 0
     var spendSignatures = 0
-    var linkedTexReviews = 0
-    var linkedTexSignatures = 0
-    var transparentOperationReviews = 0
+    var independentBatchReviews = 0
+    var independentBatchSignatures = 0
     var enforceViewingForReviews = false
-    var transparentOperationSignatures = 0
     var spendBuffersWereDirect = true
     val spendBuffers = mutableListOf<ByteBuffer>()
     var addressVerifications = 0
@@ -308,13 +303,9 @@ internal class SyntheticVaultNative : VaultNativeAccess {
     fun exportFinish(token: ByteArray): ByteArray {
         exportTokenReferences.add(token)
         afterExport?.invoke()
-        return if (token.firstOrNull() == 9.toByte()) {
-            pairingExports++
-            packet(if (pairingExportStatus == 0) byteArrayOf(0xa1.toByte(), 0x09) else byteArrayOf(), pairingExportStatus).also(pairingExportPackets::add)
-        } else {
-            exports++
-            packet(if (exportStatus == 0) byteArrayOf(0xa1.toByte(), 0x01) else byteArrayOf(), exportStatus).also(exportPackets::add)
-        }
+        exports++
+        return packet(if (exportStatus == 0) byteArrayOf(0xa1.toByte(), 0x01) else byteArrayOf(), exportStatus)
+            .also(exportPackets::add)
     }
     override fun classifyAddressCandidate(address: ByteArray) = if (address.contentEquals(syntheticReceiveAddress()))
         addressClassification() else addressClassification(category = 4)
@@ -373,6 +364,14 @@ internal class SyntheticVaultNative : VaultNativeAccess {
             spendSigningStatus,
         ).also(spendSignPackets::add)
     }
+    override fun independentBatchReview(handle: ByteArray): ByteArray {
+        independentBatchReviews++
+        return spendReview(handle)
+    }
+    override fun independentBatchFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
+        independentBatchSignatures++
+        return spendFinish(lease, payload)
+    }
     var roundFinishes = 0
     var afterRoundFinish: (() -> Unit)? = null
     val roundPackets = mutableListOf<ByteArray>()
@@ -407,23 +406,6 @@ internal class SyntheticVaultNative : VaultNativeAccess {
             .putInt(AndroidQrLifetime.TIMED_TAG)
             .putInt(120_000)
             .array()
-    }
-    override fun linkedTexReview(handle: ByteArray): ByteArray {
-        linkedTexReviews++
-        if (enforceViewingForReviews && !viewingReady) return packet(byteArrayOf(), 14)
-        return spendReview(handle)
-    }
-    override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-        linkedTexSignatures++
-        return spendFinish(lease, payload)
-    }
-    override fun transparentOperationReview(handle: ByteArray): ByteArray {
-        transparentOperationReviews++
-        return linkedTexReview(handle)
-    }
-    override fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-        transparentOperationSignatures++
-        return linkedTexFinish(lease, payload)
     }
     var viewingReady = false
     var viewingPrepares = 0
@@ -828,27 +810,6 @@ class VaultStoreTest {
         assertTrue(lease.all { it == 8.toByte() })
     }
 
-    @Test fun linkedTexReviewAndSigningUseDistinctPurposeBoundDirectBuffers() {
-        val f = fixture()
-        f.create()
-        val lease = ByteArray(32) { 8 }
-        f.store.prepareLinkedTexSigning(lease).use { read ->
-            assertArrayEquals(byteArrayOf(0xa1.toByte(), 0x03), read.finish(read.cipher, f.lifetime, f.ticket))
-        }
-        assertEquals(0, f.native.linkedTexReviews)
-        assertEquals(1, f.native.linkedTexSignatures)
-        assertEquals(0, f.native.spendReviews)
-        assertEquals(1, f.native.spendSignatures)
-        assertTrue(f.native.spendBuffersWereDirect)
-        assertTrue(f.native.spendBuffers.all { buffer ->
-            val bytes = ByteArray(buffer.capacity())
-            buffer.duplicate().apply { clear() }.get(bytes)
-            bytes.all { it == 0.toByte() }
-        })
-        assertTrue(f.native.secretReferences.all { bytes -> bytes.all { it == 0.toByte() } })
-        assertTrue(lease.all { it == 8.toByte() })
-    }
-
     @Test fun sharedSpendSigningAcceptsBoundedLargeResponsesAndKeepsLegacyLimit() {
         val responses = listOf(
             canonicalSharedSpendResponse(3),
@@ -919,8 +880,7 @@ class VaultStoreTest {
         val routes = listOf(
             Route({ f, lease -> f.store.prepareSigning(lease) }, { it.signingStatus = 15 }),
             Route({ f, lease -> f.store.prepareSharedSpendSigning(lease) }, { it.spendSigningStatus = 15 }),
-            Route({ f, lease -> f.store.prepareLinkedTexSigning(lease) }, { it.spendSigningStatus = 15 }),
-            Route({ f, lease -> f.store.prepareTransparentOperationSigning(lease) }, { it.spendSigningStatus = 15 }),
+            Route({ f, lease -> f.store.prepareIndependentBatchSigning(lease) }, { it.spendSigningStatus = 15 }),
         )
         routes.forEach { route ->
             val f = fixture()

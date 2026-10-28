@@ -411,7 +411,7 @@ internal class E2EPairingBoundaryDiagnostic {
         }
         var display: ByteArray? = null
         try {
-            display = consumeNativePairingDisplayPacket(packet.copyOf())
+            display = consumeNativeAccountDisplayPacket(packet.copyOf())
             displayDtoValid = true
         } catch (error: Throwable) {
             displayDtoValid = false
@@ -1384,41 +1384,6 @@ class E2EMainActivity : MainActivity() {
                 NativeBridge.roundConcealRequest(requestRetire)
             override fun roundTerminate(terminal: ByteArray) =
                 NativeBridge.roundTerminalCancel(terminal)
-            override fun linkedTexReview(handle: ByteArray): ByteArray {
-                appFaultCounters.reviewNativeCalls.incrementAndGet()
-                val packet = NativeBridge.vaultLinkedTexReview(handle)
-                sharedSpendReviewStatus = packet.takeIf { it.size >= 4 }
-                    ?.let { ByteBuffer.wrap(it).int }
-                viewingStatusAfterReview = NativeBridge.viewingStatus()
-                return packet
-            }
-            override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-                appFaultCounters.signProtectedReads.incrementAndGet()
-                appFaultCounters.finishCalls.incrementAndGet()
-                return NativeBridge.vaultLinkedTexFinish(lease, payload)
-            }
-            override fun transparentOperationReview(handle: ByteArray): ByteArray {
-                appFaultCounters.reviewNativeCalls.incrementAndGet()
-                val packet = NativeBridge.vaultTransparentOperationReview(handle)
-                sharedSpendReviewStatus = packet.takeIf { it.size >= 4 }
-                    ?.let { ByteBuffer.wrap(it).int }
-                viewingStatusAfterReview = NativeBridge.viewingStatus()
-                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
-                    sharedSpendReviewPacket?.fill(0)
-                    sharedSpendReviewPacket = packet.copyOfRange(4, packet.size)
-                }
-                return packet
-            }
-            override fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer): ByteArray {
-                appFaultCounters.signProtectedReads.incrementAndGet()
-                appFaultCounters.finishCalls.incrementAndGet()
-                val packet = NativeBridge.vaultTransparentOperationFinish(lease, payload)
-                if (packet.size > 4 && ByteBuffer.wrap(packet).int == 0) {
-                    sharedSpendResponse?.fill(0)
-                    sharedSpendResponse = packet.copyOfRange(4, packet.size)
-                }
-                return packet
-            }
             override fun viewingInstallBegin() = NativeBridge.viewingInstallBegin()
             override fun viewingInstallPrepare(token: ByteArray, payload: ByteBuffer) =
                 NativeBridge.vaultViewingInstallPrepare(token, payload)
@@ -1458,8 +1423,8 @@ class E2EMainActivity : MainActivity() {
                 }
                 return NativeBridge.renderNativeResponse(lease, response)
             }
-            override fun renderPairingContext(pairing: ByteArray): ByteArray = try {
-                NativeBridge.vaultRenderPairingContext(pairing).also(pairingBoundaryDiagnostic::renderPacket)
+            override fun renderAccount(account: ByteArray): ByteArray = try {
+                NativeBridge.vaultRenderAccount(account).also(pairingBoundaryDiagnostic::renderPacket)
             } catch (error: Throwable) {
                 pairingBoundaryDiagnostic.renderFailure(error)
                 throw error

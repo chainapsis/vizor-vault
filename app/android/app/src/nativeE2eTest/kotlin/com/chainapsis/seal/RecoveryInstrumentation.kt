@@ -64,13 +64,9 @@ class RecoveryInstrumentation : Instrumentation() {
     private var canonicalPairedMatrixEvidence: JSONObject? = null
     private var qrCropDecodeFailure: JSONObject? = null
     private var failedQrRaster: JSONObject? = null
-    private var linkedTexNativePath = false
-    private var transparentOperationNativePath = false
-    private var transparentOperationCase: String? = null
     private var nativeProducerProfile: String? = null
     private var nativeCorpusCase: String? = null
     private var nativeImmediateCase: String? = null
-    private var sharedRouteCase: String? = null
     private var creationFilesystemNonce: String? = null
     private var twoAppNamespace: String? = null
     private var canonicalPairedNamespace: String? = null
@@ -126,13 +122,9 @@ class RecoveryInstrumentation : Instrumentation() {
         byteBoundaryPath = lane == "byte-boundaries"
         signingFaultPermissionPath = lane == "signing-fault-permission"
         signingFaultsPath = lane == "signing-faults"
-        linkedTexNativePath = lane == "linked-tex-native"
-        transparentOperationNativePath = lane == "transparent-operation-native"
-        transparentOperationCase = arguments?.getString("transparentOperationCase")
         nativeProducerProfile = arguments?.getString("nativeProducerProfile")
         nativeCorpusCase = arguments?.getString("nativeCorpusCase")
         nativeImmediateCase = arguments?.getString("nativeImmediateCase")
-        sharedRouteCase = arguments?.getString("sharedRouteCase")
         creationFilesystemNonce = arguments?.getString("creationFilesystemNonce")
         if (lane == "creation-filesystem") {
             check(creationFilesystemNonce?.matches(Regex("^[0-9a-f]{32}$")) == true)
@@ -167,31 +159,13 @@ class RecoveryInstrumentation : Instrumentation() {
         check(nativeImmediateCase == null || sharedSpendPath) {
             "Native Immediate cases are limited to the excluded shared-spend lane"
         }
-        check(sharedRouteCase == null || sharedRouteCase in setOf(
-            "linked-ordinary-shielded-parent-testnet",
-            "linked-ordinary-transparent-parent-testnet",
-            "ordinary-transparent-external-testnet",
-            "shield-ephemeral-testnet",
-        )) { "Unsupported shared transparent route case" }
-        check(sharedRouteCase == null || sharedSpendPath) {
-            "Shared transparent routes are limited to the excluded shared-spend lane"
-        }
-        check(listOf(nativeProducerProfile, nativeCorpusCase, nativeImmediateCase, sharedRouteCase).count { it != null } <= 1) {
+        check(listOf(nativeProducerProfile, nativeCorpusCase, nativeImmediateCase).count { it != null } <= 1) {
             "Select one native producer fixture family"
         }
         check(!(appFaultsPath || sourcePartBoundaryPath || intakeBudgetPath || byteBoundaryPath || signingFaultPermissionPath || signingFaultsPath) || listOf(
-            nativeProducerProfile, nativeCorpusCase, nativeImmediateCase, sharedRouteCase,
+            nativeProducerProfile, nativeCorpusCase, nativeImmediateCase,
             creationFilesystemNonce,
         ).all { it == null }) { "Fault lanes do not accept another fixture selector" }
-        check(transparentOperationCase == null || transparentOperationCase in setOf(
-            "linked-ordinary-shielded-parent-testnet",
-            "linked-ordinary-transparent-parent-testnet",
-            "ordinary-transparent-external-testnet",
-            "shield-ephemeral-testnet",
-        )) { "Unsupported transparent operation case" }
-        check(transparentOperationNativePath == (transparentOperationCase != null)) {
-            "The transparent-operation-native lane requires exactly one explicit public fixture case"
-        }
         val requestedProfile = arguments?.getString("profile")
         val requestedImmediateNoteCount = arguments?.getString("immediateNoteCount")
         check(!(appFaultsPath || sourcePartBoundaryPath || intakeBudgetPath || byteBoundaryPath || signingFaultPermissionPath || signingFaultsPath) || (
@@ -332,14 +306,6 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             if (signingFaultsPath) {
                 runSigningFaults(report)
-                return
-            }
-            if (linkedTexNativePath) {
-                runLinkedTexNativePath(report)
-                return
-            }
-            if (transparentOperationNativePath) {
-                runTransparentOperationNativePath(report, checkNotNull(transparentOperationCase))
                 return
             }
             if (sharedSpendPath) {
@@ -750,7 +716,6 @@ class RecoveryInstrumentation : Instrumentation() {
         check(fixtureNetwork in setOf("mainnet", "testnet"))
         fixtureNetworkTarget = if (fixtureNetwork == "mainnet") 1 else 2
         fixtureNetworkReport = report
-        if (linkedTexNativePath || transparentOperationNativePath) selectPublicNativeComponentNetwork()
         recordFixtureNetworkSelection(selectedThroughSettings = false)
     }
 
@@ -829,7 +794,6 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("vaultNativeProducerProfile", nativeProducerProfile)
         .putExtra("vaultNativeCorpusCase", nativeCorpusCase)
         .putExtra("vaultNativeImmediateCase", nativeImmediateCase)
-        .putExtra("vaultSharedRouteCase", sharedRouteCase)
         .putExtra("vaultDirectDiceLane", diceDirectPath)
         .putExtra("vaultAppFaultScenario", appFaultScenario?.wireName)
         .putExtra("vaultSourcePartBoundaryScenario", sourcePartBoundaryScenario?.wireName)
@@ -2233,531 +2197,6 @@ class RecoveryInstrumentation : Instrumentation() {
         return checkNotNull(value).getOrThrow()
     }
 
-    /** Excluded public-fixture lane for the general transparent-operation
-     * profile. It drives the production coordinator and JNI owner without
-     * substituting a mock signer. OS authentication and camera acquisition
-     * remain outside this synthetic lane. */
-    private fun runTransparentOperationNativePath(report: Bundle, fixtureCase: String) {
-        check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        check(fixtureCase in setOf(
-            "linked-ordinary-shielded-parent-testnet",
-            "linked-ordinary-transparent-parent-testnet",
-            "ordinary-transparent-external-testnet",
-            "shield-ephemeral-testnet",
-        ))
-        check(NativeBridge.signerNetwork() == 2) {
-            "The $fixtureCase fixture requires Testnet to be selected in Settings"
-        }
-        check(NativeBridge.resetOwner())
-        val fixtureRoot = "transparent-operations/$fixtureCase"
-        val frames = targetContext.assets.open("$fixtureRoot/request-frames.json").use {
-            org.json.JSONArray(it.readBytes().toString(Charsets.UTF_8))
-        }
-        check(frames.length() in 1..64)
-        val manifest = targetContext.assets.open("$fixtureRoot/manifest.json").use {
-            JSONObject(it.readBytes().toString(Charsets.UTF_8))
-        }
-        val expectedReview = targetContext.assets.open("$fixtureRoot/review.json").use {
-            JSONObject(it.readBytes().toString(Charsets.UTF_8))
-        }
-        check(manifest.getBoolean("synthetic_only"))
-        check(manifest.getBoolean("native_vault_signing"))
-        check(manifest.getString("network") == "testnet")
-
-        fun matchesExpectedJson(expected: Any?, actual: Any?): Boolean = when {
-            expected === JSONObject.NULL -> actual == null
-            expected is JSONObject && actual is Map<*, *> -> {
-                val keys = expected.keys().asSequence().toSet()
-                actual.keys == keys && keys.all { key ->
-                    matchesExpectedJson(expected.get(key), actual[key])
-                }
-            }
-            expected is org.json.JSONArray && actual is List<*> ->
-                expected.length() == actual.size && (0 until expected.length()).all { index ->
-                    matchesExpectedJson(expected.get(index), actual[index])
-                }
-            expected is Number && actual is Number -> expected.toLong() == actual.toLong()
-            else -> expected == actual
-        }
-
-        fun statusBody(packet: ByteArray, maximum: Int): ByteArray = try {
-            check(packet.size in 5..(4 + maximum))
-            check(ByteBuffer.wrap(packet).int == 0)
-            packet.copyOfRange(4, packet.size)
-        } finally { packet.fill(0) }
-
-        fun publicProtectedPayload(): ByteArray {
-            val session = AndroidRecoverySession(
-                DirectRecoveryNative { false },
-                SystemClock::elapsedRealtime,
-                AndroidRecoverySession.Mode.RESTORE,
-            )
-            return try {
-                fun select(index: Int, word: String) {
-                    word.forEach(session::type)
-                    check(index in session.candidates())
-                    session.select(index)
-                }
-                repeat(23) { select(0, "abandon") }
-                select(102, "art")
-                session.beginConfirmation()
-                var payload: ByteArray? = null
-                check(session.commit(
-                    { _, _ -> error("Restored draft used confirmation") },
-                    { token ->
-                        payload = statusBody(NativeBridge.vaultCompleteRestore(token), 80)
-                        true
-                    },
-                ))
-                checkNotNull(payload).also { check(it.size == 80) }
-            } finally {
-                session.close()
-            }
-        }
-
-        val publicRecord = publicProtectedPayload()
-        var protectedReadCopies = 0
-        var capturedResponse: ByteArray? = null
-        var signedLease: ByteArray? = null
-        val protectedAccess = object : SharedSpendProtectedAccess {
-            private fun read(call: (ByteBuffer) -> ByteArray, maximum: Int): ByteArray {
-                val bytes = publicRecord.copyOf()
-                val direct = ByteBuffer.allocateDirect(bytes.size).apply { put(bytes); flip() }
-                bytes.fill(0)
-                val body = try { statusBody(call(direct), maximum) }
-                    finally {
-                        direct.clear()
-                        repeat(direct.capacity()) { direct.put(0) }
-                        direct.clear()
-                    }
-                check((0 until direct.capacity()).all { direct.get(it) == 0.toByte() })
-                protectedReadCopies++
-                return body
-            }
-
-            override fun review(
-                profile: SharedSpendProfile,
-                handle: ByteArray,
-                deadline: Long,
-                completion: (Result<ByteArray>) -> Unit,
-            ) {
-                check(profile == SharedSpendProfile.TRANSPARENT_OPERATION_V1)
-                check(deadline > SystemClock.elapsedRealtime())
-                try {
-                    completion(runCatching {
-                        statusBody(NativeBridge.vaultTransparentOperationReview(handle), 128 * 1024)
-                    })
-                } finally { handle.fill(0) }
-            }
-
-            override fun finish(
-                id: String,
-                profile: SharedSpendProfile,
-                lease: ByteArray,
-                deadline: Long,
-                completion: (Result<ByteArray>) -> Unit,
-            ) {
-                check(profile == SharedSpendProfile.TRANSPARENT_OPERATION_V1)
-                check(deadline > SystemClock.elapsedRealtime())
-                signedLease = lease.copyOf()
-                val result = runCatching {
-                    read({ NativeBridge.vaultTransparentOperationFinish(lease, it) }, 8 * 1024)
-                }
-                result.getOrNull()?.let { capturedResponse = it.copyOf() }
-                try { completion(result) } finally { lease.fill(0) }
-            }
-
-            override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
-                completion?.invoke(Result.success(Unit))
-            }
-        }
-
-        val events = mutableListOf<Map<String, Any?>>()
-        var cameraOwned = false
-        val coordinator = AndroidSharedSpendCoordinator(
-            SystemVaultScheduler(), DirectSharedSpendNative, protectedAccess, { true },
-            { cameraOwned = true; true }, { cameraOwned = false }, events::add,
-        )
-        val operationId = "cd".repeat(32)
-        stage = "transparent operation production coordinator scan"
-        val started = mainValue { coordinator.start(operationId).getOrThrow() }
-        check(cameraOwned && started.lifetime == AndroidQrLifetime.Untimed)
-        val handleHex = started.handle
-        repeat(frames.length()) { index ->
-            val fragment = frames.getString(index).encodeToByteArray()
-            val progress = try {
-                mainValue { coordinator.scanFrame(handleHex, fragment).getOrThrow() }
-            } finally { fragment.fill(0) }
-            check(progress.complete == (index + 1 == frames.length()))
-        }
-        check(mainValue { coordinator.awaitingCaptureStop(handleHex) })
-        check(mainValue { coordinator.cameraStopped(handleHex) })
-        check(!cameraOwned && events.last()["phase"] == "scanReady")
-
-        stage = "transparent operation production coordinator review"
-        check(mainValue { coordinator.acknowledgeCaptureHidden(operationId) })
-        val reviewEvent = events.single { it["phase"] == "review" }
-        @Suppress("UNCHECKED_CAST")
-        val reviewResult = reviewEvent["result"] as Map<String, Any?>
-        check(reviewResult.keys == setOf("profile", "binding", "review", "remainingMs"))
-        check(reviewResult["profile"] == SharedSpendProfile.TRANSPARENT_OPERATION_V1.wireName)
-        @Suppress("UNCHECKED_CAST")
-        val approval = reviewResult["binding"] as Map<String, String>
-        check(approval.keys == TransparentOperationBinding.FIELD_NAMES.toSet())
-        check(approval["handle"] == handleHex)
-        @Suppress("UNCHECKED_CAST")
-        val review = reviewResult["review"] as Map<String, Any?>
-        check(matchesExpectedJson(expectedReview, review)) {
-            "Native review differs from canonical fixture $fixtureCase"
-        }
-
-        stage = "transparent operation binding rejection"
-        val rejected = approval.toMutableMap().apply { put("reviewHash", "00".repeat(32)) }
-        var rejectedResult: Result<SharedSpendResponse>? = null
-        mainValue { coordinator.finish(operationId, rejected) { rejectedResult = it } }
-        check(checkNotNull(rejectedResult).isFailure && coordinator.hasOwner)
-        check(protectedReadCopies == 0)
-
-        stage = "transparent operation production coordinator finish"
-        val completed = mainValue {
-            var value: Result<SharedSpendResponse>? = null
-            coordinator.finish(operationId, approval) { value = it }
-            checkNotNull(value).getOrThrow()
-        }
-        check(completed.frameCount in 1..24 && completed.lifetime == AndroidQrLifetime.Untimed)
-        repeat(completed.frameCount) { index ->
-            val frame = mainValue { coordinator.frame(operationId, completed.displayId, index) }
-            checkNotNull(frame)
-            check(frame.index == index && frame.count == completed.frameCount)
-            check(frame.size in 21..117 && frame.modules.length == frame.size * frame.size)
-        }
-        check(protectedReadCopies == 1)
-
-        val responsePath = targetContext.filesDir.toPath()
-            .resolve("transparent-operation-$fixtureCase-response.cbor")
-        val response = checkNotNull(capturedResponse)
-        Files.write(responsePath, response)
-        val responseSha256 = sha256(response)
-        response.fill(0)
-
-        var wrongHidden: Result<Boolean>? = null
-        check(!mainValue {
-            coordinator.acknowledgeHidden(operationId, "00".repeat(32)) { wrongHidden = it }
-        })
-        check(checkNotNull(wrongHidden).isFailure && coordinator.hasOwner)
-        var hidden: Result<Boolean>? = null
-        check(mainValue {
-            coordinator.acknowledgeHidden(operationId, completed.displayId) { hidden = it }
-        })
-        await { hidden != null && !coordinator.hasOwner }
-        check(hidden?.getOrThrow() == true && !coordinator.hasOwner)
-        check(mainValue { coordinator.frame(operationId, completed.displayId, 0) } == null)
-        val retiredLease = checkNotNull(signedLease)
-        check(NativeBridge.nativeOperationStatus(retiredLease) == 6)
-        check(NativeBridge.abortNativeOperation(retiredLease, 1) == 6)
-        retiredLease.fill(0)
-        publicRecord.fill(0)
-        check(NativeBridge.resetOwner())
-
-        report.putString("transparentOperationNativeEvidence", JSONObject()
-            .put("schema", "seal.android-transparent-operation-native.v1")
-            .put("syntheticOnly", true)
-            .put("fixture", fixtureCase)
-            .put("network", "testnet")
-            .put("profile", SharedSpendProfile.TRANSPARENT_OPERATION_V1.wireName)
-            .put("freshProtectedReadCopies", protectedReadCopies)
-            .put("responseBytes", Files.size(responsePath))
-            .put("responseSha256", responseSha256)
-            .put("responsePath", responsePath.toString())
-            .put("frameCount", completed.frameCount)
-            .put("bindingRejected", true)
-            .put("exactAck", true)
-            .put("concealedAfterAck", true)
-            .put("productionCoordinator", true)
-            .put("osAuthentication", "synthetic-substitute")
-            .toString())
-        finish(Activity.RESULT_OK, report)
-    }
-
-    /** Excluded public-fixture lane. It exercises the real JNI/native owner,
-     * while OS authentication and camera acquisition remain outside scope. */
-    private fun runLinkedTexNativePath(report: Bundle) {
-        check(targetContext.packageName == "com.chainapsis.seal.e2e")
-        check(NativeBridge.resetOwner())
-        val frames = targetContext.assets.open("linked-tex-native-vault/request-frames.json").use {
-            JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("frames")
-        }
-        check(frames.length() in 1..64)
-        val manifest = targetContext.assets.open("linked-tex-native-vault/manifest.json").use {
-            JSONObject(it.readBytes().toString(Charsets.UTF_8))
-        }
-        check(manifest.getBoolean("synthetic_only"))
-        check(manifest.getString("profile") == "linked_tex_v1")
-
-        fun statusBody(packet: ByteArray, maximum: Int): ByteArray = try {
-            check(packet.size in 5..(4 + maximum))
-            check(ByteBuffer.wrap(packet).int == 0)
-            packet.copyOfRange(4, packet.size)
-        } finally { packet.fill(0) }
-
-        fun fixedBody(packet: ByteArray, size: Int): ByteArray = try {
-            check(packet.size == 4 + size)
-            check(ByteBuffer.wrap(packet).int == 0)
-            packet.copyOfRange(4, packet.size).also { value ->
-                check(value.any { it != 0.toByte() })
-            }
-        } finally { packet.fill(0) }
-
-        fun publicProtectedPayload(): ByteArray {
-            val session = AndroidRecoverySession(
-                DirectRecoveryNative { false },
-                SystemClock::elapsedRealtime,
-                AndroidRecoverySession.Mode.RESTORE,
-            )
-            return try {
-                fun select(index: Int, word: String) {
-                    word.forEach(session::type)
-                    check(index in session.candidates())
-                    session.select(index)
-                }
-                repeat(23) { select(0, "abandon") }
-                select(102, "art")
-                session.beginConfirmation()
-                var payload: ByteArray? = null
-                check(session.commit(
-                    { _, _ -> error("Restored draft used confirmation") },
-                    { token ->
-                        payload = statusBody(NativeBridge.vaultCompleteRestore(token), 80)
-                        true
-                    },
-                ))
-                checkNotNull(payload).also { check(it.size == 80) }
-            } finally {
-                session.close()
-            }
-        }
-
-        data class ScanOwner(val handle: ByteArray, val review: JSONObject, val binding: ByteArray)
-
-        fun phase(token: ByteArray, expected: Int) {
-            stage = "linked TEX phase $expected"
-            val packet = NativeBridge.spendPhase(token)
-            try {
-                check(packet.size == 12)
-                val values = ByteBuffer.wrap(packet)
-                val status = values.int
-                val actual = values.int
-                val remaining = values.int
-                check(status == 0 && actual == expected && remaining in 1..300_000) {
-                    "phase status=$status expected=$expected actual=$actual remaining=$remaining"
-                }
-            } finally { packet.fill(0) }
-        }
-
-        fun scanToCompletion(): ByteArray {
-            val begin = NativeBridge.spendScanBegin()
-            val handle = try {
-                check(begin.size == 44)
-                val values = ByteBuffer.wrap(begin)
-                check(values.int == 0)
-                ByteArray(32).also(values::get).also { check(it.any { byte -> byte != 0.toByte() }) }
-            } finally { begin.fill(0) }
-            phase(handle, 1)
-            repeat(frames.length()) { index ->
-                val fragment = frames.getString(index).encodeToByteArray()
-                val packet = try { NativeBridge.spendScanFrame(handle, fragment) }
-                    finally { fragment.fill(0) }
-                try {
-                    check(packet.size == 44)
-                    val values = ByteBuffer.wrap(packet)
-                    val status = values.int
-                    val returned = ByteArray(32).also(values::get)
-                    if (index + 1 == frames.length()) {
-                        check(status == 0 && returned.contentEquals(handle))
-                    } else {
-                        check(status == 4 && returned.contentEquals(handle))
-                    }
-                    returned.fill(0)
-                } finally { packet.fill(0) }
-            }
-            return handle
-        }
-
-        check(NativeBridge.signerNetwork() == 2)
-        // Derive the fixed public record before claiming the global signing
-        // owner. Review and signing still receive separate fresh copies, just
-        // as two authenticated reads decrypt the same stored record.
-        val publicRecord = publicProtectedPayload()
-
-        fun reviewedOwner(): ScanOwner {
-            val handle = scanToCompletion()
-            check(NativeBridge.spendRequestProfile(handle) == 2)
-            phase(handle, 2)
-            check(NativeBridge.spendCameraStopped(handle) == 0)
-            phase(handle, 3)
-            val reviewPacket = NativeBridge.vaultLinkedTexReview(handle)
-            val reviewBytes = statusBody(reviewPacket, 128 * 1024)
-            val review = try { JSONObject(reviewBytes.toString(Charsets.UTF_8)) }
-                finally { reviewBytes.fill(0) }
-            check(review.keys().asSequence().toSet() == setOf(
-                "ok", "handle", "profile", "linkedDigest", "reviewHash", "review",
-            ))
-            check(review.getBoolean("ok") && review.getString("profile") == "linked_tex_v1")
-            check(review.getString("handle") == hex(handle))
-            val expected = manifest.getJSONObject("bindings")
-            check(review.getString("linkedDigest") == expected.getString("linked_digest"))
-            check(review.getString("reviewHash") == expected.getString("review_hash"))
-            check(review.getJSONObject("review").getString("network") == "testnet")
-            phase(handle, 5)
-            val binding = handle + decodeHex(review.getString("linkedDigest")) +
-                decodeHex(review.getString("reviewHash"))
-            check(binding.size == LinkedTexBinding.BYTES)
-            return ScanOwner(handle, review, binding)
-        }
-
-        var protectedReadCopies = 0
-        var capturedResponse: ByteArray? = null
-        var signedLease: ByteArray? = null
-        val protectedAccess = object : SharedSpendProtectedAccess {
-            private fun read(call: (ByteBuffer) -> ByteArray, maximum: Int): ByteArray {
-                val bytes = publicRecord.copyOf()
-                val direct = ByteBuffer.allocateDirect(bytes.size).apply { put(bytes); flip() }
-                bytes.fill(0)
-                val body = try { statusBody(call(direct), maximum) }
-                    finally {
-                        direct.clear()
-                        repeat(direct.capacity()) { direct.put(0) }
-                        direct.clear()
-                    }
-                check((0 until direct.capacity()).all { direct.get(it) == 0.toByte() })
-                protectedReadCopies++
-                return body
-            }
-
-            override fun review(
-                profile: SharedSpendProfile,
-                handle: ByteArray,
-                deadline: Long,
-                completion: (Result<ByteArray>) -> Unit,
-            ) {
-                check(profile == SharedSpendProfile.LINKED_TEX_V1 && deadline > SystemClock.elapsedRealtime())
-                try { completion(runCatching { statusBody(NativeBridge.vaultLinkedTexReview(handle), 128 * 1024) }) }
-                finally { handle.fill(0) }
-            }
-
-            override fun finish(
-                id: String,
-                profile: SharedSpendProfile,
-                lease: ByteArray,
-                deadline: Long,
-                completion: (Result<ByteArray>) -> Unit,
-            ) {
-                check(profile == SharedSpendProfile.LINKED_TEX_V1 && deadline > SystemClock.elapsedRealtime())
-                signedLease = lease.copyOf()
-                val result = runCatching { read({ NativeBridge.vaultLinkedTexFinish(lease, it) }, 1536) }
-                result.getOrNull()?.let { capturedResponse = it.copyOf() }
-                try { completion(result) } finally { lease.fill(0) }
-            }
-
-            override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
-                completion?.invoke(Result.success(Unit))
-            }
-        }
-        val events = mutableListOf<Map<String, Any?>>()
-        var cameraOwned = false
-        val coordinator = AndroidSharedSpendCoordinator(
-            SystemVaultScheduler(), DirectSharedSpendNative, protectedAccess, { true },
-            { cameraOwned = true; true }, { cameraOwned = false }, events::add,
-        )
-        val operationId = "ab".repeat(32)
-        stage = "linked TEX production coordinator scan"
-        val started = mainValue { coordinator.start(operationId).getOrThrow() }
-        check(cameraOwned && started.lifetime == AndroidQrLifetime.Untimed)
-        val handleHex = started.handle
-        repeat(frames.length()) { index ->
-            val fragment = frames.getString(index).encodeToByteArray()
-            val progress = try { mainValue { coordinator.scanFrame(handleHex, fragment).getOrThrow() } }
-                finally { fragment.fill(0) }
-            check(progress.complete == (index + 1 == frames.length()))
-        }
-        check(mainValue { coordinator.awaitingCaptureStop(handleHex) })
-        check(mainValue { coordinator.cameraStopped(handleHex) })
-        check(!cameraOwned && events.last()["phase"] == "scanReady")
-
-        stage = "linked TEX production coordinator review"
-        check(mainValue { coordinator.acknowledgeCaptureHidden(operationId) })
-        val reviewEvent = events.single { it["phase"] == "review" }
-        @Suppress("UNCHECKED_CAST")
-        val reviewResult = reviewEvent["result"] as Map<String, Any?>
-        check(reviewResult.keys == setOf("profile", "binding", "review", "remainingMs"))
-        check(reviewResult["profile"] == SharedSpendProfile.LINKED_TEX_V1.wireName)
-        @Suppress("UNCHECKED_CAST")
-        val approval = reviewResult["binding"] as Map<String, String>
-        check(approval.keys == LinkedTexBinding.FIELD_NAMES.toSet())
-        val expected = manifest.getJSONObject("bindings")
-        check(approval["handle"] == handleHex)
-        check(approval["linkedDigest"] == expected.getString("linked_digest"))
-        check(approval["reviewHash"] == expected.getString("review_hash"))
-
-        stage = "linked TEX production coordinator finish"
-        val completed = mainValue {
-            var value: Result<SharedSpendResponse>? = null
-            coordinator.finish(operationId, approval) { value = it }
-            checkNotNull(value).getOrThrow()
-        }
-        check(completed.frameCount in 1..12 && completed.lifetime == AndroidQrLifetime.Untimed)
-        repeat(completed.frameCount) { index ->
-            val frame = mainValue { coordinator.frame(operationId, completed.displayId, index) }
-            checkNotNull(frame)
-            check(frame.index == index && frame.count == completed.frameCount)
-            check(frame.modules.length == frame.size * frame.size)
-        }
-        val responsePath = targetContext.filesDir.toPath().resolve("linked-tex-native-response.cbor")
-        val response = checkNotNull(capturedResponse)
-        Files.write(responsePath, response)
-        val responseSha256 = sha256(response)
-        response.fill(0)
-        var hidden: Result<Boolean>? = null
-        check(mainValue { coordinator.acknowledgeHidden(operationId, completed.displayId) { hidden = it } })
-        await { hidden != null && !coordinator.hasOwner }
-        check(hidden?.getOrThrow() == true && !coordinator.hasOwner)
-        val retiredLease = checkNotNull(signedLease)
-        check(NativeBridge.nativeOperationStatus(retiredLease) == 6)
-        check(NativeBridge.abortNativeOperation(retiredLease, 1) == 6)
-
-        stage = "linked TEX stale owner replacement"
-        val replacement = reviewedOwner()
-        val replacementLease = fixedBody(NativeBridge.beginLinkedTexOperation(replacement.binding), 32)
-        check(!replacementLease.contentEquals(retiredLease))
-        check(NativeBridge.abortNativeOperation(retiredLease, 1) == 6)
-        phase(replacementLease, 6)
-        check(NativeBridge.abortNativeOperation(replacementLease, 1) == 0)
-        check(NativeBridge.nativeOperationStatus(replacementLease) == 6)
-        replacement.binding.fill(0)
-        replacement.handle.fill(0)
-        replacementLease.fill(0)
-        retiredLease.fill(0)
-        publicRecord.fill(0)
-        check(NativeBridge.resetOwner())
-
-        report.putString("linkedTexNativeEvidence", JSONObject()
-            .put("schema", "seal.android-linked-tex-native.v1")
-            .put("syntheticOnly", true)
-            .put("network", "testnet")
-            .put("profile", "linked_tex_v1")
-            .put("freshProtectedReadCopies", protectedReadCopies)
-            .put("responseBytes", Files.size(responsePath))
-            .put("responseSha256", responseSha256)
-            .put("responsePath", responsePath.toString())
-            .put("frameCount", completed.frameCount)
-            .put("boundRender", true)
-            .put("productionCoordinator", true)
-            .put("staleOwnerRejected", true)
-            .put("osAuthentication", "synthetic-substitute")
-            .toString())
-        finish(Activity.RESULT_OK, report)
-    }
-
     private data class SigningRoundAsset(
         val case: String,
         val round: Int,
@@ -3222,7 +2661,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(node.isVisibleToUser)
                     val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
                     check(!bounds.isEmpty)
-                    val screen = publicScreenshot(qrPrefix = "ur:bytes/", pureQrBounds = bounds)
+                    val screen = publicScreenshot(qrPrefix = "ur:", pureQrBounds = bounds)
                     try {
                         val crop = Bitmap.createBitmap(
                             screen,
@@ -3846,10 +3285,8 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         val viewingStatusBeforeScan = NativeBridge.viewingStatus()
         check(viewingStatusBeforeScan == 0) { "Process viewing identity is not ready before request scan" }
-        val noNativeFixture = if (nativeProducerProfile == null && nativeCorpusCase == null &&
-            sharedRouteCase == null) {
+        val noNativeFixture = nativeProducerProfile == null && nativeCorpusCase == null &&
             nativeImmediateCase == null
-        } else false
         var ordinaryFailureAuthentication: org.json.JSONArray? = null
         var ordinaryFailureProtectedReads: Int? = null
 
@@ -3898,26 +3335,15 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "shared-spend schema-2 review"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-        if (sharedRouteCase != null) {
-            await { activity.sharedSpendStops.snapshot().length() == 1 }
-            Thread.sleep(500)
-            activity.sharedSpendAfterCameraStop = activity.sharedSpendRuntimeDiagnostic()
-        }
-        val sharedRouteReview = sharedRouteCase?.let { case ->
-            targetContext.assets.open("transparent-operations/$case/review.json").use {
-                JSONObject(it.readBytes().toString(Charsets.UTF_8))
-            }
-        }
         val reviewTitle = when {
             nativeImmediateCase != null -> "Review migration"
-            sharedRouteReview?.getString("presentation_kind") == "shielding" -> "Review shielding"
             else -> "Review payment"
         }
         awaitFlutterScreenText(FlutterScreenId.REVIEW, reviewTitle)
         val reviewLabels = when {
             nativeProducerProfile != null ->
                 listOf("Tx fee", "Signing with", "Account 0 · Zcash testnet")
-            nativeCorpusCase != null || nativeImmediateCase != null || sharedRouteCase != null -> emptyList()
+            nativeCorpusCase != null || nativeImmediateCase != null -> emptyList()
             else -> listOf(
                 "From Account 0, spending from 0.01 ZEC, input pool Ironwood",
                 "To recipient, 0.002 ZEC",
@@ -3938,8 +3364,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(FlutterControlId.ACTION_CLOSE)
         }
         val reviewPacket = activity.sharedSpendReviewPacket ?: error("Missing native shared-spend review")
-        if (sharedRouteCase == null) check(reviewPacket.size > SharedSpendBinding.BYTES)
-        else check(reviewPacket.size in 2..(128 * 1024))
+        check(reviewPacket.size > SharedSpendBinding.BYTES)
         val corpusVisibility = nativeCorpusCase?.let { case ->
             verifyNativeCorpusReviewVisibility(
                 "native-producer-roundtrip", case, case.substringBefore('-'), reviewPacket,
@@ -3951,11 +3376,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 immediateMigration = true,
             )
         }
-        val sharedRouteVisibility = sharedRouteReview?.let { review ->
-            verifySharedRouteReviewVisibility(review, reviewPacket)
-        }
         val beforeSlide = activity.sharedSpendRuntimeDiagnostic()
-        if (sharedRouteCase != null || noNativeFixture) {
+        if (noNativeFixture) {
             check(beforeSlide.getInt("authenticationPresented") == 0)
             check(beforeSlide.getInt("authenticationResolved") == 0)
             check(beforeSlide.getInt("protectedReads") == 0)
@@ -3968,7 +3390,7 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Show to your wallet app")
         val afterSign = activity.sharedSpendRuntimeDiagnostic()
-        if (sharedRouteCase != null || noNativeFixture) {
+        if (noNativeFixture) {
             check(afterSign.getInt("authenticationPresented") == 1)
             check(afterSign.getInt("authenticationResolved") == 1)
             check(afterSign.getInt("protectedReads") == 1)
@@ -3985,7 +3407,7 @@ class RecoveryInstrumentation : Instrumentation() {
             revealFlutter("Details")
         }
         val response = activity.sharedSpendResponse ?: error("Missing native shared-spend response")
-        check(response.size in 1..(if (nativeImmediateCase == null && sharedRouteCase == null) 1536 else 64 * 1024))
+        check(response.size in 1..(if (nativeImmediateCase == null) 1536 else 64 * 1024))
         var matrices: JSONObject? = null
         mainNow { matrices = activity.sharedSpendFrameSnapshot() }
         val responseMatrices = matrices ?: error("Missing shared-spend response matrices")
@@ -4002,8 +3424,6 @@ class RecoveryInstrumentation : Instrumentation() {
                 "seal.android-native-producer-spend-e2e.v1"
             } else if (nativeCorpusCase != null) {
                 "seal.android-native-corpus-spend-e2e.v1"
-            } else if (sharedRouteCase != null) {
-                "seal.android-shared-route-app-e2e.v2"
             } else "seal.android-native-immediate-spend-e2e.v1")
             .put("syntheticOnly", if (noNativeFixture) true else org.json.JSONArray(
                 listOf("vault custody", "authentication", "decoded camera frames"),
@@ -4050,38 +3470,6 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("responsePixelEvidence", "native-matrix-snapshot-no-screenshot-decode")
                 .put("proofAndFinalTransaction", "not-verified-by-app-lane")
                 .put("allNoteSelectionAuthenticated", false)
-        }
-        if (sharedRouteCase != null) {
-            val responsePath = targetContext.filesDir.toPath()
-                .resolve("shared-route-$sharedRouteCase-response.cbor")
-            Files.write(responsePath, response)
-            evidence
-                .put("case", sharedRouteCase)
-                .put("network", "testnet")
-                .put("profile", "transparent_operation_v1")
-                .put("viewingStatusBeforeScan", viewingStatusBeforeScan)
-                .put("beforeSlide", JSONObject()
-                    .put("authenticationPresented", beforeSlide.getInt("authenticationPresented"))
-                    .put("authenticationResolved", beforeSlide.getInt("authenticationResolved"))
-                    .put("protectedReads", beforeSlide.getInt("protectedReads"))
-                    .put("reviewNativeCalls", activity.appFaultCounters.reviewNativeCalls.get())
-                    .put("reviewPacketPresent", true))
-                .put("afterSign", JSONObject()
-                    .put("authenticationPresented", afterSign.getInt("authenticationPresented"))
-                    .put("authenticationResolved", afterSign.getInt("authenticationResolved"))
-                    .put("protectedReads", afterSign.getInt("protectedReads"))
-                    .put("reviewProtectedReads", activity.appFaultCounters.reviewProtectedReads.get())
-                    .put("signProtectedReads", activity.appFaultCounters.signProtectedReads.get())
-                    .put("finishCalls", activity.appFaultCounters.finishCalls.get())
-                    .put("responsePresent", afterSign.getBoolean("responsePresent")))
-                .put("reviewVisibility", checkNotNull(sharedRouteVisibility))
-                .put("responsePath", responsePath.toString())
-                .put("responseBytes", response.size)
-                .put("responseSha256", sha256(response))
-                .put("responseHiddenOwnerCount", closedRuntime.getInt("ownerCount"))
-                .put("returnedHome", true)
-                .put("oneUseOwnerRetired", true)
-                .put("originalPcztResponseVerification", "pending-host-verifier")
         }
         if (noNativeFixture) {
             evidence
@@ -5258,81 +4646,6 @@ class RecoveryInstrumentation : Instrumentation() {
         return targets.single().getLong("amount_zat")
     }
 
-    private fun verifySharedRouteReviewVisibility(
-        expected: JSONObject,
-        reviewPacket: ByteArray,
-    ): JSONObject {
-        fun matchesExpectedJson(expectedValue: Any?, actualValue: Any?): Boolean = when {
-            expectedValue === JSONObject.NULL -> actualValue === JSONObject.NULL
-            expectedValue is JSONObject && actualValue is JSONObject -> {
-                val keys = expectedValue.keys().asSequence().toSet()
-                actualValue.keys().asSequence().toSet() == keys && keys.all { key ->
-                    matchesExpectedJson(expectedValue.get(key), actualValue.get(key))
-                }
-            }
-            expectedValue is org.json.JSONArray && actualValue is org.json.JSONArray ->
-                expectedValue.length() == actualValue.length() &&
-                    (0 until expectedValue.length()).all { index ->
-                        matchesExpectedJson(expectedValue.get(index), actualValue.get(index))
-                    }
-            expectedValue is Number && actualValue is Number ->
-                expectedValue.toLong() == actualValue.toLong()
-            else -> expectedValue == actualValue
-        }
-
-        val envelope = JSONObject(reviewPacket.toString(Charsets.UTF_8))
-        check(envelope.keys().asSequence().toSet() == setOf(
-            "ok", "handle", "profile", "operationDigest", "reviewHash", "review",
-        ))
-        check(envelope.getBoolean("ok"))
-        check(envelope.getString("profile") == "transparent_operation_v1")
-        check(envelope.getString("handle").matches(Regex("^[0-9a-f]{64}$")))
-        check(envelope.getString("operationDigest").matches(Regex("^[0-9a-f]{64}$")))
-        check(envelope.getString("reviewHash").matches(Regex("^[0-9a-f]{64}$")))
-        val actual = envelope.getJSONObject("review")
-        check(matchesExpectedJson(expected, actual)) {
-            "Native shared-route review differs from the committed fixture"
-        }
-
-        val shielding = expected.getString("presentation_kind") == "shielding"
-        val retained = expected.getJSONArray("owned_internal_outputs")
-        val selectedInput = expected.getLong("amount_zat") + expected.getLong("total_fee_zat") +
-            if (shielding) 0L else (0 until retained.length()).sumOf { index ->
-                retained.getJSONObject(index).getLong("amount_zat")
-            }
-        revealFlutter("From Account 0, spending from (checked total) ${formatZat(selectedInput)} ZEC")
-        revealFlutter("Network fee, ${formatZat(expected.getLong("total_fee_zat"))} ZEC")
-        if (shielding) {
-            revealFlutter("Shield ${formatZat(expected.getLong("amount_zat"))} ZEC")
-            revealFlutter("Transaction details")
-            clickFlutter(FlutterControlId.REVIEW_TRANSACTION_DETAILS)
-            revealFlutter("Back to you, ${formatZat(expected.getLong("amount_zat"))} ZEC")
-            clickFlutter(FlutterControlId.ACTION_CLOSE)
-        } else {
-            val recipient = expected.getJSONObject("recipient")
-            revealFlutter("To recipient, ${formatZat(expected.getLong("amount_zat"))} ZEC")
-            revealFlutter("Full address, ${recipient.getString("address")}")
-            if (retained.length() == 0) {
-                revealFlutter("Back to you\n0 ZEC")
-            } else {
-                val retainedAmount = (0 until retained.length()).sumOf { index ->
-                    retained.getJSONObject(index).getLong("amount_zat")
-                }
-                revealFlutter("Back to you, ${formatZat(retainedAmount)} ZEC")
-            }
-        }
-        revealFlutter("Total leaving Account 0\n${formatZat(expected.getLong("total_debit_zat"))} ZEC")
-        revealFlutter(currentSharedSigningAction())
-        return JSONObject()
-            .put("presentationKind", expected.getString("presentation_kind"))
-            .put("amountZat", expected.getLong("amount_zat"))
-            .put("totalFeeZat", expected.getLong("total_fee_zat"))
-            .put("totalDebitZat", expected.getLong("total_debit_zat"))
-            .put("transactionCount", expected.getInt("transaction_count"))
-            .put("recipientAddress", expected.optJSONObject("recipient")?.getString("address"))
-            .put("reviewSha256", sha256(expected.toString().encodeToByteArray()))
-    }
-
     private fun formatZat(value: Long): String {
         check(value >= 0)
         val whole = value / 100_000_000
@@ -6367,12 +5680,12 @@ class RecoveryInstrumentation : Instrumentation() {
                 val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
                 check(!bounds.isEmpty)
                 val screen = publicScreenshot(
-                    qrPrefix = "ur:bytes/$index-$total/",
+                    qrPrefix = "ur:",
                     pureQrBounds = bounds,
                 )
                 try {
                     val decoded = decodeQrCropText(screen, bounds)
-                    check(decoded.startsWith("ur:bytes/$index-$total/"))
+                    check(decoded.matches(Regex("^ur:[a-z0-9-]+/$index-$total/[a-z0-9]+$")))
                     val crop = Bitmap.createBitmap(
                         screen,
                         bounds.left,
@@ -6452,7 +5765,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(!qrBounds.isEmpty)
                 Thread.sleep(150)
                 val screen = publicScreenshot(
-                    qrPrefix = "ur:bytes/$index-2/",
+                    qrPrefix = "ur:",
                     pureQrBounds = qrBounds,
                     diagnosticFrameOrdinal = index,
                 )
@@ -6840,7 +6153,7 @@ class RecoveryInstrumentation : Instrumentation() {
             for (index in 1..total) {
                 awaitFlutter("Signed response QR frame $index of $total. Scan with your wallet app.")
                 Thread.sleep(100)
-                val screen = publicScreenshot(qrPrefix = "ur:bytes/", checkStatusContrast = true)
+                val screen = publicScreenshot(qrPrefix = "ur:", checkStatusContrast = true)
                 try {
                     val output = ByteArrayOutputStream()
                     check(screen.compress(Bitmap.CompressFormat.PNG, 100, output))
@@ -7544,14 +6857,13 @@ class RecoveryInstrumentation : Instrumentation() {
         check(diagnosticFrameOrdinal == null || qrPrefix != null)
         check(
             pureQrBounds == null ||
-                passphrasePath && diagnosticFrameOrdinal == null &&
-                    qrPrefix?.matches(Regex("^ur:bytes/[1-6]-[1-6]/$")) == true ||
+                passphrasePath && diagnosticFrameOrdinal == null && qrPrefix == "ur:" ||
                 (signingRoundPath || signingRoundLifetimePath || canonicalPairedPath) &&
                     diagnosticFrameOrdinal == null &&
-                    qrPrefix == "ur:bytes/" ||
+                    qrPrefix == "ur:" ||
                 appFlow && !multipleRecipient && !independentBatch &&
                 diagnosticFrameOrdinal in 1..2 &&
-                qrPrefix == "ur:bytes/$diagnosticFrameOrdinal-2/",
+                qrPrefix == "ur:",
         )
         val qrCropBounds = pureQrBounds?.let { android.graphics.Rect(it) }
         qrCropDecodeFailure = null

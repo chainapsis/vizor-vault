@@ -150,14 +150,14 @@ internal class ScanCaptureRecord(
     }
 
     fun selectRequest(expected: ScanCaptureSource, selectedHandle: String, unique: Int, total: Int,
-        lifetime: AndroidQrLifetime): SelectedScanBinding = synchronized(gate) {
+        lifetime: AndroidQrLifetime, bounds: SelectedScanTransportBounds): SelectedScanBinding = synchronized(gate) {
         checkSource(expected)
         if (phase != Phase.QUIESCENT || alias != Alias.ACTIVE || selected != null || unifiedIdentity(selectedHandle) == null || selectedHandle == source.handle || epoch == Long.MAX_VALUE) {
             throw VaultFailure(VaultFailureCode.CANCELLED)
         }
         val key = SelectedScanBinding(source.rootGeneration, source.id, selectedHandle, source.admission.generation, epoch + 1,
             source.admission.token, source.admission.viewId, CameraPurpose.SHARED_SPEND)
-        val state = SelectedScanMailbox(key, unique, total, lifetime, this)
+        val state = SelectedScanMailbox(key, unique, total, lifetime, this, bounds)
         selected = selectedHandle; selection = "request"; epoch++
         binding = key; mailbox = state
         phase = Phase.SELECTED_PAUSED

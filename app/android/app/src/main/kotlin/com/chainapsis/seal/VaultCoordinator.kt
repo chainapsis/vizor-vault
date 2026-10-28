@@ -19,7 +19,6 @@ internal enum class VaultAuthReason(val resourceId: Int) {
     NETWORK_ENTRY(R.string.native_auth_network_entry),
     SIGN_TRANSACTION(R.string.native_auth_sign_transaction),
     SIGN_TRANSACTIONS(R.string.native_auth_sign_transactions),
-    SIGN_LINKED_TEX(R.string.native_auth_sign_linked_tex),
     PHRASE_REVEAL(R.string.native_auth_phrase_reveal),
     PASSPHRASE_OPEN(R.string.native_auth_passphrase_open),
 }
@@ -97,8 +96,8 @@ internal interface VaultNativeSessions {
     fun beginIndependentBatch(binding: ByteArray): ByteArray
     fun beginPhrase(): ByteArray
     fun renderResponse(lease: ByteArray, response: ByteArray): ByteArray
-    fun renderPairingContext(pairing: ByteArray): ByteArray =
-        NativeBridge.vaultRenderPairingContext(pairing)
+    fun renderAccount(account: ByteArray): ByteArray =
+        NativeBridge.vaultRenderAccount(account)
     fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray
     fun finishAccountExport(token: ByteArray): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
     fun cancelAccountExport(token: ByteArray): Int
@@ -128,6 +127,8 @@ internal class VaultBeginRejection(status: Int) : Exception("native_begin_reject
         4 -> VaultFailureCode.BUSY
         5 -> VaultFailureCode.EXPIRED
         7, 14, 15 -> VaultFailureCode.UNAVAILABLE
+        22 -> VaultFailureCode.UNSUPPORTED_REQUEST
+        23 -> VaultFailureCode.UNSUPPORTED_VERSION
         else -> throw IllegalArgumentException("Unknown native begin status")
     }
 }
@@ -144,8 +145,8 @@ private object DirectVaultNativeSessions : VaultNativeSessions {
     }
     override fun status(lease: ByteArray) = NativeBridge.nativeOperationStatus(lease)
     override fun renderResponse(lease: ByteArray, response: ByteArray) = NativeBridge.renderNativeResponse(lease, response)
-    override fun renderPairingContext(pairing: ByteArray) =
-        NativeBridge.vaultRenderPairingContext(pairing)
+    override fun renderAccount(account: ByteArray) =
+        NativeBridge.vaultRenderAccount(account)
     override fun beginAccountExport(kind: Int, intent: ByteArray) =
         NativeBridge.vaultExportBegin(kind, intent)
     override fun finishAccountExport(token: ByteArray) = NativeBridge.vaultExportFinish(token)
@@ -246,15 +247,20 @@ internal fun consumeNativeDisplayPacket(packet: ByteArray): ByteArray {
         val status = ByteBuffer.wrap(packet).int
         if (status != 0) {
             if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
-            throw VaultFailure(if (status == 5) VaultFailureCode.EXPIRED else VaultFailureCode.NATIVE)
+            throw VaultFailure(when (status) {
+                5 -> VaultFailureCode.EXPIRED
+                22 -> VaultFailureCode.UNSUPPORTED_REQUEST
+                23 -> VaultFailureCode.UNSUPPORTED_VERSION
+                else -> VaultFailureCode.NATIVE
+            })
         }
         if (packet.size == 4) throw VaultFailure(VaultFailureCode.NATIVE)
         return packet.copyOfRange(4, packet.size)
     } finally { packet.fill(0) }
 }
 
-/** Pairing renderer metadata is unbound; the export owner retains its captured lifetime. */
-internal fun consumeNativePairingDisplayPacket(packet: ByteArray): ByteArray {
+/** Account renderer metadata is unbound; the export owner retains its captured lifetime. */
+internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
     try {
         if (packet.size !in 12..(12 + 96 * 1024)) throw VaultFailure(VaultFailureCode.NATIVE)
         val fields = ByteBuffer.wrap(packet)
@@ -264,7 +270,12 @@ internal fun consumeNativePairingDisplayPacket(packet: ByteArray): ByteArray {
         if (kind != 0 || remainingMs != 0) throw VaultFailure(VaultFailureCode.NATIVE)
         if (status != 0) {
             if (packet.size != 12) throw VaultFailure(VaultFailureCode.NATIVE)
-            throw VaultFailure(if (status == 5) VaultFailureCode.EXPIRED else VaultFailureCode.NATIVE)
+            throw VaultFailure(when (status) {
+                5 -> VaultFailureCode.EXPIRED
+                22 -> VaultFailureCode.UNSUPPORTED_REQUEST
+                23 -> VaultFailureCode.UNSUPPORTED_VERSION
+                else -> VaultFailureCode.NATIVE
+            })
         }
         return AccountReveal.validateOwnedDisplay(packet.copyOfRange(12, packet.size))
     } finally { packet.fill(0) }
@@ -272,8 +283,6 @@ internal fun consumeNativePairingDisplayPacket(packet: ByteArray): ByteArray {
 
 internal enum class AndroidAccountExportKind(val nativeValue: Int) {
     ACCOUNT(1),
-    TEX_EXTENSION(6),
-    PAIRING_CONTEXT(9),
 }
 
 internal enum class AndroidPassphraseSubmitResult {
@@ -310,6 +319,8 @@ internal fun consumeNativeProductPacket(packet: ByteArray, maximumSize: Int): By
                 4 -> VaultFailureCode.BUSY
                 5 -> VaultFailureCode.EXPIRED
                 21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
+                22 -> VaultFailureCode.UNSUPPORTED_REQUEST
+                23 -> VaultFailureCode.UNSUPPORTED_VERSION
                 7, 14, 15 -> VaultFailureCode.UNAVAILABLE
                 else -> VaultFailureCode.NATIVE
             })
@@ -634,8 +645,10 @@ internal class AndroidVaultCoordinator(
         startKeyless(deadline, 300_000, {
             val packet = when (profile) {
                 SharedSpendProfile.SHARED_SPEND -> nativeAccess.spendReview(ownedHandle)
-                SharedSpendProfile.LINKED_TEX_V1 -> nativeAccess.linkedTexReview(ownedHandle)
-                SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> nativeAccess.transparentOperationReview(ownedHandle)
+                SharedSpendProfile.INDEPENDENT_BATCH -> nativeAccess.independentBatchReview(ownedHandle)
+                SharedSpendProfile.LINKED_TEX_V1,
+                SharedSpendProfile.TRANSPARENT_OPERATION_V1 ->
+                    throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
             }
             consumeNativeProductPacket(packet, 128 * 1024 + 224)
         }, { ownedHandle.fill(0) }, completion)
@@ -786,25 +799,13 @@ internal class AndroidVaultCoordinator(
     fun exportAccount(
         id: String,
         completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
-    ) = beginAccountExport(id, AndroidAccountExportKind.ACCOUNT, completion)
-
-    fun exportTexAccountExtension(
-        id: String,
-        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
-    ) = beginAccountExport(id, AndroidAccountExportKind.TEX_EXTENSION, completion)
-
-    /// Explicit re-pairing only. The raw kind-9 envelope remains owned by this
-    /// coordinator and is erased after the native renderer consumes it.
-    fun exportPairingContext(
-        id: String,
-        completion: (Result<Pair<ByteArray?, AndroidQrLifetime>>) -> Unit,
     ) {
-        beginAccountExport(id, AndroidAccountExportKind.PAIRING_CONTEXT, { result ->
+        beginAccountExport(id, AndroidAccountExportKind.ACCOUNT, { result ->
             val failure = result.exceptionOrNull()
             if (failure != null) completion(Result.failure(failure))
             else {
                 val lifetime = result.getOrThrow().second
-                renderPairingContext { rendered -> completion(rendered.map { it to lifetime }) }
+                renderAccount { rendered -> completion(rendered.map { it to lifetime }) }
             }
         })
     }
@@ -1388,11 +1389,11 @@ internal class AndroidVaultCoordinator(
         }
     }
 
-    private fun renderPairingContext(completion: (Result<ByteArray?>) -> Unit) {
+    private fun renderAccount(completion: (Result<ByteArray?>) -> Unit) {
         scheduler.requireMain()
         val current = operation
         if (current == null || (current.intent as? Intent.AccountExport)?.kind !=
-            AndroidAccountExportKind.PAIRING_CONTEXT ||
+            AndroidAccountExportKind.ACCOUNT ||
             current.phase != Phase.RESPONDED || current.response == null) {
             completion(Result.failure(VaultFailure(VaultFailureCode.BUSY)))
             return
@@ -1409,7 +1410,7 @@ internal class AndroidVaultCoordinator(
                         lifetime.requireActive(current.ticket)
                         val intent = current.intent as Intent.AccountExport
                         if (!admission.isCurrent(intent.admissionTicket)) throw VaultFailure(VaultFailureCode.CANCELLED)
-                        consumeNativePairingDisplayPacket(sessions.renderPairingContext(raw))
+                        consumeNativeAccountDisplayPacket(sessions.renderAccount(raw))
                     }
                 } finally { raw.fill(0) }
                 scheduler.main {
@@ -1619,9 +1620,10 @@ internal class AndroidVaultCoordinator(
                     }
                     is Intent.SharedSpendSign -> when (intent.profile) {
                         SharedSpendProfile.SHARED_SPEND -> store.prepareSharedSpendSigning(intent.lease)
-                        SharedSpendProfile.LINKED_TEX_V1 -> store.prepareLinkedTexSigning(intent.lease)
+                        SharedSpendProfile.INDEPENDENT_BATCH -> store.prepareIndependentBatchSigning(intent.lease)
+                        SharedSpendProfile.LINKED_TEX_V1,
                         SharedSpendProfile.TRANSPARENT_OPERATION_V1 ->
-                            store.prepareTransparentOperationSigning(intent.lease)
+                            throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
                     }
                     is Intent.AccountExport -> error("Account disclosure cannot read protected custody")
                     is Intent.PhraseReveal -> store.preparePhraseReveal(intent.handle)
@@ -2221,8 +2223,10 @@ internal class AndroidVaultCoordinator(
         is Intent.RoundSign -> VaultAuthReason.SIGN_TRANSACTIONS
         is Intent.SharedSpendSign -> when (intent.profile) {
             SharedSpendProfile.SHARED_SPEND -> VaultAuthReason.SIGN_TRANSACTION
-            SharedSpendProfile.LINKED_TEX_V1 -> VaultAuthReason.SIGN_LINKED_TEX
-            SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> VaultAuthReason.SIGN_TRANSACTION
+            SharedSpendProfile.INDEPENDENT_BATCH -> VaultAuthReason.SIGN_TRANSACTIONS
+            SharedSpendProfile.LINKED_TEX_V1,
+            SharedSpendProfile.TRANSPARENT_OPERATION_V1 ->
+                throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
         }
         is Intent.AccountExport -> error("Account disclosure cannot authenticate")
         is Intent.PhraseReveal -> VaultAuthReason.PHRASE_REVEAL

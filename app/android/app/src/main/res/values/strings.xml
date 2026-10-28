@@ -11,7 +11,6 @@
     <string name="native_auth_retirement">Confirm your device passcode to remove this wallet</string>
     <string name="native_auth_retirement_subtitle">Confirm your device credential to remove this wallet</string>
     <string name="native_auth_retirement_title">Remove wallet</string>
-    <string name="native_auth_sign_linked_tex">Sign the reviewed linked TEX request.</string>
     <string name="native_auth_sign_transaction">Sign the reviewed transaction.</string>
     <string name="native_auth_sign_transactions">Sign the reviewed transactions.</string>
     <string name="native_auth_vault_title">Unlock Vizor Vault</string>

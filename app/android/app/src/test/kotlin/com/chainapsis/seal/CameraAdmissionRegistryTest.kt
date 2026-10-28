@@ -24,7 +24,7 @@ class CameraAdmissionRegistryTest {
             registry.stopUnified(firstHandle) {}
             if (!associateBeforeStop) assertFalse(registry.associateRecord(physical, record))
             record.fence {}
-            record.selectRequest(record.source, secondHandle, 1, 3, AndroidQrLifetime.Untimed)
+            record.selectRequest(record.source, secondHandle, 1, 3, AndroidQrLifetime.Untimed, SelectedScanTransportBounds.SPEND)
             assertNull(registry.transferConsumer(physical, secondHandle))
             assertTrue(registry.isActive(physical))
         }
@@ -175,7 +175,7 @@ class CameraAdmissionRegistryTest {
         val record = ScanCaptureRecord(source, resources)
         assertTrue(registry.associateRecord(physical, record))
         record.fence {}
-        record.selectRequest(source, secondHandle, 1, 2, AndroidQrLifetime.Untimed)
+        record.selectRequest(source, secondHandle, 1, 2, AndroidQrLifetime.Untimed, SelectedScanTransportBounds.SPEND)
         val selected = registry.transferConsumer(physical, secondHandle)!!
         org.junit.Assert.assertEquals(physical.token, selected.token)
         org.junit.Assert.assertEquals(physical.viewId, selected.viewId)

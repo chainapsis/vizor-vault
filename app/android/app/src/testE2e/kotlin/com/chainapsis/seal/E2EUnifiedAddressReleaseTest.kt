@@ -35,9 +35,11 @@ class E2EUnifiedAddressReleaseTest {
             .put(ByteArray(32) { token }).putInt(2).putInt(0).array()
         private val native = object : UnifiedScanNative {
             override fun begin() = lease(1)
+            override fun messageType(fragment: ByteArray) = 0
             override fun selectedNetwork() = 2
             override fun classifyAddress(address: ByteArray) = addressClassification(category = 1)
             override fun adoptAddress(neutral: ByteArray, address: ByteArray) = lease(0x33)
+            override fun adoptSpend(neutral: ByteArray, fragment: ByteArray): ByteArray? = error("Address only")
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray? = error("Address only")
             override fun cancel(neutral: ByteArray) = error("No logical cancellation")
         }
@@ -48,7 +50,9 @@ class E2EUnifiedAddressReleaseTest {
                 mapOf("version" to 1, "id" to id, "handle" to selectedHandle,
                     "lifetime" to lease.lifetime.channelValue(scheduler.now()))
             }
-            override fun request(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
+            override fun spend(id: String, first: UnifiedSpendAdoption, capture: ScanCaptureRecord,
+                activate: Boolean): Result<Map<String, Any?>> = error("Address only")
+            override fun round(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord,
                 activate: Boolean): Result<Map<String, Any?>> = error("Address only")
             override fun cameraStopped(id: String, handle: String) = error("No request capture")
             override fun current(id: String, selection: String, handle: String) =

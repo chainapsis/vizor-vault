@@ -64,7 +64,7 @@ internal class CanonicalPairedSigningContract private constructor(
         private val namespacePattern = Regex("^[a-f0-9]{32}$")
         private val shaPattern = Regex("^[a-f0-9]{64}$")
         private val gitPattern = Regex("^(?:[a-f0-9]{40}|[a-f0-9]{64})$")
-        private val multipartUrPattern = Regex("^ur:bytes/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$")
+        private val multipartUrPattern = Regex("^ur:[a-z0-9-]+/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$")
         private const val MAX_CONTROL_BYTES = 512 * 1024L
         private const val MAX_REQUEST_BYTES = 64 * 1024L
 

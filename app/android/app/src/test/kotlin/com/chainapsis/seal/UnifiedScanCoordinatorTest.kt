@@ -38,6 +38,7 @@ class UnifiedScanCoordinatorTest {
         var rejectedSelected = 0
         var adopted = 0; var nativeCancelled = 0; var targetCancelled = 0; var targetHidden = 0; var stoppedSelected = 0
         var targetOwned = false; var foreground = true; var validAddress = false; var nullAdoption = false
+        var urMessageType = VaultUrMessageType.ROUND_REQUEST.nativeValue
         var afterNativeAdopt: (() -> Unit)? = null
         var input: ByteArray? = null
         var deferTargetCancel = false
@@ -49,12 +50,19 @@ class UnifiedScanCoordinatorTest {
             .putInt(if (timed) 1 else 2).putInt(if (timed) 100 else 0).array()
         val native = object : UnifiedScanNative {
             override fun begin() = lease(1)
+            override fun messageType(fragment: ByteArray) = urMessageType
             override fun selectedNetwork() = 2
             override fun classifyAddress(address: ByteArray) = if (classifications.isNotEmpty()) classifications.removeAt(0)
                 else addressClassification(category = if (validAddress) 1 else 4)
             override fun adoptAddress(neutral: ByteArray, address: ByteArray): ByteArray? {
                 adopted++; input = address; afterNativeAdopt?.invoke()
                 return if (nullAdoption) null else lease(0x33)
+            }
+            override fun adoptSpend(neutral: ByteArray, fragment: ByteArray): ByteArray? {
+                adopted++; input = fragment; afterNativeAdopt?.invoke()
+                return if (nullAdoption) null else ByteBuffer.allocate(44)
+                    .putInt(if (ready) 0 else 4).put(ByteArray(32) { 2 })
+                    .putInt(if (ready) 0 else 1).putInt(if (ready) 0 else 3).array()
             }
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray? {
                 adopted++; input = fragment; afterNativeAdopt?.invoke()
@@ -65,14 +73,27 @@ class UnifiedScanCoordinatorTest {
             override fun cancel(neutral: ByteArray): Int { nativeCancelled++; return 0 }
         }
         val target = object : UnifiedScanTarget {
-            override fun request(id: String, round: UnifiedRoundAdoption, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>> = runCatching {
+            private fun request(id: String, unique: Int, expected: Int, signingRound: Boolean,
+                lifetime: AndroidQrLifetime, capture: ScanCaptureRecord, activate: Boolean): Result<Map<String, Any?>> = runCatching {
                 if (!activate) throw VaultFailure(VaultFailureCode.CANCELLED)
-                capture.selectRequest(capture.source, selectedAlias, round.unique, round.expected, round.lifetime)
-                initialUnique = round.unique; initialExpected = round.expected; selectedLifetime = round.lifetime
+                capture.selectRequest(
+                    capture.source,
+                    selectedAlias,
+                    unique,
+                    expected,
+                    lifetime,
+                    if (signingRound) SelectedScanTransportBounds.ROUND else SelectedScanTransportBounds.SPEND,
+                )
+                initialUnique = unique; initialExpected = expected; selectedLifetime = lifetime
                 targetOwned = true
                 mapOf("version" to 1, "id" to id, "handle" to selectedAlias, "phase" to "scanning",
-                    "stagedFinalCandidate" to false, "lifetime" to round.lifetime.channelValue(scheduler.now()))
+                    "stagedFinalCandidate" to false, "signingRound" to signingRound,
+                    "lifetime" to lifetime.channelValue(scheduler.now()))
             }.onFailure { rejectedSelected++ }
+            override fun spend(id: String, first: UnifiedSpendAdoption, capture: ScanCaptureRecord,
+                activate: Boolean) = request(id, first.unique, first.expected, false, first.lifetime, capture, activate)
+            override fun round(id: String, first: UnifiedRoundAdoption, capture: ScanCaptureRecord,
+                activate: Boolean) = request(id, first.unique, first.expected, true, first.lifetime, capture, activate)
             override fun address(id: String, lease: AndroidQrLifetimeLease, address: ByteArray,
                 stop: UnifiedStoppedTransfer, network: Int): Result<Map<String, Any?>> = runCatching {
                 stop.claim(selectedAlias); targetOwned = true
@@ -122,7 +143,7 @@ class UnifiedScanCoordinatorTest {
             { alias })
         fun start() = coordinator.start(id).getOrThrow()
         fun command(method: String = "adoptUnifiedScan") = UnifiedScanCommand(method, id, alias, 1)
-        fun frame(text: String = "ur:bytes/public") = coordinator.frame(physical!!, text.encodeToByteArray())
+        fun frame(text: String = "ur:test-request/public") = coordinator.frame(physical!!, text.encodeToByteArray())
         fun adopt(done: (Result<Map<String, Any?>>) -> Unit) = coordinator.adopt(command(), done)
         fun adoptNow(): Map<String, Any?> { var result: Result<Map<String, Any?>>? = null; adopt { result = it }; return result!!.getOrThrow() }
         fun stopped() {
@@ -229,6 +250,36 @@ class UnifiedScanCoordinatorTest {
         assertTrue(f.ack("address").isSuccess); assertEquals(0, f.rebinds)
         assertTrue(record.acknowledgeHidden(f.id, f.selectedAlias, "address"))
         assertTrue(f.root.isCurrent); assertEquals(0, f.rootReleases)
+    }
+    @Test fun onlyTypedSigningRequestsCanBecomeRequestCandidates() {
+        listOf(
+            VaultUrMessageType.SIGN_REQUEST,
+            VaultUrMessageType.ROUND_REQUEST,
+            VaultUrMessageType.BATCH_REQUEST,
+        ).forEach { type ->
+            val f = Fixture(); f.urMessageType = type.nativeValue; f.start()
+            assertTrue(f.frame())
+            val adopted = f.adoptNow()
+            assertEquals("scanning", adopted["requestState"])
+            @Suppress("UNCHECKED_CAST")
+            val session = adopted["session"] as Map<String, Any?>
+            assertEquals(type == VaultUrMessageType.ROUND_REQUEST, session["signingRound"])
+            assertArrayEquals("ur:test-request/public".encodeToByteArray(), f.input)
+        }
+        listOf(
+            0,
+            VaultUrMessageType.ACCOUNT.nativeValue,
+            VaultUrMessageType.SIGN_RESPONSE.nativeValue,
+            VaultUrMessageType.ROUND_RESPONSE.nativeValue,
+            VaultUrMessageType.BATCH_RESPONSE.nativeValue,
+        ).forEach { type ->
+            val f = Fixture(); f.urMessageType = type; f.start()
+            assertTrue(f.frame())
+            assertTrue(f.events.isEmpty())
+            f.stopped()
+            assertFalse(f.coordinator.hasOwner)
+            assertEquals(1, f.nativeCancelled)
+        }
     }
     @Test fun cancelJoinsPhysicalAndNativeCleanupThenKeepsCustodyUntilTheHiddenAck() {
         val f = Fixture(); f.start(); f.frame(); f.adoptNow(); f.deferTargetCancel = true

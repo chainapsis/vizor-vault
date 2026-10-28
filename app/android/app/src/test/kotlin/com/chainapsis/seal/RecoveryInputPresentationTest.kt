@@ -240,8 +240,6 @@ class RecoveryInputPresentationTest {
                 VaultAuthReason.NETWORK_ENTRY to "Unlock your wallet.",
                 VaultAuthReason.SIGN_TRANSACTION to "Sign the reviewed transaction.",
                 VaultAuthReason.SIGN_TRANSACTIONS to "Sign the reviewed transactions.",
-                VaultAuthReason.SIGN_LINKED_TEX to
-                    "Sign the reviewed linked TEX request.",
                 VaultAuthReason.PHRASE_REVEAL to
                     "View your recovery phrase on this device.",
                 VaultAuthReason.PASSPHRASE_OPEN to "Open this passphrase wallet.",

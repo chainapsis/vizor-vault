@@ -44,7 +44,7 @@ internal enum class TwoAppSigningProfile(
 internal data class TwoAppRequest(val frames: List<String>)
 
 internal object TwoAppResponseCaptureCycle {
-    private val multipartUrPattern = Regex("^ur:bytes/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$")
+    private val multipartUrPattern = Regex("^ur:[a-z0-9-]+/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$")
 
     fun acceptsDecodedFrame(frame: String, expectedIndex: Int, total: Int): Boolean {
         if (total !in 1..128 || expectedIndex !in 1..total || frame.length !in 1..4096) {
@@ -98,8 +98,8 @@ internal class TwoAppSigningContract private constructor(
     companion object {
         private val namespacePattern = Regex("^[a-f0-9]{16}$")
         private val shaPattern = Regex("^[a-f0-9]{64}$")
-        private val urPattern = Regex("^ur:bytes/(?:[0-9]+-[0-9]+/)?[a-z]+$")
-        private val multipartUrPattern = Regex("^ur:bytes/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$")
+        private val urPattern = Regex("^ur:[a-z0-9-]+/(?:[0-9]+-[0-9]+/)?[a-z]+$")
+        private val multipartUrPattern = Regex("^ur:[a-z0-9-]+/([1-9][0-9]*)-([1-9][0-9]*)/[a-z]+$")
         private const val MAX_REQUEST_BYTES = 96 * 1024L
         private const val MAX_HANDOFF_BYTES = 4 * 1024L
 

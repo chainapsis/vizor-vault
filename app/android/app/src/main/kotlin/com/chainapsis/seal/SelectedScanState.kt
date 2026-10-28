@@ -25,6 +25,14 @@ internal interface ScanCaptureCloseState {
     val presentationReleased: Boolean
 }
 
+internal enum class SelectedScanTransportBounds(
+    val maxUniqueFragments: Int,
+    val maxSourceParts: Int,
+) {
+    SPEND(maxUniqueFragments = 256, maxSourceParts = 128),
+    ROUND(maxUniqueFragments = 512, maxSourceParts = 180),
+}
+
 /** One retained camera-state snapshot. Transport replies never discard its terminal. */
 internal class SelectedScanMailbox(
     private val binding: SelectedScanBinding,
@@ -32,6 +40,7 @@ internal class SelectedScanMailbox(
     expected: Int,
     lifetime: AndroidQrLifetime,
     private val capture: ScanCaptureCloseState,
+    private val bounds: SelectedScanTransportBounds,
 ) {
     private var revision = 1
     private var phase = "scanning"
@@ -44,11 +53,11 @@ internal class SelectedScanMailbox(
     private var contractFault = false
     val hasContractFault get() = synchronized(this) { contractFault }
 
-    init { validateProgress(unique, expected) }
+    init { validateProgress(unique, expected, allowCompleteZero = true) }
 
     @Synchronized fun progress(key: SelectedScanBinding, unique: Int, expected: Int, observed: AndroidQrLifetime): Boolean {
         exact(key)
-        validateProgress(unique, expected)
+        validateProgress(unique, expected, allowCompleteZero = false)
         val nextLifetime = tighten(observed)
         if (phase != "scanning") return false
         if (unique < this.unique) fault()
@@ -62,7 +71,7 @@ internal class SelectedScanMailbox(
 
     @Synchronized fun ready(key: SelectedScanBinding, unique: Int, expected: Int, observed: AndroidQrLifetime): Boolean {
         exact(key)
-        validateProgress(unique, expected)
+        validateProgress(unique, expected, allowCompleteZero = true)
         if (!capture.closedAndDrained) fault()
         val nextLifetime = tighten(observed)
         if (phase == "scanReady" && this.unique == unique && this.expected == expected) {
@@ -76,7 +85,7 @@ internal class SelectedScanMailbox(
             return false
         }
         if (phase != "scanning") { contractFault = true; return false }
-        if (unique < this.unique) fault()
+        if (!(unique == 0 && expected == 0) && unique < this.unique) fault()
         advance()
         this.unique = unique; this.expected = expected; lifetime = nextLifetime
         phase = "scanReady"
@@ -146,8 +155,11 @@ internal class SelectedScanMailbox(
     private fun exact(key: SelectedScanBinding, allowRetired: Boolean = false) {
         if (key != binding || retired && !allowRetired) throw VaultFailure(VaultFailureCode.CANCELLED)
     }
-    private fun validateProgress(unique: Int, expected: Int) {
-        if (unique !in 1..512 || expected !in 1..180) throw VaultFailure(VaultFailureCode.STORAGE)
+    private fun validateProgress(unique: Int, expected: Int, allowCompleteZero: Boolean) {
+        if (allowCompleteZero && unique == 0 && expected == 0) return
+        if (unique !in 1..bounds.maxUniqueFragments || expected !in 1..bounds.maxSourceParts) {
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        }
     }
     private fun tighten(observed: AndroidQrLifetime): AndroidQrLifetime = when {
         lifetime is AndroidQrLifetime.Untimed && observed is AndroidQrLifetime.Untimed -> observed

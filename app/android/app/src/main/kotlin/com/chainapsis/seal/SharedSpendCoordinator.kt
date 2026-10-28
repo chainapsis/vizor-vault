@@ -25,12 +25,15 @@ private data class SharedSpendPhase(val value: Int, val lifetime: AndroidQrLifet
 internal enum class SharedSpendProfile(val nativeValue: Int, val wireName: String) {
     SHARED_SPEND(1, "shared_spend_v2"),
     LINKED_TEX_V1(2, "linked_tex_v1"),
-    TRANSPARENT_OPERATION_V1(3, "transparent_operation_v1");
+    TRANSPARENT_OPERATION_V1(3, "transparent_operation_v1"),
+    INDEPENDENT_BATCH(4, "independent_transaction_batch_v1");
 
     val usesGenericNativeLifetime get() = this != SHARED_SPEND
 
     companion object {
-        fun fromNative(value: Int): SharedSpendProfile? = entries.singleOrNull { it.nativeValue == value }
+        fun fromNative(value: Int): SharedSpendProfile? = entries
+            .singleOrNull { it.nativeValue == value }
+            ?.takeIf { it == SHARED_SPEND || it == INDEPENDENT_BATCH }
     }
 }
 
@@ -163,6 +166,45 @@ internal class LinkedTexBinding private constructor(
     }
 }
 
+internal class IndependentBatchBinding private constructor(
+    private val encoded: ByteArray,
+) : SharedSpendApprovalBinding {
+    override val profile = SharedSpendProfile.INDEPENDENT_BATCH
+    override val handleHex get() = encoded.copyOfRange(0, 32).hex()
+
+    override fun matches(value: Map<*, *>): Boolean {
+        if (value.keys != FIELD_NAMES.toSet() || value["profile"] != profile.wireName) return false
+        val candidate = ByteArray(BYTES)
+        return try {
+            BINARY_FIELDS.forEachIndexed { index, name ->
+                val hex = value[name] as? String ?: return false
+                if (!hex.decodeLowerHex(candidate, index * 32)) return false
+            }
+            encoded.contentEquals(candidate)
+        } finally { candidate.fill(0) }
+    }
+
+    override fun channelValue(): Map<String, String> = buildMap {
+        put("profile", profile.wireName)
+        BINARY_FIELDS.forEachIndexed { index, name ->
+            put(name, encoded.copyOfRange(index * 32, index * 32 + 32).hex())
+        }
+    }
+
+    override fun <T> withBytes(body: (ByteArray) -> T): T = body(encoded)
+    override fun close() = encoded.fill(0)
+
+    companion object {
+        const val BYTES = 3 * 32
+        val BINARY_FIELDS = listOf("handle", "batchDigest", "reviewHash")
+        val FIELD_NAMES = listOf("profile") + BINARY_FIELDS
+
+        fun parse(bytes: ByteArray): IndependentBatchBinding? =
+            bytes.takeIf { it.size == BYTES && it.any { byte -> byte != 0.toByte() } }
+                ?.let { IndependentBatchBinding(it.copyOf()) }
+    }
+}
+
 internal data class SharedSpendReview(
     val binding: SharedSpendApprovalBinding,
     val review: Map<String, Any?>,
@@ -197,29 +239,34 @@ internal object DirectSharedSpendNative : SharedSpendNative {
     override fun requestProfile(token: ByteArray) = NativeBridge.spendRequestProfile(token)
     override fun begin(profile: SharedSpendProfile, binding: ByteArray) = when (profile) {
         SharedSpendProfile.SHARED_SPEND -> NativeBridge.spendBegin(binding)
-        SharedSpendProfile.LINKED_TEX_V1 -> NativeBridge.beginLinkedTexOperation(binding)
-        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> NativeBridge.beginTransparentOperation(binding)
+        SharedSpendProfile.INDEPENDENT_BATCH -> NativeBridge.spendBeginIndependentBatch(binding)
+        SharedSpendProfile.LINKED_TEX_V1,
+        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
     }
     override fun status(profile: SharedSpendProfile, lease: ByteArray) = when (profile) {
         SharedSpendProfile.SHARED_SPEND -> NativeBridge.spendStatus(lease)
+        SharedSpendProfile.INDEPENDENT_BATCH -> NativeBridge.nativeOperationStatus(lease)
         SharedSpendProfile.LINKED_TEX_V1,
-        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> NativeBridge.nativeOperationStatus(lease)
+        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
     }
     override fun abort(profile: SharedSpendProfile, lease: ByteArray) = when (profile) {
         SharedSpendProfile.SHARED_SPEND -> NativeBridge.spendAbort(lease)
+        SharedSpendProfile.INDEPENDENT_BATCH -> NativeBridge.abortNativeOperation(lease, 1)
         SharedSpendProfile.LINKED_TEX_V1,
-        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> NativeBridge.abortNativeOperation(lease, 1)
+        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
     }
     override fun rollback(profile: SharedSpendProfile, lease: ByteArray) = when (profile) {
         SharedSpendProfile.SHARED_SPEND -> NativeBridge.spendRollback(lease)
+        SharedSpendProfile.INDEPENDENT_BATCH -> NativeBridge.rollbackNativeOperation(lease)
         SharedSpendProfile.LINKED_TEX_V1,
-        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> NativeBridge.rollbackNativeOperation(lease)
+        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
     }
     override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
     override fun render(profile: SharedSpendProfile, lease: ByteArray, response: ByteArray) = when (profile) {
         SharedSpendProfile.SHARED_SPEND -> NativeBridge.spendRenderResponse(lease, response)
+        SharedSpendProfile.INDEPENDENT_BATCH -> NativeBridge.renderNativeResponse(lease, response)
         SharedSpendProfile.LINKED_TEX_V1,
-        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> NativeBridge.renderNativeResponse(lease, response)
+        SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
     }
 }
 
@@ -263,6 +310,10 @@ internal class AndroidSharedSpendCoordinator(
         var displayId: String? = null
         var frames: List<SharedSpendFrame>? = null
         var timer: AutoCloseable? = null
+        var capture: ScanCaptureRecord? = null
+        var captureBinding: SelectedScanBinding? = null
+        var uniqueFragments = 0
+        var expectedFragments = 0
         val cleanupWaiters = mutableListOf<(Result<Boolean>) -> Unit>()
     }
 
@@ -275,6 +326,9 @@ internal class AndroidSharedSpendCoordinator(
     val hasCleanupFault get() = synchronized(this) { cleanupFault || rounds.hasCleanupFault }
     fun ownsRound(id: String) = rounds.owns(id)
     fun ownsUnifiedRound(id: String, handle: String) = rounds.ownsStage(id, handle)
+    fun ownsUnifiedSpend(id: String, handle: String) = synchronized(this) {
+        operation?.let { it.id == id && it.handle.hex() == handle && it.captureBinding != null } == true
+    }
     fun unifiedPresentationReady(id: String, handle: String) = rounds.presentationReady(id, handle)
     fun attachCapture(id: String, handle: String, capture: ScanCaptureRecord): Boolean =
         if (rounds.ownsCamera(handle)) rounds.attachCapture(id, handle, capture)
@@ -289,6 +343,93 @@ internal class AndroidSharedSpendCoordinator(
             return Result.failure(VaultFailure(VaultFailureCode.STORAGE))
         }
         return rounds.adoptInitial(id, first, capture, activate)
+    }
+    @Synchronized fun adoptUnifiedSpend(
+        id: String,
+        first: UnifiedSpendAdoption,
+        capture: ScanCaptureRecord,
+        activate: Boolean,
+    ): Result<SharedSpendAdoption> = runCatching {
+        scheduler.requireMain()
+        if (operation != null || rounds.hasOwner || cleanupFault) {
+            if (runCatching { native.cancelHandle(first.scan) }.getOrNull() !in setOf(0, 2, 5)) {
+                cleanupFault = true
+            }
+            throw VaultFailure(if (cleanupFault) VaultFailureCode.STORAGE else VaultFailureCode.BUSY)
+        }
+        val active = activate && foreground()
+        val awake = active && runCatching { beginKeepAwake(id) }.getOrDefault(false)
+        if (!active || !awake) {
+            if (runCatching { native.cancelHandle(first.scan) }.getOrNull() !in setOf(0, 2, 5)) {
+                cleanupFault = true
+            }
+            throw VaultFailure(if (cleanupFault) VaultFailureCode.STORAGE else
+                if (!active) VaultFailureCode.CANCELLED else VaultFailureCode.BUSY)
+        }
+        val handle = first.scan.copyOf()
+        val alias = handle.hex()
+        val profile = if (first.complete) {
+            val nativeProfile = runCatching { native.requestProfile(handle) }.getOrNull()
+            SharedSpendProfile.fromNative(nativeProfile ?: -1) ?: run {
+                if (runCatching { native.cancelHandle(handle) }.getOrNull() !in setOf(0, 2, 5)) {
+                    cleanupFault = true
+                }
+                handle.fill(0)
+                endKeepAwake(id)
+                throw VaultFailure(if (cleanupFault) VaultFailureCode.STORAGE else
+                    if (nativeProfile in setOf(2, 3)) VaultFailureCode.UNSUPPORTED_REQUEST else VaultFailureCode.NATIVE)
+            }
+        } else null
+        val key = try {
+            capture.selectRequest(
+                capture.source,
+                alias,
+                first.unique,
+                first.expected,
+                first.lifetime,
+                SelectedScanTransportBounds.SPEND,
+            )
+        } catch (failure: Exception) {
+            if (runCatching { native.cancelHandle(handle) }.getOrNull() !in setOf(0, 2, 5)) {
+                cleanupFault = true
+            }
+            handle.fill(0)
+            endKeepAwake(id)
+            throw if (cleanupFault) VaultFailure(VaultFailureCode.STORAGE) else failure
+        }
+        val current = Operation(id, handle, first.lifetime).also {
+            it.capture = capture
+            it.captureBinding = key
+            it.uniqueFragments = first.unique
+            it.expectedFragments = first.expected
+            it.profile = profile
+            it.phase = if (first.complete) Phase.CAPTURE_STOPPING else Phase.SCANNING
+            operation = it
+        }
+        try {
+            arm(current)
+            SharedSpendAdoption(alias, first.lifetime)
+        } catch (failure: Exception) {
+            retire(current, (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE)
+            throw failure
+        }
+    }
+
+    @Synchronized fun cancelUnifiedSpend(
+        id: String,
+        handle: String,
+        completion: (Result<Unit>) -> Unit,
+    ) {
+        scheduler.requireMain()
+        val current = operation?.takeIf {
+            it.id == id && it.handle.hex() == handle && it.captureBinding != null
+        }
+        if (current == null) {
+            completion(Result.success(Unit))
+            return
+        }
+        current.cleanupWaiters.add { completion(it.map { Unit }) }
+        retire(current, VaultFailureCode.CANCELLED)
     }
     @Synchronized fun startRound(id: String): Result<SharedSpendAdoption> {
         if (operation != null) return Result.failure(VaultFailure(VaultFailureCode.BUSY))
@@ -383,6 +524,11 @@ internal class AndroidSharedSpendCoordinator(
             retire(current, VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED)
             return Result.failure(VaultFailure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED))
         }
+        canonicalProtocolFailure(packet)?.let { failure ->
+            packet.fill(0)
+            retire(current, failure)
+            return Result.failure(VaultFailure(failure))
+        }
         val parsed = parseScanPacket(packet, current.handle)
         packet.fill(0)
         if (parsed == null) {
@@ -400,16 +546,21 @@ internal class AndroidSharedSpendCoordinator(
         }
         arm(current)
         val progress = parsed.first.copy(lifetime = current.lifetime)
+        current.uniqueFragments = progress.uniqueFragments
+        current.expectedFragments = progress.expectedFragments
         val channelLifetime = progress.lifetime.channelValue(scheduler.now()) ?: run {
             retire(current, VaultFailureCode.EXPIRED)
             return Result.failure(VaultFailure(VaultFailureCode.EXPIRED))
         }
         if (progress.complete) {
-            val profile = runCatching { native.requestProfile(current.handle) }
-                .getOrNull()?.let(SharedSpendProfile::fromNative)
+            val nativeProfile = runCatching { native.requestProfile(current.handle) }.getOrNull()
+            val profile = nativeProfile?.let(SharedSpendProfile::fromNative)
             if (profile == null) {
-                retire(current, VaultFailureCode.NATIVE)
-                return Result.failure(VaultFailure(VaultFailureCode.NATIVE))
+                val failure = if (nativeProfile in setOf(2, 3)) {
+                    VaultFailureCode.UNSUPPORTED_REQUEST
+                } else VaultFailureCode.NATIVE
+                retire(current, failure)
+                return Result.failure(VaultFailure(failure))
             }
             current.profile = profile
             current.phase = Phase.CAPTURE_STOPPING
@@ -464,7 +615,10 @@ internal class AndroidSharedSpendCoordinator(
         return true
     }
 
-    @Synchronized fun acknowledgeCaptureHidden(id: String): Boolean {
+    @Synchronized fun acknowledgeCaptureHidden(
+        id: String,
+        completion: ((Result<Map<String, Any?>>) -> Unit)? = null,
+    ): Boolean {
         scheduler.requireMain()
         val current = operation?.takeIf { it.id == id && it.phase == Phase.CAPTURE_STOPPED } ?: return false
         active(current)?.let { retire(current, it); return false }
@@ -494,6 +648,7 @@ internal class AndroidSharedSpendCoordinator(
                 if (failure != null) {
                     result.getOrNull()?.fill(0)
                     retire(current, failure)
+                    completion?.invoke(Result.failure(VaultFailure(failure)))
                     return@synchronized
                 }
                 val review = result.getOrNull()?.let { reviewDecoder(profile, it) }
@@ -501,6 +656,7 @@ internal class AndroidSharedSpendCoordinator(
                 if (review == null || review.binding.handleHex != current.handle.hex()) {
                     review?.binding?.close()
                     retire(current, VaultFailureCode.NATIVE)
+                    completion?.invoke(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
                     return@synchronized
                 }
                 current.binding = review.binding
@@ -510,12 +666,14 @@ internal class AndroidSharedSpendCoordinator(
                     review.binding.close()
                     current.binding = null
                     retire(current, VaultFailureCode.NATIVE)
+                    completion?.invoke(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
                     return@synchronized
                 }
                 current.lifetime = phase.lifetime
                 arm(current)
                 val channelLifetime = phase.lifetime.channelValue(scheduler.now()) ?: run {
                     retire(current, VaultFailureCode.EXPIRED)
+                    completion?.invoke(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
                     return@synchronized
                 }
                 val reviewResult = mutableMapOf<String, Any?>(
@@ -526,10 +684,17 @@ internal class AndroidSharedSpendCoordinator(
                 if (profile != SharedSpendProfile.SHARED_SPEND) {
                     reviewResult["profile"] = profile.wireName
                 }
-                emit(current, "review", reviewResult)
+                if (completion == null) emit(current, "review", reviewResult)
+                else completion.invoke(Result.success(mapOf(
+                    "version" to 1,
+                    "kind" to "sharedSpend",
+                    "id" to current.id,
+                    "phase" to "review",
+                    "result" to reviewResult,
+                )))
             }
         }
-        return operation === current && current.phase in setOf(Phase.REVIEW_AUTH, Phase.REVIEW)
+        return completion != null || operation === current && current.phase in setOf(Phase.REVIEW_AUTH, Phase.REVIEW)
     }
 
     @Synchronized fun finish(id: String, binding: Map<*, *>, completion: (Result<SharedSpendResponse>) -> Unit) {
@@ -554,6 +719,19 @@ internal class AndroidSharedSpendCoordinator(
             retire(current, VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED)
             completion(Result.failure(VaultFailure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED)))
             return
+        }
+        if (packet.size == 36 && (4 until 36).all { packet[it] == 0.toByte() }) {
+            val failure = when (ByteBuffer.wrap(packet).int) {
+                22 -> VaultFailureCode.UNSUPPORTED_REQUEST
+                23 -> VaultFailureCode.UNSUPPORTED_VERSION
+                else -> null
+            }
+            if (failure != null) {
+                packet.fill(0)
+                retire(current, failure)
+                completion(Result.failure(VaultFailure(failure)))
+                return
+            }
         }
         val lease = consumeFixedPacket(packet, 32)
         if (lease == null) {
@@ -601,30 +779,20 @@ internal class AndroidSharedSpendCoordinator(
                     return@synchronized
                 }
                 val response = result.getOrThrow()
-                val rendered = try {
-                    consumeVariablePacket(native.render(profile, lease, response), profile.maximumDisplayBytes)
-                }
+                val display = try { renderDisplay(profile, lease, response, held) }
                     finally { response.fill(0) }
-                val frames = rendered?.let { displayDecoder(profile, it, held) }
-                rendered?.fill(0)
-                if (frames == null) {
+                if (display == null) {
                     retire(current, VaultFailureCode.NATIVE)
                     completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
                     return@synchronized
                 }
-                current.frames = frames
+                current.frames = display.first
                 current.displayId = randomId()
                 current.phase = Phase.RESPONSE
-                val phase = nativePhase(lease, 8)
-                if (phase == null) {
-                    retire(current, VaultFailureCode.NATIVE)
-                    completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
-                    return@synchronized
-                }
-                current.lifetime = phase.lifetime
+                current.lifetime = display.second
                 arm(current)
                 completion(Result.success(SharedSpendResponse(
-                    current.displayId!!, frames.size, phase.lifetime,
+                    current.displayId!!, display.first.size, display.second,
                 )))
             }
         }
@@ -769,13 +937,52 @@ internal class AndroidSharedSpendCoordinator(
         }
     }
 
-    private fun emit(current: Operation, phase: String, result: Map<String, Any?>) = event(mapOf(
-        "version" to 1,
-        "kind" to "sharedSpend",
-        "id" to current.id,
-        "phase" to phase,
-        "result" to result,
-    ))
+    private fun emit(current: Operation, phase: String, result: Map<String, Any?>) {
+        val capture = current.capture
+        val key = current.captureBinding
+        if (capture != null && key != null && phase in setOf("scanProgress", "scanReady", "error", "revoked")) {
+            val mailbox = capture.selectedMailbox ?: run {
+                cleanupFault = true
+                return
+            }
+            val accepted = when (phase) {
+                "scanProgress" -> mailbox.progress(
+                    key,
+                    result["uniqueFragments"] as? Int ?: return,
+                    result["expectedFragments"] as? Int ?: return,
+                    current.lifetime,
+                )
+                "scanReady" -> mailbox.ready(
+                    key,
+                    current.uniqueFragments,
+                    current.expectedFragments,
+                    current.lifetime,
+                )
+                else -> mailbox.failureIfPending(
+                    key,
+                    phase,
+                    VaultFailureCode.entries.firstOrNull {
+                        it.name.lowercase(Locale.ROOT) == result["code"]
+                    } ?: VaultFailureCode.CANCELLED,
+                )
+            }
+            if (!accepted) {
+                if (mailbox.hasContractFault) capture.failCleanup()
+                return
+            }
+            val debt = capture.admit(ScanCaptureDebt.MAIN, key.consumerEpoch) ?: return
+            val delivery = SelectedScanHintDelivery(event, mailbox.hint(key), debt)
+            scheduler.main(delivery::run)
+            return
+        }
+        event(mapOf(
+            "version" to 1,
+            "kind" to "sharedSpend",
+            "id" to current.id,
+            "phase" to phase,
+            "result" to result,
+        ))
+    }
 
     private fun parseScanPacket(packet: ByteArray, expectedHandle: ByteArray?): Pair<SharedSpendScanProgress, ByteArray>? {
         if (packet.size != 44) return null
@@ -785,7 +992,12 @@ internal class AndroidSharedSpendCoordinator(
         val unique = source.int
         val expected = source.int
         if (handle.all { it == 0.toByte() } || (expectedHandle != null && !handle.contentEquals(expectedHandle)) ||
-            unique < 0 || expected < 0 || status !in setOf(0, 4)) {
+            status !in setOf(0, 4) ||
+            expectedHandle == null && (unique != 0 || expected != 0) ||
+            expectedHandle != null && status == 0 && (unique != 0 || expected != 0) ||
+            expectedHandle != null && status == 4 &&
+                (unique !in 1..SelectedScanTransportBounds.SPEND.maxUniqueFragments ||
+                    expected !in 1..SelectedScanTransportBounds.SPEND.maxSourceParts)) {
             handle.fill(0)
             return null
         }
@@ -830,6 +1042,15 @@ internal class AndroidSharedSpendCoordinator(
         return source.int == 0 && source.int == 0
     }
 
+    private fun canonicalProtocolFailure(packet: ByteArray): VaultFailureCode? {
+        if (packet.size != 44 || (4 until 44).any { packet[it] != 0.toByte() }) return null
+        return when (ByteBuffer.wrap(packet).int) {
+            22 -> VaultFailureCode.UNSUPPORTED_REQUEST
+            23 -> VaultFailureCode.UNSUPPORTED_VERSION
+            else -> null
+        }
+    }
+
     private fun consumeFixedPacket(packet: ByteArray, size: Int): ByteArray? = try {
         if (packet.size != 4 + size || ByteBuffer.wrap(packet).int != 0) null
         else packet.copyOfRange(4, packet.size).takeIf { it.any { byte -> byte != 0.toByte() } }
@@ -839,6 +1060,37 @@ internal class AndroidSharedSpendCoordinator(
         if (packet.size !in 5..(4 + maximum) || ByteBuffer.wrap(packet).int != 0) null
         else packet.copyOfRange(4, packet.size)
     } finally { packet.fill(0) }
+
+    private fun renderDisplay(
+        profile: SharedSpendProfile,
+        lease: ByteArray,
+        response: ByteArray,
+        binding: SharedSpendApprovalBinding,
+    ): Pair<List<SharedSpendFrame>, AndroidQrLifetime>? {
+        val packet = runCatching { native.render(profile, lease, response) }.getOrNull() ?: return null
+        if (profile != SharedSpendProfile.INDEPENDENT_BATCH) {
+            val rendered = consumeVariablePacket(packet, profile.maximumDisplayBytes) ?: return null
+            val frames = try { displayDecoder(profile, rendered, binding) }
+                finally { rendered.fill(0) }
+            val lifetime = nativePhase(lease, 8)?.lifetime
+            return if (frames == null || lifetime == null) null else frames to lifetime
+        }
+        var rendered: ByteArray? = null
+        return try {
+            if (packet.size !in 13..(12 + profile.maximumDisplayBytes)) return null
+            val source = ByteBuffer.wrap(packet)
+            if (source.int != 0) return null
+            val lifetimeKind = source.int
+            val remainingMs = source.int
+            val lifetime = AndroidQrLifetime.capture(lifetimeKind, remainingMs, scheduler.now()) ?: return null
+            rendered = packet.copyOfRange(12, packet.size)
+            val frames = displayDecoder(profile, rendered, binding) ?: return null
+            frames to lifetime
+        } finally {
+            rendered?.fill(0)
+            packet.fill(0)
+        }
+    }
 
     private fun nativePhase(token: ByteArray, expected: Int): SharedSpendPhase? {
         val packet = runCatching { native.phase(token) }.getOrNull() ?: return null
@@ -904,10 +1156,110 @@ private val TRANSPARENT_OPERATION_REVIEW_FIELDS = setOf(
     "owned_internal_outputs", "transaction_count", "transactions",
 )
 
+private val INDEPENDENT_BATCH_REVIEW_ENVELOPE_FIELDS = setOf(
+    "ok", "handle", "profile", "batchDigest", "reviewHash", "review", "lifetime",
+)
+
+private val INDEPENDENT_BATCH_REVIEW_FIELDS = setOf(
+    "network", "account_commitment", "batch_id", "batch_digest", "items",
+    "total_recipient_zat", "total_fee_zat", "total_debit_zat",
+)
+
+private val INDEPENDENT_BATCH_ITEM_FIELDS = setOf(
+    "index", "request_id", "request_digest", "review_hash", "effect_hash", "review",
+)
+
 private fun parseSigningReview(profile: SharedSpendProfile, packet: ByteArray): SharedSpendReview? = when (profile) {
     SharedSpendProfile.SHARED_SPEND -> parseSharedSpendReview(packet)
     SharedSpendProfile.LINKED_TEX_V1 -> parseLinkedTexReview(packet)
     SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> parseTransparentOperationReview(packet)
+    SharedSpendProfile.INDEPENDENT_BATCH -> parseIndependentBatchReview(packet)
+}
+
+private fun parseIndependentBatchReview(packet: ByteArray): SharedSpendReview? {
+    if (packet.size !in (IndependentBatchBinding.BYTES + 2)..(IndependentBatchBinding.BYTES + 128 * 1024)) return null
+    val prefix = packet.copyOfRange(0, IndependentBatchBinding.BYTES)
+    val binding = (try { IndependentBatchBinding.parse(prefix) } finally { prefix.fill(0) }) ?: return null
+    val json = packet.copyOfRange(IndependentBatchBinding.BYTES, packet.size)
+    var accepted = false
+    return try {
+        val root = JSONObject(json.toString(Charsets.UTF_8))
+        if (root.keys().asSequence().toSet() != INDEPENDENT_BATCH_REVIEW_ENVELOPE_FIELDS ||
+            root.optBoolean("ok") != true ||
+            root.optString("profile") != SharedSpendProfile.INDEPENDENT_BATCH.wireName) return null
+        val handle = root.optString("handle")
+        val batchDigest = root.optString("batchDigest")
+        val reviewHash = root.optString("reviewHash")
+        if (!handle.isLowerHex(32) || !batchDigest.isLowerHex(32) || !reviewHash.isLowerHex(32)) return null
+        val review = root.optJSONObject("review")?.toMap() ?: return null
+        if (!validateIndependentBatchReview(review, batchDigest)) return null
+        val lifetime = root.optJSONObject("lifetime") ?: return null
+        if (lifetime.keys().asSequence().toSet() !in setOf(
+                setOf("kind"), setOf("kind", "remainingMs"),
+            ) || lifetime.optString("kind") !in setOf("untimed", "timed") ||
+            lifetime.optString("kind") == "timed" && lifetime.optInt("remainingMs", 0) <= 0) return null
+        val expected = binding.channelValue()
+        if (expected["handle"] != handle || expected["batchDigest"] != batchDigest ||
+            expected["reviewHash"] != reviewHash) return null
+        accepted = true
+        SharedSpendReview(binding, review)
+    } catch (_: Exception) { null }
+    finally {
+        if (!accepted) binding.close()
+        json.fill(0)
+    }
+}
+
+private fun validateIndependentBatchReview(value: Map<String, Any?>, batchDigest: String): Boolean {
+    fun Any?.bytes(count: Int): Boolean = this is List<*> && size == count && all {
+        (it is Int && it in 0..255) || (it is Long && it in 0L..255L)
+    }
+    fun Any?.uint(): Boolean = (this is Int && this >= 0) || (this is Long && this >= 0)
+    if (value.keys != INDEPENDENT_BATCH_REVIEW_FIELDS || value["network"] !in setOf("mainnet", "testnet") ||
+        !value["account_commitment"].bytes(32) || !value["batch_id"].bytes(32) ||
+        !value["batch_digest"].bytes(32) || (value["batch_digest"] as List<*>).joinToString("") {
+            "%02x".format((it as Number).toInt())
+        } != batchDigest || !value["total_recipient_zat"].uint() || !value["total_fee_zat"].uint() ||
+        !value["total_debit_zat"].uint()) return false
+    val items = value["items"] as? List<*> ?: return false
+    return items.size in 2..4 && items.withIndex().all { (index, raw) ->
+        @Suppress("UNCHECKED_CAST") val item = raw as? Map<String, Any?> ?: return@all false
+        @Suppress("UNCHECKED_CAST") val review = item["review"] as? Map<String, Any?> ?: return@all false
+        item.keys == INDEPENDENT_BATCH_ITEM_FIELDS && item["index"] == index &&
+            item["request_id"].bytes(32) && item["request_digest"].bytes(32) &&
+            item["review_hash"].bytes(32) && item["effect_hash"].bytes(32) &&
+            validateIndependentItemReview(review)
+    }
+}
+
+private fun validateIndependentItemReview(value: Map<String, Any?>): Boolean {
+    fun Any?.uint(): Boolean = (this is Int && this >= 0) || (this is Long && this >= 0)
+    fun Any?.bytes(count: Int): Boolean = this is List<*> && size == count && all {
+        (it is Int && it in 0..255) || (it is Long && it in 0L..255L)
+    }
+    fun output(raw: Any?): Boolean {
+        @Suppress("UNCHECKED_CAST") val item = raw as? Map<String, Any?> ?: return false
+        return item.keys == setOf("action_index", "address", "receiver", "amount_zat", "memo", "memo_kind") &&
+            item["action_index"].uint() && (item["address"] as? String)?.length?.let { it in 1..512 } == true &&
+            (item["receiver"] as? List<*>)?.let { it.isNotEmpty() && it.size <= 512 && it.all { byte ->
+                (byte is Int && byte in 0..255) || (byte is Long && byte in 0L..255L)
+            } } == true && item["amount_zat"].uint() && item["memo"].bytes(512) &&
+            item["memo_kind"] in setOf("empty", "text", "arbitrary")
+    }
+    if (value.keys != setOf(
+            "network", "account_commitment", "transaction_version", "consensus_branch_id",
+            "pool", "inputs", "external", "change", "fee_zat", "expiry_height", "action_count",
+        ) || value["network"] !in setOf("mainnet", "testnet") || !value["account_commitment"].bytes(32) ||
+        !value["transaction_version"].uint() || !value["consensus_branch_id"].uint() ||
+        value["pool"] != "ironwood" || !value["fee_zat"].uint() || !value["expiry_height"].uint() ||
+        !value["action_count"].uint() || !output(value["external"]) || !output(value["change"])) return false
+    val inputs = value["inputs"] as? List<*> ?: return false
+    return inputs.isNotEmpty() && inputs.size <= 64 && inputs.all { raw ->
+        @Suppress("UNCHECKED_CAST") val input = raw as? Map<String, Any?> ?: return@all false
+        input.keys == setOf("action_index", "value_zat", "nullifier", "randomized_key") &&
+            input["action_index"].uint() && input["value_zat"].uint() &&
+            input["nullifier"].bytes(32) && input["randomized_key"].bytes(32)
+    }
 }
 
 private fun parseTransparentOperationReview(packet: ByteArray): SharedSpendReview? {
@@ -1173,6 +1525,11 @@ private val TRANSPARENT_OPERATION_DISPLAY_FIELDS = setOf(
     "contextCommitment", "operationDigest", "reviewHash", "transactionCount", "frames",
 )
 
+private val INDEPENDENT_BATCH_DISPLAY_FIELDS = setOf(
+    "ok", "kind", "protocolVersion", "profile", "batchId", "accountCommitment",
+    "batchDigest", "reviewHash", "itemCount", "frames",
+)
+
 private fun parseSigningDisplay(
     profile: SharedSpendProfile,
     bytes: ByteArray,
@@ -1183,7 +1540,28 @@ private fun parseSigningDisplay(
     SharedSpendProfile.TRANSPARENT_OPERATION_V1 -> parseTransparentOperationDisplay(
         bytes, binding as? TransparentOperationBinding ?: return null,
     )
+    SharedSpendProfile.INDEPENDENT_BATCH -> parseIndependentBatchDisplay(
+        bytes, binding as? IndependentBatchBinding ?: return null,
+    )
 }
+
+private fun parseIndependentBatchDisplay(
+    bytes: ByteArray,
+    binding: IndependentBatchBinding,
+): List<SharedSpendFrame>? = try {
+    val root = JSONObject(bytes.toString(Charsets.UTF_8))
+    if (root.keys().asSequence().toSet() != INDEPENDENT_BATCH_DISPLAY_FIELDS ||
+        root.optBoolean("ok") != true || root.optString("kind") != "independentBatchResponse" ||
+        root.optInt("protocolVersion") != 1 ||
+        root.optString("profile") != SharedSpendProfile.INDEPENDENT_BATCH.wireName) return null
+    val expected = binding.channelValue()
+    if (root.optString("batchDigest") != expected["batchDigest"] ||
+        root.optString("reviewHash") != expected["reviewHash"] ||
+        !root.optString("batchId").isLowerHex(32) ||
+        !root.optString("accountCommitment").isLowerHex(32) ||
+        root.optInt("itemCount") !in 2..4) return null
+    parseSigningFrames(root.optJSONArray("frames") ?: return null)
+} catch (_: Exception) { null }
 
 private fun parseTransparentOperationDisplay(
     bytes: ByteArray,

@@ -11,8 +11,9 @@ class SelectedScanStateTest {
         override var presentationReleased = false
     }
     private val closure = Closure()
-    private fun mailbox(lifetime: AndroidQrLifetime = AndroidQrLifetime.Untimed) =
-        SelectedScanMailbox(key, 1, 3, lifetime, closure)
+    private fun mailbox(lifetime: AndroidQrLifetime = AndroidQrLifetime.Untimed,
+        bounds: SelectedScanTransportBounds = SelectedScanTransportBounds.SPEND) =
+        SelectedScanMailbox(key, 1, 3, lifetime, closure, bounds)
 
     @Test fun lostHintsAndReadsRetainExactLatestStateWithoutRenewingLifetime() {
         val box = mailbox(AndroidQrLifetime.Timed(1000))
@@ -155,6 +156,21 @@ class SelectedScanStateTest {
         assertEquals(revision, box.read(key, 10000)["revision"])
         val untimed = mailbox()
         assertEquals("scanning", untimed.read(key, Long.MAX_VALUE)["phase"])
+    }
+
+    @Test fun mailboxUsesTheNativeOwnerTransportBounds() {
+        mailbox().progress(key, 256, 128, AndroidQrLifetime.Untimed)
+        mailbox(bounds = SelectedScanTransportBounds.ROUND)
+            .progress(key, 512, 180, AndroidQrLifetime.Untimed)
+        for ((bounds, unique, expected) in listOf(
+            Triple(SelectedScanTransportBounds.SPEND, 257, 128),
+            Triple(SelectedScanTransportBounds.SPEND, 256, 129),
+            Triple(SelectedScanTransportBounds.ROUND, 513, 180),
+            Triple(SelectedScanTransportBounds.ROUND, 512, 181),
+        )) {
+            try { mailbox(bounds = bounds).progress(key, unique, expected, AndroidQrLifetime.Untimed); fail("Bound widened") }
+            catch (_: VaultFailure) { }
+        }
     }
 
 }

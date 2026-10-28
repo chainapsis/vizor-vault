@@ -24,7 +24,6 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 private const val MAX_SHARED_SPEND_RESPONSE_BYTES = 64 * 1024
-private const val MAX_TRANSPARENT_OPERATION_RESPONSE_BYTES = 8 * 1024
 
 internal fun protectedCustodyFailureCode(failure: Exception): VaultFailureCode {
     if (failure is android.security.keystore.KeyPermanentlyInvalidatedException) {
@@ -499,15 +498,14 @@ internal interface VaultNativeAccess {
     fun revealPhrase(handle: ByteArray, payload: ByteArray): ByteArray
     fun spendReview(handle: ByteArray): ByteArray
     fun spendFinish(lease: ByteArray, payload: ByteBuffer): ByteArray
+    fun independentBatchReview(handle: ByteArray): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
+    fun independentBatchFinish(lease: ByteArray, payload: ByteBuffer): ByteArray =
+        throw VaultFailure(VaultFailureCode.NATIVE)
     fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer): ByteArray =
         throw VaultFailure(VaultFailureCode.NATIVE)
     fun roundConceal(requestRetire: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
     fun roundTerminate(terminal: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
     fun roundRollback(lease: ByteArray): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
-    fun linkedTexReview(handle: ByteArray): ByteArray
-    fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer): ByteArray
-    fun transparentOperationReview(handle: ByteArray): ByteArray
-    fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer): ByteArray
     fun networkPrepare(token: ByteArray, payload: ByteArray): Int = throw VaultFailure(VaultFailureCode.NATIVE)
     fun viewingInstallBegin(): ByteArray
     fun viewingInstallPrepare(token: ByteArray, payload: ByteBuffer): Int
@@ -534,15 +532,13 @@ internal object DirectVaultNativeAccess : VaultNativeAccess {
     override fun revealPhrase(handle: ByteArray, payload: ByteArray) = NativeBridge.revealVaultPhrase(handle, payload)
     override fun spendReview(handle: ByteArray) = NativeBridge.vaultSpendReview(handle)
     override fun spendFinish(lease: ByteArray, payload: ByteBuffer) = NativeBridge.vaultSpendFinish(lease, payload)
+    override fun independentBatchReview(handle: ByteArray) = NativeBridge.vaultIndependentBatchReview(handle)
+    override fun independentBatchFinish(lease: ByteArray, payload: ByteBuffer) =
+        NativeBridge.vaultIndependentBatchFinish(lease, payload)
     override fun roundFinish(lease: ByteArray, terminal: ByteArray, payload: ByteBuffer) = NativeBridge.vaultRoundFinish(lease, terminal, payload)
     override fun roundConceal(requestRetire: ByteArray) = NativeBridge.roundConcealRequest(requestRetire)
     override fun roundTerminate(terminal: ByteArray) = NativeBridge.roundTerminalCancel(terminal)
     override fun roundRollback(lease: ByteArray) = NativeBridge.roundRollback(lease)
-    override fun linkedTexReview(handle: ByteArray) = NativeBridge.vaultLinkedTexReview(handle)
-    override fun linkedTexFinish(lease: ByteArray, payload: ByteBuffer) = NativeBridge.vaultLinkedTexFinish(lease, payload)
-    override fun transparentOperationReview(handle: ByteArray) = NativeBridge.vaultTransparentOperationReview(handle)
-    override fun transparentOperationFinish(lease: ByteArray, payload: ByteBuffer) =
-        NativeBridge.vaultTransparentOperationFinish(lease, payload)
     override fun networkPrepare(token: ByteArray, payload: ByteArray) = NativeBridge.networkSwitchPrepare(token, payload)
     override fun viewingInstallBegin() = NativeBridge.viewingInstallBegin()
     override fun viewingInstallPrepare(token: ByteArray, payload: ByteBuffer) =
@@ -790,9 +786,8 @@ internal class AndroidVaultStore(
 
     internal enum class ReadPurpose {
         SHARED_SPEND_SIGN,
+        INDEPENDENT_BATCH_SIGN,
         SIGNING_ROUND_SIGN,
-        LINKED_TEX_SIGN,
-        TRANSPARENT_OPERATION_SIGN,
         VIEWING_INSTALL,
         NETWORK_ENTRY,
         SIGN,
@@ -816,20 +811,15 @@ internal class AndroidVaultStore(
         return prepareRead(ReadPurpose.SHARED_SPEND_SIGN, lease)
     }
 
+    fun prepareIndependentBatchSigning(lease: ByteArray): Read {
+        if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return prepareRead(ReadPurpose.INDEPENDENT_BATCH_SIGN, lease)
+    }
+
     fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, onPublished: () -> Unit): Read {
         if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
         if (terminal.size != 32 || terminal.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
         return prepareRead(ReadPurpose.SIGNING_ROUND_SIGN, lease, roundTerminal = terminal, roundPublished = onPublished)
-    }
-
-    fun prepareLinkedTexSigning(lease: ByteArray): Read {
-        if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
-        return prepareRead(ReadPurpose.LINKED_TEX_SIGN, lease)
-    }
-
-    fun prepareTransparentOperationSigning(lease: ByteArray): Read {
-        if (lease.size != 32 || lease.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
-        return prepareRead(ReadPurpose.TRANSPARENT_OPERATION_SIGN, lease)
     }
 
     fun prepareNetworkEntry(token: ByteArray): Read {
@@ -947,26 +937,19 @@ internal class AndroidVaultStore(
                                 viewingStaleIsUnavailable = true,
                             )
                         }
+                        ReadPurpose.INDEPENDENT_BATCH_SIGN -> directSpendPayload(payload) {
+                            nativePayload(
+                                native.independentBatchFinish(lease!!, it),
+                                maximumSize = MAX_SHARED_SPEND_RESPONSE_BYTES,
+                                viewingStaleIsUnavailable = true,
+                            )
+                        }
                         ReadPurpose.SIGNING_ROUND_SIGN -> directSpendPayload(payload) {
                             val packet = native.roundFinish(lease!!, roundTerminal!!, it)
                             // Publish before checking the post-call lifetime: cleanup must
                             // close the exact terminal if native signing already succeeded.
                             if (packet.size >= 4 && ByteBuffer.wrap(packet).int == 0) roundPublished?.invoke()
                             nativePayload(packet, maximumSize = 72, viewingStaleIsUnavailable = true)
-                        }
-                        ReadPurpose.LINKED_TEX_SIGN -> directSpendPayload(payload) {
-                            nativePayload(
-                                native.linkedTexFinish(lease!!, it),
-                                maximumSize = MAX_SHARED_SPEND_RESPONSE_BYTES,
-                                viewingStaleIsUnavailable = true,
-                            )
-                        }
-                        ReadPurpose.TRANSPARENT_OPERATION_SIGN -> directSpendPayload(payload) {
-                            nativePayload(
-                                native.transparentOperationFinish(lease!!, it),
-                                maximumSize = MAX_TRANSPARENT_OPERATION_RESPONSE_BYTES,
-                                viewingStaleIsUnavailable = true,
-                            )
                         }
                         ReadPurpose.NETWORK_ENTRY -> {
                             when (native.networkPrepare(lease!!, payload)) {
@@ -1139,6 +1122,8 @@ internal class AndroidVaultStore(
                     15 -> throw VaultFailure(if (viewingStaleIsUnavailable) {
                         VaultFailureCode.UNAVAILABLE
                     } else VaultFailureCode.CUSTODY_CORRUPT)
+                    22 -> throw VaultFailure(VaultFailureCode.UNSUPPORTED_REQUEST)
+                    23 -> throw VaultFailure(VaultFailureCode.UNSUPPORTED_VERSION)
                     else -> throw VaultFailure(VaultFailureCode.NATIVE)
                 }
                 if (packet.size == 4) throw VaultFailure(VaultFailureCode.NATIVE)

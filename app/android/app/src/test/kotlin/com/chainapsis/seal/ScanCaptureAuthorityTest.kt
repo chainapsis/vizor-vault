@@ -21,7 +21,7 @@ class ScanCaptureAuthorityTest {
         var fenced = false
         record.fence { fenced = true }
         assertTrue(fenced)
-        return record.selectRequest(source, selected, 1, 3, AndroidQrLifetime.Untimed)
+        return record.selectRequest(source, selected, 1, 3, AndroidQrLifetime.Untimed, SelectedScanTransportBounds.SPEND)
     }
     private fun drained() {
         record.observeConcealed(source)
@@ -85,7 +85,7 @@ class ScanCaptureAuthorityTest {
         delivery.close()
         assertTrue(fenced)
         assertEquals(0, resources.stops)
-        val key = record.selectRequest(source, selected, 1, 3, AndroidQrLifetime.Untimed)
+        val key = record.selectRequest(source, selected, 1, 3, AndroidQrLifetime.Untimed, SelectedScanTransportBounds.SPEND)
         assertNotNull(record.selectedMailbox)
         assertEquals(2, key.consumerEpoch)
         assertNull(record.admit(ScanCaptureDebt.WORKER, 2))

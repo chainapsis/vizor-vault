@@ -192,7 +192,14 @@ internal class AndroidSigningRoundAdapter(
         val alias = randomId()
         current.unifiedAlias = alias
         // Install cleanup identity and mailbox before exposing or scheduling selected work.
-        val key = try { capture.selectRequest(capture.source, alias, first.unique, first.expected, first.lifetime) }
+        val key = try { capture.selectRequest(
+            capture.source,
+            alias,
+            first.unique,
+            first.expected,
+            first.lifetime,
+            SelectedScanTransportBounds.ROUND,
+        ) }
         catch (failure: Exception) { rejectUnified(first.scan); throw failure }
         val stage = Stage(alias, first.scan.copyOf(), first.lifetime, false).also {
             it.capture = capture; it.captureBinding = key; it.unique = first.unique; it.expected = first.expected
@@ -850,7 +857,9 @@ internal class AndroidSigningRoundAdapter(
         13 -> VaultFailureCode.RESOURCE_LIMIT
         19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
         20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-            21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
+        21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
+        22 -> VaultFailureCode.UNSUPPORTED_REQUEST
+        23 -> VaultFailureCode.UNSUPPORTED_VERSION
         else -> VaultFailureCode.NATIVE
     }
     private fun decodeObject(bytes: ByteArray): Map<String, Any?> = try {

@@ -8,29 +8,6 @@ internal object AccountReveal {
         return id.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
     }
 
-    fun display(account: ByteArray): ByteArray {
-        if (account.isEmpty() || account.size > 1536) throw VaultFailure(VaultFailureCode.NATIVE)
-        val hex = CharArray(account.size * 2)
-        val alphabet = "0123456789abcdef"
-        account.forEachIndexed { i, byte ->
-            hex[i * 2] = alphabet[(byte.toInt() and 255) ushr 4]
-            hex[i * 2 + 1] = alphabet[byte.toInt() and 15]
-        }
-        val input = org.json.JSONObject().put("op", "displayaccount").put("account", String(hex)).toString().encodeToByteArray()
-        hex.fill('\u0000')
-        var output: ByteArray? = null
-        var transferred = false
-        return try {
-            val bytes = NativeBridge.call(input)
-            output = bytes
-            validateDisplay(bytes)
-            transferred = true
-            bytes
-        } catch (_: Exception) {
-            throw VaultFailure(VaultFailureCode.NATIVE)
-        } finally { input.fill(0); if (!transferred) output?.fill(0) }
-    }
-
     fun validateOwnedDisplay(display: ByteArray): ByteArray = try {
         validateDisplay(display)
     } catch (failure: Throwable) {

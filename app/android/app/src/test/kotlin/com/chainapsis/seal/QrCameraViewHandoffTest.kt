@@ -29,7 +29,7 @@ class QrCameraViewHandoffTest {
             field("captureRecord").set(view, record)
             field("endpoint").set(view, endpoint)
             record.fence {}
-            record.selectRequest(record.source, "33".repeat(32), 1, 3, AndroidQrLifetime.Untimed)
+            record.selectRequest(record.source, "33".repeat(32), 1, 3, AndroidQrLifetime.Untimed, SelectedScanTransportBounds.SPEND)
             analyzing.set(true)
         }
         private fun field(name: String) = QrCameraView::class.java.getDeclaredField(name).apply { isAccessible = true }
