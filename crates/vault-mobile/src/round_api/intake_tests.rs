@@ -3,6 +3,7 @@ use super::fixture_tests::{
     install_nfkd_hidden_selection, nfkd_hidden_request, retained_round_fixture,
 };
 use super::*;
+use sha2::Digest as _;
 use std::path::Path;
 use vault_core::signing_round_capacity_fixture::{
     SigningRoundCapacityShape, signing_round_capacity_fixture,
@@ -49,40 +50,6 @@ fn app_fixture_request(case: &str, round: u32) -> SigningRoundRequest {
         .join(case)
         .join(format!("rounds/{round:03}-request.cbor"));
     SigningRoundRequest::decode(&std::fs::read(fixture).unwrap()).unwrap()
-}
-
-fn expanded_source_count_request() -> SigningRoundRequest {
-    let account = retained_round_fixture(RetainedRoundCase::Ordinary)
-        .account
-        .account_commitment;
-    let pczt = std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/multiple-recipient/signer-view.pczt"),
-    )
-    .unwrap();
-    assert!(pczt::Pczt::parse(&pczt).is_ok());
-    let child = SigningRequest::new(
-        RequestId::new([0xd1; 32]),
-        crate::selected_network(),
-        account,
-        pczt,
-    )
-    .unwrap();
-    let manifest = LogicalSigningManifest::new(
-        LogicalOperationId::new([0xd2; 32]),
-        crate::selected_network(),
-        account,
-        vec![LogicalManifestChild::new(
-            0,
-            child.request_id,
-            child.request_digest,
-        )],
-        vec![LogicalManifestRound::new(0, 0, 1)],
-        vec![],
-    )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])
-        .unwrap()
 }
 
 fn begin_base() -> (
@@ -616,22 +583,82 @@ fn abi_progress_is_native_owned_across_all_intake_phases_and_duplicates() {
 
 #[test]
 fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
+    const REQUEST: &[u8] = include_bytes!("../../../../fixtures/source-part-boundary/request.cbor");
+    const MANIFEST: &[u8] =
+        include_bytes!("../../../../fixtures/source-part-boundary/manifest.json");
+    const FRAMES: &[u8] =
+        include_bytes!("../../../../fixtures/source-part-boundary/at-source-limit/frames.json");
+
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
-    let request = expanded_source_count_request();
-    let mut encoder = UrFragmentEncoder::for_signing_round_request(&request, 22).unwrap();
+
+    let manifest: serde_json::Value = serde_json::from_slice(MANIFEST).unwrap();
+    let frame_set: serde_json::Value = serde_json::from_slice(FRAMES).unwrap();
+    let frames = frame_set["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|frame| frame.as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(manifest["schema"], "seal.source-part-boundary-fixtures.v2");
     assert_eq!(
-        encoder.fragment_count(),
+        manifest["sourcePartLimit"],
+        u64::from(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS)
+    );
+    assert_eq!(manifest["requestBytes"], REQUEST.len());
+    assert_eq!(
+        manifest["requestSha256"],
+        hex::encode(sha2::Sha256::digest(REQUEST))
+    );
+    assert_eq!(manifest["sameCanonicalRequestForEveryCarrier"], true);
+    assert_eq!(frame_set["schema"], "seal.source-part-carrier.v1");
+    assert_eq!(
+        frame_set["urType"],
+        vault_protocol::UrMessageType::RoundRequest.as_str()
+    );
+    assert_eq!(
+        frame_set["primarySourceParts"],
+        u64::from(MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS)
+    );
+    assert_eq!(
+        frames.len(),
         MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize
     );
-    let first_fragment = encoder.next_fragment().unwrap();
+
+    let request = SigningRoundRequest::decode(REQUEST).unwrap();
+    assert_eq!(request.encode().unwrap(), REQUEST);
+    assert_eq!(
+        manifest["accountCommitment"],
+        hex::encode(request.account_commitment().as_bytes())
+    );
+    let mut reassembler =
+        vault_protocol::UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
+    let mut completed = None;
+    for (index, frame) in frames.iter().enumerate() {
+        let status = reassembler
+            .receive(frame, std::time::Duration::from_millis(index as u64))
+            .unwrap();
+        if let vault_protocol::ReceiveStatus::Complete(message) = status {
+            completed = Some(message);
+        }
+    }
+    let Some(vault_protocol::Message::SigningRoundRequest(completed)) = completed else {
+        panic!("fixed source-part carrier must complete as one signing-round request")
+    };
+    assert_eq!(*completed, request);
+
+    let first_fragment = frames[0];
+    assert_eq!(
+        manifest["cases"][0]["framesSha256"],
+        hex::encode(sha2::Sha256::digest(FRAMES))
+    );
     let begun = scan_begin(
         SpendPolicyV2::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
 
-    let first = scan_frame(begun.scan, &first_fragment).unwrap();
+    let first = scan_frame(begun.scan, first_fragment).unwrap();
     assert_eq!(
         first.status,
         RoundScanFrameStatus::Incomplete {
@@ -646,7 +673,7 @@ fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
         (1, MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS)
     );
 
-    let duplicate = scan_frame(begun.scan, &first_fragment).unwrap();
+    let duplicate = scan_frame(begun.scan, first_fragment).unwrap();
     assert_eq!(
         duplicate.status,
         RoundScanFrameStatus::Duplicate {

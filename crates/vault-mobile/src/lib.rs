@@ -705,6 +705,7 @@ impl SessionOwner {
             }
         };
         if vault_protocol::ur_message_type(fragment) != expected_type {
+            self.state = SessionState::Idle;
             return Err(StableError::UnsupportedRequest);
         }
 
@@ -1493,14 +1494,7 @@ mod tests {
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/ordinary-send/account-export.cbor");
     const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.cbor");
-    const RESPONSE: &[u8] = include_bytes!("../../../fixtures/ordinary-send/response.cbor");
-    const WRONG_ACCOUNT_REQUEST: &[u8] =
-        include_bytes!("../../../fixtures/ordinary-send/negative/wrong-account-request.cbor");
-    const WRONG_NETWORK_REQUEST: &[u8] =
-        include_bytes!("../../../fixtures/ordinary-send/negative/wrong-network-request.cbor");
-    const TAMPERED_REQUEST: &[u8] = include_bytes!(
-        "../../../fixtures/ordinary-send/negative/incorrect-note-commitment-request.cbor"
-    );
+    const RESPONSE: &[u8] = include_bytes!("../../../fixtures/native-vault/response-display.cbor");
 
     #[test]
     fn runtime_network_defaults_to_mainnet() {
@@ -2058,7 +2052,7 @@ mod tests {
         );
 
         for (ur_type, bytes) in [
-            (UrMessageType::Account, ACCOUNT),
+            (UrMessageType::Account, account()),
             (UrMessageType::SignResponse, RESPONSE),
         ] {
             let (begun, rejected) = scan_message(
@@ -2080,23 +2074,49 @@ mod tests {
             );
         }
 
-        for (bytes, expected_error) in match selected_network() {
-            NetworkId::Testnet => [
-                (WRONG_NETWORK_REQUEST, "wrong_network"),
-                (WRONG_ACCOUNT_REQUEST, "validation_failed"),
-                (TAMPERED_REQUEST, "validation_failed"),
-            ],
-            NetworkId::Mainnet => [
-                (WRONG_NETWORK_REQUEST, "validation_failed"),
-                (WRONG_ACCOUNT_REQUEST, "wrong_network"),
-                (TAMPERED_REQUEST, "wrong_network"),
-            ],
-        } {
-            let (begun, rejected) = scan_message(
-                &mut owner,
-                Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), bytes).unwrap(),
-                now,
-            );
+        let current =
+            Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request()).unwrap();
+        let Message::SigningRequest(current) = current else {
+            panic!("current request fixture must decode as a signing request")
+        };
+        let foreign_network = match selected_network() {
+            NetworkId::Mainnet => NetworkId::Testnet,
+            NetworkId::Testnet => NetworkId::Mainnet,
+        };
+        let invalid_requests = [
+            (
+                SigningRequest::new(
+                    RequestId::new([0xa1; 32]),
+                    foreign_network,
+                    current.account_commitment,
+                    current.pczt().to_vec(),
+                )
+                .unwrap(),
+                "wrong_network",
+            ),
+            (
+                SigningRequest::new(
+                    RequestId::new([0xa2; 32]),
+                    selected_network(),
+                    AccountCommitment::new([0xa3; 32]),
+                    current.pczt().to_vec(),
+                )
+                .unwrap(),
+                "validation_failed",
+            ),
+            (
+                SigningRequest::new(
+                    RequestId::new([0xa4; 32]),
+                    selected_network(),
+                    current.account_commitment,
+                    vec![1],
+                )
+                .unwrap(),
+                "validation_failed",
+            ),
+        ];
+        for (request, expected_error) in invalid_requests {
+            let (begun, rejected) = scan_message(&mut owner, Message::SigningRequest(request), now);
             assert_eq!(rejected, json!({"ok": false, "error": expected_error}));
             assert_eq!(
                 call(
@@ -2107,6 +2127,33 @@ mod tests {
                 json!({"ok": false, "error": "invalid_handle"})
             );
         }
+    }
+
+    #[test]
+    fn wrong_type_with_a_foreign_handle_preserves_the_owned_scan() {
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let begun = scan_begin(&mut owner, now);
+        let foreign_handle = hex::encode([0x55; 32]);
+
+        assert_eq!(
+            scan_frame(&mut owner, &json!(foreign_handle), "not-a-ur", now),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
+
+        let message =
+            Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request()).unwrap();
+        let fragments = encode_ur_fragments(&message).unwrap();
+        let mut result = Value::Null;
+        for (index, fragment) in fragments.iter().enumerate() {
+            result = scan_frame(
+                &mut owner,
+                &begun["handle"],
+                fragment,
+                now + Duration::from_millis(index as u64 + 1),
+            );
+        }
+        assert_eq!(result["ok"], true);
     }
 
     #[test]
