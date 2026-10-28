@@ -1167,16 +1167,60 @@ impl UrFragmentEncoder {
         )
     }
 
+    /// Validates the typed original map, then transports those exact bytes.
+    /// Information fields are preserved without re-encoding known fields.
+    /// This validates wire structure and embedded hashes, not transaction ownership
+    /// or signing authority. Account maps always use one UR.
+    pub fn from_encoded_message(
+        ur_type: UrMessageType,
+        body: &[u8],
+        fragment_data_bytes: usize,
+    ) -> Result<Self, Error> {
+        if ur_type == UrMessageType::Unknown {
+            return Err(Error::UnsupportedRequest);
+        }
+        let _validated = Message::decode_for_ur_type(ur_type.as_str(), body)?;
+        match ur_type {
+            UrMessageType::Account => Self::from_account_body(body),
+            UrMessageType::SignResponse
+            | UrMessageType::RoundResponse
+            | UrMessageType::BatchResponse => Self::from_sensitive_envelope(
+                Zeroizing::new(body.to_vec()),
+                fragment_data_bytes,
+                ur_type.as_str(),
+            ),
+            _ => Self::from_public_envelope(
+                body.to_vec(),
+                fragment_data_bytes,
+                if ur_type == UrMessageType::RoundRequest {
+                    SIGNING_ROUND_REQUEST_UR_ADMISSION
+                } else {
+                    STANDARD_UR_ADMISSION
+                },
+                ur_type.as_str(),
+            ),
+        }
+    }
+
     /// Encodes an account in exactly one UR. The renderer separately checks
     /// actual QR capacity at its error-correction level.
     pub fn for_account(message: &Message) -> Result<Self, Error> {
         if !matches!(message, Message::AccountExport(_)) {
             return Err(Error::UnsupportedRequest);
         }
-        let body = message.encode()?;
+        Self::from_account_body(&message.encode()?)
+    }
+
+    fn from_account_body(body: &[u8]) -> Result<Self, Error> {
+        if body.is_empty() || body.len() > 2048 {
+            return Err(Error::ResourceLimit);
+        }
         Ok(Self {
             inner: None,
-            single: Some(encode_single_primary_fragment(&body, message.ur_type())?),
+            single: Some(encode_single_primary_fragment(
+                body,
+                UrMessageType::Account.as_str(),
+            )?),
             sensitive_primary: None,
             fragment_count: 1,
             emitted: 0,

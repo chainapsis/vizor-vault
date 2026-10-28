@@ -347,3 +347,64 @@ fn malformed_bytewords_checksum_is_rejected() {
         Err(Error::InvalidUrFraming),
     );
 }
+
+#[test]
+fn validated_original_encoder_preserves_information_and_rejects_family_confusion() {
+    use vault_protocol::{AccountExport, SeedFingerprint};
+    fn with_information(mut body: Vec<u8>) -> Vec<u8> {
+        assert!(body[0] >= 0xa0 && body[0] < 0xb7);
+        body[0] += 1;
+        let mut information = minicbor::Encoder::new(Vec::new());
+        information
+            .u8(22)
+            .unwrap()
+            .str("future non-authority diagnostic")
+            .unwrap();
+        body.extend(information.into_writer());
+        body
+    }
+    let request = Message::SigningRequest(
+        SigningRequest::new(
+            RequestId::new([1; 32]),
+            NetworkId::Testnet,
+            AccountCommitment::new([2; 32]),
+            vec![3; 1024],
+        )
+        .unwrap(),
+    );
+    let original = with_information(request.encode().unwrap());
+    let decoded = Message::decode_for_ur_type(request.ur_type(), &original).unwrap();
+    assert_eq!(decoded, request);
+    assert_ne!(decoded.encode().unwrap(), original);
+    let mut encoder =
+        UrFragmentEncoder::from_encoded_message(UrMessageType::SignRequest, &original, 128)
+            .unwrap();
+    assert!(encoder.fragment_count() > 1);
+    let mut receiver = ur::Decoder::default();
+    for _ in 0..encoder.fragment_count() {
+        receiver.receive(&encoder.next_fragment().unwrap()).unwrap();
+    }
+    assert_eq!(receiver.message().unwrap().unwrap(), original);
+    for wrong in UrMessageType::ALL
+        .into_iter()
+        .filter(|kind| *kind != UrMessageType::SignRequest)
+    {
+        assert!(UrFragmentEncoder::from_encoded_message(wrong, &original, 128).is_err());
+    }
+    let account = Message::AccountExport(
+        AccountExport::new(
+            NetworkId::Testnet,
+            0,
+            SeedFingerprint::new([4; 32]),
+            "uviewtest1synthetic".to_owned(),
+        )
+        .unwrap(),
+    );
+    let account_original = with_information(account.encode().unwrap());
+    let mut encoder =
+        UrFragmentEncoder::from_encoded_message(UrMessageType::Account, &account_original, 32)
+            .unwrap();
+    assert_eq!(encoder.fragment_count(), 1);
+    let (_, exact) = ur::decode(&encoder.next_fragment().unwrap()).unwrap();
+    assert_eq!(exact, account_original);
+}
