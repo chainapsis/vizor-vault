@@ -2148,17 +2148,19 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_urMessageType<'loca
         let Ok(length) = env.get_array_length(&fragment) else {
             return vault_protocol::UrMessageType::Unknown as jint;
         };
-        if length <= 0 || length as usize > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+        if length <= 0 {
             return vault_protocol::UrMessageType::Unknown as jint;
         }
-        let Ok(fragment) = env.convert_byte_array(&fragment) else {
+        let read_len = (length as usize).min(vault_protocol::MAX_UR_TYPE_HEADER_BYTES);
+        let mut prefix = [0_i8; vault_protocol::MAX_UR_TYPE_HEADER_BYTES];
+        if env
+            .get_byte_array_region(&fragment, 0, &mut prefix[..read_len])
+            .is_err()
+        {
             return vault_protocol::UrMessageType::Unknown as jint;
-        };
-        let Ok(fragment) = std::str::from_utf8(&fragment) else {
-            return vault_protocol::UrMessageType::Unknown as jint;
-        };
-        // SAFETY: The owned UTF-8 fragment remains live for this synchronous call.
-        unsafe { vault_ur_message_type(fragment.as_ptr(), fragment.len()) as jint }
+        }
+        let prefix = prefix.map(|byte| byte as u8);
+        vault_protocol::ur_message_type_bytes(&prefix[..read_len]) as jint
     }))
     .unwrap_or(vault_protocol::UrMessageType::Unknown as jint)
 }

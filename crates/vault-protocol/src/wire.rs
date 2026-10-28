@@ -3,6 +3,8 @@
 use std::sync::LazyLock;
 
 pub const PROTOCOL_NAMESPACE: &str = "zos";
+/// Maximum bytes inspected for the type header, including `ur:` and `/`.
+pub const MAX_UR_TYPE_HEADER_BYTES: usize = 32;
 pub const ACCOUNT_VERSION: u8 = 1;
 pub const SIGN_REQUEST_VERSION: u8 = 1;
 pub const SIGN_RESPONSE_VERSION: u8 = 1;
@@ -76,15 +78,21 @@ impl UrMessageType {
     }
 }
 
+/// Classifies the bounded ASCII header only; payload validation and resource
+/// accounting belong to the receiving session.
 pub fn ur_message_type(fragment: &str) -> UrMessageType {
-    if fragment.is_empty() || fragment.len() > crate::MAX_UR_FRAGMENT_BYTES || !fragment.is_ascii()
-    {
-        return UrMessageType::Unknown;
-    }
-    let Some(rest) = fragment.strip_prefix("ur:") else {
+    ur_message_type_bytes(fragment.as_bytes())
+}
+
+pub fn ur_message_type_bytes(fragment: &[u8]) -> UrMessageType {
+    let header = &fragment[..fragment.len().min(MAX_UR_TYPE_HEADER_BYTES)];
+    let Some(rest) = header.strip_prefix(b"ur:") else {
         return UrMessageType::Unknown;
     };
-    let Some((name, _)) = rest.split_once('/') else {
+    let Some(end) = rest.iter().position(|byte| *byte == b'/') else {
+        return UrMessageType::Unknown;
+    };
+    let Ok(name) = std::str::from_utf8(&rest[..end]) else {
         return UrMessageType::Unknown;
     };
     UrMessageType::from_ur_type(name)
@@ -98,4 +106,41 @@ pub fn one_time_ivk_key() -> &'static str {
 }
 pub fn governance_key() -> &'static str {
     &GOVERNANCE_KEY
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn oversized_known_headers_preserve_receiver_resource_errors() {
+        for kind in UrMessageType::ALL {
+            let frame = format!(
+                "ur:{}/{}",
+                kind.as_str(),
+                "a".repeat(crate::MAX_UR_FRAGMENT_BYTES)
+            );
+            assert_eq!(ur_message_type(&frame), kind);
+            let mut receiver = crate::UrReassembler::new_for(kind);
+            assert_eq!(
+                receiver.receive(&frame, std::time::Duration::ZERO),
+                Err(crate::Error::UrFragmentTooLarge(frame.len()))
+            );
+            let opaque_body = [format!("ur:{}/", kind.as_str()).as_bytes(), &[0xff; 4096]].concat();
+            assert_eq!(ur_message_type_bytes(&opaque_body), kind);
+        }
+        assert_eq!(
+            ur_message_type(&format!(
+                "ur:{}{}/a",
+                "a".repeat(MAX_UR_TYPE_HEADER_BYTES),
+                PROTOCOL_NAMESPACE
+            )),
+            UrMessageType::Unknown
+        );
+        let non_ascii = format!("ur:{}/💀", UrMessageType::SignRequest.as_str());
+        assert_eq!(ur_message_type(&non_ascii), UrMessageType::SignRequest);
+        assert_eq!(
+            crate::UrReassembler::new_requests().receive(&non_ascii, std::time::Duration::ZERO),
+            Err(crate::Error::InvalidUrFraming)
+        );
+    }
 }

@@ -129,7 +129,7 @@ pub extern "C" fn vault_signer_network() -> u32 {
     selected_network() as u32
 }
 
-/// Classifies an ASCII typed-UR fragment without decoding its CBOR body.
+/// Classifies a bounded ASCII typed-UR header without reading its body.
 /// Unknown, malformed, or unsupported families return zero.
 ///
 /// # Safety
@@ -138,16 +138,15 @@ pub extern "C" fn vault_signer_network() -> u32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vault_ur_message_type(data: *const u8, len: usize) -> u32 {
     catch_unwind(AssertUnwindSafe(|| {
-        if data.is_null() || len == 0 || len > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+        if data.is_null() || len == 0 {
             return vault_protocol::UrMessageType::Unknown as u32;
         }
-        // SAFETY: Null and bounds were checked above, and the caller contract
-        // keeps this region valid and unchanged without concurrent mutation.
-        let bytes = unsafe { std::slice::from_raw_parts(data, len) };
-        let Ok(fragment) = std::str::from_utf8(bytes) else {
-            return vault_protocol::UrMessageType::Unknown as u32;
+        // SAFETY: The caller keeps `len` readable bytes alive. Only the bounded
+        // header is inspected; this classifier never reads or copies the body.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(data, len.min(vault_protocol::MAX_UR_TYPE_HEADER_BYTES))
         };
-        vault_protocol::ur_message_type(fragment) as u32
+        vault_protocol::ur_message_type_bytes(bytes) as u32
     }))
     .unwrap_or(vault_protocol::UrMessageType::Unknown as u32)
 }
@@ -1406,6 +1405,36 @@ mod tests {
             let (drops, uncleared) = counts.get();
             counts.set((drops + 1, uncleared + usize::from(!cleared)));
         });
+    }
+
+    #[test]
+    fn oversized_known_frame_is_classified_then_rejected_at_native_intake() {
+        let _global = crate::global_c_abi_test_guard();
+        let header = format!(
+            "ur:{}/",
+            vault_protocol::UrMessageType::SignRequest.as_str()
+        );
+        let frame = [
+            header.as_bytes(),
+            &[0xff; vault_protocol::MAX_UR_FRAGMENT_BYTES],
+        ]
+        .concat();
+        // SAFETY: The owned input remains readable throughout each call.
+        unsafe {
+            assert_eq!(
+                super::vault_ur_message_type(frame.as_ptr(), frame.len()),
+                vault_protocol::UrMessageType::SignRequest as u32
+            );
+            assert_eq!(
+                super::vault_unified_scan_adopt_spend(
+                    super::VaultNativeToken { bytes: [0; 32] },
+                    frame.as_ptr(),
+                    frame.len()
+                )
+                .status,
+                super::VaultNativeStatus::ResourceLimit
+            );
+        }
     }
 
     #[test]
