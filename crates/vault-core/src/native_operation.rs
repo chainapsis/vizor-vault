@@ -720,6 +720,7 @@ impl NativeSigningRoundOperation {
                     request_digest: signed.request_digest,
                     review_hash: signed.review_hash,
                     signatures: signed.signatures,
+                    software_version: Some(vault_protocol::current_software_version()),
                 },
             ));
             let actual = &items

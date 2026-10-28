@@ -612,9 +612,9 @@ impl VaultMaterial {
         self.account_export_from_keys(seed, &key, &transparent)
     }
 
-    /// Reproduces the existing protected-record commitment. This is storage
-    /// compatibility only and must never be exposed as the protocol-v1 account
-    /// identity, which is the canonical Orchard + transparent export.
+    /// Preserves the unchanged protected-record integrity commitment. This
+    /// record-local value is never the protocol-v1 account identity, which is
+    /// the canonical Orchard + transparent export.
     fn custody_record_export_from_seed(&self, seed: &[u8]) -> Result<AccountExport, VaultError> {
         let key = crate::derive_spending_key(self.network, seed)
             .map_err(|_| VaultError::DerivationFailed)?;

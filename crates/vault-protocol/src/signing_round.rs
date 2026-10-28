@@ -574,7 +574,7 @@ impl Drop for SigningRoundResponseItem {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct SigningRoundResponse {
     pub(crate) operation_id: LogicalOperationId,
     pub(crate) network: NetworkId,
@@ -585,9 +585,31 @@ pub struct SigningRoundResponse {
     pub(crate) aggregate_review_hash: ReviewHash,
     pub(crate) accepted_prefix_digest: AcceptedPrefixDigest,
     pub(crate) children: Vec<SigningRoundResponseItem>,
+    /// Diagnostic only; excluded from semantic equality and all bindings.
+    pub software_version: Option<[u16; 3]>,
 }
 
+impl PartialEq for SigningRoundResponse {
+    fn eq(&self, other: &Self) -> bool {
+        self.operation_id == other.operation_id
+            && self.network == other.network
+            && self.account_commitment == other.account_commitment
+            && self.manifest_digest == other.manifest_digest
+            && self.round_index == other.round_index
+            && self.round_digest == other.round_digest
+            && self.aggregate_review_hash == other.aggregate_review_hash
+            && self.accepted_prefix_digest == other.accepted_prefix_digest
+            && self.children == other.children
+    }
+}
+impl Eq for SigningRoundResponse {}
+
 impl SigningRoundResponse {
+    pub fn with_software_version(mut self, version: Option<[u16; 3]>) -> Self {
+        self.software_version = version;
+        self
+    }
+
     pub fn new(
         request: &SigningRoundRequest,
         aggregate_review_hash: ReviewHash,
@@ -604,6 +626,7 @@ impl SigningRoundResponse {
             aggregate_review_hash,
             accepted_prefix_digest,
             children,
+            software_version: Some(crate::current_software_version()),
         };
         validate_response_shape(&value)?;
         value.validate_request_metadata(request)?;
@@ -984,7 +1007,7 @@ fn encode_response_parts<W: minicbor::encode::Write>(
     e: &mut Encoder<W>,
     r: &SigningRoundResponse,
 ) -> Result<(), Error> {
-    e.map(10)
+    e.map(10 + u64::from(r.software_version.is_some()))
         .and_then(|e| e.u8(1))
         .and_then(|e| e.u8(crate::ROUND_RESPONSE_VERSION))
         .and_then(|e| e.u8(2))
@@ -1020,7 +1043,7 @@ fn encode_response_parts<W: minicbor::encode::Write>(
             .map_err(|_| Error::CborEncode)?;
         crate::map_codec::signatures(e, &child.response.signatures)?;
     }
-    Ok(())
+    crate::map_codec::encode_software_version(e, r.software_version)
 }
 
 fn check_input_envelope(bytes: &[u8]) -> Result<(), Error> {

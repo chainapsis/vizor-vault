@@ -115,6 +115,22 @@ fn read_signatures(bytes: &[u8]) -> Result<Vec<ActionSignature>, Error> {
     validate_action_signatures(&result.0)?;
     Ok(std::mem::take(&mut result.0))
 }
+pub(crate) fn encode_software_version<W: Write>(
+    e: &mut Encoder<W>,
+    version: Option<[u16; 3]>,
+) -> Result<(), Error> {
+    if let Some(version) = version {
+        key(e, 20)?;
+        enc!(e.array(3));
+        for part in version {
+            enc!(e.u16(part));
+        }
+    }
+    Ok(())
+}
+fn metadata_version(fields: &Fields<'_>) -> Result<Option<[u16; 3]>, Error> {
+    fields.get(20).map(software).transpose()
+}
 fn software(bytes: &[u8]) -> Result<[u16; 3], Error> {
     let mut d = Decoder::new(bytes);
     if d.array().map_err(|_| Error::CborDecode)? != Some(3) {
@@ -187,7 +203,11 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
             digest(e, 9, r.batch_digest.as_bytes())?;
         }
         Message::IndependentBatchResponse(r) => {
-            start(e, 5, BATCH_RESPONSE_VERSION)?;
+            start(
+                e,
+                5 + u64::from(r.software_version.is_some()),
+                BATCH_RESPONSE_VERSION,
+            )?;
             digest(e, 2, r.batch_id.as_bytes())?;
             digest(e, 3, r.account_commitment.as_bytes())?;
             digest(e, 4, r.batch_digest.as_bytes())?;
@@ -203,6 +223,7 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
                 key(e, 6)?;
                 signatures(e, &item.response.signatures)?;
             }
+            encode_software_version(e, r.software_version)?;
         }
         Message::SigningRoundRequest(r) => {
             start(
@@ -318,13 +339,16 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
         }
         UrMessageType::SignResponse => {
             version(&f, SIGN_RESPONSE_VERSION)?;
-            Ok(Message::SigningResponse(SigningResponse::new(
-                RequestId(fixed(&f, 2)?),
-                AccountCommitment(fixed(&f, 3)?),
-                RequestDigest(fixed(&f, 4)?),
-                ReviewHash(fixed(&f, 5)?),
-                read_signatures(f.require(6)?)?,
-            )?))
+            Ok(Message::SigningResponse(
+                SigningResponse::new(
+                    RequestId(fixed(&f, 2)?),
+                    AccountCommitment(fixed(&f, 3)?),
+                    RequestDigest(fixed(&f, 4)?),
+                    ReviewHash(fixed(&f, 5)?),
+                    read_signatures(f.require(6)?)?,
+                )?
+                .with_software_version(metadata_version(&f)?),
+            ))
         }
         UrMessageType::BatchRequest => {
             version(&f, BATCH_REQUEST_VERSION)?;
@@ -386,6 +410,7 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                 account_commitment: account,
                 batch_digest: BatchDigest(fixed(&f, 4)?),
                 items,
+                software_version: metadata_version(&f)?,
             };
             validate_batch_response_structure(&value)?;
             Ok(Message::IndependentBatchResponse(value))
@@ -473,6 +498,7 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                 aggregate_review_hash: ReviewHash(fixed(&f, 8)?),
                 accepted_prefix_digest: AcceptedPrefixDigest::new(fixed(&f, 9)?),
                 children,
+                software_version: metadata_version(&f)?,
             };
             crate::signing_round::validate_response_shape(&value)?;
             Ok(Message::SigningRoundResponse(Box::new(value)))

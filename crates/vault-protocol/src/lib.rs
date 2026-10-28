@@ -138,6 +138,17 @@ macro_rules! digest_type {
     };
 }
 
+/// Current Vault SDK package version for non-authority diagnostics only.
+/// Release packaging keeps the app and workspace package versions aligned.
+pub fn current_software_version() -> [u16; 3] {
+    [
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+        env!("CARGO_PKG_VERSION_PATCH"),
+    ]
+    .map(|value| value.parse().expect("package version component fits u16"))
+}
+
 digest_type!(RequestId);
 digest_type!(AccountCommitment);
 digest_type!(RequestDigest);
@@ -147,7 +158,7 @@ digest_type!(BatchId);
 digest_type!(BatchDigest);
 digest_type!(EffectHash);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct AccountExport {
     pub network: NetworkId,
     pub account_index: u32,
@@ -157,6 +168,17 @@ pub struct AccountExport {
     pub software_version: Option<[u16; 3]>,
     pub display_name: Option<String>,
 }
+
+impl PartialEq for AccountExport {
+    fn eq(&self, other: &Self) -> bool {
+        self.network == other.network
+            && self.account_index == other.account_index
+            && self.seed_fingerprint == other.seed_fingerprint
+            && self.canonical_ufvk == other.canonical_ufvk
+            && self.account_commitment == other.account_commitment
+    }
+}
+impl Eq for AccountExport {}
 
 impl AccountExport {
     pub fn new(
@@ -406,16 +428,34 @@ impl Drop for ActionSignature {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct SigningResponse {
     pub request_id: RequestId,
     pub account_commitment: AccountCommitment,
     pub request_digest: RequestDigest,
     pub review_hash: ReviewHash,
     pub signatures: Vec<ActionSignature>,
+    /// Diagnostic only; excluded from semantic equality and all bindings.
+    pub software_version: Option<[u16; 3]>,
 }
 
+impl PartialEq for SigningResponse {
+    fn eq(&self, other: &Self) -> bool {
+        self.request_id == other.request_id
+            && self.account_commitment == other.account_commitment
+            && self.request_digest == other.request_digest
+            && self.review_hash == other.review_hash
+            && self.signatures == other.signatures
+    }
+}
+impl Eq for SigningResponse {}
+
 impl SigningResponse {
+    pub fn with_software_version(mut self, version: Option<[u16; 3]>) -> Self {
+        self.software_version = version;
+        self
+    }
+
     pub fn new(
         request_id: RequestId,
         account_commitment: AccountCommitment,
@@ -441,6 +481,7 @@ impl SigningResponse {
             request_digest,
             review_hash,
             signatures,
+            software_version: Some(current_software_version()),
         })
     }
 
@@ -576,15 +617,32 @@ pub struct IndependentBatchResponseItem {
     pub response: SigningResponse,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct IndependentBatchResponse {
     pub batch_id: BatchId,
     pub account_commitment: AccountCommitment,
     pub batch_digest: BatchDigest,
     pub items: Vec<IndependentBatchResponseItem>,
+    /// Diagnostic only; excluded from semantic equality and all bindings.
+    pub software_version: Option<[u16; 3]>,
 }
 
+impl PartialEq for IndependentBatchResponse {
+    fn eq(&self, other: &Self) -> bool {
+        self.batch_id == other.batch_id
+            && self.account_commitment == other.account_commitment
+            && self.batch_digest == other.batch_digest
+            && self.items == other.items
+    }
+}
+impl Eq for IndependentBatchResponse {}
+
 impl IndependentBatchResponse {
+    pub fn with_software_version(mut self, version: Option<[u16; 3]>) -> Self {
+        self.software_version = version;
+        self
+    }
+
     pub fn new(
         request: &IndependentBatchRequest,
         items: Vec<IndependentBatchResponseItem>,
@@ -594,6 +652,7 @@ impl IndependentBatchResponse {
             account_commitment: request.account_commitment,
             batch_digest: request.batch_digest,
             items,
+            software_version: Some(current_software_version()),
         };
         validate_batch_response_structure(&response)?;
         response.verify_binding(request)?;
@@ -644,6 +703,17 @@ pub enum Message {
 }
 
 impl Message {
+    /// Optional diagnostic metadata, never signing or adoption authority.
+    pub fn software_version(&self) -> Option<[u16; 3]> {
+        match self {
+            Self::AccountExport(value) => value.software_version,
+            Self::SigningResponse(value) => value.software_version,
+            Self::IndependentBatchResponse(value) => value.software_version,
+            Self::SigningRoundResponse(value) => value.software_version,
+            _ => None,
+        }
+    }
+
     pub fn message_type(&self) -> UrMessageType {
         match self {
             Self::AccountExport(_) => UrMessageType::Account,
@@ -729,7 +799,7 @@ pub(crate) fn encode_signing_response<W: minicbor::encode::Write>(
     value: &SigningResponse,
 ) -> Result<(), Error> {
     encoder
-        .map(6)
+        .map(6 + u64::from(value.software_version.is_some()))
         .and_then(|e| e.u8(1))
         .and_then(|e| e.u8(SIGN_RESPONSE_VERSION))
         .and_then(|e| e.u8(2))
@@ -742,7 +812,8 @@ pub(crate) fn encode_signing_response<W: minicbor::encode::Write>(
         .and_then(|e| e.bytes(value.review_hash.as_bytes()))
         .and_then(|e| e.u8(6))
         .map_err(|_| Error::CborEncode)?;
-    map_codec::signatures(encoder, &value.signatures)
+    map_codec::signatures(encoder, &value.signatures)?;
+    map_codec::encode_software_version(encoder, value.software_version)
 }
 
 #[cfg(test)]

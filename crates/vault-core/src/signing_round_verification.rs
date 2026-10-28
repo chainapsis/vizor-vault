@@ -546,6 +546,7 @@ impl PreparedRoundState {
                     request_digest: request.request_digest,
                     review_hash: *member.review_hash(),
                     signatures,
+                    software_version: Some(vault_protocol::current_software_version()),
                 },
             ));
         }
