@@ -304,3 +304,11 @@ transparent-operation, and independent-spend-bundle wire families are
 explicitly absent; TEX economics and transparent ownership remain covered by
 the signing-round family. Hex vectors referenced above come only from this
 coordinated pass after the final SDK codec pin.
+
+The same pass publishes the existing Android/iOS app-E2E producer outputs
+under `runtime-inputs/`: `compiled-account`, `request-qr`, `app-faults`,
+`intake-budgets`, `byte-boundaries`, `source-part-boundary`,
+`native-producer-qr/<profile>`, `native-corpus-qr/<case>`,
+`native-immediate-qr/<case>`, and `signing-round-v1`. Platform packaging must
+consume these paths from the root manifest instead of invoking a second wire
+producer with independently selected fixtures.

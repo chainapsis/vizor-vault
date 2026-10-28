@@ -28,6 +28,22 @@ const GOVERNANCE_RAW: &str = "crates/vault-core/tests/fixtures/governance-v3";
 const INDEPENDENT_BATCH: &str = "fixtures/independent-batch";
 const ONE_TIME_DIRECTORY: &str = "crates/vault-mobile/test-fixtures";
 const ONE_TIME_STEM: &str = "one-time-mixed-request";
+const RUNTIME_INPUTS: &str = "runtime-inputs";
+const NATIVE_PRODUCER_PROFILES: [&str; 3] = ["maximum-no-change", "ordinary", "self-payment"];
+const NATIVE_CORPUS_CASES: [&str; 6] = [
+    "testnet-maximum-no-change",
+    "testnet-ordinary",
+    "testnet-self-payment",
+    "mainnet-maximum-no-change",
+    "mainnet-ordinary",
+    "mainnet-self-payment",
+];
+const NATIVE_IMMEDIATE_CASES: [&str; 4] = [
+    "test-immediate-3",
+    "test-immediate-17",
+    "main-immediate-3",
+    "main-immediate-17",
+];
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
@@ -60,6 +76,7 @@ fn main() -> Result<()> {
         stage_existing_public_families(&source_root, &stage)?;
         stage_generated_families(&source_root, &stage)?;
         stage_one_time_requests(&source_root, &stage)?;
+        stage_runtime_inputs(&source_root, &stage)?;
         write_root_manifest(&stage)?;
         publish_without_replacement(&stage, &destination)
     })();
@@ -163,21 +180,122 @@ fn stage_one_time_requests(source_root: &Path, stage: &Path) -> Result<()> {
             "funded": false,
             "proven": false,
             "identity": "public BIP39 256-bit entropy-zero vector; Testnet canonical O+T account 0; empty passphrase",
-            "metadata_key": "zos:one_time_ivk",
+            "metadata_key": vault_protocol::one_time_ivk_key(),
             "files": files,
         }))?,
     )?;
     Ok(())
 }
 
+/// Stage every generated input consumed by the Android and iOS app E2E
+/// packaging lanes. These are existing producers and schemas; the coordinated
+/// pass only gives them one stable root alongside the protocol fixture data.
+fn stage_runtime_inputs(source_root: &Path, stage: &Path) -> Result<()> {
+    let runtime = stage.join(RUNTIME_INPUTS);
+
+    for (command, relative) in [
+        ("vault-compiled-account-fixture", "compiled-account"),
+        ("vault-request-qr-fixture", "request-qr"),
+        ("app-fault-fixtures", "app-faults"),
+        ("intake-budget-fixtures", "intake-budgets"),
+        ("byte-boundary-fixtures", "byte-boundaries"),
+        ("source-part-boundary-fixtures", "source-part-boundary"),
+    ] {
+        run_host_producer(source_root, command, &[], &runtime.join(relative))?;
+    }
+    let request_qr = runtime.join("request-qr");
+    let status = Command::new("swift")
+        .current_dir(source_root)
+        .arg(source_root.join("scripts/receive-address-qr.swift"))
+        .arg(&request_qr)
+        .stdin(Stdio::null())
+        .status()
+        .context("generate receive-address QR decode input")?;
+    ensure!(status.success(), "receive-address QR input producer failed");
+
+    for profile in NATIVE_PRODUCER_PROFILES {
+        run_host_producer(
+            source_root,
+            "native-producer-request-qr-fixture",
+            &[profile],
+            &runtime.join("native-producer-qr").join(profile),
+        )?;
+    }
+    for case in NATIVE_CORPUS_CASES {
+        run_host_producer(
+            source_root,
+            "native-corpus-request-qr-fixture",
+            &[case],
+            &runtime.join("native-corpus-qr").join(case),
+        )?;
+    }
+    for case in NATIVE_IMMEDIATE_CASES {
+        run_host_producer(
+            source_root,
+            "immediate-corpus-request-qr-fixture",
+            &[case],
+            &runtime.join("native-immediate-qr").join(case),
+        )?;
+    }
+
+    let signing_round = runtime.join("signing-round-v1");
+    create_parent(&signing_round)?;
+    let status = Command::new("cargo")
+        .current_dir(source_root)
+        .args([
+            "run",
+            "--locked",
+            "--offline",
+            "-p",
+            "vault-test-host",
+            "--bin",
+            "package_signing_round_app_e2e",
+            "--",
+        ])
+        .arg(&signing_round)
+        .stdin(Stdio::null())
+        .status()
+        .context("package signing-round app runtime inputs")?;
+    ensure!(status.success(), "signing-round app input producer failed");
+    Ok(())
+}
+
+fn run_host_producer(
+    source_root: &Path,
+    command: &str,
+    qualifiers: &[&str],
+    destination: &Path,
+) -> Result<()> {
+    create_parent(destination)?;
+    let status = Command::new("cargo")
+        .current_dir(source_root)
+        .args([
+            "run",
+            "--locked",
+            "--offline",
+            "-p",
+            "vault-test-host",
+            "--",
+        ])
+        .arg(command)
+        .args(qualifiers)
+        .arg(destination)
+        .stdin(Stdio::null())
+        .status()
+        .with_context(|| format!("run {command} runtime input producer"))?;
+    ensure!(status.success(), "{command} runtime input producer failed");
+    Ok(())
+}
+
+fn create_parent(path: &Path) -> Result<()> {
+    fs::create_dir_all(path.parent().context("runtime input parent")?)?;
+    Ok(())
+}
+
 fn write_root_manifest(stage: &Path) -> Result<()> {
     let mut files = Vec::new();
     collect_files(stage, stage, &mut files)?;
-    files.sort_by(|left, right| {
-        left["path"]
-            .as_str()
-            .cmp(&right["path"].as_str())
-    });
+    files.sort_by(|left, right| left["path"].as_str().cmp(&right["path"].as_str()));
 
     fs::write(
         stage.join("protocol-v1-manifest.json"),
@@ -209,6 +327,19 @@ fn write_root_manifest(stage: &Path) -> Result<()> {
                 "nativeIndependentBatch": NATIVE_INDEPENDENT_BATCH,
                 "independentBatch": INDEPENDENT_BATCH,
                 "oneTimeRequests": ONE_TIME_DIRECTORY,
+                "runtimeInputs": {
+                    "root": RUNTIME_INPUTS,
+                    "compiledAccount": format!("{RUNTIME_INPUTS}/compiled-account"),
+                    "requestQr": format!("{RUNTIME_INPUTS}/request-qr"),
+                    "appFaults": format!("{RUNTIME_INPUTS}/app-faults"),
+                    "intakeBudgets": format!("{RUNTIME_INPUTS}/intake-budgets"),
+                    "byteBoundaries": format!("{RUNTIME_INPUTS}/byte-boundaries"),
+                    "sourcePartBoundary": format!("{RUNTIME_INPUTS}/source-part-boundary"),
+                    "nativeProducerQr": format!("{RUNTIME_INPUTS}/native-producer-qr"),
+                    "nativeCorpusQr": format!("{RUNTIME_INPUTS}/native-corpus-qr"),
+                    "nativeImmediateQr": format!("{RUNTIME_INPUTS}/native-immediate-qr"),
+                    "signingRound": format!("{RUNTIME_INPUTS}/signing-round-v1"),
+                },
             },
             "files": files,
         }))?,
@@ -226,7 +357,10 @@ fn collect_files(root: &Path, directory: &Path, files: &mut Vec<serde_json::Valu
             collect_files(root, &path, files)?;
             continue;
         }
-        ensure!(metadata.is_file(), "fixture output contains a non-file entry");
+        ensure!(
+            metadata.is_file(),
+            "fixture output contains a non-file entry"
+        );
         let relative = path
             .strip_prefix(root)
             .context("fixture path escaped staging root")?;
