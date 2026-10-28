@@ -82,8 +82,9 @@ def validate_fixture_root(root):
         "accountCommitment", "cases", "memberCount", "notEstablished", "referenceWallet",
         "requestBytes", "requestSha256", "requiredSignatures", "reviewOracleSha256",
         "sameCanonicalRequestForEveryCarrier", "schema", "scope", "sourceBuilder",
-        "sourcePairingSha256", "sourcePartLimit", "syntheticOnly",
+        "sourceAccountExportSha256", "sourcePartLimit", "syntheticOnly", "urTypes",
     }
+    ur_types = manifest.get("urTypes") if isinstance(manifest, dict) else None
     if (not isinstance(manifest, dict) or set(manifest) != expected_keys
             or manifest.get("schema") != "seal.source-part-boundary-fixtures.v2"
             or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 180
@@ -91,12 +92,24 @@ def validate_fixture_root(root):
             or manifest.get("requestSha256") != "ad73e8525988e6ff47a08cc42c10d48b3eff319f4fad51bb3178ad26a31601a8"
             or manifest.get("memberCount") != 39 or manifest.get("requiredSignatures") != 94
             or manifest.get("sameCanonicalRequestForEveryCarrier") is not True
-            or manifest.get("sourceBuilder") != "public-testnet-paired-orchard-transparent-signing-round-v1"
+            or manifest.get("sourceBuilder") != "public-testnet-account-export-orchard-transparent-signing-round-v1"
             or manifest.get("referenceWallet") != "testnet-bip39-zero256-empty-passphrase-account-0"
-            or manifest.get("sourcePairingSha256") != "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9"
+            or not is_hex64(manifest.get("sourceAccountExportSha256"))
             or manifest.get("accountCommitment") != "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
             or manifest.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256):
         raise RuntimeError("Invalid source-part manifest")
+    if (not isinstance(ur_types, dict)
+            or set(ur_types) != {"account", "roundRequest", "roundResponse"}
+            or not isinstance(ur_types["account"], str)):
+        raise RuntimeError("Invalid source-part UR family manifest")
+    namespace = ur_types["account"].removesuffix("-account")
+    if (not 3 <= len(namespace) <= 8
+            or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789-"
+                   for character in namespace)
+            or ur_types["account"] != f"{namespace}-account"
+            or ur_types["roundRequest"] != f"{namespace}-round-request"
+            or ur_types["roundResponse"] != f"{namespace}-round-response"):
+        raise RuntimeError("Invalid source-part request/response UR family pair")
     records = manifest.get("cases")
     if not isinstance(records, list) or len(records) != len(CASES):
         raise RuntimeError("Invalid source-part case list")
@@ -113,15 +126,18 @@ def validate_fixture_root(root):
             raise RuntimeError(f"Source-part carrier changed for {name}")
         carrier = json.loads(frame_data)
         if (not isinstance(carrier, dict)
-                or set(carrier) != {"fragmentDataBytes", "frames", "primarySourceParts", "schema", "syntheticOnly"}
+                or set(carrier) != {"fragmentDataBytes", "frames", "primarySourceParts", "schema", "syntheticOnly", "urType"}
                 or carrier.get("schema") != "seal.source-part-carrier.v1"
                 or carrier.get("syntheticOnly") is not True
+                or carrier.get("urType") != ur_types["roundRequest"]
                 or carrier.get("fragmentDataBytes") != fragment_bytes
                 or carrier.get("primarySourceParts") != count
                 or not isinstance(carrier.get("frames"), list) or len(carrier["frames"]) != count):
             raise RuntimeError(f"Invalid source-part carrier for {name}")
         for frame in carrier["frames"]:
-            if not isinstance(frame, str) or not 1 <= len(frame.encode("ascii")) <= 4096:
+            if (not isinstance(frame, str)
+                    or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
+                    or not 1 <= len(frame.encode("ascii")) <= 4096):
                 raise RuntimeError(f"Invalid public QR fragment for {name}")
     request = regular_bytes(root / "request.cbor", 128 * 1024)
     if len(request) != manifest["requestBytes"] or sha256(request) != manifest["requestSha256"]:
@@ -166,7 +182,7 @@ def source_identity():
         ROOT / "scripts/test-verify-ios-source-parts.py",
         ROOT / "scripts/signing-ui-ios.py",
     ]
-    extra.append(ROOT / "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-pairing.cbor")
+    extra.append(ROOT / "crates/vault-core/tests/fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.cbor")
     basic.update(hashes(extra, ROOT))
     return dict(sorted(basic.items()))
 

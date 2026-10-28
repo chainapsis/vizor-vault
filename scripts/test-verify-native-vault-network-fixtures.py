@@ -3,7 +3,6 @@
 import importlib.util
 import json
 import shutil
-import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,83 +21,93 @@ class FixtureVerifierTests(unittest.TestCase):
         MODULE.verify_testnet()
         MODULE.verify_mainnet()
 
-    def test_hash_mutation_is_rejected(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            historical = root / "native-vault"
-            catalog = root / "native-vault-v2" / "testnet"
-            historical.mkdir(parents=True)
-            catalog.mkdir(parents=True)
-            for name in MODULE.TESTNET_HASHES:
-                (historical / name).write_bytes(b"altered")
-            with mock.patch.object(MODULE, "HISTORICAL", historical), mock.patch.object(MODULE, "CATALOG", root / "native-vault-v2"):
-                with self.assertRaisesRegex(ValueError, "historical Testnet fixture changed"):
-                    MODULE.verify_testnet()
-
     def cloned_catalog(self, root):
-        fixtures = root / "fixtures"
-        shutil.copytree(MODULE.CATALOG, fixtures / "native-vault-v2")
-        return fixtures / "native-vault-v2"
+        catalog = root / "native-producer-roundtrip"
+        shutil.copytree(MODULE.CATALOG, catalog)
+        return catalog
 
-    def test_historical_catalog_survives_later_generator_and_lock_evolution(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            catalog = self.cloned_catalog(root)
-            for name in ("fixture.rs", "receive_fixture.rs", "signed_fixture.rs", "vault_fixture.rs"):
-                path = root / "crates" / "vault-test-host" / "src" / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("unrelated later source")
-            (root / "Cargo.lock").write_text("unrelated later lock")
-            with mock.patch.object(MODULE, "ROOT", root), mock.patch.object(MODULE, "CATALOG", catalog):
-                MODULE.verify_mainnet()
+    def write_json(self, path, value):
+        path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
 
-    def test_manifest_and_historical_source_metadata_cannot_be_retagged(self):
-        for mutation in ("manifest", "source"):
-            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary).resolve()
-                catalog = self.cloned_catalog(root)
-                path = catalog / "mainnet" / "mainnet-manifest.json"
-                manifest = json.loads(path.read_bytes())
-                if mutation == "source":
-                    manifest["generator_sources"]["fixture.rs"]["sha256"] = "0" * 64
-                else:
-                    manifest["invented_metadata"] = True
-                path.write_text(json.dumps(manifest))
-                with mock.patch.object(MODULE, "ROOT", root), mock.patch.object(MODULE, "CATALOG", catalog):
-                    with self.assertRaisesRegex(ValueError, "immutable Mainnet manifest changed"):
-                        MODULE.verify_mainnet()
-
-    def test_output_mutation_is_rejected_even_with_attempted_manifest_retag(self):
-        for retag in (False, True):
-            with self.subTest(retag=retag), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary).resolve()
-                catalog = self.cloned_catalog(root)
-                path = catalog / "mainnet" / "mainnet-manifest.json"
-                manifest = json.loads(path.read_bytes())
-                entry = manifest["files"]["mainnet-account-export.cbor"]
-                output = path.parent / entry["path"]
-                changed = output.read_bytes() + b"changed"
-                output.write_bytes(changed)
-                if retag:
-                    entry["bytes"] = len(changed)
-                    entry["sha256"] = hashlib.sha256(changed).hexdigest()
-                    path.write_text(json.dumps(manifest))
-                with mock.patch.object(MODULE, "ROOT", root), mock.patch.object(MODULE, "CATALOG", catalog):
-                    with self.assertRaisesRegex(ValueError, "immutable Mainnet manifest changed" if retag else "fixture commitment mismatch"):
-                        MODULE.verify_mainnet()
-
-    def test_unknown_mainnet_file_is_rejected(self):
-        manifest_path = MODULE.CATALOG / "mainnet" / "mainnet-manifest.json"
+    def repin_case(self, catalog, fixture, mutate):
+        index_path = catalog / "INDEX.json"
+        index = json.loads(index_path.read_text())
+        index_entry = next(item for item in index["fixtures"] if item["fixture"] == fixture)
+        manifest_path = catalog / fixture / "manifest.json"
         manifest = json.loads(manifest_path.read_text())
-        manifest["files"]["invented.cbor"] = next(iter(manifest["files"].values()))
+        mutate(manifest)
+        self.write_json(manifest_path, manifest)
+        data = manifest_path.read_bytes()
+        index_entry["manifest"] = {
+            "path": "manifest.json", "bytes": len(data), "sha256": MODULE.digest_bytes(data),
+        }
+        self.write_json(index_path, index)
+        return MODULE.digest_bytes(index_path.read_bytes())
+
+    def test_index_mutation_is_rejected_by_the_shared_pin(self):
         with tempfile.TemporaryDirectory() as temporary:
-            catalog = Path(temporary)
-            target = catalog / "mainnet"
-            target.mkdir(parents=True)
-            (target / "mainnet-manifest.json").write_text(json.dumps(manifest))
-            with mock.patch.object(MODULE, "CATALOG", catalog):
-                with self.assertRaisesRegex(ValueError, "file set differs"):
-                    MODULE.verify_mainnet()
+            catalog = self.cloned_catalog(Path(temporary))
+            index = json.loads((catalog / "INDEX.json").read_text())
+            index["invented"] = True
+            self.write_json(catalog / "INDEX.json", index)
+            with mock.patch.object(MODULE, "CATALOG", catalog), \
+                    self.assertRaisesRegex(ValueError, "index changed"):
+                MODULE.load_catalog()
+
+    def test_legacy_pairing_and_kind_fields_are_rejected_after_valid_repin(self):
+        for key, value in (("pairing_derivation", {}), ("request_kind", 2)):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as temporary:
+                catalog = self.cloned_catalog(Path(temporary))
+                pinned = self.repin_case(
+                    catalog, "testnet-ordinary", lambda manifest: manifest.update({key: value}))
+                with mock.patch.object(MODULE, "CATALOG", catalog), \
+                        mock.patch.object(MODULE, "INDEX_SHA256", pinned), \
+                        self.assertRaisesRegex(ValueError, "protocol-v1 identity"):
+                    MODULE.load_catalog()
+
+    def test_account_export_and_typed_ur_authority_are_required(self):
+        mutations = (
+            lambda manifest: manifest.update(account_ur_type="ur:bytes"),
+            lambda manifest: manifest.update(request_ur_type="not-a-sign-request"),
+            lambda manifest: manifest["files"]["account"].update(path="account-pairing.cbor"),
+        )
+        for mutate in mutations:
+            with self.subTest(mutate=mutate), tempfile.TemporaryDirectory() as temporary:
+                catalog = self.cloned_catalog(Path(temporary))
+                pinned = self.repin_case(catalog, "mainnet-ordinary", mutate)
+                with mock.patch.object(MODULE, "CATALOG", catalog), \
+                        mock.patch.object(MODULE, "INDEX_SHA256", pinned), \
+                        self.assertRaises(ValueError):
+                    MODULE.load_catalog()
+
+    def test_original_or_response_mutation_is_rejected_without_retagging(self):
+        for name in ("original", "response"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                catalog = self.cloned_catalog(Path(temporary))
+                manifest = json.loads(
+                    (catalog / "testnet-self-payment/manifest.json").read_text())
+                path = catalog / "testnet-self-payment" / manifest["files"][name]["path"]
+                path.write_bytes(path.read_bytes() + b"changed")
+                with mock.patch.object(MODULE, "CATALOG", catalog), \
+                        self.assertRaisesRegex(ValueError, "commitment mismatch"):
+                    MODULE.load_catalog()
+
+    def test_unknown_or_duplicate_fixture_is_rejected_even_with_index_repin(self):
+        for mutation in ("unknown", "duplicate"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
+                catalog = self.cloned_catalog(Path(temporary))
+                index_path = catalog / "INDEX.json"
+                index = json.loads(index_path.read_text())
+                if mutation == "unknown":
+                    index["fixtures"][0]["fixture"] = "testnet-invented"
+                else:
+                    index["fixtures"][1] = dict(index["fixtures"][0])
+                self.write_json(index_path, index)
+                pinned = MODULE.digest_bytes(index_path.read_bytes())
+                with mock.patch.object(MODULE, "CATALOG", catalog), \
+                        mock.patch.object(MODULE, "INDEX_SHA256", pinned), \
+                        self.assertRaises(ValueError):
+                    MODULE.load_catalog()
 
 
 if __name__ == "__main__":

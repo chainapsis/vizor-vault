@@ -65,6 +65,19 @@ CASES = {
         ),
     },
 }
+EXPECTED_FIXTURE_CASES = {
+    "base-ordinary-ironwood": 1,
+    "base-owned-transparent-two-round": 2,
+    "nfkd-hidden-owned-transparent-two-round": 2,
+    "voting-single": 1,
+    "voting-multi": 1,
+}
+PROFILE_REQUEST = {
+    "ordinary": ("base-ordinary-ironwood", 0),
+    "two-round": ("base-owned-transparent-two-round", 0),
+    "voting-single": ("voting-single", 0),
+    "voting-multi": ("voting-multi", 0),
+}
 
 
 class AdapterError(RuntimeError):
@@ -438,6 +451,92 @@ def packaged_voting_reviews(app: Path) -> str:
     return json.dumps(reviews, sort_keys=True, separators=(",", ":"))
 
 
+def packaged_fixture_contract(app: Path) -> dict:
+    root = app / "seal-app-e2e/signing-round-v1"
+    index_path = root / "index.json"
+    index = strict_json(index_path, 1024 * 1024)
+    if (not isinstance(index, dict)
+            or set(index) != {"schema", "network", "cases", "files", "urTypes"}
+            or index["schema"] != "seal.signing-round-app-e2e-fixtures.v1"
+            or index["network"] != "testnet"):
+        raise AdapterError("shared signing-round fixture manifest identity changed")
+    ur_types = index["urTypes"]
+    if (not isinstance(ur_types, dict)
+            or set(ur_types) != {"account", "roundRequest", "roundResponse"}
+            or not isinstance(ur_types["account"], str)
+            or re.fullmatch(r"[a-z0-9-]{3,8}-account", ur_types["account"]) is None):
+        raise AdapterError("shared signing-round fixture UR family identity changed")
+    namespace = ur_types["account"].removesuffix("-account")
+    if (ur_types["roundRequest"] != f"{namespace}-round-request"
+            or ur_types["roundResponse"] != f"{namespace}-round-response"):
+        raise AdapterError("shared signing-round request/response UR family pair changed")
+    cases = index["cases"]
+    if (not isinstance(cases, list)
+            or any(not isinstance(item, dict) or set(item) != {"case", "roundCount"}
+                   for item in cases)
+            or {item["case"]: item["roundCount"] for item in cases}
+               != EXPECTED_FIXTURE_CASES
+            or len(cases) != len(EXPECTED_FIXTURE_CASES)):
+        raise AdapterError("shared signing-round fixture case inventory changed")
+    files = index["files"]
+    if not isinstance(files, list):
+        raise AdapterError("shared signing-round fixture file inventory is invalid")
+    committed = {}
+    for entry in files:
+        if (not isinstance(entry, dict) or set(entry) != {"path", "bytes", "sha256"}
+                or not isinstance(entry["path"], str)
+                or Path(entry["path"]).is_absolute() or ".." in Path(entry["path"]).parts
+                or type(entry["bytes"]) is not int
+                or not 0 < entry["bytes"] <= 4 * 1024 * 1024
+                or not isinstance(entry["sha256"], str)
+                or HEX64_RE.fullmatch(entry["sha256"]) is None
+                or entry["path"] in committed):
+            raise AdapterError("shared signing-round fixture commitment is invalid")
+        committed[entry["path"]] = entry
+    actual = set()
+    for path in root.rglob("*"):
+        if path == index_path:
+            continue
+        if path.is_symlink():
+            raise AdapterError("packaged fixture contains an unsafe file")
+        if path.is_dir():
+            continue
+        if not path.is_file():
+            raise AdapterError("packaged fixture contains an unsafe file")
+        actual.add(str(path.relative_to(root)))
+    if set(committed) != actual:
+        raise AdapterError("packaged fixture files differ from the shared manifest")
+    for relative, entry in committed.items():
+        data = regular_bytes(root / relative, 4 * 1024 * 1024)
+        if len(data) != entry["bytes"] or sha256_bytes(data) != entry["sha256"]:
+            raise AdapterError("packaged fixture differs from the shared manifest")
+    for case in EXPECTED_FIXTURE_CASES:
+        if f"{case}/account-pairing.cbor" in committed:
+            raise AdapterError("obsolete account-pairing fixture remains in the shared manifest")
+        if f"{case}/account-export.cbor" not in committed:
+            raise AdapterError("semantic account export is absent from the shared manifest")
+    counts = {}
+    for profile, (case, round_index) in PROFILE_REQUEST.items():
+        relative = f"{case}/rounds/{round_index:03d}-request-frames.json"
+        if relative not in committed:
+            raise AdapterError("shared manifest omitted a signing UI request fixture")
+        frames = strict_json(root / relative, 1024 * 1024)
+        if (not isinstance(frames, dict)
+                or set(frames) != {"schema", "message", "urType", "fragmentDataBytes", "frames"}
+                or frames["schema"] != "seal.signing-round-app-e2e-frames.v1"
+                or frames["message"] != "SigningRoundRequest"
+                or frames["urType"] != ur_types["roundRequest"]
+                or type(frames["fragmentDataBytes"]) is not int
+                or not 1 <= frames["fragmentDataBytes"] <= 1536
+                or not isinstance(frames["frames"], list) or not frames["frames"]
+                or any(not isinstance(frame, str)
+                       or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
+                       or len(frame.encode()) > 4096 for frame in frames["frames"])):
+            raise AdapterError("shared request-frame fixture is not typed zos round-request UR")
+        counts[profile] = len(frames["frames"])
+    return {"requestCounts": counts, "urTypes": ur_types}
+
+
 def test_command(manifest: Path, destination: str, selector: str, result: Path) -> list[str]:
     return ["xcodebuild", "test-without-building", "-xctestrun", str(manifest),
             "-destination", destination, "-parallel-testing-enabled", "NO",
@@ -658,7 +757,7 @@ def validate_ios_unknown_handoff(record: object) -> None:
         raise AdapterError("iOS rejected neutral capture did not drain and release exactly")
 
 
-def validate_app_evidence(value: object, profile: str) -> None:
+def validate_app_evidence(value: object, profile: str, request_frame_count: int) -> None:
     if (not isinstance(value, dict) or value.get("schema") != "seal.ios-signing-round-app-e2e.v2"
             or value.get("network") != "testnet"
             or value.get("syntheticOnly") != SIGNING_SYNTHETIC_ONLY):
@@ -673,10 +772,9 @@ def validate_app_evidence(value: object, profile: str) -> None:
         raise AdapterError("application evidence does not match the executed signing profile")
     validate_final_home(signing.get("finalHome"))
     handoffs = signing.get("unifiedHandoffs")
-    count = {"ordinary": 9, "two-round": 10, "voting-single": 12, "voting-multi": 23}[profile]
     if not isinstance(handoffs, list) or len(handoffs) != 1:
         raise AdapterError("missing exact iOS unified logical-capture handoff")
-    validate_ios_request_handoff(handoffs[0], count)
+    validate_ios_request_handoff(handoffs[0], request_frame_count)
 
 
 def collect_attachments(result: Path, leaf_id: str, output: Path) -> tuple[Path, list[dict]]:
@@ -712,7 +810,8 @@ def response_rows(rows: list[dict], profile: str, suffix: str, simulator: str) -
 
 
 def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
-                          case: str, round_index: int, verifier: Path) -> dict:
+                          case: str, round_index: int, verifier: Path,
+                          response_ur_type: str) -> dict:
     frames = []
     screenshots = []
     for index, row in enumerate(rows, start=1):
@@ -735,6 +834,10 @@ def verify_response_cycle(rows: list[dict], exported: Path, output: Path,
             raise AdapterError("screenshot decoder output changed")
         frames.extend(value["frames"])
         screenshots.append({"sha256": sha256_bytes(pixels), "bytes": len(pixels)})
+    if (not frames or any(not isinstance(frame, str)
+                          or not frame.startswith(f"ur:{response_ur_type}/")
+                          or len(frame.encode()) > 4096 for frame in frames)):
+        raise AdapterError("decoded response is not typed zos round-response UR")
     frames_path = output / "decoded-frames.json"
     frames_path.write_bytes(canonical(frames))
     verified = execute([verifier, case, str(round_index), frames_path], timeout=180)
@@ -919,6 +1022,7 @@ def run_case(args: argparse.Namespace) -> dict:
         raise AdapterError(f"xcodebuild build-for-testing exited {build_result.returncode}")
     built = resolve_build(derived)
     signatures = verify_adhoc_signatures(built, output / "codesign")
+    fixture_contract = packaged_fixture_contract(built["app"])
     voting_reviews = packaged_voting_reviews(built["app"])
     verifier_build = output / "verifier-build.log"
     verifier_result = execute(["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
@@ -979,9 +1083,11 @@ def run_case(args: argparse.Namespace) -> dict:
             cycle.mkdir(mode=0o700)
             verification.append(verify_response_cycle(
                 response_rows(rows, f"signing-round-{profile}" if profile in {"ordinary", "two-round"} else profile,
-                              suffix, simulator), exported, cycle, fixture_case, round_index, verifier))
+                              suffix, simulator), exported, cycle, fixture_case, round_index, verifier,
+                fixture_contract["urTypes"]["roundResponse"]))
         actual_evidence, actual_evidence_sha = app_evidence(simulator, invocation, started)
-        validate_app_evidence(actual_evidence, profile)
+        validate_app_evidence(
+            actual_evidence, profile, fixture_contract["requestCounts"][profile])
         completion_receipt = {"selector": selector, "xcresultSha256": tree_digest(result_bundle),
                               "appEvidenceSha256": actual_evidence_sha,
                               "nativeFinalHome": actual_evidence["signingRound"]["finalHome"],

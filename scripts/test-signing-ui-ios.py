@@ -43,6 +43,11 @@ class SigningUiIosTest(unittest.TestCase):
     destination = "platform=iOS Simulator,id=" + simulator
     simulator_name = "Vizor signing gate"
     owner = "01a13d5e-313d-7173-9125-976b5dfef950"
+    ur_types = {
+        "account": "abc-account",
+        "roundRequest": "abc-round-request",
+        "roundResponse": "abc-round-response",
+    }
 
     def resources(self, owner=None, simulator=None, name=None):
         return {"owner": owner or self.owner, "ios_simulator": {
@@ -337,6 +342,54 @@ class SigningUiIosTest(unittest.TestCase):
             with self.assertRaises(AdapterError):
                 MODULE["packaged_voting_reviews"](app)
 
+    def test_packaged_fixture_manifest_binds_semantic_export_and_typed_ur_counts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / "Runner.app"
+            root = app / "seal-app-e2e/signing-round-v1"
+            files = {}
+
+            def fixture(relative, value):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                data = value if isinstance(value, bytes) else value.encode()
+                path.write_bytes(data)
+                files[relative] = data
+
+            for case in MODULE["EXPECTED_FIXTURE_CASES"]:
+                fixture(f"{case}/account-export.cbor", f"account-{case}")
+            counts = {"ordinary": 4, "two-round": 5, "voting-single": 6, "voting-multi": 8}
+            for profile, (case, round_index) in MODULE["PROFILE_REQUEST"].items():
+                count = counts[profile]
+                fixture(f"{case}/rounds/{round_index:03d}-request-frames.json", json.dumps({
+                    "schema": "seal.signing-round-app-e2e-frames.v1",
+                    "message": "SigningRoundRequest",
+                    "urType": self.ur_types["roundRequest"],
+                    "fragmentDataBytes": 200,
+                    "frames": [f"ur:{self.ur_types['roundRequest']}/{index + 1}-{count}/body"
+                               for index in range(count)],
+                }))
+            write_json(root / "index.json", {
+                "schema": "seal.signing-round-app-e2e-fixtures.v1",
+                "network": "testnet",
+                "urTypes": self.ur_types,
+                "cases": [{"case": case, "roundCount": round_count}
+                          for case, round_count in MODULE["EXPECTED_FIXTURE_CASES"].items()],
+                "files": [{"path": relative, "bytes": len(data),
+                           "sha256": MODULE["sha256_bytes"](data)}
+                          for relative, data in sorted(files.items())],
+            })
+            self.assertEqual(MODULE["packaged_fixture_contract"](app), {
+                "requestCounts": counts, "urTypes": self.ur_types})
+            fixture("base-ordinary-ironwood/account-pairing.cbor", "obsolete")
+            manifest = json.loads((root / "index.json").read_text())
+            data = files["base-ordinary-ironwood/account-pairing.cbor"]
+            manifest["files"].append({"path": "base-ordinary-ironwood/account-pairing.cbor",
+                                      "bytes": len(data),
+                                      "sha256": MODULE["sha256_bytes"](data)})
+            write_json(root / "index.json", manifest)
+            with self.assertRaises(AdapterError):
+                MODULE["packaged_fixture_contract"](app)
+
     def test_xcresult_requires_exact_one_pass_on_selected_simulator(self):
         leaf = "testCanonicalSigningRoundOrdinaryDone"
         device = {"deviceId": self.simulator, "platform": "iOS Simulator"}
@@ -482,10 +535,10 @@ class SigningUiIosTest(unittest.TestCase):
                                      "reviewCalls": 2, "approveCalls": 2, "finishCalls": 2,
                                      "finalHome": self.final_home(),
                                      "unifiedHandoffs": [self.request_handoff()]}}
-        MODULE["validate_app_evidence"](evidence, "two-round")
+        MODULE["validate_app_evidence"](evidence, "two-round", 10)
         evidence["signingRound"]["finishCalls"] = 1
         with self.assertRaises(AdapterError):
-            MODULE["validate_app_evidence"](evidence, "two-round")
+            MODULE["validate_app_evidence"](evidence, "two-round", 10)
 
     def test_request_handoff_rejects_identity_replay_order_and_shape_mutations(self):
         good = self.request_handoff()
@@ -524,7 +577,7 @@ class SigningUiIosTest(unittest.TestCase):
                                      "reviewCalls": 1, "approveCalls": 1, "finishCalls": 1,
                                      "finalHome": self.final_home(),
                                      "unifiedHandoffs": [self.request_handoff(9)]}}
-        MODULE["validate_app_evidence"](evidence, "ordinary")
+        MODULE["validate_app_evidence"](evidence, "ordinary", 9)
         for mutate in (
             lambda value: value.update(schema="seal.ios-signing-round-app-e2e.v1"),
             lambda value: value.update(syntheticOnly=["decoded camera frames"]),
@@ -533,7 +586,7 @@ class SigningUiIosTest(unittest.TestCase):
             changed = copy.deepcopy(evidence)
             mutate(changed)
             with self.assertRaises(AdapterError):
-                MODULE["validate_app_evidence"](changed, "ordinary")
+                MODULE["validate_app_evidence"](changed, "ordinary", 9)
 
     def test_qr_cycle_comes_from_ordered_successful_attachments_and_calls_real_verifier(self):
         uuid = "01234567-89AB-CDEF-0123-456789ABCDEF"
@@ -557,7 +610,7 @@ class SigningUiIosTest(unittest.TestCase):
                 if str(arguments[0]) == "swift":
                     Path(arguments[-1]).write_text(json.dumps({
                         "synthetic": True, "decoder": "Vision", "width": 100, "height": 100,
-                        "frames": [f"ur:bytes/{len(calls)}"]}))
+                        "frames": [f"ur:{self.ur_types['roundResponse']}/{len(calls)}"]}))
                     return subprocess.CompletedProcess(arguments, 0, "", "")
                 return subprocess.CompletedProcess(arguments, 0,
                     json.dumps({"case": "base-ordinary-ironwood", "roundIndex": 0,
@@ -566,12 +619,14 @@ class SigningUiIosTest(unittest.TestCase):
 
             with mock.patch.dict(MODULE["verify_response_cycle"].__globals__, {"execute": fake_execute}):
                 receipt = MODULE["verify_response_cycle"](
-                    selected, exported, output, "base-ordinary-ironwood", 0, verifier)
+                    selected, exported, output, "base-ordinary-ironwood", 0, verifier,
+                    self.ur_types["roundResponse"])
             self.assertRegex(receipt["sha256"], r"^[0-9a-f]{64}$")
             self.assertEqual(calls[-1], [str(verifier), "base-ordinary-ironwood", "0",
                                          str(output / "decoded-frames.json")])
             self.assertEqual(json.loads((output / "decoded-frames.json").read_text()),
-                             ["ur:bytes/1", "ur:bytes/2"])
+                             [f"ur:{self.ur_types['roundResponse']}/1",
+                              f"ur:{self.ur_types['roundResponse']}/2"])
 
     def test_case_catalog_is_fixed_to_four_exact_selectors(self):
         selectors = [leaf for case in MODULE["CASES"].values()

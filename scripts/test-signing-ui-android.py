@@ -21,6 +21,19 @@ SPEC.loader.exec_module(MODULE)
 
 
 class SigningUiAndroidTest(unittest.TestCase):
+    UR_TYPES = {
+        "account": "abc-account",
+        "roundRequest": "abc-round-request",
+        "roundResponse": "abc-round-response",
+    }
+    REQUEST_COUNTS = {
+        ("base-ordinary-ironwood", 0): 4,
+        ("base-owned-transparent-two-round", 0): 5,
+        ("base-owned-transparent-two-round", 1): 2,
+        ("voting-single", 0): 6,
+        ("voting-multi", 0): 8,
+    }
+
     def setUp(self):
         self.owner = "01a13d5e-313d-7173-9125-976b5dfef950"
         self.temporary = tempfile.TemporaryDirectory()
@@ -33,6 +46,10 @@ class SigningUiAndroidTest(unittest.TestCase):
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    @classmethod
+    def request_counts(cls, invocation):
+        return [cls.REQUEST_COUNTS[item] for item in MODULE.EXPECTED_ROUNDS[invocation]]
 
     def test_case_groups_and_instrumentation_profiles_are_fixed(self):
         self.assertEqual(
@@ -89,20 +106,32 @@ class SigningUiAndroidTest(unittest.TestCase):
     def _apk_and_evidence(self, invocation: str) -> tuple[Path, dict]:
         apk = self.root / f"{invocation}.apk"
         rounds = []
+        fixture_files = {}
         with zipfile.ZipFile(apk, "w") as archive:
-            for case, round_index, request_count in MODULE.EXPECTED_ROUNDS[invocation]:
+            def fixture(relative, data):
+                if isinstance(data, str):
+                    data = data.encode()
+                fixture_files[relative] = data
+                archive.writestr("assets/signing-round-v1/" + relative, data)
+
+            for case in MODULE.EXPECTED_FIXTURE_CASES:
+                fixture(f"{case}/account-export.cbor", f"account-{case}")
+            for case, round_index in MODULE.EXPECTED_ROUNDS[invocation]:
+                request_count = self.REQUEST_COUNTS[(case, round_index)]
                 request = f"request-{case}-{round_index}".encode()
                 response = f"response-{case}-{round_index}".encode()
-                prefix = f"assets/signing-round-v1/{case}/rounds/{round_index:03d}"
-                archive.writestr(prefix + "-request.cbor", request)
-                archive.writestr(prefix + "-response.cbor", response)
-                archive.writestr(prefix + "-request-frames.json", json.dumps({
+                prefix = f"{case}/rounds/{round_index:03d}"
+                fixture(prefix + "-request.cbor", request)
+                fixture(prefix + "-response.cbor", response)
+                fixture(prefix + "-request-frames.json", json.dumps({
                     "schema": "seal.signing-round-app-e2e-frames.v1",
                     "message": "SigningRoundRequest",
+                    "urType": self.UR_TYPES["roundRequest"],
                     "fragmentDataBytes": 200,
-                    "frames": [f"request-{index}" for index in range(request_count)],
+                    "frames": [f"ur:{self.UR_TYPES['roundRequest']}/{index + 1}-{request_count}/request"
+                               for index in range(request_count)],
                 }))
-                decoded = [f"ur:bytes/1-1/{case}-{round_index}"]
+                decoded = [f"ur:{self.UR_TYPES['roundResponse']}/1-1/{case}-{round_index}"]
                 frame = decoded[0]
                 size = 21
                 pixel = {
@@ -135,13 +164,23 @@ class SigningUiAndroidTest(unittest.TestCase):
                     "responsePixelEvidence": "ZXing native-matrix raster and displayed screenshot crop",
                     "responseCryptographicVerification": "pending-independent-host-verifier",
                 })
+            fixture_index = {
+                "schema": "seal.signing-round-app-e2e-fixtures.v1",
+                "network": "testnet",
+                "urTypes": self.UR_TYPES,
+                "cases": [{"case": case, "roundCount": count}
+                          for case, count in MODULE.EXPECTED_FIXTURE_CASES.items()],
+                "files": [{"path": path, "bytes": len(data),
+                           "sha256": MODULE.sha_bytes(data)}
+                          for path, data in sorted(fixture_files.items())],
+            }
+            archive.writestr("assets/signing-round-v1/index.json", json.dumps(fixture_index))
         voting = invocation.startswith("voting-")
         handoffs = self.handoffs(invocation)
         evidence = {
             "schema": "seal.android-signing-round-app-e2e.v2",
             "syntheticOnly": MODULE.SIGNING_SYNTHETIC_ONLY,
             "network": "testnet", "profile": MODULE.PROFILES[invocation] or "all",
-            "pairingSha256": MODULE.PAIRING_SHA256,
             "hiddenOpen": None, "hiddenPairing": None, "hiddenBackground": None,
             "cases": rounds,
             "badStageRejectedBeforeProtectedRead": invocation == "ordinary",
@@ -159,8 +198,17 @@ class SigningUiAndroidTest(unittest.TestCase):
 
     @staticmethod
     def handoffs(invocation):
-        counts = {"ordinary": [9, 3, 10], "continuation": [10],
-                  "voting-single": [12], "voting-multi": [23]}[invocation]
+        counts = {
+            "ordinary": [
+                SigningUiAndroidTest.REQUEST_COUNTS[("base-ordinary-ironwood", 0)],
+                SigningUiAndroidTest.REQUEST_COUNTS[("base-owned-transparent-two-round", 1)],
+                SigningUiAndroidTest.REQUEST_COUNTS[("base-owned-transparent-two-round", 0)],
+            ],
+            "continuation": [SigningUiAndroidTest.REQUEST_COUNTS[
+                ("base-owned-transparent-two-round", 0)]],
+            "voting-single": [SigningUiAndroidTest.REQUEST_COUNTS[("voting-single", 0)]],
+            "voting-multi": [SigningUiAndroidTest.REQUEST_COUNTS[("voting-multi", 0)]],
+        }[invocation]
         result = []
         direct_index = {"ordinary": 2, "continuation": 0}.get(invocation)
         for index, count in enumerate(counts):
@@ -239,7 +287,8 @@ class SigningUiAndroidTest(unittest.TestCase):
             rows = self.handoffs("continuation")
             rows[0][key] = bad
             with self.subTest(key=key), self.assertRaises(MODULE.AdapterError):
-                MODULE.validate_unified_handoffs(rows, "continuation")
+                MODULE.validate_unified_handoffs(
+                    rows, "continuation", self.request_counts("continuation"))
 
         for mutate in (
             lambda row: row.update(extra=True),
@@ -251,11 +300,12 @@ class SigningUiAndroidTest(unittest.TestCase):
             rows = self.handoffs("continuation")
             mutate(rows[0])
             with self.assertRaises(MODULE.AdapterError):
-                MODULE.validate_unified_handoffs(rows, "continuation")
+                MODULE.validate_unified_handoffs(
+                    rows, "continuation", self.request_counts("continuation"))
 
     def test_ordinary_future_child_requires_exact_registered_error_outcome(self):
         rows = self.handoffs("ordinary")
-        MODULE.validate_unified_handoffs(rows, "ordinary")
+        MODULE.validate_unified_handoffs(rows, "ordinary", self.request_counts("ordinary"))
 
         for mutate in (
             lambda values: values[1].update(selectedMailboxPhase="scanReady"),
@@ -271,10 +321,11 @@ class SigningUiAndroidTest(unittest.TestCase):
             changed = copy.deepcopy(rows)
             mutate(changed)
             with self.assertRaises(MODULE.AdapterError):
-                MODULE.validate_unified_handoffs(changed, "ordinary")
+                MODULE.validate_unified_handoffs(
+                    changed, "ordinary", self.request_counts("ordinary"))
 
         wrong_count = copy.deepcopy(rows[1])
-        wrong_count["selectedTailCount"] = 3
+        wrong_count["selectedTailCount"] = 2
         wrong_count["selectedMailboxRevision"] = 4
         with self.assertRaises(MODULE.AdapterError):
             MODULE.validate_synthetic_request_handoff(
@@ -291,13 +342,15 @@ class SigningUiAndroidTest(unittest.TestCase):
                 changed[index]["selectedMailboxPhase"] = "error"
                 with self.subTest(invocation=invocation, index=index):
                     with self.assertRaises(MODULE.AdapterError):
-                        MODULE.validate_unified_handoffs(changed, invocation)
+                        MODULE.validate_unified_handoffs(
+                            changed, invocation, self.request_counts(invocation))
 
         moved = self.handoffs("ordinary")
         moved[0]["selectedMailboxPhase"] = "error"
         moved[1]["selectedMailboxPhase"] = "scanReady"
         with self.assertRaises(MODULE.AdapterError):
-            MODULE.validate_unified_handoffs(moved, "ordinary")
+            MODULE.validate_unified_handoffs(
+                moved, "ordinary", self.request_counts("ordinary"))
 
     def test_future_child_outcome_requires_ordinary_source_scenario_evidence(self):
         apk, evidence = self._apk_and_evidence("ordinary")
@@ -334,11 +387,9 @@ class SigningUiAndroidTest(unittest.TestCase):
                 with self.assertRaises(MODULE.AdapterError):
                     MODULE.validate_evidence(changed, invocation, apk, MODULE.digest(apk))
 
-    def test_stable_disclosure_rejects_the_withdrawn_capability_projection(self):
+    def test_obsolete_pairing_hash_evidence_is_rejected(self):
         apk, evidence = self._apk_and_evidence("ordinary")
-        self.assertEqual(MODULE.PAIRING_SHA256,
-                         "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9")
-        evidence["pairingSha256"] = "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+        evidence["pairingSha256"] = "0" * 64
         with self.assertRaises(MODULE.AdapterError):
             MODULE.validate_evidence(evidence, "ordinary", apk, MODULE.digest(apk))
 

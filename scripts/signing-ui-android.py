@@ -19,8 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.chainapsis.seal.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
 TEST_ID = TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
-# Stable canonical kind-9 disclosure, independent of the experimental setting.
-PAIRING_SHA256 = "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9"
 HEX = set("0123456789abcdef")
 SIGNING_SYNTHETIC_ONLY = [
     "vault custody", "authentication", "decoded camera frames",
@@ -72,16 +70,23 @@ PROFILES = {
 }
 EXPECTED_ROUNDS = {
     "ordinary": (
-        ("base-ordinary-ironwood", 0, 9),
-        ("base-owned-transparent-two-round", 0, 10),
-        ("base-owned-transparent-two-round", 1, 3),
+        ("base-ordinary-ironwood", 0),
+        ("base-owned-transparent-two-round", 0),
+        ("base-owned-transparent-two-round", 1),
     ),
     "continuation": (
-        ("base-owned-transparent-two-round", 0, 10),
-        ("base-owned-transparent-two-round", 1, 3),
+        ("base-owned-transparent-two-round", 0),
+        ("base-owned-transparent-two-round", 1),
     ),
-    "voting-single": (("voting-single", 0, 12),),
-    "voting-multi": (("voting-multi", 0, 23),),
+    "voting-single": (("voting-single", 0),),
+    "voting-multi": (("voting-multi", 0),),
+}
+EXPECTED_FIXTURE_CASES = {
+    "base-ordinary-ironwood": 1,
+    "base-owned-transparent-two-round": 2,
+    "nfkd-hidden-owned-transparent-two-round": 2,
+    "voting-single": 1,
+    "voting-multi": 1,
 }
 
 
@@ -313,6 +318,76 @@ def apk_fixture(app_apk: Path, case: str, round_index: int, suffix: str) -> byte
         return archive.read(matches[0])
 
 
+def apk_fixture_index(app_apk: Path) -> dict[str, dict]:
+    prefix = "assets/signing-round-v1/"
+    with zipfile.ZipFile(app_apk) as archive:
+        entries = [item for item in archive.infolist() if item.filename.startswith(prefix)]
+        if len({item.filename for item in entries}) != len(entries):
+            raise AdapterError("installed signing-round fixture contains duplicate APK entries")
+        index_entries = [item for item in entries if item.filename == prefix + "index.json"]
+        if len(index_entries) != 1 or not 0 < index_entries[0].file_size <= 1024 * 1024:
+            raise AdapterError("installed app APK omitted the shared signing-round fixture manifest")
+        try:
+            index = json.loads(archive.read(index_entries[0]))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise AdapterError("shared signing-round fixture manifest is invalid JSON") from error
+        if (not isinstance(index, dict)
+                or set(index) != {"schema", "network", "cases", "files", "urTypes"}
+                or index["schema"] != "seal.signing-round-app-e2e-fixtures.v1"
+                or index["network"] != "testnet"):
+            raise AdapterError("shared signing-round fixture manifest identity changed")
+        ur_types = index["urTypes"]
+        if (not isinstance(ur_types, dict)
+                or set(ur_types) != {"account", "roundRequest", "roundResponse"}
+                or not isinstance(ur_types["account"], str)
+                or re.fullmatch(r"[a-z0-9-]{3,8}-account", ur_types["account"]) is None):
+            raise AdapterError("shared signing-round fixture UR family identity changed")
+        namespace = ur_types["account"].removesuffix("-account")
+        if (ur_types["roundRequest"] != f"{namespace}-round-request"
+                or ur_types["roundResponse"] != f"{namespace}-round-response"):
+            raise AdapterError("shared signing-round request/response UR family pair changed")
+        cases = index["cases"]
+        if (not isinstance(cases, list)
+                or any(not isinstance(item, dict) or set(item) != {"case", "roundCount"}
+                       for item in cases)
+                or {item["case"]: item["roundCount"] for item in cases}
+                   != EXPECTED_FIXTURE_CASES
+                or len(cases) != len(EXPECTED_FIXTURE_CASES)):
+            raise AdapterError("shared signing-round fixture case inventory changed")
+        files = index["files"]
+        if not isinstance(files, list):
+            raise AdapterError("shared signing-round fixture file inventory is invalid")
+        committed: dict[str, dict] = {}
+        for entry in files:
+            if (not isinstance(entry, dict) or set(entry) != {"path", "bytes", "sha256"}
+                    or not isinstance(entry["path"], str)
+                    or Path(entry["path"]).is_absolute() or ".." in Path(entry["path"]).parts
+                    or type(entry["bytes"]) is not int
+                    or not 0 < entry["bytes"] <= 4 * 1024 * 1024):
+                raise AdapterError("shared signing-round fixture commitment is invalid")
+            require_sha(entry["sha256"], "fixture commitment digest")
+            if entry["path"] in committed:
+                raise AdapterError("shared signing-round fixture commitment is duplicated")
+            committed[entry["path"]] = entry
+        actual_paths = {item.filename.removeprefix(prefix) for item in entries
+                        if item.filename != prefix + "index.json" and not item.is_dir()}
+        if set(committed) != actual_paths:
+            raise AdapterError("installed fixture files differ from the shared manifest")
+        for relative, entry in committed.items():
+            matches = [item for item in entries if item.filename == prefix + relative]
+            if len(matches) != 1 or matches[0].file_size != entry["bytes"]:
+                raise AdapterError("installed fixture size differs from the shared manifest")
+            data = archive.read(prefix + relative)
+            if len(data) != entry["bytes"] or sha_bytes(data) != entry["sha256"]:
+                raise AdapterError("installed fixture differs from the shared manifest")
+    for case in EXPECTED_FIXTURE_CASES:
+        if f"{case}/account-pairing.cbor" in committed:
+            raise AdapterError("obsolete account-pairing fixture remains in the shared manifest")
+        if f"{case}/account-export.cbor" not in committed:
+            raise AdapterError("semantic account export is absent from the shared manifest")
+    return {"files": committed, "urTypes": ur_types}
+
+
 def validate_pixel_evidence(value: object, frames: list[str]) -> list[dict]:
     fields = {
         "frameCount", "framePolicy", "pixelDecode", "matchesNativeMatrixFragments",
@@ -351,14 +426,15 @@ def validate_pixel_evidence(value: object, frames: list[str]) -> list[dict]:
     return records
 
 
-def validate_round(value: object, expected: tuple[str, int, int], app_apk: Path) -> dict:
+def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
+                   ur_types: dict[str, str]) -> dict:
     fields = {
         "case", "round", "replay", "requestFrameCount", "requestSha256",
         "acceptedFixtureResponseSha256", "protectedReadDelta", "authenticationEventDelta",
         "responseMatrices", "decodedResponseFrames", "displayedResponseFrames",
         "responsePixelEvidence", "responseCryptographicVerification",
     }
-    case, round_index, request_count = expected
+    case, round_index = expected
     if not isinstance(value, dict) or set(value) != fields:
         raise AdapterError("Android signing-round case evidence shape changed")
     request = apk_fixture(app_apk, case, round_index, "request.cbor")
@@ -369,13 +445,19 @@ def validate_round(value: object, expected: tuple[str, int, int], app_apk: Path)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise AdapterError("installed app APK request-frame fixture is invalid") from error
     if (not isinstance(frame_manifest, dict)
-            or set(frame_manifest) != {"schema", "message", "fragmentDataBytes", "frames"}
+            or set(frame_manifest) != {"schema", "message", "urType", "fragmentDataBytes", "frames"}
             or frame_manifest["schema"] != "seal.signing-round-app-e2e-frames.v1"
             or frame_manifest["message"] != "SigningRoundRequest"
-            or frame_manifest["fragmentDataBytes"] != 200
+            or frame_manifest["urType"] != ur_types["roundRequest"]
+            or type(frame_manifest["fragmentDataBytes"]) is not int
+            or not 1 <= frame_manifest["fragmentDataBytes"] <= 1536
             or not isinstance(frame_manifest["frames"], list)
-            or len(frame_manifest["frames"]) != request_count):
+            or not frame_manifest["frames"]
+            or any(not isinstance(frame, str)
+                   or not frame.startswith(f"ur:{ur_types['roundRequest']}/")
+                   or len(frame.encode()) > 4096 for frame in frame_manifest["frames"])):
         raise AdapterError("installed app APK request-frame fixture changed")
+    request_count = len(frame_manifest["frames"])
     if (value["case"] != case or type(value["round"]) is not int or value["round"] != round_index
             or value["replay"] is not False
             or type(value["requestFrameCount"]) is not int
@@ -390,8 +472,9 @@ def validate_round(value: object, expected: tuple[str, int, int], app_apk: Path)
         raise AdapterError("Android signing-round case changed its exact fixture or authorization facts")
     decoded = value["decodedResponseFrames"]
     if (not isinstance(decoded, list) or not 1 <= len(decoded) <= 32
-            or any(not isinstance(frame, str) or not frame.startswith("ur:")
-                   or not 1 <= len(frame) <= 8192 for frame in decoded)):
+            or any(not isinstance(frame, str)
+                   or not frame.startswith(f"ur:{ur_types['roundResponse']}/")
+                   or not 1 <= len(frame.encode()) <= 4096 for frame in decoded)):
         raise AdapterError("Android decoded response frames are invalid")
     matrices = value["responseMatrices"]
     matrix_frames = matrices.get("frames") if isinstance(matrices, dict) else None
@@ -471,7 +554,6 @@ def validate_synthetic_request_handoff(
     _validate_synthetic_close(value, hidden=True)
     mailbox_phase = "error" if future_child_rejected else "scanReady"
     if (not _exact_int(frame_count, minimum=2)
-            or (future_child_rejected and frame_count != 3)
             or (future_child_rejected and direct_round)
             or value["selection"] != "request"
             or not _exact_int(value["consumerEpoch"], minimum=1)
@@ -557,9 +639,10 @@ def validate_synthetic_capture_snapshot(value: object, records: list[dict]) -> N
         raise AdapterError("Android synthetic capture runtime snapshot is not exact")
 
 
-def validate_unified_handoffs(value: object, invocation: str) -> list[dict]:
-    first_count = {"ordinary": 9, "continuation": 10, "voting-single": 12, "voting-multi": 23}[invocation]
-    counts = [first_count, 3, 10] if invocation == "ordinary" else [first_count]
+def validate_unified_handoffs(value: object, invocation: str,
+                              request_counts: list[int]) -> list[dict]:
+    counts = ([request_counts[0], request_counts[2], request_counts[1]]
+              if invocation == "ordinary" else [request_counts[0]])
     if not isinstance(value, list) or len(value) != len(counts):
         raise AdapterError("missing exact neutral handoffs")
     direct_index = {"ordinary": 2, "continuation": 0}.get(invocation)
@@ -579,8 +662,9 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
     require_sha(expected_app_sha, "selected app artifact digest")
     if digest(app_apk) != expected_app_sha:
         raise AdapterError("fixture authority differs from selected installed app artifact")
+    fixture_contract = apk_fixture_index(app_apk)
     fields = {
-        "schema", "syntheticOnly", "network", "profile", "pairingSha256",
+        "schema", "syntheticOnly", "network", "profile",
         "hiddenOpen", "hiddenPairing", "hiddenBackground", "cases",
         "badStageRejectedBeforeProtectedRead", "doneTerminallyRetiresOwner",
         "continuationUsesPrivateNativePrefix", "votingReviewValidated",
@@ -591,7 +675,6 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
     if (set(value) != fields or value.get("schema") != "seal.android-signing-round-app-e2e.v2"
             or value.get("syntheticOnly") != SIGNING_SYNTHETIC_ONLY
             or value.get("network") != "testnet" or value.get("profile") != profile
-            or value.get("pairingSha256") != PAIRING_SHA256
             or any(value.get(key) is not None
                    for key in ("hiddenOpen", "hiddenPairing", "hiddenBackground"))
             or value.get("badStageRejectedBeforeProtectedRead") is not (invocation == "ordinary")
@@ -599,7 +682,16 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
             or value.get("continuationUsesPrivateNativePrefix") is not (not voting)
             or value.get("votingReviewValidated") is not voting):
         raise AdapterError("Android signing-round aggregate evidence changed")
-    handoffs = validate_unified_handoffs(value.get("syntheticLogicalHandoffs"), invocation)
+    cases = value.get("cases")
+    expected = EXPECTED_ROUNDS[invocation]
+    if not isinstance(cases, list) or len(cases) != len(expected):
+        raise AdapterError("Android signing-round invocation omitted or added a case")
+    rounds = [validate_round(item, expected_item, app_apk, fixture_contract["urTypes"])
+              for item, expected_item in zip(cases, expected)]
+    handoffs = validate_unified_handoffs(
+        value.get("syntheticLogicalHandoffs"), invocation,
+        [round_value["requestFrameCount"] for round_value in rounds],
+    )
     final = value.get("finalNative")
     if (not isinstance(final, dict)
             or set(final) != {"ownerPresent", "passivePresent", "addressOwnerPresent", "capture", "selectedOwnerCount"}
@@ -609,12 +701,6 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
             or final["selectedOwnerCount"] != 0):
         raise AdapterError("selected or unified/passive owner remains after Done")
     validate_synthetic_capture_snapshot(final["capture"], handoffs)
-    cases = value.get("cases")
-    expected = EXPECTED_ROUNDS[invocation]
-    if not isinstance(cases, list) or len(cases) != len(expected):
-        raise AdapterError("Android signing-round invocation omitted or added a case")
-    rounds = [validate_round(item, expected_item, app_apk)
-              for item, expected_item in zip(cases, expected)]
     if digest(app_apk) != expected_app_sha:
         raise AdapterError("fixture app artifact changed during validation")
     return rounds
