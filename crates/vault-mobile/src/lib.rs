@@ -2130,6 +2130,84 @@ mod tests {
     }
 
     #[test]
+    fn incorrect_note_commitment_clears_the_scan_after_structural_validation() {
+        let Message::SigningRequest(current) =
+            Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request()).unwrap()
+        else {
+            panic!("current fixture must be a signing request")
+        };
+        let Message::AccountExport(export) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), account()).unwrap()
+        else {
+            panic!("current fixture must be an account export")
+        };
+        let context = AccountContext::from_account_export(&export).unwrap();
+        let policy = Policy::exact(
+            selected_network(),
+            branch_admission::branch_for_pczts([current.pczt()]).unwrap(),
+        );
+        let validated = validate_signing_request(policy, &current, &context).unwrap();
+        let external_index = validated.review().external.action_index as usize;
+        let mut resolved = pczt::Pczt::parse(current.pczt()).unwrap();
+        resolved.resolve_fields().unwrap();
+        let correct_cmx = resolved.ironwood().actions()[external_index]
+            .output()
+            .cmx()
+            .as_ref()
+            .unwrap();
+        let wrong_cmx = *resolved
+            .ironwood()
+            .actions()
+            .iter()
+            .enumerate()
+            .find(|(index, _)| *index != external_index)
+            .unwrap()
+            .1
+            .output()
+            .cmx()
+            .as_ref()
+            .unwrap();
+        assert_ne!(*correct_cmx, wrong_cmx);
+        // Reuse another action's valid field element, keeping the recipient,
+        // value, note plaintext, account and network unchanged.
+        let tampered_pczt = vault_test_host::fixture::inject_incorrect_note_commitment(
+            current.pczt(),
+            external_index,
+            wrong_cmx,
+        )
+        .unwrap();
+        let parsed = pczt::Pczt::parse(&tampered_pczt).unwrap();
+        assert_eq!(parsed.serialize().unwrap(), tampered_pczt);
+        let tampered = SigningRequest::new(
+            RequestId::new([0xa5; 32]),
+            selected_network(),
+            current.account_commitment,
+            tampered_pczt,
+        )
+        .unwrap();
+        match validate_signing_request(policy, &tampered, &context) {
+            Err(vault_core::Error::InvalidPczt(reason)) => {
+                assert!(reason.contains("note commitment"), "{reason}");
+            }
+            _ => panic!("tampered request must fail the note commitment check"),
+        }
+
+        let now = Instant::now();
+        let mut owner = SessionOwner::default();
+        let (begun, rejected) = scan_message(&mut owner, Message::SigningRequest(tampered), now);
+        assert_eq!(rejected, json!({"ok": false, "error": "validation_failed"}));
+        assert!(matches!(owner.state, SessionState::Idle));
+        assert_eq!(
+            call(
+                &mut owner,
+                json!({"op": "review", "handle": begun["handle"]}),
+                now,
+            ),
+            json!({"ok": false, "error": "invalid_handle"})
+        );
+    }
+
+    #[test]
     fn wrong_type_with_a_foreign_handle_preserves_the_owned_scan() {
         let now = Instant::now();
         let mut owner = SessionOwner::default();
