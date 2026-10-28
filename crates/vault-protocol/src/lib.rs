@@ -19,9 +19,10 @@ mod sensitive;
 pub mod signing_round;
 mod wire;
 pub use wire::{
-    ACCOUNT_VERSION, BATCH_REQUEST_VERSION, BATCH_RESPONSE_VERSION, PROTOCOL_NAMESPACE,
-    ROUND_REQUEST_VERSION, ROUND_RESPONSE_VERSION, SIGN_REQUEST_VERSION, SIGN_RESPONSE_VERSION,
-    UrMessageType, governance_key, one_time_ivk_key, reserved_pczt_prefix, ur_message_type,
+    ACCOUNT_VERSION, BATCH_REQUEST_VERSION, BATCH_RESPONSE_VERSION, MAX_UR_TYPE_HEADER_BYTES,
+    PROTOCOL_NAMESPACE, ROUND_REQUEST_VERSION, ROUND_RESPONSE_VERSION, SIGN_REQUEST_VERSION,
+    SIGN_RESPONSE_VERSION, UrMessageType, governance_key, one_time_ivk_key, reserved_pczt_prefix,
+    ur_message_type, ur_message_type_bytes,
 };
 
 pub use resource_policy::{
