@@ -28,6 +28,8 @@ const APPROVED_SCHEDULE: &str = "fixtures/approved-schedule-producer";
 const GOVERNANCE_BIP39: &str = "crates/vault-core/tests/fixtures/governance-bip39-v1";
 const GOVERNANCE_RAW: &str = "crates/vault-core/tests/fixtures/governance-v3";
 const INDEPENDENT_BATCH: &str = "fixtures/independent-batch";
+const TRANSPARENT_OPERATIONS: &str = "fixtures/transparent-operations";
+const TRANSPARENT_TEX_OPERATIONS: &str = "fixtures/transparent-tex-operations";
 const ONE_TIME_DIRECTORY: &str = "crates/vault-mobile/test-fixtures";
 const ONE_TIME_STEM: &str = "one-time-mixed-request";
 const RUNTIME_INPUTS: &str = "runtime-inputs";
@@ -78,6 +80,7 @@ fn main() -> Result<()> {
         stage_existing_public_families(&source_root, &stage)?;
         stage_generated_families(&source_root, &stage)?;
         stage_one_time_requests(&source_root, &stage)?;
+        stage_retained_transparent_rounds(&source_root, &stage)?;
         stage_runtime_inputs(&source_root, &stage)?;
         write_root_manifest(&stage)?;
         publish_without_replacement(&stage, &destination)
@@ -165,6 +168,7 @@ fn stage_one_time_requests(source_root: &Path, stage: &Path) -> Result<()> {
             "--offline",
             "-p",
             "vault-core",
+            "--lib",
             "--features",
             "native-vault",
             "one_time_spend::tests::native_one_time_round_signs_selected_base_and_hidden_accounts",
@@ -199,6 +203,31 @@ fn stage_one_time_requests(source_root: &Path, stage: &Path) -> Result<()> {
             "files": files,
         }))?,
     )?;
+    Ok(())
+}
+
+fn stage_retained_transparent_rounds(source_root: &Path, stage: &Path) -> Result<()> {
+    let status = Command::new("cargo")
+        .current_dir(source_root)
+        .args([
+            "run",
+            "--locked",
+            "--offline",
+            "-p",
+            "vault-test-host",
+            "--bin",
+            "stage_protocol_v1_transparent_rounds",
+            "--",
+        ])
+        .arg(source_root)
+        .arg(stage)
+        .stdin(Stdio::null())
+        .status()
+        .context("stage retained transparent protocol-v1 rounds")?;
+    ensure!(
+        status.success(),
+        "retained transparent round staging failed"
+    );
     Ok(())
 }
 
@@ -355,6 +384,8 @@ fn write_root_manifest(stage: &Path) -> Result<()> {
                 "nativeMultipleRecipient": NATIVE_MULTIPLE_RECIPIENT,
                 "nativeIndependentBatch": NATIVE_INDEPENDENT_BATCH,
                 "independentBatch": INDEPENDENT_BATCH,
+                "transparentOperations": TRANSPARENT_OPERATIONS,
+                "transparentTexOperations": TRANSPARENT_TEX_OPERATIONS,
                 "oneTimeRequests": ONE_TIME_DIRECTORY,
                 "runtimeInputs": {
                     "root": RUNTIME_INPUTS,
