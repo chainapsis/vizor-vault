@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{
-    UrFragmentEncoder, UrMessageType,
+    Message, UrFragmentEncoder, UrMessageType, current_software_version,
     signing_round::{SigningRoundRequest, SigningRoundRequestReassembler},
 };
 
@@ -169,6 +169,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
         }
     }
     descriptors.extend(vault_test_host::governance_app_fixture::package(output)?);
+    annotate_native_account_exports(output, &mut descriptors)?;
     descriptors.sort_by(|left, right| left["path"].as_str().cmp(&right["path"].as_str()));
     let index = output.join("index.json");
     fs::write(
@@ -193,6 +194,91 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
         .concat(),
     )?;
     Ok(())
+}
+
+fn annotate_native_account_exports(
+    output: &Path,
+    descriptors: &mut [serde_json::Value],
+) -> Result<()> {
+    let expected_paths = CASES
+        .iter()
+        .map(|(case, _)| format!("{case}/account-export.cbor"))
+        .chain(
+            vault_test_host::governance_app_fixture::CASES
+                .iter()
+                .map(|(case, _)| format!("{case}/account-export.cbor")),
+        )
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut annotated_paths = std::collections::BTreeSet::new();
+
+    for entry in descriptors.iter_mut() {
+        let relative = entry["path"].as_str().context("fixture descriptor path")?;
+        if !relative.ends_with("/account-export.cbor") {
+            continue;
+        }
+        ensure!(
+            expected_paths.contains(relative),
+            "unexpected packaged account export: {relative}"
+        );
+        ensure!(
+            annotated_paths.insert(relative.to_owned()),
+            "duplicate packaged account export: {relative}"
+        );
+        let path = output.join(relative);
+        let source = fs::read(&path).with_context(|| format!("read {relative}"))?;
+        let annotated = annotate_native_account_export(&source)
+            .with_context(|| format!("annotate {relative}"))?;
+        fs::write(&path, annotated).with_context(|| format!("write {relative}"))?;
+        *entry = descriptor(output, &path)?;
+    }
+
+    ensure!(
+        annotated_paths == expected_paths,
+        "packaged account export inventory changed"
+    );
+    Ok(())
+}
+
+fn annotate_native_account_export(source: &[u8]) -> Result<Vec<u8>> {
+    let Message::AccountExport(original) =
+        Message::decode_for_ur_type(UrMessageType::Account.as_str(), source)
+            .context("decode packaged account export")?
+    else {
+        bail!("packaged account export decoded as another message type")
+    };
+    ensure!(
+        original.software_version.is_none(),
+        "source account export unexpectedly carries software version"
+    );
+
+    let annotated = original
+        .clone()
+        .with_software_version(Some(current_software_version()));
+    ensure!(
+        original == annotated,
+        "account identity changed while annotating"
+    );
+    ensure!(
+        original.display_name == annotated.display_name,
+        "account display name changed while annotating"
+    );
+    let encoded = Message::AccountExport(annotated.clone()).encode()?;
+    let Message::AccountExport(round_trip) =
+        Message::decode_for_ur_type(UrMessageType::Account.as_str(), &encoded)?
+    else {
+        bail!("annotated account export decoded as another message type")
+    };
+    ensure!(
+        round_trip == original
+            && round_trip.display_name == original.display_name
+            && round_trip.software_version == Some(current_software_version()),
+        "annotated account export changed semantic identity"
+    );
+    ensure!(
+        Message::AccountExport(round_trip.with_software_version(None)).encode()? == source,
+        "software version was not the only account export change"
+    );
+    Ok(encoded)
 }
 
 fn copy_checked(
@@ -228,4 +314,40 @@ fn descriptor(root: &Path, path: &Path) -> Result<serde_json::Value> {
 
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packaged_native_accounts_add_only_current_software_version() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../vault-core/tests/fixtures/signing-round-v1");
+        let output = tempfile::tempdir().unwrap();
+        package(&root, output.path(), &checksum_inventory(&root).unwrap()).unwrap();
+
+        let index: serde_json::Value =
+            serde_json::from_slice(&fs::read(output.path().join("index.json")).unwrap()).unwrap();
+        let account_paths = index["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["path"].as_str())
+            .filter(|path| path.ends_with("/account-export.cbor"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            account_paths.len(),
+            CASES.len() + vault_test_host::governance_app_fixture::CASES.len()
+        );
+        for relative in account_paths {
+            let bytes = fs::read(output.path().join(relative)).unwrap();
+            let Message::AccountExport(account) =
+                Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes).unwrap()
+            else {
+                panic!("account fixture decoded as another message type")
+            };
+            assert_eq!(account.software_version, Some(current_software_version()));
+        }
+    }
 }
