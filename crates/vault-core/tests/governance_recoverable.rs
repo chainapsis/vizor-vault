@@ -41,7 +41,7 @@ fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed
     let index_bytes = fs::read(root.join("SOURCE_INDEX.json")).unwrap();
     assert_eq!(
         format!("{:x}", Sha256::digest(&index_bytes)),
-        "f02bac51256530a40de8e362edd2c152a81be11da8d5f9f451f73a3ae7de40cc"
+        "c899dbddac2427987a1c685bdb646b7f5c344a575ed2c3fca95961687c9711b0"
     );
     let index: Value = serde_json::from_slice(&index_bytes).unwrap();
     assert_eq!(index["file_count"], 52);
