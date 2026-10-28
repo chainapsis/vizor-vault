@@ -1,9 +1,9 @@
 {
   "files": {
     "account-export.cbor": {
-      "bytes": 274,
+      "bytes": 387,
       "path": "../../native-vault/account-export.cbor",
-      "sha256": "576830c0a8ae03e6447f1e52c899d17f501f36df068273def3c2ae9134ce9052"
+      "sha256": "cc87997665c22b71a4fc139ffb8800997f5a97464ade3cf3a1b86bb99f25142d"
     },
     "receive-addresses.json": {
       "bytes": 1478,
@@ -11,21 +11,21 @@
       "sha256": "2049ee26f1a4c450ae79810f7951af19e5859622c679ab33741d95c048c63fd2"
     },
     "request-frames.json": {
-      "bytes": 3414,
+      "bytes": 3492,
       "path": "../../native-vault/request-frames.json",
-      "sha256": "3fe5d89a4df29809b1ccc5e5207bd2934c5384ec8f8b13cbc4896d421102a1c2"
+      "sha256": "6a3db865bf1985004983dcb1c90b1ed1db0fd40faa389f441ed183dbf5e8db60"
     },
     "request.cbor": {
-      "bytes": 1455,
+      "bytes": 1460,
       "path": "../../native-vault/request.cbor",
-      "sha256": "636183ca343fe1e52f80c4e464dfd3d0f33b2768a6b211ef1af329d97d8eefa6"
+      "sha256": "baf7f5f6eb2607b5d15741422aa61237863bcf4a7c813dc0376826eeddbd398e"
     }
   },
   "historical_fixture": true,
   "historical_manifest": {
     "bytes": 1320,
     "path": "../../native-vault/manifest.json",
-    "sha256": "60bfae82b3f51c6992f5f548846040a010ad42bbeacb91d53ccef30baf0ae915"
+    "sha256": "43960e24b9a87374d79f13dc6b26aabcd209017fb8300c9a91ab87eeeba7b634"
   },
   "network": "testnet",
   "schema": "seal.native-vault-network-fixture.v2",
