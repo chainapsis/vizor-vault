@@ -12,6 +12,7 @@ internal data class SelectedScanBinding(
     val captureToken: Long,
     val viewId: Int,
     val purpose: CameraPurpose,
+    val transportBounds: SelectedScanTransportBounds,
 ) {
     init {
         require(rootGeneration > 0 && captureGeneration > 0 && consumerEpoch > 0 && captureToken > 0 && viewId >= 0)

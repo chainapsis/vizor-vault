@@ -747,15 +747,25 @@ open class MainActivity : FlutterActivity() {
         val id = source?.let { VaultReviewScanRequest.parse(mapOf("version" to it["version"], "id" to it["id"])) }
         val round = id != null && sharedSpends.ownsRound(id)
         val handle = source?.get("handle") as? String
+        val capturedRound = id != null && currentCapture?.let { record ->
+            val binding = record.selectedBinding
+            val scope = nativeScope
+            record.source.id == id && binding?.transportBounds == SelectedScanTransportBounds.ROUND &&
+                scope?.kind == ScopeKind.SHARED_SPEND && scope.id == id &&
+                record.source.rootGeneration == scope.captureRootGeneration
+        } == true
         val selected = when (call.method) {
             "startSigningScan" -> true
             "acknowledgeSigningScanHidden" -> round ||
-                (id != null && handle != null && sharedSpends.ownsUnifiedRound(id, handle))
+                (id != null && handle != null && sharedSpends.ownsUnifiedRound(id, handle)) ||
+                capturedRound
             "concealSharedSpendResponse", "redisplaySharedSpendResponse",
-            "cancelSharedSpendReview", "terminateSigningOperation" -> round
+            "cancelSharedSpendReview" -> round
+            "terminateSigningOperation" -> round || capturedRound
             "finishSharedSpend" -> round
             "cancelSigningScan" -> round ||
-                (id != null && handle != null && sharedSpends.ownsUnifiedRound(id, handle))
+                (id != null && handle != null && sharedSpends.ownsUnifiedRound(id, handle)) ||
+                capturedRound
             else -> false
         }
         if (!selected) return false

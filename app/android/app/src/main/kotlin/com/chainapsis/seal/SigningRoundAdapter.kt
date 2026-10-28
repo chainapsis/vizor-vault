@@ -984,7 +984,7 @@ internal fun validSigningRoundReview(
 }
 
 /** The queued hint cannot strongly retain the callback's Activity or custody root. */
-private class SelectedScanHintDelivery(callback: (Map<String, Any?>) -> Unit,
+internal class SelectedScanHintDelivery(callback: (Map<String, Any?>) -> Unit,
     private val hint: Map<String, Any?>, private val debt: ScanCaptureRecord.Debt) : Runnable {
     private val recipient = WeakReference(callback)
     override fun run() {

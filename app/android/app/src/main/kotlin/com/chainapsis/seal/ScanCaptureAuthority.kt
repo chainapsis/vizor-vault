@@ -156,7 +156,7 @@ internal class ScanCaptureRecord(
             throw VaultFailure(VaultFailureCode.CANCELLED)
         }
         val key = SelectedScanBinding(source.rootGeneration, source.id, selectedHandle, source.admission.generation, epoch + 1,
-            source.admission.token, source.admission.viewId, CameraPurpose.SHARED_SPEND)
+            source.admission.token, source.admission.viewId, CameraPurpose.SHARED_SPEND, bounds)
         val state = SelectedScanMailbox(key, unique, total, lifetime, this, bounds)
         selected = selectedHandle; selection = "request"; epoch++
         binding = key; mailbox = state

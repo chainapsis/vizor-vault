@@ -5,7 +5,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SelectedScanStateTest {
-    private val key = SelectedScanBinding(1, "1".repeat(64), "2".repeat(64), 3, 4, 5, 6, CameraPurpose.SHARED_SPEND)
+    private val key = SelectedScanBinding(1, "1".repeat(64), "2".repeat(64), 3, 4, 5, 6,
+        CameraPurpose.SHARED_SPEND, SelectedScanTransportBounds.SPEND)
     private class Closure : ScanCaptureCloseState {
         override var closedAndDrained = false
         override var presentationReleased = false

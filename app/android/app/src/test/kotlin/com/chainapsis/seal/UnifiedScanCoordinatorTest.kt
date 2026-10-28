@@ -41,6 +41,7 @@ class UnifiedScanCoordinatorTest {
         var urMessageType = VaultUrMessageType.ROUND_REQUEST.nativeValue
         var afterNativeAdopt: (() -> Unit)? = null
         var input: ByteArray? = null
+        var observedInput: ByteArray? = null
         var deferTargetCancel = false
         var pendingTargetCancel: ((Result<Unit>) -> Unit)? = null
         val classifications = mutableListOf<ByteArray>()
@@ -55,17 +56,17 @@ class UnifiedScanCoordinatorTest {
             override fun classifyAddress(address: ByteArray) = if (classifications.isNotEmpty()) classifications.removeAt(0)
                 else addressClassification(category = if (validAddress) 1 else 4)
             override fun adoptAddress(neutral: ByteArray, address: ByteArray): ByteArray? {
-                adopted++; input = address; afterNativeAdopt?.invoke()
+                adopted++; input = address; observedInput = address.copyOf(); afterNativeAdopt?.invoke()
                 return if (nullAdoption) null else lease(0x33)
             }
             override fun adoptSpend(neutral: ByteArray, fragment: ByteArray): ByteArray? {
-                adopted++; input = fragment; afterNativeAdopt?.invoke()
+                adopted++; input = fragment; observedInput = fragment.copyOf(); afterNativeAdopt?.invoke()
                 return if (nullAdoption) null else ByteBuffer.allocate(44)
                     .putInt(if (ready) 0 else 4).put(ByteArray(32) { 2 })
                     .putInt(if (ready) 0 else 1).putInt(if (ready) 0 else 3).array()
             }
             override fun adoptRound(neutral: ByteArray, fragment: ByteArray): ByteArray? {
-                adopted++; input = fragment; afterNativeAdopt?.invoke()
+                adopted++; input = fragment; observedInput = fragment.copyOf(); afterNativeAdopt?.invoke()
                 return if (nullAdoption) null else ByteBuffer.allocate(56).putInt(if (ready) 0 else 4)
                     .put(ByteArray(32) { 2 }).putInt(1).putInt(if (ready) 1 else 3)
                     .putInt(if (timed) 1 else 2).putInt(if (timed) 100 else 0).putInt(if (ready) 3 else 1).array()
@@ -264,7 +265,7 @@ class UnifiedScanCoordinatorTest {
             @Suppress("UNCHECKED_CAST")
             val session = adopted["session"] as Map<String, Any?>
             assertEquals(type == VaultUrMessageType.ROUND_REQUEST, session["signingRound"])
-            assertArrayEquals("ur:test-request/public".encodeToByteArray(), f.input)
+            assertArrayEquals("ur:test-request/public".encodeToByteArray(), f.observedInput)
         }
         listOf(
             0,
@@ -275,8 +276,17 @@ class UnifiedScanCoordinatorTest {
         ).forEach { type ->
             val f = Fixture(); f.urMessageType = type; f.start()
             assertTrue(f.frame())
-            assertTrue(f.events.isEmpty())
+            assertEquals("error", f.events.single()["phase"])
+            @Suppress("UNCHECKED_CAST")
+            assertEquals("unsupported_request", (f.events.single()["result"] as Map<String, Any?>)["code"])
+            var cancelled: Result<Map<String, Any?>>? = null
+            f.cancel { cancelled = it }
             f.stopped()
+            assertEquals("revoked", cancelled!!.getOrThrow()["status"])
+            assertTrue(f.coordinator.hasOwner)
+            var hidden: Result<Map<String, Any?>>? = null
+            f.hidden { hidden = it }
+            assertEquals("closed", hidden!!.getOrThrow()["status"])
             assertFalse(f.coordinator.hasOwner)
             assertEquals(1, f.nativeCancelled)
         }

@@ -90,7 +90,7 @@ class UnifiedScanContractTest {
             }
             assertTrue(packet.all { it == 0.toByte() })
         }
-        for (packet in listOf(spend(0, 1, 2), spend(4, 0, 0), spend(4, 3, 2), spend(22, 1, 2))) {
+        for (packet in listOf(spend(0, 1, 2), spend(4, 0, 0), spend(4, 257, 128), spend(22, 1, 2))) {
             try { UnifiedSpendAdoption.consume(packet, AndroidQrLifetime.Untimed).close(); fail("Malformed packet accepted") }
             catch (_: VaultFailure) { assertTrue(packet.all { it == 0.toByte() }) }
         }
