@@ -156,6 +156,23 @@ open class MainActivity : FlutterActivity() {
     private val presentationStore get() = AndroidVaultPresentationStore(VaultNamespace.directory(
         applicationContext.noBackupFilesDir.toPath(), "vault-presentation-v1"))
     private var presentationIdentity: VaultPresentationIdentity? = null
+    private val oneTimeVerification by lazy {
+        OneTimeAddressVerificationSettings(
+            object : OneTimeAddressVerificationPreferenceStore {
+                override fun read() = presentationStore.readOneTimeAddressVerification()
+                override fun begin() = presentationStore.beginOneTimeAddressVerificationMutation()
+                override fun write(enabled: Boolean) = presentationStore.writeOneTimeAddressVerification(enabled)
+                override fun commit() = presentationStore.commitOneTimeAddressVerificationMutation()
+            },
+            rustAdmission,
+            { isForeground && !custodyFault && !custodyBusy && nativeScope == null &&
+                !cameraAdmissions.hasOwner && responseDisplayId == null && sharedDisplayId == null &&
+                retirementOverlay == null && qrPreferenceRequestId == null },
+            state = oneTimeVerificationProcessState,
+            nativeSet = NativeBridge::oneTimeAddressVerificationPolicySet,
+        )
+    }
+
     private val avatarChannel by lazy {
         AndroidVaultAvatarChannel(
             capture = ::avatarContext,
@@ -1191,6 +1208,7 @@ open class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         qrAutoClose.read()
+        oneTimeVerification.bootstrap()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             .also { accountChannel = it }
             .setMethodCallHandler { call, result ->
@@ -1204,6 +1222,12 @@ open class MainActivity : FlutterActivity() {
                 if (qrPreferenceRequestId != null && call.method !in setOf(
                         "qrAutoCloseRead", "qrAutoCloseSet", "qrAutoCloseCancel", "appVersion")) {
                     result.error("vault_busy", "Finish changing the QR setting first.", null)
+                    return@setMethodCallHandler
+                }
+                if (handleOneTimeVerificationCall(call, result)) return@setMethodCallHandler
+                if (!oneTimeVerification.bootstrap() &&
+                    (call.method.startsWith("start") || call.method in setOf("revealAccount", "nativeCall"))) {
+                    result.error("vault_busy", "Finish the current step before trying again.", null)
                     return@setMethodCallHandler
                 }
                 if (AppAppearance.handle(this, call, result)) return@setMethodCallHandler
@@ -2066,6 +2090,26 @@ open class MainActivity : FlutterActivity() {
         "retryRequired" to value.retryRequired,
     )
 
+    private fun handleOneTimeVerificationCall(call: MethodCall, result: MethodChannel.Result): Boolean {
+        if (call.method !in setOf("oneTimeAddressVerificationRead", "oneTimeAddressVerificationSet")) return false
+        val fields = call.arguments as? Map<*, *>
+        val read = call.method == "oneTimeAddressVerificationRead"
+        if (fields == null || fields["version"] !is Int || fields["version"] != 1 ||
+            fields.keys != (if (read) setOf("version") else setOf("version", "enabled")) ||
+            (!read && fields["enabled"] !is Boolean)) {
+            result.error("invalid_argument", "Invalid experimental setting request.", null)
+            return true
+        }
+        try {
+            val enabled = if (read) oneTimeVerification.read()
+                else oneTimeVerification.set(fields["enabled"] as Boolean)
+            result.success(mapOf("version" to 1, "enabled" to enabled))
+        } catch (failure: VaultFailure) {
+            result.error(vaultChannelCode(failure.code), "Check the experimental setting before trying again.", null)
+        }
+        return true
+    }
+
     private fun handleQrPreferenceCall(call: MethodCall, result: MethodChannel.Result): Boolean {
         when (call.method) {
             "qrAutoCloseRead" -> {
@@ -2592,6 +2636,8 @@ open class MainActivity : FlutterActivity() {
 
     private fun vaultChannelCode(code: VaultFailureCode): String = when (code) {
         VaultFailureCode.AUTHENTICATION_REQUIRED -> "vault_authentication_required"
+        VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED -> "one_time_address_verification_disabled"
+        VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE -> "one_time_address_verification_setting_unavailable"
         else -> "vault_${code.name.lowercase(java.util.Locale.ROOT)}"
     }
 
@@ -2599,6 +2645,7 @@ open class MainActivity : FlutterActivity() {
         .joinToString("") { "%02x".format(it) }
 
     private companion object {
+        val oneTimeVerificationProcessState = OneTimeAddressVerificationSettings.State()
         const val CHANNEL_NAME = "com.chainapsis.seal/native"
         const val CAMERA_CHANNEL_NAME = "com.chainapsis.seal/camera"
         const val CAMERA_VIEW_TYPE = "com.chainapsis.seal/qr-camera"

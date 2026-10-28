@@ -378,6 +378,11 @@ internal class AndroidSharedSpendCoordinator(
             retire(current, VaultFailureCode.CONSENSUS_BRANCH_EXPIRY)
             return Result.failure(VaultFailure(VaultFailureCode.CONSENSUS_BRANCH_EXPIRY))
         }
+        if (isCanonicalOneTimeVerificationDisabledPacket(packet)) {
+            packet.fill(0)
+            retire(current, VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED)
+            return Result.failure(VaultFailure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED))
+        }
         val parsed = parseScanPacket(packet, current.handle)
         packet.fill(0)
         if (parsed == null) {
@@ -543,6 +548,13 @@ internal class AndroidSharedSpendCoordinator(
             return
         }
         val packet = held.withBytes { native.begin(profile, it) }
+        if (packet.size == 36 && ByteBuffer.wrap(packet).int == 21 &&
+            (4 until 36).all { packet[it] == 0.toByte() }) {
+            packet.fill(0)
+            retire(current, VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED)
+            completion(Result.failure(VaultFailure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED)))
+            return
+        }
         val lease = consumeFixedPacket(packet, 32)
         if (lease == null) {
             retire(current, VaultFailureCode.NATIVE)
@@ -804,6 +816,15 @@ internal class AndroidSharedSpendCoordinator(
         if (packet.size != 44) return false
         val source = ByteBuffer.wrap(packet)
         if (source.int != 20) return false
+        if ((4 until 36).any { packet[it] != 0.toByte() }) return false
+        source.position(36)
+        return source.int == 0 && source.int == 0
+    }
+
+    private fun isCanonicalOneTimeVerificationDisabledPacket(packet: ByteArray): Boolean {
+        if (packet.size != 44) return false
+        val source = ByteBuffer.wrap(packet)
+        if (source.int != 21) return false
         if ((4 until 36).any { packet[it] != 0.toByte() }) return false
         source.position(36)
         return source.int == 0 && source.int == 0

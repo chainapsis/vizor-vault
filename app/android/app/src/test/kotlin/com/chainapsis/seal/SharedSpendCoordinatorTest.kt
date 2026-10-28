@@ -43,6 +43,7 @@ private class SharedSpendNativeFake : SharedSpendNative {
     var throwOnFrame = false
     var onScan: () -> Unit = {}
     var cameraStops = 0
+    var beginPacket: ByteArray? = null
     var begins = 0
     var aborts = 0
     var rollbacks = 0
@@ -71,7 +72,7 @@ private class SharedSpendNativeFake : SharedSpendNative {
         begins++
         begunProfile = profile
         phase = 6
-        return ByteBuffer.allocate(36).putInt(0).put(lease).array()
+        return beginPacket?.copyOf() ?: ByteBuffer.allocate(36).putInt(0).put(lease).array()
     }
     override fun status(profile: SharedSpendProfile, lease: ByteArray) = 0
     override fun abort(profile: SharedSpendProfile, lease: ByteArray): Int { aborts++; return 0 }
@@ -350,6 +351,36 @@ class SharedSpendCoordinatorTest {
         assertTrue(f.coordinator.allowsCamera(f.handle))
     }
 
+    @Test fun oneTimeVerificationNativeBeginRefusesBeforeProtectedReadAndRejectsMalformedPackets() {
+        for (malformed in listOf(false, true)) {
+            val f = Fixture()
+            f.coordinator.start(f.id).getOrThrow()
+            f.coordinator.scanFrame(f.handle, byteArrayOf(1)).getOrThrow()
+            assertTrue(f.coordinator.cameraStopped(f.handle))
+            assertTrue(f.coordinator.acknowledgeCaptureHidden(f.id))
+            val binding = (f.events.last()["result"] as Map<*, *>)["binding"] as Map<*, *>
+            f.native.beginPacket = ByteBuffer.allocate(36).putInt(21).array().also { if (malformed) it[4] = 1 }
+            var outcome: Result<SharedSpendResponse>? = null
+            f.coordinator.finish(f.id, binding) { outcome = it }
+            assertEquals(if (malformed) VaultFailureCode.NATIVE else VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED,
+                (outcome!!.exceptionOrNull() as VaultFailure).code)
+            assertEquals(0, f.protected.finishes)
+            assertFalse(f.coordinator.hasOwner)
+        }
+    }
+
+    @Test fun oneTimeVerificationReviewFailureNeverBeginsProtectedSigning() {
+        val f = Fixture()
+        f.protected.reviewResult = Result.failure(VaultFailure(VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED))
+        f.coordinator.start(f.id).getOrThrow()
+        f.coordinator.scanFrame(f.handle, "ur:bytes/test".encodeToByteArray()).getOrThrow()
+        assertTrue(f.coordinator.cameraStopped(f.handle))
+        f.coordinator.acknowledgeCaptureHidden(f.id)
+        assertEquals(0, f.native.begins)
+        assertEquals(0, f.protected.finishes)
+        assertEquals("one_time_address_verification_disabled", (f.events.last()["result"] as Map<*, *>)["code"])
+    }
+
     @Test fun unsupportedAddressRetiresBeforeReviewWithoutProtectedAccess() {
         val f = Fixture()
         f.native.framePacket = SharedSpendNativeFake.scanPacket(19, ByteArray(32), 0, 0)
@@ -389,6 +420,28 @@ class SharedSpendCoordinatorTest {
         f.scheduler.drainMain()
         assertEquals(
             "consensus_branch_expiry",
+            (f.events.single()["result"] as Map<*, *>)["code"],
+        )
+    }
+    @Test fun oneTimeVerificationOffRetiresBeforeReviewWithoutProtectedAccess() {
+        val f = Fixture()
+        f.native.framePacket = SharedSpendNativeFake.scanPacket(21, ByteArray(32), 0, 0)
+        f.coordinator.start(f.id).getOrThrow()
+        var outcome: Result<SharedSpendScanProgress>? = null
+
+        f.scheduler.workerCall {
+            outcome = f.coordinator.scanFrame(f.handle, "ur:bytes/test".encodeToByteArray())
+        }
+
+        assertEquals(
+            VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED,
+            (outcome!!.exceptionOrNull() as VaultFailure).code,
+        )
+        assertEquals(0, f.protected.reviews)
+        assertEquals(0, f.protected.finishes)
+        f.scheduler.drainMain()
+        assertEquals(
+            "one_time_address_verification_disabled",
             (f.events.single()["result"] as Map<*, *>)["code"],
         )
     }

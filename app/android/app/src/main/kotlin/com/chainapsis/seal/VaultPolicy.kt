@@ -5,6 +5,7 @@ internal enum class VaultFailureCode {
     AUTHENTICATION_REQUIRED, AUTHENTICATION_CANCELLED,
     ALREADY_EXISTS, MISSING, CORRUPT, CUSTODY_MISSING, CUSTODY_CORRUPT, STORAGE, NATIVE,
     RESOURCE_LIMIT, UNSUPPORTED_ADDRESS, CONSENSUS_BRANCH_EXPIRY,
+    ONE_TIME_ADDRESS_VERIFICATION_DISABLED, ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE,
     // Valid custody that is unbound or bound to another network; never corrupt.
     NETWORK_MISMATCH,
 }
@@ -79,6 +80,8 @@ internal class AndroidRustAdmission {
     fun <T> dispatch(ticket: Long, body: () -> T): T? = synchronized(lock) {
         if (ticket != generation) null else body()
     }
+
+    fun <T> withPolicyBarrier(body: () -> T): T = synchronized(lock) { body() }
 
     fun <T> transition(body: () -> T): T = synchronized(lock) {
         generation++

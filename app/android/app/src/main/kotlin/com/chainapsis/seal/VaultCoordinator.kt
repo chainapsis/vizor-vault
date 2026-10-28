@@ -309,6 +309,7 @@ internal fun consumeNativeProductPacket(packet: ByteArray, maximumSize: Int): By
             throw VaultFailure(when (status) {
                 4 -> VaultFailureCode.BUSY
                 5 -> VaultFailureCode.EXPIRED
+                21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
                 7, 14, 15 -> VaultFailureCode.UNAVAILABLE
                 else -> VaultFailureCode.NATIVE
             })
