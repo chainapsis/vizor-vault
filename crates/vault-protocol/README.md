@@ -28,6 +28,7 @@ the separate `TexAccountExtension` hashes network/index/account/public key.
 Neither hash contains feature words. Removed capability-bearing shapes are not
 decoded. If a current pairing is unavailable, offer same-account reconnect while
 preserving its UUID, history and funds; do not delete or reimport the account.
+Pair account zero with the canonical Orchard-plus-P2PKH UFVK from kind 9.
 
 ## Metadata
 
@@ -45,7 +46,8 @@ preserving its UUID, history and funds; do not delete or reimport the account.
 - **Voting:** the global proprietary key `vizor-vault:governance` uses
   `vault_core::governance::GovernanceContext::{encode,decode}`: canonical CBOR
   `[1,round_id32,round_name,snapshot_height,real_notes,padding,van_blinding32]`.
-  Use `RealNoteOpening`/`PaddingOpening`; real plus padding slots total five and
+  Real notes are `[scope,diversifier11,value_zat,rho32,rseed32]`; padding notes
+  are `[rho32,rseed32]`. Use `RealNoteOpening`/`PaddingOpening`; slots total five and
   encoded context is at most 1024 bytes. Snapshot branch, note openings and
   delegation effects are validated. One-time-note voting is unsupported.
 
@@ -54,6 +56,8 @@ See the exact [OT decoder](../vault-core/src/one_time_spend.rs),
 [PCZT policy](../vault-core/src/spend_v2.rs). Unknown/misplaced reserved metadata
 does not enable a feature. Account/network/receiver, amounts/fees/change, consensus
 branch, supported pools, original PCZT/digests and resource bounds remain checked.
+Current transaction policy supports NU6.3/NU7 and rejects Sapling spends/outputs,
+including dummy entries; a wire pool identifier does not grant pool support.
 
 ## Refusal and response
 
