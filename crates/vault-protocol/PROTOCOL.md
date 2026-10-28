@@ -2,7 +2,7 @@
 
 This document is the SDK contract for protocol namespace `zos`. The namespace
 comes only from `vault_protocol::PROTOCOL_NAMESPACE`; applications and fixture
-producers must not duplicate it. The released UR types are:
+producers must not duplicate it. The v1 UR types are:
 
 - `zos-account`
 - `zos-sign-request` / `zos-sign-response`
@@ -234,14 +234,15 @@ its manifest. Do not hand-author or update digest hex in this document.
 
 ## Admission, refusal, and response handling
 
-The Vault accepts only the three request UR types above. It checks UR type,
-message version, canonical/resource rules, account and network binding,
-ownership and proprietary metadata, and policy in that order before review or
-authentication. A refusal signs zero times, emits no response QR, and changes
+The Vault accepts only the three request UR types above. After selecting the
+expected UR family it validates the entire original CBOR for canonicality and
+resource bounds, then reads the version and defined fields. Network and account
+binding, ownership, proprietary metadata and policy must all pass before review
+or authentication. A refusal signs zero times, emits no response QR, and changes
 no account or history state.
 
-Local refusal statuses are: `UnsupportedRequest` for an unknown request UR
-type, `UnsupportedVersion` for an unknown version of a known type,
+Local refusal statuses are: `UnsupportedRequest` (`22`) for an unknown request UR
+type, `UnsupportedVersion` (`23`) for an unknown version of a known type,
 `InvalidInput` for malformed/non-canonical input, `ResourceLimit` for a bound,
 `BindingMismatch` for account or ownership mismatch, `NetworkMismatch`,
 `OneTimeAddressVerificationDisabled` (`21`), `UnsupportedSapling`, and
@@ -258,8 +259,9 @@ verified. Fingerprints and path strings alone grant no authority.
 Response-version pairs are fixed: sign v1 to sign v1, round v1 to round v1,
 and batch v1 to batch v1. A round retains the round-zero request version for
 all later rounds. Unknown versions are never retried under another decoder.
-Released decoders remain available, while local policy may parse but refuse a
-retired version before review.
+After first release, released decoders remain available, while local policy
+may parse but refuse a retired version before review. Development formats from
+before this v1 contract have no compatibility reader.
 
 The wallet claims exactly one pending request using the matching type and full
 identity tuple, validates every binding and signature against its stored exact
