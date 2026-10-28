@@ -1280,20 +1280,10 @@ impl UrFragmentEncoder {
         })
     }
 
-    /// Encodes one typed independent-spend-bundle response as its primary UR cycle.
-    ///
-    /// Unlike [`Self::new`], this path owns response-bearing payload and scratch
-    /// storage in zeroizing buffers instead of placing it in the opaque upstream
-    /// fountain encoder. It emits exactly `fragment_count()` frames and then
-    /// returns [`Error::EncoderExhausted`]; later fountain redundancy is
-    /// deliberately outside this response-only transport boundary.
-    ///
-    /// Zeroization bounds Rust-owned live buffers in this encoder. It cannot
-    /// guarantee erasure of allocator, operating-system, or camera/display
-    /// copies after a returned frame leaves this process boundary.
-
-    /// Encodes a closed-codec signing-round response as a zeroizing primary UR
-    /// cycle without admitting it to the global [`Message`] decoder.
+    /// Encodes a typed signing-round response as a zeroizing primary UR cycle.
+    /// Emits exactly `fragment_count()` frames before `EncoderExhausted`.
+    /// Rust-owned payload and scratch buffers are erased on exit; returned
+    /// frames have their own caller-controlled lifetimes.
     pub fn for_signing_round_response(
         response: &signing_round::SigningRoundResponse,
         fragment_data_bytes: usize,

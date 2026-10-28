@@ -67,7 +67,7 @@ fn array_values(bytes: &[u8], max: usize) -> Result<Vec<&[u8]>, Error> {
         .array()
         .map_err(|_| Error::CborDecode)?
         .ok_or(Error::IndefiniteCbor)?;
-    if count as u64 > max as u64 {
+    if count > max as u64 {
         return Err(Error::ResourceLimit);
     }
     let mut result = Vec::with_capacity(count as usize);
