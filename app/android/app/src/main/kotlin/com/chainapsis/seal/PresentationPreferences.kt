@@ -111,6 +111,16 @@ internal sealed interface QrAutoClosePreferenceCommit {
 
 internal enum class QrAutoCloseStoreFaultPoint { BEFORE_UNLINK, AFTER_UNLINK, BEFORE_DIRECTORY_SYNC }
 
+internal enum class OneTimeAddressVerificationStoreFaultPoint {
+    BEFORE_PENDING_RENAME,
+    BEFORE_PENDING_DIRECTORY_SYNC,
+    BEFORE_VALUE_RENAME,
+    BEFORE_VALUE_DIRECTORY_SYNC,
+    BEFORE_PENDING_UNLINK,
+    AFTER_PENDING_UNLINK,
+    BEFORE_COMMIT_DIRECTORY_SYNC,
+}
+
 internal enum class VaultSetupOrigin(val wire: Byte) { CREATED(0), RESTORED(1) }
 
 internal data class VaultSetupMetadata(val origin: VaultSetupOrigin, val month: String) {
@@ -132,6 +142,7 @@ internal class AndroidVaultPresentationStore(
     private val directory: Path,
     private val random: SecureRandom = SecureRandom(),
     private val qrFault: (QrAutoCloseStoreFaultPoint) -> Unit = {},
+    private val oneTimeAddressVerificationFault: (OneTimeAddressVerificationStoreFaultPoint) -> Unit = {},
     private val deleteIfExists: (Path) -> Boolean = Files::deleteIfExists,
 ) : QrAutoClosePreferenceStore {
     private val identityPath = directory.resolve("identity.v1")
@@ -140,6 +151,8 @@ internal class AndroidVaultPresentationStore(
     private val avatarPath = directory.resolve("account-avatar")
     private val qrAutoClosePath = directory.resolve("qr-auto-close.v1")
     private val oneTimeAddressVerificationPath = directory.resolve("one-time-address-verification")
+    private val oneTimeAddressVerificationPendingPath =
+        directory.resolve("one-time-address-verification.pending")
 
     @Synchronized
     fun bindFresh(setup: VaultSetupMetadata? = null): VaultPresentationIdentity {
@@ -214,22 +227,107 @@ internal class AndroidVaultPresentationStore(
 
     @Synchronized
     fun readOneTimeAddressVerification(): Boolean {
+        if (hasOneTimeAddressVerificationPending()) throw VaultPresentationStorageException()
         val bytes = readOneTimeAddressVerificationBytes() ?: return false
         return try { OneTimeAddressVerificationCodec.decode(bytes) }
         finally { bytes.fill(0) }
     }
 
     @Synchronized
+    fun beginOneTimeAddressVerificationMutation() {
+        // An explicit retry may replace the same canonical pending marker.
+        hasOneTimeAddressVerificationPending()
+        writeAtomically(
+            oneTimeAddressVerificationPendingPath,
+            ONE_TIME_ADDRESS_VERIFICATION_PENDING.copyOf(),
+            beforeRename = {
+                oneTimeAddressVerificationFault(
+                    OneTimeAddressVerificationStoreFaultPoint.BEFORE_PENDING_RENAME,
+                )
+            },
+            beforeDirectorySync = {
+                oneTimeAddressVerificationFault(
+                    OneTimeAddressVerificationStoreFaultPoint.BEFORE_PENDING_DIRECTORY_SYNC,
+                )
+            },
+        )
+    }
+
+    @Synchronized
     fun writeOneTimeAddressVerification(enabled: Boolean): Boolean {
+        if (!hasOneTimeAddressVerificationPending()) throw VaultPresentationStorageException()
         readOneTimeAddressVerificationBytes()?.fill(0)
         writeAtomically(
             oneTimeAddressVerificationPath,
             OneTimeAddressVerificationCodec.encode(enabled),
+            beforeRename = {
+                oneTimeAddressVerificationFault(
+                    OneTimeAddressVerificationStoreFaultPoint.BEFORE_VALUE_RENAME,
+                )
+            },
+            beforeDirectorySync = {
+                oneTimeAddressVerificationFault(
+                    OneTimeAddressVerificationStoreFaultPoint.BEFORE_VALUE_DIRECTORY_SYNC,
+                )
+            },
         )
         return enabled
     }
 
-    private fun readOneTimeAddressVerificationBytes(): ByteArray? {
+    @Synchronized
+    fun commitOneTimeAddressVerificationMutation(): QrAutoCloseCommitDurability {
+        if (!hasOneTimeAddressVerificationPending()) throw VaultPresentationStorageException()
+        var unlinked = false
+        return try {
+            oneTimeAddressVerificationFault(
+                OneTimeAddressVerificationStoreFaultPoint.BEFORE_PENDING_UNLINK,
+            )
+            if (!deleteIfExists(oneTimeAddressVerificationPendingPath)) {
+                throw VaultPresentationStorageException()
+            }
+            unlinked = true
+            oneTimeAddressVerificationFault(
+                OneTimeAddressVerificationStoreFaultPoint.AFTER_PENDING_UNLINK,
+            )
+            oneTimeAddressVerificationFault(
+                OneTimeAddressVerificationStoreFaultPoint.BEFORE_COMMIT_DIRECTORY_SYNC,
+            )
+            syncDirectory()
+            QrAutoCloseCommitDurability.CONFIRMED
+        } catch (_: Exception) {
+            if (unlinked || pendingMarkerIsAbsent()) QrAutoCloseCommitDurability.UNCERTAIN
+            else throw VaultPresentationStorageException()
+        }
+    }
+
+    private fun readOneTimeAddressVerificationBytes(): ByteArray? =
+        readExactPresentationRecord(
+            oneTimeAddressVerificationPath,
+            OneTimeAddressVerificationCodec.BYTES,
+        )
+
+    private fun hasOneTimeAddressVerificationPending(): Boolean {
+        val bytes = readExactPresentationRecord(
+            oneTimeAddressVerificationPendingPath,
+            ONE_TIME_ADDRESS_VERIFICATION_PENDING.size,
+        ) ?: return false
+        return try {
+            if (!bytes.contentEquals(ONE_TIME_ADDRESS_VERIFICATION_PENDING)) {
+                throw VaultPresentationStorageException()
+            }
+            true
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    private fun pendingMarkerIsAbsent(): Boolean = try {
+        !hasOneTimeAddressVerificationPending()
+    } catch (_: VaultPresentationStorageException) {
+        false
+    }
+
+    private fun readExactPresentationRecord(path: Path, expectedBytes: Int): ByteArray? {
         val directoryAttributes = try {
             Files.readAttributes(
                 directory,
@@ -246,7 +344,7 @@ internal class AndroidVaultPresentationStore(
         }
         val attributes = try {
             Files.readAttributes(
-                oneTimeAddressVerificationPath,
+                path,
                 java.nio.file.attribute.BasicFileAttributes::class.java,
                 LinkOption.NOFOLLOW_LINKS,
             )
@@ -255,17 +353,17 @@ internal class AndroidVaultPresentationStore(
         } catch (_: Exception) {
             throw VaultPresentationStorageException()
         }
-        if (!attributes.isRegularFile || attributes.size() != OneTimeAddressVerificationCodec.BYTES.toLong() ||
-            Files.isSymbolicLink(oneTimeAddressVerificationPath)) {
+        if (!attributes.isRegularFile || attributes.size() != expectedBytes.toLong() ||
+            Files.isSymbolicLink(path)) {
             throw VaultPresentationStorageException()
         }
         return try {
             val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-            Files.newByteChannel(oneTimeAddressVerificationPath, options).use { channel ->
-                val buffer = ByteBuffer.allocate(OneTimeAddressVerificationCodec.BYTES + 1)
+            Files.newByteChannel(path, options).use { channel ->
+                val buffer = ByteBuffer.allocate(expectedBytes + 1)
                 while (buffer.hasRemaining() && channel.read(buffer) > 0) { }
                 buffer.flip()
-                if (buffer.remaining() != OneTimeAddressVerificationCodec.BYTES) {
+                if (buffer.remaining() != expectedBytes) {
                     throw VaultPresentationStorageException()
                 }
                 ByteArray(buffer.remaining()).also(buffer::get)
@@ -435,7 +533,12 @@ internal class AndroidVaultPresentationStore(
         }
     }
 
-    private fun writeAtomically(path: Path, bytes: ByteArray) {
+    private fun writeAtomically(
+        path: Path,
+        bytes: ByteArray,
+        beforeRename: () -> Unit = {},
+        beforeDirectorySync: () -> Unit = {},
+    ) {
         try {
             if (Files.exists(directory) && (Files.isSymbolicLink(directory) || !Files.isDirectory(directory))) {
                 throw VaultPresentationStorageException()
@@ -453,7 +556,9 @@ internal class AndroidVaultPresentationStore(
                     while (source.hasRemaining()) channel.write(source)
                     channel.force(true)
                 }
+                beforeRename()
                 Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                beforeDirectorySync()
                 syncDirectory()
             } finally { Files.deleteIfExists(temporary) }
         } catch (failure: VaultPresentationStorageException) {
@@ -471,6 +576,8 @@ internal class AndroidVaultPresentationStore(
 
     private companion object {
         val QR_AUTO_CLOSE_ON = "VZQRAUTO1".toByteArray(StandardCharsets.US_ASCII)
+        val ONE_TIME_ADDRESS_VERIFICATION_PENDING =
+            "VZOTAVP1".toByteArray(StandardCharsets.US_ASCII)
     }
 
     private object IdentityCodec {
