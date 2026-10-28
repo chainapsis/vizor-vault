@@ -30,7 +30,7 @@ fn validated_request() -> Result<(SigningRequest, ValidatedSpendV2)> {
         .confirm(&answers)
         .and_then(|material| material.into_review_context())
         .map_err(|_| anyhow::anyhow!("derive public fixture account failed"))?;
-    let Message::SigningRequest(request) = Message::decode(REQUEST)? else {
+    let Message::SigningRequest(request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), REQUEST)? else {
         anyhow::bail!("invalid frozen vault request");
     };
     ensure!(Message::SigningRequest(request.clone()).encode()? == REQUEST);
@@ -44,13 +44,13 @@ fn validated_request() -> Result<(SigningRequest, ValidatedSpendV2)> {
 }
 
 pub fn verify_response(bytes: &[u8]) -> Result<FinalizedTransaction> {
-    let message = Message::decode(bytes)?;
+    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), bytes)?;
     ensure!(
         message.encode()? == bytes,
         "shared response must be canonical"
     );
     let Message::SigningResponse(response) = message else {
-        anyhow::bail!("expected the public vault's kind-3 shared response");
+        anyhow::bail!("expected the public vault's sign-response family");
     };
     let (request, validated) = validated_request()?;
     let finalized = verify_and_finalize(PROVEN, &request, *validated.review_hash(), &response)

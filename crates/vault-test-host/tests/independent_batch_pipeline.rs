@@ -24,7 +24,9 @@ fn public_fixture_dir() -> PathBuf {
 }
 
 fn ur_roundtrip(message: Message) -> Message {
-    let mut reassembler = UrReassembler::new();
+    let mut reassembler = UrReassembler::new_for(
+        vault_protocol::UrMessageType::from_ur_type(message.ur_type()),
+    );
     let mut completed = None;
     for (index, fragment) in encode_ur_fragments(&message)
         .unwrap()
@@ -101,11 +103,11 @@ fn independent_batch_uses_distinct_owned_notes_and_round_trips() {
     }
 
     assert!(matches!(
-        Message::decode(&signed.request_wire).unwrap(),
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchRequest.as_str(), &signed.request_wire).unwrap(),
         Message::IndependentBatchRequest(_)
     ));
     assert!(matches!(
-        Message::decode(&signed.response_wire).unwrap(),
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchResponse.as_str(), &signed.response_wire).unwrap(),
         Message::IndependentBatchResponse(_)
     ));
 }
@@ -282,17 +284,17 @@ fn frozen_public_batch_replays_through_transport_core_and_host() {
     }
 
     let Message::AccountExport(account) =
-        Message::decode(&fs::read(directory.join("account-export.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &fs::read(directory.join("account-export.cbor")).unwrap()).unwrap()
     else {
         panic!("wrong account artifact kind")
     };
     let Message::IndependentBatchRequest(request) =
-        ur_roundtrip(Message::decode(&fs::read(directory.join("request.cbor")).unwrap()).unwrap())
+        ur_roundtrip(Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchRequest.as_str(), &fs::read(directory.join("request.cbor")).unwrap()).unwrap())
     else {
         panic!("wrong request artifact kind")
     };
     let Message::IndependentBatchResponse(response) =
-        ur_roundtrip(Message::decode(&fs::read(directory.join("response.cbor")).unwrap()).unwrap())
+        ur_roundtrip(Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchResponse.as_str(), &fs::read(directory.join("response.cbor")).unwrap()).unwrap())
     else {
         panic!("wrong response artifact kind")
     };
@@ -340,7 +342,7 @@ fn frozen_public_batch_replays_through_transport_core_and_host() {
         ("foreign-item-response.cbor", "ProtocolBinding"),
     ] {
         let Message::IndependentBatchResponse(invalid) =
-            Message::decode(&fs::read(directory.join("negative").join(name)).unwrap()).unwrap()
+            Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchResponse.as_str(), &fs::read(directory.join("negative").join(name)).unwrap()).unwrap()
         else {
             panic!("wrong negative response artifact kind")
         };

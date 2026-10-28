@@ -133,17 +133,17 @@ pub fn write_public_native_vault_batch_fixture(destination: &Path) -> Result<()>
 /// original PCZT in the public fixture.
 pub fn verify_captured_response(fixture_directory: &Path, response_path: &Path) -> Result<()> {
     let Message::AccountExport(account) =
-        Message::decode(&fs::read(fixture_directory.join("account-export.cbor"))?)?
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &fs::read(fixture_directory.join("account-export.cbor"))?)?
     else {
         anyhow::bail!("fixture account export is invalid")
     };
     let Message::IndependentBatchRequest(request) =
-        Message::decode(&fs::read(fixture_directory.join("request.cbor"))?)?
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchRequest.as_str(), &fs::read(fixture_directory.join("request.cbor"))?)?
     else {
         anyhow::bail!("fixture request is invalid")
     };
     let response_bytes = read_captured_response(response_path)?;
-    let Message::IndependentBatchResponse(response) = Message::decode(&response_bytes)? else {
+    let Message::IndependentBatchResponse(response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchResponse.as_str(), &response_bytes)? else {
         anyhow::bail!("captured message is not an independent batch response")
     };
     ensure!(

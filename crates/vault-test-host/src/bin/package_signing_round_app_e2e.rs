@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use vault_protocol::{
-    UrFragmentEncoder,
+    UrFragmentEncoder, UrMessageType,
     signing_round::{SigningRoundRequest, SigningRoundRequestReassembler},
 };
 
@@ -91,7 +91,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
         let relative = format!("testnet/{case}");
         let target = output.join(case);
         fs::create_dir(&target)?;
-        for name in ["account-pairing.cbor", "case.json", "manifest.cbor"] {
+        for name in ["account-export.cbor", "case.json", "manifest.cbor"] {
             copy_checked(
                 root,
                 output,
@@ -141,6 +141,7 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
             let frame_bytes = serde_json::to_vec_pretty(&json!({
                 "schema": "seal.signing-round-app-e2e-frames.v1",
                 "message": "SigningRoundRequest",
+                "urType": UrMessageType::RoundRequest.as_str(),
                 "fragmentDataBytes": FRAGMENT_BYTES,
                 "frames": &frames,
             }))?;
@@ -172,6 +173,11 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
             serde_json::to_vec_pretty(&json!({
                 "schema": "seal.signing-round-app-e2e-fixtures.v1",
                 "network": "testnet",
+                "urTypes": {
+                    "account": UrMessageType::Account.as_str(),
+                    "roundRequest": UrMessageType::RoundRequest.as_str(),
+                    "roundResponse": UrMessageType::RoundResponse.as_str(),
+                },
                 "cases": CASES.iter().map(|(name, rounds)| json!({"case": name, "roundCount": rounds}))
                     .chain(vault_test_host::governance_app_fixture::CASES.iter().map(|(name, _)| json!({"case": name, "roundCount": 1})))
                     .collect::<Vec<_>>(),

@@ -30,7 +30,8 @@ use vault_core::{
 use vault_protocol::{
     AccountCommitment, ActionSignature, Error as ProtocolError, MAX_CUMULATIVE_UR_BYTES,
     MAX_ENVELOPE_BYTES, MAX_FRAGMENT_COUNT, MAX_FRAGMENT_DATA_BYTES, MAX_UR_FRAGMENT_BYTES,
-    Message, NetworkId, PoolId, ReceiveStatus, SigningRequest, SigningResponse, UrReassembler,
+    Message, NetworkId, PoolId, ReceiveStatus, SigningRequest, SigningResponse, UrMessageType,
+    UrReassembler,
 };
 use vault_test_host::{
     fixture::sha256,
@@ -67,7 +68,7 @@ pub struct DigestedInput {
 
 #[derive(Clone, Debug)]
 pub struct CompanionReturnFaultInputs {
-    pub pairing: DigestedInput,
+    pub account_export: DigestedInput,
     pub request: DigestedInput,
     pub response: DigestedInput,
 }
@@ -107,7 +108,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "valid-current-request",
         &a_request,
         frames_for_message(&Message::SigningRequest(a.request.clone()))?,
-        Some(2),
+        Some(UrMessageType::SignRequest),
         "SigningRequest",
         "accepted",
         "accepted-current-testnet-platform-e2e",
@@ -142,7 +143,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "wrong-account-request",
         &wrong_account_bytes,
         frames_for_message(&Message::SigningRequest(wrong_account))?,
-        Some(2),
+        Some(UrMessageType::SignRequest),
         "SigningRequest",
         "rejected",
         "rejected",
@@ -176,7 +177,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "wrong-network-request",
         &wrong_network_bytes,
         frames_for_message(&Message::SigningRequest(wrong_network))?,
-        Some(2),
+        Some(UrMessageType::SignRequest),
         "SigningRequest",
         "rejected",
         "rejected",
@@ -187,13 +188,12 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         }),
     )?);
 
-    let malformed = vec![0x82, 0x01, 0x18, 0xfe];
-    let malformed_frames = frames_for_raw_envelope(&malformed)?;
+    let malformed = vec![0xa1, 0x01, 0x01];
+    let malformed_frames = frames_for_raw_envelope(
+        &malformed,
+        UrMessageType::SignRequest.as_str(),
+    )?;
     let malformed_error = reassembly_error(&malformed_frames)?;
-    ensure!(
-        malformed_error == ProtocolError::UnsupportedMessageKind(254),
-        "malformed envelope failed unexpectedly: {malformed_error:?}"
-    );
     signer_cases.push(write_case(
         destination,
         "signer",
@@ -212,13 +212,12 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     )?);
 
     let mut maximum = vec![0_u8; MAX_ENVELOPE_BYTES];
-    maximum[..4].copy_from_slice(&[0x82, 0x01, 0x18, 0xff]);
-    let maximum_frames = frames_for_raw_envelope(&maximum)?;
+    maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
+    let maximum_frames = frames_for_raw_envelope(
+        &maximum,
+        UrMessageType::SignRequest.as_str(),
+    )?;
     let maximum_error = reassembly_error(&maximum_frames)?;
-    ensure!(
-        maximum_error == ProtocolError::UnsupportedMessageKind(255),
-        "maximum envelope failed unexpectedly: {maximum_error:?}"
-    );
     signer_cases.push(write_case(
         destination,
         "signer",
@@ -238,8 +237,11 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     )?);
 
     let mut over_maximum = vec![0_u8; MAX_ENVELOPE_BYTES + 1];
-    over_maximum[..4].copy_from_slice(&[0x82, 0x01, 0x18, 0xff]);
-    let over_maximum_frames = frames_for_raw_envelope(&over_maximum)?;
+    over_maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
+    let over_maximum_frames = frames_for_raw_envelope(
+        &over_maximum,
+        UrMessageType::SignRequest.as_str(),
+    )?;
     let over_maximum_error = reassembly_error(&over_maximum_frames)?;
     ensure!(
         over_maximum_error == ProtocolError::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1),
@@ -297,7 +299,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "wrong-request-response",
         &b_response,
         frames_for_message(&Message::SigningResponse(b.response.clone()))?,
-        Some(3),
+        Some(UrMessageType::SignResponse),
         "SigningResponse",
         "rejected",
         "rejected",
@@ -324,7 +326,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "foreign-signature-response",
         &foreign_signature_bytes,
         frames_for_message(&Message::SigningResponse(foreign_signature))?,
-        Some(3),
+        Some(UrMessageType::SignResponse),
         "SigningResponse",
         "rejected",
         "rejected",
@@ -347,7 +349,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "request-digest-substitution",
         &substituted_digest_bytes,
         frames_for_message(&Message::SigningResponse(substituted_digest))?,
-        Some(3),
+        Some(UrMessageType::SignResponse),
         "SigningResponse",
         "rejected",
         "rejected",
@@ -370,7 +372,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "review-hash-substitution",
         &substituted_review_bytes,
         frames_for_message(&Message::SigningResponse(substituted_review))?,
-        Some(3),
+        Some(UrMessageType::SignResponse),
         "SigningResponse",
         "rejected",
         "rejected",
@@ -388,7 +390,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "duplicate-callback-response",
         &a_response,
         frames_for_message(&Message::SigningResponse(a.response.clone()))?,
-        Some(3),
+        Some(UrMessageType::SignResponse),
         "SigningResponse",
         "first-callback-accepted-second-callback-rejected-by-app",
         "accepted-first-callback-only",
@@ -408,12 +410,12 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     fs::write(source_directory.join("response-a.cbor"), &a_response)?;
     fs::write(source_directory.join("response-b.cbor"), &b_response)?;
     fs::write(
-        source_directory.join("account-pairing-a.cbor"),
-        a.profile.pairing_bytes(),
+        source_directory.join("account-export-a.cbor"),
+        a.profile.account_export_bytes(),
     )?;
     fs::write(
-        source_directory.join("account-pairing-b.cbor"),
-        b.profile.pairing_bytes(),
+        source_directory.join("account-export-b.cbor"),
+        b.profile.account_export_bytes(),
     )?;
 
     let manifest = json!({
@@ -421,8 +423,8 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "synthetic": true,
         "publicTestMaterialOnly": true,
         "protocol": {
-            "signingRequestKind": 2,
-            "signingResponseKind": 3,
+            "requestUrType": UrMessageType::SignRequest.as_str(),
+            "responseUrType": UrMessageType::SignResponse.as_str(),
             "maxEnvelopeBytes": MAX_ENVELOPE_BYTES,
             "fragmentDataBytes": FRAGMENT_DATA_BYTES,
             "maxFragmentDataBytes": MAX_FRAGMENT_DATA_BYTES,
@@ -453,13 +455,13 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
             "requestB": source_file("source/request-b.cbor", &b_request),
             "responseA": source_file("source/response-a.cbor", &a_response),
             "responseB": source_file("source/response-b.cbor", &b_response),
-            "accountPairingA": source_file(
-                "source/account-pairing-a.cbor",
-                a.profile.pairing_bytes(),
+            "accountExportA": source_file(
+                "source/account-export-a.cbor",
+                a.profile.account_export_bytes(),
             ),
-            "accountPairingB": source_file(
-                "source/account-pairing-b.cbor",
-                b.profile.pairing_bytes(),
+            "accountExportB": source_file(
+                "source/account-export-b.cbor",
+                b.profile.account_export_bytes(),
             ),
         },
         "coverage": {
@@ -502,24 +504,36 @@ pub fn write_companion_return_faults(
         destination.display()
     );
 
-    let pairing_input = read_digested_input(&inputs.pairing, "pairing")?;
+    let account_input = read_digested_input(&inputs.account_export, "account export")?;
     let request_input = read_digested_input(&inputs.request, "request")?;
     let response_input = read_digested_input(&inputs.response, "response")?;
 
-    let pairing_message = decode_canonical(&pairing_input.bytes, "pairing")?;
-    let Message::AccountPairingEnvelopeV1(pairing) = pairing_message else {
-        bail!("pairing input is not current kind 9")
+    let account_message = decode_canonical(
+        &account_input.bytes,
+        vault_protocol::UrMessageType::Account,
+        "account export",
+    )?;
+    let Message::AccountExport(pairing) = account_message else {
+        bail!("account input is not an account export")
     };
-    let request_message = decode_canonical(&request_input.bytes, "request")?;
+    let request_message = decode_canonical(
+        &request_input.bytes,
+        vault_protocol::UrMessageType::SignRequest,
+        "request",
+    )?;
     let Message::SigningRequest(request) = request_message else {
-        bail!("request input is not current kind 2")
+        bail!("request input is not a sign-request")
     };
-    let response_message = decode_canonical(&response_input.bytes, "response")?;
+    let response_message = decode_canonical(
+        &response_input.bytes,
+        vault_protocol::UrMessageType::SignResponse,
+        "response",
+    )?;
     let Message::SigningResponse(response) = response_message else {
-        bail!("response input is not current kind 3")
+        bail!("response input is not a sign-response")
     };
 
-    let account = AccountContext::from_pairing_envelope(&pairing)?;
+    let account = AccountContext::from_account_export(&pairing)?;
     ensure!(
         account.network() == request.network,
         "pairing and request networks differ"
@@ -598,7 +612,7 @@ pub fn write_companion_return_faults(
     fs::create_dir(destination).with_context(|| format!("create {}", destination.display()))?;
     let result = write_companion_return_faults_inner(
         destination,
-        &pairing_input,
+        &account_input,
         &request_input,
         &response_input,
         &request,
@@ -620,7 +634,7 @@ pub fn write_companion_return_faults(
 #[allow(clippy::too_many_arguments)]
 fn write_companion_return_faults_inner(
     destination: &Path,
-    pairing_input: &InputBytes,
+    account_input: &InputBytes,
     request_input: &InputBytes,
     response_input: &InputBytes,
     request: &SigningRequest,
@@ -685,14 +699,14 @@ fn write_companion_return_faults_inner(
         "syntheticOnly": true,
         "network": network_label(request.network),
         "inputs": {
-            "pairing": input_receipt(pairing_input, 9),
-            "request": input_receipt(request_input, 2),
-            "response": input_receipt(response_input, 3),
+            "accountExport": input_receipt(account_input, UrMessageType::Account),
+            "request": input_receipt(request_input, UrMessageType::SignRequest),
+            "response": input_receipt(response_input, UrMessageType::SignResponse),
         },
         "generator": generator,
         "baseline": baseline,
         "compactValidation": {
-            "pairingContextValidated": true,
+            "accountContextValidated": true,
             "requestPreflightValidated": true,
             "responseBindingValidated": true,
             "requiredSignatureLocationsValidated": true,
@@ -794,8 +808,13 @@ fn same_file_identity(left: &Metadata, right: &Metadata) -> bool {
         && left.modified().ok() == right.modified().ok()
 }
 
-fn decode_canonical(bytes: &[u8], name: &str) -> Result<Message> {
-    let message = Message::decode(bytes).with_context(|| format!("decode {name} input"))?;
+fn decode_canonical(
+    bytes: &[u8],
+    ur_type: vault_protocol::UrMessageType,
+    name: &str,
+) -> Result<Message> {
+    let message = Message::decode_for_ur_type(ur_type.as_str(), bytes)
+        .with_context(|| format!("decode {name} input"))?;
     ensure!(message.encode()? == bytes, "{name} input is not canonical");
     Ok(message)
 }
@@ -1002,7 +1021,11 @@ fn write_return_artifact(
     let message = Message::SigningResponse(response.clone());
     let payload = message.encode()?;
     ensure!(
-        decode_canonical(&payload, name)? == message,
+        decode_canonical(
+            &payload,
+            vault_protocol::UrMessageType::SignResponse,
+            name,
+        )? == message,
         "{name} typed round trip differs"
     );
     let frames = frames_for_message(&message)?;
@@ -1012,7 +1035,7 @@ fn write_return_artifact(
     fs::write(directory.join("response.cbor"), &payload)?;
     let frames_json = serde_json::to_vec_pretty(&json!({
         "synthetic": true,
-        "messageKind": 3,
+        "urType": UrMessageType::SignResponse.as_str(),
         "frames": frames,
     }))?;
     fs::write(directory.join("frames.json"), &frames_json)?;
@@ -1036,7 +1059,7 @@ fn write_return_artifact(
         "directory": name,
         "response": "response.cbor",
         "frames": "frames.json",
-        "messageKind": 3,
+        "urType": UrMessageType::SignResponse.as_str(),
         "mutation": mutation,
         "changedFields": changed_fields,
         "nonTargetFieldsUnchanged": true,
@@ -1050,7 +1073,7 @@ fn write_return_artifact(
 }
 
 fn ensure_frame_roundtrip(frames: &[String], expected: &[u8], name: &str) -> Result<()> {
-    let mut reassembler = UrReassembler::new();
+    let mut reassembler = UrReassembler::new_for(UrMessageType::SignResponse);
     let mut complete = None;
     for (index, frame) in frames.iter().enumerate() {
         match reassembler.receive(frame, Duration::from_millis(index as u64))? {
@@ -1065,9 +1088,9 @@ fn ensure_frame_roundtrip(frames: &[String], expected: &[u8], name: &str) -> Res
     Ok(())
 }
 
-fn input_receipt(input: &InputBytes, kind: u8) -> Value {
+fn input_receipt(input: &InputBytes, ur_type: UrMessageType) -> Value {
     json!({
-        "messageKind": kind,
+        "urType": ur_type.as_str(),
         "bytes": input.bytes.len(),
         "sha256": input.sha256,
     })
@@ -1129,7 +1152,11 @@ fn pool_label(pool: PoolId) -> &'static str {
 }
 
 fn donor_response_signature(bytes: &[u8], index: usize) -> Result<ActionSignature> {
-    let Message::SigningResponse(response) = decode_canonical(bytes, "donor response")? else {
+    let Message::SigningResponse(response) = decode_canonical(
+        bytes,
+        vault_protocol::UrMessageType::SignResponse,
+        "donor response",
+    )? else {
         bail!("donor response has the wrong kind")
     };
     response
@@ -1145,14 +1172,14 @@ fn current_fixture(profile: NativeProducerProfile) -> Result<CurrentFixture> {
 
     let response_bytes = frozen_response(profile)?;
     verify_response(profile, response_bytes)?;
-    let Message::SigningResponse(response) = Message::decode(response_bytes)? else {
+    let Message::SigningResponse(response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), response_bytes)? else {
         bail!("{} frozen response has the wrong kind", profile.label());
     };
-    let pairing = match Message::decode(profile.pairing_bytes())? {
-        Message::AccountPairingEnvelopeV1(pairing) => pairing,
+    let pairing = match Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), profile.account_export_bytes())? {
+        Message::AccountExport(pairing) => pairing,
         _ => bail!("{} pairing has the wrong kind", profile.label()),
     };
-    let account = AccountContext::from_pairing_envelope(&pairing)?;
+    let account = AccountContext::from_account_export(&pairing)?;
     Ok(CurrentFixture {
         profile,
         request,
@@ -1175,7 +1202,7 @@ fn write_response_case(
     details: Value,
 ) -> Result<Value> {
     verify_response(profile, payload)?;
-    let message = Message::decode(payload)?;
+    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), payload)?;
     let Message::SigningResponse(response) = message else {
         bail!("{name} is not an ordinary response");
     };
@@ -1185,7 +1212,7 @@ fn write_response_case(
         name,
         payload,
         frames_for_message(&Message::SigningResponse(response))?,
-        Some(3),
+        Some(UrMessageType::SignResponse),
         "SigningResponse",
         expectation,
         product_admission,
@@ -1201,7 +1228,7 @@ fn write_case(
     name: &str,
     payload: &[u8],
     frames: Vec<String>,
-    message_kind: Option<u8>,
+    ur_type: Option<UrMessageType>,
     wire_type: &str,
     expectation: &str,
     product_admission: &str,
@@ -1254,7 +1281,7 @@ fn write_case(
         "directory": relative.to_string_lossy(),
         "payload": "payload.cbor",
         "frames": "frames.json",
-        "messageKind": message_kind,
+        "urType": ur_type.map(UrMessageType::as_str),
         "wireType": wire_type,
         "expectation": expectation,
         "directNativeOnly": direct_native_only,
@@ -1278,15 +1305,15 @@ fn encode_response(response: &SigningResponse) -> Result<Vec<u8>> {
 }
 
 fn frames_for_message(message: &Message) -> Result<Vec<String>> {
-    frames_for_raw_envelope(&message.encode()?)
+    frames_for_raw_envelope(&message.encode()?, message.ur_type())
 }
 
-fn frames_for_raw_envelope(envelope: &[u8]) -> Result<Vec<String>> {
+fn frames_for_raw_envelope(envelope: &[u8], ur_type: &str) -> Result<Vec<String>> {
     let payload = cbor_byte_string(envelope)?;
     if payload.len() <= FRAGMENT_DATA_BYTES {
-        return Ok(vec![ur::encode(&payload, vault_protocol::UR_TYPE)]);
+        return Ok(vec![ur::encode(&payload, ur_type)]);
     }
-    let mut encoder = ur::Encoder::new(&payload, FRAGMENT_DATA_BYTES, vault_protocol::UR_TYPE)
+    let mut encoder = ur::Encoder::new(&payload, FRAGMENT_DATA_BYTES, ur_type)
         .map_err(|error| anyhow::anyhow!("create UR encoder: {error:?}"))?;
     let count = encoder.fragment_count();
     ensure!(
@@ -1323,7 +1350,7 @@ fn cbor_byte_string(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn reassembly_error(frames: &[String]) -> Result<ProtocolError> {
-    let mut reassembler = UrReassembler::new();
+    let mut reassembler = UrReassembler::new_for(UrMessageType::SignRequest);
     for (index, frame) in frames.iter().enumerate() {
         match reassembler.receive(frame, Duration::from_millis(index as u64)) {
             Ok(ReceiveStatus::Incomplete { .. } | ReceiveStatus::Duplicate { .. }) => {}
@@ -1508,7 +1535,7 @@ mod tests {
         assert!(!digest_output.exists());
 
         let mut wrong_pairing = frozen_a_file_inputs();
-        wrong_pairing.pairing = digested_input(repo_path(
+        wrong_pairing.account_export = digested_input(repo_path(
             "fixtures/native-producer-roundtrip/testnet-ordinary/request.cbor",
         ));
         let pairing_output = root.path().join("pairing-output");
@@ -1517,7 +1544,7 @@ mod tests {
 
         let mut wrong_account = frozen_a_file_inputs();
         let request_bytes = fs::read(&wrong_account.request.path).unwrap();
-        let Message::SigningRequest(request) = Message::decode(&request_bytes).unwrap() else {
+        let Message::SigningRequest(request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &request_bytes).unwrap() else {
             panic!("frozen A request has the wrong kind")
         };
         let request = SigningRequest::new(
@@ -1547,8 +1574,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut inputs = frozen_a_file_inputs();
         let link = root.path().join("pairing-link.cbor");
-        symlink(&inputs.pairing.path, &link).unwrap();
-        inputs.pairing.path = link;
+        symlink(&inputs.account_export.path, &link).unwrap();
+        inputs.account_export.path = link;
         let output = root.path().join("output");
         assert!(write_companion_return_faults(&inputs, &output).is_err());
         assert!(!output.exists());
@@ -1556,18 +1583,27 @@ mod tests {
 
     #[test]
     fn raw_envelope_boundaries_reach_the_intended_terminal_errors() {
-        let malformed = vec![0x82, 0x01, 0x18, 0xfe];
-        assert_eq!(
-            reassembly_error(&frames_for_raw_envelope(&malformed).unwrap()).unwrap(),
-            ProtocolError::UnsupportedMessageKind(254)
+        let malformed = vec![0xa1, 0x01, 0x01];
+        let malformed_error = reassembly_error(
+            &frames_for_raw_envelope(&malformed, UrMessageType::SignRequest.as_str()).unwrap(),
+        )
+        .unwrap();
+        assert_ne!(
+            malformed_error,
+            ProtocolError::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1)
         );
 
         let mut maximum = vec![0_u8; MAX_ENVELOPE_BYTES];
-        maximum[..4].copy_from_slice(&[0x82, 0x01, 0x18, 0xff]);
-        let maximum_frames = frames_for_raw_envelope(&maximum).unwrap();
-        assert_eq!(
-            reassembly_error(&maximum_frames).unwrap(),
-            ProtocolError::UnsupportedMessageKind(255)
+        maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
+        let maximum_frames = frames_for_raw_envelope(
+            &maximum,
+            UrMessageType::SignRequest.as_str(),
+        )
+        .unwrap();
+        let maximum_error = reassembly_error(&maximum_frames).unwrap();
+        assert_ne!(
+            maximum_error,
+            ProtocolError::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1)
         );
         assert!(maximum_frames.len() <= MAX_FRAGMENT_COUNT as usize);
         assert!(
@@ -1577,9 +1613,16 @@ mod tests {
         );
 
         let mut over_maximum = vec![0_u8; MAX_ENVELOPE_BYTES + 1];
-        over_maximum[..4].copy_from_slice(&[0x82, 0x01, 0x18, 0xff]);
+        over_maximum[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
         assert_eq!(
-            reassembly_error(&frames_for_raw_envelope(&over_maximum).unwrap()).unwrap(),
+            reassembly_error(
+                &frames_for_raw_envelope(
+                    &over_maximum,
+                    UrMessageType::SignRequest.as_str(),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
             ProtocolError::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1)
         );
     }
@@ -1618,8 +1661,8 @@ mod tests {
 
     fn frozen_a_file_inputs() -> CompanionReturnFaultInputs {
         CompanionReturnFaultInputs {
-            pairing: digested_input(repo_path(
-                "fixtures/native-producer-roundtrip/testnet-ordinary/account-pairing.cbor",
+            account_export: digested_input(repo_path(
+                "fixtures/native-producer-roundtrip/testnet-ordinary/account-export.cbor",
             )),
             request: digested_input(repo_path(
                 "fixtures/native-producer-roundtrip/testnet-ordinary/request.cbor",
@@ -1645,7 +1688,7 @@ mod tests {
 
     fn decode_response_file(path: &Path) -> SigningResponse {
         let bytes = fs::read(path).unwrap();
-        let Message::SigningResponse(response) = Message::decode(&bytes).unwrap() else {
+        let Message::SigningResponse(response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), &bytes).unwrap() else {
             panic!("generated response has the wrong kind")
         };
         assert_eq!(

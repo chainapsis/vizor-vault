@@ -33,7 +33,7 @@ pub fn verify_dynamic_captured_independent_batch_response(
     response_path: &Path,
 ) -> Result<serde_json::Value> {
     let account_bytes = read_bounded(account_path, MAX_ACCOUNT_EXPORT_BYTES, "account export")?;
-    let Message::AccountExport(account) = Message::decode(&account_bytes)? else {
+    let Message::AccountExport(account) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &account_bytes)? else {
         anyhow::bail!("captured account export is invalid")
     };
     let request_bytes = read_bounded(
@@ -73,7 +73,7 @@ pub fn verify_dynamic_captured_independent_batch_response(
         (1..=128).contains(&frames.len()),
         "captured request frame count is invalid"
     );
-    let mut reassembler = UrReassembler::new();
+    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::BatchRequest);
     let mut request_message = None;
     for (index, frame) in frames.iter().enumerate() {
         let frame = frame
@@ -97,7 +97,7 @@ pub fn verify_dynamic_captured_independent_batch_response(
     );
 
     let response_bytes = read_captured_response(response_path)?;
-    let Message::IndependentBatchResponse(response) = Message::decode(&response_bytes)? else {
+    let Message::IndependentBatchResponse(response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchResponse.as_str(), &response_bytes)? else {
         anyhow::bail!("captured message is not an independent batch response")
     };
     response.verify_binding(&request)?;

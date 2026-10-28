@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_protocol::{
     Error, MAX_CUMULATIVE_UR_BYTES, MAX_INGEST_ATTEMPTS, MAX_SEQUENCE_NUMBER, MAX_UNIQUE_FRAGMENTS,
-    MAX_UR_FRAGMENT_BYTES, Message, ReceiveStatus, UR_TYPE, UrFragmentEncoder, UrReassembler,
+    MAX_UR_FRAGMENT_BYTES, Message, ReceiveStatus, UrFragmentEncoder, UrMessageType, UrReassembler,
 };
 
 use crate::native_immediate_corpus::{self, NativeImmediateCase};
@@ -47,12 +47,12 @@ fn carriers() -> Result<Carriers> {
         validated.review.required_signatures.len() == 17,
         "producer fixture no longer requires 17 signatures"
     );
-    let message = Message::decode(source.request_bytes())?;
+    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), source.request_bytes())?;
     ensure!(
         message.encode()? == source.request_bytes(),
         "producer request is not canonical"
     );
-    let ur_payload = canonical_bytes_wrapper(source.request_bytes())?;
+    let ur_payload = source.request_bytes().to_vec();
 
     let (attempt_frames, attempt_source_parts) =
         first_two_primary(&message, ATTEMPT_FRAGMENT_DATA_BYTES)?;
@@ -129,25 +129,6 @@ fn carriers() -> Result<Carriers> {
     })
 }
 
-fn canonical_bytes_wrapper(envelope: &[u8]) -> Result<Vec<u8>> {
-    let mut payload = Vec::with_capacity(envelope.len() + 5);
-    match envelope.len() {
-        0..=23 => payload.push(0x40 | envelope.len() as u8),
-        24..=255 => payload.extend_from_slice(&[0x58, envelope.len() as u8]),
-        256..=65_535 => {
-            payload.push(0x59);
-            payload.extend_from_slice(&(envelope.len() as u16).to_be_bytes());
-        }
-        _ => {
-            let length = u32::try_from(envelope.len()).context("producer request is too large")?;
-            payload.push(0x5a);
-            payload.extend_from_slice(&length.to_be_bytes());
-        }
-    }
-    payload.extend_from_slice(envelope);
-    Ok(payload)
-}
-
 fn primary_frames(message: &Message, fragment_data_bytes: usize) -> Result<Vec<String>> {
     let mut encoder = UrFragmentEncoder::new(message, fragment_data_bytes)?;
     (0..encoder.fragment_count())
@@ -179,7 +160,11 @@ fn non_completing_fountain_frames(
     payload: &[u8],
     fragment_data_bytes: usize,
 ) -> Result<Vec<String>> {
-    let mut ur_encoder = ur::Encoder::new(payload, fragment_data_bytes, UR_TYPE)
+    let mut ur_encoder = ur::Encoder::new(
+        payload,
+        fragment_data_bytes,
+        UrMessageType::SignRequest.as_str(),
+    )
         .map_err(|error| anyhow::anyhow!("create upstream UR encoder: {error:?}"))?;
     let mut fountain_encoder = ur::fountain::Encoder::new(payload, fragment_data_bytes)
         .map_err(|error| anyhow::anyhow!("create upstream fountain encoder: {error:?}"))?;
@@ -494,7 +479,7 @@ fn verify_carriers(carriers: &Carriers) -> Result<()> {
     verify_recovery(&carriers.message, &carriers.ur_payload, &carriers.recovery)?;
     verify_unique_limit(&carriers.unique)?;
     verify_recovery(&carriers.message, &carriers.ur_payload, &carriers.recovery)?;
-    let mut decoded = UrReassembler::new();
+    let mut decoded = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
     ensure!(
         decoded.receive(&carriers.decoded_ascii, Duration::ZERO)
             == Err(Error::UrFragmentTooLarge(DECODED_ASCII_BYTES)),
@@ -508,7 +493,7 @@ fn verify_attempt_limit(carrier: &AlternatingCarrier) -> Result<()> {
         carrier.accepted_attempts == MAX_INGEST_ATTEMPTS,
         "attempt carrier has the wrong accepted count"
     );
-    let mut reassembler = UrReassembler::new();
+    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
     for attempt in 0..carrier.accepted_attempts {
         let result = reassembler.receive(&carrier.frames[attempt % 2], Duration::ZERO)?;
         ensure!(
@@ -536,7 +521,7 @@ fn verify_cumulative_limit(carrier: &AlternatingCarrier) -> Result<()> {
                 > MAX_CUMULATIVE_UR_BYTES,
         "cumulative carrier does not straddle the byte limit"
     );
-    let mut reassembler = UrReassembler::new();
+    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
     for attempt in 0..carrier.accepted_attempts {
         let result = reassembler.receive(&carrier.frames[attempt % 2], Duration::ZERO)?;
         ensure!(
@@ -562,7 +547,7 @@ fn verify_unique_limit(frames: &[String]) -> Result<()> {
         frames.len() == MAX_UNIQUE_FRAGMENTS + 1,
         "unique carrier has the wrong frame count"
     );
-    let mut reassembler = UrReassembler::new();
+    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
     for (index, frame) in frames[..MAX_UNIQUE_FRAGMENTS].iter().enumerate() {
         ensure!(
             matches!(
@@ -584,7 +569,7 @@ fn verify_unique_limit(frames: &[String]) -> Result<()> {
 
 fn verify_recovery(message: &Message, payload: &[u8], frames: &[String]) -> Result<()> {
     let mut upstream = ur::Decoder::default();
-    let mut bounded = UrReassembler::new();
+    let mut bounded = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
     for (index, frame) in frames.iter().enumerate() {
         upstream
             .receive(frame)

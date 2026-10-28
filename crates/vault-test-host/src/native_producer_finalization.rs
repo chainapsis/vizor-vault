@@ -313,7 +313,7 @@ fn response_signatures(
     bytes: &[u8],
 ) -> Result<Vec<ActionSignature>> {
     let fixture = validate_fixture(profile)?;
-    match (&fixture.request, Message::decode(bytes)?) {
+    match (&fixture.request, Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), bytes)?) {
         (NativeProducerRequest::Legacy(_), Message::SigningResponse(response)) => {
             Ok(response.signatures)
         }

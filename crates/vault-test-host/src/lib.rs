@@ -58,7 +58,6 @@ pub mod fixture;
 pub mod governance_app_fixture;
 pub mod independent_batch_fixture;
 pub mod intake_budget_fixture;
-pub mod linked_tex_fixture;
 pub mod multiple_recipient_fixture;
 pub mod native_immediate_corpus;
 pub mod native_producer_corpus;
@@ -75,6 +74,6 @@ pub mod ufvk_round_measurement;
 
 pub mod qr_fixture;
 pub mod receive_fixture;
+pub mod round_tex_fixture;
 pub(crate) mod schema2_review;
-pub mod transparent_operation;
 pub mod vault_fixture;

@@ -24,7 +24,7 @@ use vault_core::{
     },
 };
 use vault_protocol::{
-    AccountPairingEnvelopeV1, ActionSignature, Message, NetworkId, PoolId, SigningRequest,
+    AccountExport, ActionSignature, Message, NetworkId, PoolId, SigningRequest,
 };
 
 use crate::{
@@ -52,7 +52,7 @@ pub enum NativeCorpusCase {
 #[derive(Clone, Copy)]
 struct CorpusBytes {
     source_manifest: &'static [u8],
-    pairing: &'static [u8],
+    account_export: &'static [u8],
     compact: &'static [u8],
     original: &'static [u8],
     proven_original: &'static [u8],
@@ -71,10 +71,10 @@ macro_rules! corpus {
                 $case,
                 "/manifest.json"
             )),
-            pairing: include_bytes!(concat!(
+            account_export: include_bytes!(concat!(
                 "../../../fixtures/native-producer-roundtrip/",
                 $case,
-                "/account-pairing.cbor"
+                "/account-export.cbor"
             )),
             compact: include_bytes!(concat!(
                 "../../../fixtures/native-producer-roundtrip/",
@@ -168,8 +168,8 @@ impl NativeCorpusCase {
         }
     }
 
-    pub fn pairing_bytes(self) -> &'static [u8] {
-        self.bytes().pairing
+    pub fn account_export_bytes(self) -> &'static [u8] {
+        self.bytes().account_export
     }
     pub fn source_manifest(self) -> &'static [u8] {
         self.bytes().source_manifest
@@ -227,7 +227,7 @@ fn verify_response_signatures(
     fixture: &ValidatedNativeCorpusCase,
     response_bytes: &[u8],
 ) -> Result<Vec<ActionSignature>> {
-    let response = Message::decode(response_bytes)?;
+    let response = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), response_bytes)?;
     ensure!(
         response.encode()? == response_bytes,
         "non-canonical mobile response"
@@ -249,26 +249,22 @@ fn validate_case_with_policy(
 ) -> Result<ValidatedNativeCorpusCase> {
     let material = public_vault_material(case.network())?;
     let account = material
-        .paired_account_export()
+        .account_export()
         .map_err(|_| anyhow::anyhow!("derive public native account failed"))?;
-    let expected_pairing = material
-        .account_pairing_envelope(account)
-        .map_err(|_| anyhow::anyhow!("derive authenticated public pairing failed"))?;
-    vault_core::transparent_operation::TransparentOperationContext::from_pairing(
-        &expected_pairing,
-    )?;
-    let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(case.pairing_bytes())? else {
-        anyhow::bail!("{} pairing has the wrong message kind", case.label())
+    let expected_account = account;
+    vault_core::signing_account::SigningAccountContext::from_account_export(&expected_account)?;
+    let Message::AccountExport(captured_account) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), case.account_export_bytes())? else {
+        anyhow::bail!("{} account export has the wrong message family", case.label())
     };
     ensure!(
-        Message::AccountPairingEnvelopeV1(pairing.clone()).encode()? == case.pairing_bytes(),
-        "non-canonical pairing"
+        Message::AccountExport(captured_account.clone()).encode()? == case.account_export_bytes(),
+        "non-canonical account export"
     );
-    validate_captured_pairing_identity(case.label(), &pairing, &expected_pairing)?;
-    let context = AccountContext::from_pairing_envelope(&pairing)?;
+    validate_captured_account_identity(case.label(), &captured_account, &expected_account)?;
+    let context = AccountContext::from_account_export(&captured_account)?;
 
     ensure_compact_continuity(case)?;
-    let message = Message::decode(case.request_bytes())?;
+    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), case.request_bytes())?;
     ensure!(
         message.encode()? == case.request_bytes(),
         "non-canonical request"
@@ -283,7 +279,7 @@ fn validate_case_with_policy(
         _ => anyhow::bail!("{} request has the wrong message kind", case.label()),
     };
     validate_expected_review(case, validated.review())?;
-    let response = Message::decode(case.response_bytes())?;
+    let response = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), case.response_bytes())?;
     ensure!(
         response.encode()? == case.response_bytes(),
         "non-canonical response"
@@ -304,20 +300,20 @@ fn validate_case_with_policy(
     })
 }
 
-pub(crate) fn validate_captured_pairing_identity(
+pub(crate) fn validate_captured_account_identity(
     label: &str,
-    captured: &AccountPairingEnvelopeV1,
-    authenticated: &AccountPairingEnvelopeV1,
+    captured: &AccountExport,
+    authenticated: &AccountExport,
 ) -> Result<()> {
-    let captured = &captured.base_account;
-    let authenticated = &authenticated.base_account;
+    let captured = &captured;
+    let authenticated = &authenticated;
     ensure!(
         captured.network == authenticated.network
             && captured.account_index == authenticated.account_index
             && captured.seed_fingerprint == authenticated.seed_fingerprint
             && captured.canonical_ufvk == authenticated.canonical_ufvk
             && captured.account_commitment == authenticated.account_commitment,
-        "{label} pairing identity differs"
+        "{label} account identity differs"
     );
     Ok(())
 }
@@ -447,7 +443,7 @@ fn ensure_compact_continuity(case: NativeCorpusCase) -> Result<()> {
 }
 
 fn request_pczt(case: NativeCorpusCase) -> Result<Vec<u8>> {
-    match Message::decode(case.request_bytes())? {
+    match Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), case.request_bytes())? {
         Message::SigningRequest(request) => Ok(request.into_pczt()),
         _ => anyhow::bail!("wrong request kind"),
     }
@@ -681,20 +677,18 @@ mod tests {
     fn corpus_pairing_rejects_substituted_identity() {
         let case = NativeCorpusCase::MainnetOrdinary;
         let material = public_vault_material(case.network()).unwrap();
-        let authenticated = material
-            .account_pairing_envelope(material.paired_account_export().unwrap())
-            .unwrap();
-        let Message::AccountPairingEnvelopeV1(captured) =
-            Message::decode(case.pairing_bytes()).unwrap()
+        let authenticated = material.account_export().unwrap();
+        let Message::AccountExport(captured) =
+            Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), case.account_export_bytes()).unwrap()
         else {
-            panic!("kind-9 pairing")
+            panic!("account export")
         };
 
-        validate_captured_pairing_identity(case.label(), &captured, &authenticated).unwrap();
+        validate_captured_account_identity(case.label(), &captured, &authenticated).unwrap();
         let mut substituted = captured.as_ref().clone();
-        substituted.base_account.seed_fingerprint = vault_protocol::SeedFingerprint::new([0; 32]);
+        substituted.seed_fingerprint = vault_protocol::SeedFingerprint::new([0; 32]);
         assert!(
-            validate_captured_pairing_identity(case.label(), &substituted, &authenticated).is_err()
+            validate_captured_account_identity(case.label(), &substituted, &authenticated).is_err()
         );
     }
 
@@ -717,7 +711,7 @@ mod tests {
     fn responses_cannot_be_substituted_between_cases() {
         let left = validate_case(NativeCorpusCase::MainnetOrdinary).unwrap();
         let wrong_response =
-            Message::decode(NativeCorpusCase::MainnetSelfPayment.response_bytes()).unwrap();
+            Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), NativeCorpusCase::MainnetSelfPayment.response_bytes()).unwrap();
         let binding = match (&left.request, wrong_response) {
             (NativeCorpusRequest::Legacy(request), Message::SigningResponse(response)) => {
                 response.verify_binding(request, *left.validated.review_hash())
@@ -735,9 +729,9 @@ mod tests {
             2
         );
         let Message::SigningResponse(mut response) =
-            Message::decode(case.response_bytes()).unwrap()
+            Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), case.response_bytes()).unwrap()
         else {
-            panic!("kind-3 response")
+            panic!("sign-response family")
         };
         response.signatures[0].signature[0] ^= 1;
         let changed = Message::SigningResponse(response).encode().unwrap();

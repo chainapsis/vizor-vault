@@ -21,19 +21,16 @@ use secp256k1::{Message as SecpMessage, PublicKey, ecdsa::Signature};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use zcash_keys::keys::UnifiedFullViewingKey;
-use zcash_protocol::consensus::Network;
-
 use vault_core::{
-    AccountContext,
     native_operation::{
         CompletedSigningRound, ComputedSigningPrefix, NativeSigningRoundLimits,
         PreparedSigningRound, SigningRoundReview,
     },
     native_vault::{VaultDraft, VaultMaterial, VaultProcessViewingIdentity},
     passphrase::NativePassphrase,
+    signing_account::SigningAccountContext,
     spend_v2::{ReviewPoolV2, SpendPolicyV2, SpendReviewV2},
-    transparent_inputs::{TransparentAccountContext, validate_transparent_inputs},
+    transparent_inputs::validate_transparent_inputs,
 };
 use vault_protocol::{
     AccountCommitment, Message, NetworkId, PoolId, RequestId, ReviewHash, SigningRequest,
@@ -50,11 +47,10 @@ use vault_protocol::{
 use crate::{
     fixture::{
         SYNTHETIC_VAULT_SEED, build_independent_batch_item_for_seed_and_network,
-        txid_from_io_finalized_pczt,
+        signer_view_bytes, txid_from_io_finalized_pczt,
     },
-    linked_tex_fixture::build_owned_linked_fixture_for_seed_and_network,
     native_producer_corpus::validate_captured_pairing_identity,
-    transparent_operation::signer_view_bytes,
+    round_tex_fixture::build_owned_round_tex_fixture_for_seed_and_network,
 };
 
 pub const FIXTURE_RELATIVE_DESTINATION: &str = "crates/vault-core/tests/fixtures/signing-round-v1";
@@ -100,7 +96,7 @@ pub struct ComparisonRule {
 /// Static artifact/field contract used by generation and replay.
 pub const COMPARISON_RULES: &[ComparisonRule] = &[
     ComparisonRule {
-        artifact: "account-pairing.cbor",
+        artifact: "account-export.cbor",
         field: "complete canonical bytes",
         class: ComparisonClass::ExactBytes,
         verifier: "canonical decode and account/network binding",
@@ -275,7 +271,7 @@ struct BuiltMembers {
 struct ResponseExpectations<'a> {
     review_hashes: &'a [(u32, ReviewHash)],
     member_reviews: &'a [(u32, SpendReviewV2)],
-    pairing: &'a vault_protocol::AccountPairingEnvelopeV1,
+    pairing: &'a vault_protocol::AccountExport,
     aggregate: ReviewHash,
     prefix: [u8; 32],
 }
@@ -348,7 +344,7 @@ pub fn expected_relative_paths() -> Vec<String> {
         let base = format!("{}/{}", network_label(case.network), case.directory);
         for leaf in [
             "case.json",
-            "account-pairing.cbor",
+            "account-export.cbor",
             "manifest.cbor",
             "members/000-original.pczt",
             "members/000-signer.pczt",
@@ -442,20 +438,20 @@ pub fn compare_trees_by_static_contract(left: &Path, right: &Path) -> Result<()>
         let relative = PathBuf::from(network_label(case.network)).join(case.directory);
         let left_case = left.join(&relative);
         let right_case = right.join(&relative);
-        let left_pairing_bytes = fs::read(left_case.join("account-pairing.cbor"))?;
-        let right_pairing_bytes = fs::read(right_case.join("account-pairing.cbor"))?;
-        let Message::AccountPairingEnvelopeV1(left_pairing) = Message::decode(&left_pairing_bytes)?
+        let left_pairing_bytes = fs::read(left_case.join("account-export.cbor"))?;
+        let right_pairing_bytes = fs::read(right_case.join("account-export.cbor"))?;
+        let Message::AccountExport(left_pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &left_pairing_bytes)?
         else {
             bail!("left fixture pairing kind")
         };
-        let Message::AccountPairingEnvelopeV1(right_pairing) =
-            Message::decode(&right_pairing_bytes)?
+        let Message::AccountExport(right_pairing) =
+            Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &right_pairing_bytes)?
         else {
             bail!("right fixture pairing kind")
         };
         ensure!(
-            Message::AccountPairingEnvelopeV1(left_pairing.clone()).encode()? == left_pairing_bytes
-                && Message::AccountPairingEnvelopeV1(right_pairing.clone()).encode()?
+            Message::AccountExport(left_pairing.clone()).encode()? == left_pairing_bytes
+                && Message::AccountExport(right_pairing.clone()).encode()?
                     == right_pairing_bytes,
             "non-canonical account pairing"
         );
@@ -761,17 +757,17 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
         ),
     };
     let (identity, pairing, seed) = selected_identity(&material, hidden.as_ref())?;
-    let built = build_members(case, &seed, identity.paired_account().account_commitment())?;
+    let built = build_members(case, &seed, identity.account_export().account_commitment())?;
     let members = built.members;
     let manifest = build_manifest(case, &members, built.edge)?;
     let base = PathBuf::from(network_label(case.network)).join(case.directory);
     let case_root = root.join(&base);
     fs::create_dir_all(case_root.join("members"))?;
     fs::create_dir_all(case_root.join("rounds"))?;
-    let pairing_bytes = Message::AccountPairingEnvelopeV1(Box::new(pairing.clone())).encode()?;
+    let pairing_bytes = Message::AccountExport(pairing.clone()).encode()?;
     write_case_file(
         root,
-        &base.join("account-pairing.cbor"),
+        &base.join("account-export.cbor"),
         &pairing_bytes,
         ComparisonClass::ExactBytes,
         descriptors,
@@ -930,7 +926,7 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
         "case": case.directory,
         "network": network_label(case.network),
         "identityProfile": case.identity.label(),
-        "producer": match case.shape { CaseShape::Ordinary | CaseShape::Independent => "build_independent_batch_item_for_seed_and_network", CaseShape::OwnedTransparent => "build_owned_linked_fixture_for_seed_and_network" },
+        "producer": match case.shape { CaseShape::Ordinary | CaseShape::Independent => "build_independent_batch_item_for_seed_and_network", CaseShape::OwnedTransparent => "build_owned_round_tex_fixture_for_seed_and_network" },
         "memberCount": members.len(), "roundCount": round_count,
         "operationId": hex32(manifest.operation_id().as_bytes()),
         "accountCommitment": hex32(manifest.account_commitment().as_bytes()),
@@ -977,27 +973,21 @@ fn selected_identity(
     hidden: Option<&NativePassphrase>,
 ) -> Result<(
     VaultProcessViewingIdentity,
-    vault_protocol::AccountPairingEnvelopeV1,
+    vault_protocol::AccountExport,
     Vec<u8>,
 )> {
     match hidden {
         None => {
             let identity = material.process_viewing_identity().map_err(debug_error)?;
-            let account = material.paired_account_export().map_err(debug_error)?;
-            let pairing = material
-                .account_pairing_envelope(account)
-                .map_err(debug_error)?;
+            let pairing = material.account_export().map_err(debug_error)?;
             Ok((identity, pairing, SYNTHETIC_VAULT_SEED.to_vec()))
         }
         Some(passphrase) => {
             let identity = material
                 .process_viewing_identity_with_passphrase(passphrase)
                 .map_err(debug_error)?;
-            let account = material
-                .paired_account_export_with_passphrase(passphrase)
-                .map_err(debug_error)?;
             let pairing = material
-                .account_pairing_envelope_with_passphrase(account, passphrase)
+                .account_export_with_passphrase(passphrase)
                 .map_err(debug_error)?;
             Ok((identity, pairing, hidden_seed()))
         }
@@ -1027,7 +1017,7 @@ fn build_members(
             None,
         ),
         CaseShape::OwnedTransparent => {
-            let v = build_owned_linked_fixture_for_seed_and_network(seed, case.network)?;
+            let v = build_owned_round_tex_fixture_for_seed_and_network(seed, case.network)?;
             (
                 vec![v.funding_pczt, v.payment_pczt],
                 Some((v.ephemeral_output_index, v.payment_input_index)),
@@ -1274,12 +1264,12 @@ pub fn verify_captured_signing_round_response(
     );
     let base = root.join("testnet").join(case.directory);
     let manifest = LogicalSigningManifest::decode(&fs::read(base.join("manifest.cbor"))?)?;
-    let pairing_bytes = fs::read(base.join("account-pairing.cbor"))?;
-    let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(&pairing_bytes)? else {
+    let pairing_bytes = fs::read(base.join("account-export.cbor"))?;
+    let Message::AccountExport(pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &pairing_bytes)? else {
         bail!("fixture pairing kind");
     };
     ensure!(
-        Message::AccountPairingEnvelopeV1(pairing.clone()).encode()? == pairing_bytes,
+        Message::AccountExport(pairing.clone()).encode()? == pairing_bytes,
         "pairing canonical replay"
     );
     let material = public_material(case.network)?;
@@ -1293,7 +1283,7 @@ pub fn verify_captured_signing_round_response(
     validate_captured_pairing_identity(case.directory, &pairing, &expected_pairing)?;
     ensure!(
         manifest.network() == case.network
-            && manifest.account_commitment() == pairing.base_account.account_commitment
+            && manifest.account_commitment() == pairing.account_commitment
             && manifest.rounds().len() == count,
         "fixture manifest identity"
     );
@@ -1422,7 +1412,7 @@ fn verify_transparent_signatures(
     request: &SigningRoundRequest,
     child: &vault_protocol::signing_round::SigningRoundResponseItem,
     live_review: &SpendReviewV2,
-    pairing: &vault_protocol::AccountPairingEnvelopeV1,
+    pairing: &vault_protocol::AccountExport,
 ) -> Result<()> {
     let req = child_request(request, child.global_ordinal())?;
     ensure!(
@@ -1438,8 +1428,13 @@ fn verify_transparent_signatures(
         *txid_from_io_finalized_pczt(original.clone())?.as_ref() == live_review.effect_hash,
         "transparent original effect binding"
     );
-    let context = transparent_context(pairing)?;
-    let reviewed = validate_transparent_inputs(request.network(), &pczt, &context, 64)?;
+    let context = signing_context(pairing)?;
+    let reviewed = validate_transparent_inputs(
+        request.network(),
+        &pczt,
+        context.transparent_context(),
+        64,
+    )?;
     ensure!(
         reviewed == live_review.transparent_inputs,
         "selected pairing transparent facts"
@@ -1641,28 +1636,8 @@ fn verify_shielded_signatures(
     Ok(())
 }
 
-fn transparent_context(
-    pairing: &vault_protocol::AccountPairingEnvelopeV1,
-) -> Result<TransparentAccountContext> {
-    let ordinary = AccountContext::from_pairing_envelope(pairing)?;
-    let params = match pairing.base_account.network {
-        NetworkId::Mainnet => Network::MainNetwork,
-        NetworkId::Testnet => Network::TestNetwork,
-    };
-    let decoded = UnifiedFullViewingKey::decode(&params, &pairing.base_account.canonical_ufvk)
-        .map_err(|error| anyhow::anyhow!("paired UFVK: {error}"))?;
-    let transparent: [u8; 65] = decoded
-        .transparent()
-        .context("paired transparent account key")?
-        .serialize()
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("paired transparent account key length"))?;
-    Ok(TransparentAccountContext::new(
-        &ordinary,
-        pairing.base_account.account_index,
-        *pairing.base_account.seed_fingerprint.as_bytes(),
-        transparent,
-    )?)
+fn signing_context(pairing: &vault_protocol::AccountExport) -> Result<SigningAccountContext> {
+    Ok(SigningAccountContext::from_account_export(pairing)?)
 }
 
 fn child_request(request: &SigningRoundRequest, ordinal: u32) -> Result<&SigningRequest> {
@@ -1733,12 +1708,12 @@ fn replay_cases(root: &Path) -> Result<()> {
             manifest.encode()? == manifest_bytes,
             "manifest canonical replay"
         );
-        let pairing_bytes = fs::read(base.join("account-pairing.cbor"))?;
-        let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(&pairing_bytes)? else {
+        let pairing_bytes = fs::read(base.join("account-export.cbor"))?;
+        let Message::AccountExport(pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &pairing_bytes)? else {
             bail!("fixture pairing kind");
         };
         ensure!(
-            Message::AccountPairingEnvelopeV1(pairing.clone()).encode()? == pairing_bytes,
+            Message::AccountExport(pairing.clone()).encode()? == pairing_bytes,
             "pairing canonical replay"
         );
         let material = public_material(case.network)?;
@@ -1759,7 +1734,7 @@ fn replay_cases(root: &Path) -> Result<()> {
         ensure!(
             manifest.operation_id() == LogicalOperationId::new(id_bytes(case, 0, b"operation"))
                 && manifest.network() == case.network
-                && manifest.account_commitment() == pairing.base_account.account_commitment
+                && manifest.account_commitment() == pairing.account_commitment
                 && manifest.rounds().len() == count
                 && manifest.rounds().iter().enumerate().all(|(index, round)| {
                     round.round_index() == index as u32
@@ -1936,7 +1911,7 @@ fn replay_cases(root: &Path) -> Result<()> {
             "case": case.directory,
             "network": network_label(case.network),
             "identityProfile": case.identity.label(),
-            "producer": match case.shape { CaseShape::Ordinary | CaseShape::Independent => "build_independent_batch_item_for_seed_and_network", CaseShape::OwnedTransparent => "build_owned_linked_fixture_for_seed_and_network" },
+            "producer": match case.shape { CaseShape::Ordinary | CaseShape::Independent => "build_independent_batch_item_for_seed_and_network", CaseShape::OwnedTransparent => "build_owned_round_tex_fixture_for_seed_and_network" },
             "memberCount": count,
             "roundCount": count,
             "operationId": hex32(manifest.operation_id().as_bytes()),
@@ -2011,7 +1986,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 fn comparison_class_for_path(path: &str) -> Result<ComparisonClass> {
     let leaf = path.rsplit('/').next().context("artifact leaf")?;
     Ok(match leaf {
-        "account-pairing.cbor" => ComparisonClass::ExactBytes,
+        "account-export.cbor" => ComparisonClass::ExactBytes,
         "manifest.cbor" | "case.json" | "provenance.json" | "SHA256SUMS" => {
             ComparisonClass::RandomizedBoundAndVerified
         }

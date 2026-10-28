@@ -32,10 +32,10 @@ use vault_core::{
     native_vault::VaultDraft,
     signing_round_verification::{self as rounds, SigningRoundLimits},
     spend_v2::{SpendPolicyV2, preflight_spend_v2},
-    transparent_operation::TransparentOperationContext,
+    signing_account::SigningAccountContext,
 };
 use vault_protocol::{
-    AccountExport, AccountPairingEnvelopeV1, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES,
+    AccountExport, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES,
     MAX_SEQUENCE_NUMBER, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS,
     MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES, MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS,
     MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
@@ -130,13 +130,13 @@ pub struct GeneratedShape {
 }
 
 pub struct GeneratedMeasurement {
-    pairing: AccountPairingEnvelopeV1,
+    pairing: AccountExport,
     target: GeneratedShape,
     comparative: GeneratedShape,
 }
 
 pub(crate) struct PublicSourcePartRound {
-    pub pairing: AccountPairingEnvelopeV1,
+    pub pairing: AccountExport,
     pub request: SigningRoundRequest,
     pub review_oracle: serde_json::Value,
     pub member_count: usize,
@@ -160,16 +160,14 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
         .confirm(&answers)
         .map_err(|error| anyhow::anyhow!("confirm public reference wallet: {error:?}"))?;
     let reference_account = material
-        .paired_account_export()
+        .account_export()
         .map_err(|error| anyhow::anyhow!("export public reference account: {error:?}"))?;
     // Generate current public pairing bytes instead of treating a historical
     // corpus advertisement as the current app's full immutable identity.
-    let pairing = material
-        .account_pairing_envelope(reference_account)
-        .map_err(|error| anyhow::anyhow!("pair public reference account: {error:?}"))?;
-    let message = Message::AccountPairingEnvelopeV1(Box::new(pairing.clone()));
+    let pairing = reference_account;
+    let message = Message::AccountExport(pairing.clone());
     let bytes = message.encode()?;
-    let decoded = Message::decode(&bytes)?;
+    let decoded = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &bytes)?;
     ensure!(
         decoded == message && decoded.encode()? == bytes,
         "public source-part pairing is not canonical"
@@ -203,14 +201,14 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
 }
 
 fn source_part_review_oracle(
-    pairing: &AccountPairingEnvelopeV1,
+    pairing: &AccountExport,
     shape: &GeneratedShape,
 ) -> Result<serde_json::Value> {
-    let context = TransparentOperationContext::from_pairing(pairing)
+    let context = SigningAccountContext::from_account_export(pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
     let prepared = rounds::prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(pairing.base_account.network),
+        SpendPolicyV2::provisional(pairing.network),
         shape.request.clone(),
         limits(),
     )
@@ -310,10 +308,10 @@ fn pool_name(pool: PoolId) -> &'static str {
     }
 }
 
-pub fn read_private_pairing(
+pub fn read_private_account_export(
     path: &Path,
     expected_network: NetworkId,
-) -> Result<AccountPairingEnvelopeV1> {
+) -> Result<AccountExport> {
     let metadata = fs::symlink_metadata(path).context("read account input metadata")?;
     ensure!(
         metadata.file_type().is_file(),
@@ -341,26 +339,25 @@ pub fn read_private_pairing(
     );
     let message = decode_account_input(&bytes, expected_network)?;
     let pairing = match message {
-        Message::AccountExport(account) => AccountPairingEnvelopeV1::new(account)?,
-        Message::AccountPairingEnvelopeV1(pairing) => *pairing,
-        _ => bail!("account input must contain a canonical account export or pairing envelope"),
+        Message::AccountExport(account) => account,
+        _ => bail!("account input must contain a canonical account export"),
     };
     ensure!(
-        pairing.base_account.network == expected_network,
+        pairing.network == expected_network,
         "account input network mismatch"
     );
-    let canonical = Message::AccountPairingEnvelopeV1(Box::new(pairing.clone())).encode()?;
+    let canonical = Message::AccountExport(pairing.clone()).encode()?;
     ensure!(
-        Message::decode(&canonical)?.encode()? == canonical,
-        "account pairing is not canonical"
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &canonical)?.encode()? == canonical,
+        "account export is not canonical"
     );
-    TransparentOperationContext::from_pairing(&pairing)
-        .map_err(|error| anyhow::anyhow!("account pairing context: {error:?}"))?;
+    SigningAccountContext::from_account_export(&pairing)
+        .map_err(|error| anyhow::anyhow!("account export context: {error:?}"))?;
     Ok(pairing)
 }
 
 fn decode_account_input(bytes: &[u8], expected_network: NetworkId) -> Result<Message> {
-    if let Ok(message) = Message::decode(bytes) {
+    if let Ok(message) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), bytes) {
         ensure!(message.encode()? == bytes, "account CBOR is not canonical");
         return Ok(message);
     }
@@ -388,7 +385,7 @@ fn decode_account_input(bytes: &[u8], expected_network: NetworkId) -> Result<Mes
             .collect()
     };
     ensure!(!frames.is_empty(), "account QR input is empty");
-    let mut reassembler = UrReassembler::new();
+    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::Account);
     for (index, frame) in frames.iter().enumerate() {
         match reassembler.receive(frame, Duration::from_millis(index as u64))? {
             vault_protocol::ReceiveStatus::Incomplete { .. }
@@ -399,7 +396,7 @@ fn decode_account_input(bytes: &[u8], expected_network: NetworkId) -> Result<Mes
     bail!("account QR input did not complete")
 }
 
-pub fn generate(pairing: AccountPairingEnvelopeV1) -> Result<GeneratedMeasurement> {
+pub fn generate(pairing: AccountExport) -> Result<GeneratedMeasurement> {
     let target = build_target(&pairing)?;
     let comparative = build_shape(
         &pairing,
@@ -421,7 +418,7 @@ pub fn generate(pairing: AccountPairingEnvelopeV1) -> Result<GeneratedMeasuremen
     })
 }
 
-fn build_target(pairing: &AccountPairingEnvelopeV1) -> Result<GeneratedShape> {
+fn build_target(pairing: &AccountExport) -> Result<GeneratedShape> {
     let requested_counts = (0..TARGET_MEMBERS)
         .map(|index| if index < 16 { 3 } else { 2 })
         .collect::<Vec<_>>();
@@ -437,7 +434,7 @@ fn build_target(pairing: &AccountPairingEnvelopeV1) -> Result<GeneratedShape> {
 }
 
 fn build_shape(
-    pairing: &AccountPairingEnvelopeV1,
+    pairing: &AccountExport,
     name: &str,
     members: usize,
     counts: Vec<usize>,
@@ -462,7 +459,7 @@ fn build_shape(
 }
 
 fn build_shape_from_variants(
-    pairing: &AccountPairingEnvelopeV1,
+    pairing: &AccountExport,
     name: &str,
     variants: &[BTreeMap<usize, Member>],
     counts: Vec<usize>,
@@ -496,8 +493,8 @@ fn build_shape_from_variants(
         .collect::<Vec<_>>();
     let manifest = LogicalSigningManifest::new(
         operation_id(name),
-        pairing.base_account.network,
-        pairing.base_account.account_commitment,
+        pairing.network,
+        pairing.account_commitment,
         children,
         vec![LogicalManifestRound::new(0, 0, members.len() as u32)],
         vec![],
@@ -517,11 +514,11 @@ fn build_shape_from_variants(
         request_bytes.len() <= MAX_ENVELOPE_BYTES,
         "request envelope exceeds protocol limit"
     );
-    let context = TransparentOperationContext::from_pairing(pairing)
+    let context = SigningAccountContext::from_account_export(pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
     let prepared = rounds::prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(pairing.base_account.network),
+        SpendPolicyV2::provisional(pairing.network),
         request.clone(),
         limits(),
     )
@@ -564,7 +561,7 @@ fn build_shape_from_variants(
 }
 
 fn build_member(
-    pairing: &AccountPairingEnvelopeV1,
+    pairing: &AccountExport,
     ordinal: usize,
     signature_count: usize,
 ) -> Result<Member> {
@@ -572,9 +569,9 @@ fn build_member(
         (1..=3).contains(&signature_count),
         "unsupported measurement signature count"
     );
-    let network = pairing.base_account.network;
+    let network = pairing.network;
     let params = network_params(network);
-    let ufvk = UnifiedFullViewingKey::decode(&params, &pairing.base_account.canonical_ufvk)
+    let ufvk = UnifiedFullViewingKey::decode(&params, &pairing.canonical_ufvk)
         .map_err(|error| anyhow::anyhow!("decode account UFVK: {error}"))?;
     let fvk = ufvk
         .orchard()
@@ -809,10 +806,10 @@ fn build_member(
     let request = SigningRequest::new(
         request_id(ordinal, signature_count),
         network,
-        pairing.base_account.account_commitment,
+        pairing.account_commitment,
         signer.clone(),
     )?;
-    let account = AccountContext::from_pairing_envelope(pairing)?;
+    let account = AccountContext::from_account_export(pairing)?;
     let validated = preflight_spend_v2(SpendPolicyV2::provisional(network), request.clone())?
         .validate(&account)?;
     ensure!(
@@ -903,8 +900,8 @@ pub fn write_measurement(measurement: &GeneratedMeasurement, destination: &Path)
     create_private_directory(destination)?;
     let result = (|| {
         write_private(
-            destination.join("account-pairing.cbor"),
-            &Message::AccountPairingEnvelopeV1(Box::new(measurement.pairing.clone())).encode()?,
+            destination.join("account-export.cbor"),
+            &Message::AccountExport(measurement.pairing.clone()).encode()?,
         )?;
         write_shape(destination, &measurement.target)?;
         write_shape(destination, &measurement.comparative)?;
@@ -981,11 +978,11 @@ pub fn verify_response_capture(
     );
     let frames: Vec<String> = serde_json::from_slice(&read_bounded(frames_path, 512 * 1024)?)?;
     let response_bytes = reassemble_response(&frames)?;
-    let context = TransparentOperationContext::from_pairing(&pairing)
+    let context = SigningAccountContext::from_account_export(&pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
     let prepared = rounds::prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(pairing.base_account.network),
+        SpendPolicyV2::provisional(pairing.network),
         request.clone(),
         limits(),
     )
@@ -1113,14 +1110,14 @@ fn reassemble_response(frames: &[String]) -> Result<Vec<u8>> {
 #[cfg(test)]
 fn build_signed_test_response(
     shape: &GeneratedShape,
-    pairing: &AccountPairingEnvelopeV1,
+    pairing: &AccountExport,
     seed: &[u8],
 ) -> Result<SigningRoundResponse> {
-    let context = TransparentOperationContext::from_pairing(pairing)
+    let context = SigningAccountContext::from_account_export(pairing)
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
     let prepared = rounds::prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(pairing.base_account.network),
+        SpendPolicyV2::provisional(pairing.network),
         shape.request.clone(),
         limits(),
     )
@@ -1146,11 +1143,11 @@ fn build_signed_test_response(
             Ok((ordinal, locations))
         })
         .collect::<Result<Vec<_>>>()?;
-    let params = network_params(pairing.base_account.network);
+    let params = network_params(pairing.network);
     let sk = orchard::keys::SpendingKey::from_zip32_seed(
         seed,
         params.network_type().coin_type(),
-        zip32::AccountId::try_from(pairing.base_account.account_index)
+        zip32::AccountId::try_from(pairing.account_index)
             .map_err(|_| anyhow::anyhow!("test response account index"))?,
     )
     .map_err(|_| anyhow::anyhow!("derive public test signer"))?;
@@ -1207,13 +1204,13 @@ fn build_signed_test_response(
     )?)
 }
 
-fn read_pairing(root: &Path) -> Result<AccountPairingEnvelopeV1> {
-    let bytes = read_bounded(&root.join("account-pairing.cbor"), 16 * 1024)?;
-    let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(&bytes)? else {
+fn read_pairing(root: &Path) -> Result<AccountExport> {
+    let bytes = read_bounded(&root.join("account-export.cbor"), 16 * 1024)?;
+    let Message::AccountExport(pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &bytes)? else {
         bail!("measurement pairing file has wrong message kind")
     };
     ensure!(
-        Message::AccountPairingEnvelopeV1(pairing.clone()).encode()? == bytes,
+        Message::AccountExport(pairing.clone()).encode()? == bytes,
         "measurement pairing is not canonical"
     );
     Ok(*pairing)
@@ -1310,11 +1307,11 @@ mod tests {
     use super::*;
     use crate::fixture::SYNTHETIC_VAULT_SEED;
 
-    fn public_mainnet_pairing() -> AccountPairingEnvelopeV1 {
+    fn public_mainnet_pairing() -> AccountExport {
         let bytes = include_bytes!(
-            "../../vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/account-pairing.cbor"
+            "../../vault-core/tests/fixtures/signing-round-v1/mainnet/base-ordinary-ironwood/account-export.cbor"
         );
-        let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(bytes).unwrap() else {
+        let Message::AccountExport(pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), bytes).unwrap() else {
             panic!("public pairing kind")
         };
         *pairing
@@ -1330,10 +1327,10 @@ mod tests {
     #[test]
     fn source_part_round_uses_the_public_testnet_reference_pairing_and_payment_oracle() {
         let source = public_testnet_source_part_round().unwrap();
-        assert_eq!(source.pairing.base_account.network, NetworkId::Testnet);
-        assert_eq!(source.pairing.base_account.account_index, 0);
+        assert_eq!(source.pairing.network, NetworkId::Testnet);
+        assert_eq!(source.pairing.account_index, 0);
         assert_eq!(
-            hex::encode(source.pairing.base_account.account_commitment.as_bytes()),
+            hex::encode(source.pairing.account_commitment.as_bytes()),
             "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
         );
         assert_eq!(source.member_count, 39);
@@ -1492,37 +1489,37 @@ mod tests {
     #[test]
     fn private_account_input_rejects_network_permissions_and_corruption() {
         let pairing = public_mainnet_pairing();
-        let bytes = Message::AccountPairingEnvelopeV1(Box::new(pairing))
+        let bytes = Message::AccountExport(pairing)
             .encode()
             .unwrap();
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("pairing.cbor");
         fs::write(&path, &bytes).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(read_private_pairing(&path, NetworkId::Mainnet).is_ok());
-        assert!(read_private_pairing(&path, NetworkId::Testnet).is_err());
+        assert!(read_private_account_export(&path, NetworkId::Mainnet).is_ok());
+        assert!(read_private_account_export(&path, NetworkId::Testnet).is_err());
 
         let raw_path = temp.path().join("account.ufvk");
         fs::write(
             &raw_path,
-            public_mainnet_pairing().base_account.canonical_ufvk,
+            public_mainnet_pairing().canonical_ufvk,
         )
         .unwrap();
         fs::set_permissions(&raw_path, fs::Permissions::from_mode(0o600)).unwrap();
-        let raw = read_private_pairing(&raw_path, NetworkId::Mainnet).unwrap();
+        let raw = read_private_account_export(&raw_path, NetworkId::Mainnet).unwrap();
         assert_eq!(
-            raw.base_account.account_commitment,
-            public_mainnet_pairing().base_account.account_commitment
+            raw.account_commitment,
+            public_mainnet_pairing().account_commitment
         );
-        assert_eq!(raw.base_account.account_index, 0);
+        assert_eq!(raw.account_index, 0);
 
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(read_private_pairing(&path, NetworkId::Mainnet).is_err());
+        assert!(read_private_account_export(&path, NetworkId::Mainnet).is_err());
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let mut corrupted = bytes;
         let last = corrupted.len() - 1;
         corrupted[last] ^= 1;
         fs::write(&path, corrupted).unwrap();
-        assert!(read_private_pairing(&path, NetworkId::Mainnet).is_err());
+        assert!(read_private_account_export(&path, NetworkId::Mainnet).is_err());
     }
 }

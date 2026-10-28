@@ -80,17 +80,17 @@ fn public_native_vault_fixture_matches_account_and_finalizes_its_original_pczt()
     )
     .unwrap();
     let Message::AccountExport(account) =
-        Message::decode(&fs::read(destination.join("account-export.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &fs::read(destination.join("account-export.cbor")).unwrap()).unwrap()
     else {
         panic!("account export")
     };
     let Message::SigningRequest(request) =
-        Message::decode(&fs::read(destination.join("request.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &fs::read(destination.join("request.cbor")).unwrap()).unwrap()
     else {
         panic!("signing request")
     };
     let Message::SigningResponse(response) =
-        Message::decode(&fs::read(destination.join("response.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), &fs::read(destination.join("response.cbor")).unwrap()).unwrap()
     else {
         panic!("signing response")
     };
@@ -123,7 +123,7 @@ fn public_native_vault_fixture_matches_account_and_finalizes_its_original_pczt()
     let frames: serde_json::Value =
         serde_json::from_slice(&fs::read(destination.join("request-frames.json")).unwrap())
             .unwrap();
-    let mut receiver = UrReassembler::new();
+    let mut receiver = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
     let mut decoded = None;
     for frame in frames["frames"].as_array().unwrap() {
         if let vault_protocol::ReceiveStatus::Complete(message) = receiver
@@ -146,7 +146,7 @@ fn dynamic_verifier_binds_runtime_shaped_signed_and_proven_checkpoints() {
     write_public_native_vault_fixture(&destination).unwrap();
     let request_path = write_runtime_request_envelope(&destination, &destination);
     let Message::SigningResponse(response) =
-        Message::decode(&fs::read(destination.join("response.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), &fs::read(destination.join("response.cbor")).unwrap()).unwrap()
     else {
         panic!("signing response")
     };
@@ -213,7 +213,7 @@ fn dynamic_verifier_binds_runtime_shaped_signed_and_proven_checkpoints() {
 
     let parsed_request =
         Pczt::parse(
-            &match Message::decode(&fs::read(destination.join("request.cbor")).unwrap()).unwrap() {
+            &match Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &fs::read(destination.join("request.cbor")).unwrap()).unwrap() {
                 Message::SigningRequest(request) => request.pczt().to_vec(),
                 _ => panic!("signing request"),
             },
@@ -295,7 +295,7 @@ fn dynamic_verifier_binds_runtime_shaped_signed_and_proven_checkpoints() {
     );
 
     let Message::AccountExport(account) =
-        Message::decode(&fs::read(destination.join("account-export.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &fs::read(destination.join("account-export.cbor")).unwrap()).unwrap()
     else {
         panic!("account export")
     };

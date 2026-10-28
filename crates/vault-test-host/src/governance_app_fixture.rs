@@ -11,17 +11,17 @@ use vault_core::{
     native_vault::{VaultDraft, VaultMaterial},
     signing_round_verification::{self as rounds, SigningPurpose},
     spend_v2::SpendPolicyV2,
-    transparent_operation::TransparentOperationContext,
+    signing_account::SigningAccountContext,
 };
 use vault_protocol::{
-    Message, UrFragmentEncoder,
+    Message, UrFragmentEncoder, UrMessageType,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
     },
 };
 
 use crate::{
-    native_producer_corpus::validate_captured_pairing_identity,
+    native_producer_corpus::validate_captured_account_identity,
     signing_round_verification_fixture::CapturedSigningRoundVerification,
 };
 
@@ -53,7 +53,7 @@ fn material(f: &fixtures::Fixture) -> Result<VaultMaterial> {
     words[23] = 102;
     VaultDraft::restore_for_network(
         &words,
-        fixtures::paired(f).paired_account().base_account.network,
+        fixtures::paired(f).account_export().network,
     )
     .and_then(VaultDraft::complete_restore)
     .map_err(|error| anyhow::anyhow!("public voting restoration: {error:?}"))
@@ -96,19 +96,16 @@ fn verify_source() -> Result<()> {
             "producer signature inventory"
         );
         let material = material(f)?;
-        let base = material.paired_account_export().map_err(debug_error)?;
-        let authenticated_pairing = material
-            .account_pairing_envelope(base)
-            .map_err(debug_error)?;
-        let Message::AccountPairingEnvelopeV1(captured_pairing) = Message::decode(f.pairing)?
+        let authenticated_pairing = material.account_export().map_err(debug_error)?;
+        let Message::AccountExport(captured_pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), f.pairing)?
         else {
             anyhow::bail!("recoverable pairing has the wrong message kind")
         };
         ensure!(
-            Message::AccountPairingEnvelopeV1(captured_pairing.clone()).encode()? == f.pairing,
+            Message::AccountExport(captured_pairing.clone()).encode()? == f.pairing,
             "recoverable pairing is not canonical"
         );
-        validate_captured_pairing_identity(
+        validate_captured_account_identity(
             "recoverable voting",
             &captured_pairing,
             &authenticated_pairing,
@@ -200,7 +197,7 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
         fs::create_dir(&target)?;
         fs::create_dir(target.join("rounds"))?;
         for (name, bytes) in [
-            ("account-pairing.cbor", f.pairing.to_vec()),
+            ("account-export.cbor", f.pairing.to_vec()),
             (
                 "manifest.cbor",
                 request
@@ -221,6 +218,7 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
                 "rounds/000-request-frames.json",
                 serde_json::to_vec_pretty(&json!({
                     "schema": "seal.signing-round-app-e2e-frames.v1", "message": "SigningRoundRequest",
+                    "urType": UrMessageType::RoundRequest.as_str(),
                     "fragmentDataBytes": 200, "frames": frames,
                 }))?,
             ),
@@ -463,7 +461,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../vault-core/tests/fixtures/signing-round-v1/testnet");
         let ordinary = root.join("base-ordinary-ironwood");
-        let pairing = fs::read(ordinary.join("account-pairing.cbor")).unwrap();
+        let pairing = fs::read(ordinary.join("account-export.cbor")).unwrap();
         let request = fs::read(ordinary.join("rounds/000-request.cbor")).unwrap();
         let response = fs::read(ordinary.join("rounds/000-response.cbor")).unwrap();
         let original = fs::read(ordinary.join("members/000-original.pczt")).unwrap();

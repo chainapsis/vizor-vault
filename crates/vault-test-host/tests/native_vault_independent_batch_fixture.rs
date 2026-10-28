@@ -17,17 +17,17 @@ fn public_native_vault_batch_finalizes_every_original_pczt_as_one_complete_set()
     write_public_native_vault_batch_fixture(&destination).unwrap();
 
     let Message::AccountExport(account) =
-        Message::decode(&fs::read(destination.join("account-export.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &fs::read(destination.join("account-export.cbor")).unwrap()).unwrap()
     else {
         panic!("account export")
     };
     let Message::IndependentBatchRequest(request) =
-        Message::decode(&fs::read(destination.join("request.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchRequest.as_str(), &fs::read(destination.join("request.cbor")).unwrap()).unwrap()
     else {
         panic!("independent batch request")
     };
     let Message::IndependentBatchResponse(response) =
-        Message::decode(&fs::read(destination.join("response.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchResponse.as_str(), &fs::read(destination.join("response.cbor")).unwrap()).unwrap()
     else {
         panic!("independent batch response")
     };
@@ -65,7 +65,7 @@ fn public_native_vault_batch_finalizes_every_original_pczt_as_one_complete_set()
     let frames: serde_json::Value =
         serde_json::from_slice(&fs::read(destination.join("request-frames.json")).unwrap())
             .unwrap();
-    let mut receiver = UrReassembler::new();
+    let mut receiver = UrReassembler::new_for(vault_protocol::UrMessageType::BatchRequest);
     let mut decoded = None;
     for frame in frames["frames"].as_array().unwrap() {
         if let ReceiveStatus::Complete(message) = receiver

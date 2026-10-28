@@ -21,7 +21,9 @@ fn fixture_dir() -> PathBuf {
 }
 
 fn ur_roundtrip(message: Message) -> Message {
-    let mut reassembler = UrReassembler::new();
+    let mut reassembler = UrReassembler::new_for(
+        vault_protocol::UrMessageType::from_ur_type(message.ur_type()),
+    );
     let mut completed = None;
     for (index, fragment) in encode_ur_fragments(&message)
         .unwrap()
@@ -46,14 +48,14 @@ fn decoded_account_request_response() -> (
 ) {
     let directory = fixture_dir();
     let Message::AccountExport(account) =
-        Message::decode(&fs::read(directory.join("account-export.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &fs::read(directory.join("account-export.cbor")).unwrap()).unwrap()
     else {
         panic!("wrong account artifact kind")
     };
     let request =
-        ur_roundtrip(Message::decode(&fs::read(directory.join("request.cbor")).unwrap()).unwrap());
+        ur_roundtrip(Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &fs::read(directory.join("request.cbor")).unwrap()).unwrap());
     let response =
-        ur_roundtrip(Message::decode(&fs::read(directory.join("response.cbor")).unwrap()).unwrap());
+        ur_roundtrip(Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), &fs::read(directory.join("response.cbor")).unwrap()).unwrap());
     let Message::SigningRequest(request) = request else {
         panic!("wrong request artifact kind")
     };
@@ -140,7 +142,8 @@ fn frozen_positive_and_negative_core_vectors_replay_at_recorded_stages() {
         .iter()
         .find(|vector| vector["name"] == "incorrect-request-digest")
         .unwrap();
-    let malformed_error = Message::decode(
+    let malformed_error = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignRequest.as_str(),
         &fs::read(directory.join(malformed["malformed_request_artifact"].as_str().unwrap()))
             .unwrap(),
     )
@@ -153,7 +156,8 @@ fn frozen_positive_and_negative_core_vectors_replay_at_recorded_stages() {
     );
 
     let positive = &manifest["positive_vectors"][0];
-    let Message::SigningRequest(metadata_request) = Message::decode(
+    let Message::SigningRequest(metadata_request) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignRequest.as_str(),
         &fs::read(directory.join(positive["request_artifact"].as_str().unwrap())).unwrap(),
     )
     .unwrap() else {
@@ -178,7 +182,7 @@ fn frozen_positive_and_negative_core_vectors_replay_at_recorded_stages() {
             continue;
         };
         let Message::SigningRequest(request) =
-            Message::decode(&fs::read(directory.join(request_artifact)).unwrap()).unwrap()
+            Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &fs::read(directory.join(request_artifact)).unwrap()).unwrap()
         else {
             panic!("wrong negative request artifact kind")
         };
@@ -208,12 +212,13 @@ fn frozen_adversarial_response_wires_fail_at_recorded_host_stages() {
             continue;
         };
         let Message::SigningResponse(adversarial) =
-            Message::decode(&fs::read(directory.join(wire_artifact)).unwrap()).unwrap()
+            Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), &fs::read(directory.join(wire_artifact)).unwrap()).unwrap()
         else {
             panic!("wrong adversarial response artifact kind")
         };
         if vector["name"] == "foreign-request-signature-response" {
-            let Message::SigningRequest(source_request) = Message::decode(
+            let Message::SigningRequest(source_request) = Message::decode_for_ur_type(
+                vault_protocol::UrMessageType::SignRequest.as_str(),
                 &fs::read(directory.join(vector["source_request_artifact"].as_str().unwrap()))
                     .unwrap(),
             )

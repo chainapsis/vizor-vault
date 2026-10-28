@@ -4,6 +4,7 @@ use vault_core::{
     native_operation::{NativeSpendOperation, SpendReviewBinding},
     native_vault::{VaultDraft, VaultError, VaultMaterial},
     passphrase::NativePassphrase,
+    signing_account::SigningAccountContext,
     spend_v2::{SpendPolicyV2, SpendScopeV2, validate_spend_v2},
 };
 use vault_protocol::{NetworkId, RequestId, ReviewHash, SigningRequest};
@@ -34,10 +35,11 @@ fn operation(
     let view = material
         .process_viewing_identity_with_passphrase(passphrase)
         .unwrap();
+    let account = SigningAccountContext::from_account_export(view.account_export()).unwrap();
     let validated = validate_spend_v2(
         SpendPolicyV2::provisional(request.network),
         request,
-        view.legacy_account(),
+        account.account_context(),
         SpendScopeV2::Single,
     )
     .unwrap();

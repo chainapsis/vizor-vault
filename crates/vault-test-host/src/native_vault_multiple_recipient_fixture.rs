@@ -165,17 +165,17 @@ pub fn write_public_native_vault_fixture(destination: &Path) -> Result<()> {
 /// Independently verifies a captured mobile response against one exact fixture.
 pub fn verify_captured_response(fixture_directory: &Path, response_path: &Path) -> Result<()> {
     let Message::AccountExport(account) =
-        Message::decode(&fs::read(fixture_directory.join("account-export.cbor"))?)?
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &fs::read(fixture_directory.join("account-export.cbor"))?)?
     else {
         anyhow::bail!("fixture account export is invalid")
     };
     let Message::SigningRequest(request) =
-        Message::decode(&fs::read(fixture_directory.join("request.cbor"))?)?
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &fs::read(fixture_directory.join("request.cbor"))?)?
     else {
         anyhow::bail!("fixture request is invalid")
     };
     let response_bytes = read_captured_response(response_path)?;
-    let Message::SigningResponse(response) = Message::decode(&response_bytes)? else {
+    let Message::SigningResponse(response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), &response_bytes)? else {
         anyhow::bail!("captured message is not a signing response")
     };
     let context = AccountContext::from_ufvk(
@@ -219,7 +219,7 @@ pub fn verify_dynamic_captured_response(
     response_path: &Path,
 ) -> Result<serde_json::Value> {
     let account_bytes = read_bounded(account_path, MAX_ACCOUNT_EXPORT_BYTES, "account export")?;
-    let Message::AccountExport(account) = Message::decode(&account_bytes)? else {
+    let Message::AccountExport(account) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &account_bytes)? else {
         anyhow::bail!("captured account export is invalid")
     };
     let request_bytes = read_bounded(
@@ -259,7 +259,7 @@ pub fn verify_dynamic_captured_response(
         (1..=128).contains(&frames.len()),
         "captured request frame count is invalid"
     );
-    let mut reassembler = UrReassembler::new();
+    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
     let mut request_message = None;
     for (index, frame) in frames.iter().enumerate() {
         let frame = frame
@@ -278,7 +278,7 @@ pub fn verify_dynamic_captured_response(
         anyhow::bail!("captured request is incomplete or has the wrong message kind")
     };
     let response_bytes = read_captured_response(response_path)?;
-    let Message::SigningResponse(response) = Message::decode(&response_bytes)? else {
+    let Message::SigningResponse(response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), &response_bytes)? else {
         anyhow::bail!("captured message is not a signing response")
     };
     let context = AccountContext::from_ufvk(

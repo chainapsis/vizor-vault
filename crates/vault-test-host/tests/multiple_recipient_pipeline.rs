@@ -204,17 +204,17 @@ fn public_maximum_cap_vector_replays_through_core_and_original_pczt_verification
     }
 
     let Message::AccountExport(account) =
-        Message::decode(&fs::read(directory.join("account-export.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &fs::read(directory.join("account-export.cbor")).unwrap()).unwrap()
     else {
         panic!("wrong account artifact kind")
     };
     let Message::SigningRequest(request) =
-        Message::decode(&fs::read(directory.join("request.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &fs::read(directory.join("request.cbor")).unwrap()).unwrap()
     else {
         panic!("wrong request artifact kind")
     };
     let Message::SigningResponse(response) =
-        Message::decode(&fs::read(directory.join("response.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), &fs::read(directory.join("response.cbor")).unwrap()).unwrap()
     else {
         panic!("wrong response artifact kind")
     };

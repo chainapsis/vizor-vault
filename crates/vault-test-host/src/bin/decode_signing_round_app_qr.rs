@@ -18,7 +18,7 @@ use sha2::{Digest as _, Sha256};
 use vault_core::AccountContext;
 use vault_protocol::{
     MAX_CUMULATIVE_UR_BYTES, MAX_FRAGMENT_COUNT, MAX_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES,
-    Message, ReceiveStatus, UrReassembler,
+    Message, ReceiveStatus, UrMessageType, UrReassembler,
     signing_round::{
         SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
         SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
@@ -52,6 +52,14 @@ impl Kind {
             Self::Response => "response",
         }
     }
+
+    fn ur_type(self) -> UrMessageType {
+        match self {
+            Self::Account => UrMessageType::Account,
+            Self::Request => UrMessageType::RoundRequest,
+            Self::Response => UrMessageType::RoundResponse,
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -82,6 +90,7 @@ fn run() -> Result<()> {
         "{}",
         serde_json::to_string(&json!({
             "kind": kind.label(),
+            "urType": kind.ur_type().as_str(),
             "bytes": canonical.len(),
             "frameCount": frames.len(),
             "sha256": format!("{:x}", Sha256::digest(&canonical)),
@@ -106,7 +115,7 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
 }
 
 fn decode_primary_cycle(kind: Kind, frames: &[String]) -> Result<Vec<u8>> {
-    validate_primary_cycle(frames)?;
+    validate_primary_cycle(kind, frames)?;
     match kind {
         Kind::Account => decode_account(frames),
         Kind::Request => decode_request(frames),
@@ -115,7 +124,7 @@ fn decode_primary_cycle(kind: Kind, frames: &[String]) -> Result<Vec<u8>> {
 }
 
 fn decode_account(frames: &[String]) -> Result<Vec<u8>> {
-    let mut reassembler = UrReassembler::new();
+    let mut reassembler = UrReassembler::new_for(UrMessageType::Account);
     let mut complete = None;
     for (index, frame) in frames.iter().enumerate() {
         match reassembler.receive(frame, Duration::from_millis(u64::try_from(index)?))? {
@@ -131,10 +140,10 @@ fn decode_account(frames: &[String]) -> Result<Vec<u8>> {
                     index + 1 == frames.len(),
                     "account completed before the final frame"
                 );
-                let Message::AccountPairingEnvelopeV1(pairing) = message else {
-                    bail!("decoded frames are not an account pairing envelope")
+                let Message::AccountExport(pairing) = message else {
+                    bail!("decoded frames are not an account export")
                 };
-                AccountContext::from_pairing_envelope(&pairing)
+                AccountContext::from_account_export(&pairing)
                     .context("validate canonical account context")?;
                 ensure!(
                     complete.replace(pairing).is_none(),
@@ -143,9 +152,9 @@ fn decode_account(frames: &[String]) -> Result<Vec<u8>> {
             }
         }
     }
-    Message::AccountPairingEnvelopeV1(complete.context("decoded account frames did not complete")?)
+    Message::AccountExport(complete.context("decoded account frames did not complete")?)
         .encode()
-        .context("encode canonical account pairing envelope")
+        .context("encode canonical account export")
 }
 
 fn decode_to_path(kind: Kind, frames: &[String], output: &Path) -> Result<Vec<u8>> {
@@ -154,7 +163,7 @@ fn decode_to_path(kind: Kind, frames: &[String], output: &Path) -> Result<Vec<u8
     Ok(canonical)
 }
 
-fn validate_primary_cycle(frames: &[String]) -> Result<()> {
+fn validate_primary_cycle(kind: Kind, frames: &[String]) -> Result<()> {
     ensure!(!frames.is_empty(), "decoded frames are empty");
     ensure!(
         frames.len() <= MAX_FRAGMENT_COUNT as usize,
@@ -173,11 +182,9 @@ fn validate_primary_cycle(frames: &[String]) -> Result<()> {
             cumulative <= MAX_CUMULATIVE_UR_BYTES,
             "decoded frame bytes exceed the cumulative limit"
         );
-        ensure!(
-            frame.starts_with("ur:bytes/"),
-            "decoded frame is not ur:bytes"
-        );
-        let suffix = &frame["ur:bytes/".len()..];
+        let prefix = format!("ur:{}/", kind.ur_type().as_str());
+        ensure!(frame.starts_with(&prefix), "decoded frame has the wrong UR type");
+        let suffix = &frame[prefix.len()..];
         if frames.len() == 1 {
             ensure!(
                 !suffix.contains('/'),
@@ -306,7 +313,7 @@ mod tests {
     }
 
     fn account_frames(case: &str) -> Vec<String> {
-        let message = Message::decode(&case_fixture(case, "account-pairing.cbor")).unwrap();
+        let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &case_fixture(case, "account-export.cbor")).unwrap();
         let mut encoder = UrFragmentEncoder::new(&message, 200).unwrap();
         (0..encoder.fragment_count())
             .map(|_| encoder.next_fragment().unwrap())
@@ -358,7 +365,7 @@ mod tests {
             "nfkd-hidden-owned-transparent-two-round",
         ] {
             let frames = account_frames(case);
-            let expected = case_fixture(case, "account-pairing.cbor");
+            let expected = case_fixture(case, "account-export.cbor");
             assert_eq!(
                 decode_primary_cycle(Kind::Account, &frames).unwrap(),
                 expected

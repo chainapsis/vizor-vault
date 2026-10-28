@@ -11,7 +11,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use vault_protocol::{
     DEFAULT_FRAGMENT_DATA_BYTES, Error, MAX_FRAGMENT_DATA_BYTES,
-    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_UR_FRAGMENT_BYTES, UR_TYPE, UrFragmentEncoder,
+    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS, MAX_UR_FRAGMENT_BYTES, UrFragmentEncoder,
+    UrMessageType,
     signing_round::{
         SigningRoundRequest, SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
     },
@@ -37,12 +38,7 @@ fn carriers() -> Result<Carriers> {
         SigningRoundRequest::decode(&envelope)?.encode()? == envelope,
         "producer signing-round request is not canonical"
     );
-    // Canonical ur:bytes wraps the closed-codec signing-round envelope in one
-    // CBOR byte string. This request is intentionally above the u16 length.
-    let length = u32::try_from(envelope.len()).context("boundary fixture envelope grew")?;
-    let mut payload = vec![0x5a];
-    payload.extend_from_slice(&length.to_be_bytes());
-    payload.extend_from_slice(&envelope);
+    let payload = envelope;
     let data_for = |parts: usize| -> Result<usize> {
         (1..=MAX_FRAGMENT_DATA_BYTES)
             .rev()
@@ -67,7 +63,11 @@ fn carriers() -> Result<Carriers> {
     );
     // The raw upstream UR encoder deliberately bypasses only the product's
     // source-part admission cap to construct a valid but over-budget carrier.
-    let mut encoder = ur::Encoder::new(&payload, over_limit_data_bytes, UR_TYPE)
+    let mut encoder = ur::Encoder::new(
+        &payload,
+        over_limit_data_bytes,
+        UrMessageType::RoundRequest.as_str(),
+    )
         .map_err(|error| anyhow::anyhow!("create one-over carrier: {error:?}"))?;
     ensure!(
         encoder.fragment_count() == MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize + 1,
@@ -110,8 +110,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
     );
     let review = serde_json::to_vec_pretty(&source.review_oracle)?;
     let request = carriers.request.encode()?;
-    let pairing =
-        vault_protocol::Message::AccountPairingEnvelopeV1(Box::new(source.pairing)).encode()?;
+    let account_export = vault_protocol::Message::AccountExport(source.pairing).encode()?;
     fs::create_dir(destination).context("boundary fixture destination must be fresh")?;
     fs::write(destination.join("request.cbor"), &request)?;
     fs::write(destination.join("expected-review-oracle.json"), &review)?;
@@ -140,6 +139,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
         fs::create_dir(&folder)?;
         let frame_bytes = serde_json::to_vec_pretty(&json!({
             "schema": "seal.source-part-carrier.v1", "syntheticOnly": true,
+            "urType": UrMessageType::RoundRequest.as_str(),
             "frames": frames, "primarySourceParts": frames.len(),
             "fragmentDataBytes": data_bytes,
         }))?;
@@ -156,9 +156,14 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
         destination.join("manifest.json"),
         serde_json::to_vec_pretty(&json!({
             "schema": "seal.source-part-boundary-fixtures.v2", "syntheticOnly": true,
-            "sourceBuilder": "public-testnet-paired-orchard-transparent-signing-round-v1",
+            "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
             "referenceWallet": "testnet-bip39-zero256-empty-passphrase-account-0",
-            "sourcePairingSha256": hex::encode(Sha256::digest(&pairing)),
+            "sourceAccountExportSha256": hex::encode(Sha256::digest(&account_export)),
+            "urTypes": {
+                "account": UrMessageType::Account.as_str(),
+                "roundRequest": UrMessageType::RoundRequest.as_str(),
+                "roundResponse": UrMessageType::RoundResponse.as_str(),
+            },
             "accountCommitment": hex::encode(carriers.request.account_commitment().as_bytes()),
             "requestBytes": request.len(),
             "requestSha256": hex::encode(Sha256::digest(&request)),

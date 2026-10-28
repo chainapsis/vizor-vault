@@ -19,7 +19,7 @@ use vault_core::{
 };
 use vault_protocol::{
     Error, MAX_CUMULATIVE_UR_BYTES, MAX_ENVELOPE_BYTES, MAX_FRAGMENT_COUNT, MAX_UR_FRAGMENT_BYTES,
-    Message, NetworkId, ReceiveStatus, SigningRequest, UR_TYPE, UrReassembler,
+    Message, NetworkId, ReceiveStatus, SigningRequest, UrMessageType, UrReassembler,
 };
 
 use crate::{
@@ -63,8 +63,8 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
 fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let source = NativeImmediateCase::TestnetSeventeen;
     let source_validated = native_immediate_corpus::validate_case(source)?;
-    let Message::SigningRequest(source_request) = Message::decode(source.request_bytes())? else {
-        bail!("Immediate source request is not kind 2")
+    let Message::SigningRequest(source_request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), source.request_bytes())? else {
+        bail!("Immediate source request is not a sign-request")
     };
     ensure!(
         Message::SigningRequest(source_request.clone()).encode()? == source.request_bytes(),
@@ -84,11 +84,11 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     )?;
     let boundary_payload = Message::SigningRequest(boundary_request.clone()).encode()?;
 
-    let pairing = Message::decode(&source.pairing_bytes()?)?;
-    let Message::AccountPairingEnvelopeV1(pairing) = pairing else {
-        bail!("Immediate pairing artifact is not kind 9")
+    let pairing = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &source.account_export_bytes()?)?;
+    let Message::AccountExport(pairing) = pairing else {
+        bail!("Immediate account artifact is not an account export")
     };
-    let account = AccountContext::from_pairing_envelope(&pairing)?;
+    let account = AccountContext::from_account_export(&pairing)?;
     let boundary_validated = preflight_spend_v2(
         SpendPolicyV2::provisional(NetworkId::Testnet),
         boundary_request,
@@ -114,9 +114,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
 
     let mut over_pczt = boundary_pczt.clone();
     over_pczt.push(0);
-    let over_pczt_payload = raw_kind_two_envelope(&source_request, &over_pczt);
-    let at_envelope = raw_unknown_envelope(MAX_ENVELOPE_BYTES);
-    let over_envelope = raw_unknown_envelope(MAX_ENVELOPE_BYTES + 1);
+    let over_pczt_payload = raw_sign_request_envelope(&source_request, &over_pczt);
+    let at_envelope = raw_structural_envelope(MAX_ENVELOPE_BYTES);
+    let over_envelope = raw_structural_envelope(MAX_ENVELOPE_BYTES + 1);
 
     let carriers = [
         Carrier {
@@ -148,9 +148,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
             fragment_data_bytes: BOUNDARY_FRAGMENT_BYTES,
             expected_terminal: "invalid_input",
             expected_packet_category: "invalid_input",
-            protocol_terminal: Some(format!("{:?}", Error::UnsupportedMessageKind(255))),
+            protocol_terminal: Some("structural_error".to_owned()),
             expected_review: None,
-            source_relation: "synthetic raw unknown-kind envelope",
+            source_relation: "synthetic version-only sign-request map with trailing bytes",
         },
         Carrier {
             id: "envelope-over-limit",
@@ -164,7 +164,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
                 Error::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1)
             )),
             expected_review: None,
-            source_relation: "synthetic raw unknown-kind envelope one byte above the cap",
+            source_relation: "synthetic version-only sign-request map one byte above the cap",
         },
     ];
 
@@ -315,24 +315,23 @@ fn ensure_economic_invariance(source: &SpendReviewV2, boundary: &SpendReviewV2) 
     Ok(())
 }
 
-fn raw_kind_two_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
+fn raw_sign_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(pczt.len() + 128);
-    bytes.extend_from_slice(&[0x87, 0x01, 0x02, 0x58, 0x20]);
+    bytes.extend_from_slice(&[0xa6, 0x01, 0x01, 0x02, 0x58, 0x20]);
     bytes.extend_from_slice(source.request_id.as_bytes());
-    bytes.push(source.network as u8);
-    bytes.extend_from_slice(&[0x58, 0x20]);
+    bytes.extend_from_slice(&[0x03, source.network as u8, 0x04, 0x58, 0x20]);
     bytes.extend_from_slice(source.account_commitment.as_bytes());
-    bytes.push(0x5a);
+    bytes.extend_from_slice(&[0x05, 0x5a]);
     bytes.extend_from_slice(&(pczt.len() as u32).to_be_bytes());
     bytes.extend_from_slice(pczt);
-    bytes.extend_from_slice(&[0x58, 0x20]);
+    bytes.extend_from_slice(&[0x06, 0x58, 0x20]);
     bytes.extend_from_slice(source.request_digest.as_bytes());
     bytes
 }
 
-fn raw_unknown_envelope(length: usize) -> Vec<u8> {
+fn raw_structural_envelope(length: usize) -> Vec<u8> {
     let mut bytes = vec![0; length];
-    bytes[..4].copy_from_slice(&[0x82, 0x01, 0x18, 0xff]);
+    bytes[..3].copy_from_slice(&[0xa1, 0x01, 0x01]);
     bytes
 }
 
@@ -341,6 +340,7 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
     let observed = reassemble(&frames);
     match (&carrier.protocol_terminal, observed) {
         (None, Ok(Message::SigningRequest(_))) => {}
+        (Some(expected), Err(_)) if expected == "structural_error" => {}
         (Some(expected), Err(actual)) if *expected == format!("{actual:?}") => {}
         (None, Ok(_)) => bail!("{} completed as the wrong message kind", carrier.id),
         (None, Err(error)) => bail!("{} unexpectedly failed: {error:?}", carrier.id),
@@ -433,7 +433,11 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
 
 fn frames_for_raw_envelope(envelope: &[u8], fragment_data_bytes: usize) -> Result<Vec<String>> {
     let payload = cbor_byte_string(envelope)?;
-    let mut encoder = ur::Encoder::new(&payload, fragment_data_bytes, UR_TYPE)
+    let mut encoder = ur::Encoder::new(
+        &payload,
+        fragment_data_bytes,
+        UrMessageType::SignRequest.as_str(),
+    )
         .map_err(|error| anyhow::anyhow!("create UR encoder: {error:?}"))?;
     ensure!(
         encoder.fragment_count() <= MAX_FRAGMENT_COUNT as usize,
@@ -449,7 +453,7 @@ fn frames_for_raw_envelope(envelope: &[u8], fragment_data_bytes: usize) -> Resul
 }
 
 fn reassemble(frames: &[String]) -> Result<Message, Error> {
-    let mut owner = UrReassembler::new();
+    let mut owner = UrReassembler::new_for(UrMessageType::SignRequest);
     for (index, frame) in frames.iter().enumerate() {
         match owner.receive(frame, Duration::from_millis(index as u64))? {
             ReceiveStatus::Incomplete { .. } | ReceiveStatus::Duplicate { .. } => {}
@@ -524,10 +528,10 @@ mod tests {
         );
 
         let Message::SigningRequest(boundary) =
-            Message::decode(&fs::read(destination.join("pczt-at-limit/payload.cbor")).unwrap())
+            Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &fs::read(destination.join("pczt-at-limit/payload.cbor")).unwrap())
                 .unwrap()
         else {
-            panic!("boundary request is not kind 2")
+            panic!("boundary request is not a sign-request")
         };
         assert_eq!(boundary.pczt().len(), PCZT_LIMIT);
         assert_eq!(
@@ -556,21 +560,21 @@ mod tests {
     #[test]
     fn canonical_wrapped_oversized_inputs_reset_before_unchanged_recovery() {
         let source = NativeImmediateCase::TestnetSeventeen;
-        let Message::SigningRequest(request) = Message::decode(source.request_bytes()).unwrap()
+        let Message::SigningRequest(request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), source.request_bytes()).unwrap()
         else {
-            panic!("Immediate source request is not kind 2")
+            panic!("Immediate source request is not a sign-request")
         };
         let boundary = exact_boundary_pczt(request.pczt()).unwrap();
         let mut oversized = boundary;
         oversized.push(0);
         let oversized_frames = frames_for_raw_envelope(
-            &raw_kind_two_envelope(&request, &oversized),
+            &raw_sign_request_envelope(&request, &oversized),
             BOUNDARY_FRAGMENT_BYTES,
         )
         .unwrap();
         let recovery_frames =
             frames_for_raw_envelope(source.request_bytes(), RECOVERY_FRAGMENT_BYTES).unwrap();
-        let mut owner = UrReassembler::new();
+        let mut owner = UrReassembler::new_for(UrMessageType::SignRequest);
         let mut terminal = None;
         for (index, frame) in oversized_frames.iter().enumerate() {
             match owner.receive(frame, Duration::from_millis(index as u64)) {

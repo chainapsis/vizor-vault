@@ -31,7 +31,7 @@ fn dynamic_independent_batch_verifier_binds_runtime_checkpoints_and_raw_original
     write_public_native_vault_batch_fixture(&fixture).unwrap();
     let request_path = write_runtime_request_envelope(&fixture);
     let Message::IndependentBatchResponse(response) =
-        Message::decode(&fs::read(fixture.join("response.cbor")).unwrap()).unwrap()
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchResponse.as_str(), &fs::read(fixture.join("response.cbor")).unwrap()).unwrap()
     else {
         panic!("independent batch response")
     };

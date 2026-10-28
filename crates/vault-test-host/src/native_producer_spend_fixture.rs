@@ -42,8 +42,8 @@ impl NativeProducerProfile {
             Self::SelfPayment => NativeCorpusCase::TestnetSelfPayment,
         }
     }
-    pub fn pairing_bytes(self) -> &'static [u8] {
-        self.case().pairing_bytes()
+    pub fn account_export_bytes(self) -> &'static [u8] {
+        self.case().account_export_bytes()
     }
     pub fn compact_pczt(self) -> &'static [u8] {
         self.case().compact_pczt()
@@ -141,7 +141,7 @@ mod tests {
     fn changed_review_or_original_signature_cannot_verify() {
         for profile in NativeProducerProfile::ALL {
             let Message::SigningResponse(mut response) =
-                Message::decode(profile.response_bytes()).unwrap()
+                Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), profile.response_bytes()).unwrap()
             else {
                 panic!("ordinary response")
             };

@@ -2,7 +2,7 @@
 //!
 //! These fixtures came from the real Companion producer with public synthetic
 //! funding. This module is a verifier, not a second transaction planner. The
-//! wire message remains the ordinary kind-2/kind-3 single-spend contract.
+//! wire message remains the ordinary sign-request/sign-response contract.
 
 use std::{collections::BTreeSet, io::Cursor, sync::OnceLock};
 
@@ -161,15 +161,12 @@ impl NativeImmediateCase {
         self.bytes().response
     }
 
-    pub fn pairing_bytes(self) -> Result<Vec<u8>> {
+    pub fn account_export_bytes(self) -> Result<Vec<u8>> {
         let material = public_vault(self.network())?;
         let account = material
-            .paired_account_export()
+            .account_export()
             .map_err(|_| anyhow::anyhow!("derive public native account"))?;
-        let envelope = material
-            .account_pairing_envelope(account)
-            .map_err(|_| anyhow::anyhow!("derive public native pairing context"))?;
-        Ok(Message::AccountPairingEnvelopeV1(Box::new(envelope)).encode()?)
+        Ok(Message::AccountExport(account).encode()?)
     }
 
     #[cfg(test)]
@@ -294,27 +291,30 @@ fn validate_case_bytes(
     response_bytes: &[u8],
 ) -> Result<ValidatedNativeImmediateCase> {
     let material = public_vault(case.network())?;
-    let account = material
-        .into_process_viewing_identity()
-        .map_err(|_| anyhow::anyhow!("derive public native review context"))?;
-    let message = Message::decode(request_bytes)?;
+    let account_export = material
+        .account_export()
+        .map_err(|_| anyhow::anyhow!("derive public native account export"))?;
+    let account = vault_core::signing_account::SigningAccountContext::from_account_export(
+        &account_export,
+    )?;
+    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), request_bytes)?;
     ensure!(message.encode()? == request_bytes, "non-canonical request");
     let Message::SigningRequest(request) = message else {
-        anyhow::bail!("Immediate request is not kind 2")
+        anyhow::bail!("Immediate request is not a sign-request")
     };
     let validated =
         preflight_spend_v2(SpendPolicyV2::provisional(policy_network), request.clone())?
-            .validate(account.paired_account())?;
+            .validate(account.account_context())?;
 
     ensure_original_continuity(original_bytes, request.pczt())?;
 
-    let response = Message::decode(response_bytes)?;
+    let response = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), response_bytes)?;
     ensure!(
         response.encode()? == response_bytes,
         "non-canonical response"
     );
     let Message::SigningResponse(response) = response else {
-        anyhow::bail!("Immediate response is not kind 3")
+        anyhow::bail!("Immediate response is not a sign-response")
     };
     response.verify_binding(&request, *validated.review_hash())?;
     let signatures = response.signatures;
@@ -597,19 +597,24 @@ pub fn verify_and_finalize_case_response(
         bytes.request,
         response_bytes,
     )?;
-    let signed = verify_original_signatures(
-        case.bytes().original,
-        &validated.signatures,
-        &preflight_spend_v2(
+    let fresh_validated = {
+        let material = public_vault(case.network())?;
+        let export = material
+            .account_export()
+            .map_err(|_| anyhow::anyhow!("derive fresh public native account export"))?;
+        let context = vault_core::signing_account::SigningAccountContext::from_account_export(
+            &export,
+        )?;
+        preflight_spend_v2(
             SpendPolicyV2::provisional(case.network()),
             validated.request.clone(),
         )?
-        .validate(
-            public_vault(case.network())?
-                .into_process_viewing_identity()
-                .map_err(|_| anyhow::anyhow!("derive fresh public native review context"))?
-                .paired_account(),
-        )?,
+        .validate(context.account_context())?
+    };
+    let signed = verify_original_signatures(
+        case.bytes().original,
+        &validated.signatures,
+        &fresh_validated,
     )?;
     let key = post_nu6_3_proving_key();
     let proven = Prover::new(signed)
@@ -724,7 +729,7 @@ mod tests {
 
         let left = validate_case(NativeImmediateCase::MainnetThree).unwrap();
         let Message::SigningResponse(wrong) =
-            Message::decode(NativeImmediateCase::TestnetThree.bytes().response).unwrap()
+            Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), NativeImmediateCase::TestnetThree.bytes().response).unwrap()
         else {
             panic!("expected response")
         };
@@ -740,7 +745,7 @@ mod tests {
         let case = NativeImmediateCase::MainnetThree;
         let bytes = case.bytes();
 
-        let Message::SigningRequest(request) = Message::decode(bytes.request).unwrap() else {
+        let Message::SigningRequest(request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), bytes.request).unwrap() else {
             panic!("expected request")
         };
         let wrong_network = match case.network() {
@@ -824,7 +829,7 @@ mod tests {
                 signatures.last_mut().unwrap().action_index = 99;
             },
         ] {
-            let Message::SigningResponse(mut response) = Message::decode(bytes.response).unwrap()
+            let Message::SigningResponse(mut response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), bytes.response).unwrap()
             else {
                 panic!("expected response")
             };
@@ -842,7 +847,7 @@ mod tests {
             );
         }
 
-        let Message::SigningResponse(mut duplicate) = Message::decode(bytes.response).unwrap()
+        let Message::SigningResponse(mut duplicate) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), bytes.response).unwrap()
         else {
             panic!("expected response")
         };

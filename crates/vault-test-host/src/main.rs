@@ -78,8 +78,8 @@ fn run() -> Result<()> {
             app_fault_fixture::write_fixtures(&destination)
         }
         Some("companion-return-faults") => {
-            let mut pairing = None;
-            let mut pairing_sha256 = None;
+            let mut account_export = None;
+            let mut account_export_sha256 = None;
             let mut request = None;
             let mut request_sha256 = None;
             let mut response = None;
@@ -90,8 +90,8 @@ fn run() -> Result<()> {
                     format!("missing value for companion-return-faults flag {flag}")
                 })?;
                 let slot = match flag.as_str() {
-                    "--pairing" => &mut pairing,
-                    "--pairing-sha256" => &mut pairing_sha256,
+                    "--account-export" => &mut account_export,
+                    "--account-export-sha256" => &mut account_export_sha256,
                     "--request" => &mut request,
                     "--request-sha256" => &mut request_sha256,
                     "--response" => &mut response,
@@ -107,11 +107,11 @@ fn run() -> Result<()> {
                 value.with_context(|| format!("missing companion-return-faults flag: {name}"))
             };
             let inputs = app_fault_fixture::CompanionReturnFaultInputs {
-                pairing: app_fault_fixture::DigestedInput {
-                    path: PathBuf::from(required(pairing, "--pairing")?),
+                account_export: app_fault_fixture::DigestedInput {
+                    path: PathBuf::from(required(account_export, "--account-export")?),
                     sha256: app_fault_fixture::parse_sha256(&required(
-                        pairing_sha256,
-                        "--pairing-sha256",
+                        account_export_sha256,
+                        "--account-export-sha256",
                     )?)?,
                 },
                 request: app_fault_fixture::DigestedInput {
@@ -305,7 +305,7 @@ fn run() -> Result<()> {
                 &read_mobile_response(response)?,
             )
         }
-        Some("verify-native-corpus-pairing-frames") => {
+        Some("verify-native-corpus-account-frames") => {
             let case = args.next().context("expected native corpus case")?;
             let frames = args
                 .next()
@@ -313,11 +313,11 @@ fn run() -> Result<()> {
                 .context("expected decoded-frames.json")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host verify-native-corpus-pairing-frames <case> <decoded-frames.json>"
+                    "usage: vault-test-host verify-native-corpus-account-frames <case> <decoded-frames.json>"
                 );
             }
             let case = vault_test_host::native_producer_corpus::NativeCorpusCase::parse(&case)?;
-            vault_test_host::qr_fixture::verify_native_corpus_pairing_frames(&frames, case)
+            vault_test_host::qr_fixture::verify_native_corpus_account_frames(&frames, case)
         }
         Some("immediate-corpus-request-qr-fixture") => {
             let case = args.next().context("expected native Immediate case")?;
@@ -377,7 +377,7 @@ fn run() -> Result<()> {
                 &read_mobile_response(response)?,
             )
         }
-        Some("verify-immediate-corpus-pairing-frames") => {
+        Some("verify-immediate-corpus-account-frames") => {
             let case = args.next().context("expected native Immediate case")?;
             let frames = args
                 .next()
@@ -385,11 +385,11 @@ fn run() -> Result<()> {
                 .context("expected decoded-frames.json")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host verify-immediate-corpus-pairing-frames <case> <decoded-frames.json>"
+                    "usage: vault-test-host verify-immediate-corpus-account-frames <case> <decoded-frames.json>"
                 );
             }
             let case = vault_test_host::native_immediate_corpus::NativeImmediateCase::parse(&case)?;
-            vault_test_host::qr_fixture::verify_native_immediate_pairing_frames(&frames, case)
+            vault_test_host::qr_fixture::verify_native_immediate_account_frames(&frames, case)
         }
         Some("finalize-immediate-corpus-response") => {
             let case = args.next().context("expected native Immediate case")?;
@@ -442,42 +442,42 @@ fn run() -> Result<()> {
                 &read_mobile_response(response)?,
             )
         }
-        Some("verify-pairing-frames") => {
+        Some("verify-account-export-frames") => {
             let frames = args
                 .next()
                 .map(PathBuf::from)
                 .context("expected decoded-frames.json")?;
-            let pairing = args
+            let account_export = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected pairing.cbor")?;
+                .context("expected account-export.cbor")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host verify-pairing-frames <decoded-frames.json> <pairing.cbor>"
+                    "usage: vault-test-host verify-account-export-frames <decoded-frames.json> <account-export.cbor>"
                 );
             }
-            vault_test_host::qr_fixture::verify_pairing_frames(
+            vault_test_host::qr_fixture::verify_account_export_frames(
                 &frames,
-                &read_mobile_response(pairing)?,
+                &read_mobile_response(account_export)?,
             )
         }
-        Some("verify-pairing-context-frames") => {
+        Some("verify-account-context-frames") => {
             let frames = args
                 .next()
                 .map(PathBuf::from)
                 .context("expected decoded-frames.json")?;
-            let pairing = args
+            let account = args
                 .next()
                 .map(PathBuf::from)
-                .context("expected pairing-context.cbor")?;
+                .context("expected account-export.cbor")?;
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor>"
+                    "usage: vault-test-host verify-account-context-frames <decoded-frames.json> <account-export.cbor>"
                 );
             }
-            vault_test_host::qr_fixture::verify_vault_pairing_context_frames(
+            vault_test_host::qr_fixture::verify_vault_account_context_frames(
                 &frames,
-                &read_mobile_response(pairing)?,
+                &read_mobile_response(account)?,
             )
         }
         Some("companion-account-vectors") => {
@@ -579,14 +579,14 @@ fn run() -> Result<()> {
             command @ ("qr-fixture"
             | "account-qr-fixture"
             | "vault-request-qr-fixture"
-            | "vault-pairing-context-qr-fixture"),
+            | "vault-account-context-qr-fixture"),
         ) => {
             let destination = args.next().map(PathBuf::from).unwrap_or_else(|| {
                 PathBuf::from(match command {
                     "account-qr-fixture" => "artifacts/account-qr/expected",
                     "vault-request-qr-fixture" => "artifacts/vault-request-qr/expected",
-                    "vault-pairing-context-qr-fixture" => {
-                        "artifacts/vault-pairing-context-qr/expected"
+                    "vault-account-context-qr-fixture" => {
+                        "artifacts/vault-account-context-qr/expected"
                     }
                     _ => "artifacts/qr-fixture",
                 })
@@ -598,8 +598,8 @@ fn run() -> Result<()> {
                 vault_test_host::qr_fixture::write_account_fixture(&destination)
             } else if command == "vault-request-qr-fixture" {
                 vault_test_host::qr_fixture::write_vault_request_fixture(&destination)
-            } else if command == "vault-pairing-context-qr-fixture" {
-                vault_test_host::qr_fixture::write_vault_pairing_context_fixture(&destination)
+            } else if command == "vault-account-context-qr-fixture" {
+                vault_test_host::qr_fixture::write_vault_account_context_fixture(&destination)
             } else {
                 vault_test_host::qr_fixture::write_fixture(&destination)
             }
@@ -682,7 +682,7 @@ fn run() -> Result<()> {
             reprove(base)
         }
         _ => bail!(
-            "usage: vault-test-host <app-fault-fixtures <destination> | companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.cbor> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor> | native-corpus-request-qr-fixture <case> <destination> | native-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-native-corpus-pairing-frames <case> <decoded-frames.json> | verify-native-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | immediate-corpus-request-qr-fixture <case> <destination> | immediate-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-immediate-corpus-pairing-frames <case> <decoded-frames.json> | verify-immediate-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | finalize-immediate-corpus-response <case> <response.cbor> | vault-pairing-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-pairing-frames <decoded-frames.json> <pairing.cbor> | verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor> | vault-fixture [destination] | vault-mainnet-fixture [destination] | vault-testnet-catalog [destination] | verify-mobile-response <response.cbor> | verify-vault-response [--network testnet|mainnet] <response.cbor> | vault-shared-fixture [destination] | verify-vault-shared-response <response.cbor> | shared-response-qr-fixture <response.cbor> [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
+            "usage: vault-test-host <app-fault-fixtures <destination> | companion-account-vectors <destination.json> | generate [destination] | reprove [base.pczt] | qr-fixture [destination] | account-qr-fixture [destination] | vault-request-qr-fixture [destination] | native-producer-request-qr-fixture <profile> <destination> | native-producer-response-qr-fixture <profile> <response.cbor> <destination> | verify-native-producer-response-frames <profile> <decoded-frames.json> <response.cbor> | native-corpus-request-qr-fixture <case> <destination> | native-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-native-corpus-account-frames <case> <decoded-frames.json> | verify-native-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | immediate-corpus-request-qr-fixture <case> <destination> | immediate-corpus-response-qr-fixture <case> <response.cbor> <destination> | verify-immediate-corpus-account-frames <case> <decoded-frames.json> | verify-immediate-corpus-response-frames <case> <decoded-frames.json> <response.cbor> | finalize-immediate-corpus-response <case> <response.cbor> | vault-pairing-context-qr-fixture [destination] | vault-compiled-account-fixture [destination] | response-qr-fixture <response.cbor> [destination] | verify-response-frames <decoded-frames.json> <response.cbor> | verify-response-transport <decoded-frames.json> <response.cbor> | verify-account-frames <decoded-frames.json> | verify-vault-request-frames <decoded-frames.json> | verify-account-export-frames <decoded-frames.json> <account-export.cbor> | verify-pairing-context-frames <decoded-frames.json> <expected-kind9.cbor> | vault-fixture [destination] | vault-mainnet-fixture [destination] | vault-testnet-catalog [destination] | verify-mobile-response <response.cbor> | verify-vault-response [--network testnet|mainnet] <response.cbor> | vault-shared-fixture [destination] | verify-shared-response-frames <decoded-frames.json> <response.cbor>>"
         ),
     }
 }
@@ -718,7 +718,7 @@ fn verify_mobile_response_bytes(bytes: &[u8], vault: bool) -> Result<()> {
 }
 
 fn verify_response_bytes(bytes: &[u8], vault_network: Option<NetworkId>) -> Result<()> {
-    let message = Message::decode(bytes)?;
+    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), bytes)?;
     if message.encode()? != bytes {
         bail!("response must be canonical");
     }
@@ -751,7 +751,7 @@ fn verify_response_bytes(bytes: &[u8], vault_network: Option<NetworkId>) -> Resu
             include_bytes!("../../../fixtures/ordinary-send/proven.pczt"),
         ),
     };
-    let Message::SigningRequest(request) = Message::decode(request_bytes)? else {
+    let Message::SigningRequest(request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), request_bytes)? else {
         bail!("invalid request fixture");
     };
     let manifest: serde_json::Value = serde_json::from_slice(manifest_bytes)?;
@@ -1281,7 +1281,7 @@ fn generate(destination: PathBuf) -> Result<()> {
         .rposition(|window| window == signed.request.request_digest.as_bytes())
         .context("request digest bytes occur in canonical request wire")?;
     digest_wire[digest_offset] ^= 1;
-    let digest_decode_error = Message::decode(&digest_wire)
+    let digest_decode_error = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &digest_wire)
         .expect_err("incorrect digest wire must fail protocol decoding");
     let digest_descriptor = json!({
         "name": "incorrect-request-digest",

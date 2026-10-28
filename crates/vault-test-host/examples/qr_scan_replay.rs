@@ -175,7 +175,9 @@ fn replay(message: &Message, scenario: Scenario) -> Result<Replay> {
     let mut generated = count;
     let mut fountain = String::new();
     let mut last_submitted: Option<String> = None;
-    let mut decoder = UrReassembler::new();
+    let mut decoder = UrReassembler::new_for(vault_protocol::UrMessageType::from_ur_type(
+        message.ur_type(),
+    ));
     let mut busy_until_ms = 0;
     let mut capture_ms = config.capture_phase_ms;
     while capture_ms < config.scan_window_ms {
@@ -306,14 +308,26 @@ fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>> {
 
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
+    let ur_type = args
+        .next()
+        .context(
+            "usage: qr_scan_replay <ur-type> <canonical.cbor> <report.json> [scenarios.json]",
+        )?;
+    let ur_type = ur_type.to_str().context("UR type must be UTF-8")?;
+    let ur_type = vault_protocol::UrMessageType::from_ur_type(ur_type);
+    ensure!(
+        ur_type != vault_protocol::UrMessageType::Unknown,
+        "unsupported UR type"
+    );
     let input = args
         .next()
-        .context("usage: qr_scan_replay <canonical.cbor> <report.json> [scenarios.json]")?;
+        .context("missing canonical CBOR path")?;
     let output = args.next().context("missing report path")?;
     let scenarios = args.next();
     ensure!(args.next().is_none(), "unexpected extra argument");
     let bytes = read_bounded(Path::new(&input), MAX_ENVELOPE_BYTES)?;
-    let message = Message::decode(&bytes).context("decode canonical input")?;
+    let message = Message::decode_for_ur_type(ur_type.as_str(), &bytes)
+        .context("decode canonical input")?;
     ensure!(message.encode()? == bytes, "input must be canonical");
     let scenarios: Vec<Scenario> = match scenarios {
         Some(path) => serde_json::from_slice(&read_bounded(Path::new(&path), MAX_CONFIG_BYTES)?)
@@ -354,9 +368,12 @@ mod tests {
     use super::*;
 
     fn fixture() -> Message {
-        Message::decode(include_bytes!(
-            "../../../fixtures/producer-contract/immediate-migration-17-inputs/legacy-request.cbor"
-        ))
+        Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignRequest.as_str(),
+            include_bytes!(
+                "../../../fixtures/producer-contract/immediate-migration-17-inputs/legacy-request.cbor"
+            ),
+        )
         .unwrap()
     }
 

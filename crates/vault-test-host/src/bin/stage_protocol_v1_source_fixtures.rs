@@ -7,9 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::native_vault::{VaultDraft, VaultMaterial};
-use vault_protocol::{
-    AccountExport, AccountPairingEnvelopeV1, Message, NetworkId, SeedFingerprint,
-};
+use vault_protocol::{AccountExport, Message, NetworkId, SeedFingerprint, UrMessageType};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
 use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_protocol::consensus::{Network, Parameters};
@@ -25,14 +23,14 @@ fn main() -> Result<()> {
     let source_root = args
         .next()
         .map(PathBuf::from)
-        .context("usage: currentize_d13_pairing_fixtures <source-root> <fresh-destination>")?;
+        .context("usage: stage_protocol_v1_source_fixtures <source-root> <fresh-destination>")?;
     let destination = args
         .next()
         .map(PathBuf::from)
-        .context("usage: currentize_d13_pairing_fixtures <source-root> <fresh-destination>")?;
+        .context("usage: stage_protocol_v1_source_fixtures <source-root> <fresh-destination>")?;
     ensure!(
         args.next().is_none(),
-        "usage: currentize_d13_pairing_fixtures <source-root> <fresh-destination>"
+        "usage: stage_protocol_v1_source_fixtures <source-root> <fresh-destination>"
     );
     ensure!(!destination.exists(), "destination already exists");
     fs::create_dir(&destination)?;
@@ -55,17 +53,29 @@ fn currentize_native_corpus(source_root: &Path, destination: &Path) -> Result<()
     for fixture in fixtures {
         let label = fixture["fixture"].as_str().context("native fixture")?;
         let network = parse_network(fixture["network"].as_str().context("native network")?)?;
-        let pairing = bip39_pairing(network)?;
+        let account = bip39_account(network)?;
         let directory = target.join(label);
-        fs::write(directory.join("account-pairing.cbor"), &pairing)?;
+        remove_if_present(&directory.join("account-pairing.cbor"))?;
+        fs::write(directory.join("account-export.cbor"), &account)?;
         let mut manifest = read_json(&directory.join("manifest.json"))?;
-        manifest["files"]["account"] = descriptor("account-pairing.cbor", &pairing);
-        manifest["pairing_derivation"] = bip39_provenance();
+        manifest["files"]["account"] = descriptor("account-export.cbor", &account);
+        let manifest_object = manifest
+            .as_object_mut()
+            .context("native manifest object")?;
+        manifest_object.remove("pairing_derivation");
+        manifest_object.remove("request_kind");
+        manifest["account_export_derivation"] = bip39_provenance();
+        manifest["account_ur_type"] = json!(UrMessageType::Account.as_str());
+        manifest["request_ur_type"] = json!(UrMessageType::SignRequest.as_str());
         let manifest_bytes = pretty(&manifest)?;
         fs::write(directory.join("manifest.json"), &manifest_bytes)?;
         fixture["manifest"] = descriptor("manifest.json", &manifest_bytes);
     }
-    index["pairing_derivation"] = bip39_provenance();
+    index
+        .as_object_mut()
+        .context("native index object")?
+        .remove("pairing_derivation");
+    index["account_export_derivation"] = bip39_provenance();
     write_json(&target.join("INDEX.json"), &index)
 }
 
@@ -77,23 +87,36 @@ fn currentize_approved_schedule(source_root: &Path, destination: &Path) -> Resul
     let fixtures = index["fixtures"]
         .as_array_mut()
         .context("approved schedule fixtures")?;
-    let pairing = raw_seed_pairing(NetworkId::Testnet, &[0; 32])?;
+    let (_, account) = raw_seed_account(NetworkId::Testnet, &[0; 32])?;
     for fixture in fixtures {
         let label = fixture["fixture"].as_str().context("approved fixture")?;
         let directory = target.join(label);
-        fs::write(directory.join("account-pairing.cbor"), &pairing)?;
+        remove_if_present(&directory.join("account-pairing.cbor"))?;
+        fs::write(directory.join("account-export.cbor"), &account)?;
         let mut manifest = read_json(&directory.join("manifest.json"))?;
         ensure!(
             manifest["public_seed_hex"] == "00".repeat(32),
             "approved schedule seed authority differs"
         );
-        manifest["account_pairing"] = descriptor("account-pairing.cbor", &pairing);
-        manifest["pairing_derivation"] = raw_seed_provenance("public raw 32-byte zero seed");
+        let object = manifest
+            .as_object_mut()
+            .context("schedule manifest object")?;
+        object.remove("account_pairing");
+        object.remove("pairing_derivation");
+        manifest["account_export"] = descriptor("account-export.cbor", &account);
+        manifest["account_export_derivation"] =
+            raw_seed_provenance("public raw 32-byte zero seed");
+        manifest["account_ur_type"] = json!(UrMessageType::Account.as_str());
         let manifest_bytes = pretty(&manifest)?;
         fs::write(directory.join("manifest.json"), &manifest_bytes)?;
         fixture["manifest"] = descriptor("manifest.json", &manifest_bytes);
     }
-    index["pairing_derivation"] = raw_seed_provenance("public raw 32-byte zero seed");
+    index
+        .as_object_mut()
+        .context("schedule index object")?
+        .remove("pairing_derivation");
+    index["account_export_derivation"] =
+        raw_seed_provenance("public raw 32-byte zero seed");
     write_json(&target.join("INDEX.json"), &index)
 }
 
@@ -111,25 +134,36 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
             .as_str()
             .context("governance scenario")?;
         let network = parse_network(scenario["network"].as_str().context("governance network")?)?;
-        let pairing = bip39_pairing(network)?;
+        let account = bip39_account(network)?;
         let directory = target.join(label);
-        fs::write(directory.join("pairing.cbor"), &pairing)?;
+        remove_if_present(&directory.join("pairing.cbor"))?;
+        fs::write(directory.join("account-export.cbor"), &account)?;
         let mut manifest = read_json(&directory.join("manifest.json"))?;
         ensure!(
             manifest["public_synthetic_seed_hex"]
                 == "408b285c123836004f4b8842c89324c1f01382450c0d439af345ba7fc49acf705489c6fc77dbd4e3dc1dd8cc6bc9f043db8ada1e243c4a0eafb290d399480840",
             "governance BIP39 seed authority differs"
         );
-        manifest["pairing"] = descriptor("pairing.cbor", &pairing);
-        manifest["pairing_derivation"] = bip39_provenance();
+        let object = manifest
+            .as_object_mut()
+            .context("governance manifest object")?;
+        object.remove("pairing");
+        object.remove("pairing_derivation");
+        manifest["account_export"] = descriptor("account-export.cbor", &account);
+        manifest["account_export_derivation"] = bip39_provenance();
+        manifest["account_ur_type"] = json!(UrMessageType::Account.as_str());
         let manifest_bytes = pretty(&manifest)?;
         fs::write(directory.join("manifest.json"), &manifest_bytes)?;
 
-        let pairing_path = format!("{label}/pairing.cbor");
+        let account_path = format!("{label}/account-export.cbor");
         let manifest_path = format!("{label}/manifest.json");
-        scenario["pairing"] = descriptor_without_path(&pairing);
+        scenario
+            .as_object_mut()
+            .context("governance scenario object")?
+            .remove("pairing");
+        scenario["account_export"] = descriptor_without_path(&account);
         scenario["manifest"] = descriptor_without_path(&manifest_bytes);
-        file_updates.push((pairing_path, descriptor_without_path(&pairing)));
+        file_updates.push((account_path, descriptor_without_path(&account)));
         file_updates.push((manifest_path, descriptor_without_path(&manifest_bytes)));
     }
     let files = index["files"]
@@ -138,7 +172,12 @@ fn currentize_governance_bip39(source_root: &Path, destination: &Path) -> Result
     for (path, descriptor) in file_updates {
         files.insert(path, descriptor);
     }
-    index["pairing_derivation"] = bip39_provenance();
+    let index_object = index.as_object_mut().context("governance index object")?;
+    index_object.remove("pairing_derivation");
+    if let Some(files) = index_object.get_mut("files").and_then(Value::as_object_mut) {
+        files.retain(|path, _| !path.ends_with("/pairing.cbor"));
+    }
+    index["account_export_derivation"] = bip39_provenance();
     write_json(&target.join("SOURCE_INDEX.json"), &index)
 }
 
@@ -164,22 +203,24 @@ fn currentize_governance_raw(source_root: &Path, destination: &Path) -> Result<(
             seed == vec![0x42; 64],
             "governance raw seed authority differs"
         );
-        let pairing = raw_seed_pairing(network, &seed)?;
-        let Message::AccountPairingEnvelopeV1(envelope) = Message::decode(&pairing)? else {
-            bail!("generated raw pairing kind")
-        };
+        let (account, account_bytes) = raw_seed_account(network, &seed)?;
         ensure!(
-            envelope.base_account.canonical_ufvk
-                == manifest["canonical_ufvk"].as_str().context("raw UFVK")?,
+            account.canonical_ufvk == manifest["canonical_ufvk"].as_str().context("raw UFVK")?,
             "governance raw UFVK differs"
         );
         let stem = path.file_stem().context("raw manifest stem")?;
-        fs::write(target.join(stem).with_extension("pairing.cbor"), pairing)?;
+        remove_if_present(&target.join(stem).with_extension("pairing.cbor"))?;
+        fs::write(
+            target
+                .join(format!("{}-account-export", stem.to_string_lossy()))
+                .with_extension("cbor"),
+            account_bytes,
+        )?;
     }
     Ok(())
 }
 
-fn bip39_pairing(network: NetworkId) -> Result<Vec<u8>> {
+fn bip39_account(network: NetworkId) -> Result<Vec<u8>> {
     let mut words = [0_u16; 24];
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, network)
@@ -193,15 +234,12 @@ fn bip39_pairing(network: NetworkId) -> Result<Vec<u8>> {
         .confirm(&answers)
         .map_err(|_| anyhow::anyhow!("confirm public BIP39 fixture"))?;
     let account = material
-        .paired_account_export()
+        .account_export()
         .map_err(|_| anyhow::anyhow!("derive public BIP39 account"))?;
-    let envelope = material
-        .account_pairing_envelope(account)
-        .map_err(|_| anyhow::anyhow!("derive public BIP39 pairing"))?;
-    Ok(Message::AccountPairingEnvelopeV1(Box::new(envelope)).encode()?)
+    Ok(Message::AccountExport(account).encode()?)
 }
 
-fn raw_seed_pairing(network: NetworkId, seed: &[u8]) -> Result<Vec<u8>> {
+fn raw_seed_account(network: NetworkId, seed: &[u8]) -> Result<(AccountExport, Vec<u8>)> {
     let params = match network {
         NetworkId::Mainnet => Network::MainNetwork,
         NetworkId::Testnet => Network::TestNetwork,
@@ -229,8 +267,8 @@ fn raw_seed_pairing(network: NetworkId, seed: &[u8]) -> Result<Vec<u8>> {
         SeedFingerprint::new(fingerprint.to_bytes()),
         ufvk,
     )?;
-    let envelope = AccountPairingEnvelopeV1::new(account)?;
-    Ok(Message::AccountPairingEnvelopeV1(Box::new(envelope)).encode()?)
+    let bytes = Message::AccountExport(account.clone()).encode()?;
+    Ok((account, bytes))
 }
 
 fn parse_network(value: &str) -> Result<NetworkId> {
@@ -245,7 +283,7 @@ fn bip39_provenance() -> Value {
     json!({
         "authority": "public BIP39 256-bit entropy-zero vector, empty passphrase, account 0",
         "producer_artifacts": "retained from the original producer source",
-        "pairing": "derived by current VaultMaterial canonical kind-9 construction"
+        "account_export": "derived by the current VaultMaterial semantic account export"
     })
 }
 
@@ -253,7 +291,7 @@ fn raw_seed_provenance(authority: &str) -> Value {
     json!({
         "authority": authority,
         "producer_artifacts": "retained from the original producer source",
-        "pairing": "derived by current Vault canonical Orchard-plus-P2PKH kind-9 construction"
+        "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export"
     })
 }
 
@@ -276,6 +314,14 @@ fn pretty(value: &Value) -> Result<Vec<u8>> {
 fn write_json(path: &Path, value: &Value) -> Result<()> {
     fs::write(path, pretty(value)?)?;
     Ok(())
+}
+
+fn remove_if_present(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("remove {}", path.display())),
+    }
 }
 
 fn copy_tree(source: &Path, destination: &Path) -> Result<()> {

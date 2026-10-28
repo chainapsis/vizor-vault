@@ -1,0 +1,267 @@
+//! One-shot protocol-v1 public fixture staging.
+//!
+//! The command writes only to a fresh destination. It deliberately keeps the
+//! pre-v1 fixture reader in the host-only transition binary and never links it
+//! into the protocol or signer crates.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use vault_test_host::signing_round_verification_fixture::{
+    FIXTURE_RELATIVE_DESTINATION, InjectedFailure, generate_to_absent_destination,
+};
+
+const NATIVE_MULTIPLE_RECIPIENT: &str =
+    "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault";
+const NATIVE_INDEPENDENT_BATCH: &str =
+    "crates/vault-mobile/test-fixtures/independent-batch-native-vault";
+const NATIVE_CORPUS: &str = "fixtures/native-producer-roundtrip";
+const APPROVED_SCHEDULE: &str = "fixtures/approved-schedule-producer";
+const GOVERNANCE_BIP39: &str = "crates/vault-core/tests/fixtures/governance-bip39-v1";
+const GOVERNANCE_RAW: &str = "crates/vault-core/tests/fixtures/governance-v3";
+const INDEPENDENT_BATCH: &str = "fixtures/independent-batch";
+const ONE_TIME_DIRECTORY: &str = "crates/vault-mobile/test-fixtures";
+const ONE_TIME_STEM: &str = "one-time-mixed-request";
+
+fn main() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let source_root = existing_absolute(PathBuf::from(args.next().context(
+        "usage: generate_protocol_v1_fixtures <workspace-source> <fresh-destination>",
+    )?))?;
+    let destination = absolute(PathBuf::from(args.next().context(
+        "usage: generate_protocol_v1_fixtures <workspace-source> <fresh-destination>",
+    )?))?;
+    ensure!(
+        args.next().is_none(),
+        "usage: generate_protocol_v1_fixtures <workspace-source> <fresh-destination>"
+    );
+    ensure!(
+        source_root.join("Cargo.toml").is_file()
+            && source_root.join("crates/vault-protocol").is_dir(),
+        "workspace source is not a Vault source tree"
+    );
+    ensure!(!destination.exists(), "destination already exists");
+
+    let parent = destination.parent().context("fixture destination parent")?;
+    fs::create_dir_all(parent)?;
+    let stage = parent.join(format!(
+        ".protocol-v1-fixtures-stage-{}",
+        std::process::id()
+    ));
+    ensure!(!stage.exists(), "fixture staging path already exists");
+
+    let result = (|| {
+        stage_existing_public_families(&source_root, &stage)?;
+        stage_generated_families(&source_root, &stage)?;
+        stage_one_time_requests(&source_root, &stage)?;
+        write_root_manifest(&stage)?;
+        publish_without_replacement(&stage, &destination)
+    })();
+    if result.is_err() && stage.exists() {
+        fs::remove_dir_all(&stage).context("remove failed protocol-v1 fixture stage")?;
+    }
+    result
+}
+
+fn stage_existing_public_families(source_root: &Path, stage: &Path) -> Result<()> {
+    let status = Command::new("cargo")
+        .current_dir(source_root)
+        .args([
+            "run",
+            "--locked",
+            "--offline",
+            "-p",
+            "vault-test-host",
+            "--bin",
+            "stage_protocol_v1_source_fixtures",
+            "--",
+        ])
+        .arg(source_root)
+        .arg(stage)
+        .stdin(Stdio::null())
+        .status()
+        .context("run host-only pre-v1 fixture transition")?;
+    ensure!(status.success(), "pre-v1 fixture transition failed");
+    Ok(())
+}
+
+fn stage_generated_families(source_root: &Path, stage: &Path) -> Result<()> {
+    generate_to_absent_destination(
+        &stage.join(FIXTURE_RELATIVE_DESTINATION),
+        InjectedFailure::None,
+    )?;
+    vault_test_host::native_vault_multiple_recipient_fixture::write_public_native_vault_fixture(
+        &stage.join(NATIVE_MULTIPLE_RECIPIENT),
+    )?;
+    vault_test_host::native_vault_independent_batch_fixture::write_public_native_vault_batch_fixture(
+        &stage.join(NATIVE_INDEPENDENT_BATCH),
+    )?;
+    vault_test_host::independent_batch_fixture::write_public_vectors(
+        &stage.join(INDEPENDENT_BATCH),
+    )?;
+
+    // Guard against accidentally staging the removed linked-TEX wire family.
+    ensure!(
+        !stage
+            .join("crates/vault-mobile/test-fixtures/linked-tex-native-vault")
+            .exists(),
+        "removed linked-TEX wire fixture was staged"
+    );
+    ensure!(
+        source_root == workspace_root()?,
+        "generator source root changed"
+    );
+    Ok(())
+}
+
+fn stage_one_time_requests(source_root: &Path, stage: &Path) -> Result<()> {
+    let output_directory = stage.join(ONE_TIME_DIRECTORY);
+    fs::create_dir_all(&output_directory)?;
+    let output = output_directory.join(format!("{ONE_TIME_STEM}.cbor"));
+    let status = Command::new("cargo")
+        .current_dir(source_root)
+        .env("VAULT_OTIVK_REQUEST_EXPORT_PATH", &output)
+        .args([
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            "vault-core",
+            "--features",
+            "native-vault",
+            "one_time_spend::tests::native_one_time_round_signs_selected_base_and_hidden_accounts",
+            "--",
+            "--exact",
+        ])
+        .stdin(Stdio::null())
+        .status()
+        .context("generate public one-time signing requests")?;
+    ensure!(status.success(), "one-time fixture producer failed");
+
+    let mut files = Vec::new();
+    for suffix in ["", ".receive", ".refund"] {
+        let name = format!("{ONE_TIME_STEM}{suffix}.cbor");
+        let bytes = fs::read(output_directory.join(&name))
+            .with_context(|| format!("missing generated {name}"))?;
+        files.push(json!({
+            "path": name,
+            "bytes": bytes.len(),
+            "sha256": hex::encode(Sha256::digest(&bytes)),
+        }));
+    }
+    fs::write(
+        output_directory.join(format!("{ONE_TIME_STEM}.json")),
+        serde_json::to_vec_pretty(&json!({
+            "schema": "vizor.protocol-v1-one-time-fixtures.v1",
+            "synthetic_only": true,
+            "funded": false,
+            "proven": false,
+            "identity": "public BIP39 256-bit entropy-zero vector; Testnet canonical O+T account 0; empty passphrase",
+            "metadata_key": "zos:one_time_ivk",
+            "files": files,
+        }))?,
+    )?;
+    Ok(())
+}
+
+fn write_root_manifest(stage: &Path) -> Result<()> {
+    let mut files = Vec::new();
+    collect_files(stage, stage, &mut files)?;
+    files.sort_by(|left, right| {
+        left["path"]
+            .as_str()
+            .cmp(&right["path"].as_str())
+    });
+
+    fs::write(
+        stage.join("protocol-v1-manifest.json"),
+        serde_json::to_vec_pretty(&json!({
+            "schema": "vizor.vault-protocol-fixtures.v1",
+            "protocolNamespace": vault_protocol::PROTOCOL_NAMESPACE,
+            "urTypes": {
+                "account": vault_protocol::UrMessageType::Account.as_str(),
+                "signRequest": vault_protocol::UrMessageType::SignRequest.as_str(),
+                "signResponse": vault_protocol::UrMessageType::SignResponse.as_str(),
+                "roundRequest": vault_protocol::UrMessageType::RoundRequest.as_str(),
+                "roundResponse": vault_protocol::UrMessageType::RoundResponse.as_str(),
+                "batchRequest": vault_protocol::UrMessageType::BatchRequest.as_str(),
+                "batchResponse": vault_protocol::UrMessageType::BatchResponse.as_str(),
+            },
+            "generation": {
+                "coordinatedPass": true,
+                "freshDestinationRequired": true,
+                "syntheticPublicMaterialOnly": true,
+                "removedWireFamilies": ["linked-tex", "transparent-operation", "independent-spend-bundle"],
+            },
+            "families": {
+                "nativeProducer": NATIVE_CORPUS,
+                "approvedSchedule": APPROVED_SCHEDULE,
+                "governanceBip39": GOVERNANCE_BIP39,
+                "governanceRaw": GOVERNANCE_RAW,
+                "signingRound": FIXTURE_RELATIVE_DESTINATION,
+                "nativeMultipleRecipient": NATIVE_MULTIPLE_RECIPIENT,
+                "nativeIndependentBatch": NATIVE_INDEPENDENT_BATCH,
+                "independentBatch": INDEPENDENT_BATCH,
+                "oneTimeRequests": ONE_TIME_DIRECTORY,
+            },
+            "files": files,
+        }))?,
+    )?;
+    Ok(())
+}
+
+fn collect_files(root: &Path, directory: &Path, files: &mut Vec<serde_json::Value>) -> Result<()> {
+    let mut entries = fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let metadata = entry.metadata()?;
+        if metadata.is_dir() {
+            collect_files(root, &path, files)?;
+            continue;
+        }
+        ensure!(metadata.is_file(), "fixture output contains a non-file entry");
+        let relative = path
+            .strip_prefix(root)
+            .context("fixture path escaped staging root")?;
+        let bytes = fs::read(&path)?;
+        files.push(json!({
+            "path": relative.to_string_lossy().replace('\\', "/"),
+            "bytes": bytes.len(),
+            "sha256": hex::encode(Sha256::digest(&bytes)),
+        }));
+    }
+    Ok(())
+}
+
+fn publish_without_replacement(stage: &Path, destination: &Path) -> Result<()> {
+    ensure!(stage.is_dir(), "fixture stage is absent");
+    match fs::rename(stage, destination) {
+        Ok(()) => Ok(()),
+        Err(_error) if destination.exists() => bail!("destination appeared during generation"),
+        Err(error) => Err(error).context("publish protocol-v1 fixture tree"),
+    }
+}
+
+fn workspace_root() -> Result<PathBuf> {
+    existing_absolute(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+}
+
+fn absolute(path: PathBuf) -> Result<PathBuf> {
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Ok(std::env::current_dir()?.join(path))
+    }
+}
+
+fn existing_absolute(path: PathBuf) -> Result<PathBuf> {
+    let path = absolute(path)?;
+    fs::canonicalize(&path).with_context(|| format!("resolve {}", path.display()))
+}

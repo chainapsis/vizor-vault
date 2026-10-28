@@ -80,7 +80,7 @@ struct Manifest {
     schema: String,
     fixture: String,
     source: Value,
-    account_pairing: FileDescriptor,
+    account_export: FileDescriptor,
     node_count: usize,
     nodes: Vec<Node>,
 }
@@ -121,7 +121,7 @@ struct Counts {
 enum InputMode {
     FixtureRoot(PathBuf),
     UnifiedRounds(PathBuf),
-    Request(PathBuf),
+    Request(PathBuf, vault_protocol::UrMessageType),
 }
 
 fn main() -> Result<()> {
@@ -129,7 +129,7 @@ fn main() -> Result<()> {
     let report = match input {
         InputMode::FixtureRoot(fixture_root) => inspect_root(&fixture_root)?,
         InputMode::UnifiedRounds(fixture_root) => inspect_unified_rounds(&fixture_root)?,
-        InputMode::Request(request) => inspect_request_file(&request)?,
+        InputMode::Request(request, ur_type) => inspect_request_file(&request, ur_type)?,
     };
     let bytes = serde_json::to_vec_pretty(&report)?;
     if let Some(path) = output {
@@ -154,6 +154,7 @@ fn parse_args() -> Result<(InputMode, Option<PathBuf>)> {
 fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<(InputMode, Option<PathBuf>)> {
     let mut fixture_root = None;
     let mut request = None;
+    let mut request_ur_type = None;
     let mut unified_rounds = false;
     let mut output = None;
     let mut args = args.into_iter();
@@ -177,6 +178,13 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<(InputMode,
                     args.next().context("--request requires a path")?,
                 ));
             }
+            "--request-ur-type" => {
+                ensure!(request_ur_type.is_none(), "duplicate --request-ur-type");
+                let value = args.next().context("--request-ur-type requires a value")?;
+                let parsed = vault_protocol::UrMessageType::from_ur_type(&value);
+                ensure!(parsed.is_request(), "unsupported request UR type {value:?}");
+                request_ur_type = Some(parsed);
+            }
             "--unified-rounds" => {
                 ensure!(!unified_rounds, "duplicate --unified-rounds");
                 unified_rounds = true;
@@ -195,17 +203,24 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> Result<(InputMode,
     let default_root =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/approved-schedule-producer");
     let input = match request {
-        Some(request) => InputMode::Request(request),
+        Some(request) => InputMode::Request(
+            request,
+            request_ur_type.context("--request requires --request-ur-type")?,
+        ),
+        None if request_ur_type.is_some() => {
+            anyhow::bail!("--request-ur-type requires --request")
+        }
         None if unified_rounds => InputMode::UnifiedRounds(fixture_root.unwrap_or(default_root)),
         None => InputMode::FixtureRoot(fixture_root.unwrap_or(default_root)),
     };
     Ok((input, output))
 }
 
-fn inspect_request_file(path: &Path) -> Result<Value> {
+fn inspect_request_file(path: &Path, ur_type: vault_protocol::UrMessageType) -> Result<Value> {
     let request_bytes = read_bounded_regular(path, MAX_INPUT_BYTES, "request")?;
-    let message = Message::decode(&request_bytes)
-        .context("decode current vault-protocol request; future D10 formats are not supported")?;
+    ensure!(ur_type.is_request(), "expected a request UR type");
+    let message = Message::decode_for_ur_type(ur_type.as_str(), &request_bytes)
+        .context("decode current vault-protocol request")?;
     let kind = request_kind(&message).context("message is not a current request")?;
     ensure!(
         message.encode()? == request_bytes,
@@ -218,7 +233,8 @@ fn inspect_request_file(path: &Path) -> Result<Value> {
             "path": path.display().to_string(),
             "bytes": request_bytes.len(),
             "sha256": sha256_hex(&request_bytes),
-            "messageKind": kind,
+            "urType": ur_type.as_str(),
+            "messageFamily": kind,
         },
         "transport": {
             "companion200BytePrimaryCycle": transport_report(
@@ -240,16 +256,13 @@ fn inspect_request_file(path: &Path) -> Result<Value> {
 fn request_kind(message: &Message) -> Option<&'static str> {
     match message {
         Message::SigningRequest(_) => Some("signing-request"),
+        Message::SigningRoundRequest(_) => Some("signing-round-request"),
         Message::IndependentBatchRequest(_) => Some("independent-batch-request"),
-        Message::LinkedTexRequest(_) => Some("linked-tex-request"),
-        Message::TransparentOperationRequest(_) => Some("transparent-operation-request"),
         Message::AccountExport(_)
         | Message::SigningResponse(_)
+        | Message::SigningRoundResponse(_)
         | Message::IndependentBatchResponse(_)
-        | Message::TexAccountExtension(_)
-        | Message::LinkedTexResponse(_)
-        | Message::AccountPairingEnvelopeV1(_)
-        | Message::TransparentOperationResponse(_) => None,
+        => None,
     }
 }
 
@@ -351,7 +364,7 @@ fn inspect_unified_rounds(root: &Path) -> Result<Value> {
 
     Ok(json!({
         "schema": "seal.d10-unified-round-geometry-measurement.v1",
-        "scope": "test-only shielded-only structural measurement of hash-bound account pairing, compact PCZTs and canonical single requests; original and resolved PCZTs are outside this mode",
+        "scope": "test-only shielded-only structural measurement of semantic account export, compact PCZTs and canonical single requests; original and resolved PCZTs are outside this mode",
         "source": index.source,
         "index": {
             "path": "INDEX.json",
@@ -396,22 +409,22 @@ fn inspect_unified_fixture(
     manifest: &Manifest,
     manifest_descriptor: &FileDescriptor,
 ) -> Result<Value> {
-    let pairing_bytes = verify_relative(root, &manifest.account_pairing, "account pairing")?;
-    let pairing_message = Message::decode(&pairing_bytes).context("decode account pairing")?;
+    let account_bytes = verify_relative(root, &manifest.account_export, "account export")?;
+    let account_message = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &account_bytes).context("decode account export")?;
     ensure!(
-        pairing_message.encode()? == pairing_bytes,
-        "non-canonical account pairing"
+        account_message.encode()? == account_bytes,
+        "non-canonical account export"
     );
-    let Message::AccountPairingEnvelopeV1(pairing) = pairing_message else {
-        anyhow::bail!("account pairing has the wrong message kind")
+    let Message::AccountExport(account_export) = account_message else {
+        anyhow::bail!("account export has the wrong message family")
     };
-    let account = AccountContext::from_pairing_envelope(&pairing)
-        .context("derive account context from retained pairing")?;
+    let account = AccountContext::from_account_export(&account_export)
+        .context("derive account context from retained export")?;
 
     let mut nodes = Vec::with_capacity(manifest.nodes.len());
     for node in &manifest.nodes {
         let request_bytes = verify_relative(root, &node.single_request, "single request")?;
-        let message = Message::decode(&request_bytes).context("decode retained single request")?;
+        let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &request_bytes).context("decode retained single request")?;
         ensure!(
             message.encode()? == request_bytes,
             "non-canonical single request"
@@ -553,7 +566,7 @@ fn inspect_unified_fixture(
     Ok(json!({
         "fixture": manifest.fixture,
         "producerManifest": descriptor_report(manifest_descriptor),
-        "accountPairing": descriptor_report(&manifest.account_pairing),
+        "accountExport": descriptor_report(&manifest.account_export),
         "nodeCount": nodes.len(),
         "verifiedForwardEdgeCount": edges.len(),
         "expectedForwardEdgeCount": expected_edges,
@@ -1037,7 +1050,7 @@ fn inspect_root(root: &Path) -> Result<Value> {
             "sha256": sha256_hex(&index_bytes),
         },
         "transport": {
-            "urType": vault_protocol::UR_TYPE,
+            "urType": vault_protocol::UrMessageType::SignRequest.as_str(),
             "companionFragmentDataBytes": COMPANION_FRAGMENT_DATA_BYTES,
             "companionFrameIntervalMs": COMPANION_FRAME_INTERVAL_MS,
             "vaultProtocolDefaultFragmentDataBytes": DEFAULT_FRAGMENT_DATA_BYTES,
@@ -1073,7 +1086,7 @@ fn inspect_node(root: &Path, node: &Node) -> Result<Value> {
         "original/compact/resolved action counts differ"
     );
 
-    let message = Message::decode(&request_bytes).context("decode retained single request")?;
+    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &request_bytes).context("decode retained single request")?;
     let Message::SigningRequest(request) = &message else {
         anyhow::bail!("retained single request has the wrong message kind")
     };
@@ -1380,12 +1393,19 @@ mod tests {
         let request = Path::new(env!("CARGO_MANIFEST_DIR")).join(
             "../../fixtures/approved-schedule-producer/direct-canonical/nodes/000/single-request.cbor",
         );
-        let report = inspect_request_file(&request).unwrap();
+        let report = inspect_request_file(
+            &request,
+            vault_protocol::UrMessageType::SignRequest,
+        )
+        .unwrap();
         assert_eq!(
             report["schema"],
             "seal.existing-request-resource-measurement.v1"
         );
-        assert_eq!(report["input"]["messageKind"], "signing-request");
+        assert_eq!(
+            report["input"]["urType"],
+            vault_protocol::UrMessageType::SignRequest.as_str()
+        );
         assert_eq!(
             report["transport"]["companion200BytePrimaryCycle"]["status"],
             "measured"

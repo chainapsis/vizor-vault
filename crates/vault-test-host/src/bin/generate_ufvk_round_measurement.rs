@@ -2,7 +2,9 @@ use std::{env, path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, Result, ensure};
 use vault_protocol::NetworkId;
-use vault_test_host::ufvk_round_measurement::{generate, read_private_pairing, write_measurement};
+use vault_test_host::ufvk_round_measurement::{
+    generate, read_private_account_export, write_measurement,
+};
 
 fn main() -> ExitCode {
     match run() {
@@ -25,7 +27,7 @@ fn run() -> Result<()> {
         arguments.next().is_none(),
         "usage: generate_ufvk_round_measurement <private-account-file> mainnet <absent-output-directory>"
     );
-    let pairing = read_private_pairing(&account, NetworkId::Mainnet)?;
+    let pairing = read_private_account_export(&account, NetworkId::Mainnet)?;
     let measurement = generate(pairing)?;
     write_measurement(&measurement, &destination)?;
     println!("measurement written");

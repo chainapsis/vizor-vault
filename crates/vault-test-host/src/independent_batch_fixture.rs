@@ -426,8 +426,8 @@ pub fn write_public_vectors(destination: &Path) -> Result<()> {
         "synthetic_seed_public": true,
         "activation": {"signer_mobile": "closed", "companion_mobile": "closed"},
         "transport": {
-            "request_kind": 4,
-            "response_kind": 5,
+            "request_ur_type": vault_protocol::UrMessageType::BatchRequest.as_str(),
+            "response_ur_type": vault_protocol::UrMessageType::BatchResponse.as_str(),
             "software_item_cap": 4,
             "fixture_items": PUBLIC_BATCH_ITEMS,
             "aggregate_pczt_cap_bytes": vault_protocol::MAX_INDEPENDENT_BATCH_PCZT_BYTES,

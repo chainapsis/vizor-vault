@@ -95,20 +95,28 @@ fn read_bound(relative: &str, sha256: &str) -> Vec<u8> {
     bytes
 }
 
-fn canonical_message(relative: &str, sha256: &str) -> Message {
+fn canonical_message(
+    relative: &str,
+    sha256: &str,
+    ur_type: vault_protocol::UrMessageType,
+) -> Message {
     let bytes = read_bound(relative, sha256);
-    let message = Message::decode(&bytes).unwrap();
+    let message = Message::decode_for_ur_type(ur_type.as_str(), &bytes).unwrap();
     assert_eq!(message.encode().unwrap(), bytes);
     message
 }
 
 fn load_nodes() -> (AccountContext, LoadedNode, LoadedNode) {
-    let Message::AccountPairingEnvelopeV1(pairing) =
-        canonical_message("account-pairing.cbor", PAIRING_SHA256)
+    let Message::AccountExport(pairing) =
+        canonical_message(
+            "account-export.cbor",
+            PAIRING_SHA256,
+            vault_protocol::UrMessageType::Account,
+        )
     else {
-        panic!("retained account is not kind 9")
+        panic!("retained account is not an account export")
     };
-    let account = AccountContext::from_pairing_envelope(&pairing).unwrap();
+    let account = AccountContext::from_account_export(&pairing).unwrap();
     assert_eq!(account.network(), NetworkId::Testnet);
 
     let parent = load_node(
@@ -138,9 +146,13 @@ fn load_node(
     let original = read_bound(&format!("{root}/original.pczt"), original_sha256);
     let compact = read_bound(&format!("{root}/compact.pczt"), compact_sha256);
     let Message::SigningRequest(request) =
-        canonical_message(&format!("{root}/single-request.cbor"), request_sha256)
+        canonical_message(
+            &format!("{root}/single-request.cbor"),
+            request_sha256,
+            vault_protocol::UrMessageType::SignRequest,
+        )
     else {
-        panic!("retained request is not kind 2")
+        panic!("retained request is not a sign-request")
     };
     assert_eq!(request.pczt(), compact);
     let validated = validate_spend_v2(

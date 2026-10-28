@@ -6,19 +6,22 @@ use sha2::{Digest, Sha256};
 use vault_core::{
     signing_round_verification::{self as rounds, SigningPurpose, SigningRoundLimits},
     spend_v2::SpendPolicyV2,
-    transparent_operation::TransparentOperationContext,
+    signing_account::SigningAccountContext,
 };
 use vault_protocol::{Message, PoolId, signing_round::SigningRoundRequest};
 
 /// Verifies captured bytes without fixture lookup, secret retrieval or signing.
 /// Source provenance and native database completion remain separate caller gates.
 pub fn verify_dynamic_voting_response(
-    pairing_bytes: &[u8],
+    account_export_bytes: &[u8],
     request_bytes: &[u8],
     response_bytes: &[u8],
     original_pczts: &[&[u8]],
 ) -> Result<Value> {
-    ensure!(pairing_bytes.len() <= 2048, "pairing exceeds capture bound");
+    ensure!(
+        account_export_bytes.len() <= 2048,
+        "account export exceeds capture bound"
+    );
     ensure!(
         request_bytes.len() <= 64 * 1024,
         "request exceeds capture bound"
@@ -37,10 +40,11 @@ pub fn verify_dynamic_voting_response(
             .all(|pczt| !pczt.is_empty() && pczt.len() <= vault_protocol::MAX_PCZT_BYTES),
         "original PCZT exceeds capture bound"
     );
-    let Message::AccountPairingEnvelopeV1(pairing) = Message::decode(pairing_bytes)? else {
-        anyhow::bail!("captured account is not a current pairing envelope")
+    let Message::AccountExport(pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), account_export_bytes)? else {
+        anyhow::bail!("captured account is not an account export")
     };
-    let context = TransparentOperationContext::from_pairing(&pairing).map_err(debug_error)?;
+    let context =
+        SigningAccountContext::from_account_export(&pairing).map_err(debug_error)?;
     let request = SigningRoundRequest::decode(request_bytes)?;
     ensure!(
         request.round_index() == 0
@@ -97,8 +101,8 @@ pub fn verify_dynamic_voting_response(
         .collect::<Result<Vec<_>>>()?;
     let mut receipt = json!({
         "schema": "seal.dynamic-voting-response-verification.v1",
-        "network": network, "accountCommitment": hex::encode(context.paired_account().base_account.account_commitment.as_bytes()),
-        "pairingSha256": sha256(pairing_bytes), "requestSha256": sha256(request_bytes),
+        "network": network, "accountCommitment": hex::encode(context.account_export().account_commitment.as_bytes()),
+        "accountExportSha256": sha256(account_export_bytes), "requestSha256": sha256(request_bytes),
         "responseSha256": sha256(response_bytes), "originalPcztSha256": original_pczts.iter().map(|pczt| sha256(pczt)).collect::<Vec<_>>(),
         "roundId": hex::encode(voting.round_id), "roundName": voting.round_name,
         "snapshotHeight": voting.snapshot_height, "hotkeyAddress": voting.hotkey_address,

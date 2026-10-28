@@ -41,6 +41,21 @@ pub const SYNTHETIC_VAULT_SEED: [u8; 64] = [
 /// This seed only supplies the fixture's external recipient address.
 pub const SYNTHETIC_RECIPIENT_SEED: [u8; 32] = [0x45; 32];
 
+/// Applies the pinned SDK's compact signer-view redaction to a public PCZT.
+pub fn signer_view_bytes(original: &[u8]) -> Result<Vec<u8>> {
+    use zcash_client_backend::data_api::wallet::{SignerView, redact_pczt_for_signer};
+
+    ensure!(
+        original.len() <= 128 * 1024,
+        "original exceeds the online PCZT budget"
+    );
+    let original =
+        Pczt::parse(original).map_err(|error| anyhow::anyhow!("original PCZT: {error:?}"))?;
+    redact_pczt_for_signer(&original, SignerView::Compact)
+        .serialize()
+        .map_err(|error| anyhow::anyhow!("SDK signer view: {error:?}"))
+}
+
 /// The original synthetic target selects NU7 and is retained as an explicit-height case.
 pub const ORIGINAL_POST_NU7_TARGET_HEIGHT: u32 = 10_000_000;
 const SYNTHETIC_NU6_3_ACTIVATION_OFFSET: u32 = 20;
