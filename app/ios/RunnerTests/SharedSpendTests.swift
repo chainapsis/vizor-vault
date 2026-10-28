@@ -1781,8 +1781,9 @@ final class SharedSpendTests: XCTestCase {
         var nativePhase = UInt32(1)
         var finishAttempts = 0
         var events: [[String: Any]] = []
+        let scanSeed = UInt8(profile)
         let acceptedBinding = profile == 1
-          ? binding(seed: 9) : independentBatchBinding(seed: 29)
+          ? binding(seed: scanSeed) : independentBatchBinding(seed: scanSeed)
         let coordinator = IOSSharedSpendCoordinator(
           now: { 100 }, inspectPhase: { _ in self.phase(nativePhase) },
           inspectProfile: { _ in profile }, foreground: { true },
@@ -1820,20 +1821,28 @@ final class SharedSpendTests: XCTestCase {
         )
         let id = String(repeating: profile == 1 ? "6" : "7", count: 64)
         let adopted = try! coordinator.adopt(
-          id: id, begin: scan(seed: UInt8(profile)), storageOwner: try! gate.reserveOwner()
+          id: id, begin: scan(seed: scanSeed), storageOwner: try! gate.reserveOwner()
         ).get()
         nativePhase = 2
         _ = coordinator.acceptFrame(
-          scan(seed: UInt8(profile)), handle: adopted.handle
+          scan(seed: scanSeed), handle: adopted.handle
         )
         nativePhase = 3
         XCTAssertTrue(coordinator.cameraStopped(
           handle: adopted.handle, nativeStatus: 0
         ) { true })
-        coordinator.acknowledgeHidden(id: id) { XCTAssertNotNil(try? $0.get()) }
+        var reviewReady = false
+        coordinator.acknowledgeHidden(id: id) {
+          reviewReady = (try? $0.get()) != nil
+          XCTAssertTrue(reviewReady)
+        }
+        guard reviewReady, let approvalBinding = acceptedBinding.dictionary() else {
+          XCTFail("matching scan and review must retain an approval binding")
+          return
+        }
 
         var firstFailure: IOSVaultFailure?
-        coordinator.finish(id: id, binding: acceptedBinding.dictionary()!) {
+        coordinator.finish(id: id, binding: approvalBinding) {
           firstFailure = $0.failure
         }
         XCTAssertEqual(firstFailure, recoverable)
@@ -1842,7 +1851,7 @@ final class SharedSpendTests: XCTestCase {
         XCTAssertFalse(events.contains { $0["phase"] as? String == "error" })
 
         var response: [String: Any]?
-        coordinator.finish(id: id, binding: acceptedBinding.dictionary()!) {
+        coordinator.finish(id: id, binding: approvalBinding) {
           response = try? $0.get()
         }
         XCTAssertEqual(finishAttempts, 2)

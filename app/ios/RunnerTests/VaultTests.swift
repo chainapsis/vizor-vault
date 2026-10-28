@@ -5379,7 +5379,17 @@ final class VaultTests: XCTestCase {
     attachment.name = "native-pairing-qr-evidence.json"
     attachment.lifetime = .keepAlways
     add(attachment)
-    XCTAssertEqual(nativeJSON(["op": "displayaccount", "account": pairingBytes.hex])["ok"] as? Bool, false)
+    // Rendering already supplied public viewing bytes is not a custody export.
+    // The JSON renderer must not obtain an account from protected storage.
+    let publicDisplay = nativeJSON(["op": "displayaccount", "account": pairingBytes.hex])
+    XCTAssertEqual(publicDisplay["ok"] as? Bool, true)
+    XCTAssertEqual(publicDisplay["kind"] as? String, "account")
+    XCTAssertNil(publicDisplay["accountCommitment"])
+    XCTAssertNil(publicDisplay["seedFingerprint"])
+    XCTAssertEqual(nativeJSON(["op": "displayaccount"])["ok"] as? Bool, false)
+    XCTAssertEqual(nativeJSON(["op": "displayaccount", "account": Data([0xa0]).hex])["ok"] as? Bool, false)
+    XCTAssertEqual(keychain.readPolicies.count, readsBefore)
+    XCTAssertEqual(sessions.pairingExports, 1)
   }
 
   func testAccountPairingUsesViewingIdentityWithoutReadingDeniedKeychain() {
@@ -8936,7 +8946,7 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testReviewOwnerOccupiedCameraRejectsBeforeKeychainAndCleanupFaultNeverResets() {
+  func testReviewOwnerOccupiedCameraRejectsBeforeKeychainAndCleanupFaultNeverResets() throws {
     let keychain = SyntheticVaultKeychain()
     let sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
@@ -8944,7 +8954,9 @@ final class VaultTests: XCTestCase {
     let owner = reviewOwner(coordinator, registry: registry, sessions: sessions)
     onMain { coordinator.didBecomeActive() }
     create(coordinator)
-    let existing = nativeJSON(["op": "scanbegin", "account": fixture("account-export", "cbor").hex])["handle"] as! String
+    let existing = try XCTUnwrap(nativeJSON([
+      "op": "scanbegin", "account": fixture("account-export", "cbor").hex,
+    ])["handle"] as? String)
     XCTAssertTrue(registry.beginScan(existing, purpose: .requestReview))
     onMain { owner.start(id: "rejected") { XCTAssertEqual($0.failure, .busy) } }
     XCTAssertTrue(keychain.readPolicies.isEmpty)
@@ -9463,7 +9475,7 @@ final class VaultTests: XCTestCase {
   private func currentAccountPairingDisplayFixture() -> Data {
     let intent = [UInt8](repeating: 0xab, count: 32)
     var begun = intent.withUnsafeBufferPointer {
-      vault_custody_export_begin(9, $0.baseAddress, $0.count)
+      vault_custody_export_begin(IOSAccountExportKind.account.rawValue, $0.baseAddress, $0.count)
     }
     defer { withUnsafeMutableBytes(of: &begun.lease) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
     XCTAssertEqual(begun.status, 0)
