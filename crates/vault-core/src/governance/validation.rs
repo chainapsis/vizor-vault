@@ -206,6 +206,7 @@ impl ValidatedVotingDelegation {
             account_commitment: self.request.account_commitment,
             request_digest: self.request.request_digest,
             review_hash: self.review_hash,
+            #[cfg(all(test, feature = "native-vault"))]
             required: SIGNATURES.to_vec(),
             signatures: vec![signature],
         })

@@ -397,14 +397,6 @@ pub struct ValidatedSpendV2 {
     transparent_context: Option<TransparentAccountContext>,
     review: SpendReviewV2,
     verified_facts: VerifiedSpendFactsV2,
-    dependency_review_items: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SpendDependencyMetadataV2<'a> {
-    pub(crate) required_inputs: &'a [VerifiedShieldedInputFactV2],
-    pub(crate) verified_outputs: &'a [VerifiedShieldedOutputFactV2],
-    pub(crate) review_items: usize,
 }
 
 /// An exact kind-2 request that passed every account-independent bound and
@@ -465,14 +457,6 @@ pub fn preflight_spend_v2(
 
 fn preflight_spend_bytes(policy: SpendPolicyV2, bytes: &[u8]) -> Result<(), SpendError> {
     preflight_spend_bytes_with_transparent(policy, bytes, false)
-}
-
-pub(crate) fn preflight_transparent_spend_bytes(
-    policy: SpendPolicyV2,
-    bytes: &[u8],
-) -> Result<(), SpendError> {
-    policy.validate()?;
-    preflight_spend_bytes_with_transparent(policy, bytes, true)
 }
 
 fn preflight_spend_bytes_with_transparent(
@@ -541,13 +525,6 @@ impl ValidatedSpendV2 {
     }
     pub(crate) fn canonical_review_bytes(&self) -> Result<Vec<u8>, SpendError> {
         encode_review_cbor(&self.review)
-    }
-    pub(crate) fn dependency_metadata(&self) -> SpendDependencyMetadataV2<'_> {
-        SpendDependencyMetadataV2 {
-            required_inputs: self.verified_facts.shielded_inputs(),
-            verified_outputs: self.verified_facts.shielded_outputs(),
-            review_items: self.dependency_review_items,
-        }
     }
     #[cfg(all(test, feature = "native-vault"))]
     pub(crate) fn invalidate_review_hash_for_test(&mut self) {
@@ -1021,7 +998,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         transparent_context: transparent_context.cloned(),
         review,
         verified_facts,
-        dependency_review_items: review_items,
     })
 }
 
@@ -1052,7 +1028,7 @@ pub(crate) struct SignedSpendV2 {
     pub(crate) account_commitment: vault_protocol::AccountCommitment,
     pub(crate) request_digest: RequestDigest,
     pub(crate) review_hash: ReviewHash,
-    #[cfg(feature = "native-vault")]
+    #[cfg(all(test, feature = "native-vault"))]
     pub(crate) required: Vec<SignatureLocationV2>,
     pub(crate) signatures: Vec<ActionSignature>,
 }
@@ -1137,31 +1113,6 @@ pub(crate) fn sign_revalidated_bundle_member_with_keys(
     #[cfg(test)]
     observe_bundle_sign();
     sign_revalidated_spend_prepared(member.validated, keys)
-}
-
-#[cfg(all(test, feature = "native-vault"))]
-pub(crate) fn revalidate_bundle_member(
-    validated: ValidatedSpendV2,
-    seed: &[u8],
-) -> Result<RevalidatedBundleMember, SpendError> {
-    let fresh = revalidate_validated_spend(&validated)?;
-    derive_matching_spending_key(&validated.account, seed).map_err(|_| SpendError::SeedMismatch)?;
-    if let Some(context) = &validated.transparent_context {
-        context
-            .verify_selected_seed(&validated.account, seed)
-            .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
-    }
-    Ok(RevalidatedBundleMember { validated: fresh })
-}
-
-#[cfg(all(test, feature = "native-vault"))]
-pub(crate) fn sign_revalidated_bundle_member(
-    member: RevalidatedBundleMember,
-    seed: &[u8],
-) -> Result<SignedSpendV2, SpendError> {
-    #[cfg(test)]
-    observe_bundle_sign();
-    sign_revalidated_spend(member.validated, seed)
 }
 
 #[cfg(feature = "native-vault")]
@@ -1284,7 +1235,7 @@ fn finish_revalidated_spend(
         account_commitment: validated.account_commitment,
         request_digest: validated.request_digest,
         review_hash: validated.review_hash,
-        #[cfg(feature = "native-vault")]
+        #[cfg(all(test, feature = "native-vault"))]
         required: validated.review.required_signatures,
         signatures,
     })

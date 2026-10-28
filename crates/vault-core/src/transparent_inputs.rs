@@ -633,7 +633,8 @@ struct TransparentInputWire {
     sha256_preimages: BTreeMap<[u8; 32], Vec<u8>>,
     hash160_preimages: BTreeMap<[u8; 20], Vec<u8>>,
     hash256_preimages: BTreeMap<[u8; 32], Vec<u8>>,
-    proprietary: BTreeMap<String, Vec<u8>>,
+    #[serde(rename = "proprietary")]
+    _proprietary: BTreeMap<String, Vec<u8>>,
 }
 
 #[serde_as]

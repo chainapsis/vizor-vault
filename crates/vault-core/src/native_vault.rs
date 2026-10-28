@@ -153,23 +153,6 @@ pub(crate) struct PreparedOperationSigningKeys {
 
 #[cfg(all(test, feature = "native-vault"))]
 thread_local! {
-    static FRESH_SIGNING_CONTEXT_DERIVATIONS: std::cell::Cell<usize> = const {
-        std::cell::Cell::new(0)
-    };
-}
-
-#[cfg(all(test, feature = "native-vault"))]
-pub(crate) fn reset_fresh_signing_context_derivations() {
-    FRESH_SIGNING_CONTEXT_DERIVATIONS.with(|count| count.set(0));
-}
-
-#[cfg(all(test, feature = "native-vault"))]
-pub(crate) fn fresh_signing_context_derivations() -> usize {
-    FRESH_SIGNING_CONTEXT_DERIVATIONS.with(std::cell::Cell::get)
-}
-
-#[cfg(all(test, feature = "native-vault"))]
-thread_local! {
     static TEMPORARY_UFVK_CLEANUP: std::cell::Cell<(usize, usize)> = const {
         std::cell::Cell::new((0, 0))
     };
@@ -225,8 +208,6 @@ impl FreshVaultSigningContext {
         material: VaultMaterial,
         passphrase: Option<&crate::passphrase::NativePassphrase>,
     ) -> Result<Self, VaultError> {
-        #[cfg(all(test, feature = "native-vault"))]
-        FRESH_SIGNING_CONTEXT_DERIVATIONS.with(|count| count.set(count.get() + 1));
         let seed = match passphrase {
             Some(passphrase) => material.seed_with_passphrase(passphrase)?,
             None => material.seed()?,
