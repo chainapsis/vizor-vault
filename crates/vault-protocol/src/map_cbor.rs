@@ -136,7 +136,20 @@ impl<'a> Reader<'a> {
                 if depth + 1 > 8 {
                     return Err(Error::ResourceLimit);
                 }
-                for _ in 0..Self::count(len)? {
+                let count = Self::count(len)?;
+                let limit = match child {
+                    Schema::BatchItem | Schema::BatchResponseItem => {
+                        crate::MAX_INDEPENDENT_BATCH_ITEMS
+                    }
+                    Schema::RoundChild | Schema::RoundResponseChild => {
+                        crate::MAX_SIGNING_ROUND_MEMBERS
+                    }
+                    _ => return Err(Error::CborShape),
+                };
+                if count > limit {
+                    return Err(Error::ResourceLimit);
+                }
+                for _ in 0..count {
                     self.protocol_map(child, depth + 2)?;
                 }
             } else {

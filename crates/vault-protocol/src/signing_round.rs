@@ -1721,7 +1721,7 @@ mod tests {
         request_bytes[request_count_offset + 1] = (MAX_SIGNING_ROUND_MEMBERS + 1) as u8;
         assert_eq!(
             SigningRoundRequest::decode(&request_bytes),
-            Err(Error::InvalidSigningRound("too many round members"))
+            Err(Error::ResourceLimit)
         );
 
         let mut response_bytes = allowed_response.encode().unwrap();
@@ -1733,7 +1733,7 @@ mod tests {
         response_bytes[response_count_offset + 1] = (MAX_SIGNING_ROUND_MEMBERS + 1) as u8;
         assert_eq!(
             SigningRoundResponse::decode(&response_bytes),
-            Err(Error::InvalidSigningRound("too many round members"))
+            Err(Error::ResourceLimit)
         );
     }
 

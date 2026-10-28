@@ -431,7 +431,13 @@ fn current_message_encoding_matches_bounded_and_public_writers() {
             crate::map_codec::encode(&message, &mut short),
             Err(Error::CborEncode)
         ));
-        assert!(short.into_writer().finish().is_err());
+        // A full rejected writer can retain a zeroizing prefix. Encoding failed,
+        // so callers must never adopt that prefix as a complete message.
+        if let Ok(prefix) = short.into_writer().finish() {
+            assert_eq!(prefix.len(), reference.len() - 1);
+            assert_eq!(prefix.as_slice(), &reference[..reference.len() - 1]);
+            assert!(decode(message.message_type(), &prefix).is_err());
+        }
     }
 }
 

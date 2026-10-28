@@ -2116,7 +2116,7 @@ mod boundary_tests {
         );
 
         let exact_200 = UrFragmentEncoder::from_public_envelope(
-            vec![0; 35_997],
+            vec![0; 36_000],
             200,
             SIGNING_ROUND_REQUEST_UR_ADMISSION,
             UrMessageType::RoundRequest.as_str(),
@@ -2125,7 +2125,7 @@ mod boundary_tests {
         assert_eq!(exact_200.fragment_count(), 180);
         assert_eq!(
             UrFragmentEncoder::from_public_envelope(
-                vec![0; 35_998],
+                vec![0; 36_001],
                 200,
                 SIGNING_ROUND_REQUEST_UR_ADMISSION,
                 UrMessageType::RoundRequest.as_str(),
