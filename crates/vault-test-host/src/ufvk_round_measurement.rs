@@ -1320,7 +1320,7 @@ mod tests {
         else {
             panic!("public pairing kind")
         };
-        *pairing
+        pairing
     }
 
     fn response_frames(response: &SigningRoundResponse) -> Vec<String> {

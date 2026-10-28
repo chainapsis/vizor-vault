@@ -78,7 +78,7 @@ macro_rules! corpus {
             account_export: include_bytes!(concat!(
                 "../../../fixtures/native-producer-roundtrip/",
                 $case,
-                "/account-pairing.cbor"
+                "/account-export.cbor"
             )),
             compact: include_bytes!(concat!(
                 "../../../fixtures/native-producer-roundtrip/",
@@ -754,7 +754,7 @@ mod tests {
         };
 
         validate_captured_account_identity(case.label(), &captured, &authenticated).unwrap();
-        let mut substituted = captured.as_ref().clone();
+        let mut substituted = captured.clone();
         substituted.seed_fingerprint = vault_protocol::SeedFingerprint::new([0; 32]);
         assert!(
             validate_captured_account_identity(case.label(), &substituted, &authenticated).is_err()

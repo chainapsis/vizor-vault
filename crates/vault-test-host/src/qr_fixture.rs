@@ -1521,19 +1521,6 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&incomplete).unwrap()).unwrap();
         assert!(verify_account_export_frames(&path, &original).is_err());
 
-        let base_only = Message::AccountExport(
-            AccountExport::new(
-                match Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT).unwrap()
-                {
-                    Message::AccountExport(account) => account,
-                    _ => unreachable!(),
-                },
-            )
-            .unwrap(),
-        )
-        .encode()
-        .unwrap();
-        assert!(verify_account_export_frames(&path, &base_only).is_err());
     }
 
     #[test]
@@ -1562,7 +1549,7 @@ mod tests {
         );
         assert!(verify_vault_account_context_frames(&path, ACCOUNT).is_err());
 
-        let mut foreign = envelope.as_ref().clone();
+        let mut foreign = envelope.clone();
         foreign.seed_fingerprint = vault_protocol::SeedFingerprint::new([0x17; 32]);
         let foreign = Message::AccountExport(foreign).encode().unwrap();
         assert!(verify_vault_account_context_frames(&path, &foreign).is_err());

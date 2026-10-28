@@ -240,7 +240,8 @@ mod tests {
     }
 
     fn signing_context(identity: &VaultProcessViewingIdentity) -> SigningAccountContext {
-        SigningAccountContext::from_account_export(identity.account_export()).unwrap()
+        let export = identity.account_export().unwrap();
+        SigningAccountContext::from_account_export(&export).unwrap()
     }
 
     #[test]
@@ -432,7 +433,7 @@ mod tests {
             validate_independent_batch_request(
                 IndependentBatchPolicy::bounded(NetworkId::Testnet),
                 &batch,
-                paired,
+                &signing,
             ),
             Err(IndependentBatchError::Ordinary {
                 index: 0,
