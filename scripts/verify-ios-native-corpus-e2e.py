@@ -54,22 +54,24 @@ def collect_packaged(app: Path, network: str) -> tuple[dict, dict, bytes]:
     for case in cases:
         directory = parent / case.identifier
         if directory.is_symlink() or not directory.is_dir() or {p.name for p in directory.iterdir()} != {
-                "manifest.json", "fixture-manifest.json", "account-pairing.cbor", "expected-review.json", "request-frames.json"}:
+                "manifest.json", "fixture-manifest.json", "account-export.cbor", "expected-review.json", "request-frames.json"}:
             raise RuntimeError("Packaged native corpus case inventory changed")
         source = corpus.read_file(directory / "manifest.json", 16 * 1024)
-        pairing = corpus.read_file(directory / "account-pairing.cbor", 1024)
+        account = corpus.read_file(directory / "account-export.cbor", 1024)
         review_bytes = corpus.read_file(directory / "expected-review.json", 128 * 1024)
         frames_bytes = corpus.read_file(directory / "request-frames.json", 96 * 1024)
-        if source != case.manifest_bytes or corpus.commitment(pairing) != {
+        if source != case.manifest_bytes or corpus.commitment(account) != {
                 key: case.file_record("account")[key] for key in ("bytes", "sha256")}:
             raise RuntimeError("Packaged corpus account or source differs from the immutable capture")
         reviews[case.identifier] = case.verify_review(corpus.decode_json(review_bytes))
         metadata = corpus.decode_json(corpus.read_file(directory / "fixture-manifest.json", 16 * 1024))
         corpus.verify_request_metadata(case, metadata, review_bytes)
-        frames = corpus.decode_frames(frames_bytes, "NativeCorpusSigningRequest", 250, 128)
+        frames = corpus.decode_frames(
+            frames_bytes, "NativeCorpusSigningRequest", 250, 128,
+            case.manifest["request_ur_type"])
         packaged[case.identifier] = {
-            "manifestSha256": case.manifest_sha256, "accountPairingBytes": len(pairing),
-            "accountPairingSha256": corpus.digest(pairing), "requestFramesSha256": corpus.digest(frames_bytes),
+            "manifestSha256": case.manifest_sha256, "accountPairingBytes": len(account),
+            "accountPairingSha256": corpus.digest(account), "requestFramesSha256": corpus.digest(frames_bytes),
             "requestFrameCount": len(frames),
         }
     descriptor = corpus.lane_descriptor(network, reviews)

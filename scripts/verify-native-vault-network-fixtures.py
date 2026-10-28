@@ -11,7 +11,7 @@ import stat
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "fixtures" / "native-producer-roundtrip"
-INDEX_SHA256 = "75a7498c65098e034ee3d8e4781f9183647ccb4df4ee009ac3835a31d6f8432f"
+INDEX_SHA256 = "4d985fc2cab873df7db5c55f3a274bff32a3262a636f436996d24d9548654c39"
 EXPECTED_FIXTURES = {
     "testnet": {
         "testnet-ordinary", "testnet-self-payment", "testnet-maximum-no-change",

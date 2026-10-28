@@ -818,7 +818,7 @@ def verify_pairing_transport(profile: str, decoded: Path, *, corpus_case) -> Non
     if corpus_case is None or corpus_case.identifier != profile:
         raise RuntimeError("Native corpus pairing requires an exact canonical case")
     command(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
-             "verify-native-corpus-pairing-frames", profile, decoded], timeout=180)
+             "verify-native-corpus-account-frames", profile, decoded], timeout=180)
 
 
 def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), expected_reviews=None,
@@ -908,7 +908,11 @@ def run_lane(artifact: dict, simulator: str, current: Path, *, corpus_cases=(), 
             if not same_json(metadata, expected_metadata) or regular_file_bytes(qr / "response.cbor", 192 * 1024) != response_bytes:
                 raise RuntimeError("Fresh corpus response authorization metadata changed")
             matrix_root = qr / "response-qr"
-            decode_frames(regular_file_bytes(matrix_root / "frames.json", 96 * 1024), "NativeCorpusSigningResponse", 400, 12)
+            decode_frames(
+                regular_file_bytes(matrix_root / "frames.json", 96 * 1024),
+                "NativeCorpusSigningResponse", 400, 12,
+                case.manifest["response_ur_type"],
+            )
             verify_frames_command = "verify-native-corpus-response-frames"
         else:
             matrix_root = corpus_provider.prepare_response(case, response, qr, expected_reviews[profile])

@@ -88,7 +88,7 @@ class ImmediateLaneTests(unittest.TestCase):
                     frames = {"synthetic": True, "message": "ImmediateSigningResponse",
                               "maxFragmentDataBytes": 400, "cadenceMs": 250,
                               "quietZoneModules": 4, "moduleScale": 4,
-                              "frames": ["ur:bytes/response"]}
+                              "frames": ["ur:zos-sign-response/response"]}
                     (destination / "response-qr/frames.json").write_text(json.dumps(frames))
                     (destination / "response-qr/expected-matrices.json").write_text("{}")
                     manifest = {
@@ -109,7 +109,8 @@ class ImmediateLaneTests(unittest.TestCase):
                     })
                 return ""
 
-            provider = lane.ImmediateRuntimeProvider((case,), finalize=True)
+            provider = lane.ImmediateRuntimeProvider(
+                (case,), {case.identifier: "zos-sign-response"}, finalize=True)
             with mock.patch.object(lane.base, "command", side_effect=command):
                 provider.verify_pairing(case, decoded)
                 matrix_root = provider.prepare_response(
@@ -123,7 +124,7 @@ class ImmediateLaneTests(unittest.TestCase):
             self.assertEqual(receipt["txid"], "ab" * 32)
             invocations = [item[item.index("--") + 1] for item in commands]
             self.assertEqual(invocations, [
-                "verify-immediate-corpus-pairing-frames",
+                "verify-immediate-corpus-account-frames",
                 "immediate-corpus-response-qr-fixture",
                 "verify-immediate-corpus-response-frames",
                 "finalize-immediate-corpus-response",
@@ -136,7 +137,8 @@ class ImmediateLaneTests(unittest.TestCase):
             decoded, response = root / "decoded.json", root / "response.cbor"
             decoded.write_text("{}")
             response.write_bytes(b"current response")
-            provider = lane.ImmediateRuntimeProvider((case,), finalize=True)
+            provider = lane.ImmediateRuntimeProvider(
+                (case,), {case.identifier: "zos-sign-response"}, finalize=True)
             with mock.patch.object(lane.base, "command", side_effect=["", ""]), \
                     self.assertRaises((RuntimeError, ValueError)):
                 provider.verify_response_frames(case, decoded, response, root)
@@ -160,7 +162,8 @@ class ImmediateLaneTests(unittest.TestCase):
             decoded, response = root / "decoded.json", root / "response.cbor"
             decoded.write_text("{}")
             response.write_bytes(b"current response")
-            provider = lane.ImmediateRuntimeProvider((case,), finalize=False)
+            provider = lane.ImmediateRuntimeProvider(
+                (case,), {case.identifier: "zos-sign-response"}, finalize=False)
             with mock.patch.object(lane.base, "command", return_value="") as command:
                 receipt = provider.verify_response_frames(case, decoded, response, root)
             self.assertIsNone(receipt)
@@ -169,7 +172,8 @@ class ImmediateLaneTests(unittest.TestCase):
 
     def test_run_lane_rejects_ambiguous_provider_selection(self):
         case = corpus.select_cases("testnet")[0]
-        provider = lane.ImmediateRuntimeProvider((case,))
+        provider = lane.ImmediateRuntimeProvider(
+            (case,), {case.identifier: "zos-sign-response"})
         with self.assertRaises(RuntimeError):
             lane.base.run_lane({}, "simulator", Path("run"), corpus_cases=(case,),
                                corpus_provider=provider)

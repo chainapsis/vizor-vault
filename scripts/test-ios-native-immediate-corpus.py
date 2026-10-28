@@ -80,7 +80,7 @@ class ImmediateCorpusTests(unittest.TestCase):
             index = corpus.read_file(corpus.CORPUS_ROOT / "INDEX.json", 16 * 1024)
             cases = corpus.read_file(corpus.CORPUS_ROOT / "cases.json", 16 * 1024)
             request = corpus.read_file(case.directory / "request.cbor")
-            pairing = b"synthetic kind-9 shape"
+            account = b"synthetic account export shape"
             review_bytes = json.dumps(review, sort_keys=True, separators=(",", ":")).encode()
             transport = {"fragment_data_bytes": 200, "primary_frame_interval_ms": 200,
                          "primary_frame_count": 22, "scope": "companion_primary_cycle_configuration",
@@ -90,7 +90,9 @@ class ImmediateCorpusTests(unittest.TestCase):
                 "case": case.identifier, "network": case.network,
                 "source": {"producer_commit": corpus.PRODUCER_COMMIT,
                            "corpus_index_sha256": corpus.INDEX_SHA256},
-                "pairing": corpus.commitment(pairing), "request": corpus.commitment(request),
+                "account_export": corpus.commitment(account), "account_ur_type": "zos-account",
+                "request": corpus.commitment(request), "request_ur_type": "zos-sign-request",
+                "expected_response_ur_type": "zos-sign-response",
                 "expected_review": corpus.commitment(review_bytes), "source_index": corpus.commitment(index),
                 "cases": corpus.commitment(cases), "target_amount_zat": case.migrated_zat,
                 "external_payment_zat": 0, "external_debit_zat": case.fee_zat, "fee_zat": case.fee_zat,
@@ -98,19 +100,20 @@ class ImmediateCorpusTests(unittest.TestCase):
                 "required_signature_count": case.input_count, "request_transport": transport,
             }
             for name, data in (("source-index.json", index), ("cases.json", cases),
-                               ("account-pairing.cbor", pairing), ("request.cbor", request),
+                               ("account-export.cbor", account), ("request.cbor", request),
                                ("expected-review.json", review_bytes),
                                ("manifest.json", json.dumps(metadata).encode())):
                 (root / name).write_bytes(data)
             for folder, message, count, size, cadence in (
-                    ("pairing-qr", "ImmediateAccountPairingEnvelopeV1", 1, 256, 250),
+                    ("account-qr", "ImmediateAccountExport", 1, 256, 250),
                     ("request-qr", "ImmediateSigningRequest", 22, 200, 200)):
                 directory = root / folder
                 directory.mkdir()
                 (directory / "frames.json").write_text(json.dumps({
                     "synthetic": True, "message": message, "maxFragmentDataBytes": size,
                     "cadenceMs": cadence, "quietZoneModules": 4, "moduleScale": 4,
-                    "frames": [f"ur:bytes/{index}" for index in range(count)],
+                    "frames": [f"ur:{'zos-account' if folder == 'account-qr' else 'zos-sign-request'}/{index}"
+                               for index in range(count)],
                 }))
             actual, manifest = corpus.verify_generated_request(case, root)
             self.assertEqual(actual["outputs"][0]["amount_zat"], case.migrated_zat)

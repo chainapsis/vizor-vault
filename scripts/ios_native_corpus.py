@@ -16,7 +16,7 @@ import stat
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS_ROOT = ROOT / "fixtures/native-producer-roundtrip"
-INDEX_SHA256 = "75a7498c65098e034ee3d8e4781f9183647ccb4df4ee009ac3835a31d6f8432f"
+INDEX_SHA256 = "4d985fc2cab873df7db5c55f3a274bff32a3262a636f436996d24d9548654c39"
 README_SHA256 = "ed0c80df62369d7e39af83f842b213a381eef468290f750c80a8bb4f0f2b1a3f"
 PRODUCER_COMMIT = "cee14604d3e6ef7855f44a277ce63f9303a1183e"
 CASES = {
@@ -25,7 +25,7 @@ CASES = {
 }
 CASE_IDS = (*CASES["testnet"], *CASES["mainnet"])
 FILES = {
-    "account": "account-pairing.cbor", "compact": "compact.pczt", "original": "original.pczt",
+    "account": "account-export.cbor", "compact": "compact.pczt", "original": "original.pczt",
     "proven": "signed-proven.pczt", "proven_original": "proven-original.pczt",
     "request": "request.cbor", "response": "response.cbor", "signed": "signed.pczt",
     "transaction": "final.tx",
@@ -190,9 +190,16 @@ def load_corpus(root: Path = CORPUS_ROOT) -> tuple[tuple[CorpusCase, ...], dict[
                 manifest["native_network"] != {"mainnet": "Main", "testnet": "Test"}[network] or \
                 manifest["synthetic_only"] is not True or type(manifest["account_index"]) is not int or \
                 manifest["account_index"] != 0 or manifest["source"] != index["source"] or \
-                manifest["public_entropy_hex"] != "00" * 32 or manifest["request_kind"] != 2 or \
+                manifest["public_entropy_hex"] != "00" * 32 or \
+                manifest.get("account_export_derivation") != index["account_export_derivation"] or \
                 set(manifest["files"]) != set(FILES):
             raise RuntimeError("Native corpus case identity changed")
+        account_type = manifest.get("account_ur_type")
+        namespace = account_type.removesuffix("-account") if isinstance(account_type, str) else ""
+        if (not 3 <= len(namespace) <= 8
+                or manifest.get("request_ur_type") != f"{namespace}-sign-request"
+                or manifest.get("response_ur_type") != f"{namespace}-sign-response"):
+            raise RuntimeError("Native corpus UR family identity changed")
         hashes[f"{identifier}/manifest.json"] = digest(data)
         for field, name in FILES.items():
             artifact = read_file(directory / name)
@@ -215,45 +222,48 @@ def select_cases(network: str, root: Path = CORPUS_ROOT) -> tuple[CorpusCase, ..
 
 def verify_generated_request(case: CorpusCase, directory: Path) -> dict:
     if directory.is_symlink() or not directory.is_dir() or {p.name for p in directory.iterdir()} != {
-            "manifest.json", "source-manifest.json", "account-pairing.cbor", "request.cbor",
-            "expected-review.json", "pairing-qr", "request-qr"}:
+            "manifest.json", "source-manifest.json", "account-export.cbor", "request.cbor",
+            "expected-review.json", "account-qr", "request-qr"}:
         raise RuntimeError("Generated native corpus request inventory changed")
     source = read_file(directory / "source-manifest.json", 16 * 1024)
-    pairing = read_file(directory / "account-pairing.cbor", 1024)
+    account = read_file(directory / "account-export.cbor", 1024)
     request = read_file(directory / "request.cbor")
     review_bytes = read_file(directory / "expected-review.json", 128 * 1024)
-    if source != case.manifest_bytes or commitment(pairing) != {
+    if source != case.manifest_bytes or commitment(account) != {
             key: case.file_record("account")[key] for key in ("bytes", "sha256")} or commitment(request) != {
             key: case.file_record("request")[key] for key in ("bytes", "sha256")}:
         raise RuntimeError("Generated native corpus inputs differ from the immutable source")
     review = case.verify_review(decode_json(review_bytes))
     verify_request_metadata(case, decode_json(read_file(directory / "manifest.json", 16 * 1024)), review_bytes)
-    read_frames(directory / "pairing-qr", "AccountPairingEnvelopeV1", 256, 12)
-    read_frames(directory / "request-qr", "NativeCorpusSigningRequest", 250, 128)
+    read_frames(directory / "account-qr", "AccountExport", 256, 12,
+                case.manifest["account_ur_type"])
+    read_frames(directory / "request-qr", "NativeCorpusSigningRequest", 250, 128,
+                case.manifest["request_ur_type"])
     return review
 
 
 def verify_request_metadata(case: CorpusCase, metadata: object, review_bytes: bytes) -> None:
-    kind = "signing_request"
     expected = {
         "schema": "vizor.native-corpus-ui-fixture.v1", "case": case.identifier, "network": case.network,
         "source": {"producer_commit": PRODUCER_COMMIT, "corpus_index_sha256": INDEX_SHA256},
-        "pairing": {key: case.file_record("account")[key] for key in ("bytes", "sha256")},
+        "account_export": {key: case.file_record("account")[key] for key in ("bytes", "sha256")},
+        "account_ur_type": case.manifest["account_ur_type"],
         "request": {key: case.file_record("request")[key] for key in ("bytes", "sha256")},
         "expected_review": commitment(review_bytes), "source_manifest": commitment(case.manifest_bytes),
-        "request_message_kind": kind,
-        "expected_response_message_kind": "signing_response",
+        "expected_response_ur_type": case.manifest["response_ur_type"],
+        "request_ur_type": case.manifest["request_ur_type"],
         "proof_or_finalization_verified": False,
     }
     if not same_json(metadata, expected):
         raise RuntimeError("Generated native corpus metadata changed")
 
 
-def read_frames(directory: Path, message: str, fragment_bytes: int, maximum: int) -> tuple[bytes, list[str]]:
+def read_frames(directory: Path, message: str, fragment_bytes: int, maximum: int,
+                ur_type: str) -> tuple[bytes, list[str]]:
     if directory.is_symlink() or not directory.is_dir():
         raise RuntimeError("Generated corpus QR directory is missing or unsafe")
     data = read_file(directory / "frames.json", 96 * 1024)
-    frames = decode_frames(data, message, fragment_bytes, maximum)
+    frames = decode_frames(data, message, fragment_bytes, maximum, ur_type)
     names = {"frames.json", "index.html", *(f"frame-{index:03}.{extension}"
              for index in range(len(frames)) for extension in ("svg", "pgm"))}
     entries = list(directory.iterdir())
@@ -262,7 +272,8 @@ def read_frames(directory: Path, message: str, fragment_bytes: int, maximum: int
     return data, frames
 
 
-def decode_frames(data: bytes, message: str, fragment_bytes: int, maximum: int) -> list[str]:
+def decode_frames(data: bytes, message: str, fragment_bytes: int, maximum: int,
+                  ur_type: str) -> list[str]:
     if not 0 < len(data) <= 96 * 1024:
         raise RuntimeError("Corpus frame document exceeds its bound")
     value = decode_json(data)
@@ -275,7 +286,7 @@ def decode_frames(data: bytes, message: str, fragment_bytes: int, maximum: int) 
         raise RuntimeError("Generated corpus QR framing contract changed")
     frames = value["frames"]
     if not isinstance(frames, list) or not 1 <= len(frames) <= maximum or \
-            any(not isinstance(frame, str) or not frame.startswith("ur:bytes/") or
+            any(not isinstance(frame, str) or not frame.startswith(f"ur:{ur_type}/") or
                 len(frame.encode("utf-8")) > 4096 for frame in frames) or len(set(frames)) != len(frames):
         raise RuntimeError("Generated corpus QR frames are invalid, repeated or unbounded")
     return frames

@@ -19,15 +19,15 @@ PACKAGE = "com.chainapsis.seal.e2e"
 TEST = "AppFlowUITests/testIOSSourcePartBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSSourcePartBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = "25524200688fe0f9e026d83ea4464b98a1d376892b5f17abf27ffcfb834bfaaf"
-REVIEW_ORACLE_SHA256 = "2e89385a782f4f82efd8e4b62c16d0f5ea498a9e4d4f31d3a03dcd87696bf1d2"
+MANIFEST_SHA256 = "edffce8dab8bce123e3158d4e17f6efd0667d4f66aaaa59cd593db4328b002be"
+REVIEW_ORACLE_SHA256 = "20def68c8bef2204a5ebedfbe9912b88156e98889bea7931d0d50dfeb06e40d1"
 CASES = (
-    ("at-source-limit", 180, 393, 153_171,
-     "aed1459647724676484e2733bfa41d4cdccf35153d173d2b4e91896c701ed261", "review", False),
-    ("over-source-limit", 181, 390, 153_298,
-     "445d19c3498fe8be488a68203fced170c64154f00947f91c35119f24f89c56b8", "transport_limit", True),
-    ("recovery-request", 88, 800, 146_785,
-     "0b7bf3ebd12cce3116da536d6389e44a177973939d73f3d145d14a5a0a0750ec", "review", False),
+    ("at-source-limit", 180, 385, 152_484,
+     "970329f7bdc8c0e4916f38ae512666acc8ea73cff9cf365267c627477781ecdd", "review", False),
+    ("over-source-limit", 181, 382, 152_607,
+     "1ad2904bcf154c7911cc832717157efdf95097ef1e36a019b79226c3db7793b7", "transport_limit", True),
+    ("recovery-request", 87, 800, 144_977,
+     "666e8ebdfc9746e2700edd02720123a214fd2839bc7671aa49c17fc36c102768", "review", False),
 )
 
 RESOURCE_CLAIMS = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
@@ -75,7 +75,7 @@ def validate_fixture_root(root):
     if inventory != expected_inventory or any(path.is_symlink() for path in root.rglob("*")):
         raise RuntimeError("Source-part fixture inventory changed")
     manifest_data = regular_bytes(root / "manifest.json", 4 * 1024)
-    if len(manifest_data) != 1_942 or sha256(manifest_data) != MANIFEST_SHA256:
+    if len(manifest_data) != 2_089 or sha256(manifest_data) != MANIFEST_SHA256:
         raise RuntimeError("Source-part manifest digest changed")
     manifest = json.loads(manifest_data)
     expected_keys = {
@@ -88,13 +88,14 @@ def validate_fixture_root(root):
     if (not isinstance(manifest, dict) or set(manifest) != expected_keys
             or manifest.get("schema") != "seal.source-part-boundary-fixtures.v2"
             or manifest.get("syntheticOnly") is not True or manifest.get("sourcePartLimit") != 180
-            or manifest.get("requestBytes") != 70_364
-            or manifest.get("requestSha256") != "ad73e8525988e6ff47a08cc42c10d48b3eff319f4fad51bb3178ad26a31601a8"
+            or manifest.get("requestBytes") != 68_928
+            or manifest.get("requestSha256") != "f420df59fd7dddfbdcb1b3aff576ba9d012154eef3f2926c7f39dace08e393e7"
             or manifest.get("memberCount") != 39 or manifest.get("requiredSignatures") != 94
             or manifest.get("sameCanonicalRequestForEveryCarrier") is not True
             or manifest.get("sourceBuilder") != "public-testnet-account-export-orchard-transparent-signing-round-v1"
             or manifest.get("referenceWallet") != "testnet-bip39-zero256-empty-passphrase-account-0"
-            or not is_hex64(manifest.get("sourceAccountExportSha256"))
+            or manifest.get("sourceAccountExportSha256")
+            != "cc87997665c22b71a4fc139ffb8800997f5a97464ade3cf3a1b86bb99f25142d"
             or manifest.get("accountCommitment") != "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
             or manifest.get("reviewOracleSha256") != REVIEW_ORACLE_SHA256):
         raise RuntimeError("Invalid source-part manifest")
@@ -149,11 +150,26 @@ def validate_fixture_root(root):
     if (not isinstance(review, dict)
             or review.get("schema") != "seal.signing-round-review-oracle.v1"
             or review.get("profile") != "signing_round_v1" or review.get("purpose") != "payment"
-            or review.get("reviewBinding") != "ad6d3d88b851708b97a0c8c0aa442661a811e79003fa0bba446facb17bac2967"
+            or review.get("reviewBinding") != "7e80459e4666a354e12ee7c3163bc5414498ab3cbcbdcbb7872562272f5762f3"
             or not isinstance(review.get("members"), list) or len(review["members"]) != 39
             or sum(len(member.get("requiredSignatures", [])) for member in review["members"]) != 94):
         raise RuntimeError("Invalid expected source-part review oracle")
     return manifest, review
+
+
+def staged_fixture_root(value):
+    root = require_real_directory(Path(value).absolute(), "Protocol-v1 staged root")
+    document = strict_json(regular_bytes(root / "protocol-v1-manifest.json", 512 * 1024))
+    runtime = document.get("families", {}).get("runtimeInputs") \
+        if isinstance(document, dict) else None
+    if (not isinstance(document, dict)
+            or document.get("schema") != "vizor.vault-protocol-fixtures.v1"
+            or not isinstance(runtime, dict)
+            or runtime.get("sourcePartBoundary")
+            != "runtime-inputs/source-part-boundary"):
+        raise RuntimeError("Protocol-v1 staged source-part identity changed")
+    return require_real_directory(
+        root / "runtime-inputs/source-part-boundary", "Protocol-v1 source-part input")
 
 
 def claim_output_directory(value):
@@ -290,7 +306,7 @@ def verify_evidence(evidence, manifest, expected_review):
     captures = evidence["captures"]
     if not isinstance(captures, list) or len(captures) != 2:
         raise RuntimeError("Expected only two selected source-part captures")
-    for capture, index, count in ((captures[0], 0, 180), (captures[1], 2, 88)):
+    for capture, index, count in ((captures[0], 0, 180), (captures[1], 2, 87)):
         if not isinstance(capture, dict) or set(capture) != {"handle", "responses"} \
                 or capture.get("handle") != handles[index]:
             raise RuntimeError("Source-part recovery reused a native owner")
@@ -306,7 +322,7 @@ def verify_evidence(evidence, manifest, expected_review):
     owner_keys = {"case", "handle", "id", "eventCount", "phaseCounts", "firstProgress", "lastProgress",
                   "scanReady", "review", "error", "terminalReply", "terminal"}
     for index, (case, count) in enumerate((("at-source-limit", 180), ("over-source-limit", 181),
-                                         ("recovery-request", 88))):
+                                         ("recovery-request", 87))):
         accepted = index != 1
         owner, intake, record, home = owners[index], intakes[index], handoffs[index], exits[index]
         phases = {"scanProgress": count - 2, "scanReady": 1, "review": 1, "closedReply": 1} if accepted \
@@ -538,11 +554,16 @@ def main():
     head = run(["git", "rev-parse", "HEAD"])
     source_before = source_identity()
 
-    fixture = output / "generated-source-parts"
+    staged_root = os.environ.get("VAULT_PROTOCOL_V1_STAGED_ROOT")
+    fixture = (staged_fixture_root(staged_root) if staged_root
+               else output / "generated-source-parts")
     with (output / "generate.log").open("x") as log:
-        subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
-                        "source-part-boundary-fixtures", fixture], cwd=ROOT,
-                       stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
+        if staged_root:
+            log.write(f"frozen protocol-v1 source-part input: {fixture}\n")
+        else:
+            subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
+                            "source-part-boundary-fixtures", fixture], cwd=ROOT,
+                           stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
     manifest, expected_review = validate_fixture_root(fixture)
     fixture_before = hashes(fixture.rglob("*"), fixture)
 
@@ -565,9 +586,14 @@ def main():
     test_runner_hashes = tree_identity(test_runner)
     bundle = build / "Build/Products/Debug-iphonesimulator/Runner.app"
     target = bundle / "seal-app-e2e/source-parts"
-    if target.exists() or target.is_symlink():
-        raise RuntimeError("Source-part bundle destination must be fresh")
-    shutil.copytree(fixture, target)
+    if staged_root:
+        if (target.is_symlink() or not target.is_dir()
+                or hashes(target.rglob("*"), target) != fixture_before):
+            raise RuntimeError("Frozen source-part bundle differs from the staged input")
+    else:
+        if target.exists() or target.is_symlink():
+            raise RuntimeError("Source-part bundle destination must be fresh")
+        shutil.copytree(fixture, target)
     expected_app = app_identity(bundle)
 
     run(["xcrun", "simctl", "uninstall", simulator, PACKAGE], optional=True)
@@ -626,7 +652,7 @@ def main():
         "verified": [
             "180-source-part carrier retained its unified capture and selected tail, then its verified review terminated via terminateSigningOperation with the exact closed reply after native cleanup, without signing",
             "181-source-part native unified adoption returned status 13 without a selected owner and returned to the exact capacity Home notice",
-            "fresh 88-source-part owner reached the same verified review and terminated via terminateSigningOperation with the exact closed reply after native cleanup, without signing",
+            "fresh 87-source-part owner reached the same verified review and terminated via terminateSigningOperation with the exact closed reply after native cleanup, without signing",
         ],
     }
     descriptor, temporary_name = tempfile.mkstemp(prefix="report-", suffix=".json", dir=output)
@@ -637,7 +663,7 @@ def main():
         os.replace(temporary, output / "report.json")
     finally:
         temporary.unlink(missing_ok=True)
-    print("iOS 180/181/88 source-part boundary recovery passed.")
+    print("iOS 180/181/87 source-part boundary recovery passed.")
     print(f"Evidence: {output / 'report.json'}")
 
 

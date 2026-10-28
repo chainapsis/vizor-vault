@@ -65,24 +65,25 @@ def collect_packaged(app: Path, network: str) -> tuple[dict, dict, bytes]:
     for case in cases:
         directory = parent / case.identifier
         if directory.is_symlink() or not directory.is_dir() or {path.name for path in directory.iterdir()} != {
-                "manifest.json", "account-pairing.cbor", "expected-review.json", "request-frames.json"}:
+                "manifest.json", "account-export.cbor", "expected-review.json", "request-frames.json"}:
             raise RuntimeError("Packaged Immediate case inventory changed")
         manifest = corpus.read_file(directory / "manifest.json", 16 * 1024)
-        pairing = corpus.read_file(directory / "account-pairing.cbor", 1024)
+        account = corpus.read_file(directory / "account-export.cbor", 1024)
         review_bytes = corpus.read_file(directory / "expected-review.json", 128 * 1024)
         frames_bytes = corpus.read_file(directory / "request-frames.json", 96 * 1024)
         metadata = corpus.decode_json(manifest)
         reviews[case.identifier] = case.verify_review(corpus.decode_json(review_bytes))
         manifests[case.identifier] = manifest
-        if metadata.get("pairing") != corpus.commitment(pairing) or \
+        if metadata.get("account_export") != corpus.commitment(account) or \
                 metadata.get("expected_review") != corpus.commitment(review_bytes):
             raise RuntimeError("Packaged Immediate account or review differs from generated metadata")
         frames = corpus.decode_frames(frames_bytes, "ImmediateSigningRequest",
-                                      22 if case.input_count == 3 else 104)
+                                      22 if case.input_count == 3 else 104,
+                                      metadata["request_ur_type"])
         packaged[case.identifier] = {
-            "manifestSha256": corpus.digest(manifest), "accountPairingBytes": len(pairing),
-            "accountPairingSha256": corpus.digest(pairing), "requestFramesSha256": corpus.digest(frames_bytes),
-            "requestFrameCount": len(frames),
+            "manifestSha256": corpus.digest(manifest), "accountPairingBytes": len(account),
+            "accountPairingSha256": corpus.digest(account), "requestFramesSha256": corpus.digest(frames_bytes),
+            "requestFrameCount": len(frames), "responseUrType": metadata["expected_response_ur_type"],
         }
     descriptor = corpus.lane_descriptor(network, reviews, manifests)
     if corpus.read_file(app / "seal-app-e2e/native-producer-cases.json", 96 * 1024) != descriptor:
@@ -93,13 +94,14 @@ def collect_packaged(app: Path, network: str) -> tuple[dict, dict, bytes]:
 class ImmediateRuntimeProvider:
     test_id = TEST_ID
 
-    def __init__(self, cases, finalize: bool = False):
+    def __init__(self, cases, response_types: dict[str, str], finalize: bool = False):
         self.by_case = {case.identifier: case for case in cases}
+        self.response_types = response_types
         self.finalize = finalize
 
     def verify_pairing(self, case, decoded: Path) -> None:
         base.command(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
-                      "verify-immediate-corpus-pairing-frames", case.identifier, decoded], timeout=180)
+                      "verify-immediate-corpus-account-frames", case.identifier, decoded], timeout=180)
 
     def prepare_response(self, case, response: Path, destination: Path, expected_review: dict) -> Path:
         base.command(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
@@ -124,7 +126,8 @@ class ImmediateRuntimeProvider:
         frames = parsed.get("frames") if isinstance(parsed, dict) else None
         if not isinstance(frames, list):
             raise RuntimeError("Immediate response frames are missing")
-        corpus.decode_frames(frame_bytes, "ImmediateSigningResponse", len(frames))
+        corpus.decode_frames(frame_bytes, "ImmediateSigningResponse", len(frames),
+                             self.response_types[case.identifier])
         return matrix_root
 
     def verify_response_frames(self, case, decoded: Path, response: Path,
@@ -210,7 +213,11 @@ def verify(args: argparse.Namespace) -> Path:
     if args.build_only:
         artifact = {key: value for key, value in artifact.items() if not key.endswith("Path")}
     else:
-        provider = ImmediateRuntimeProvider(cases, finalize=args.finalize_responses)
+        provider = ImmediateRuntimeProvider(
+            cases,
+            {name: value["responseUrType"] for name, value in artifact["packagedFixtures"].items()},
+            finalize=args.finalize_responses,
+        )
         artifact = base.run_lane(artifact, args.simulator, current, expected_reviews=reviews,
                                  corpus_provider=provider)
         require_unchanged(head, sources, fixtures, "the Immediate application run")

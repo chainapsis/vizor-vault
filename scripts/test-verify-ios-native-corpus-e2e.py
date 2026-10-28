@@ -125,7 +125,7 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
             with self.subTest(case=case.identifier), patch.object(BASE, "command") as command:
                 BASE.verify_pairing_transport(case.identifier, decoded, corpus_case=case)
                 command.assert_called_once_with(
-                    ["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-native-corpus-pairing-frames",
+                    ["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-native-corpus-account-frames",
                      case.identifier, decoded], timeout=180)
         with self.subTest(case=None), self.assertRaisesRegex(RuntimeError, "exact canonical case"):
             BASE.verify_pairing_transport("missing", decoded, corpus_case=None)
@@ -235,7 +235,7 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
             mutations = [
                 lambda app: shutil.rmtree(app / case_path),
                 lambda app: (app / case_path / "unexpected").write_text("x"),
-                lambda app: (app / case_path / "account-pairing.cbor").write_bytes(b"wrong-account"),
+                lambda app: (app / case_path / "account-export.cbor").write_bytes(b"wrong-account"),
                 lambda app: (app / case_path / "manifest.json").write_bytes(b"{}"),
                 lambda app: (app / case_path / "expected-review.json").write_text(
                     (app / case_path / "expected-review.json").read_text().replace('"owned_external_payment"', '"owned_internal"')),
@@ -333,9 +333,11 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                             "response": corpus.commitment(response_bytes),
                             "signature_count": len(expected["required_signatures"]), "proof_or_finalization_verified": False,
                         })
-                        SHAPES["qr_shape"](destination / "response-qr", "NativeCorpusSigningResponse", 400)
+                        SHAPES["qr_shape"](
+                            destination / "response-qr", "NativeCorpusSigningResponse", 400,
+                            case.manifest["response_ur_type"])
                         SHAPES["write_json"](destination / "response-qr/expected-matrices.json", matrices)
-                    elif arguments[6] == "verify-native-corpus-pairing-frames":
+                    elif arguments[6] == "verify-native-corpus-account-frames":
                         self.assertEqual(arguments[7:], [case.identifier, root / "decoded.json"])
                     elif arguments[6] == "verify-native-corpus-response-frames":
                         self.assertEqual(arguments[7], case.identifier)
@@ -369,7 +371,7 @@ class NativeCorpusAppLaneTests(unittest.TestCase):
                         result = BASE.run_lane(artifact, "owned", root, corpus_cases=(case,), expected_reviews={case.identifier: expected})
                         self.assertEqual(result["profiles"][0]["responseSha256"], corpus.digest(response_bytes))
                 verifications = [call[6] for call in calls if call[0] == "cargo"]
-                self.assertEqual(verifications, ["verify-native-corpus-pairing-frames", "native-corpus-response-qr-fixture"]
+                self.assertEqual(verifications, ["verify-native-corpus-account-frames", "native-corpus-response-qr-fixture"]
                                  + ([] if substitute else ["verify-native-corpus-response-frames"]))
 
     def test_build_only_never_resolves_a_device_and_keeps_network_reports_separate(self):

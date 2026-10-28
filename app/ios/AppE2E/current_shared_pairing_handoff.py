@@ -116,7 +116,8 @@ def prepare(root: Path, *, namespace: str, run_id: str, network: str,
 
 
 def publish_request(root: Path, *, request: bytes, frames: list[str],
-                    pairing_sha256: str, expected_review: dict[str, Any]) -> None:
+                    request_ur_type: str, fragment_data_bytes: int, pairing_sha256: str,
+                    expected_review: dict[str, Any]) -> None:
     launch = _read_json(root / "input" / "launch.json", 16 * 1024)
     pairing = _read_json(root / "output" / "pairing-ready.json", 16 * 1024)
     if pairing.get("schema") != "seal.current-shared-pairing-ready.v1" \
@@ -127,8 +128,10 @@ def publish_request(root: Path, *, request: bytes, frames: list[str],
             or pairing.get("pairingSha256") != pairing_sha256 \
             or not HEX64.fullmatch(pairing_sha256):
         raise ValueError("pairing publication mismatch")
-    if not 1 <= len(request) <= 64 * 1024 or not 1 <= len(frames) <= 128 \
-            or any(not frame.startswith("ur:bytes/") for frame in frames):
+    if not re.fullmatch(r"[a-z0-9-]{3,32}-sign-request", request_ur_type) \
+            or type(fragment_data_bytes) is not int or not 1 <= fragment_data_bytes <= 400 \
+            or not 1 <= len(request) <= 64 * 1024 or not 1 <= len(frames) <= 128 \
+            or any(not frame.startswith(f"ur:{request_ur_type}/") for frame in frames):
         raise ValueError("invalid current request")
     _validate_expected_review(expected_review, launch["network"], launch["profile"])
     expected_review_bytes = _json(expected_review)
@@ -143,8 +146,8 @@ def publish_request(root: Path, *, request: bytes, frames: list[str],
         "pairingSha256": pairing_sha256,
         "requestBytes": len(request), "requestSha256": _digest(request),
         "framesBytes": len(frame_bytes), "framesSha256": _digest(frame_bytes),
-        "frameCount": len(frames), "urType": "bytes",
-        "fragmentBytes": 200, "intervalMs": 200,
+        "frameCount": len(frames), "urType": request_ur_type,
+        "fragmentBytes": fragment_data_bytes, "intervalMs": 200,
         "expectedReview": expected_review,
         "expectedReviewSha256": _digest(expected_review_bytes),
     }

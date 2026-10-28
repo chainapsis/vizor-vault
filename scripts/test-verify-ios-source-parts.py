@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Focused regressions for the iOS source-part boundary verifier."""
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,36 @@ SIMULATOR_NAME = "Advanced source-part Simulator"
 RESOURCE_OWNER = "advanced-owner"
 DESTINATION = f"platform=iOS Simulator,id={SIMULATOR}"
 HIDDEN_ROOT = ROOT / "artifacts/standard-ufvk-20261018"
+
+
+def write_frozen_root(root, files):
+    entries = []
+    for relative, value in sorted(files.items()):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(value)
+        entries.append({
+            "bytes": len(value), "path": relative,
+            "sha256": hashlib.sha256(value).hexdigest(),
+        })
+    (root / "protocol-v1-manifest.json").write_text(json.dumps({
+        "schema": "vizor.vault-protocol-fixtures.v1",
+        "protocolNamespace": "zos",
+        "urTypes": {
+            "account": "zos-account", "signRequest": "zos-sign-request",
+            "signResponse": "zos-sign-response", "roundRequest": "zos-round-request",
+            "roundResponse": "zos-round-response", "batchRequest": "zos-batch-request",
+            "batchResponse": "zos-batch-response",
+        },
+        "families": {"runtimeInputs": {
+            "root": "runtime-inputs", "requestQr": "runtime-inputs/request-qr",
+            "nativeCorpusQr": "runtime-inputs/native-corpus-qr",
+            "nativeImmediateQr": "runtime-inputs/native-immediate-qr",
+            "signingRound": "runtime-inputs/signing-round-v1",
+            "sourcePartBoundary": "runtime-inputs/source-part-boundary",
+        }},
+        "files": entries,
+    }))
 
 
 def write_resource_manifest(path, *, owner=RESOURCE_OWNER, simulator=SIMULATOR,
@@ -76,7 +107,7 @@ def evidence(manifest, review):
     totals["nativeCreations"] = 1
     captures, owners, intakes, handoffs, exits = [], [], [], [], []
     for index, (case, count) in enumerate((("at-source-limit", 180),
-                                         ("over-source-limit", 181), ("recovery-request", 88))):
+                                         ("over-source-limit", 181), ("recovery-request", 87))):
         accepted = index != 1
         handle, identifier = selected[index], identifiers[index]
         reads = baseline["protectedReads"]
@@ -172,7 +203,7 @@ def evidence(manifest, review):
 
 class IOSSourcePartPackagingTests(unittest.TestCase):
     def run_packaging(self, root, *, mode="source-parts", create_request_frames=True,
-                      create_signing_round=True):
+                      create_signing_round=True, staged_root=None):
         generated = root / "generated"
         copied_sources = []
         commands = []
@@ -214,11 +245,67 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
             "PRODUCT_BUNDLE_IDENTIFIER": LANE["PACKAGE"],
             "VAULT_NATIVE_PRODUCER_CORPUS": mode,
         }
+        if staged_root is not None:
+            environment["VAULT_PROTOCOL_V1_STAGED_ROOT"] = str(staged_root)
         with patch.dict(os.environ, environment, clear=True), \
                 patch("subprocess.run", side_effect=fake_command), \
                 patch("shutil.copyfile", side_effect=record_copy):
             runpy.run_path(str(ROOT / "scripts/prepare-ios-app-e2e.py"))
         return root / "Runner.app/seal-app-e2e", copied_sources, commands
+
+    def test_frozen_source_part_mode_copies_manifest_committed_request_inputs(self):
+        with tempfile.TemporaryDirectory(prefix="source-part-frozen-") as temporary:
+            root = Path(temporary)
+            staged = root / "staged"
+            write_frozen_root(staged, {
+                "runtime-inputs/request-qr/frames.json": b"frozen request frames",
+                "runtime-inputs/request-qr/receive-qr-decoded.json": b"frozen receive addresses",
+                "runtime-inputs/source-part-boundary/manifest.json": b"frozen source manifest",
+                "runtime-inputs/source-part-boundary/at-source-limit/frames.json": b"frozen source frames",
+            })
+            packaged, _, commands = self.run_packaging(
+                root / "build", staged_root=staged)
+            self.assertEqual((packaged / "request-frames.json").read_bytes(),
+                             b"frozen request frames")
+            self.assertEqual((packaged / "receive-qr-decoded.json").read_bytes(),
+                             b"frozen receive addresses")
+            self.assertEqual((packaged / "source-parts/manifest.json").read_bytes(),
+                             b"frozen source manifest")
+            self.assertEqual((packaged / "source-parts/at-source-limit/frames.json").read_bytes(),
+                             b"frozen source frames")
+            self.assertEqual(commands, [])
+
+    def test_frozen_signing_round_mode_copies_exact_committed_tree(self):
+        with tempfile.TemporaryDirectory(prefix="signing-round-frozen-") as temporary:
+            root = Path(temporary)
+            staged = root / "staged"
+            write_frozen_root(staged, {
+                "runtime-inputs/request-qr/frames.json": b"frozen request frames",
+                "runtime-inputs/request-qr/receive-qr-decoded.json": b"frozen receive addresses",
+                "runtime-inputs/signing-round-v1/index.json": b"frozen signing index",
+                "runtime-inputs/signing-round-v1/case/rounds/000-request.cbor": b"request",
+            })
+            packaged, _, commands = self.run_packaging(
+                root / "build", mode="signing-round-v1", staged_root=staged)
+            self.assertEqual(
+                (packaged / "signing-round-v1/index.json").read_bytes(),
+                b"frozen signing index")
+            self.assertEqual(
+                (packaged / "signing-round-v1/case/rounds/000-request.cbor").read_bytes(),
+                b"request")
+            self.assertEqual(commands, [])
+
+    def test_frozen_request_input_digest_mismatch_is_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="source-part-frozen-bad-") as temporary:
+            root = Path(temporary)
+            staged = root / "staged"
+            write_frozen_root(staged, {
+                "runtime-inputs/request-qr/frames.json": b"committed",
+                "runtime-inputs/request-qr/receive-qr-decoded.json": b"addresses",
+            })
+            (staged / "runtime-inputs/request-qr/frames.json").write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError, "file size changed"):
+                self.run_packaging(root / "build", staged_root=staged)
 
     def test_source_part_mode_packages_public_inputs_without_hidden_reads(self):
         with tempfile.TemporaryDirectory(prefix="source-part-packaging-") as temporary:
@@ -578,6 +665,7 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
         source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
         bridge = (ROOT / "app/ios/Runner/NativeBridge.swift").read_text()
         block = bridge.split('case "terminateSigningOperation":', 1)[1].split('case "acknowledgeSharedSpendHidden":', 1)[0]
+        block = block.split("signingRounds.terminate(id: id)", 1)[1]
         self.assertLess(block.index("completeUnifiedSelectedCleanup"), block.index("if closed {"))
         self.assertLess(block.index("if closed {"), block.index("recordSourcePartSigningRoundTermination(value)"))
         self.assertLess(block.index("recordSourcePartSigningRoundTermination(value)"), block.index("result(value)"))
@@ -704,25 +792,31 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
 
     def test_existing_output_is_rejected_before_generator_runs(self):
         artifacts = ROOT / "artifacts"
-        with tempfile.TemporaryDirectory(prefix="existing-source-part-output-", dir=artifacts) as temporary:
-            output = Path(temporary)
-            sentinel = output / "sentinel.txt"
-            sentinel.write_text("keep")
-            process = Mock(side_effect=AssertionError("subprocess must not run"))
-            resource_query = Mock(side_effect=AssertionError("resource query must not run"))
-            argv = [
-                "verify-ios-source-parts.py", "--simulator", SIMULATOR,
-                "--resource-manifest", "missing-resources.json",
-                "--resource-owner", RESOURCE_OWNER, "--output", str(output),
-            ]
-            with patch.object(LANE["sys"], "argv", argv), \
-                    patch.object(LANE["subprocess"], "run", process), \
-                    patch.dict(LANE["main"].__globals__, {"parse_destination": resource_query}):
-                with self.assertRaisesRegex(RuntimeError, "must be fresh"):
-                    LANE["main"]()
-            process.assert_not_called()
-            resource_query.assert_not_called()
-            self.assertEqual(sentinel.read_text(), "keep")
+        remove_artifacts = not artifacts.exists()
+        artifacts.mkdir(exist_ok=True)
+        try:
+            with tempfile.TemporaryDirectory(prefix="existing-source-part-output-", dir=artifacts) as temporary:
+                output = Path(temporary)
+                sentinel = output / "sentinel.txt"
+                sentinel.write_text("keep")
+                process = Mock(side_effect=AssertionError("subprocess must not run"))
+                resource_query = Mock(side_effect=AssertionError("resource query must not run"))
+                argv = [
+                    "verify-ios-source-parts.py", "--simulator", SIMULATOR,
+                    "--resource-manifest", "missing-resources.json",
+                    "--resource-owner", RESOURCE_OWNER, "--output", str(output),
+                ]
+                with patch.object(LANE["sys"], "argv", argv), \
+                        patch.object(LANE["subprocess"], "run", process), \
+                        patch.dict(LANE["main"].__globals__, {"parse_destination": resource_query}):
+                    with self.assertRaisesRegex(RuntimeError, "must be fresh"):
+                        LANE["main"]()
+                process.assert_not_called()
+                resource_query.assert_not_called()
+                self.assertEqual(sentinel.read_text(), "keep")
+        finally:
+            if remove_artifacts:
+                artifacts.rmdir()
 
 
 if __name__ == "__main__":

@@ -163,19 +163,24 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         }))
         repository = Path(__file__).resolve().parents[3]
         request = (repository / "fixtures/native-vault/request.cbor").read_bytes()
-        frames = json.loads(
-            (repository / "fixtures/native-vault/request-frames.json").read_bytes()
-        )["frames"]
+        frame_document = json.loads(
+            (repository / "fixtures/native-vault/request-frames.json").read_bytes())
+        frames = frame_document["frames"]
+        request_ur_type = frames[0].split("/", 1)[0].removeprefix("ur:")
+        fragment_data_bytes = frame_document["maxFragmentDataBytes"]
         self.assertEqual(len(frames), 6)
-        self.assertTrue(all(frame.startswith("ur:bytes/") for frame in frames))
+        self.assertTrue(all(frame.startswith(f"ur:{request_ur_type}/") for frame in frames))
         handoff.publish_request(
-            self.root, request=request, frames=frames, pairing_sha256=pairing_hash,
+            self.root, request=request, frames=frames, request_ur_type=request_ur_type,
+            fragment_data_bytes=fragment_data_bytes,
+            pairing_sha256=pairing_hash,
             expected_review=self.expected_review())
         ready = json.loads((self.root / "input" / "request-ready.json").read_bytes())
         published = json.loads((self.root / "input" / "handoff.json").read_bytes())
         self.assertEqual(published["pairingSha256"], pairing_hash)
         self.assertEqual(published["requestSha256"], hashlib.sha256(request).hexdigest())
-        self.assertEqual(published["urType"], "bytes")
+        self.assertEqual(published["urType"], request_ur_type)
+        self.assertEqual(published["fragmentBytes"], fragment_data_bytes)
         self.assertEqual(published["expectedReview"], self.expected_review())
         self.assertEqual(ready["handoffSha256"], hashlib.sha256(
             (self.root / "input" / "handoff.json").read_bytes()).hexdigest())
@@ -200,9 +205,13 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         }))
         repository = Path(__file__).resolve().parents[3]
         request = (repository / "fixtures/native-vault/request.cbor").read_bytes()
-        frames = json.loads(
-            (repository / "fixtures/native-vault/request-frames.json").read_bytes())["frames"]
+        frame_document = json.loads(
+            (repository / "fixtures/native-vault/request-frames.json").read_bytes())
+        frames = frame_document["frames"]
+        request_ur_type = frames[0].split("/", 1)[0].removeprefix("ur:")
         handoff.publish_request(self.root, request=request, frames=frames,
+                                request_ur_type=request_ur_type,
+                                fragment_data_bytes=frame_document["maxFragmentDataBytes"],
                                 pairing_sha256=pairing_hash,
                                 expected_review=self.expected_review())
         handoff.publish_ui_oracle(self.root, ui_root)
@@ -261,7 +270,7 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                 companion_commit="5" * 40, companion_tree="6" * 40,
             )
 
-    def test_request_rejects_non_bytes_ur_type(self) -> None:
+    def test_request_rejects_mismatched_typed_ur_family(self) -> None:
         pairing_hash = "7" * 64
         (self.root / "output" / "pairing-ready.json").write_text(json.dumps({
             "schema": "seal.current-shared-pairing-ready.v1",
@@ -271,7 +280,8 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid current request"):
             handoff.publish_request(
                 self.root, request=b"current request",
-                frames=["ur:zcash-sign-request/example"],
+                frames=["ur:other-sign-request/example"],
+                request_ur_type="zcash-sign-request", fragment_data_bytes=250,
                 pairing_sha256=pairing_hash,
                 expected_review=self.expected_review(),
             )
@@ -361,8 +371,10 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
     def test_each_core_profile_is_bound_from_launch_through_request_handoff(self) -> None:
         repository = Path(__file__).resolve().parents[3]
         request = (repository / "fixtures/native-vault/request.cbor").read_bytes()
-        frames = json.loads(
-            (repository / "fixtures/native-vault/request-frames.json").read_bytes())["frames"]
+        frame_document = json.loads(
+            (repository / "fixtures/native-vault/request-frames.json").read_bytes())
+        frames = frame_document["frames"]
+        request_ur_type = frames[0].split("/", 1)[0].removeprefix("ur:")
         for index, profile in enumerate((
                 "ordinary", "ordinary-four-change", "self", "maximum",
                 "immediate")):
@@ -380,7 +392,9 @@ class CurrentSharedPairingHandoffTests(unittest.TestCase):
                     "profile": profile, "pairingSha256": pairing_hash,
                 }))
                 handoff.publish_request(
-                    root, request=request, frames=frames, pairing_sha256=pairing_hash,
+                    root, request=request, frames=frames, request_ur_type=request_ur_type,
+                    fragment_data_bytes=frame_document["maxFragmentDataBytes"],
+                    pairing_sha256=pairing_hash,
                     expected_review=self.expected_review(profile))
                 published = json.loads((root / "input/handoff.json").read_bytes())
                 self.assertEqual(published["profile"], profile)

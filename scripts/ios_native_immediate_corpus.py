@@ -16,8 +16,8 @@ import stat
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS_ROOT = ROOT / "fixtures/native-immediate-producer"
-INDEX_SHA256 = "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3"
-CASES_SHA256 = "8ce963b474e6f9bc6b73c15b2b2055780a5c8f36c7b33e7411eb76d4d975c7f3"
+INDEX_SHA256 = "2677befce68613428646d6a9c74778da7a30e9f8a35b40e273bfd84c37c0fd0c"
+CASES_SHA256 = "42d19b6a5efc75ddc6033b944021c6728ac41fe1e29d34e3766b678b9f502057"
 PRODUCER_COMMIT = "cee14604d3e6ef7855f44a277ce63f9303a1183e"
 CASES = {
     "mainnet": ("main-immediate-3", "main-immediate-17"),
@@ -204,30 +204,31 @@ def select_cases(network: str, root: Path = CORPUS_ROOT) -> tuple[ImmediateCase,
     return selected
 
 
-def decode_frames(data: bytes, message: str, frame_count: int) -> list[str]:
+def decode_frames(data: bytes, message: str, frame_count: int, ur_type: str) -> list[str]:
     value = decode_json(data)
     if not isinstance(value, dict) or set(value) != {
             "synthetic", "message", "maxFragmentDataBytes", "cadenceMs", "quietZoneModules", "moduleScale", "frames"} or \
             value.get("synthetic") is not True or value.get("message") != message or \
             [value.get(key) for key in ("maxFragmentDataBytes", "cadenceMs", "quietZoneModules", "moduleScale")] != \
-            ([200, 200, 4, 4] if message == "ImmediateSigningRequest" else [400, 250, 4, 4]):
+            ([200, 200, 4, 4] if message == "ImmediateSigningRequest" else
+             [256, 250, 4, 4] if message == "ImmediateAccountExport" else [400, 250, 4, 4]):
         raise RuntimeError("Immediate QR framing contract changed")
     frames = value.get("frames")
     if not isinstance(frames, list) or len(frames) != frame_count or len(set(frames)) != frame_count or \
-            any(not isinstance(frame, str) or not frame.startswith("ur:bytes/") or len(frame.encode()) > 4096
+            any(not isinstance(frame, str) or not frame.startswith(f"ur:{ur_type}/") or len(frame.encode()) > 4096
                 for frame in frames):
         raise RuntimeError("Immediate QR frames changed or are unbounded")
     return frames
 
 
 def verify_generated_request(case: ImmediateCase, directory: Path) -> tuple[dict, bytes]:
-    expected_names = {"manifest.json", "source-index.json", "cases.json", "account-pairing.cbor",
-                      "request.cbor", "expected-review.json", "pairing-qr", "request-qr"}
+    expected_names = {"manifest.json", "source-index.json", "cases.json", "account-export.cbor",
+                      "request.cbor", "expected-review.json", "account-qr", "request-qr"}
     if directory.is_symlink() or not directory.is_dir() or {path.name for path in directory.iterdir()} != expected_names:
         raise RuntimeError("Generated Immediate request inventory changed")
     index = read_file(directory / "source-index.json", 16 * 1024)
     cases = read_file(directory / "cases.json", 16 * 1024)
-    pairing = read_file(directory / "account-pairing.cbor", 1024)
+    account = read_file(directory / "account-export.cbor", 1024)
     request = read_file(directory / "request.cbor")
     review_bytes = read_file(directory / "expected-review.json", 128 * 1024)
     metadata_bytes = read_file(directory / "manifest.json", 16 * 1024)
@@ -241,7 +242,11 @@ def verify_generated_request(case: ImmediateCase, directory: Path) -> tuple[dict
             metadata.get("synthetic_only") is not True or metadata.get("case") != case.identifier or \
             metadata.get("network") != case.network or metadata.get("source") != {
                 "producer_commit": PRODUCER_COMMIT, "corpus_index_sha256": INDEX_SHA256} or \
-            metadata.get("pairing") != commitment(pairing) or metadata.get("request") != commitment(request) or \
+            metadata.get("account_export") != commitment(account) or \
+            not isinstance(metadata.get("account_ur_type"), str) or \
+            not isinstance(metadata.get("request_ur_type"), str) or \
+            not isinstance(metadata.get("expected_response_ur_type"), str) or \
+            metadata.get("request") != commitment(request) or \
             metadata.get("expected_review") != commitment(review_bytes) or metadata.get("source_index") != commitment(index) or \
             metadata.get("cases") != commitment(cases) or metadata.get("target_amount_zat") != case.migrated_zat or \
             metadata.get("external_payment_zat") != 0 or metadata.get("external_debit_zat") != case.fee_zat or \
@@ -251,11 +256,16 @@ def verify_generated_request(case: ImmediateCase, directory: Path) -> tuple[dict
                           "primary_frame_count": 22 if case.input_count == 3 else 104,
                           "scope": "companion_primary_cycle_configuration", "camera_measurement": False}:
         raise RuntimeError("Generated Immediate request metadata changed")
-    pairing_frames = decode_json(read_file(directory / "pairing-qr/frames.json", 96 * 1024)).get("frames")
-    if not isinstance(pairing_frames, list) or not 1 <= len(pairing_frames) <= 12:
-        raise RuntimeError("Immediate pairing frames changed")
-    decode_frames(read_file(directory / "request-qr/frames.json", 96 * 1024), "ImmediateSigningRequest",
-                  22 if case.input_count == 3 else 104)
+    namespace = metadata["account_ur_type"].removesuffix("-account")
+    if (not 3 <= len(namespace) <= 8
+            or metadata["request_ur_type"] != f"{namespace}-sign-request"
+            or metadata["expected_response_ur_type"] != f"{namespace}-sign-response"):
+        raise RuntimeError("Generated Immediate UR family identity changed")
+    decode_frames(read_file(directory / "account-qr/frames.json", 96 * 1024),
+                  "ImmediateAccountExport", 1, metadata["account_ur_type"])
+    decode_frames(read_file(directory / "request-qr/frames.json", 96 * 1024),
+                  "ImmediateSigningRequest", 22 if case.input_count == 3 else 104,
+                  metadata["request_ur_type"])
     return review, metadata_bytes
 
 

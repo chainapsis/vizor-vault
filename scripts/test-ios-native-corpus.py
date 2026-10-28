@@ -42,12 +42,12 @@ def write_json(path, value):
     path.write_text(json.dumps(value, sort_keys=True) + "\n")
 
 
-def qr_shape(directory, message, fragment_bytes):
+def qr_shape(directory, message, fragment_bytes, ur_type):
     directory.mkdir()
     write_json(directory / "frames.json", {
         "synthetic": True, "message": message, "maxFragmentDataBytes": fragment_bytes,
         "cadenceMs": 250, "quietZoneModules": 4, "moduleScale": 4,
-        "frames": ["ur:bytes/shape-only"],
+        "frames": [f"ur:{ur_type}/shape-only"],
     })
     for name in ("index.html", "frame-000.svg", "frame-000.pgm"):
         (directory / name).write_text("shape only, not a QR raster")
@@ -56,25 +56,25 @@ def qr_shape(directory, message, fragment_bytes):
 def generated_shape(case, directory):
     directory.mkdir()
     source = case.manifest_bytes
-    pairing = (case.directory / "account-pairing.cbor").read_bytes()
+    account = (case.directory / "account-export.cbor").read_bytes()
     request = (case.directory / "request.cbor").read_bytes()
     (directory / "source-manifest.json").write_bytes(source)
-    (directory / "account-pairing.cbor").write_bytes(pairing)
+    (directory / "account-export.cbor").write_bytes(account)
     (directory / "request.cbor").write_bytes(request)
     write_json(directory / "expected-review.json", shape_review(case))
     review = (directory / "expected-review.json").read_bytes()
-    kind = "signing_request"
     write_json(directory / "manifest.json", {
         "schema": "vizor.native-corpus-ui-fixture.v1", "case": case.identifier, "network": case.network,
         "source": {"producer_commit": corpus.PRODUCER_COMMIT, "corpus_index_sha256": corpus.INDEX_SHA256},
-        "pairing": corpus.commitment(pairing), "request": corpus.commitment(request),
+        "account_export": corpus.commitment(account), "account_ur_type": case.manifest["account_ur_type"],
+        "request": corpus.commitment(request), "request_ur_type": case.manifest["request_ur_type"],
+        "expected_response_ur_type": case.manifest["response_ur_type"],
         "expected_review": corpus.commitment(review), "source_manifest": corpus.commitment(source),
-        "request_message_kind": kind,
-        "expected_response_message_kind": "signing_response",
         "proof_or_finalization_verified": False,
     })
-    qr_shape(directory / "pairing-qr", "AccountPairingEnvelopeV1", 256)
-    qr_shape(directory / "request-qr", "NativeCorpusSigningRequest", 250)
+    qr_shape(directory / "account-qr", "AccountExport", 256, case.manifest["account_ur_type"])
+    qr_shape(directory / "request-qr", "NativeCorpusSigningRequest", 250,
+             case.manifest["request_ur_type"])
 
 
 class NativeCorpusDescriptorTests(unittest.TestCase):
@@ -85,10 +85,10 @@ class NativeCorpusDescriptorTests(unittest.TestCase):
     def test_exact_pinned_inventory_and_separate_native_network_cases(self):
         self.assertEqual(len(self.hashes), 62)
         self.assertEqual(tuple(case.identifier for case in self.cases), corpus.CASE_IDS)
-        for network, count, pairing_bytes in (("mainnet", 3, 384), ("testnet", 3, 388)):
+        for network, count, account_bytes in (("mainnet", 3, 383), ("testnet", 3, 387)):
             cases = corpus.select_cases(network)
             self.assertEqual(len(cases), count)
-            self.assertTrue(all(case.network == network and case.file_record("account")["bytes"] == pairing_bytes
+            self.assertTrue(all(case.network == network and case.file_record("account")["bytes"] == account_bytes
                                 for case in cases))
         self.assertNotEqual(self.cases[0].file_record("account")["sha256"],
                             corpus.select_cases("mainnet")[0].file_record("account")["sha256"])
@@ -204,17 +204,20 @@ class NativeCorpusDescriptorTests(unittest.TestCase):
             corpus.decode_json(b'{"network":"mainnet","network":"testnet"}')
         with self.assertRaises(RuntimeError):
             corpus.decode_json(b'{"amount":NaN}')
+        case = corpus.select_cases("testnet")[0]
         with tempfile.TemporaryDirectory(prefix="seal-corpus-frames-") as temporary:
             root = Path(temporary) / "qr"
-            qr_shape(root, "NativeCorpusSigningRequest", 250)
-            data, frames = corpus.read_frames(root, "NativeCorpusSigningRequest", 250, 128)
+            ur_type = case.manifest["request_ur_type"]
+            qr_shape(root, "NativeCorpusSigningRequest", 250, ur_type)
+            data, frames = corpus.read_frames(root, "NativeCorpusSigningRequest", 250, 128, ur_type)
             original = json.loads(data)
-            for changed in ([frames[0], frames[0]], [frames[0]] * 129, ["ur:bytes/" + "x" * 4096], [1]):
+            for changed in ([frames[0], frames[0]], [frames[0]] * 129,
+                            [f"ur:{case.manifest['request_ur_type']}/" + "x" * 4096], [1]):
                 value = copy.deepcopy(original)
                 value["frames"] = changed
                 write_json(root / "frames.json", value)
                 with self.subTest(frames=len(changed)), self.assertRaises(RuntimeError):
-                    corpus.read_frames(root, "NativeCorpusSigningRequest", 250, 128)
+                    corpus.read_frames(root, "NativeCorpusSigningRequest", 250, 128, ur_type)
 
     def test_ui_descriptor_is_bounded_ordered_and_network_specific(self):
         for network in ("mainnet", "testnet"):
