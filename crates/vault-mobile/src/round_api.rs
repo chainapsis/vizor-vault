@@ -615,6 +615,7 @@ impl RoundRequestIdentity {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RoundOwnerBinding {
+    one_time: crate::one_time_policy::Claim,
     request: RoundRequestIdentity,
     review: SigningRoundReviewBinding,
     prefix: AcceptedPrefixDigest,
@@ -3994,7 +3995,17 @@ fn complete_preparation(
         verified_intermediates,
         geometry,
     });
+    let one_time = crate::one_time_policy::Claim::capture(
+        prepared.member_reviews_with_hashes().any(|(_, review, _)| {
+            review.payment().is_some_and(|payment| {
+                payment.inputs.iter().any(|input| {
+                    input.address_source != vault_core::spend_v2::AddressSourceV2::Standard
+                })
+            })
+        }),
+    )?;
     let binding = RoundOwnerBinding {
+        one_time,
         request: request_identity,
         review: review.binding,
         prefix: AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
@@ -4166,7 +4177,17 @@ fn complete_staged_preparation(
         verified_intermediates,
         geometry,
     });
+    let one_time = crate::one_time_policy::Claim::capture(
+        prepared.member_reviews_with_hashes().any(|(_, review, _)| {
+            review.payment().is_some_and(|payment| {
+                payment.inputs.iter().any(|input| {
+                    input.address_source != vault_core::spend_v2::AddressSourceV2::Standard
+                })
+            })
+        }),
+    )?;
     let binding = RoundOwnerBinding {
+        one_time,
         request: request_identity,
         review: review.binding,
         prefix: AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
@@ -4393,6 +4414,7 @@ pub fn approve(
         if value.binding.review != observed {
             return Err(VaultNativeStatus::BindingMismatch);
         }
+        value.binding.one_time.check()?;
         not_expired_lifetime(value.lifetime)?;
         if value.generation != viewing.generation {
             return Err(VaultNativeStatus::ViewingStale);
@@ -4614,6 +4636,7 @@ pub fn finish(
         if *value.lease != *lease.0 {
             return Err(VaultNativeStatus::InvalidLease);
         }
+        value.binding.one_time.check()?;
         not_expired_lifetime(value.lifetime)?;
         if value.generation != viewing.generation {
             return Err(VaultNativeStatus::ViewingStale);
@@ -4739,6 +4762,7 @@ pub fn finish(
         if !authorization.is_current(&viewing) || viewing.generation != marker.4 {
             return Err(VaultNativeStatus::ViewingStale);
         }
+        marker.5.one_time.check()?;
         not_expired(marker.3)?;
         let selected_identity = authorization.identity_arc();
         let mut session = OWNER
@@ -7598,9 +7622,7 @@ mod tests {
         assert_eq!(final_one_child_round(child).round_index(), 0);
     }
 
-    #[test]
-    fn one_time_mixed_round_projects_sources_and_verifies_the_native_response() {
-        let _guard = crate::lock_process_owner_for_test();
+    fn install_one_time_testnet_selection() -> fixture_tests::InstalledSelection {
         let selection = install_base_selection();
         let generation = [1; 32];
         // SAFETY: Public fixture generation and payload buffers remain readable
@@ -7627,6 +7649,246 @@ mod tests {
             crate::vault_network_switch_commit(switch.token),
             VaultNativeStatus::Ok
         );
+        selection
+    }
+
+    #[test]
+    fn one_time_policy_off_rejects_receive_refund_and_mixed_before_round_review() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_one_time_testnet_selection();
+        for bytes in [
+            include_bytes!("../test-fixtures/one-time-mixed-request.cbor").as_slice(),
+            include_bytes!("../test-fixtures/one-time-mixed-request.receive.cbor").as_slice(),
+            include_bytes!("../test-fixtures/one-time-mixed-request.refund.cbor").as_slice(),
+        ] {
+            let vault_protocol::Message::SigningRequest(child) =
+                vault_protocol::Message::decode(bytes).unwrap()
+            else {
+                panic!("public payment")
+            };
+            let result = prepare_round_zero(
+                final_one_child_round(child),
+                SpendPolicyV2::provisional(crate::selected_network()),
+                limits(),
+            );
+            assert!(matches!(
+                result,
+                Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
+            ));
+            assert!(matches!(
+                OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Idle
+            ));
+            let viewing = viewing_api::owner().lock().unwrap();
+            assert!(viewing.accepted_round.is_none());
+            assert_eq!(viewing.round_worker_claims, 0);
+        }
+    }
+
+    fn scan_one_time_policy_message(message: vault_protocol::Message) -> VaultNativeToken {
+        let scan = crate::vault_spend_scan_begin();
+        assert_eq!(scan.status, VaultNativeStatus::Ok);
+        let mut status = VaultNativeStatus::Pending;
+        for fragment in vault_protocol::encode_ur_fragments(&message).unwrap() {
+            // SAFETY: Each public fragment remains readable for this synchronous call.
+            status = unsafe {
+                crate::vault_spend_scan_frame(scan.handle, fragment.as_ptr(), fragment.len()).status
+            };
+        }
+        assert_eq!(status, VaultNativeStatus::Ok);
+        assert_eq!(
+            crate::vault_spend_camera_stopped(scan.handle),
+            VaultNativeStatus::Ok
+        );
+        scan.handle
+    }
+
+    #[test]
+    fn one_time_policy_off_rejects_standalone_and_stale_direct_before_review() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_one_time_testnet_selection();
+        for bytes in [
+            include_bytes!("../test-fixtures/one-time-mixed-request.cbor").as_slice(),
+            include_bytes!("../test-fixtures/one-time-mixed-request.receive.cbor").as_slice(),
+            include_bytes!("../test-fixtures/one-time-mixed-request.refund.cbor").as_slice(),
+        ] {
+            let vault_protocol::Message::SigningRequest(child) =
+                vault_protocol::Message::decode(bytes).unwrap()
+            else {
+                panic!("public child")
+            };
+            let scan = scan_one_time_policy_message(vault_protocol::Message::SigningRequest(child));
+            assert_eq!(
+                crate::vault_custody_spend_review(scan).status,
+                VaultNativeStatus::OneTimeAddressVerificationDisabled
+            );
+            assert!(matches!(
+                OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Idle
+            ));
+        }
+        for bytes in [
+            include_bytes!("../test-fixtures/one-time-mixed-request.direct-mixed.cbor").as_slice(),
+            include_bytes!("../test-fixtures/one-time-mixed-request.direct-receive.cbor")
+                .as_slice(),
+            include_bytes!("../test-fixtures/one-time-mixed-request.direct-refund.cbor").as_slice(),
+        ] {
+            let message = vault_protocol::Message::decode(bytes).unwrap();
+            let scan = scan_one_time_policy_message(message);
+            assert_eq!(
+                crate::vault_custody_transparent_operation_review(scan).status,
+                VaultNativeStatus::OneTimeAddressVerificationDisabled
+            );
+            assert!(matches!(
+                OWNER.get().unwrap().lock().unwrap().state,
+                SessionState::Idle
+            ));
+        }
+        let standard = retained_round_fixture(RetainedRoundCase::Ordinary);
+        let begun = prepare_round_zero(
+            standard.request,
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        assert!(review(begun.review()).is_ok());
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+    }
+
+    #[test]
+    fn one_time_standalone_on_control_reaches_native_signing() {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = install_one_time_testnet_selection();
+        assert_eq!(
+            crate::vault_one_time_address_verification_policy_set(1),
+            VaultNativeStatus::Ok
+        );
+        let message = vault_protocol::Message::decode(include_bytes!(
+            "../test-fixtures/one-time-mixed-request.cbor"
+        ))
+        .unwrap();
+        let scan = scan_one_time_policy_message(message);
+        let reviewed = crate::vault_custody_spend_review(scan);
+        assert_eq!(reviewed.status, VaultNativeStatus::Ok);
+        let approved = crate::vault_spend_begin(reviewed.binding);
+        assert_eq!(approved.status, VaultNativeStatus::Ok);
+        // SAFETY: Release the owned review once; the public protected payload remains readable.
+        unsafe { crate::vault_mobile_free(reviewed.review_json) };
+        let finished = unsafe {
+            crate::vault_custody_spend_finish(
+                approved.lease,
+                selection.payload.as_ptr(),
+                selection.payload.len(),
+            )
+        };
+        assert_eq!(finished.status, VaultNativeStatus::Ok);
+        let vault_protocol::Message::SigningResponse(response) =
+            vault_protocol::Message::decode(unsafe {
+                std::slice::from_raw_parts(finished.response.data, finished.response.len)
+            })
+            .unwrap()
+        else {
+            panic!("actual standalone response")
+        };
+        assert_eq!(response.signatures.len(), 3);
+        // SAFETY: This is the single release of this owned native response.
+        unsafe { crate::vault_mobile_free(finished.response) };
+        assert_eq!(
+            crate::vault_spend_abort(approved.lease),
+            VaultNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn one_time_policy_off_rejects_later_member_after_standard_member() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_one_time_testnet_selection();
+        let standard = retained_round_fixture(RetainedRoundCase::Ordinary)
+            .request
+            .children()[0]
+            .request()
+            .clone();
+        let vault_protocol::Message::SigningRequest(later) = vault_protocol::Message::decode(
+            include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),
+        )
+        .unwrap() else {
+            panic!("public later child")
+        };
+        let manifest = LogicalSigningManifest::new(
+            LogicalOperationId::new([0x71; 32]),
+            later.network,
+            later.account_commitment,
+            vec![
+                LogicalManifestChild::new(0, standard.request_id, standard.request_digest),
+                LogicalManifestChild::new(1, later.request_id, later.request_digest),
+            ],
+            vec![LogicalManifestRound::new(0, 0, 2)],
+            vec![],
+        )
+        .unwrap();
+        let request = SigningRoundRequest::round_zero(
+            manifest,
+            vec![
+                SigningRoundRequestChild::new(0, standard),
+                SigningRoundRequestChild::new(1, later),
+            ],
+        )
+        .unwrap();
+        assert!(matches!(
+            prepare_round_zero(
+                request,
+                SpendPolicyV2::provisional(crate::selected_network()),
+                limits()
+            ),
+            Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
+        ));
+        assert!(matches!(
+            OWNER.get().unwrap().lock().unwrap().state,
+            SessionState::Idle
+        ));
+    }
+
+    #[test]
+    fn one_time_policy_mutation_rejected_during_first_round_review() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_base_selection();
+        assert_eq!(
+            crate::vault_one_time_address_verification_policy_set(1),
+            VaultNativeStatus::Ok
+        );
+        let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
+        let begun = prepare_round_zero(
+            fixture.request,
+            SpendPolicyV2::provisional(crate::selected_network()),
+            limits(),
+        )
+        .unwrap();
+        {
+            let viewing = viewing_api::owner().lock().unwrap();
+            assert!(viewing.accepted_round.is_none());
+            assert_eq!(viewing.round_worker_claims, 0);
+        }
+        assert_eq!(
+            crate::vault_one_time_address_verification_policy_set(0),
+            VaultNativeStatus::Pending
+        );
+        assert!(crate::one_time_policy::enabled());
+        assert!(review(begun.review()).is_ok());
+        terminal_cancel(begun.terminal_cancel()).unwrap();
+        assert_eq!(
+            crate::vault_one_time_address_verification_policy_set(0),
+            VaultNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn one_time_mixed_round_projects_sources_and_verifies_the_native_response() {
+        let _guard = crate::lock_process_owner_for_test();
+        assert_eq!(
+            crate::vault_one_time_address_verification_policy_set(1),
+            VaultNativeStatus::Ok
+        );
+        let selection = install_one_time_testnet_selection();
         let selected = crate::viewing_api::snapshot().unwrap();
         let vault_protocol::Message::SigningRequest(child) = vault_protocol::Message::decode(
             include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),

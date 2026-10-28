@@ -113,6 +113,10 @@ impl PreflightedTransparentOperation {
         self.request.network
     }
 
+    pub fn context_commitment(&self) -> vault_protocol::OperationContextCommitment {
+        self.request.context_commitment
+    }
+
     pub fn validate(
         self,
         context: &TransparentOperationContext,

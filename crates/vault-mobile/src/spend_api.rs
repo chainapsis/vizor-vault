@@ -75,6 +75,7 @@ pub(super) struct SpendReviewSession {
     pub(super) lifetime: qr_lifetime::QrLifetime,
     pub(super) viewing_generation: u64,
     request: ValidatedSpendV2,
+    policy: crate::one_time_policy::Claim,
 }
 
 pub(super) struct SpendSigningSession {
@@ -92,6 +93,7 @@ pub(super) struct SpendAuthorizingSession {
     pub(super) action_deadline: Instant,
     pub(super) viewing_generation: u64,
     operation: NativeSpendOperation,
+    policy: crate::one_time_policy::Claim,
     binding: Zeroizing<VaultSpendBinding>,
     required: Vec<SignatureLocationV2>,
 }
@@ -2336,6 +2338,10 @@ fn validate_review(
             return Err(status);
         }
     };
+    let policy =
+        crate::one_time_policy::Claim::for_review(validated.review()).inspect_err(|_| {
+            let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
+        })?;
     let binding = binding(handle.bytes, &validated);
     let review_json = match encode_review_json(validated.review(), &binding.review_hash) {
         Ok(value) => value,
@@ -2345,6 +2351,10 @@ fn validate_review(
         }
     };
     viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
+        if let Err(status) = policy.check() {
+            clear_exact_claim(owner, handle.bytes);
+            return Err(status);
+        }
         if !current {
             clear_exact_claim(owner, handle.bytes);
             return Err(VaultNativeStatus::ViewingStale);
@@ -2365,6 +2375,7 @@ fn validate_review(
             lifetime: claim.lifetime.fresh_phase(REVIEW_TIMEOUT)?,
             viewing_generation: snapshot.generation,
             request: validated,
+            policy,
         }));
         Ok(())
     })??;
@@ -2421,6 +2432,7 @@ pub extern "C" fn vault_spend_begin(binding: VaultSpendBinding) -> VaultNativeLe
             if value.request.review().account_commitment != binding.account_commitment {
                 return Err(VaultNativeStatus::BindingMismatch);
             }
+            value.policy.check()?;
             let SessionState::SpendReviewing(value) =
                 std::mem::replace(&mut owner.state, SessionState::Idle)
             else {
@@ -2437,6 +2449,7 @@ pub extern "C" fn vault_spend_begin(binding: VaultSpendBinding) -> VaultNativeLe
                 action_deadline: value.lifetime.bounded_action_deadline(AUTH_TIMEOUT)?,
                 viewing_generation: generation,
                 operation,
+                policy: value.policy,
                 binding: Zeroizing::new(binding),
                 required,
             }));
@@ -2476,6 +2489,7 @@ fn finish_spend(
             if !value.operation.matches_lease(&lease.bytes) {
                 return Err(VaultNativeStatus::InvalidLease);
             }
+            value.policy.check()?;
             let SessionState::SpendAuthorizing(value) =
                 std::mem::replace(&mut owner.state, SessionState::Idle)
             else {
@@ -2491,9 +2505,9 @@ fn finish_spend(
                 binding: value.binding,
                 required: value.required,
             });
-            Ok((handle, value.operation))
+            Ok((handle, value.operation, value.policy))
         })?;
-    let (handle, operation) = operation?;
+    let (handle, operation, policy) = operation?;
     let material = match vault_api::selected_material(payload) {
         Ok(material) => material,
         Err(status) => {
@@ -2551,6 +2565,10 @@ fn finish_spend(
         }
     };
     viewing_api::publish_selected_authorization(&authorization, |owner, current| {
+        if let Err(status) = policy.check() {
+            clear_exact_claim(owner, handle);
+            return Err(status);
+        }
         if !current {
             clear_exact_claim(owner, handle);
             return Err(VaultNativeStatus::ViewingStale);
@@ -2705,6 +2723,7 @@ pub extern "C" fn vault_spend_rollback(
                 lifetime,
                 viewing_generation: value.viewing_generation,
                 request: value.operation.into_reviewed_request(),
+                policy: value.policy,
             }));
             Ok(native_api::VaultNativeRollbackResult {
                 status: VaultNativeStatus::Ok,

@@ -6,6 +6,7 @@ mod display;
 mod export_api;
 mod linked_tex_api;
 mod native_api;
+mod one_time_policy;
 mod phrase_api;
 mod qr_lifetime;
 mod round_abi;
@@ -36,6 +37,7 @@ pub use native_api::{
     vault_native_cancel_handle, vault_native_finish, vault_native_render_response,
     vault_native_rollback, vault_native_status,
 };
+pub use one_time_policy::vault_one_time_address_verification_policy_set;
 pub use phrase_api::{
     VaultPhraseBeginResult, vault_custody_reveal_phrase, vault_phrase_reveal_begin,
 };
@@ -143,6 +145,7 @@ pub(crate) struct ProcessOwnerTestGuard {
 #[cfg(test)]
 fn reset_process_owner_for_test() {
     qr_lifetime::reset_for_test();
+    one_time_policy::reset_for_test();
     let owner = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
     let mut state = owner
         .lock()
@@ -247,7 +250,7 @@ enum PendingRequest {
     MultipleRecipient(ValidatedMultipleRecipientRequest),
     IndependentBatch(ValidatedIndependentBatchRequest),
     LinkedTex(Box<ValidatedLinkedTexRequest>),
-    TransparentOperation(Box<ValidatedTransparentOperation>),
+    TransparentOperation(Box<ValidatedTransparentOperation>, one_time_policy::Claim),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -266,7 +269,7 @@ impl PendingRequest {
             Self::MultipleRecipient(_) => SigningProfile::MultipleRecipientV1,
             Self::IndependentBatch(_) => SigningProfile::IndependentTransactionBatchV1,
             Self::LinkedTex(_) => SigningProfile::LinkedTexV1,
-            Self::TransparentOperation(_) => SigningProfile::TransparentOperationV1,
+            Self::TransparentOperation(_, _) => SigningProfile::TransparentOperationV1,
         }
     }
 
@@ -276,7 +279,7 @@ impl PendingRequest {
             Self::MultipleRecipient(request) => request.review().action_count,
             Self::IndependentBatch(request) => request.review().items.len() as u32,
             Self::LinkedTex(_) => 2,
-            Self::TransparentOperation(request) => request.members().len() as u32,
+            Self::TransparentOperation(request, _) => request.members().len() as u32,
         }
     }
 
@@ -303,7 +306,7 @@ impl PendingRequest {
                 *request.review_hash(),
                 [0; 32],
             ),
-            Self::TransparentOperation(request) => (
+            Self::TransparentOperation(request, _) => (
                 request.operation_digest().0,
                 *request.review_hash().as_bytes(),
                 [0; 32],
@@ -988,7 +991,7 @@ impl SessionOwner {
                 review_hash: hex::encode(request.review_hash()),
                 lifetime: pending.lifetime.as_json(),
             }),
-            PendingRequest::TransparentOperation(request) => {
+            PendingRequest::TransparentOperation(request, _) => {
                 serialize_json(&TransparentOperationReviewResponse {
                     ok: true,
                     handle: hex::encode(pending.handle),

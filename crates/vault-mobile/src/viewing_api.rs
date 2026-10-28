@@ -413,6 +413,39 @@ fn authorization_claim(generation: u64) -> Result<SelectedAuthorizationClaim, Va
     selected_authorization_claim(&owner, generation)
 }
 
+/// Uses the established viewing-then-session lock order, without seed access.
+pub(super) fn with_one_time_policy_update(
+    update: impl FnOnce() -> Result<(), VaultNativeStatus>,
+) -> VaultNativeStatus {
+    let viewing = match owner().lock() {
+        Ok(value) => value,
+        Err(_) => return VaultNativeStatus::Internal,
+    };
+    if viewing.round_worker_fault {
+        return VaultNativeStatus::Internal;
+    }
+    if selection_mutation_pending(&viewing)
+        || viewing.closing_round.is_some()
+        || viewing.accepted_round.is_some()
+        || viewing.export_worker_claims != 0
+        || viewing.round_worker_claims != 0
+    {
+        return VaultNativeStatus::Pending;
+    }
+    let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
+    let session = match session.lock() {
+        Ok(value) => value,
+        Err(_) => return VaultNativeStatus::Internal,
+    };
+    if !matches!(session.state, SessionState::Idle) || vault_api::has_draft(Instant::now()) {
+        return VaultNativeStatus::Pending;
+    }
+    match update() {
+        Ok(()) => VaultNativeStatus::Ok,
+        Err(status) => status,
+    }
+}
+
 /// Captures the selected public identity without borrowing hidden credentials.
 pub(super) fn begin_selected_disclosure<T>(
     begin: impl FnOnce(&mut SessionOwner, SelectedDisclosureClaim) -> T,

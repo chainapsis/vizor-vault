@@ -60,7 +60,7 @@ enum NativeSigningOperation {
     Ordinary(NativeOperation),
     IndependentBatch(NativeIndependentBatchOperation),
     LinkedTex(Box<NativeLinkedTexOperation>),
-    TransparentOperation(Box<NativeTransparentOperation>),
+    TransparentOperation(Box<NativeTransparentOperation>, one_time_policy::Claim),
 }
 
 impl NativeSigningOperation {
@@ -69,7 +69,7 @@ impl NativeSigningOperation {
             Self::Ordinary(operation) => operation.lease_bytes(),
             Self::IndependentBatch(operation) => operation.lease_bytes(),
             Self::LinkedTex(operation) => operation.lease_bytes(),
-            Self::TransparentOperation(operation) => operation.lease_bytes(),
+            Self::TransparentOperation(operation, _) => operation.lease_bytes(),
         }
     }
 
@@ -78,7 +78,7 @@ impl NativeSigningOperation {
             Self::Ordinary(operation) => operation.matches_lease(candidate),
             Self::IndependentBatch(operation) => operation.matches_lease(candidate),
             Self::LinkedTex(operation) => operation.matches_lease(candidate),
-            Self::TransparentOperation(operation) => operation.matches_lease(candidate),
+            Self::TransparentOperation(operation, _) => operation.matches_lease(candidate),
         }
     }
 
@@ -96,9 +96,10 @@ impl NativeSigningOperation {
             Self::LinkedTex(operation) => {
                 PendingRequest::LinkedTex(Box::new(operation.into_reviewed_request()))
             }
-            Self::TransparentOperation(operation) => {
-                PendingRequest::TransparentOperation(Box::new(operation.into_reviewed_request()))
-            }
+            Self::TransparentOperation(operation, policy) => PendingRequest::TransparentOperation(
+                Box::new(operation.into_reviewed_request()),
+                policy,
+            ),
         }
     }
 }
@@ -250,6 +251,8 @@ pub enum VaultNativeStatus {
     UnsupportedSapling = 19,
     /// A NU7 transaction expires before its network activates NU7.
     ConsensusBranchExpiry = 20,
+    /// Experimental one-time input verification is locally disabled.
+    OneTimeAddressVerificationDisabled = 21,
 }
 
 #[repr(C)]
@@ -311,7 +314,7 @@ pub(super) fn is_transparent_operation_token(
     match state {
         SessionState::Reviewing(value) => {
             value.handle == *token
-                && matches!(value.request, PendingRequest::TransparentOperation(_))
+                && matches!(value.request, PendingRequest::TransparentOperation(_, _))
         }
         SessionState::Authorizing(value) => {
             value.authority.profile == SigningProfile::TransparentOperationV1
@@ -437,7 +440,7 @@ impl SessionOwner {
             }
             PendingRequest::IndependentBatch(_)
             | PendingRequest::LinkedTex(_)
-            | PendingRequest::TransparentOperation(_) => Err(BeginError::BindingMismatch),
+            | PendingRequest::TransparentOperation(_, _) => Err(BeginError::BindingMismatch),
         }
         .map_err(|error| match error {
             BeginError::BindingMismatch => VaultNativeStatus::BindingMismatch,
@@ -596,9 +599,10 @@ impl SessionOwner {
         else {
             unreachable!("review state checked above");
         };
-        let PendingRequest::TransparentOperation(request) = pending.request else {
+        let PendingRequest::TransparentOperation(request, policy) = pending.request else {
             return Err(VaultNativeStatus::BindingMismatch);
         };
+        policy.check()?;
         let authority = ResponseAuthority {
             profile: SigningProfile::TransparentOperationV1,
             action_count: request.members().len() as u32,
@@ -622,7 +626,7 @@ impl SessionOwner {
             handle: pending.handle,
             lifetime: pending.lifetime,
             action_deadline: pending.lifetime.bounded_action_deadline(SESSION_TIMEOUT)?,
-            operation: NativeSigningOperation::TransparentOperation(Box::new(operation)),
+            operation: NativeSigningOperation::TransparentOperation(Box::new(operation), policy),
             binding: Zeroizing::new(NativeDisplayBinding::TransparentOperation(binding)),
             authority,
             viewing_generation: pending.viewing_generation,
@@ -1012,6 +1016,20 @@ fn finish_authenticated(
     // selected hidden authorization it was checked against.
     let mut authenticated = authenticated;
     let operation = operation?;
+    let policy = match &operation {
+        NativeSigningOperation::TransparentOperation(_, policy) => Some(*policy),
+        _ => None,
+    };
+    if let NativeSigningOperation::TransparentOperation(_, policy) = &operation
+        && let Err(status) = policy.check()
+    {
+        authenticated.zeroize();
+        let _ = owner
+            .lock()
+            .map_err(|_| VaultNativeStatus::Internal)?
+            .abort_native(lease, Instant::now());
+        return Err(status);
+    }
     let material = match vault_api::selected_material(&authenticated) {
         Ok(material) => material,
         Err(status) => {
@@ -1080,7 +1098,7 @@ fn finish_authenticated(
         (NativeSigningOperation::LinkedTex(operation), Some(passphrase)) => material
             .finish_linked_tex_with_passphrase(*operation, &lease.bytes, passphrase)
             .map(|response| Message::LinkedTexResponse(Box::new(response))),
-        (NativeSigningOperation::TransparentOperation(operation), Some(passphrase)) => material
+        (NativeSigningOperation::TransparentOperation(operation, _), Some(passphrase)) => material
             .finish_transparent_operation_with_passphrase(*operation, &lease.bytes, passphrase)
             .map(|response| Message::TransparentOperationResponse(Box::new(response))),
         (NativeSigningOperation::Ordinary(operation), None) => material
@@ -1092,7 +1110,7 @@ fn finish_authenticated(
         (NativeSigningOperation::LinkedTex(operation), None) => material
             .finish_linked_tex(*operation, &lease.bytes)
             .map(|response| Message::LinkedTexResponse(Box::new(response))),
-        (NativeSigningOperation::TransparentOperation(operation), None) => material
+        (NativeSigningOperation::TransparentOperation(operation, _), None) => material
             .finish_transparent_operation(*operation, &lease.bytes)
             .map(|response| Message::TransparentOperationResponse(Box::new(response))),
     };
@@ -1107,6 +1125,12 @@ fn finish_authenticated(
                 .map_err(|_| VaultNativeStatus::ResponseLimit)
         });
     viewing_api::publish_selected_authorization_for(owner, &authorization, |owner, current| {
+        if let Some(policy) = policy
+            && let Err(status) = policy.check()
+        {
+            let _ = owner.abort_native(lease, Instant::now());
+            return Err(status);
+        }
         if !current {
             let _ = owner.abort_native(lease, Instant::now());
             return Err(VaultNativeStatus::ViewingStale);

@@ -727,6 +727,25 @@ pub enum TransparentInputError {
 }
 
 #[cfg(test)]
+pub(crate) fn with_public_fixture_transparent_input(
+    pczt: &Pczt,
+    template: &Pczt,
+    value_zat: u64,
+) -> Vec<u8> {
+    let mut bundle = transparent_wire(template).unwrap();
+    bundle.inputs.truncate(1);
+    bundle.outputs.clear();
+    bundle.inputs[0].value = value_zat;
+    let bundle = postcard::to_allocvec(&bundle).unwrap();
+    let mut bytes = pczt.clone().serialize().unwrap();
+    let start = 8 + postcard::to_allocvec(pczt.global()).unwrap().len();
+    // The v2 bundle is absent in the original Ironwood-only public fixture.
+    assert_eq!(bytes[start], 0);
+    bytes.splice(start..start + 1, std::iter::once(1).chain(bundle));
+    bytes
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use pczt::roles::redactor::Redactor;

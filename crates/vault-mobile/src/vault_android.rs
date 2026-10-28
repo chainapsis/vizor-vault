@@ -55,6 +55,19 @@ fn qr_lifetime_lease_packet(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_oneTimeAddressVerificationPolicySet(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+    enabled: jint,
+) -> jint {
+    if enabled < 0 {
+        VaultNativeStatus::InvalidInput as jint
+    } else {
+        vault_one_time_address_verification_policy_set(enabled as u32) as jint
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_qrLifetimePolicy<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,

@@ -15,14 +15,16 @@ struct TransparentOperationReviewResponse<'a> {
     lifetime: qr_lifetime::QrLifetimeJson,
 }
 
+fn retire_exact_claim(owner: &mut SessionOwner, handle: [u8; HANDLE_BYTES]) {
+    if matches!(&owner.state, SessionState::SpendReviewAuthenticating(value)
+        if value.handle == handle && value.profile == 3)
+    {
+        owner.state = SessionState::Idle;
+    }
+}
+
 fn retire_claim(handle: [u8; HANDLE_BYTES]) {
-    let _ = native_api::with_owner(|owner| {
-        if matches!(&owner.state, SessionState::SpendReviewAuthenticating(value)
-            if value.handle == handle && value.profile == 3)
-        {
-            owner.state = SessionState::Idle;
-        }
-    });
+    let _ = native_api::with_owner(|owner| retire_exact_claim(owner, handle));
 }
 
 fn admit_response_shape(
@@ -78,12 +80,15 @@ fn protected_review(handle: VaultNativeToken) -> Result<Zeroizing<Vec<u8>>, Vaul
             return Err(status);
         }
     };
-    let validated = request
-        .validate(snapshot.identity.transparent_operation())
-        .map_err(|error| {
-            spend_api::transparent_operation_preflight_failure(&error)
-                .unwrap_or(VaultNativeStatus::SigningFailed)
-        });
+    let context =
+        crate::one_time_policy::select_context(&snapshot.identity, request.context_commitment())
+            .inspect_err(|_| {
+                retire_claim(handle.bytes);
+            })?;
+    let validated = request.validate(&context).map_err(|error| {
+        spend_api::transparent_operation_preflight_failure(&error)
+            .unwrap_or(VaultNativeStatus::SigningFailed)
+    });
     let validated = match validated {
         Ok(value) => value,
         Err(status) => {
@@ -91,6 +96,15 @@ fn protected_review(handle: VaultNativeToken) -> Result<Zeroizing<Vec<u8>>, Vaul
             return Err(status);
         }
     };
+    let policy =
+        crate::one_time_policy::Claim::capture(validated.members().iter().any(|member| {
+            member.review().inputs.iter().any(|input| {
+                input.address_source != vault_core::spend_v2::AddressSourceV2::Standard
+            })
+        }))
+        .inspect_err(|_| {
+            retire_claim(handle.bytes);
+        })?;
     let signature_locations = validated
         .members()
         .iter()
@@ -98,12 +112,12 @@ fn protected_review(handle: VaultNativeToken) -> Result<Zeroizing<Vec<u8>>, Vaul
         .collect::<Vec<_>>();
     admit_response_shape(handle.bytes, &signature_locations)?;
     viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
+        if let Err(status) = policy.check() {
+            retire_exact_claim(owner, handle.bytes);
+            return Err(status);
+        }
         if !current {
-            if matches!(&owner.state, SessionState::SpendReviewAuthenticating(value)
-                if value.handle == handle.bytes && value.profile == 3)
-            {
-                owner.state = SessionState::Idle;
-            }
+            retire_exact_claim(owner, handle.bytes);
             return Err(VaultNativeStatus::ViewingStale);
         }
         let now = Instant::now();
@@ -138,7 +152,7 @@ fn protected_review(handle: VaultNativeToken) -> Result<Zeroizing<Vec<u8>>, Vaul
             handle: handle.bytes,
             lifetime,
             viewing_generation: snapshot.generation,
-            request: PendingRequest::TransparentOperation(Box::new(validated)),
+            request: PendingRequest::TransparentOperation(Box::new(validated), policy),
         });
         Ok(Zeroizing::new(review))
     })?
@@ -279,6 +293,199 @@ mod tests {
 
     fn reset() {
         native_api::with_owner(|owner| owner.state = SessionState::Idle).unwrap();
+    }
+
+    #[test]
+    fn one_time_policy_standard_direct_context_negotiation_preserves_real_signing() {
+        let _global = crate::global_c_abi_test_guard();
+        // Select Testnet by deriving this same canonical public custody record.
+        let material = material();
+        let words = material.word_indices().unwrap();
+        let canonical = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap();
+        let payload = Zeroizing::new(canonical.protected_payload().unwrap().to_vec());
+        crate::install_viewing_for_test(payload.as_slice());
+        let generation = [1u8; 32];
+        let switch =
+            unsafe { crate::vault_network_switch_begin(2, generation.as_ptr(), generation.len()) };
+        assert_eq!(switch.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            unsafe {
+                crate::vault_network_switch_prepare(switch.token, payload.as_ptr(), payload.len())
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_network_switch_commit(switch.token),
+            VaultNativeStatus::Ok
+        );
+        reset();
+
+        for local in [0, 1] {
+            for peer_enabled in [false, true] {
+                assert_eq!(
+                    crate::vault_one_time_address_verification_policy_set(local),
+                    VaultNativeStatus::Ok
+                );
+                let original = request(&material);
+                let context = viewing_api::snapshot()
+                    .unwrap()
+                    .identity
+                    .transparent_operation_projection(peer_enabled)
+                    .unwrap();
+                let request = TransparentOperationRequest::new(
+                    original.operation_id,
+                    original.network,
+                    original.account_commitment,
+                    context
+                        .paired_account()
+                        .operation_context_commitment()
+                        .unwrap(),
+                    original.transactions.clone(),
+                    original.edge,
+                    original.tex_recipient.clone(),
+                )
+                .unwrap();
+                let handle = scan(&request);
+                let reviewed = review(handle, &payload).unwrap();
+                let approved = vault_native_begin_transparent_operation(binding(&reviewed));
+                assert_eq!(approved.status, VaultNativeStatus::Ok);
+                // SAFETY: Public synthetic payload remains readable; the owned response is released below.
+                let finished =
+                    unsafe { vault_native_finish(approved.lease, payload.as_ptr(), payload.len()) };
+                assert_eq!(finished.status, VaultNativeStatus::Ok);
+                let Message::TransparentOperationResponse(response) = Message::decode(unsafe {
+                    std::slice::from_raw_parts(finished.response.data, finished.response.len)
+                })
+                .unwrap() else {
+                    panic!("signed direct operation")
+                };
+                vault_test_host::transparent_operation::verify_original_operation(
+                    &context,
+                    &request,
+                    &response,
+                    &[FUNDING.to_vec(), PAYMENT.to_vec()],
+                )
+                .unwrap();
+                // SAFETY: This is the single release of this owned native response allocation.
+                unsafe { vault_mobile_free(finished.response) };
+                assert_eq!(vault_native_abort(approved.lease, 1), VaultNativeStatus::Ok);
+            }
+        }
+        let mut tampered = request(&material);
+        tampered.context_commitment.0[0] ^= 1;
+        let tampered = TransparentOperationRequest::new(
+            tampered.operation_id,
+            tampered.network,
+            tampered.account_commitment,
+            tampered.context_commitment,
+            tampered.transactions,
+            tampered.edge,
+            tampered.tex_recipient,
+        )
+        .unwrap();
+        let handle = scan(&tampered);
+        assert_eq!(
+            review(handle, &payload),
+            Err(VaultNativeStatus::BindingMismatch)
+        );
+    }
+
+    #[test]
+    fn one_time_direct_on_control_verifies_original_signatures() {
+        let _global = crate::global_c_abi_test_guard();
+        // Select Testnet by deriving this same canonical public custody record.
+        let material = material();
+        let words = material.word_indices().unwrap();
+        let canonical = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap();
+        let payload = Zeroizing::new(canonical.protected_payload().unwrap().to_vec());
+        crate::install_viewing_for_test(payload.as_slice());
+        let generation = [1u8; 32];
+        let switch =
+            unsafe { crate::vault_network_switch_begin(2, generation.as_ptr(), generation.len()) };
+        assert_eq!(switch.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            unsafe {
+                crate::vault_network_switch_prepare(switch.token, payload.as_ptr(), payload.len())
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_network_switch_commit(switch.token),
+            VaultNativeStatus::Ok
+        );
+        reset();
+
+        assert_eq!(
+            crate::vault_one_time_address_verification_policy_set(1),
+            VaultNativeStatus::Ok
+        );
+        let Message::TransparentOperationRequest(request) = Message::decode(include_bytes!(
+            "../test-fixtures/one-time-mixed-request.direct-mixed.cbor"
+        ))
+        .unwrap() else {
+            panic!("public direct one-time operation")
+        };
+        let context = viewing_api::snapshot()
+            .unwrap()
+            .identity
+            .transparent_operation_projection(true)
+            .unwrap();
+        let handle = scan(&request);
+        let reviewed = review(handle, &payload).unwrap();
+        let approved = vault_native_begin_transparent_operation(binding(&reviewed));
+        assert_eq!(approved.status, VaultNativeStatus::Ok);
+        // SAFETY: The public synthetic payload is readable and the returned allocation is released once below.
+        let finished =
+            unsafe { vault_native_finish(approved.lease, payload.as_ptr(), payload.len()) };
+        assert_eq!(finished.status, VaultNativeStatus::Ok);
+        let Message::TransparentOperationResponse(response) = Message::decode(unsafe {
+            std::slice::from_raw_parts(finished.response.data, finished.response.len)
+        })
+        .unwrap() else {
+            panic!("signed direct operation")
+        };
+        vault_test_host::transparent_operation::verify_original_operation(
+            &context,
+            &request,
+            &response,
+            &[request.transactions[0].pczt().to_vec()],
+        )
+        .unwrap();
+        // SAFETY: This is the single release of the native response allocation.
+        unsafe { vault_mobile_free(finished.response) };
+        assert_eq!(vault_native_abort(approved.lease, 1), VaultNativeStatus::Ok);
+    }
+
+    #[test]
+    fn one_time_policy_retirement_cannot_erase_replacement_review_worker() {
+        let _global = crate::global_c_abi_test_guard();
+        let old = [1; HANDLE_BYTES];
+        let replacement = [2; HANDLE_BYTES];
+        let now = Instant::now();
+        native_api::with_owner(|owner| {
+            owner.state = SessionState::SpendReviewAuthenticating(SpendClaimSession {
+                handle: replacement,
+                lifetime: qr_lifetime::QrLifetime::capture_at(now, Duration::from_secs(120))
+                    .unwrap(),
+                action_deadline: now + Duration::from_secs(120),
+                profile: 3,
+            })
+        })
+        .unwrap();
+        retire_claim(old);
+        native_api::with_owner(|owner| {
+            assert!(matches!(&owner.state,
+            SessionState::SpendReviewAuthenticating(value) if value.handle == replacement))
+        })
+        .unwrap();
+        retire_claim(replacement);
+        native_api::with_owner(|owner| assert!(matches!(owner.state, SessionState::Idle))).unwrap();
     }
 
     #[test]

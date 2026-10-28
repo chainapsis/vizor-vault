@@ -781,6 +781,60 @@ mod tests {
         .unwrap()
     }
 
+    #[cfg(feature = "native-vault")]
+    #[test]
+    fn native_one_time_direct_requests_keep_real_transparent_input() {
+        for (purposes, suffix) in [
+            ([Some(1); 3], "receive"),
+            ([Some(0); 3], "refund"),
+            ([Some(0), Some(1), None], "mixed"),
+        ] {
+            let material = public_material();
+            let identity = material.process_viewing_identity().unwrap();
+            let child = selected_request(&identity, purposes);
+            let original = pczt::Pczt::parse(child.pczt()).unwrap();
+            let template = pczt::Pczt::parse(include_bytes!(
+                "../../vault-mobile/test-fixtures/linked-tex-native-vault/payment-base.pczt"
+            ))
+            .unwrap();
+            // An additional public owned input pays the extra ZIP-317 action.
+            let pczt = crate::transparent_inputs::with_public_fixture_transparent_input(
+                &original, &template, 5_000,
+            );
+            let context = identity.transparent_operation();
+            let request = vault_protocol::TransparentOperationRequest::new(
+                child.request_id,
+                child.network,
+                child.account_commitment,
+                context
+                    .paired_account()
+                    .operation_context_commitment()
+                    .unwrap(),
+                vec![vault_protocol::OperationTransaction::new(child.request_id, pczt).unwrap()],
+                None,
+                None,
+            )
+            .unwrap();
+            crate::transparent_operation::validate_transparent_operation(
+                crate::spend_v2::SpendPolicyV2::provisional(child.network),
+                &request,
+                context,
+            )
+            .unwrap();
+            if let Some(path) = std::env::var_os("VAULT_OTIVK_REQUEST_EXPORT_PATH") {
+                let path =
+                    std::path::PathBuf::from(path).with_extension(format!("direct-{suffix}.cbor"));
+                std::fs::write(
+                    path,
+                    vault_protocol::Message::TransparentOperationRequest(Box::new(request))
+                        .encode()
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+        }
+    }
+
     #[test]
     #[cfg(feature = "native-vault")]
     fn native_one_time_round_signs_selected_base_and_hidden_accounts() {
@@ -859,10 +913,13 @@ mod tests {
             );
             peer.verify_response(completed.canonical_response())
                 .unwrap();
-            if !hidden
-                && purposes == [Some(0), Some(1), None]
-                && let Some(path) = std::env::var_os("VAULT_OTIVK_REQUEST_EXPORT_PATH")
-            {
+            if !hidden && let Some(path) = std::env::var_os("VAULT_OTIVK_REQUEST_EXPORT_PATH") {
+                let path = std::path::PathBuf::from(path);
+                let path = match purposes {
+                    [Some(1), Some(1), Some(1)] => path.with_extension("receive.cbor"),
+                    [Some(0), Some(0), Some(0)] => path.with_extension("refund.cbor"),
+                    _ => path,
+                };
                 std::fs::write(
                     path,
                     vault_protocol::Message::SigningRequest(request)

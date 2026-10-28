@@ -480,6 +480,20 @@ impl VaultProcessViewingIdentity {
             .map_err(|_| VaultError::DerivationFailed)
     }
 
+    /// One of the two current experimental-disclosure projections. The
+    /// process identity and its immutable signing binding remain canonical.
+    pub fn transparent_operation_projection(
+        &self,
+        one_time_enabled: bool,
+    ) -> Result<TransparentOperationContext, VaultError> {
+        let mut pairing = TemporaryAccountPairingEnvelope::new(self.account_pairing_envelope()?);
+        if !one_time_enabled {
+            pairing.0.base_account.capabilities.0 &= !AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
+        }
+        TransparentOperationContext::from_pairing(pairing.envelope())
+            .map_err(|_| VaultError::DerivationFailed)
+    }
+
     /// Compares every public identity component needed by supported profiles.
     pub fn matches(&self, other: &Self) -> bool {
         self.binding == other.binding
