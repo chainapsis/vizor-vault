@@ -115,7 +115,8 @@ class SigningUiAndroidTest(unittest.TestCase):
                 archive.writestr("assets/signing-round-v1/" + relative, data)
 
             for case in MODULE.EXPECTED_FIXTURE_CASES:
-                fixture(f"{case}/account-export.cbor", f"account-{case}")
+                fixture(f"{case}/account-export.cbor",
+                        "account-hidden" if case.startswith("nfkd-") else "account-base")
             for case, round_index in MODULE.EXPECTED_ROUNDS[invocation]:
                 request_count = self.REQUEST_COUNTS[(case, round_index)]
                 request = f"request-{case}-{round_index}".encode()
@@ -182,6 +183,8 @@ class SigningUiAndroidTest(unittest.TestCase):
             "syntheticOnly": MODULE.SIGNING_SYNTHETIC_ONLY,
             "network": "testnet", "profile": MODULE.PROFILES[invocation] or "all",
             "hiddenOpen": None, "hiddenPairing": None, "hiddenBackground": None,
+            "pairingSha256": MODULE.sha_bytes(fixture_files[
+                f"{MODULE.EXPECTED_ROUNDS[invocation][0][0]}/account-export.cbor"]),
             "cases": rounds,
             "badStageRejectedBeforeProtectedRead": invocation == "ordinary",
             "doneTerminallyRetiresOwner": True,
@@ -387,11 +390,12 @@ class SigningUiAndroidTest(unittest.TestCase):
                 with self.assertRaises(MODULE.AdapterError):
                     MODULE.validate_evidence(changed, invocation, apk, MODULE.digest(apk))
 
-    def test_obsolete_pairing_hash_evidence_is_rejected(self):
+    def test_captured_account_hash_must_match_selected_app_fixture(self):
         apk, evidence = self._apk_and_evidence("ordinary")
-        evidence["pairingSha256"] = "0" * 64
-        with self.assertRaises(MODULE.AdapterError):
-            MODULE.validate_evidence(evidence, "ordinary", apk, MODULE.digest(apk))
+        for wrong in ("0" * 64, MODULE.sha_bytes(b"account-hidden")):
+            evidence["pairingSha256"] = wrong
+            with self.assertRaises(MODULE.AdapterError):
+                MODULE.validate_evidence(evidence, "ordinary", apk, MODULE.digest(apk))
 
     def test_current_schema_and_final_capture_snapshot_are_exact(self):
         apk, evidence = self._apk_and_evidence("continuation")

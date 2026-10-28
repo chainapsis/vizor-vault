@@ -665,7 +665,7 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
     fixture_contract = apk_fixture_index(app_apk)
     fields = {
         "schema", "syntheticOnly", "network", "profile",
-        "hiddenOpen", "hiddenPairing", "hiddenBackground", "cases",
+        "hiddenOpen", "hiddenPairing", "hiddenBackground", "pairingSha256", "cases",
         "badStageRejectedBeforeProtectedRead", "doneTerminallyRetiresOwner",
         "continuationUsesPrivateNativePrefix", "votingReviewValidated",
         "syntheticLogicalHandoffs", "finalNative",
@@ -682,6 +682,15 @@ def validate_evidence(value: dict, invocation: str, app_apk: Path,
             or value.get("continuationUsesPrivateNativePrefix") is not (not voting)
             or value.get("votingReviewValidated") is not voting):
         raise AdapterError("Android signing-round aggregate evidence changed")
+    # This is a synthetic transport witness tied to the selected APK, not
+    # protocol identity or authority to sign/adopt an operation.
+    account_digests = {
+        fixture_contract["files"][f"{case}/account-export.cbor"]["sha256"]
+        for case, _ in EXPECTED_ROUNDS[invocation]
+    }
+    require_sha(value.get("pairingSha256"), "captured account export digest")
+    if account_digests != {value["pairingSha256"]}:
+        raise AdapterError("captured account export differs from selected app fixtures")
     cases = value.get("cases")
     expected = EXPECTED_ROUNDS[invocation]
     if not isinstance(cases, list) or len(cases) != len(expected):
