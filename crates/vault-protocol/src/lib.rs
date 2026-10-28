@@ -1574,6 +1574,7 @@ struct BoundedUrReassembler {
     decoder: ur::Decoder,
     lifetime: ReassemblyLifetime,
     limits: UrAdmissionLimits,
+    initial_limits: UrAdmissionLimits,
     started_at: Option<Duration>,
     last_observed_at: Option<Duration>,
     metadata: Option<SessionMetadata>,
@@ -1687,6 +1688,7 @@ impl BoundedUrReassembler {
             decoder: ur::Decoder::default(),
             lifetime,
             limits,
+            initial_limits: limits,
             started_at: None,
             last_observed_at: None,
             metadata: None,
@@ -1703,7 +1705,7 @@ impl BoundedUrReassembler {
     }
     fn reset(&mut self) {
         let expected = self.expected_family;
-        *self = Self::new(self.lifetime, self.limits);
+        *self = Self::new(self.lifetime, self.initial_limits);
         self.expected_family = expected;
     }
 
@@ -2091,6 +2093,41 @@ mod boundary_tests {
 
     fn decode_sign_request(body: &[u8]) -> Result<Message, Error> {
         Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), body)
+    }
+
+    #[test]
+    fn generic_receiver_restores_standard_limits_after_a_round_session() {
+        let mut receiver = UrReassembler::new_requests();
+        let mut round = UrFragmentEncoder::from_public_envelope(
+            vec![0; MAX_ENVELOPE_BYTES],
+            400,
+            SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            UrMessageType::RoundRequest.as_str(),
+        )
+        .unwrap();
+        let frame = round.next_fragment().unwrap();
+        assert!(matches!(
+            receiver.receive(&frame, Duration::ZERO),
+            Ok(ReceiveStatus::Incomplete { .. })
+        ));
+        assert_eq!(
+            receiver.inner.limits.source_parts,
+            MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS
+        );
+        receiver.cancel();
+        assert_eq!(receiver.inner.limits.source_parts, MAX_FRAGMENT_COUNT);
+        let mut oversized_single = UrFragmentEncoder::from_public_envelope(
+            vec![0; MAX_ENVELOPE_BYTES],
+            400,
+            SIGNING_ROUND_REQUEST_UR_ADMISSION,
+            UrMessageType::SignRequest.as_str(),
+        )
+        .unwrap();
+        assert_eq!(
+            receiver.receive(&oversized_single.next_fragment().unwrap(), Duration::ZERO),
+            Err(Error::FragmentCountLimit(180))
+        );
+        assert_eq!(receiver.inner.limits.source_parts, MAX_FRAGMENT_COUNT);
     }
 
     #[test]
