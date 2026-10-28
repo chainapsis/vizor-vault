@@ -334,7 +334,7 @@ class SigningUiIosTest(unittest.TestCase):
                 path.parent.mkdir(parents=True)
                 write_json(path, {"schema": "seal.recoverable-voting-app-review.v1",
                     "sourceIndexSha256":
-                    "f02bac51256530a40de8e362edd2c152a81be11da8d5f9f451f73a3ae7de40cc",
+                    "c899dbddac2427987a1c685bdb646b7f5c344a575ed2c3fca95961687c9711b0",
                     "case": case})
             reviews = json.loads(MODULE["packaged_voting_reviews"](app))
             self.assertEqual(set(reviews), {"voting-single", "voting-multi"})
