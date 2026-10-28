@@ -989,7 +989,7 @@ impl Message {
             15 if length == 10 => Self::TransparentOperationRequest(Box::new(
                 transparent_operation::decode_request(&mut decoder)?,
             )),
-            16 if length == 7 => Self::TransparentOperationResponse(Box::new(
+            16 if length == 8 => Self::TransparentOperationResponse(Box::new(
                 transparent_operation::decode_response(&mut decoder)?,
             )),
             9 if bytes.len() > MAX_ACCOUNT_PAIRING_ENVELOPE_BYTES => {
