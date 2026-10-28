@@ -26,8 +26,7 @@ native API, rather than trying another codec after rejection.
 network/index/canonical UFVK. The operation context hashes the exact pairing;
 the separate `TexAccountExtension` hashes network/index/account/public key.
 Neither hash contains feature words. Removed capability-bearing shapes are not
-decoded. If a current pairing is unavailable, offer same-account reconnect while
-preserving its UUID, history and funds; do not delete or reimport the account.
+decoded. A missing or invalid current pairing does not authorize signing.
 Pair account zero with the canonical Orchard-plus-P2PKH UFVK from kind 9.
 
 ## Metadata
