@@ -1,0 +1,55 @@
+{
+  "accountCommitment": "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80",
+  "cases": [
+    {
+      "appAdmission": "review",
+      "case": "at-source-limit",
+      "firstFrameRejects": false,
+      "fragmentDataBytes": 385,
+      "frames": "at-source-limit/frames.json",
+      "framesSha256": "970329f7bdc8c0e4916f38ae512666acc8ea73cff9cf365267c627477781ecdd",
+      "primarySourceParts": 180
+    },
+    {
+      "appAdmission": "transport_limit",
+      "case": "over-source-limit",
+      "firstFrameRejects": true,
+      "fragmentDataBytes": 382,
+      "frames": "over-source-limit/frames.json",
+      "framesSha256": "1ad2904bcf154c7911cc832717157efdf95097ef1e36a019b79226c3db7793b7",
+      "primarySourceParts": 181
+    },
+    {
+      "appAdmission": "review",
+      "case": "recovery-request",
+      "firstFrameRejects": false,
+      "fragmentDataBytes": 800,
+      "frames": "recovery-request/frames.json",
+      "framesSha256": "666e8ebdfc9746e2700edd02720123a214fd2839bc7671aa49c17fc36c102768",
+      "primarySourceParts": 87
+    }
+  ],
+  "memberCount": 39,
+  "notEstablished": [
+    "maximum-byte PCZT or envelope",
+    "phone camera throughput",
+    "physical device support"
+  ],
+  "referenceWallet": "testnet-bip39-zero256-empty-passphrase-account-0",
+  "requestBytes": 68928,
+  "requestSha256": "f420df59fd7dddfbdcb1b3aff576ba9d012154eef3f2926c7f39dace08e393e7",
+  "requiredSignatures": 94,
+  "reviewOracleSha256": "20def68c8bef2204a5ebedfbe9912b88156e98889bea7931d0d50dfeb06e40d1",
+  "sameCanonicalRequestForEveryCarrier": true,
+  "schema": "seal.source-part-boundary-fixtures.v2",
+  "scope": "canonical signing-round request at source-part limit, one over, and normal-cycle recovery",
+  "sourceAccountExportSha256": "cc87997665c22b71a4fc139ffb8800997f5a97464ade3cf3a1b86bb99f25142d",
+  "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
+  "sourcePartLimit": 180,
+  "syntheticOnly": true,
+  "urTypes": {
+    "account": "zos-account",
+    "roundRequest": "zos-round-request",
+    "roundResponse": "zos-round-response"
+  }
+}
