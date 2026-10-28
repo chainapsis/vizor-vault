@@ -7,7 +7,7 @@ enum IOSVaultFailure: Error, Equatable {
   case inactive, busy, cancelled, expired, denied, unavailable, authenticationRequired
   case authenticationCancelled
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
-  case resourceLimit, unsupportedAddress, consensusBranchExpiry
+  case resourceLimit, unsupportedAddress, consensusBranchExpiry, oneTimeAddressVerificationDisabled
   case custodyMissing, custodyCorrupt
   /// Request or native-selected transaction network mismatch.
   case networkMismatch
@@ -19,6 +19,7 @@ enum IOSVaultFailure: Error, Equatable {
     case .resourceLimit: return "vault_resource_limit"
     case .unsupportedAddress: return "vault_unsupported_address"
     case .consensusBranchExpiry: return "vault_consensus_branch_expiry"
+    case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
     case .networkMismatch: return "vault_network_mismatch"
     case .authenticationRequired: return "vault_authentication_required"
     case .authenticationCancelled: return "vault_authentication_cancelled"
@@ -1262,6 +1263,7 @@ private final class IOSVaultStore {
               case 5: return .failure(.expired)
               case 7: return .failure(.unavailable)
               case 11: return .failure(.networkMismatch)
+              case 21: return .failure(.oneTimeAddressVerificationDisabled)
 
               default: return .failure(.native)
               }
@@ -1304,6 +1306,7 @@ private final class IOSVaultStore {
             case 2: return .failure(.cancelled)
             case 5: return .failure(.expired)
             case 11: return .failure(.networkMismatch)
+            case 21: return .failure(.oneTimeAddressVerificationDisabled)
 
             default: return .failure(.native)
             }
@@ -1342,6 +1345,7 @@ private final class IOSVaultStore {
             case 3: return .failure(.custodyCorrupt)
             case 5: return .failure(.expired)
             case 11: return .failure(.networkMismatch)
+            case 21: return .failure(.oneTimeAddressVerificationDisabled)
 
             default: return .failure(.native)
             }
@@ -1370,6 +1374,7 @@ private final class IOSVaultStore {
             case 3: failure = .custodyCorrupt
             case 5: failure = .expired
             case 11: failure = .networkMismatch
+            case 21: failure = .oneTimeAddressVerificationDisabled
             default: failure = .native
             }
             diagnostics?.fail(failure.diagnosticReason, nativeStatus: native.status)
@@ -1480,6 +1485,7 @@ private final class IOSVaultStore {
           case 5: return .failure(.expired)
           case 7, 14, 15: return .failure(.unavailable)
           case 11: return .failure(.networkMismatch)
+          case 21: return .failure(.oneTimeAddressVerificationDisabled)
           default: return .failure(.native)
           }
         }
@@ -1506,6 +1512,7 @@ private final class IOSVaultStore {
         case 5: return .failure(.expired)
         case 11: return .failure(.networkMismatch)
         case 14, 15: return .failure(.unavailable)
+        case 21: return .failure(.oneTimeAddressVerificationDisabled)
         default: return .failure(.native)
         }
       }
@@ -1544,6 +1551,7 @@ private final class IOSVaultStore {
       case 7, 14, 15: return .failure(.unavailable)
       case 11: return .failure(.networkMismatch)
       case 13: return .failure(.resourceLimit)
+      case 21: return .failure(.oneTimeAddressVerificationDisabled)
       default: return .failure(.native)
       }
     }
@@ -1614,6 +1622,14 @@ final class IOSRustAdmission {
     lock.lock()
     defer { lock.unlock() }
     guard ticket.generation == generation else { return nil }
+    return body()
+  }
+
+  /// Serialize an optional policy transaction without cancelling existing work
+  /// when its native idle admission returns busy before any mutation starts.
+  func withPolicyBarrier<T>(_ body: () -> T) -> T {
+    lock.lock()
+    defer { lock.unlock() }
     return body()
   }
 
@@ -2911,6 +2927,7 @@ final class IOSVaultCoordinator {
         case 4: return .busy
         case 5: return .expired
         case 7: return .unavailable
+        case 21: return .oneTimeAddressVerificationDisabled
         default: return .native
         }
       }
@@ -3082,6 +3099,7 @@ final class IOSVaultCoordinator {
         case 5: mapped = .expired
         case 7, 14, 15: mapped = .unavailable
         case 13: mapped = .resourceLimit
+        case 21: mapped = .oneTimeAddressVerificationDisabled
         default: mapped = .native
         }
         diagnostics.fail(mapped.diagnosticReason, nativeStatus: begun.status)
@@ -3210,6 +3228,7 @@ final class IOSVaultCoordinator {
         case 11: failure = .networkMismatch
         case 13: failure = .resourceLimit
         case 20: failure = .consensusBranchExpiry
+        case 21: failure = .oneTimeAddressVerificationDisabled
         default: failure = .native
         }
         diagnostics.fail(failure.diagnosticReason, nativeStatus: native.status)

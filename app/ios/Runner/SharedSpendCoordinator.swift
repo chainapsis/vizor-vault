@@ -1108,6 +1108,11 @@ final class IOSSharedSpendCoordinator {
       let canonical = zeroHandle && result.unique_fragments == 0 && result.expected_fragments == 0
       retire(current, canonical ? .consensusBranchExpiry : .native)
       return nil
+    case 21:
+      let zeroHandle = IOSSharedSpendBinding.hex(result.handle) == String(repeating: "0", count: 64)
+      let canonical = zeroHandle && result.unique_fragments == 0 && result.expected_fragments == 0
+      retire(current, canonical ? .oneTimeAddressVerificationDisabled : .native)
+      return nil
     case 4:
       guard IOSSharedSpendBinding.hex(result.handle) == handle else { retire(current, .native); return nil }
       let lifetime: IOSQrLifetime
@@ -1487,6 +1492,7 @@ final class IOSSharedSpendCoordinator {
     case .resourceLimit: return "resource_limit"
     case .unsupportedAddress: return "unsupported_address"
     case .consensusBranchExpiry: return "consensus_branch_expiry"
+    case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
     case .custodyMissing: return "custody_missing"
     case .custodyCorrupt: return "custody_corrupt"
     case .networkMismatch: return "network_mismatch"
@@ -1842,6 +1848,7 @@ final class IOSSigningRoundFrameBuffer {
       case 11: return .failure(.networkMismatch)
       case 13: return .failure(.resourceLimit)
       case 20: return .failure(.consensusBranchExpiry)
+      case 21: return .failure(.oneTimeAddressVerificationDisabled)
       default: return .failure(.native)
       }
     }
@@ -2190,14 +2197,15 @@ final class IOSSigningRoundCoordinator {
     precondition(Thread.isMainThread)
     guard let current = operation, let stage = current.stage,
           stage.alias == alias, stage.phase == .scanning else { return nil }
-    if [UInt32(13), 19, 20].contains(result.status) {
+    if [UInt32(13), 19, 20, 21].contains(result.status) {
       let canonical = Self.zero(result.scan) && result.unique_fragments == 0 &&
         result.expected_fragments == 0 && result.remaining_ms == 0 && result.frame_state == 0
       let failure: IOSVaultFailure
       switch result.status {
       case 13: failure = .resourceLimit
       case 19: failure = .unsupportedAddress
-      default: failure = .consensusBranchExpiry
+      case 20: failure = .consensusBranchExpiry
+      default: failure = .oneTimeAddressVerificationDisabled
       }
       rollbackStage(current, stage: stage, failure: canonical ? failure : .native)
       return nil
@@ -2937,6 +2945,7 @@ final class IOSSigningRoundCoordinator {
     case .unsupportedAddress: return "unsupported_address"
     case .networkMismatch: return "network_mismatch"
     case .consensusBranchExpiry: return "consensus_branch_expiry"
+    case .oneTimeAddressVerificationDisabled: return "one_time_address_verification_disabled"
     default: return "native"
     }
   }

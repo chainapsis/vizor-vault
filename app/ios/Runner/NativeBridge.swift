@@ -182,6 +182,29 @@ final class NativeBridge {
   private var accountDisplayId: String?
   private var responseDisplayId: String?
   private var presentationStore: IOSVaultPresentationStore { IOSVaultPresentationStore.forApp() }
+  private lazy var oneTimeAddressVerification = IOSOneTimeAddressVerificationSettings(
+    store: presentationStore,
+    publish: { vault_one_time_address_verification_policy_set($0 ? 1 : 0) }
+  )
+
+  private func bootstrapOneTimeAddressVerification() {
+    if !oneTimeAddressVerification.isInitialized {
+      rustAdmission.withPolicyBarrier { _ = oneTimeAddressVerification.read() }
+    }
+  }
+
+  private static func oneTimeAddressVerificationResponse(
+    _ value: Result<Bool, IOSPresentationFailure>
+  ) -> Any {
+    switch value {
+    case .success(let enabled): return ["version": 1, "enabled": enabled]
+    case .failure(.busy):
+      return flutterError(code: "vault_busy", message: "Finish the current task before changing this setting.")
+    case .failure:
+      return flutterError(code: "one_time_address_verification_setting_unavailable",
+                          message: "The experimental setting could not be saved or checked.")
+    }
+  }
   private var presentationIdentity: IOSVaultPresentationIdentity?
   private var qrPreferenceEpoch: UInt64 = 1
   private var qrPreferenceRequestId: String?
@@ -1296,6 +1319,7 @@ final class NativeBridge {
       }
     }
     _ = qrAutoClose.read()
+    bootstrapOneTimeAddressVerification()
     recoveryPresentationSource = presenter
     let window: () -> UIWindow? = { [weak self] in
       self?.recoveryPresentationSource().flatMap { $0.viewIfLoaded?.window }
@@ -1503,6 +1527,7 @@ final class NativeBridge {
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    bootstrapOneTimeAddressVerification()
     if IOSApplicationSettingsLauncher.route(call, open: { url, completion in
       UIApplication.shared.open(url, options: [:], completionHandler: completion)
     }, result: result) { return }
@@ -1648,6 +1673,26 @@ final class NativeBridge {
           result(Self.flutterError(code: failure.channelCode, message: "Unified cleanup was not confirmed."))
         }
       }
+    case "oneTimeAddressVerificationRead":
+      guard IOSPresentationRequest.read(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting read.")); return
+      }
+      result(Self.oneTimeAddressVerificationResponse(oneTimeAddressVerification.read()))
+    case "oneTimeAddressVerificationSet":
+      guard let enabled = IOSPresentationRequest.oneTimeAddressVerificationSet(call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid experimental setting write.")); return
+      }
+      guard lifecycleGate.ticketIfActive() != nil else {
+        result(Self.flutterError(code: "vault_inactive", message: "Return to the app before changing this setting.")); return
+      }
+      guard !custodyUnavailable, !cameraAdmissions.hasOwner, !genericWork.hasOwner,
+            qrPreferenceRequestId == nil else {
+        result(Self.flutterError(code: "vault_busy", message: "Finish the current task before changing this setting.")); return
+      }
+      // Main-thread owners cannot enter while this synchronous transaction holds
+      // the same Rust admission barrier used by disclosure and signing work.
+      let observation = rustAdmission.withPolicyBarrier { oneTimeAddressVerification.set(enabled) }
+      result(Self.oneTimeAddressVerificationResponse(observation))
     case "qrAutoCloseRead":
       guard IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid QR setting read.")); return

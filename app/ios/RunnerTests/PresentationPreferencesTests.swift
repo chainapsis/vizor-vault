@@ -558,3 +558,303 @@ final class AvatarChannelTests: XCTestCase {
     let owner = try fixture.gate.reserveOwner(); owner.close()
   }
 }
+
+
+private final class OneTimeAddressVerificationTestStore: IOSOneTimeAddressVerificationPreferenceStoring {
+  var enabled = false
+  var readFails = false
+  var failingWrites = 0
+  var pending = false
+  var writes: [Bool] = []
+  func readOneTimeAddressVerification() throws -> Bool {
+    if readFails || pending { throw IOSPresentationFailure.storage }
+    return enabled
+  }
+  func beginOneTimeAddressVerificationMutation() throws { pending = true }
+  func commitOneTimeAddressVerificationMutation() throws -> IOSOneTimeAddressVerificationCommitDurability {
+    pending = false; return .confirmed
+  }
+  func writeOneTimeAddressVerification(_ value: Bool) throws {
+    guard pending else { throw IOSPresentationFailure.storage }
+    writes.append(value)
+    enabled = value
+    if failingWrites > 0 {
+      failingWrites -= 1
+      throw IOSPresentationFailure.storage
+    }
+    readFails = false
+  }
+}
+
+final class OneTimeAddressVerificationPreferenceTests: XCTestCase {
+  private func persist(_ enabled: Bool, in store: IOSVaultPresentationStore) throws {
+    try store.beginOneTimeAddressVerificationMutation()
+    try store.writeOneTimeAddressVerification(enabled)
+    _ = try store.commitOneTimeAddressVerificationMutation()
+  }
+
+  func testMissingIsOffAndExplicitOnPersistsAcrossColdBootstrapAndWalletClear() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root)
+    XCTAssertFalse(try store.readOneTimeAddressVerification())
+    var policy = false
+    var publications: [Bool] = []
+    let settings = IOSOneTimeAddressVerificationSettings(store: store) {
+      publications.append($0); policy = $0; return 0
+    }
+    XCTAssertEqual(try settings.read().get(), false)
+    XCTAssertEqual(try settings.read().get(), false)
+    XCTAssertEqual(publications, [false], "A cached read must not mutate an admitted operation")
+    XCTAssertEqual(try settings.set(true).get(), true)
+    XCTAssertTrue(policy)
+    _ = try store.bindFresh()
+    try store.clear()
+    XCTAssertTrue(try IOSVaultPresentationStore(directory: root).readOneTimeAddressVerification())
+    policy = false
+    let cold = IOSOneTimeAddressVerificationSettings(store: store) { policy = $0; return 0 }
+    XCTAssertTrue(try cold.read().get())
+    XCTAssertTrue(policy)
+    XCTAssertFalse(try cold.set(false).get())
+    XCTAssertFalse(policy)
+    XCTAssertFalse(try IOSVaultPresentationStore(directory: root).readOneTimeAddressVerification())
+  }
+
+  func testMalformedRecordsAreOffWithSettingFaultAndExplicitSaveCanRepair() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root)
+    try persist(false, in: store)
+    let path = root.appendingPathComponent("one-time-address-verification.v1")
+    for bytes in [Data(), Data([1]), Data([1, 2]), Data([2, 1]), Data([1, 1, 0])] {
+      try bytes.write(to: path)
+      var policy = false
+      let settings = IOSOneTimeAddressVerificationSettings(store: store) { policy = $0; return 0 }
+      XCTAssertThrowsError(try settings.read().get())
+      XCTAssertFalse(policy)
+      XCTAssertTrue(try settings.set(true).get())
+      XCTAssertTrue(policy)
+    }
+  }
+
+  func testPreferenceRejectsSymlinksNonRegularAndRelaxedPermissions() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root)
+    try persist(true, in: store)
+    let path = root.appendingPathComponent("one-time-address-verification.v1")
+    XCTAssertEqual(chmod(path.path, 0o644), 0)
+    XCTAssertThrowsError(try store.readOneTimeAddressVerification())
+    try FileManager.default.removeItem(at: path)
+    try FileManager.default.createSymbolicLink(at: path, withDestinationURL: root.appendingPathComponent("absent"))
+    XCTAssertThrowsError(try store.readOneTimeAddressVerification())
+    try FileManager.default.removeItem(at: path)
+    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+    XCTAssertThrowsError(try store.readOneTimeAddressVerification())
+    let link = root.appendingPathExtension("link")
+    defer { try? FileManager.default.removeItem(at: link) }
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+    XCTAssertThrowsError(try IOSVaultPresentationStore(directory: link).readOneTimeAddressVerification())
+  }
+
+  func testRejectedBusyMutationPreservesAcknowledgedOnAndDoesNotWrite() throws {
+    let store = OneTimeAddressVerificationTestStore()
+    store.enabled = true
+    var busy = false
+    var policy = false
+    let settings = IOSOneTimeAddressVerificationSettings(store: store) {
+      if busy { return 4 }
+      policy = $0; return 0
+    }
+    XCTAssertTrue(try settings.read().get())
+    busy = true
+    XCTAssertEqual(settings.set(false), .failure(.busy))
+    XCTAssertTrue(try settings.read().get())
+    XCTAssertTrue(policy)
+    XCTAssertTrue(store.writes.isEmpty)
+  }
+
+  func testAdmittedOffSaveFailureStaysOffAndDoesNotReactivateFromCachedRead() throws {
+    let store = OneTimeAddressVerificationTestStore()
+    store.enabled = true
+    var policy = false
+    let settings = IOSOneTimeAddressVerificationSettings(store: store) { policy = $0; return 0 }
+    XCTAssertTrue(try settings.read().get())
+    store.failingWrites = 1
+    XCTAssertEqual(settings.set(false), .failure(.unavailable))
+    XCTAssertFalse(policy)
+    XCTAssertEqual(store.writes, [false])
+    XCTAssertTrue(store.pending, "A failed value write must keep durable mutation evidence")
+    XCTAssertEqual(settings.read(), .failure(.unavailable))
+    XCTAssertFalse(policy)
+    XCTAssertTrue(try settings.set(true).get(), "A deliberate successful setting write clears the scoped fault")
+  }
+
+  func testFailedOnPublicationKeepsPendingAndNativeOff() throws {
+    let store = OneTimeAddressVerificationTestStore()
+    var policy = false
+    let settings = IOSOneTimeAddressVerificationSettings(store: store) {
+      if $0 { return 9 }
+      policy = false; return 0
+    }
+    XCTAssertFalse(try settings.read().get())
+    XCTAssertEqual(settings.set(true), .failure(.unavailable))
+    XCTAssertFalse(policy)
+    XCTAssertTrue(store.enabled, "The renamed ON value is not authority while PENDING exists")
+    XCTAssertTrue(store.pending)
+    XCTAssertThrowsError(try store.readOneTimeAddressVerification())
+    XCTAssertEqual(store.writes, [true])
+    XCTAssertEqual(settings.read(), .failure(.unavailable))
+  }
+
+  func testUnreadableBootstrapAndUncertainWriteAreSettingFaultsWithNativeOff() throws {
+    let store = OneTimeAddressVerificationTestStore()
+    store.readFails = true
+    var policy = false
+    let settings = IOSOneTimeAddressVerificationSettings(store: store) { policy = $0; return 0 }
+    XCTAssertEqual(settings.read(), .failure(.unavailable))
+    XCTAssertFalse(policy)
+    store.failingWrites = 2
+    XCTAssertEqual(settings.set(true), .failure(.unavailable))
+    XCTAssertFalse(policy)
+    XCTAssertEqual(settings.read(), .failure(.unavailable))
+  }
+
+  func testBusyPolicyAdmissionDoesNotInvalidateExistingWorkTicket() throws {
+    let admission = IOSRustAdmission()
+    let ticket = admission.ticket()
+    let store = OneTimeAddressVerificationTestStore()
+    store.enabled = true
+    var busy = false
+    let settings = IOSOneTimeAddressVerificationSettings(store: store) { _ in busy ? 4 : 0 }
+    XCTAssertTrue(try admission.withPolicyBarrier { settings.read() }.get())
+    busy = true
+    XCTAssertEqual(admission.withPolicyBarrier { settings.set(false) }, .failure(.busy))
+    XCTAssertTrue(admission.isCurrent(ticket))
+    XCTAssertTrue(store.writes.isEmpty)
+  }
+
+  func testPendingAndRenamedOnStayOffAtColdStartUntilExplicitRepair() throws {
+    let cuts: [IOSOneTimeAddressVerificationStoreFaultPoint] = [
+      .afterPendingRename, .afterValueRename, .beforeCommitUnlink,
+    ]
+    for cut in cuts {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: root) }
+      var armed = true
+      let store = IOSVaultPresentationStore(directory: root, oneTimeFault: {
+        if armed && $0 == cut { throw IOSPresentationFailure.storage }
+      })
+      var policy = false
+      let settings = IOSOneTimeAddressVerificationSettings(store: store) { policy = $0; return 0 }
+      XCTAssertEqual(settings.set(true), .failure(.unavailable))
+      XCTAssertFalse(policy)
+      var coldPublications: [Bool] = []
+      let cold = IOSOneTimeAddressVerificationSettings(store: IOSVaultPresentationStore(directory: root)) {
+        coldPublications.append($0); return 0
+      }
+      XCTAssertEqual(cold.read(), .failure(.unavailable))
+      XCTAssertFalse(coldPublications.contains(true))
+      XCTAssertTrue(FileManager.default.fileExists(atPath:
+        root.appendingPathComponent("one-time-address-verification.pending").path))
+      armed = false
+      XCTAssertTrue(try settings.set(true).get())
+      XCTAssertTrue(policy)
+      XCTAssertTrue(try IOSVaultPresentationStore(directory: root).readOneTimeAddressVerification())
+    }
+  }
+
+  func testFailedNativeOnPublicationKeepsRenamedOnBehindPendingAtColdStart() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root)
+    let settings = IOSOneTimeAddressVerificationSettings(store: store) { $0 ? 9 : 0 }
+    XCTAssertEqual(settings.set(true), .failure(.unavailable))
+    XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("one-time-address-verification.v1")), Data([1, 1]))
+    let cold = IOSOneTimeAddressVerificationSettings(store: IOSVaultPresentationStore(directory: root)) {
+      XCTAssertFalse($0); return 0
+    }
+    XCTAssertEqual(cold.read(), .failure(.unavailable))
+  }
+
+  func testSuccessfulUnlinkWithFailedDirectorySyncReportsActualCommittedOn() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root, oneTimeFault: {
+      if $0 == .beforeCommitDirectorySync { throw IOSPresentationFailure.storage }
+    })
+    var policy = false
+    let settings = IOSOneTimeAddressVerificationSettings(store: store) { policy = $0; return 0 }
+    XCTAssertTrue(try settings.set(true).get())
+    XCTAssertTrue(policy)
+    XCTAssertTrue(try settings.read().get())
+    XCTAssertTrue(try IOSVaultPresentationStore(directory: root).readOneTimeAddressVerification())
+    try store.beginOneTimeAddressVerificationMutation()
+    try store.writeOneTimeAddressVerification(true)
+    XCTAssertEqual(try store.commitOneTimeAddressVerificationMutation(), .uncertain)
+    // A reboot that restores the unlinked marker may only reduce capability.
+    try store.beginOneTimeAddressVerificationMutation()
+    let cold = IOSOneTimeAddressVerificationSettings(store: IOSVaultPresentationStore(directory: root)) {
+      XCTAssertFalse($0); return 0
+    }
+    XCTAssertEqual(cold.read(), .failure(.unavailable))
+  }
+
+  func testValueWriteRequiresPendingAndFailedPendingWriteCannotCreateOn() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root, oneTimeFault: {
+      if $0 == .beforePendingWrite { throw IOSPresentationFailure.storage }
+    })
+    XCTAssertThrowsError(try store.writeOneTimeAddressVerification(true))
+    let settings = IOSOneTimeAddressVerificationSettings(store: store) { enabled in
+      XCTAssertFalse(enabled); return 0
+    }
+    XCTAssertEqual(settings.set(true), .failure(.unavailable))
+    XCTAssertFalse(try IOSVaultPresentationStore(directory: root).readOneTimeAddressVerification())
+    XCTAssertFalse(FileManager.default.fileExists(atPath:
+      root.appendingPathComponent("one-time-address-verification.v1").path))
+  }
+
+  func testPreDurableFailureKeepsCurrentProcessOffAndPreviousAcknowledgedOnForNextBoot() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try persist(true, in: IOSVaultPresentationStore(directory: root))
+    let path = root.appendingPathComponent("one-time-address-verification.v1")
+    let acknowledged = try Data(contentsOf: path)
+    var armed = true
+    var valueWrites = 0
+    let store = IOSVaultPresentationStore(directory: root, oneTimeFault: {
+      if $0 == .afterValueRename { valueWrites += 1 }
+      if armed && $0 == .beforePendingWrite { throw IOSPresentationFailure.storage }
+    })
+    var policy = false
+    let settings = IOSOneTimeAddressVerificationSettings(store: store) { policy = $0; return 0 }
+    XCTAssertTrue(try settings.read().get())
+    XCTAssertEqual(settings.set(false), .failure(.unavailable))
+    XCTAssertFalse(policy)
+    XCTAssertEqual(valueWrites, 0, "No durable mutation or new enabled value was written")
+    XCTAssertEqual(try Data(contentsOf: path), acknowledged)
+    XCTAssertFalse(FileManager.default.fileExists(atPath:
+      root.appendingPathComponent("one-time-address-verification.pending").path))
+    XCTAssertEqual(settings.read(), .failure(.unavailable))
+    XCTAssertFalse(policy, "A routine read must not republish the previous acknowledged ON")
+    let cold = IOSOneTimeAddressVerificationSettings(store: IOSVaultPresentationStore(directory: root)) { _ in 0 }
+    XCTAssertTrue(try cold.read().get(), "Pre-durable failure preserves the previously acknowledged preference")
+    armed = false
+    XCTAssertFalse(try settings.set(false).get(), "Only explicit retry clears this process's setting fault")
+    XCTAssertFalse(policy)
+  }
+
+  func testSettingWireRequiresExactVersionIntegerAndBoolean() {
+    XCTAssertEqual(IOSPresentationRequest.oneTimeAddressVerificationSet(["version": 1, "enabled": true]), true)
+    XCTAssertEqual(IOSPresentationRequest.oneTimeAddressVerificationSet(["version": 1, "enabled": false]), false)
+    for value: [String: Any] in [
+      ["version": true, "enabled": true], ["version": 1.0, "enabled": true],
+      ["version": 1, "enabled": 1], ["version": 1, "enabled": "true"],
+      ["version": 1], ["version": 1, "enabled": true, "extra": false],
+    ] { XCTAssertNil(IOSPresentationRequest.oneTimeAddressVerificationSet(value)) }
+    XCTAssertEqual(IOSVaultFailure.oneTimeAddressVerificationDisabled.channelCode,
+                   "one_time_address_verification_disabled")
+  }
+}

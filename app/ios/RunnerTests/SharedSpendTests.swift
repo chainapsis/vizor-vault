@@ -661,7 +661,7 @@ final class SharedSpendTests: XCTestCase {
     check(0,mutate:{$0.lifetime_kind=2;$0.remaining_ms=0},expect:.native)
     check(0,lifetime:.timed(deadline:100),expect:.native)
     check(0,mutate:{$0.status=5},expect:.native)
-    for (status,error):(UInt32,IOSVaultFailure) in [(5,.expired),(11,.networkMismatch),(13,.resourceLimit),(20,.consensusBranchExpiry)] {
+    for (status,error):(UInt32,IOSVaultFailure) in [(5,.expired),(11,.networkMismatch),(13,.resourceLimit),(20,.consensusBranchExpiry),(21,.oneTimeAddressVerificationDisabled)] {
       var failure=VaultRoundFrameResult();failure.status=status
       let buffer=IOSSigningRoundFrameBuffer(failure,free:{XCTAssertNil($0.data);XCTAssertEqual($0.len,0)})
       XCTAssertEqual(buffer.copy(index:0,metadata:metadata,lifetime:.untimed,now:100).failure,error)
@@ -1839,6 +1839,34 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testOneTimeAddressVerificationDisabledRetiresBeforeReviewWithoutProtectedAccess() {
+    onMain {
+      let gate = IOSVaultStorageGate()
+      var events: [[String: Any]] = []
+      var reviewCalls = 0
+      let coordinator = IOSSharedSpendCoordinator(
+        inspectPhase: { _ in self.phase(1) }, foreground: { true },
+        review: { _, _, _, _ in reviewCalls += 1 },
+        finish: { _, _, _, _ in XCTFail("disabled experimental request must not sign") },
+        render: { _, _, _, _, _, _ in XCTFail("disabled experimental request must not render") },
+        abortHandle: { _ in 0 }, abortLease: { _ in 0 },
+        clearCamera: { _ in }, event: { events.append($0) }
+      )
+      let id = String(repeating: "c", count: 64)
+      let adopted = try! coordinator.adopt(
+        id: id, begin: scan(), storageOwner: try! gate.reserveOwner()
+      ).get()
+
+      var disabled = VaultSpendScanResult(); disabled.status = 21
+      XCTAssertNil(coordinator.acceptFrame(disabled, handle: adopted.handle))
+      XCTAssertEqual(reviewCalls, 0)
+      XCTAssertEqual(
+        (events.last?["result"] as? [String: Any])?["code"] as? String,
+        "one_time_address_verification_disabled"
+      )
+    }
+  }
+
   func testCancellationCompletesDelayedReviewOnceAndClosesLateReview() {
     onMain {
       let gate = IOSVaultStorageGate()
@@ -2616,6 +2644,22 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertNotNil(afterExpiry)
       XCTAssertEqual(try! coordinator.concealResponse(
         id: id, displayId: afterExpiry!["displayId"] as! String
+      ).get()["status"] as? String, "hidden")
+
+      let disabledStage = try! coordinator.adopt(
+        id: id, begin: roundScan(27), storageOwner: owner
+      ).get()
+      XCTAssertNil(coordinator.acceptFrame(roundScanFailure(21), handle: disabledStage.handle))
+      XCTAssertEqual((events.last?["result"] as? [String: Any])?["code"] as? String,
+                     "one_time_address_verification_disabled")
+      XCTAssertEqual(reviewCalls, 1)
+      XCTAssertEqual(finishCalls, 1)
+      XCTAssertTrue(owner.isCurrent)
+      var afterDisabled: [String: Any]?
+      coordinator.redisplayResponse(id: id) { afterDisabled = try? $0.get() }
+      XCTAssertNotNil(afterDisabled)
+      XCTAssertEqual(try! coordinator.concealResponse(
+        id: id, displayId: afterDisabled!["displayId"] as! String
       ).get()["status"] as? String, "hidden")
 
       let wrongPrefixStage = try! coordinator.adopt(

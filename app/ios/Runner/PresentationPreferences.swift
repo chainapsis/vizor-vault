@@ -13,7 +13,7 @@ struct IOSVaultPresentationIdentity: Equatable {
   }
 }
 
-enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage }
+enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage, busy }
 
 enum IOSQrAutoClosePolicy: Equatable { case untimed, timed }
 
@@ -42,6 +42,12 @@ enum IOSQrAutoClosePreferenceCommit: Equatable {
 }
 
 enum IOSQrAutoCloseStoreFaultPoint: Equatable { case beforeUnlink, afterUnlink, beforeDirectorySync }
+
+enum IOSOneTimeAddressVerificationCommitDurability: Equatable { case confirmed, uncertain }
+enum IOSOneTimeAddressVerificationStoreFaultPoint: Equatable {
+  case beforePendingWrite, afterPendingRename, afterValueRename
+  case beforeCommitUnlink, beforeCommitDirectorySync
+}
 
 enum IOSVaultSetupOrigin: UInt8, Equatable { case created = 0, restored = 1 }
 
@@ -100,22 +106,82 @@ enum IOSVaultAvatar: String, CaseIterable {
 
 /// Display-only metadata. `bindFresh` replaces the vault generation before an
 /// old alias is removed, so interrupted cleanup cannot attach it to a new vault.
-final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
+final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTimeAddressVerificationPreferenceStoring {
   private let directory: URL
   private let random: () throws -> Data
   private let removeItem: (URL) throws -> Void
   private let qrFault: (IOSQrAutoCloseStoreFaultPoint) throws -> Void
+  private let oneTimeFault: (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void
   private var identityURL: URL { directory.appendingPathComponent("identity.v1") }
   private var aliasURL: URL { directory.appendingPathComponent("account-name.v1") }
   private var avatarURL: URL { directory.appendingPathComponent("account-avatar") }
   private var setupURL: URL { directory.appendingPathComponent("setup-metadata.v1") }
   private var qrAutoCloseURL: URL { directory.appendingPathComponent("qr-auto-close.v1") }
+  private var oneTimeAddressVerificationURL: URL {
+    directory.appendingPathComponent("one-time-address-verification.v1")
+  }
+
+  private var oneTimePendingURL: URL { directory.appendingPathComponent("one-time-address-verification.pending") }
+  private static let oneTimePending = Data("VZOTPND1".utf8)
 
   init(directory: URL,
        removeItem: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) },
        qrFault: @escaping (IOSQrAutoCloseStoreFaultPoint) throws -> Void = { _ in },
+       oneTimeFault: @escaping (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void = { _ in },
        random: @escaping () throws -> Data = IOSVaultPresentationStore.randomGeneration) {
     self.directory = directory; self.random = random; self.removeItem = removeItem; self.qrFault = qrFault
+    self.oneTimeFault = oneTimeFault
+  }
+
+  func readOneTimeAddressVerification() throws -> Bool {
+    var info = stat()
+    if lstat(directory.path, &info) != 0 {
+      if errno == ENOENT { return false }
+      throw IOSPresentationFailure.storage
+    }
+    try validateDirectoryForQrPreference()
+    if try read(oneTimePendingURL, maximum: Self.oneTimePending.count) != nil {
+      throw IOSPresentationFailure.unavailable
+    }
+    return try readOneTimeAddressVerificationValue()
+  }
+
+  private func readOneTimeAddressVerificationValue() throws -> Bool {
+    guard let bytes = try read(oneTimeAddressVerificationURL, maximum: 2) else { return false }
+    guard bytes.count == 2, bytes[0] == 1, bytes[1] <= 1 else {
+      throw IOSPresentationFailure.storage
+    }
+    return bytes[1] == 1
+  }
+
+  func beginOneTimeAddressVerificationMutation() throws {
+    try oneTimeFault(.beforePendingWrite)
+    try write(oneTimePendingURL, bytes: Self.oneTimePending,
+              afterRename: { try self.oneTimeFault(.afterPendingRename) })
+  }
+
+  func writeOneTimeAddressVerification(_ enabled: Bool) throws {
+    guard try read(oneTimePendingURL, maximum: Self.oneTimePending.count) == Self.oneTimePending else {
+      throw IOSPresentationFailure.storage
+    }
+    try write(oneTimeAddressVerificationURL, bytes: Data([1, enabled ? 1 : 0]),
+              afterRename: { try self.oneTimeFault(.afterValueRename) })
+    guard try readOneTimeAddressVerificationValue() == enabled else { throw IOSPresentationFailure.storage }
+  }
+
+  func commitOneTimeAddressVerificationMutation() throws -> IOSOneTimeAddressVerificationCommitDurability {
+    guard try read(oneTimePendingURL, maximum: Self.oneTimePending.count) == Self.oneTimePending else {
+      throw IOSPresentationFailure.storage
+    }
+    try oneTimeFault(.beforeCommitUnlink)
+    guard unlink(oneTimePendingURL.path) == 0 else { throw IOSPresentationFailure.storage }
+    // Unlink is the commit point. A later fsync error may restore PENDING on
+    // reboot (safe OFF), but must not falsely acknowledge failed/current OFF.
+    do {
+      try oneTimeFault(.beforeCommitDirectorySync)
+      try syncDirectory()
+      return .confirmed
+    } catch { return .uncertain }
   }
 
   static func forApp() -> IOSVaultPresentationStore {
@@ -329,7 +395,7 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
     return bytes
   }
 
-  private func write(_ url: URL, bytes: Data) throws {
+  private func write(_ url: URL, bytes: Data, afterRename: () throws -> Void = {}) throws {
     try prepareDirectory()
     let temporary = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
     let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
@@ -345,6 +411,7 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring {
     }
     try protectAndExclude(temporary, permissions: 0o600)
     guard fsync(descriptor) == 0, rename(temporary.path, url.path) == 0 else { throw IOSPresentationFailure.storage }
+    try afterRename()
     try syncDirectory()
   }
 
@@ -579,11 +646,75 @@ final class IOSQrPresentationController<Effects: IOSQrPresentationEffects> {
   }
 }
 
+protocol IOSOneTimeAddressVerificationPreferenceStoring {
+  func readOneTimeAddressVerification() throws -> Bool
+  func beginOneTimeAddressVerificationMutation() throws
+  func writeOneTimeAddressVerification(_ enabled: Bool) throws
+  func commitOneTimeAddressVerificationMutation() throws -> IOSOneTimeAddressVerificationCommitDurability
+}
+
+/// The bridge holds its admission barrier across bootstrap and each write.
+/// A setting fault is local to this optional feature, never custody admission.
+final class IOSOneTimeAddressVerificationSettings {
+  private let store: IOSOneTimeAddressVerificationPreferenceStoring
+  private let publish: (Bool) -> UInt32
+  private var cached: Result<Bool, IOSPresentationFailure>?
+  var isInitialized: Bool { cached != nil }
+
+  init(store: IOSOneTimeAddressVerificationPreferenceStoring, publish: @escaping (Bool) -> UInt32) {
+    self.store = store; self.publish = publish
+  }
+
+  func read() -> Result<Bool, IOSPresentationFailure> {
+    if let cached { return cached }
+    guard publish(false) == 0 else { return remember(.failure(.unavailable)) }
+    do {
+      let enabled = try store.readOneTimeAddressVerification()
+      if enabled, publish(true) != 0 { throw IOSPresentationFailure.unavailable }
+      return remember(.success(enabled))
+    } catch {
+      _ = publish(false)
+      return remember(.failure(.unavailable))
+    }
+  }
+
+  func set(_ enabled: Bool) -> Result<Bool, IOSPresentationFailure> {
+    _ = read()
+    // Revoke first: an uncertain write or failed ON publication cannot retain ON.
+    let admission = publish(false)
+    guard admission == 0 else {
+      return .failure(admission == 4 ? .busy : .unavailable)
+    }
+    do {
+      try store.beginOneTimeAddressVerificationMutation()
+      try store.writeOneTimeAddressVerification(enabled)
+      if enabled, publish(true) != 0 { throw IOSPresentationFailure.unavailable }
+      _ = try store.commitOneTimeAddressVerificationMutation()
+      return remember(.success(enabled))
+    } catch {
+      _ = publish(false)
+      // PENDING remains durable across a failed value/publication/commit. It
+      // blocks ON bootstrap even if the canonical value was already renamed.
+      return remember(.failure(.unavailable))
+    }
+  }
+
+  private func remember(_ value: Result<Bool, IOSPresentationFailure>) -> Result<Bool, IOSPresentationFailure> {
+    cached = value
+    return value
+  }
+}
+
 enum IOSPresentationRequest {
   static func read(_ value: Any?) -> Bool {
     guard let source = value as? [String: Any], Set(source.keys) == ["version"],
           isVersionOne(source["version"]) else { return false }
     return true
+  }
+  static func oneTimeAddressVerificationSet(_ value: Any?) -> Bool? {
+    guard let source = value as? [String: Any], Set(source.keys) == ["version", "enabled"],
+          isVersionOne(source["version"]) else { return nil }
+    return strictBoolean(source["enabled"])
   }
   static func write(_ value: Any?) -> String? {
     guard let source = value as? [String: Any], Set(source.keys) == ["version", "name"],
