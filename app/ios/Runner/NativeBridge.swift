@@ -315,7 +315,7 @@ final class NativeBridge {
       NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
       self.channel?.invokeMethod("privacyRevoked", arguments: ["version": 1, "kind": "reviewScan", "id": id])
     })
-  private lazy var sharedSpends = IOSSharedSpendCoordinator(
+  private lazy var sharedSpends: IOSSharedSpendCoordinator = IOSSharedSpendCoordinator(
     foreground: { [unowned self] in
       self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
     },
@@ -471,7 +471,7 @@ final class NativeBridge {
     })
   private let scanPreviewPresentation = IOSScanPreviewPresentation()
 
-  private lazy var unifiedScans = IOSUnifiedScanCoordinator(
+  private lazy var unifiedScans: IOSUnifiedScanCoordinator = IOSUnifiedScanCoordinator(
     storageGate: storageGate,
     beginNative: { [unowned self] in
       self.rustAdmission.transition { vault_unified_scan_begin() }
