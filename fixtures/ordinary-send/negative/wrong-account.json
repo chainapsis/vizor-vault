@@ -6,5 +6,5 @@
   "name": "wrong-account",
   "pczt_artifact": "negative/wrong-account.pczt",
   "request_artifact": "negative/wrong-account-request.cbor",
-  "request_digest": "040877be27afa2ec254fb6206ab2a5c4a85b7e7676a3bda1e61ca7201f47ef53"
+  "request_digest": "274bea79da815d542602e593640f2d85fa69a6e8abaf48093abd581069f431ae"
 }

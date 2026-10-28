@@ -19,7 +19,7 @@ const DEFAULT_FRAME_INTERVAL_MS: usize = 250;
 const SCALE: usize = 4;
 const QUIET: usize = 4;
 const NATIVE_CORPUS_INDEX_SHA256: &str =
-    "0436541e25f564876d69d10e9cd358101f277d2fa15f00270cabc13b88032b40";
+    "75a7498c65098e034ee3d8e4781f9183647ccb4df4ee009ac3835a31d6f8432f";
 const NATIVE_CORPUS_PRODUCER_COMMIT: &str = "cee14604d3e6ef7855f44a277ce63f9303a1183e";
 
 pub fn write_fixture(destination: &Path) -> Result<()> {
@@ -40,9 +40,8 @@ pub fn write_account_fixture(destination: &Path) -> Result<()> {
     )
 }
 
-/// Write the canonical kind-1 account export produced by this mobile build.
-/// The checked-in kind-1 fixture remains the historical capability-3 record;
-/// this excluded E2E oracle projects its exact identity to capability 7.
+/// Write the canonical capability-free kind-1 account export produced by this
+/// build for the public synthetic vault identity.
 pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
     fs::create_dir_all(destination)?;
     fs::write(

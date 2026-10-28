@@ -34,7 +34,7 @@ mod support;
 
 pub const CASES: [(&str, usize); 2] = [("voting-single", 4), ("voting-multi", 6)];
 const SOURCE_INDEX_SHA256: &str =
-    "816947df798180deeeecfba1d959d5cc8fd77ce7756a126b38957c97d52d0560";
+    "f02bac51256530a40de8e362edd2c152a81be11da8d5f9f451f73a3ae7de40cc";
 
 fn limits() -> NativeSigningRoundLimits {
     NativeSigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()

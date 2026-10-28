@@ -1,8 +1,8 @@
 {
   "files": {
     "account.cbor": {
-      "bytes": 389,
-      "sha256": "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+      "bytes": 388,
+      "sha256": "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9"
     },
     "base.pczt": {
       "bytes": 5236,
@@ -10,23 +10,23 @@
     },
     "final.tx": {
       "bytes": 9314,
-      "sha256": "3f5b2ce9837b6ae51c10f563aafbc2af13b36ad4923718e8813958ce768aba08"
+      "sha256": "60abd0eca798dab055f9422d690b4d01785a3e2e67a7316732ef537a12337206"
     },
     "proven.pczt": {
       "bytes": 12502,
-      "sha256": "b91284cdc6a42292cbe6002d129e72572b71dbe43ec430b079b61542d7ec12e7"
+      "sha256": "867733afa3b46454e8611f720e48b4db4e539211779de7a48b3a162395558cb7"
     },
     "request-frames.json": {
       "bytes": 3887,
-      "sha256": "8eb2bb3eafef33601a20b3fac19d8495e9e0032ca12f1fa5a59af76f10196198"
+      "sha256": "12958d1ae24adf4c5179744c98a360ec0713affb9370d37508a59ee8c96d83c1"
     },
     "request.cbor": {
       "bytes": 1856,
-      "sha256": "874b931c15de4903137fa92e587c7cf3611ab45c1bcd6b2bffc5c6706e931dd4"
+      "sha256": "02a731968af556e3ee9223296e4d4ae24ad0b688ffa7c2fc64fe924fa2c23116"
     },
     "response.cbor": {
       "bytes": 385,
-      "sha256": "1ece5b41f3354736bb97df897fd163b260d698afe63119a2ccbe09759524e016"
+      "sha256": "98269911be8476647344336cfa9e5f3ae0fe193ea9109ed857ff74186005e24f"
     },
     "review.json": {
       "bytes": 5806,

@@ -1,6 +1,6 @@
 {
-  "expected_core_display": "invalid PCZT: Custom(\"action 1: invalid dummy nullifier: `fvk` missing for dummy note\")",
-  "expected_core_error": "InvalidPczt(\"Custom(\\\"action 1: invalid dummy nullifier: `fvk` missing for dummy note\\\")\")",
+  "expected_core_display": "invalid PCZT: Custom(\"action 0: invalid dummy nullifier: `fvk` missing for dummy note\")",
+  "expected_core_error": "InvalidPczt(\"Custom(\\\"action 0: invalid dummy nullifier: `fvk` missing for dummy note\\\")\")",
   "expected_stage": "seal_core::validate_signing_request",
   "name": "unsupported-batch-signer-view",
   "pczt_artifact": "negative/unsupported-batch-signer-view.pczt",

@@ -1,9 +1,9 @@
 {
   "account_index": 0,
   "account_pairing": {
-    "bytes": 389,
+    "bytes": 388,
     "path": "account-pairing.cbor",
-    "sha256": "e831e470019813079b01e2ab5f2140113a6de28034045fc8f4dd4e24503c16f0"
+    "sha256": "2113f188830dcb0ab160cf8ab8a472405f12a3b784444e5fa18180fbb14bfe28"
   },
   "admission": "test-only producer projection; no whole-operation approval, signer or wire profile",
   "base_account_commitment": "efda40b15a84df0d2413061199907382e75a5b2388a0b211144cbe6540718b3e",
@@ -60,6 +60,11 @@
       }
     }
   ],
+  "pairing_derivation": {
+    "authority": "public raw 32-byte zero seed",
+    "pairing": "derived by current Vault canonical Orchard-plus-P2PKH kind-9 construction",
+    "producer_artifacts": "retained from the original producer source"
+  },
   "preparation_count": 0,
   "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "public_seed_kind": "raw SDK test seed, not BIP39 entropy",

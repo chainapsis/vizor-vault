@@ -1,11 +1,11 @@
 {
-  "baseline_request_digest": "d6049c88601d9606fa1382805c4721a94d5cfa460e5410dc3f4610e2cc4c3658",
-  "effect_hash": "b9ffac32089b83596300158913cee9e261a404c8c89666edb2051070a195f589",
+  "baseline_request_digest": "b16f590890751f32a8df6dfb81ee41b6e79119d2c4615c86039439a7fda83225",
+  "effect_hash": "9c4af6aa0183cbfdf6648c62c16a6f65f101096101e9aac2baa0a1e4ffbbcca4",
   "expected_result": "accepted with identical economic review, review hash, and effect hash",
   "mutation": "add bounded unknown global and output proprietary entries",
   "name": "bounded-unknown-proprietary-metadata",
   "pczt_artifact": "positive/bounded-unknown-proprietary-metadata.pczt",
   "request_artifact": "positive/bounded-unknown-proprietary-metadata-request.cbor",
-  "request_digest": "313ac7ecc45fb51951a5a18484f04b0d4139080dd5f44d9dd5e246500c0d9b40",
-  "review_hash": "e15d071c4ff432a40add64ec2854d665b8d2053d328788693420d680c98d2b2b"
+  "request_digest": "b0a7441dbfcbd44af4c0c7494aa924118e94fc5808a765622f21b8835df2514a",
+  "review_hash": "2e2f57dcf55c88641cd39688c509b77dc4aa2bacfa490cb4b29c1d7714399be6"
 }

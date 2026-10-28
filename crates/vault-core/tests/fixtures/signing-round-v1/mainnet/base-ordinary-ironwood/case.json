@@ -11,23 +11,23 @@
     "reviewBytes": 8388608,
     "signatures": 64
   },
-  "manifestDigest": "f04b71840985a515d6334640480d5aa41329c2c7dc709759b4a8c4caa1e4ec21",
+  "manifestDigest": "033965400616a2fcc957a64b3ea878d8ae298b546fa7739fb2a2d30399b3ffc1",
   "memberCount": 1,
   "members": [
     {
-      "effectHash": "48300336c77357857216e627da0d69437d8751877d9df7f697eec30866d42e82",
+      "effectHash": "56ab068d82fef271b9a6ab17f2cd68a0779858ca2a2cb2a87a8fdb4cf120ae58",
       "ordinal": 0,
       "originalBytes": 4756,
-      "originalSha256": "f8df407f32e53f8065816aff42aa7c98eccff2965bb693ac544dbf6bdef18e31",
+      "originalSha256": "da3da56939f7e060194fb6af23b426375b98459a2e8994f3d35d1da3dd06e368",
       "requiredSignatures": [
         {
-          "actionIndex": 0,
+          "actionIndex": 1,
           "pool": "ironwood"
         }
       ],
-      "shieldedSighash": "48300336c77357857216e627da0d69437d8751877d9df7f697eec30866d42e82",
+      "shieldedSighash": "56ab068d82fef271b9a6ab17f2cd68a0779858ca2a2cb2a87a8fdb4cf120ae58",
       "signerBytes": 1333,
-      "signerSha256": "d9d351c1966d3f5c300af9c2ff08f0bc65919ea0ca09e0af09e7247bfbc9437e"
+      "signerSha256": "e17efe9d44a52460d3f92ccbf4d924d2720152e522318d0a1ad7017df3f1a688"
     }
   ],
   "network": "mainnet",
@@ -37,8 +37,8 @@
   "roundCount": 1,
   "rounds": [
     {
-      "prefixDigest": "d6e374998ff3d7f7589a983eed94f1e44dce47ef18d5cb0a2e71fb7ce8a0b471",
-      "requestDigest": "c1b2490093fa0b380fa5d96ea84a29b718790f010fe17d4ee17368eb52394e4f",
+      "prefixDigest": "73813275f463fff0101416e6ece3dda30ef332d52abba2cdc76f4c304028d5cc",
+      "requestDigest": "56e3b485f27b1c92c3115b94b7cf17502d52ffa63daa7a7e8f13f261e30ea05a",
       "roundIndex": 0
     }
   ],

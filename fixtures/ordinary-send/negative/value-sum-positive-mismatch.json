@@ -6,5 +6,5 @@
   "name": "value-sum-positive-mismatch",
   "pczt_artifact": "negative/value-sum-positive-mismatch.pczt",
   "request_artifact": "negative/value-sum-positive-mismatch-request.cbor",
-  "request_digest": "b8dc269c44d5621f36ec30f1587578b14d0a90b9d672381bb5aa6c69983317ea"
+  "request_digest": "0552679a0a6caac73ded5969c6dff181d6252a2661940929b58865ac2fe82fab"
 }

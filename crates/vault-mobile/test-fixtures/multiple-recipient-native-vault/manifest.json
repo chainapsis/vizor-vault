@@ -1,52 +1,52 @@
 {
   "artifacts": {
     "account-export.cbor": {
-      "bytes": 275,
-      "sha256": "dc0f7301851bd3c0f6a8416d182afb0551337d15b578bda45f023f6a2c751292"
+      "bytes": 274,
+      "sha256": "576830c0a8ae03e6447f1e52c899d17f501f36df068273def3c2ae9134ce9052"
     },
     "base.pczt": {
       "bytes": 11951,
-      "sha256": "3dd2715ddc2f86b2f6e4ff79aab97de0d5a561ac9f778857b966557e21731f66"
+      "sha256": "55fecf75e59178014f77cd6e94272b33a29042bb67bbd60d24731e01c31a5763"
     },
     "final.tx": {
       "bytes": 18634,
-      "sha256": "84492c7afcf5a7d7225de744042053162eaba86e69f8ef681496f096f9947801"
-    },
-    "proven.pczt": {
-      "bytes": 26033,
-      "sha256": "aabd52213d6b09fbb807186336bc355d425029c0d60a3aad8690b60b9649d332"
-    },
-    "request-frames.json": {
-      "bytes": 8334,
-      "sha256": "e5990ac82fed980009eb37c5739d4b36b1c85b2f38c7d9814e326095c8828f15"
-    },
-    "request.cbor": {
-      "bytes": 3645,
-      "sha256": "eb7d97e4e3da83a146834509f1f6cb1b117a5fddfb722e5cc873caf39eb285cc"
-    },
-    "response.cbor": {
-      "bytes": 209,
-      "sha256": "ba137b02698c5de13388bc135b3f97ca7ebe6ab780eacee688e7fdd96ff2100e"
-    },
-    "review.json": {
-      "bytes": 32736,
-      "sha256": "1fc016dd8749d4a2a8e08a674279e0972c62e84112c7943734e7e1d2d458cd4f"
-    },
-    "signer-view.pczt": {
-      "bytes": 3536,
-      "sha256": "8963a97165e5ef76776e2fff456dd4dd93d9f9e9e546c9e40fa0857ec9779c1e"
+      "sha256": "27aeed84550ca674932ce338f1bce8effec4aaa6eb49d4948bfe3bbea9780d7d"
     },
     "multiple-recipient-request-frames.json": {
       "bytes": 8334,
-      "sha256": "e5990ac82fed980009eb37c5739d4b36b1c85b2f38c7d9814e326095c8828f15"
+      "sha256": "ab985a93d1a1edbf219e27545da778c6729f9cbd3df93d6fb0dd7401eb50d03e"
+    },
+    "proven.pczt": {
+      "bytes": 26033,
+      "sha256": "1827f24fd266812042429e15e1adf2d6135b2b1ee978b397dda6d37422bf9baa"
+    },
+    "request-frames.json": {
+      "bytes": 8334,
+      "sha256": "ab985a93d1a1edbf219e27545da778c6729f9cbd3df93d6fb0dd7401eb50d03e"
+    },
+    "request.cbor": {
+      "bytes": 3645,
+      "sha256": "91f547a54609b3bca9f270d10979919caeb8ff2762ad9e88b8a2be9efc449261"
+    },
+    "response.cbor": {
+      "bytes": 209,
+      "sha256": "e5f7e18165ad710697686b24df0c1185adf74e316e50a4e032c0196fc218f0f1"
+    },
+    "review.json": {
+      "bytes": 32738,
+      "sha256": "3053b145f121b3f4335f14bad065f9cd9abc407ba59c99e472fb232826265041"
+    },
+    "signer-view.pczt": {
+      "bytes": 3536,
+      "sha256": "4b34196ae65b4ec0776ef2491dca1a7e9c4d8efbf7683cdc6ae6fd8dd88d75e2"
     }
   },
   "bindings": {
     "account_commitment": "275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44",
-    "effect_hash": "0713e6041452d41711bc228145ebc6ea99ca5dffd93d1eb54db2fea9dfa06ca2",
-    "final_txid": "0713e6041452d41711bc228145ebc6ea99ca5dffd93d1eb54db2fea9dfa06ca2",
-    "request_digest": "46f716af9e5b5634f1c837b69d2a5700c90f2c48eebdef9bb2ba5223d4dbbbf9",
-    "review_hash": "616bdc53a18bf9c94cf85610341a89a74b19019e37455b5485d6e256fecd7801"
+    "effect_hash": "b4e18aa58bbf3edd80c69afeb4e757d8ba7fb05821de6fd5163107cc1bdc9cde",
+    "final_txid": "b4e18aa58bbf3edd80c69afeb4e757d8ba7fb05821de6fd5163107cc1bdc9cde",
+    "request_digest": "d2103e5b4975ddc53cb7443888820fdf82ed290ca6fc63f9ca3aa9a6da9ffab5",
+    "review_hash": "add79206c1316c16b974ad92638f10dcd78a0f6a29b51fdd4333b13aa14fb054"
   },
   "physical_acceptance": "pending",
   "profile": "multiple_recipient_v1",

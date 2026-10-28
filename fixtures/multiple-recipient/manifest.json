@@ -5,8 +5,8 @@
   },
   "artifacts": {
     "account-export.cbor": {
-      "bytes": 591,
-      "sha256": "2f2b8969ccd1207e6a4499541b22e36566d29964ccb54f8b919bc0f1b1c32a3f"
+      "bytes": 590,
+      "sha256": "6a294ec8db41563771e836fcd7f89b51c57efe052d12089c2641873b7bdd7aa2"
     },
     "addresses.json": {
       "bytes": 622,
@@ -14,44 +14,44 @@
     },
     "base.pczt": {
       "bytes": 11951,
-      "sha256": "446f2b4e7f5996a3df049758ff4c8791f23465687ee5b03f61c4bb162539ff13"
+      "sha256": "bcd86acb04984fda58d496f6e624f2ae9e59b53f4d31b7101452dd519d63313e"
     },
     "final.tx": {
       "bytes": 18634,
-      "sha256": "f834a477b0bb5a325280988f38b03cecf7ca7d1e1a07a679167b01e23baa88b4"
+      "sha256": "9000e66291be7e8ca46c2de58795e13e4f0abaf644cc5ecd57357277d35c028c"
     },
     "proven.pczt": {
       "bytes": 26033,
-      "sha256": "9d08c28336939c12edd102b9ca4f7c28460aff12a2a7781d7c37d46fedf6797c"
+      "sha256": "819cae3c919f525f08dffc6dc17cbfc90a767d1cab23dabed2e218e077cf3578"
     },
     "request.cbor": {
       "bytes": 3645,
-      "sha256": "761f499429ac89883bb08005ae901656db153a18b1c4ef5be27e83e564b659b9"
+      "sha256": "281d24bec3ff375e90b920551a76ca916304fe91d012bb16b8bc4e1567d9aee3"
     },
     "response.cbor": {
       "bytes": 209,
-      "sha256": "557f2c42a49fa4f161c792dc1738e0811416f1da79e5d6a363cb6d606a12fad9"
+      "sha256": "ad83a98865e962c0e2026f29fe1c04b6019a6ee54036061711c769fa679699b5"
     },
     "review.json": {
-      "bytes": 32751,
-      "sha256": "b2dd1c27ad586932d5faf01db7ec07e6b5e928df228fd5d136df9168b3395583"
+      "bytes": 32734,
+      "sha256": "5e4c68305557fb28bd3f42883bac7e3451f515ffa9d95703ff50f41fba3c3228"
     },
     "signer-view.pczt": {
       "bytes": 3536,
-      "sha256": "28b5cb79a9d60b1dbd0dec0a2548b7b942ef92662859821abbfc6e9e9c45cb15"
+      "sha256": "887353ecfcd589267a04f556c47b2a06582903a9ec2ae9e5e07c163873b02fde"
     }
   },
   "bindings": {
     "account_commitment": "1ac711e8b18a07918b957676baa0c5c8b6eeb43f617fdd9d7233d556fffa8dc7",
-    "effect_hash": "bd20d62d948bde8e39eb8200458a1f55a41ce657f101f467c8b16df0bc53d8f3",
-    "final_txid": "bd20d62d948bde8e39eb8200458a1f55a41ce657f101f467c8b16df0bc53d8f3",
-    "request_digest": "139694142c262b7fd491baa14cf628449f4f38896be10e5922753e1bfe3032ed",
-    "review_hash": "96ee171eafdd1357763649a9b1b4984b1837a5f3e414bddcb9edb551b4fc8b12"
+    "effect_hash": "36c8768a19f7eb3d91986079fe00173f8c294fbfc537e2ae09dfd3bbc7f3e821",
+    "final_txid": "36c8768a19f7eb3d91986079fe00173f8c294fbfc537e2ae09dfd3bbc7f3e821",
+    "request_digest": "f6e43cbcb8ecb17621d3a0f227168810e53e89f74c9daba28a6729d47f6329b3",
+    "review_hash": "92be4ed6b651acd22429f7d04862c95b236939ab6c007b8972f85d4dd681ed6d"
   },
   "fixture": {
     "action_count": 5,
     "change_value_zat": 515000,
-    "expiry_height": 10000040,
+    "expiry_height": 4134060,
     "fee_zat": 25000,
     "recipient_total_zat": 460000,
     "recipient_values_zat": [

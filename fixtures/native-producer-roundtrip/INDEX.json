@@ -3,58 +3,63 @@
     {
       "fixture": "testnet-ordinary",
       "manifest": {
-        "bytes": 8957,
+        "bytes": 9230,
         "path": "manifest.json",
-        "sha256": "b62318dee1d8bfcbb760c76eed06227eb91421d55baffb31e1b9402b9f7cecab"
+        "sha256": "e3310b5d42ea0588a401f68c085ceb2c97f4a9b6ee16100bdd37538ca4b452c3"
       },
       "network": "testnet"
     },
     {
       "fixture": "testnet-self-payment",
       "manifest": {
-        "bytes": 8966,
+        "bytes": 9239,
         "path": "manifest.json",
-        "sha256": "797f84a9a52945da0a06dd6a8d7410b7360001d9a00e147006587810b329e0b6"
+        "sha256": "4ff279a7457f678628d32537a5db533c9059fbc11eb929a9fd5a3173f8530fc7"
       },
       "network": "testnet"
     },
     {
       "fixture": "testnet-maximum-no-change",
       "manifest": {
-        "bytes": 8703,
+        "bytes": 8976,
         "path": "manifest.json",
-        "sha256": "f44fd82e1531d0416407907a4e991d5697b62e4e4afe5f905870384543a9bd40"
+        "sha256": "5c29d7bda80aecfc6c6b1d05dc8317d8419c5f44f72f3f8945d8d2ef3d7d52c9"
       },
       "network": "testnet"
     },
     {
       "fixture": "mainnet-ordinary",
       "manifest": {
-        "bytes": 8949,
+        "bytes": 9222,
         "path": "manifest.json",
-        "sha256": "f0735fc01c178dc95f0346b0771dc7b60fb329b6043bd5b3c49901e737c1524d"
+        "sha256": "169594400237255e7885bda726043db25506ba7711fdd54e0b8a9ebd34bcebb3"
       },
       "network": "mainnet"
     },
     {
       "fixture": "mainnet-self-payment",
       "manifest": {
-        "bytes": 8958,
+        "bytes": 9231,
         "path": "manifest.json",
-        "sha256": "8aa3e15226b756697750fa565a90e3d49e25330d135c849447a8fd68206e525d"
+        "sha256": "4d817a94ac6be9cc4b19c788994480ab2d4ddee2a456dd3e91d13ca3a57879cd"
       },
       "network": "mainnet"
     },
     {
       "fixture": "mainnet-maximum-no-change",
       "manifest": {
-        "bytes": 8699,
+        "bytes": 8972,
         "path": "manifest.json",
-        "sha256": "0c6529899e57103bff267f8c7df2b5daf697e605af3f83f9595dd30703f7cfc7"
+        "sha256": "db81389019427c8d4148503812414db5e3fd8ff5f1ffdddb8d94edffdec0323a"
       },
       "network": "mainnet"
     }
   ],
+  "pairing_derivation": {
+    "authority": "public BIP39 256-bit entropy-zero vector, empty passphrase, account 0",
+    "pairing": "derived by current VaultMaterial canonical kind-9 construction",
+    "producer_artifacts": "retained from the original producer source"
+  },
   "proof_mode": true,
   "schema": "vizor.native-vault-roundtrip.index.v1",
   "source": {

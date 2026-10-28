@@ -5,9 +5,9 @@
   "compact_source": "exact native signing request payload, with private owner marker absent; wallet-held original owner retained",
   "files": {
     "account": {
-      "bytes": 385,
+      "bytes": 384,
       "path": "account-pairing.cbor",
-      "sha256": "49fb76b63456defcf8bd86655d134bd3dcfd34f1012cd371d2a7a19a6bf6acae"
+      "sha256": "d9afad0fd7fbbbc742e600e0b440b7c92e7fe52b7a1021325c2eab1b3ce24ee2"
     },
     "compact": {
       "bytes": 3155,
@@ -55,6 +55,11 @@
   "native_network": "Main",
   "native_nu6_3_activation": 3428143,
   "network": "mainnet",
+  "pairing_derivation": {
+    "authority": "public BIP39 256-bit entropy-zero vector, empty passphrase, account 0",
+    "pairing": "derived by current VaultMaterial canonical kind-9 construction",
+    "producer_artifacts": "retained from the original producer source"
+  },
   "producer": {
     "change_values": [
       {

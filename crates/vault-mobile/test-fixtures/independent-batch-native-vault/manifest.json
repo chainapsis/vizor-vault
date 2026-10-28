@@ -1,81 +1,81 @@
 {
   "artifacts": {
     "account-export.cbor": {
-      "bytes": 275,
-      "sha256": "dc0f7301851bd3c0f6a8416d182afb0551337d15b578bda45f023f6a2c751292"
+      "bytes": 274,
+      "sha256": "576830c0a8ae03e6447f1e52c899d17f501f36df068273def3c2ae9134ce9052"
     },
     "item-0-base.pczt": {
       "bytes": 4759,
-      "sha256": "bf287aecbc2210946ef2752b2dee8cb84db50f8f49b88316ecdb11d10f5c3d4a"
+      "sha256": "61eda4d33992b06acb8fead8042ad1c34a8958b395c0d7868df6eb6c8fddddcb"
     },
     "item-0-final.tx": {
       "bytes": 9166,
-      "sha256": "70ff011909fa949eed7b868e880cca1f9940915e8300db280ceac68fde6f2134"
+      "sha256": "e44864d9d980e4efd10668ae63c71132ab38e5d83de0c284a88d0b8fb418e3ee"
     },
     "item-0-proven.pczt": {
       "bytes": 12025,
-      "sha256": "8b1fade5a0997e4b2d4aca8cd2634934cd1b5ee96ef7075bfcb2844eb021478a"
+      "sha256": "f824dd152264409e45dab22f7cd78e8b94cc0dd031e77f2c4038a411047dedc4"
     },
     "item-0-signer.pczt": {
       "bytes": 1336,
-      "sha256": "bdf036fc78439ed8d1668d2093b13c091047406d44cebab09513f6ddd4b88427"
+      "sha256": "8fff9c1e5fe329231982fc584559b436b858f4d3b938b8bfac73448f62b50661"
     },
     "item-1-base.pczt": {
       "bytes": 4759,
-      "sha256": "5fcd18f45165a71c4b50a3f94ee398551a308968fef6f1b1f4bb85c0bd823d67"
+      "sha256": "1b2384c84434dd83030ce9f620e7575ea606147082921dbf507f59d9e5c32904"
     },
     "item-1-final.tx": {
       "bytes": 9166,
-      "sha256": "0e897cd51ee4e10cccdc487d3d0cd4d80f916a964774fdfa298e4367e2693211"
+      "sha256": "00d7d06a62433f6c09683cfee7160046f68481fb303779087111889a87d09d63"
     },
     "item-1-proven.pczt": {
       "bytes": 12025,
-      "sha256": "795e4382a0b1ce67f2eeb1a2f42424fca8d648e9a3c11bd165413a2569c3042e"
+      "sha256": "9c539320a5c8f7ce59c37792b5e3e5d13f2d7fb113884a3f78f0fee55ec6d243"
     },
     "item-1-signer.pczt": {
       "bytes": 1336,
-      "sha256": "7913b6b9fc1f2c1965c883b4fc1262abdd73a71554340489fd863eaf7d9c737d"
+      "sha256": "a38d03c41726fa96e28ef01d01d8b878aa76b17401c9a135b8cbac0b0ce14153"
     },
     "item-2-base.pczt": {
       "bytes": 4759,
-      "sha256": "f7999a5ff1b9d3b3876af5daada32062e0d973f104c75b98af28ba3f1fbe3aee"
+      "sha256": "629b797d212a69158ebe8ce40bb014812792e221c795e51901a2a26c86837291"
     },
     "item-2-final.tx": {
       "bytes": 9166,
-      "sha256": "5931045609b4d2ebb00f2d34a731ec0e398de19044af652ec919436ede2df5bf"
+      "sha256": "12ecc07b94d7cb6a1310970d685d10173e0b120dff51d88744d2325efe7d95b8"
     },
     "item-2-proven.pczt": {
       "bytes": 12025,
-      "sha256": "7824170c08fff2331388dd2766597aaafe425a25896b6e9edad5db27e26433a4"
+      "sha256": "a841c56e0d8d1e25d08558297764c094940389ece46558e3136033f0dcd3b63b"
     },
     "item-2-signer.pczt": {
       "bytes": 1336,
-      "sha256": "d280427efebeb1d30b3dc0ceca197a8e18133ff4c515f2bfb2b1fb0b8a00eaef"
+      "sha256": "0fcfc129bdff499bbabbda0cd7e56e1c1d57a11fbd8f742b9d644e69d730b436"
     },
     "request-frames.json": {
       "bytes": 10447,
-      "sha256": "405165af846a180a2b55e3a8b20e36ed8ea72fe707ed957ceb63b4dc70f99e1a"
+      "sha256": "40eba8e43131fff95172fe016e7faec0bc8537b4b3e1427c93671a69ec844a27"
     },
     "request.cbor": {
       "bytes": 4590,
-      "sha256": "fad977683f0faac2a3e15db7e34deb1809aa9231464836d3bf5cbc4ae1037c42"
+      "sha256": "24adf5648f1731b473841d485e7b7dd3e2d5ec95651218464a0c258592f313a8"
     },
     "response.cbor": {
       "bytes": 730,
-      "sha256": "bbbeacb6c5cbd493703247dac9face6eb9469272548432d99c1d5f4e61f66195"
+      "sha256": "ecf663f880729ce9f50497e6d56145277cba3beaf3df30e9a5d50151a401e975"
     },
     "review.json": {
-      "bytes": 65242,
-      "sha256": "81ad1164b4323e7254cbd9b3cfe79cb9ffcf4dc2b45277c40b4766b9646a2c47"
+      "bytes": 65250,
+      "sha256": "8a4f015c5f538ace7971182153959774069ff0e332cebed4c59bbdb612e83bd2"
     }
   },
-  "batch_digest": "4daf4efbbbfb9e045217bc32fbbcf0d2bbc481dc2de155bcc75d6f23a3bf0632",
+  "batch_digest": "42cbc63069088700aeefc759b10c911e7617ce28a59bf408a5ea16c839747713",
   "batch_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
   "item_count": 3,
   "physical_acceptance": "pending",
   "profile": "independent_transaction_batch_v1",
   "response_bytes": 730,
-  "review_hash": "0b5d3986d1411c112bd53e05012ebd76c6b427c4f4e7c1382e0d9af8ec3277b5",
+  "review_hash": "629df8bf476fe235f40381215a058edc45e6341209bfc31daa56ebe8afb50cdd",
   "schema": "seal-mobile-independent-batch-native-vault-fixture-v1",
   "source": "public BIP39 entropy-zero native vault account",
   "synthetic_only": true,

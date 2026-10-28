@@ -6,5 +6,5 @@
   "name": "unsupported-transaction-version",
   "pczt_artifact": "negative/unsupported-transaction-version.pczt",
   "request_artifact": "negative/unsupported-transaction-version-request.cbor",
-  "request_digest": "d04ceb822ed57e04ca82c5addfd14d5e9b2b16810349b6ecf5c8ea930da020eb"
+  "request_digest": "6f3a206490e7ebbfe273c3587014aa28a6ad6b8ee70c4792a7f2fc3da3cfa244"
 }

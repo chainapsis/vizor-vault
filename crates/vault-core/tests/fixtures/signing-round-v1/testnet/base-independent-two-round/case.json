@@ -11,38 +11,38 @@
     "reviewBytes": 8388608,
     "signatures": 64
   },
-  "manifestDigest": "b6c649c77e95f890e10b90849e64e8d56e007f58ca375aeac95af5f69f54a5ee",
+  "manifestDigest": "6b66ec474b1d4fe9c3233dfa6c74e8585200806ed9f7f11166f6b1355f3f0815",
   "memberCount": 2,
   "members": [
     {
-      "effectHash": "eb60c9e68bb0a0cb6fa8c09ef548598c34e6f85f5ce6a243abf30830db5bf3c2",
+      "effectHash": "bab534ee76abd136c13639e645e891bb2951ea9b950c362f10b3846351e309c3",
       "ordinal": 0,
       "originalBytes": 4759,
-      "originalSha256": "9079487584ec68ecb8d3a0ba922f486a865278e456cde9ae413379e625f2a699",
+      "originalSha256": "61838adbe788c989001031427d0edf2e923852ed493366fb9bac6f9ba860d895",
       "requiredSignatures": [
         {
-          "actionIndex": 0,
+          "actionIndex": 1,
           "pool": "ironwood"
         }
       ],
-      "shieldedSighash": "eb60c9e68bb0a0cb6fa8c09ef548598c34e6f85f5ce6a243abf30830db5bf3c2",
+      "shieldedSighash": "bab534ee76abd136c13639e645e891bb2951ea9b950c362f10b3846351e309c3",
       "signerBytes": 1336,
-      "signerSha256": "7a52ca2b205ea03094512d778e8c922b30df8e9f241b9378b5c8c451f0306b1c"
+      "signerSha256": "b794019f8c7e47e6e24243526c26e9858590d19a2ebc8df308967330a5d125cd"
     },
     {
-      "effectHash": "03023567200629f4c65ae643892405f995638c0a32c64cc588123c9ae11d0db4",
+      "effectHash": "48f7395d192b53fefd890548b491beab4f93d31704d8670d378d81dbd7314e2d",
       "ordinal": 1,
       "originalBytes": 4759,
-      "originalSha256": "3c90804227f21e57adef4e37ddd7510e50ed5647beaab4f1934d3ba19ffcb4d3",
+      "originalSha256": "c9848c056cd8e9d1bc23a2b026efac2c4d30ee1d4c3771846cdf5be970efd3f1",
       "requiredSignatures": [
         {
-          "actionIndex": 0,
+          "actionIndex": 1,
           "pool": "ironwood"
         }
       ],
-      "shieldedSighash": "03023567200629f4c65ae643892405f995638c0a32c64cc588123c9ae11d0db4",
+      "shieldedSighash": "48f7395d192b53fefd890548b491beab4f93d31704d8670d378d81dbd7314e2d",
       "signerBytes": 1336,
-      "signerSha256": "b79539e5925725b9c4491a6fd5833a47f6116938068a13f2c16f60d2ca53ab51"
+      "signerSha256": "223d7e79c739dd73a17be78980ae59ee816208653c5a549c9549f42824eadda8"
     }
   ],
   "network": "testnet",
@@ -52,13 +52,13 @@
   "roundCount": 2,
   "rounds": [
     {
-      "prefixDigest": "55268814a646beea1f3851d5ca3ad997a7c4fbd1b9f3a8271a1be5e2f62d61bb",
-      "requestDigest": "3727d464c2b6e78d7b0e2b30c3a4e1f39516f9616ddf2227a237c53f5f744f75",
+      "prefixDigest": "8a80ef72036da44da58cd0b98e182585b85640f7efa8420d2260042401aa2b0c",
+      "requestDigest": "c5f141870822efff53ab218a44b3c79b392de8ae4b674be31da9f38d311044e8",
       "roundIndex": 0
     },
     {
-      "prefixDigest": "7225eea30e0d80398244e8f7b703cb84cdb1e5168b97051498a4926451d80d15",
-      "requestDigest": "80eb175b345d99ba02f51a80c3ec1fa99e30e46b304c8b3919b798b6ff07c957",
+      "prefixDigest": "87403cb7d130a4fcd027318e7fd0c0a3505b949ee3fd8e725cf8a17e051fe213",
+      "requestDigest": "af6fddd1da1a1e9127fb708f22643108fa657bc86e707a5a32494dba0781013c",
       "roundIndex": 1
     }
   ],

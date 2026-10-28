@@ -1,10 +1,10 @@
 {
-  "expected_core_display": "invalid PCZT: Custom(\"action 0: invalid nullifier/ownership: spent note doesn't match `nullifier`\")",
-  "expected_core_error": "InvalidPczt(\"Custom(\\\"action 0: invalid nullifier/ownership: spent note doesn't match `nullifier`\\\")\")",
+  "expected_core_display": "invalid PCZT: Custom(\"action 1: invalid nullifier/ownership: spent note doesn't match `nullifier`\")",
+  "expected_core_error": "InvalidPczt(\"Custom(\\\"action 1: invalid nullifier/ownership: spent note doesn't match `nullifier`\\\")\")",
   "expected_stage": "seal_core::validate_signing_request",
   "mutation": "replace the real spend note rho with the padded action's valid rho while retaining its declared nullifier",
   "name": "incorrect-nullifier",
   "pczt_artifact": "negative/incorrect-nullifier.pczt",
   "request_artifact": "negative/incorrect-nullifier-request.cbor",
-  "request_digest": "5b84cb376ef5598851e6c68c5526fe6f507da03d0e49973269ca693a39e03847"
+  "request_digest": "34e1ac60fd23c79c2f44cb2cc88745a3ab6762ba096d1522ff63a59ca77e51f2"
 }

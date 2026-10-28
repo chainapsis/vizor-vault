@@ -1,99 +1,76 @@
 {
   "artifacts": {
     "account-export.cbor": {
-      "bytes": 275,
-      "sha256": "c09103820f0ee1432397ad596b156e71a2b733a6be5eb834b9c442302433d07f"
+      "bytes": 590,
+      "sha256": "c3f7734267a0c90ccd760d497f4599786c058f75da459f31aa55f491e4a86b05"
     },
     "funding-base.pczt": {
       "bytes": 4833,
-      "sha256": "c62c1b50247bac69b0b344fd4b93ced41cc1357a4cca88190b8a12e5d030e39f"
+      "sha256": "0e6b4917c2539a9849488217f42e8ea3b54a12cb317a14596457e6ac7e807f73"
     },
     "funding-final.tx": {
       "bytes": 9200,
-      "sha256": "3ba2962dafc35671bcf82500827c0eb056ed0c931f8df830bda31d4a4ea2a7aa"
+      "sha256": "02bf9247e74e326c0013277008676f3950a12c31b32fbfecf2bc45fb220afa0b"
     },
     "funding-proven.pczt": {
       "bytes": 12099,
-      "sha256": "f2a6afc78ce45b30a0ede732213ac4c83e5bd394c5bddddb25a635a1161a5705"
+      "sha256": "8e1e43716734e56994ced7f7be81dcb5801bab1012d85f52aaf83831d61d031b"
     },
     "funding-signer.pczt": {
       "bytes": 4833,
-      "sha256": "c62c1b50247bac69b0b344fd4b93ced41cc1357a4cca88190b8a12e5d030e39f"
+      "sha256": "0e6b4917c2539a9849488217f42e8ea3b54a12cb317a14596457e6ac7e807f73"
     },
     "payment-base.pczt": {
       "bytes": 398,
-      "sha256": "75157fe9336a86957afaf574c737ccb63910f665286582bec39ae9b9c56c2554"
+      "sha256": "1223a0daf94e61542ed01a9a7b1b488fe404a848ca1e10b2cf1c56c3b87e0ab2"
     },
     "payment-final.tx": {
-      "bytes": 208,
-      "sha256": "7e8e79459d381f5ed1393999c5c492100381c6c00385a8729fa3f2a9692dcfeb"
+      "bytes": 207,
+      "sha256": "2a9d8a94c4d9259f88d3587c4d78e14eb85a5b0aeb19d5263c37f1bba4f0e5e9"
     },
     "payment-proven.pczt": {
       "bytes": 452,
-      "sha256": "9199b3f430ea73686e59d675733fbab2b530ad2d6005d1c9f993362074925127"
+      "sha256": "d2e4e6a2deb9ee4b95afc0f4b4ec7cba107af510a741856e723325fd6395786a"
     },
     "payment-signer.pczt": {
       "bytes": 398,
-      "sha256": "75157fe9336a86957afaf574c737ccb63910f665286582bec39ae9b9c56c2554"
+      "sha256": "1223a0daf94e61542ed01a9a7b1b488fe404a848ca1e10b2cf1c56c3b87e0ab2"
     },
     "request-frames.json": {
-      "bytes": 13291,
-      "sha256": "a8bbbd930abeb66871a27c696244829439b58040641b2372d821a29e3a644ca2"
+      "bytes": 12210,
+      "sha256": "be77052c6f1cb430731e31b3653c37885fb2aaee1d36f1e7bc1f7e72ee9bf9e9"
     },
     "request.cbor": {
       "bytes": 5832,
-      "sha256": "a70ea9f419114e67056b1ef954baad37aa040ea12e03cd235e0c277dd3032e53"
+      "sha256": "3b588c24e22ca33446f1b43617c664c56c0321f5c16d5364667edc7c9d8562c0"
     },
     "response.cbor": {
-      "bytes": 558,
-      "sha256": "a07417c9f8c8d3c65886df7d4021ff0ff68003bea767f764792041062cb4c5de"
+      "bytes": 557,
+      "sha256": "484542ea4f3ca74635ec711bd0e73a39a7903eb6c6f5decd14967fe60146867c"
     },
     "review.json": {
-      "bytes": 791,
-      "sha256": "595cd60809ae00dbf98e491372cef59e2f0fa09c176df2d97c56b57feb703082"
+      "bytes": 788,
+      "sha256": "0e8ad9be0ff18c4bfee67d54ae47c978bc8fd8a7325bf378f446e05499132f28"
     },
     "tex-account-extension.cbor": {
-      "bytes": 141,
-      "sha256": "54bc6e41a71dc1e473cbf5e817f858d85453f87005140e6e361981291243fa9c"
+      "bytes": 140,
+      "sha256": "b619f9de3f1cf202a2b4ebe50862c9663dac50b1d16e85f8f737f1ed970f8442"
     }
   },
   "bindings": {
-    "account_commitment": "275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44",
-    "funding_effect_hash": "a815a09a68b06c79c1fb33f20bb0b26f7758a647c44598234c6c16157a557769",
-    "funding_final_txid": "a815a09a68b06c79c1fb33f20bb0b26f7758a647c44598234c6c16157a557769",
-    "linked_digest": "da8789522c059b52e0d90273feb9ac2dc15c531d28134a160d125b5eae531cad",
-    "payment_effect_hash": "a1337802e835fc0cef61bc0bf672a9922fa9682c938d8c2ccfd3c35ab40246ed",
-    "payment_final_txid": "a1337802e835fc0cef61bc0bf672a9922fa9682c938d8c2ccfd3c35ab40246ed",
-    "review_hash": "23e83307ba0dcb33ad08a5104667b1056efbf0954341b273ec4da3c27dd727d4",
-    "tex_context_commitment": "5e05ab881b976078e73ec9e05e52ea0c57c04c9597ad3f33c9a308f39acc0ecd"
+    "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+    "funding_effect_hash": "5f7d3ddb24e3e6b3a5513dc893bb2f18393b67773106301a8d9b9b64a6e5e474",
+    "linked_digest": "c1653b8b960e6b7c6b237abe40bbe6c8e70614a05f25a999eb16791b66a180e9",
+    "payment_effect_hash": "b98b31df7f0b7349b309aa523081d08ee018eae48bafca99994e8c3a48cd80b3",
+    "tex_context_commitment": "3a078f53eedfaa343607b9816619071152f4e8f667dc7511790b6f3ae6921a2d"
   },
-  "contract_reconciliation": {
-    "changed": [
-      "request.cbor",
-      "response.cbor",
-      "review.json",
-      "request-frames.json"
-    ],
-    "core_review": "current LinkedTexReview without presentation-only address",
-    "preserved": "all original/base/signer/proven PCZTs, final transactions, account export, TEX extension, effect hashes and detached signatures",
-    "source_commit": "6a9b768",
-    "verification": "current core full validation plus both original-PCZT signature verification and exact original effect transaction IDs"
-  },
-  "physical_acceptance": "pending",
-  "profile": "linked_tex_v1",
-  "request_ids": {
-    "funding": "7676767676767676767676767676767676767676767676767676767676767676",
-    "linked": "7878787878787878787878787878787878787878787878787878787878787878",
-    "payment": "7777777777777777777777777777777777777777777777777777777777777777"
-  },
-  "review_provenance": "core linked-TEX validator output; not a captured native app envelope",
-  "schema": "haze-mobile-linked-tex-native-vault-fixture-v1",
-  "source": "public BIP39 entropy-zero native vault account",
+  "network": "testnet",
+  "schema": "vizor.linked-tex-native-vault.current.v1",
+  "source": "public synthetic linked-TEX host builder",
   "synthetic_only": true,
-  "synthetic_seed_public": true,
   "verification": {
-    "funding_host": "creates a fresh proof, applies the detached Ironwood signature, and extracts the exact effect transaction",
-    "payment_host": "applies the detached DER ECDSA signature and cryptographically extracts the exact child transaction",
-    "signer": "revalidates and signs the complete linked funding and payment pair"
+    "fresh_signatures": true,
+    "funding_proof_and_extraction": true,
+    "payment_preimage_signature_and_extraction": true
   }
 }

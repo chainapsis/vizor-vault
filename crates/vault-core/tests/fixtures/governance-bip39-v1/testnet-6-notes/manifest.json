@@ -226,9 +226,14 @@
     "application-runtime"
   ],
   "pairing": {
-    "bytes": 389,
+    "bytes": 388,
     "path": "pairing.cbor",
-    "sha256": "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
+    "sha256": "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9"
+  },
+  "pairing_derivation": {
+    "authority": "public BIP39 256-bit entropy-zero vector, empty passphrase, account 0",
+    "pairing": "derived by current VaultMaterial canonical kind-9 construction",
+    "producer_artifacts": "retained from the original producer source"
   },
   "producer": "zcash_voting::PreparedDelegationBundle::keystone_request",
   "provenance": {
