@@ -3,15 +3,12 @@
 use super::*;
 use sha2::{Digest, Sha256};
 use vault_core::native_operation::{
-    BeginError, IndependentBatchReviewBinding, LinkedTexReviewBinding,
-    NativeIndependentBatchOperation, NativeLinkedTexOperation, NativeOperation,
-    NativeTransparentOperation, RecoveredNativeRequest, ReviewBinding,
-    TransparentOperationReviewBinding,
+    BeginError, IndependentBatchReviewBinding, NativeIndependentBatchOperation, NativeOperation,
+    RecoveredNativeRequest, ReviewBinding,
 };
 
 const AUTHENTICATED_BYTES: usize = vault_core::native_vault::PAYLOAD_BYTES;
-pub(super) const MAX_RESPONSE_DISPLAY_INPUT: usize = 1536;
-pub(super) const MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT: usize = 8 * 1024;
+pub(super) const MAX_RESPONSE_DISPLAY_INPUT: usize = vault_protocol::MAX_ENVELOPE_BYTES;
 
 pub(super) struct AuthorizingSession {
     pub(super) handle: [u8; HANDLE_BYTES],
@@ -53,14 +50,11 @@ pub(super) struct RespondedSession {
 pub(super) struct ResponseAuthority {
     pub(super) profile: SigningProfile,
     pub(super) action_count: u32,
-    pub(super) linked_funding_index: Option<u32>,
 }
 
 enum NativeSigningOperation {
     Ordinary(NativeOperation),
     IndependentBatch(NativeIndependentBatchOperation),
-    LinkedTex(Box<NativeLinkedTexOperation>),
-    TransparentOperation(Box<NativeTransparentOperation>, one_time_policy::Claim),
 }
 
 impl NativeSigningOperation {
@@ -68,8 +62,6 @@ impl NativeSigningOperation {
         match self {
             Self::Ordinary(operation) => operation.lease_bytes(),
             Self::IndependentBatch(operation) => operation.lease_bytes(),
-            Self::LinkedTex(operation) => operation.lease_bytes(),
-            Self::TransparentOperation(operation, _) => operation.lease_bytes(),
         }
     }
 
@@ -77,8 +69,6 @@ impl NativeSigningOperation {
         match self {
             Self::Ordinary(operation) => operation.matches_lease(candidate),
             Self::IndependentBatch(operation) => operation.matches_lease(candidate),
-            Self::LinkedTex(operation) => operation.matches_lease(candidate),
-            Self::TransparentOperation(operation, _) => operation.matches_lease(candidate),
         }
     }
 
@@ -93,15 +83,81 @@ impl NativeSigningOperation {
             Self::IndependentBatch(operation) => {
                 PendingRequest::IndependentBatch(operation.into_reviewed_request())
             }
-            Self::LinkedTex(operation) => {
-                PendingRequest::LinkedTex(Box::new(operation.into_reviewed_request()))
-            }
-            Self::TransparentOperation(operation, policy) => PendingRequest::TransparentOperation(
-                Box::new(operation.into_reviewed_request()),
-                policy,
-            ),
         }
     }
+}
+
+pub(super) fn request_profile(state: &SessionState, token: &[u8; HANDLE_BYTES]) -> Option<u32> {
+    let profile = match state {
+        SessionState::Authorizing(value)
+            if value.handle == *token || value.operation.matches_lease(token) =>
+        {
+            value.authority.profile
+        }
+        SessionState::Signing(value) if value.handle == *token || *value.lease == *token => {
+            value.authority.profile
+        }
+        SessionState::Responded(value) if value.handle == *token || *value.lease == *token => {
+            value.authority.profile
+        }
+        _ => return None,
+    };
+    Some(match profile {
+        SigningProfile::IndependentTransactionBatchV1 => 4,
+        SigningProfile::Ordinary | SigningProfile::MultipleRecipientV1 => 1,
+    })
+}
+
+/// Extends the shared spend phase ABI across the generic native owner used by
+/// independent batches. Before approval the request handle is authoritative;
+/// after approval only the authentication lease is accepted.
+pub(super) fn independent_batch_phase_snapshot(
+    state: &SessionState,
+    token: &[u8; HANDLE_BYTES],
+    now: Instant,
+) -> Option<(u32, u32, u32)> {
+    let (matches, phase, lifetime, action_deadline) = match state {
+        SessionState::Authorizing(value)
+            if value.authority.profile == SigningProfile::IndependentTransactionBatchV1 =>
+        {
+            (
+                value.operation.matches_lease(token),
+                6,
+                value.lifetime,
+                Some(value.action_deadline),
+            )
+        }
+        SessionState::Signing(value)
+            if value.authority.profile == SigningProfile::IndependentTransactionBatchV1 =>
+        {
+            (
+                *value.lease == *token,
+                7,
+                value.lifetime,
+                Some(value.action_deadline),
+            )
+        }
+        SessionState::Responded(value)
+            if value.authority.profile == SigningProfile::IndependentTransactionBatchV1 =>
+        {
+            (*value.lease == *token, 8, value.lifetime, None)
+        }
+        _ => return None,
+    };
+    if !matches {
+        return None;
+    }
+    let (lifetime_kind, remaining_ms) = match action_deadline {
+        Some(deadline) => (
+            qr_lifetime::QR_LIFETIME_TIMED,
+            deadline
+                .saturating_duration_since(now)
+                .as_millis()
+                .min(u128::from(u32::MAX)) as u32,
+        ),
+        None => (lifetime.kind(), lifetime.remaining_ms_at(now)),
+    };
+    Some((phase, lifetime_kind, remaining_ms))
 }
 
 #[repr(C)]
@@ -126,8 +182,6 @@ impl VaultNativeRollbackResult {
 pub(super) enum NativeDisplayBinding {
     Ordinary(VaultNativeBinding),
     IndependentBatch(VaultNativeBatchBinding),
-    LinkedTex(VaultNativeLinkedTexBinding),
-    TransparentOperation(VaultNativeTransparentOperationBinding),
 }
 
 impl Zeroize for NativeDisplayBinding {
@@ -135,8 +189,6 @@ impl Zeroize for NativeDisplayBinding {
         match self {
             Self::Ordinary(binding) => binding.zeroize(),
             Self::IndependentBatch(binding) => binding.zeroize(),
-            Self::LinkedTex(binding) => binding.zeroize(),
-            Self::TransparentOperation(binding) => binding.zeroize(),
         }
     }
 }
@@ -162,38 +214,6 @@ pub struct VaultNativeBatchBinding {
     pub handle: VaultNativeToken,
     pub batch_digest: [u8; 32],
     pub review_hash: [u8; 32],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct VaultNativeLinkedTexBinding {
-    pub handle: VaultNativeToken,
-    pub linked_digest: [u8; 32],
-    pub review_hash: [u8; 32],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct VaultNativeTransparentOperationBinding {
-    pub handle: VaultNativeToken,
-    pub operation_digest: [u8; 32],
-    pub review_hash: [u8; 32],
-}
-
-impl Zeroize for VaultNativeLinkedTexBinding {
-    fn zeroize(&mut self) {
-        self.handle.zeroize();
-        self.linked_digest.zeroize();
-        self.review_hash.zeroize();
-    }
-}
-
-impl Zeroize for VaultNativeTransparentOperationBinding {
-    fn zeroize(&mut self) {
-        self.handle.zeroize();
-        self.operation_digest.zeroize();
-        self.review_hash.zeroize();
-    }
 }
 
 impl Zeroize for VaultNativeToken {
@@ -290,101 +310,6 @@ impl VaultNativeLeaseResult {
     }
 }
 
-pub(super) fn is_linked_tex_token(state: &SessionState, token: &[u8; HANDLE_BYTES]) -> bool {
-    match state {
-        SessionState::Reviewing(value) => {
-            value.handle == *token && matches!(value.request, PendingRequest::LinkedTex(_))
-        }
-        SessionState::Authorizing(value) => {
-            value.authority.profile == SigningProfile::LinkedTexV1
-                && (value.handle == *token || value.operation.matches_lease(token))
-        }
-        SessionState::Signing(value) => {
-            value.authority.profile == SigningProfile::LinkedTexV1
-                && (value.handle == *token || *value.lease == *token)
-        }
-        SessionState::Responded(value) => {
-            value.authority.profile == SigningProfile::LinkedTexV1
-                && (value.handle == *token || *value.lease == *token)
-        }
-        _ => false,
-    }
-}
-
-pub(super) fn is_transparent_operation_token(
-    state: &SessionState,
-    token: &[u8; HANDLE_BYTES],
-) -> bool {
-    match state {
-        SessionState::Reviewing(value) => {
-            value.handle == *token
-                && matches!(value.request, PendingRequest::TransparentOperation(_, _))
-        }
-        SessionState::Authorizing(value) => {
-            value.authority.profile == SigningProfile::TransparentOperationV1
-                && (value.handle == *token || value.operation.matches_lease(token))
-        }
-        SessionState::Signing(value) => {
-            value.authority.profile == SigningProfile::TransparentOperationV1
-                && (value.handle == *token || *value.lease == *token)
-        }
-        SessionState::Responded(value) => {
-            value.authority.profile == SigningProfile::TransparentOperationV1
-                && (value.handle == *token || *value.lease == *token)
-        }
-        _ => false,
-    }
-}
-
-pub(super) fn linked_tex_phase_snapshot(
-    state: &SessionState,
-    token: &[u8; HANDLE_BYTES],
-    now: Instant,
-) -> Option<(u32, u32, u32)> {
-    if !is_linked_tex_token(state, token) && !is_transparent_operation_token(state, token) {
-        return None;
-    }
-    let (phase, lifetime_kind, remaining_ms, matches) = match state {
-        SessionState::Reviewing(value) => (
-            5,
-            value.lifetime.kind(),
-            value.lifetime.remaining_ms_at(now),
-            value.handle == *token,
-        ),
-        SessionState::Authorizing(value) => (
-            6,
-            qr_lifetime::QR_LIFETIME_TIMED,
-            value
-                .action_deadline
-                .saturating_duration_since(now)
-                .as_millis()
-                .min(u128::from(u32::MAX)) as u32,
-            value.operation.matches_lease(token),
-        ),
-        SessionState::Signing(value) => (
-            7,
-            qr_lifetime::QR_LIFETIME_TIMED,
-            value
-                .action_deadline
-                .saturating_duration_since(now)
-                .as_millis()
-                .min(u128::from(u32::MAX)) as u32,
-            *value.lease == *token,
-        ),
-        SessionState::Responded(value) => (
-            8,
-            value.lifetime.kind(),
-            value.lifetime.remaining_ms_at(now),
-            *value.lease == *token,
-        ),
-        _ => return None,
-    };
-    if !matches {
-        return None;
-    }
-    Some((phase, lifetime_kind, remaining_ms))
-}
-
 impl VaultNativeFinishResult {
     pub(super) fn failure(status: VaultNativeStatus) -> Self {
         Self {
@@ -430,7 +355,6 @@ impl SessionOwner {
         let authority = ResponseAuthority {
             profile: pending.request.profile(),
             action_count: pending.request.action_count(),
-            linked_funding_index: None,
         };
         let observed = ReviewBinding::from_bytes(
             binding.request_digest,
@@ -442,9 +366,7 @@ impl SessionOwner {
             PendingRequest::MultipleRecipient(request) => {
                 NativeOperation::begin_multiple_recipient(request, observed)
             }
-            PendingRequest::IndependentBatch(_)
-            | PendingRequest::LinkedTex(_)
-            | PendingRequest::TransparentOperation(_, _) => Err(BeginError::BindingMismatch),
+            PendingRequest::IndependentBatch(_) => Err(BeginError::BindingMismatch),
         }
         .map_err(|error| match error {
             BeginError::BindingMismatch => VaultNativeStatus::BindingMismatch,
@@ -495,7 +417,6 @@ impl SessionOwner {
         let authority = ResponseAuthority {
             profile: SigningProfile::IndependentTransactionBatchV1,
             action_count: request.review().items.len() as u32,
-            linked_funding_index: None,
         };
         let operation = NativeIndependentBatchOperation::begin(
             request,
@@ -514,124 +435,6 @@ impl SessionOwner {
             action_deadline: pending.lifetime.bounded_action_deadline(SESSION_TIMEOUT)?,
             operation: NativeSigningOperation::IndependentBatch(operation),
             binding: Zeroizing::new(NativeDisplayBinding::IndependentBatch(binding)),
-            authority,
-            viewing_generation: pending.viewing_generation,
-        });
-        Ok(lease)
-    }
-
-    fn begin_native_linked_tex(
-        &mut self,
-        binding: VaultNativeLinkedTexBinding,
-        now: Instant,
-    ) -> Result<VaultNativeToken, VaultNativeStatus> {
-        self.native_expiry(now)?;
-        if matches!(
-            self.state,
-            SessionState::Authorizing(_) | SessionState::Signing(_)
-        ) {
-            return Err(VaultNativeStatus::Pending);
-        }
-        let SessionState::Reviewing(pending) = &self.state else {
-            return Err(VaultNativeStatus::InvalidHandle);
-        };
-        if pending.handle != binding.handle.bytes {
-            return Err(VaultNativeStatus::InvalidHandle);
-        }
-        let SessionState::Reviewing(pending) =
-            std::mem::replace(&mut self.state, SessionState::Idle)
-        else {
-            unreachable!("review state checked above");
-        };
-        let PendingRequest::LinkedTex(request) = pending.request else {
-            return Err(VaultNativeStatus::BindingMismatch);
-        };
-        let [funding_signature] = request.required_funding_signatures() else {
-            return Err(VaultNativeStatus::BindingMismatch);
-        };
-        if funding_signature.pool != vault_protocol::PoolId::Ironwood {
-            return Err(VaultNativeStatus::BindingMismatch);
-        }
-        let authority = ResponseAuthority {
-            profile: SigningProfile::LinkedTexV1,
-            action_count: 2,
-            linked_funding_index: Some(funding_signature.action_index),
-        };
-        let operation = NativeLinkedTexOperation::begin(
-            *request,
-            LinkedTexReviewBinding::from_bytes(binding.linked_digest, binding.review_hash),
-        )
-        .map_err(|error| match error {
-            BeginError::BindingMismatch => VaultNativeStatus::BindingMismatch,
-            BeginError::EntropyUnavailable => VaultNativeStatus::Unavailable,
-        })?;
-        let lease = VaultNativeToken {
-            bytes: *operation.lease_bytes(),
-        };
-        self.state = SessionState::Authorizing(AuthorizingSession {
-            handle: pending.handle,
-            lifetime: pending.lifetime,
-            action_deadline: pending.lifetime.bounded_action_deadline(SESSION_TIMEOUT)?,
-            operation: NativeSigningOperation::LinkedTex(Box::new(operation)),
-            binding: Zeroizing::new(NativeDisplayBinding::LinkedTex(binding)),
-            authority,
-            viewing_generation: pending.viewing_generation,
-        });
-        Ok(lease)
-    }
-
-    fn begin_native_transparent_operation(
-        &mut self,
-        binding: VaultNativeTransparentOperationBinding,
-        now: Instant,
-    ) -> Result<VaultNativeToken, VaultNativeStatus> {
-        self.native_expiry(now)?;
-        if matches!(
-            self.state,
-            SessionState::Authorizing(_) | SessionState::Signing(_)
-        ) {
-            return Err(VaultNativeStatus::Pending);
-        }
-        let SessionState::Reviewing(pending) = &self.state else {
-            return Err(VaultNativeStatus::InvalidHandle);
-        };
-        if pending.handle != binding.handle.bytes {
-            return Err(VaultNativeStatus::InvalidHandle);
-        }
-        let SessionState::Reviewing(pending) =
-            std::mem::replace(&mut self.state, SessionState::Idle)
-        else {
-            unreachable!("review state checked above");
-        };
-        let PendingRequest::TransparentOperation(request, policy) = pending.request else {
-            return Err(VaultNativeStatus::BindingMismatch);
-        };
-        policy.check()?;
-        let authority = ResponseAuthority {
-            profile: SigningProfile::TransparentOperationV1,
-            action_count: request.members().len() as u32,
-            linked_funding_index: None,
-        };
-        let operation = NativeTransparentOperation::begin(
-            *request,
-            TransparentOperationReviewBinding::from_bytes(
-                binding.operation_digest,
-                binding.review_hash,
-            ),
-        )
-        .map_err(|error| match error {
-            BeginError::BindingMismatch => VaultNativeStatus::BindingMismatch,
-            BeginError::EntropyUnavailable => VaultNativeStatus::Unavailable,
-        })?;
-        let lease = VaultNativeToken {
-            bytes: *operation.lease_bytes(),
-        };
-        self.state = SessionState::Authorizing(AuthorizingSession {
-            handle: pending.handle,
-            lifetime: pending.lifetime,
-            action_deadline: pending.lifetime.bounded_action_deadline(SESSION_TIMEOUT)?,
-            operation: NativeSigningOperation::TransparentOperation(Box::new(operation), policy),
-            binding: Zeroizing::new(NativeDisplayBinding::TransparentOperation(binding)),
             authority,
             viewing_generation: pending.viewing_generation,
         });
@@ -846,19 +649,7 @@ fn render_response_with(
     mut response: Zeroizing<Vec<u8>>,
     render: impl FnOnce(&[u8], &NativeDisplayBinding, ResponseAuthority) -> Result<Vec<u8>, StableError>,
 ) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
-    let input_limit = owner
-        .lock()
-        .map_err(|_| VaultNativeStatus::Internal)
-        .map(|owner| match &owner.state {
-            SessionState::Responded(value)
-                if *value.lease == lease.bytes
-                    && value.authority.profile == SigningProfile::TransparentOperationV1 =>
-            {
-                MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT
-            }
-            _ => MAX_RESPONSE_DISPLAY_INPUT,
-        })?;
-    if response.is_empty() || response.len() > input_limit {
+    if response.is_empty() || response.len() > MAX_RESPONSE_DISPLAY_INPUT {
         return Err(VaultNativeStatus::ResponseLimit);
     }
     let mut accepted = false;
@@ -870,17 +661,17 @@ fn render_response_with(
             .begin_response_display(lease, &fingerprint, Instant::now())?;
         accepted = true;
         // QR construction never holds the owner lock or a protected seed.
+        let output_limit = if authority.profile == SigningProfile::IndependentTransactionBatchV1 {
+            display::MAX_SPEND_DISPLAY_BYTES
+        } else {
+            display::MAX_DISPLAY_BYTES
+        };
         let output = render(&response, &binding, authority).map(Zeroizing::new);
         response.zeroize();
         let output = output.map_err(|error| match error {
             StableError::TransportLimit => VaultNativeStatus::ResourceLimit,
             _ => VaultNativeStatus::ResponseLimit,
         })?;
-        let output_limit = if authority.profile == SigningProfile::TransparentOperationV1 {
-            display::MAX_TRANSPARENT_OPERATION_DISPLAY_BYTES
-        } else {
-            display::MAX_DISPLAY_BYTES
-        };
         if output.is_empty() || output.len() > output_limit {
             return Err(VaultNativeStatus::ResponseLimit);
         }
@@ -926,7 +717,7 @@ pub unsafe extern "C" fn vault_native_render_response(
         if input.is_null() || len == 0 {
             return Err(VaultNativeStatus::InvalidInput);
         }
-        if len > MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT {
+        if len > MAX_RESPONSE_DISPLAY_INPUT {
             return Err(VaultNativeStatus::ResponseLimit);
         }
         // SAFETY: Bounds were checked above, and the caller contract keeps this
@@ -1020,20 +811,6 @@ fn finish_authenticated(
     // selected hidden authorization it was checked against.
     let mut authenticated = authenticated;
     let operation = operation?;
-    let policy = match &operation {
-        NativeSigningOperation::TransparentOperation(_, policy) => Some(*policy),
-        _ => None,
-    };
-    if let NativeSigningOperation::TransparentOperation(_, policy) = &operation
-        && let Err(status) = policy.check()
-    {
-        authenticated.zeroize();
-        let _ = owner
-            .lock()
-            .map_err(|_| VaultNativeStatus::Internal)?
-            .abort_native(lease, Instant::now());
-        return Err(status);
-    }
     let material = match vault_api::selected_material(&authenticated) {
         Ok(material) => material,
         Err(status) => {
@@ -1099,24 +876,12 @@ fn finish_authenticated(
         (NativeSigningOperation::IndependentBatch(operation), Some(passphrase)) => material
             .finish_independent_batch_with_passphrase(operation, &lease.bytes, passphrase)
             .map(Message::IndependentBatchResponse),
-        (NativeSigningOperation::LinkedTex(operation), Some(passphrase)) => material
-            .finish_linked_tex_with_passphrase(*operation, &lease.bytes, passphrase)
-            .map(|response| Message::LinkedTexResponse(Box::new(response))),
-        (NativeSigningOperation::TransparentOperation(operation, _), Some(passphrase)) => material
-            .finish_transparent_operation_with_passphrase(*operation, &lease.bytes, passphrase)
-            .map(|response| Message::TransparentOperationResponse(Box::new(response))),
         (NativeSigningOperation::Ordinary(operation), None) => material
             .finish(operation, &lease.bytes)
             .map(Message::SigningResponse),
         (NativeSigningOperation::IndependentBatch(operation), None) => material
             .finish_independent_batch(operation, &lease.bytes)
             .map(Message::IndependentBatchResponse),
-        (NativeSigningOperation::LinkedTex(operation), None) => material
-            .finish_linked_tex(*operation, &lease.bytes)
-            .map(|response| Message::LinkedTexResponse(Box::new(response))),
-        (NativeSigningOperation::TransparentOperation(operation, _), None) => material
-            .finish_transparent_operation(*operation, &lease.bytes)
-            .map(|response| Message::TransparentOperationResponse(Box::new(response))),
     };
     drop(material);
     authenticated.zeroize();
@@ -1129,12 +894,6 @@ fn finish_authenticated(
                 .map_err(|_| VaultNativeStatus::ResponseLimit)
         });
     viewing_api::publish_selected_authorization_for(owner, &authorization, |owner, current| {
-        if let Some(policy) = policy
-            && let Err(status) = policy.check()
-        {
-            let _ = owner.abort_native(lease, Instant::now());
-            return Err(status);
-        }
         if !current {
             let _ = owner.abort_native(lease, Instant::now());
             return Err(VaultNativeStatus::ViewingStale);
@@ -1187,48 +946,6 @@ pub extern "C" fn vault_native_begin_independent_batch(
     let result = catch_unwind(AssertUnwindSafe(|| {
         begin_with_viewing_generation(binding.handle, |owner| {
             owner.begin_native_independent_batch(binding, Instant::now())
-        })
-    }));
-    match result {
-        Ok(Ok(lease)) => VaultNativeLeaseResult {
-            status: VaultNativeStatus::Ok,
-            lease,
-        },
-        Ok(Err(status)) => VaultNativeLeaseResult::failure(status),
-        Err(_) => VaultNativeLeaseResult::failure(VaultNativeStatus::Internal),
-    }
-}
-
-/// Begins authorization for exactly one complete linked TEX pair.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_native_begin_linked_tex(
-    binding: VaultNativeLinkedTexBinding,
-) -> VaultNativeLeaseResult {
-    let _network_entry = crate::network_api::entry();
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        begin_with_viewing_generation(binding.handle, |owner| {
-            owner.begin_native_linked_tex(binding, Instant::now())
-        })
-    }));
-    match result {
-        Ok(Ok(lease)) => VaultNativeLeaseResult {
-            status: VaultNativeStatus::Ok,
-            lease,
-        },
-        Ok(Err(status)) => VaultNativeLeaseResult::failure(status),
-        Err(_) => VaultNativeLeaseResult::failure(VaultNativeStatus::Internal),
-    }
-}
-
-/// Begins authorization for one complete general transparent operation.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_native_begin_transparent_operation(
-    binding: VaultNativeTransparentOperationBinding,
-) -> VaultNativeLeaseResult {
-    let _network_entry = crate::network_api::entry();
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        begin_with_viewing_generation(binding.handle, |owner| {
-            owner.begin_native_transparent_operation(binding, Instant::now())
         })
     }));
     match result {
@@ -1323,7 +1040,7 @@ mod tests {
         sync::{Arc, Barrier},
         thread,
     };
-    use vault_protocol::{RequestId, ReviewHash, SigningRequest};
+    use vault_protocol::{RequestId, ReviewHash, SigningRequest, UrMessageType};
 
     /// The public synthetic vault encoded for this build's network, the form
     /// fresh custody records take on the device.
@@ -1447,12 +1164,7 @@ mod tests {
 
     fn reviewed_multiple(owner: &mut SessionOwner, now: Instant) -> (VaultNativeBinding, Value) {
         let account = selected_account();
-        let context = AccountContext::from_ufvk(
-            account.network,
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
+        let context = SigningAccountContext::from_account_export(&account).unwrap();
         let handle = owner
             .scan_begin_account(context, SigningProfile::MultipleRecipientV1, 0, now)
             .unwrap();
@@ -1494,12 +1206,7 @@ mod tests {
         now: Instant,
     ) -> (VaultNativeBatchBinding, Value) {
         let account = selected_account();
-        let context = AccountContext::from_ufvk(
-            account.network,
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
+        let context = SigningAccountContext::from_account_export(&account).unwrap();
         let handle = owner
             .scan_begin_account(
                 context,
@@ -1540,6 +1247,7 @@ mod tests {
         )
     }
 
+    #[cfg(any())]
     fn reviewed_linked_tex(
         owner: &mut SessionOwner,
         now: Instant,
@@ -1590,6 +1298,7 @@ mod tests {
         )
     }
 
+    #[cfg(any())]
     fn begin_linked_tex(
         owner: &mut SessionOwner,
         now: Instant,
@@ -1599,6 +1308,7 @@ mod tests {
         (binding, lease)
     }
 
+    #[cfg(any())]
     fn responded_linked_tex() -> (
         Arc<Mutex<SessionOwner>>,
         VaultNativeLinkedTexBinding,
@@ -1682,12 +1392,7 @@ mod tests {
             fixture.signer_pczt.clone(),
         )
         .unwrap();
-        let account_context = AccountContext::from_ufvk(
-            account.network,
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
+        let account_context = SigningAccountContext::from_account_export(&account).unwrap();
         let generation = viewing_api::snapshot().unwrap().generation;
         let now = Instant::now();
         let mut owner = SessionOwner::default();
@@ -1724,7 +1429,10 @@ mod tests {
         let response_wire =
             finish_authenticated(&Mutex::new(owner), lease, Zeroizing::new(payload.to_vec()))
                 .unwrap();
-        let Message::SigningResponse(response) = Message::decode(&response_wire).unwrap() else {
+        let Message::SigningResponse(response) =
+            Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &response_wire)
+                .unwrap()
+        else {
             panic!("kind-3 response")
         };
         let finalized = vault_test_host::finalization::verify_and_finalize(
@@ -1762,12 +1470,8 @@ mod tests {
             selected_network(),
         )
         .unwrap();
-        let account_context = AccountContext::from_ufvk(
-            fixture.account_export.network,
-            &fixture.account_export.canonical_ufvk,
-            fixture.account_export.account_commitment,
-        )
-        .unwrap();
+        let account_context =
+            SigningAccountContext::from_account_export(&fixture.account_export).unwrap();
         let generation = viewing_api::snapshot().unwrap().generation;
         let now = Instant::now();
         let mut owner = SessionOwner::default();
@@ -1805,7 +1509,9 @@ mod tests {
         let response_wire =
             finish_authenticated(&Mutex::new(owner), lease, Zeroizing::new(payload.to_vec()))
                 .unwrap();
-        let Message::IndependentBatchResponse(response) = Message::decode(&response_wire).unwrap()
+        let Message::IndependentBatchResponse(response) =
+            Message::decode_for_ur_type(UrMessageType::BatchResponse.as_str(), &response_wire)
+                .unwrap()
         else {
             panic!("kind-13 response")
         };
@@ -1832,6 +1538,7 @@ mod tests {
         );
     }
 
+    #[cfg(any())]
     #[test]
     fn closing_hidden_after_signing_fences_generic_response_publication() {
         let _guard = crate::global_c_abi_test_guard();
@@ -1896,6 +1603,7 @@ mod tests {
         );
     }
 
+    #[cfg(any())]
     #[test]
     fn linked_tex_native_owner_signs_finalizes_and_renders_only_the_complete_pair() {
         let now = Instant::now();
@@ -2001,6 +1709,7 @@ mod tests {
         );
     }
 
+    #[cfg(any())]
     #[test]
     fn linked_tex_native_bindings_and_profile_crossovers_fail_closed() {
         let now = Instant::now();
@@ -2056,6 +1765,7 @@ mod tests {
         assert!(matches!(owner.state, SessionState::Idle));
     }
 
+    #[cfg(any())]
     #[test]
     fn linked_tex_wrong_seed_and_original_deadline_are_terminal() {
         let now = Instant::now();
@@ -2087,6 +1797,7 @@ mod tests {
         ));
     }
 
+    #[cfg(any())]
     #[test]
     fn linked_tex_cancelled_review_cannot_authorize_a_retry() {
         let now = Instant::now();
@@ -2115,6 +1826,7 @@ mod tests {
         );
     }
 
+    #[cfg(any())]
     #[test]
     fn linked_tex_cancel_or_reset_discards_the_complete_late_pair() {
         let now = Instant::now();
@@ -2164,6 +1876,7 @@ mod tests {
         }
     }
 
+    #[cfg(any())]
     #[test]
     fn linked_tex_cancelled_render_cannot_publish_or_abort_a_replacement() {
         let (owner, _, lease, response) = responded_linked_tex();
@@ -2300,9 +2013,10 @@ mod tests {
 
     fn selected_multiple_recipient_request() -> Message {
         if selected_network() == NetworkId::Testnet {
-            return Message::decode(include_bytes!(
-                "../test-fixtures/multiple-recipient-native-vault/request.cbor"
-            ))
+            return Message::decode_for_ur_type(
+                UrMessageType::SignRequest.as_str(),
+                include_bytes!("../test-fixtures/multiple-recipient-native-vault/request.cbor"),
+            )
             .unwrap();
         }
         let account = selected_account();
@@ -2327,9 +2041,10 @@ mod tests {
 
     fn selected_independent_batch_request() -> Message {
         if selected_network() == NetworkId::Testnet {
-            return Message::decode(include_bytes!(
-                "../test-fixtures/independent-batch-native-vault/request.cbor"
-            ))
+            return Message::decode_for_ur_type(
+                UrMessageType::BatchRequest.as_str(),
+                include_bytes!("../test-fixtures/independent-batch-native-vault/request.cbor"),
+            )
             .unwrap();
         }
         static REQUEST: std::sync::OnceLock<Message> = std::sync::OnceLock::new();
@@ -2358,12 +2073,7 @@ mod tests {
         now: Instant,
     ) -> Value {
         let account = selected_account();
-        let context = AccountContext::from_ufvk(
-            account.network,
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
+        let context = SigningAccountContext::from_account_export(&account).unwrap();
         let handle = owner.scan_begin_account(context, profile, 0, now).unwrap();
         let mut review = Value::Null;
         for fragment in vault_protocol::encode_ur_fragments(request).unwrap() {
@@ -2434,7 +2144,9 @@ mod tests {
         let preserved = payload.to_vec();
         let wire = finish_authenticated(&owner, lease, payload.clone()).unwrap();
         assert_eq!(payload.as_slice(), preserved.as_slice());
-        let Message::SigningResponse(response) = Message::decode(&wire).unwrap() else {
+        let Message::SigningResponse(response) =
+            Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &wire).unwrap()
+        else {
             panic!("expected a multiple-recipient response")
         };
         let finalized = vault_test_host::finalization::verify_and_finalize(
@@ -2535,7 +2247,9 @@ mod tests {
         let preserved = payload.to_vec();
         let wire = finish_authenticated(&owner, lease, payload.clone()).unwrap();
         assert_eq!(payload.as_slice(), preserved.as_slice());
-        let Message::IndependentBatchResponse(response) = Message::decode(&wire).unwrap() else {
+        let Message::IndependentBatchResponse(response) =
+            Message::decode_for_ur_type(UrMessageType::BatchResponse.as_str(), &wire).unwrap()
+        else {
             panic!("expected a batch response")
         };
         response.verify_binding(&request).unwrap();
@@ -2595,7 +2309,9 @@ mod tests {
         assert_eq!(value["requestDigest"], hex::encode(binding.request_digest));
         assert_eq!(value["reviewHash"], hex::encode(binding.review_hash));
         assert_eq!(value["effectHash"], hex::encode(binding.effect_hash));
-        let Message::SigningResponse(signed) = Message::decode(&response).unwrap() else {
+        let Message::SigningResponse(signed) =
+            Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &response).unwrap()
+        else {
             panic!()
         };
         assert_eq!(value["requestId"], hex::encode(signed.request_id.0));
@@ -2660,7 +2376,9 @@ mod tests {
         let lease = current.begin_native(binding, now).unwrap();
         let owner = Mutex::new(current);
         let response = finish_authenticated(&owner, lease, synthetic_payload(true)).unwrap();
-        let Message::SigningResponse(signed) = Message::decode(&response).unwrap() else {
+        let Message::SigningResponse(signed) =
+            Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &response).unwrap()
+        else {
             panic!("response")
         };
         assert_eq!(signed.request_digest.as_bytes(), &binding.request_digest);
@@ -2689,7 +2407,9 @@ mod tests {
         let lease = owner.begin_native_independent_batch(binding, now).unwrap();
         let shared = Mutex::new(owner);
         let response = finish_authenticated(&shared, lease, synthetic_payload(true)).unwrap();
-        let Message::IndependentBatchResponse(batch) = Message::decode(&response).unwrap() else {
+        let Message::IndependentBatchResponse(batch) =
+            Message::decode_for_ur_type(UrMessageType::BatchResponse.as_str(), &response).unwrap()
+        else {
             panic!("complete batch response")
         };
         assert_eq!(batch.items.len(), 3);
@@ -2851,7 +2571,9 @@ mod tests {
             1
         );
         for response in results.into_iter().filter_map(Result::ok) {
-            let Message::IndependentBatchResponse(batch) = Message::decode(&response).unwrap()
+            let Message::IndependentBatchResponse(batch) =
+                Message::decode_for_ur_type(UrMessageType::BatchResponse.as_str(), &response)
+                    .unwrap()
             else {
                 panic!("complete batch")
             };
@@ -2966,12 +2688,7 @@ mod tests {
         let now = Instant::now();
         let mut ordinary = SessionOwner::default();
         let account = selected_account();
-        let context = AccountContext::from_ufvk(
-            account.network,
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
+        let context = SigningAccountContext::from_account_export(&account).unwrap();
         let handle = ordinary
             .scan_begin_account(context, SigningProfile::Ordinary, 0, now)
             .unwrap();
@@ -2989,16 +2706,13 @@ mod tests {
 
         let mut multiple = SessionOwner::default();
         let account = selected_account();
-        let context = AccountContext::from_ufvk(
-            account.network,
-            &account.canonical_ufvk,
-            account.account_commitment,
-        )
-        .unwrap();
+        let context = SigningAccountContext::from_account_export(&account).unwrap();
         let handle = multiple
             .scan_begin_account(context, SigningProfile::MultipleRecipientV1, 0, now)
             .unwrap();
-        let request = Message::decode(&ordinary_wires().1).unwrap();
+        let request =
+            Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), &ordinary_wires().1)
+                .unwrap();
         for fragment in vault_protocol::encode_ur_fragments(&request).unwrap() {
             terminal = command(
                 &mut multiple,
@@ -3296,7 +3010,8 @@ mod tests {
             }),
             now,
         );
-        let message = Message::decode(request).unwrap();
+        let message =
+            Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request).unwrap();
         for fragment in vault_protocol::encode_ur_fragments(&message).unwrap() {
             command(
                 &mut owner,
@@ -3440,7 +3155,10 @@ mod tests {
             let result = finish_authenticated(&owner, lease, synthetic_payload(correct));
             if correct {
                 let response = result.unwrap();
-                let Message::SigningResponse(response) = Message::decode(&response).unwrap() else {
+                let Message::SigningResponse(response) =
+                    Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &response)
+                        .unwrap()
+                else {
                     panic!("response");
                 };
                 assert_eq!(*response.request_digest.as_bytes(), binding.request_digest);

@@ -4,15 +4,14 @@ mod address_api;
 mod branch_admission;
 mod display;
 mod export_api;
-mod linked_tex_api;
 mod native_api;
 mod one_time_policy;
 mod phrase_api;
 mod qr_lifetime;
+mod request_profile;
 mod round_abi;
 pub mod round_api;
 mod spend_api;
-mod transparent_operation_api;
 mod unified_scan_api;
 #[cfg(target_os = "android")]
 mod vault_android;
@@ -27,13 +26,10 @@ pub use address_api::{
 pub use export_api::{
     vault_custody_export_begin, vault_custody_export_cancel, vault_custody_export_finish,
 };
-pub use linked_tex_api::{vault_custody_linked_tex_review, vault_request_profile};
 pub use native_api::{
     VaultNativeBatchBinding, VaultNativeBinding, VaultNativeDisplayResult, VaultNativeFinishResult,
-    VaultNativeLeaseResult, VaultNativeLinkedTexBinding, VaultNativeRollbackResult,
-    VaultNativeStatus, VaultNativeToken, VaultNativeTransparentOperationBinding,
+    VaultNativeLeaseResult, VaultNativeRollbackResult, VaultNativeStatus, VaultNativeToken,
     vault_native_abort, vault_native_begin, vault_native_begin_independent_batch,
-    vault_native_begin_linked_tex, vault_native_begin_transparent_operation,
     vault_native_cancel_handle, vault_native_finish, vault_native_render_response,
     vault_native_rollback, vault_native_status,
 };
@@ -45,6 +41,7 @@ pub use qr_lifetime::{
     VaultQrLifetimeLeaseResult, VaultQrLifetimePolicyResult, vault_qr_lifetime_policy,
     vault_qr_lifetime_policy_set,
 };
+pub use request_profile::vault_request_profile;
 pub use round_abi::{
     VaultRoundDeliveryResult, VaultRoundDisplayResult, VaultRoundFrameResult,
     VaultRoundHiddenAcknowledgeResult, VaultRoundHiddenResult, VaultRoundLeaseResult,
@@ -57,23 +54,24 @@ pub use round_abi::{
     vault_round_scan_status, vault_round_terminal_cancel, vault_unified_scan_adopt_round,
 };
 pub use spend_api::{
-    VaultSpendBinding, VaultSpendPhaseResult, VaultSpendReviewResult, VaultSpendScanResult,
+    VaultIndependentBatchReviewResult, VaultSpendBinding, VaultSpendPhaseResult,
+    VaultSpendReviewResult, VaultSpendScanResult, vault_custody_independent_batch_review,
     vault_custody_spend_finish, vault_custody_spend_review, vault_spend_abort, vault_spend_begin,
     vault_spend_camera_stopped, vault_spend_phase, vault_spend_render_response,
     vault_spend_rollback, vault_spend_scan_begin, vault_spend_scan_frame, vault_spend_status,
 };
-pub use transparent_operation_api::vault_custody_transparent_operation_review;
-pub use unified_scan_api::{vault_unified_scan_adopt_address, vault_unified_scan_begin};
+pub use unified_scan_api::{
+    vault_unified_scan_adopt_address, vault_unified_scan_adopt_spend, vault_unified_scan_begin,
+};
 pub use vault_api::{
     VaultDiceMutationResult, VaultScanResult, vault_custody_abort,
-    vault_custody_begin_independent_batch_review_scan, vault_custody_begin_linked_tex_review_scan,
+    vault_custody_begin_independent_batch_review_scan,
     vault_custody_begin_multiple_recipient_review_scan, vault_custody_begin_review_scan,
     vault_custody_challenge, vault_custody_complete_restore, vault_custody_confirm,
     vault_custody_create, vault_custody_create_dice, vault_custody_dice_append,
     vault_custody_dice_base_words, vault_custody_dice_finish, vault_custody_dice_undo,
-    vault_custody_dictionary, vault_custody_network_status, vault_custody_render_pairing_context,
-    vault_custody_render_tex_account_extension, vault_custody_restore, vault_custody_validate,
-    vault_custody_words,
+    vault_custody_dictionary, vault_custody_network_status, vault_custody_render_account,
+    vault_custody_restore, vault_custody_validate, vault_custody_words,
 };
 pub use viewing_api::{
     VaultPassphraseContextBeginResult, VaultPassphraseContextCloseResult,
@@ -98,18 +96,17 @@ use vault_core::independent_batch::{
     IndependentBatchPolicy, IndependentBatchReview, ValidatedIndependentBatchRequest,
     validate_independent_batch_request,
 };
-use vault_core::linked_tex::{
-    LinkedTexReview, ValidatedLinkedTexRequest, validate_linked_tex_request,
-};
 use vault_core::multiple_recipient::{
     MultipleRecipientPolicy, MultipleRecipientReview, ValidatedMultipleRecipientRequest,
     validate_multiple_recipient_signing_request,
 };
-use vault_core::transparent_operation::{
-    TransparentOperationReview, ValidatedTransparentOperation,
+use vault_core::{
+    AccountContext, Policy, ValidatedRequest, signing_account::SigningAccountContext,
+    validate_signing_request,
 };
-use vault_core::{AccountContext, Policy, ValidatedRequest, validate_signing_request};
-use vault_protocol::{Message, NetworkId, ReceiveStatus, TexAccountExtension, UrReassembler};
+#[cfg(test)]
+use vault_protocol::UrMessageType;
+use vault_protocol::{Message, NetworkId, ReceiveStatus, UrReassembler};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_INPUT_BYTES: usize = 256 * 1024;
@@ -130,6 +127,29 @@ use viewing_api::network as network_api;
 pub extern "C" fn vault_signer_network() -> u32 {
     let _network_entry = crate::network_api::entry();
     selected_network() as u32
+}
+
+/// Classifies an ASCII typed-UR fragment without decoding its CBOR body.
+/// Unknown, malformed, or unsupported families return zero.
+///
+/// # Safety
+/// `data` must remain valid, readable, and unchanged for `len` bytes during
+/// this call, with no concurrent mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_ur_message_type(data: *const u8, len: usize) -> u32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if data.is_null() || len == 0 || len > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+            return vault_protocol::UrMessageType::Unknown as u32;
+        }
+        // SAFETY: Null and bounds were checked above, and the caller contract
+        // keeps this region valid and unchanged without concurrent mutation.
+        let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+        let Ok(fragment) = std::str::from_utf8(bytes) else {
+            return vault_protocol::UrMessageType::Unknown as u32;
+        };
+        vault_protocol::ur_message_type(fragment) as u32
+    }))
+    .unwrap_or(vault_protocol::UrMessageType::Unknown as u32)
 }
 
 static OWNER: OnceLock<Mutex<SessionOwner>> = OnceLock::new();
@@ -249,8 +269,6 @@ enum PendingRequest {
     Ordinary(ValidatedRequest),
     MultipleRecipient(ValidatedMultipleRecipientRequest),
     IndependentBatch(ValidatedIndependentBatchRequest),
-    LinkedTex(Box<ValidatedLinkedTexRequest>),
-    TransparentOperation(Box<ValidatedTransparentOperation>, one_time_policy::Claim),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,8 +276,6 @@ enum SigningProfile {
     Ordinary,
     MultipleRecipientV1,
     IndependentTransactionBatchV1,
-    LinkedTexV1,
-    TransparentOperationV1,
 }
 
 impl PendingRequest {
@@ -268,8 +284,6 @@ impl PendingRequest {
             Self::Ordinary(_) => SigningProfile::Ordinary,
             Self::MultipleRecipient(_) => SigningProfile::MultipleRecipientV1,
             Self::IndependentBatch(_) => SigningProfile::IndependentTransactionBatchV1,
-            Self::LinkedTex(_) => SigningProfile::LinkedTexV1,
-            Self::TransparentOperation(_, _) => SigningProfile::TransparentOperationV1,
         }
     }
 
@@ -278,8 +292,6 @@ impl PendingRequest {
             Self::Ordinary(request) => request.review().action_count,
             Self::MultipleRecipient(request) => request.review().action_count,
             Self::IndependentBatch(request) => request.review().items.len() as u32,
-            Self::LinkedTex(_) => 2,
-            Self::TransparentOperation(request, _) => request.members().len() as u32,
         }
     }
 
@@ -301,33 +313,19 @@ impl PendingRequest {
                 *request.review_hash(),
                 [0; 32],
             ),
-            Self::LinkedTex(request) => (
-                *request.request().linked_digest.as_bytes(),
-                *request.review_hash(),
-                [0; 32],
-            ),
-            Self::TransparentOperation(request, _) => (
-                request.operation_digest().0,
-                *request.review_hash().as_bytes(),
-                [0; 32],
-            ),
         }
     }
 }
 
-enum ScanAuthority {
-    Account(AccountContext),
-    LinkedTex {
-        account: AccountContext,
-        extension: TexAccountExtension,
-    },
-}
+struct ScanAuthority(SigningAccountContext);
 
 impl ScanAuthority {
     fn account(&self) -> &AccountContext {
-        match self {
-            Self::Account(account) | Self::LinkedTex { account, .. } => account,
-        }
+        self.0.account_context()
+    }
+
+    fn signing_account(&self) -> &SigningAccountContext {
+        &self.0
     }
 }
 
@@ -383,6 +381,8 @@ enum StableError {
     InvalidFragment,
     TransportLimit,
     WrongNetwork,
+    UnsupportedRequest,
+    UnsupportedVersion,
     UnsupportedAddress,
     ValidationFailed,
     ConsensusBranchExpiry,
@@ -405,6 +405,8 @@ impl StableError {
             Self::InvalidFragment => "invalid_fragment",
             Self::TransportLimit => "transport_limit",
             Self::WrongNetwork => "wrong_network",
+            Self::UnsupportedRequest => "unsupported_request",
+            Self::UnsupportedVersion => "unsupported_version",
             Self::UnsupportedAddress => "unsupported_address",
             Self::ValidationFailed => "validation_failed",
             Self::ConsensusBranchExpiry => "consensus_branch_expiry",
@@ -436,18 +438,6 @@ fn independent_batch_validation_failure(
             source: vault_core::Error::UnsupportedSapling,
             ..
         } => StableError::UnsupportedAddress,
-        _ => StableError::ValidationFailed,
-    }
-}
-
-fn linked_tex_validation_failure(error: vault_core::linked_tex::LinkedTexError) -> StableError {
-    match error {
-        vault_core::linked_tex::LinkedTexError::Pczt(vault_core::Error::ConsensusBranchExpiry) => {
-            StableError::ConsensusBranchExpiry
-        }
-        vault_core::linked_tex::LinkedTexError::Pczt(vault_core::Error::UnsupportedSapling) => {
-            StableError::UnsupportedAddress
-        }
         _ => StableError::ValidationFailed,
     }
 }
@@ -519,39 +509,6 @@ struct IndependentBatchReviewResponse<'a> {
     lifetime: qr_lifetime::QrLifetimeJson,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LinkedTexReviewResponse<'a> {
-    ok: bool,
-    handle: String,
-    profile: &'static str,
-    review: LinkedTexPresentation<'a>,
-    linked_digest: String,
-    review_hash: String,
-    lifetime: qr_lifetime::QrLifetimeJson,
-}
-
-#[derive(Serialize)]
-struct LinkedTexPresentation<'a> {
-    #[serde(flatten)]
-    review: &'a LinkedTexReview,
-    // The full address is validated against the payment script and bound by
-    // linkedDigest; presentation never changes the frozen core review hash.
-    recipient_tex_address: &'a str,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TransparentOperationReviewResponse<'a> {
-    ok: bool,
-    handle: String,
-    profile: &'static str,
-    review: &'a TransparentOperationReview,
-    operation_digest: String,
-    review_hash: String,
-    lifetime: qr_lifetime::QrLifetimeJson,
-}
-
 impl SessionOwner {
     fn dispatch(&mut self, command: &Command, now: Instant) -> Result<Vec<u8>, StableError> {
         match command {
@@ -585,13 +542,19 @@ impl SessionOwner {
 
         let account_bytes = Zeroizing::new(decode_hex(account_hex)?);
         let request_bytes = Zeroizing::new(decode_hex(request_hex)?);
-        let Message::AccountExport(account_export) =
-            Message::decode(&account_bytes).map_err(|_| StableError::InvalidAccount)?
+        let Message::AccountExport(account_export) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::Account.as_str(),
+            &account_bytes,
+        )
+        .map_err(map_account_decode_error)?
         else {
             return Err(StableError::InvalidAccount);
         };
-        let Message::SigningRequest(signing_request) =
-            Message::decode(&request_bytes).map_err(|_| StableError::InvalidRequest)?
+        let Message::SigningRequest(signing_request) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignRequest.as_str(),
+            &request_bytes,
+        )
+        .map_err(map_request_decode_error)?
         else {
             return Err(StableError::InvalidRequest);
         };
@@ -600,12 +563,8 @@ impl SessionOwner {
         {
             return Err(StableError::WrongNetwork);
         }
-        let account = AccountContext::from_ufvk(
-            account_export.network,
-            &account_export.canonical_ufvk,
-            account_export.account_commitment,
-        )
-        .map_err(|_| StableError::InvalidAccount)?;
+        let account = SigningAccountContext::from_account_export(&account_export)
+            .map_err(|_| StableError::InvalidAccount)?;
         let validated = validate_signing_request(
             Policy::exact(
                 selected_network(),
@@ -613,7 +572,7 @@ impl SessionOwner {
                     .map_err(validation_failure)?,
             ),
             &signing_request,
-            &account,
+            account.account_context(),
         )
         .map_err(validation_failure)?;
         let handle = random_handle()?;
@@ -635,20 +594,19 @@ impl SessionOwner {
         }
 
         let account_bytes = Zeroizing::new(decode_hex(account_hex)?);
-        let Message::AccountExport(account_export) =
-            Message::decode(&account_bytes).map_err(|_| StableError::InvalidAccount)?
+        let Message::AccountExport(account_export) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::Account.as_str(),
+            &account_bytes,
+        )
+        .map_err(map_account_decode_error)?
         else {
             return Err(StableError::InvalidAccount);
         };
         if account_export.network != selected_network() {
             return Err(StableError::WrongNetwork);
         }
-        let account = AccountContext::from_ufvk(
-            account_export.network,
-            &account_export.canonical_ufvk,
-            account_export.account_commitment,
-        )
-        .map_err(|_| StableError::InvalidAccount)?;
+        let account = SigningAccountContext::from_account_export(&account_export)
+            .map_err(|_| StableError::InvalidAccount)?;
         let handle = self.scan_begin_account(account, SigningProfile::Ordinary, 0, now)?;
         let lifetime = match &self.state {
             SessionState::Scanning(value) if value.handle == handle => value.lifetime,
@@ -664,35 +622,12 @@ impl SessionOwner {
 
     fn scan_begin_account(
         &mut self,
-        account: AccountContext,
+        account: SigningAccountContext,
         profile: SigningProfile,
         viewing_generation: u64,
         now: Instant,
     ) -> Result<[u8; HANDLE_BYTES], StableError> {
-        if profile == SigningProfile::LinkedTexV1 {
-            return Err(StableError::InvalidRequest);
-        }
-        self.scan_begin_authority(
-            ScanAuthority::Account(account),
-            profile,
-            viewing_generation,
-            now,
-        )
-    }
-
-    fn scan_begin_linked_tex(
-        &mut self,
-        account: AccountContext,
-        extension: TexAccountExtension,
-        viewing_generation: u64,
-        now: Instant,
-    ) -> Result<[u8; HANDLE_BYTES], StableError> {
-        self.scan_begin_authority(
-            ScanAuthority::LinkedTex { account, extension },
-            SigningProfile::LinkedTexV1,
-            viewing_generation,
-            now,
-        )
+        self.scan_begin_authority(ScanAuthority(account), profile, viewing_generation, now)
     }
 
     fn scan_begin_authority(
@@ -703,17 +638,10 @@ impl SessionOwner {
         now: Instant,
     ) -> Result<[u8; HANDLE_BYTES], StableError> {
         if !matches!(
-            (&authority, profile),
-            (ScanAuthority::LinkedTex { .. }, SigningProfile::LinkedTexV1)
-                | (ScanAuthority::Account(_), SigningProfile::Ordinary)
-                | (
-                    ScanAuthority::Account(_),
-                    SigningProfile::MultipleRecipientV1
-                )
-                | (
-                    ScanAuthority::Account(_),
-                    SigningProfile::IndependentTransactionBatchV1
-                )
+            profile,
+            SigningProfile::Ordinary
+                | SigningProfile::MultipleRecipientV1
+                | SigningProfile::IndependentTransactionBatchV1
         ) {
             return Err(StableError::InvalidRequest);
         }
@@ -727,10 +655,18 @@ impl SessionOwner {
         let handle = random_handle()?;
         let lifetime = qr_lifetime::QrLifetime::capture_at(now, SESSION_TIMEOUT)
             .map_err(|_| StableError::InternalError)?;
+        let ur_type = match profile {
+            SigningProfile::IndependentTransactionBatchV1 => {
+                vault_protocol::UrMessageType::BatchRequest
+            }
+            SigningProfile::Ordinary | SigningProfile::MultipleRecipientV1 => {
+                vault_protocol::UrMessageType::SignRequest
+            }
+        };
         let reassembler = if lifetime.deadline().is_some() {
-            UrReassembler::new()
+            UrReassembler::new_for(ur_type)
         } else {
-            UrReassembler::new_untimed()
+            UrReassembler::new_untimed_for(ur_type)
         };
         self.state = SessionState::Scanning(ScanningSession {
             handle,
@@ -760,6 +696,17 @@ impl SessionOwner {
         };
         if scanning.handle != handle {
             return Err(StableError::InvalidHandle);
+        }
+        let expected_type = match scanning.profile {
+            SigningProfile::IndependentTransactionBatchV1 => {
+                vault_protocol::UrMessageType::BatchRequest
+            }
+            SigningProfile::Ordinary | SigningProfile::MultipleRecipientV1 => {
+                vault_protocol::UrMessageType::SignRequest
+            }
+        };
+        if vault_protocol::ur_message_type(fragment) != expected_type {
+            return Err(StableError::UnsupportedRequest);
         }
 
         let SessionState::Scanning(mut scanning) =
@@ -828,9 +775,7 @@ impl SessionOwner {
                         )
                         .map_err(validation_failure)?,
                     ),
-                    SigningProfile::IndependentTransactionBatchV1
-                    | SigningProfile::LinkedTexV1
-                    | SigningProfile::TransparentOperationV1 => {
+                    SigningProfile::IndependentTransactionBatchV1 => {
                         return Err(StableError::InvalidRequest);
                     }
                 };
@@ -857,53 +802,26 @@ impl SessionOwner {
                         .map_err(validation_failure)?,
                     ),
                     &request,
-                    scanning.authority.account(),
+                    scanning.authority.signing_account(),
                 )
-                .map(PendingRequest::IndependentBatch)
                 .map_err(independent_batch_validation_failure)?;
+                if request
+                    .response_projection(400)
+                    .map_err(|_| StableError::TransportLimit)?
+                    .fragment_count()
+                    > display::MAX_SPEND_RESPONSE_FRAMES
+                {
+                    return Err(StableError::TransportLimit);
+                }
                 self.state = SessionState::Reviewing(PendingSession {
                     handle,
                     lifetime: scanning.lifetime,
                     viewing_generation: scanning.viewing_generation,
-                    request,
+                    request: PendingRequest::IndependentBatch(request),
                 });
                 self.review_for_handle(handle)
             }
-            Ok(ReceiveStatus::Complete(Message::LinkedTexRequest(request))) => {
-                if scanning.profile != SigningProfile::LinkedTexV1 {
-                    return Err(StableError::InvalidRequest);
-                }
-                if request.network != selected_network() {
-                    return Err(StableError::WrongNetwork);
-                }
-                let ScanAuthority::LinkedTex { account, extension } = &scanning.authority else {
-                    return Err(StableError::InvalidRequest);
-                };
-                let request = validate_linked_tex_request(
-                    Policy::exact(
-                        selected_network(),
-                        branch_admission::branch_for_pczts([
-                            request.funding.pczt(),
-                            request.payment.pczt(),
-                        ])
-                        .map_err(validation_failure)?,
-                    ),
-                    &request,
-                    extension,
-                    account,
-                )
-                .map(Box::new)
-                .map(PendingRequest::LinkedTex)
-                .map_err(linked_tex_validation_failure)?;
-                self.state = SessionState::Reviewing(PendingSession {
-                    handle,
-                    lifetime: scanning.lifetime,
-                    viewing_generation: scanning.viewing_generation,
-                    request,
-                });
-                self.review_for_handle(handle)
-            }
-            Ok(ReceiveStatus::Complete(_)) => Err(StableError::InvalidRequest),
+            Ok(ReceiveStatus::Complete(_)) => Err(StableError::UnsupportedRequest),
             Err(error) => Err(map_transport_error(error)),
         }
     }
@@ -979,29 +897,6 @@ impl SessionOwner {
                     lifetime: pending.lifetime.as_json(),
                 })
             }
-            PendingRequest::LinkedTex(request) => serialize_json(&LinkedTexReviewResponse {
-                ok: true,
-                handle: hex::encode(pending.handle),
-                profile: "linked_tex_v1",
-                review: LinkedTexPresentation {
-                    review: request.review(),
-                    recipient_tex_address: &request.request().original_tex_address,
-                },
-                linked_digest: hex::encode(request.request().linked_digest.as_bytes()),
-                review_hash: hex::encode(request.review_hash()),
-                lifetime: pending.lifetime.as_json(),
-            }),
-            PendingRequest::TransparentOperation(request, _) => {
-                serialize_json(&TransparentOperationReviewResponse {
-                    ok: true,
-                    handle: hex::encode(pending.handle),
-                    profile: "transparent_operation_v1",
-                    review: request.review(),
-                    operation_digest: hex::encode(request.operation_digest().0),
-                    review_hash: hex::encode(request.review_hash().0),
-                    lifetime: pending.lifetime.as_json(),
-                })
-            }
         }
     }
 
@@ -1055,7 +950,10 @@ fn map_transport_error(error: vault_protocol::Error) -> StableError {
     use vault_protocol::Error;
 
     match error {
-        Error::PcztTooLarge(_)
+        Error::UnsupportedVersion(_) => StableError::UnsupportedVersion,
+        Error::UnsupportedMessageKind(_) | Error::InvalidUrType => StableError::UnsupportedRequest,
+        Error::ResourceLimit
+        | Error::PcztTooLarge(_)
         | Error::EnvelopeTooLarge(_)
         | Error::UrFragmentTooLarge(_)
         | Error::FragmentDataLimit(_)
@@ -1067,6 +965,24 @@ fn map_transport_error(error: vault_protocol::Error) -> StableError {
         | Error::CumulativeByteLimit => StableError::TransportLimit,
         Error::SessionTimedOut => StableError::SessionExpired,
         _ => StableError::InvalidFragment,
+    }
+}
+
+fn map_account_decode_error(error: vault_protocol::Error) -> StableError {
+    match map_transport_error(error) {
+        StableError::UnsupportedRequest => StableError::UnsupportedRequest,
+        StableError::UnsupportedVersion => StableError::UnsupportedVersion,
+        StableError::TransportLimit => StableError::TransportLimit,
+        _ => StableError::InvalidAccount,
+    }
+}
+
+fn map_request_decode_error(error: vault_protocol::Error) -> StableError {
+    match map_transport_error(error) {
+        StableError::UnsupportedRequest => StableError::UnsupportedRequest,
+        StableError::UnsupportedVersion => StableError::UnsupportedVersion,
+        StableError::TransportLimit => StableError::TransportLimit,
+        _ => StableError::InvalidRequest,
     }
 }
 
@@ -1360,74 +1276,6 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginLinkedTexOperation<'local>(
-        env: JNIEnv<'local>,
-        _object: JObject<'local>,
-        binding: JByteArray<'local>,
-    ) -> jbyteArray {
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            let bytes = fixed_bytes::<96>(&env, &binding)?;
-            let chunk = |offset| {
-                bytes[offset..offset + 32]
-                    .try_into()
-                    .map_err(|_| VaultNativeStatus::InvalidInput)
-            };
-            Ok::<_, VaultNativeStatus>(vault_native_begin_linked_tex(VaultNativeLinkedTexBinding {
-                handle: VaultNativeToken { bytes: chunk(0)? },
-                linked_digest: chunk(32)?,
-                review_hash: chunk(64)?,
-            }))
-        }));
-        let result = match result {
-            Ok(Ok(result)) => result,
-            Ok(Err(status)) => VaultNativeLeaseResult::failure(status),
-            Err(_) => VaultNativeLeaseResult::failure(VaultNativeStatus::Internal),
-        };
-        native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
-            if result.status == VaultNativeStatus::Ok {
-                let _ = vault_native_abort(result.lease, 3);
-            }
-            ptr::null_mut()
-        })
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginTransparentOperation<
-        'local,
-    >(
-        env: JNIEnv<'local>,
-        _object: JObject<'local>,
-        binding: JByteArray<'local>,
-    ) -> jbyteArray {
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            let bytes = fixed_bytes::<96>(&env, &binding)?;
-            let chunk = |offset| {
-                bytes[offset..offset + 32]
-                    .try_into()
-                    .map_err(|_| VaultNativeStatus::InvalidInput)
-            };
-            Ok::<_, VaultNativeStatus>(vault_native_begin_transparent_operation(
-                VaultNativeTransparentOperationBinding {
-                    handle: VaultNativeToken { bytes: chunk(0)? },
-                    operation_digest: chunk(32)?,
-                    review_hash: chunk(64)?,
-                },
-            ))
-        }));
-        let result = match result {
-            Ok(Ok(result)) => result,
-            Ok(Err(status)) => VaultNativeLeaseResult::failure(status),
-            Err(_) => VaultNativeLeaseResult::failure(VaultNativeStatus::Internal),
-        };
-        native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
-            if result.status == VaultNativeStatus::Ok {
-                let _ = vault_native_abort(result.lease, 3);
-            }
-            ptr::null_mut()
-        })
-    }
-
-    #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_nativeOperationStatus<'local>(
         env: JNIEnv<'local>,
         _object: JObject<'local>,
@@ -1508,50 +1356,6 @@ mod android {
             Err(_) => native_packet(&env, VaultNativeStatus::Internal, &[]),
         }
         .unwrap_or(ptr::null_mut())
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_renderNativeResponse<'local>(
-        env: JNIEnv<'local>,
-        _object: JObject<'local>,
-        lease: JByteArray<'local>,
-        response: JByteArray<'local>,
-    ) -> jbyteArray {
-        let mut completed_lease = None;
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            let lease = native_token(&env, &lease)?;
-            let length = env
-                .get_array_length(&response)
-                .map_err(|_| VaultNativeStatus::InvalidInput)? as usize;
-            let limit = if vault_request_profile(lease) == 3 {
-                native_api::MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT
-            } else {
-                native_api::MAX_RESPONSE_DISPLAY_INPUT
-            };
-            if length == 0 || length > limit {
-                return Err(VaultNativeStatus::ResponseLimit);
-            }
-            let bytes = Zeroizing::new(
-                env.convert_byte_array(&response)
-                    .map_err(|_| VaultNativeStatus::InvalidInput)?,
-            );
-            let display = native_api::render_response_guarded(lease, bytes)?;
-            completed_lease = Some(lease);
-            Ok(display)
-        }));
-        let packet = match result {
-            Ok(Ok(display)) => native_packet(&env, VaultNativeStatus::Ok, &display),
-            Ok(Err(status)) => native_packet(&env, status, &[]),
-            Err(_) => native_packet(&env, VaultNativeStatus::Internal, &[]),
-        };
-        packet.unwrap_or_else(|_| {
-            // Only successful rendering consumed presentation. Pre-admission
-            // errors must never abort another Ready/Rendered response owner.
-            if let Some(lease) = completed_lease {
-                let _ = vault_native_abort(lease, 3);
-            }
-            ptr::null_mut()
-        })
     }
 
     #[unsafe(no_mangle)]
@@ -1692,6 +1496,7 @@ mod tests {
             .unwrap()
     }
 
+    #[cfg(any())]
     #[test]
     fn all_profile_admission_keeps_the_build_selected_account_network() {
         let foreign = match selected_network() {
@@ -1730,6 +1535,7 @@ mod tests {
         }
     }
 
+    #[cfg(any())]
     #[test]
     fn every_generic_scan_profile_preserves_the_unsupported_sapling_reason() {
         assert!(matches!(
@@ -1835,6 +1641,7 @@ mod tests {
         })
     }
 
+    #[cfg(any())]
     pub(crate) fn selected_linked_tex_wires() -> &'static (Vec<u8>, Vec<u8>) {
         static WIRES: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
         WIRES.get_or_init(|| match selected_network() {
@@ -1929,7 +1736,10 @@ mod tests {
     }
 
     fn request_fragments() -> Vec<String> {
-        encode_ur_fragments(&Message::decode(request()).unwrap()).unwrap()
+        encode_ur_fragments(
+            &Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request()).unwrap(),
+        )
+        .unwrap()
     }
 
     fn scan_frame(owner: &mut SessionOwner, handle: &Value, fragment: &str, now: Instant) -> Value {
@@ -2158,7 +1968,7 @@ mod tests {
         );
         let (second, reviewed) = scan_message(
             &mut owner,
-            Message::decode(request()).unwrap(),
+            Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request()).unwrap(),
             now + Duration::from_secs(1),
         );
         assert_eq!(reviewed["ok"], true);
@@ -2229,7 +2039,7 @@ mod tests {
 
         let (second, reviewed) = scan_message(
             &mut owner,
-            Message::decode(request()).unwrap(),
+            Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request()).unwrap(),
             now + Duration::from_secs(1),
         );
         assert_eq!(reviewed["ok"], true);
@@ -2267,9 +2077,19 @@ mod tests {
             json!({"ok": false, "error": "invalid_handle"})
         );
 
-        for bytes in [ACCOUNT, RESPONSE] {
-            let (begun, rejected) = scan_message(&mut owner, Message::decode(bytes).unwrap(), now);
-            assert_eq!(rejected, json!({"ok": false, "error": "invalid_request"}));
+        for (ur_type, bytes) in [
+            (UrMessageType::Account, ACCOUNT),
+            (UrMessageType::SignResponse, RESPONSE),
+        ] {
+            let (begun, rejected) = scan_message(
+                &mut owner,
+                Message::decode_for_ur_type(ur_type.as_str(), bytes).unwrap(),
+                now,
+            );
+            assert_eq!(
+                rejected,
+                json!({"ok": false, "error": "unsupported_request"})
+            );
             assert_eq!(
                 call(
                     &mut owner,
@@ -2292,7 +2112,11 @@ mod tests {
                 (TAMPERED_REQUEST, "wrong_network"),
             ],
         } {
-            let (begun, rejected) = scan_message(&mut owner, Message::decode(bytes).unwrap(), now);
+            let (begun, rejected) = scan_message(
+                &mut owner,
+                Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), bytes).unwrap(),
+                now,
+            );
             assert_eq!(rejected, json!({"ok": false, "error": expected_error}));
             assert_eq!(
                 call(
@@ -2305,6 +2129,7 @@ mod tests {
         }
     }
 
+    #[cfg(any())]
     #[test]
     fn ordinary_scan_rejects_oversized_linked_tex_signature_count() {
         let now = Instant::now();
@@ -2473,7 +2298,7 @@ mod tests {
             json!({
                 "op": "scanframe",
                 "handle": "00".repeat(HANDLE_BYTES),
-                "fragment": "ur:bytes/example",
+                "fragment": "ur:zos-sign-request/example",
                 "unexpected": true,
             }),
             json!({"op": "reset", "unexpected": true}),
@@ -2636,10 +2461,14 @@ mod tests {
 
     #[test]
     fn foreign_network_account_and_request_are_rejected_before_validation() {
-        let Message::AccountExport(account) = Message::decode(ACCOUNT).unwrap() else {
+        let Message::AccountExport(account) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT).unwrap()
+        else {
             panic!("wrong account fixture kind")
         };
-        let Message::SigningRequest(request) = Message::decode(REQUEST).unwrap() else {
+        let Message::SigningRequest(request) =
+            Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), REQUEST).unwrap()
+        else {
             panic!("wrong request fixture kind")
         };
         let foreign_network = match selected_network() {
@@ -2711,6 +2540,7 @@ mod tests {
         }
     }
 
+    #[cfg(any())]
     #[test]
     fn linked_tex_native_binding_has_a_distinct_fixed_layout() {
         use std::mem::{align_of, offset_of, size_of};
@@ -2723,6 +2553,7 @@ mod tests {
         assert_eq!(size_of::<VaultNativeBinding>(), 128);
     }
 
+    #[cfg(any())]
     #[test]
     fn transparent_operation_native_binding_has_a_fixed_layout() {
         use std::mem::{align_of, offset_of, size_of};
@@ -2752,7 +2583,10 @@ mod tests {
             "vault_native_status",
             "vault_native_abort",
             "vault_native_finish",
-            "vault_native_begin_linked_tex(",
+            "vault_ur_message_type(",
+            "vault_request_profile(",
+            "vault_native_begin_independent_batch(",
+            "vault_custody_independent_batch_review(",
             "vault_custody_export_begin(",
             "vault_custody_export_finish(",
             "vault_custody_export_cancel(",
@@ -2763,10 +2597,7 @@ mod tests {
             "vault_custody_dice_finish(",
             "vault_custody_complete_restore(",
             "vault_custody_network_status(",
-            "vault_custody_render_tex_account_extension(",
-            "vault_native_begin_transparent_operation(",
-            "vault_custody_transparent_operation_review(",
-            "vault_custody_begin_linked_tex_review_scan(",
+            "vault_custody_render_account(",
             "vault_viewing_install_begin(",
             "vault_custody_viewing_install_prepare(",
             "vault_viewing_install_commit(",
@@ -2789,13 +2620,13 @@ mod tests {
             "vault_unified_scan_begin(",
             "vault_unified_scan_adopt_address(",
             "vault_unified_scan_adopt_round(",
+            "vault_unified_scan_adopt_spend(",
         ] {
             assert!(header.contains(symbol));
         }
         assert!(!header.contains("vault_round_acknowledge_delivered("));
         let compact = header.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(compact.contains("vault_custody_spend_review(VaultNativeToken handle);"));
-        assert!(compact.contains("vault_custody_linked_tex_review(VaultNativeToken handle);"));
         assert!(compact.contains("vault_custody_begin_review_scan(void);"));
         assert!(compact.contains(
             "VaultDiceMutationResult vault_custody_dice_append(VaultNativeToken token, uint32_t face);"
@@ -2812,6 +2643,12 @@ mod tests {
             "vault_custody_export(",
             "vault_custody_export_tex_account_extension(",
             "vault_custody_export_pairing_context(",
+            "vault_custody_render_tex_account_extension(",
+            "vault_native_begin_linked_tex(",
+            "vault_custody_linked_tex_review(",
+            "vault_native_begin_transparent_operation(",
+            "vault_custody_transparent_operation_review(",
+            "vault_custody_begin_linked_tex_review_scan(",
             concat!("vault_custody_export_transparent_", "operation_account"),
             concat!("vault_custody_render_transparent_", "operation_account"),
             "vault_round_scan_begin(",

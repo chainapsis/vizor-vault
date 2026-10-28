@@ -8,28 +8,28 @@ use crate::{
 use qrcode::{Color, EcLevel, QrCode};
 use serde::Serialize;
 use vault_core::{
-    AccountContext,
+    signing_account::SigningAccountContext,
     spend_v2::{ReviewPoolV2, SignatureLocationV2},
-    transparent_operation::TransparentOperationContext,
 };
 use vault_protocol::{
-    LINKED_TEX_SIGHASH_ALL, Message, NetworkId, PROTOCOL_VERSION, PoolId, UrFragmentEncoder,
-    signing_round::SigningRoundResponse,
+    ACCOUNT_VERSION, ActionSignature, BATCH_RESPONSE_VERSION, Message, NetworkId, PoolId,
+    ROUND_RESPONSE_VERSION, SIGN_RESPONSE_VERSION, SigningResponse, UrFragmentEncoder,
+    UrMessageType, signing_round::SigningRoundResponse,
 };
 use zeroize::{Zeroize, Zeroizing};
 
-const MAX_ACCOUNT_BYTES: usize = 1536;
+pub(super) const MAX_ACCOUNT_BYTES: usize = 2 * 1024;
+#[cfg(test)]
 const FRAGMENT_BYTES: usize = 256;
+#[cfg(test)]
 const MAX_FRAMES: usize = 6;
 const SPEND_RESPONSE_FRAGMENT_BYTES: usize = 400;
 const MAX_ACCOUNT_FRAMES: usize = 1;
-const MAX_SPEND_RESPONSE_FRAMES: usize = 12;
+pub(super) const MAX_SPEND_RESPONSE_FRAMES: usize = 12;
 pub(super) const MAX_SIGNING_ROUND_RESPONSE_FRAMES: usize = 32;
-const MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES: usize = 12;
 const MAX_SIDE: usize = 117;
 pub(super) const MAX_DISPLAY_BYTES: usize = 96 * 1024;
 pub(super) const MAX_SPEND_DISPLAY_BYTES: usize = 192 * 1024;
-pub(super) const MAX_TRANSPARENT_OPERATION_DISPLAY_BYTES: usize = 192 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,51 +68,6 @@ struct IndependentBatchResponseDisplay {
     batch_digest: String,
     review_hash: String,
     item_count: usize,
-    frames: Vec<QrFrame>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TexAccountExtensionDisplay {
-    ok: bool,
-    kind: &'static str,
-    protocol_version: u8,
-    profile: &'static str,
-    network: &'static str,
-    account_index: u32,
-    ordinary_account_commitment: String,
-    tex_context_commitment: String,
-    frames: Vec<QrFrame>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LinkedTexResponseDisplay {
-    ok: bool,
-    kind: &'static str,
-    protocol_version: u8,
-    profile: &'static str,
-    request_id: String,
-    account_commitment: String,
-    tex_context_commitment: String,
-    linked_digest: String,
-    review_hash: String,
-    frames: Vec<QrFrame>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TransparentOperationResponseDisplay {
-    ok: bool,
-    kind: &'static str,
-    protocol_version: u8,
-    profile: &'static str,
-    operation_id: String,
-    account_commitment: String,
-    context_commitment: String,
-    operation_digest: String,
-    review_hash: String,
-    transaction_count: usize,
     frames: Vec<QrFrame>,
 }
 
@@ -163,33 +118,31 @@ pub(crate) fn account_display(account_hex: &str) -> Result<Vec<u8>, StableError>
         return Err(StableError::InputTooLarge);
     }
     let bytes = Zeroizing::new(decode_hex(account_hex)?);
-    let message = Message::decode(&bytes).map_err(|_| StableError::InvalidAccount)?;
-    let Message::AccountExport(account) = &message else {
-        return Err(StableError::InvalidAccount);
-    };
-    AccountContext::from_ufvk(
-        account.network,
-        &account.canonical_ufvk,
-        account.account_commitment,
-    )
-    .map_err(|_| StableError::InvalidAccount)?;
-    account_message_display(&message, account, bytes.as_slice())
+    account_bytes_display(&bytes)
 }
 
-/// Native-only renderer for an authenticated kind-9 pairing envelope. The
-/// canonical payload stays between Rust and the platform; callers receive only
-/// bounded display metadata and QR modules.
-pub(super) fn pairing_account_display(bytes: &[u8]) -> Result<Vec<u8>, StableError> {
+/// Renders one canonical typed account map for native QR presentation. The
+/// canonical bytes stay outside Dart; callers receive bounded metadata and QR
+/// modules only.
+pub(super) fn account_bytes_display(bytes: &[u8]) -> Result<Vec<u8>, StableError> {
     if bytes.is_empty() || bytes.len() > MAX_ACCOUNT_BYTES {
         return Err(StableError::InputTooLarge);
     }
-    let message = Message::decode(bytes).map_err(|_| StableError::InvalidAccount)?;
-    let Message::AccountPairingEnvelopeV1(envelope) = &message else {
+    let message =
+        Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes).map_err(|error| {
+            match error {
+                vault_protocol::Error::UnsupportedVersion(_) => StableError::UnsupportedVersion,
+                vault_protocol::Error::UnsupportedMessageKind(_)
+                | vault_protocol::Error::InvalidUrType => StableError::UnsupportedRequest,
+                vault_protocol::Error::ResourceLimit => StableError::InputTooLarge,
+                _ => StableError::InvalidAccount,
+            }
+        })?;
+    let Message::AccountExport(account) = &message else {
         return Err(StableError::InvalidAccount);
     };
-    AccountContext::from_pairing_envelope(envelope).map_err(|_| StableError::InvalidAccount)?;
-    TransparentOperationContext::from_pairing(envelope).map_err(|_| StableError::InvalidAccount)?;
-    account_message_display(&message, &envelope.base_account, bytes)
+    SigningAccountContext::from_account_export(account).map_err(|_| StableError::InvalidAccount)?;
+    account_message_display(&message, account, bytes)
 }
 
 fn account_message_display(
@@ -200,17 +153,15 @@ fn account_message_display(
     if account.network != selected_network() {
         return Err(StableError::WrongNetwork);
     }
-    if account.account_index != 0
-        || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
-            != bytes
-    {
+    let canonical = Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?);
+    if account.account_index != 0 || canonical.as_slice() != bytes {
         return Err(StableError::InvalidAccount);
     }
     let frames = account_qr_frames(message)?;
     let display = AccountDisplay {
         ok: true,
         kind: "account",
-        protocol_version: PROTOCOL_VERSION,
+        protocol_version: ACCOUNT_VERSION,
         network: match selected_network() {
             NetworkId::Mainnet => "mainnet",
             NetworkId::Testnet => "testnet",
@@ -221,40 +172,19 @@ fn account_message_display(
     bounded_output(&display)
 }
 
-pub(crate) fn tex_account_extension_display(bytes: &[u8]) -> Result<Vec<u8>, StableError> {
-    let message = Message::decode(bytes).map_err(|_| StableError::InvalidAccount)?;
-    let Message::TexAccountExtension(extension) = &message else {
-        return Err(StableError::InvalidAccount);
-    };
-    if extension.network != selected_network()
-        || extension.account_index != 0
-        || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidAccount)?).as_slice()
-            != bytes
-    {
-        return Err(StableError::InvalidAccount);
-    }
-    bounded_output(&TexAccountExtensionDisplay {
-        ok: true,
-        kind: "texAccountExtension",
-        protocol_version: PROTOCOL_VERSION,
-        profile: "linked_tex_v1",
-        network: match extension.network {
-            NetworkId::Mainnet => "mainnet",
-            NetworkId::Testnet => "testnet",
-        },
-        account_index: extension.account_index,
-        ordinary_account_commitment: hex::encode(extension.ordinary_account_commitment.0),
-        tex_context_commitment: hex::encode(extension.tex_context_commitment.0),
-        frames: qr_frames(&message)?,
-    })
-}
-
+#[cfg(test)]
 fn qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
     qr_frames_with(message, FRAGMENT_BYTES, MAX_FRAMES)
 }
 
 fn account_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
-    qr_frames_with(message, SPEND_RESPONSE_FRAGMENT_BYTES, MAX_ACCOUNT_FRAMES)
+    let encoder = UrFragmentEncoder::for_account(message).map_err(|error| match error {
+        vault_protocol::Error::ResourceLimit
+        | vault_protocol::Error::EnvelopeTooLarge(_)
+        | vault_protocol::Error::UrFragmentTooLarge(_) => StableError::InputTooLarge,
+        _ => StableError::InvalidAccount,
+    })?;
+    qr_frames_from_encoder(encoder, MAX_ACCOUNT_FRAMES)
 }
 
 fn spend_response_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
@@ -263,6 +193,46 @@ fn spend_response_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableErr
         SPEND_RESPONSE_FRAGMENT_BYTES,
         MAX_SPEND_RESPONSE_FRAMES,
     )
+}
+
+/// Projects the exact canonical response geometry before authentication. Each
+/// signature is a fixed 64-byte field, so zero-filled values preserve the
+/// encoded length without creating signing authority.
+pub(super) fn spend_response_fragment_count(
+    binding: &crate::VaultSpendBinding,
+    required: &[SignatureLocationV2],
+) -> Result<usize, StableError> {
+    let mut signatures = Vec::new();
+    signatures
+        .try_reserve_exact(required.len())
+        .map_err(|_| StableError::TransportLimit)?;
+    for location in required {
+        let pool = match location.pool {
+            ReviewPoolV2::Transparent => PoolId::Transparent,
+            ReviewPoolV2::Orchard => PoolId::Orchard,
+            ReviewPoolV2::Ironwood => PoolId::Ironwood,
+            ReviewPoolV2::Sapling => return Err(StableError::UnsupportedAddress),
+        };
+        signatures.push(ActionSignature {
+            pool,
+            action_index: location.action_index,
+            signature: [0; 64],
+        });
+    }
+    let response = SigningResponse::new(
+        vault_protocol::RequestId::new(binding.request_id),
+        vault_protocol::AccountCommitment::new(binding.account_commitment),
+        vault_protocol::RequestDigest::new(binding.request_digest),
+        vault_protocol::ReviewHash::new(binding.review_hash),
+        signatures,
+    )
+    .map_err(|_| StableError::TransportLimit)?;
+    UrFragmentEncoder::new(
+        &Message::SigningResponse(response),
+        SPEND_RESPONSE_FRAGMENT_BYTES,
+    )
+    .map(|encoder| encoder.fragment_count())
+    .map_err(|_| StableError::TransportLimit)
 }
 
 fn signing_round_encoder(
@@ -340,7 +310,7 @@ pub(crate) fn signing_round_response_display(
     let display = SigningRoundResponseDisplay {
         ok: true,
         kind: "signingRoundResponse",
-        protocol_version: PROTOCOL_VERSION,
+        protocol_version: ROUND_RESPONSE_VERSION,
         operation_id: hex::encode(response.operation_id().as_bytes()),
         round_index: response.round_index(),
         round_digest: hex::encode(response.round_digest().as_bytes()),
@@ -385,82 +355,6 @@ pub(crate) fn signing_round_response_frame(
         drop(fragment);
     }
     Err(StableError::TransportLimit)
-}
-
-pub(super) fn transparent_operation_response_shape_fits(
-    signature_locations: &[&[SignatureLocationV2]],
-) -> Result<bool, StableError> {
-    Ok(
-        transparent_operation_response_fragment_count(signature_locations)?
-            <= MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES,
-    )
-}
-
-fn transparent_operation_response_fragment_count(
-    signature_locations: &[&[SignatureLocationV2]],
-) -> Result<usize, StableError> {
-    use vault_protocol::{
-        AccountCommitment, ActionSignature, OperationContextCommitment, OperationDigest,
-        RequestDigest, RequestId, ReviewHash, SigningResponse, TransparentOperationResponse,
-    };
-
-    let transactions = signature_locations
-        .iter()
-        .enumerate()
-        .map(|(index, locations)| {
-            let request_byte = u8::try_from(index)
-                .ok()
-                .and_then(|value| value.checked_add(1))
-                .ok_or(StableError::TransportLimit)?;
-            let signatures = locations
-                .iter()
-                .map(|location| {
-                    let pool = match location.pool {
-                        ReviewPoolV2::Transparent => PoolId::Transparent,
-                        ReviewPoolV2::Orchard => PoolId::Orchard,
-                        ReviewPoolV2::Ironwood => PoolId::Ironwood,
-                        ReviewPoolV2::Sapling => return Err(StableError::TransportLimit),
-                    };
-                    Ok(ActionSignature {
-                        pool,
-                        action_index: location.action_index,
-                        signature: [0; 64],
-                    })
-                })
-                .collect::<Result<Vec<_>, StableError>>()?;
-            SigningResponse::new(
-                RequestId::new([request_byte; 32]),
-                AccountCommitment::new([0x22; 32]),
-                RequestDigest::new([request_byte + 10; 32]),
-                ReviewHash::new([request_byte + 20; 32]),
-                signatures,
-            )
-            .map_err(|_| StableError::TransportLimit)
-        })
-        .collect::<Result<Vec<_>, StableError>>()?;
-    let response = TransparentOperationResponse::new(
-        RequestId::new([0x31; 32]),
-        AccountCommitment::new([0x22; 32]),
-        OperationContextCommitment([0x32; 32]),
-        OperationDigest([0x33; 32]),
-        ReviewHash::new([0x34; 32]),
-        transactions,
-    )
-    .map_err(|_| StableError::TransportLimit)?;
-    let message = Message::TransparentOperationResponse(Box::new(response));
-    let encoder = UrFragmentEncoder::new(&message, SPEND_RESPONSE_FRAGMENT_BYTES)
-        .map_err(|_| StableError::TransportLimit)?;
-    Ok(encoder.fragment_count())
-}
-
-fn transparent_operation_response_qr_frames(
-    message: &Message,
-) -> Result<Vec<QrFrame>, StableError> {
-    qr_frames_with(
-        message,
-        SPEND_RESPONSE_FRAGMENT_BYTES,
-        MAX_TRANSPARENT_OPERATION_RESPONSE_FRAMES,
-    )
 }
 
 fn qr_frames_with(
@@ -510,74 +404,12 @@ pub(super) fn signing_response_display(
     binding: &NativeDisplayBinding,
     authority: ResponseAuthority,
 ) -> Result<Vec<u8>, StableError> {
-    let message = Message::decode(bytes).map_err(|_| StableError::InvalidInput)?;
-    if let (
-        NativeDisplayBinding::TransparentOperation(binding),
-        Message::TransparentOperationResponse(response),
-        SigningProfile::TransparentOperationV1,
-    ) = (binding, &message, authority.profile)
-    {
-        if response.operation_digest.0 != binding.operation_digest
-            || response.review_hash.as_bytes() != &binding.review_hash
-            || response.transactions.len() != authority.action_count as usize
-            || !(1..=2).contains(&response.transactions.len())
-            || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
-                != bytes
-        {
-            return Err(StableError::InvalidInput);
-        }
-        return bounded_output_with_limit(
-            &TransparentOperationResponseDisplay {
-                ok: true,
-                kind: "transparentOperationResponse",
-                protocol_version: PROTOCOL_VERSION,
-                profile: "transparent_operation_v1",
-                operation_id: hex::encode(response.operation_id.0),
-                account_commitment: hex::encode(response.account_commitment.0),
-                context_commitment: hex::encode(response.context_commitment.0),
-                operation_digest: hex::encode(response.operation_digest.0),
-                review_hash: hex::encode(response.review_hash.0),
-                transaction_count: response.transactions.len(),
-                frames: transparent_operation_response_qr_frames(&message)?,
-            },
-            MAX_TRANSPARENT_OPERATION_DISPLAY_BYTES,
-        );
-    }
-    if let (
-        NativeDisplayBinding::LinkedTex(binding),
-        Message::LinkedTexResponse(response),
-        SigningProfile::LinkedTexV1,
-    ) = (binding, &message, authority.profile)
-    {
-        let signatures_match = authority.action_count == 2
-            && response.funding.signatures.len() == 1
-            && response.funding.signatures[0].pool == PoolId::Ironwood
-            && Some(response.funding.signatures[0].action_index) == authority.linked_funding_index;
-        if response.linked_digest.as_bytes() != &binding.linked_digest
-            || response.funding.review_hash.as_bytes() != &binding.review_hash
-            || response.payment.review_hash.as_bytes() != &binding.review_hash
-            || response.funding.account_commitment != response.account_commitment
-            || !signatures_match
-            || response.payment.input_index != 0
-            || response.payment.sighash_type != LINKED_TEX_SIGHASH_ALL
-            || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
-                != bytes
-        {
-            return Err(StableError::InvalidInput);
-        }
-        return bounded_output(&LinkedTexResponseDisplay {
-            ok: true,
-            kind: "linkedTexResponse",
-            protocol_version: PROTOCOL_VERSION,
-            profile: "linked_tex_v1",
-            request_id: hex::encode(response.request_id.0),
-            account_commitment: hex::encode(response.account_commitment.0),
-            tex_context_commitment: hex::encode(response.tex_context_commitment.0),
-            linked_digest: hex::encode(response.linked_digest.0),
-            review_hash: hex::encode(binding.review_hash),
-            frames: qr_frames(&message)?,
-        });
-    }
+    let ur_type = match binding {
+        NativeDisplayBinding::Ordinary(_) => UrMessageType::SignResponse,
+        NativeDisplayBinding::IndependentBatch(_) => UrMessageType::BatchResponse,
+    };
+    let message = Message::decode_for_ur_type(ur_type.as_str(), bytes)
+        .map_err(|_| StableError::InvalidInput)?;
     if let (
         NativeDisplayBinding::IndependentBatch(binding),
         Message::IndependentBatchResponse(response),
@@ -587,28 +419,31 @@ pub(super) fn signing_response_display(
         if response.batch_digest.as_bytes() != &binding.batch_digest
             || response.items.len() != authority.action_count as usize
             || !(2..=4).contains(&response.items.len())
-            || response.items.iter().enumerate().any(|(index, item)| {
-                item.index != index as u32
-                    || item.response.signatures.len() != 1
-                    || item.response.signatures[0].pool != PoolId::Ironwood
-            })
+            || response
+                .items
+                .iter()
+                .enumerate()
+                .any(|(index, item)| item.index != index as u32)
             || Zeroizing::new(message.encode().map_err(|_| StableError::InvalidInput)?).as_slice()
                 != bytes
         {
             return Err(StableError::InvalidInput);
         }
-        return bounded_output(&IndependentBatchResponseDisplay {
-            ok: true,
-            kind: "independentBatchResponse",
-            protocol_version: PROTOCOL_VERSION,
-            profile: "independent_transaction_batch_v1",
-            batch_id: hex::encode(response.batch_id.0),
-            account_commitment: hex::encode(response.account_commitment.0),
-            batch_digest: hex::encode(response.batch_digest.0),
-            review_hash: hex::encode(binding.review_hash),
-            item_count: response.items.len(),
-            frames: qr_frames(&message)?,
-        });
+        return bounded_output_with_limit(
+            &IndependentBatchResponseDisplay {
+                ok: true,
+                kind: "independentBatchResponse",
+                protocol_version: BATCH_RESPONSE_VERSION,
+                profile: "independent_transaction_batch_v1",
+                batch_id: hex::encode(response.batch_id.0),
+                account_commitment: hex::encode(response.account_commitment.0),
+                batch_digest: hex::encode(response.batch_digest.0),
+                review_hash: hex::encode(binding.review_hash),
+                item_count: response.items.len(),
+                frames: spend_response_qr_frames(&message)?,
+            },
+            MAX_SPEND_DISPLAY_BYTES,
+        );
     }
     let NativeDisplayBinding::Ordinary(binding) = binding else {
         return Err(StableError::InvalidInput);
@@ -624,9 +459,7 @@ pub(super) fn signing_response_display(
                 (3..=5).contains(&authority.action_count)
                     && response.signatures[0].action_index < authority.action_count
             }
-            SigningProfile::IndependentTransactionBatchV1
-            | SigningProfile::LinkedTexV1
-            | SigningProfile::TransparentOperationV1 => false,
+            SigningProfile::IndependentTransactionBatchV1 => false,
         };
     if response.request_digest.as_bytes() != &binding.request_digest
         || response.review_hash.as_bytes() != &binding.review_hash
@@ -639,13 +472,13 @@ pub(super) fn signing_response_display(
     let display = SigningResponseDisplay {
         ok: true,
         kind: "signingResponse",
-        protocol_version: PROTOCOL_VERSION,
+        protocol_version: SIGN_RESPONSE_VERSION,
         request_id: hex::encode(response.request_id.0),
         account_commitment: hex::encode(response.account_commitment.0),
         request_digest: hex::encode(response.request_digest.0),
         review_hash: hex::encode(response.review_hash.0),
         effect_hash: hex::encode(binding.effect_hash),
-        frames: qr_frames(&message)?,
+        frames: spend_response_qr_frames(&message)?,
     };
     bounded_output(&display)
 }
@@ -655,7 +488,8 @@ pub(super) fn spend_response_display(
     binding: &crate::VaultSpendBinding,
     required: &[SignatureLocationV2],
 ) -> Result<Vec<u8>, StableError> {
-    let message = Message::decode(bytes).map_err(|_| StableError::InvalidInput)?;
+    let message = Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), bytes)
+        .map_err(|_| StableError::InvalidInput)?;
     let Message::SigningResponse(response) = &message else {
         return Err(StableError::InvalidInput);
     };
@@ -667,9 +501,10 @@ pub(super) fn spend_response_display(
     let exact_signatures = signatures.len() == required.len()
         && signatures.iter().zip(required).all(|(actual, expected)| {
             let pool = match expected.pool {
+                ReviewPoolV2::Transparent => PoolId::Transparent,
                 ReviewPoolV2::Orchard => PoolId::Orchard,
                 ReviewPoolV2::Ironwood => PoolId::Ironwood,
-                ReviewPoolV2::Transparent | ReviewPoolV2::Sapling => return false,
+                ReviewPoolV2::Sapling => return false,
             };
             actual.pool == pool && actual.action_index == expected.action_index
         });
@@ -687,7 +522,7 @@ pub(super) fn spend_response_display(
         &SigningResponseDisplay {
             ok: true,
             kind: "signingResponse",
-            protocol_version: PROTOCOL_VERSION,
+            protocol_version: SIGN_RESPONSE_VERSION,
             request_id: hex::encode(request_id),
             account_commitment: hex::encode(account_commitment),
             request_digest: hex::encode(request_digest),
@@ -718,20 +553,12 @@ fn bounded_output_with_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native_api::{
-        MAX_RESPONSE_DISPLAY_INPUT, MAX_TRANSPARENT_OPERATION_RESPONSE_DISPLAY_INPUT,
-        VaultNativeToken, VaultNativeTransparentOperationBinding,
-    };
     use vault_core::signing_round_capacity_fixture::{
         SigningRoundCapacityShape, signing_round_capacity_fixture,
     };
     use vault_core::{
         native_vault::{VaultDraft, WORD_COUNT},
         passphrase::NativePassphrase,
-    };
-    use vault_protocol::{
-        AccountCommitment, ActionSignature, OperationContextCommitment, OperationDigest,
-        RequestDigest, RequestId, ReviewHash, SigningResponse, TransparentOperationResponse,
     };
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
@@ -853,7 +680,8 @@ mod tests {
                 "Flutter must render the current canonical public fixture"
             );
         }
-        let message = Message::decode(&encoded).unwrap();
+        let message =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &encoded).unwrap();
         let mut encoder = UrFragmentEncoder::new(&message, SPEND_RESPONSE_FRAGMENT_BYTES).unwrap();
         let frames = value["frames"].as_array().unwrap();
         assert_eq!(frames.len(), MAX_ACCOUNT_FRAMES);
@@ -877,46 +705,37 @@ mod tests {
     }
 
     #[test]
-    fn account_frame_policy_is_one_400_byte_frame_and_rejects_first_overflow() {
+    fn account_frame_policy_is_one_typed_ur_at_actual_qr_capacity() {
         assert_eq!(FRAGMENT_BYTES, 256);
         assert_eq!(MAX_FRAMES, 6);
         assert_eq!(SPEND_RESPONSE_FRAGMENT_BYTES, 400);
         assert_eq!(MAX_ACCOUNT_FRAMES, 1);
 
-        let frozen = Message::decode(ACCOUNT).unwrap();
+        let frozen = Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT).unwrap();
         assert_eq!(account_qr_frames(&frozen).unwrap().len(), 1);
-        assert_eq!(qr_frames(&frozen).unwrap().len(), 2);
+        assert_eq!(qr_frames(&frozen).unwrap().len(), 1);
 
-        let mut last_single = None;
-        let mut first_overflow = None;
-        for ufvk_bytes in 1..=vault_protocol::MAX_UFVK_BYTES {
-            let account = vault_protocol::AccountExport::new(
-                NetworkId::Testnet,
-                0,
-                vault_protocol::SeedFingerprint::new([0x42; 32]),
-                "u".repeat(ufvk_bytes),
-            )
-            .unwrap();
-            let message = Message::AccountExport(account);
-            if UrFragmentEncoder::new(&message, SPEND_RESPONSE_FRAGMENT_BYTES)
-                .unwrap()
-                .fragment_count()
-                == 1
-            {
-                last_single = Some(message);
-            } else {
-                first_overflow = Some(message);
-                break;
-            }
-        }
-        let last_single = last_single.unwrap();
-        let first_overflow = first_overflow.unwrap();
-        assert_eq!(account_qr_frames(&last_single).unwrap().len(), 1);
+        let maximum = vault_protocol::AccountExport::new(
+            NetworkId::Testnet,
+            0,
+            vault_protocol::SeedFingerprint::new([0x42; 32]),
+            "u".repeat(vault_protocol::MAX_UFVK_BYTES),
+        )
+        .unwrap()
+        .with_software_version(Some([u16::MAX; 3]))
+        .with_display_name(Some("n".repeat(64)))
+        .unwrap();
+        let maximum = Message::AccountExport(maximum);
+        let mut encoder = UrFragmentEncoder::for_account(&maximum).unwrap();
+        assert_eq!(encoder.fragment_count(), 1);
+        let text = encoder.next_fragment().unwrap();
+        assert!(text.len() <= vault_protocol::MAX_UR_FRAGMENT_BYTES);
+        let qr = QrCode::with_error_correction_level(text.as_bytes(), EcLevel::M).unwrap();
+        assert!(qr.width() > MAX_SIDE);
         assert!(matches!(
-            account_qr_frames(&first_overflow),
+            account_qr_frames(&maximum),
             Err(StableError::TransportLimit)
         ));
-        assert!(qr_frames(&first_overflow).unwrap().len() > 1);
     }
 
     #[test]
@@ -937,42 +756,27 @@ mod tests {
             let hidden = material
                 .account_export_with_passphrase(&passphrase)
                 .unwrap();
-            let paired = material.paired_account_export().unwrap();
-            let paired_hidden = material
-                .paired_account_export_with_passphrase(&passphrase)
-                .unwrap();
-            let messages = [
-                Message::AccountExport(base),
-                Message::AccountExport(hidden),
-                Message::AccountPairingEnvelopeV1(Box::new(
-                    material.account_pairing_envelope(paired).unwrap(),
-                )),
-                Message::AccountPairingEnvelopeV1(Box::new(
-                    material
-                        .account_pairing_envelope_with_passphrase(paired_hidden, &passphrase)
-                        .unwrap(),
-                )),
-            ];
+            let messages = [Message::AccountExport(base), Message::AccountExport(hidden)];
 
             for message in messages {
                 let before = message.encode().unwrap();
-                let before_commitment = match &message {
-                    Message::AccountExport(account) => account.account_commitment,
-                    Message::AccountPairingEnvelopeV1(envelope) => {
-                        envelope.base_account.account_commitment
-                    }
-                    _ => unreachable!(),
+                let Message::AccountExport(account) = &message else {
+                    unreachable!()
                 };
-                assert_eq!(Message::decode(&before).unwrap().encode().unwrap(), before);
+                let before_commitment = account.account_commitment;
+                assert_eq!(
+                    Message::decode_for_ur_type(UrMessageType::Account.as_str(), &before)
+                        .unwrap()
+                        .encode()
+                        .unwrap(),
+                    before
+                );
                 assert_eq!(account_qr_frames(&message).unwrap().len(), 1);
                 assert_eq!(message.encode().unwrap(), before);
-                let after_commitment = match &message {
-                    Message::AccountExport(account) => account.account_commitment,
-                    Message::AccountPairingEnvelopeV1(envelope) => {
-                        envelope.base_account.account_commitment
-                    }
-                    _ => unreachable!(),
+                let Message::AccountExport(account) = &message else {
+                    unreachable!()
                 };
+                let after_commitment = account.account_commitment;
                 assert_eq!(after_commitment, before_commitment);
             }
         }
@@ -982,7 +786,9 @@ mod tests {
     fn display_rejects_other_messages_networks_accounts_and_oversized_data() {
         assert!(account_display("").is_err());
         assert!(account_display(&"00".repeat(MAX_ACCOUNT_BYTES + 1)).is_err());
-        let Message::AccountExport(account) = Message::decode(ACCOUNT).unwrap() else {
+        let Message::AccountExport(account) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), ACCOUNT).unwrap()
+        else {
             panic!()
         };
         for (network, index, ufvk) in [
@@ -1015,6 +821,7 @@ mod tests {
         assert!(account_display(&hex::encode(trailing)).is_err());
     }
 
+    #[cfg(any())]
     #[test]
     fn maximum_transparent_operation_response_exceeding_twelve_frames_is_rejected() {
         fn member(request: u8, first_action: u32) -> SigningResponse {
@@ -1099,6 +906,7 @@ mod tests {
         assert_eq!(MAX_SIDE, 117);
     }
 
+    #[cfg(any())]
     #[test]
     fn independent_bundle_response_budget_measures_complete_typed_shapes() {
         use vault_protocol::independent_spend_bundle::{
@@ -1254,6 +1062,7 @@ mod tests {
         );
     }
 
+    #[cfg(any())]
     #[test]
     fn transparent_response_projection_uses_exact_cbor_width_at_the_frame_boundary() {
         fn locations(count: usize, high_indices: bool) -> Vec<Vec<SignatureLocationV2>> {

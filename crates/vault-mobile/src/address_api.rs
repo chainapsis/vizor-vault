@@ -424,17 +424,21 @@ pub unsafe extern "C" fn vault_custody_verify_address(
         })??;
         admitted = true;
         if let Some(selection) = unified_selection {
-            let result = compute(selection.identity.paired_account(), address, |_| {
-                unified_scan_api::address_compute_is_current(&selection, handle)
-            });
+            let result = compute(
+                selection.identity.signing_account().account_context(),
+                address,
+                |_| unified_scan_api::address_compute_is_current(&selection, handle),
+            );
             unified_scan_api::with_address_publication_fence(&selection, |owner, current| {
                 owner.address_publish(handle, result, current, Instant::now())
             })?
         } else {
             let viewing = viewing_api::snapshot()?;
-            let result = compute(viewing.identity.paired_account(), address, |_| {
-                viewing_api::address_compute_is_current(&viewing, handle)
-            });
+            let result = compute(
+                viewing.identity.signing_account().account_context(),
+                address,
+                |_| viewing_api::address_compute_is_current(&viewing, handle),
+            );
             viewing_api::with_address_publication_fence(viewing.generation, |owner, current| {
                 owner.address_publish(handle, result, current, Instant::now())
             })?
@@ -464,7 +468,11 @@ mod tests {
         let identity = vault_api::selected_material(payload)?
             .into_process_viewing_identity()
             .map_err(|_| VaultNativeStatus::Internal)?;
-        compute(identity.paired_account(), address, |_| true)
+        compute(
+            identity.signing_account().account_context(),
+            address,
+            |_| true,
+        )
     }
 
     fn payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {

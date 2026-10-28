@@ -7,7 +7,7 @@ use vault_core::native_vault::{
     english_word,
 };
 #[cfg(test)]
-use vault_protocol::{AccountExport, AccountPairingEnvelopeV1};
+use vault_protocol::AccountExport;
 
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(300);
 #[cfg(test)]
@@ -741,70 +741,39 @@ pub extern "C" fn vault_custody_abort(token: VaultNativeToken) -> VaultNativeSta
     .unwrap_or(VaultNativeStatus::Internal)
 }
 
-/// Renders a canonical linked-TEX extension without disclosing its CBOR to Dart.
-/// # Safety
-/// `input` must remain valid, readable, and unchanged for `len` bytes during
-/// this call, with no concurrent mutation.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_custody_render_tex_account_extension(
-    input: *const u8,
-    len: usize,
-) -> VaultNativeDisplayResult {
-    let _network_entry = crate::network_api::entry();
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        if input.is_null() || len == 0 || len > 1536 {
-            return Err(VaultNativeStatus::InvalidInput);
-        }
-        // SAFETY: Null and bounds were checked above, and the caller contract
-        // keeps this region valid and unchanged without concurrent mutation.
-        display::tex_account_extension_display(unsafe { std::slice::from_raw_parts(input, len) })
-            .map_err(|_| VaultNativeStatus::InvalidInput)
-    }))
-    .unwrap_or(Err(VaultNativeStatus::Internal));
-    match result {
-        Ok(output) if !output.is_empty() && output.len() <= display::MAX_DISPLAY_BYTES => {
-            VaultNativeDisplayResult {
-                status: VaultNativeStatus::Ok,
-                display: into_buffer(output),
-                lifetime_kind: 0,
-                remaining_ms: 0,
-            }
-        }
-        Ok(_) => VaultNativeDisplayResult {
-            status: VaultNativeStatus::ResponseLimit,
-            display: VaultMobileBuffer::empty(),
-            lifetime_kind: 0,
-            remaining_ms: 0,
-        },
-        Err(status) => VaultNativeDisplayResult {
-            status,
-            display: VaultMobileBuffer::empty(),
-            lifetime_kind: 0,
-            remaining_ms: 0,
-        },
-    }
-}
-
-/// Renders one canonical kind-9 pairing envelope for native QR presentation.
+/// Renders one canonical protocol-v1 account map for native QR presentation.
 /// The input is public account data, but remains outside the Dart channel.
 ///
 /// # Safety
 /// `input` must remain valid, readable, and unchanged for `len` bytes during
 /// this call, with no concurrent mutation.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vault_custody_render_pairing_context(
+pub unsafe extern "C" fn vault_custody_render_account(
     input: *const u8,
     len: usize,
 ) -> VaultNativeDisplayResult {
     let _network_entry = crate::network_api::entry();
     let result = catch_unwind(AssertUnwindSafe(|| {
-        if input.is_null() || len == 0 || len > vault_protocol::MAX_ENVELOPE_BYTES {
-            return Err(VaultNativeStatus::InvalidInput);
+        if input.is_null() || len == 0 || len > display::MAX_ACCOUNT_BYTES {
+            return Err(if len > display::MAX_ACCOUNT_BYTES {
+                VaultNativeStatus::ResourceLimit
+            } else {
+                VaultNativeStatus::InvalidInput
+            });
         }
         // SAFETY: Null and bounds were checked above, and the caller contract
         // keeps this region valid and unchanged without concurrent mutation.
-        display::pairing_account_display(unsafe { std::slice::from_raw_parts(input, len) })
-            .map_err(|_| VaultNativeStatus::InvalidInput)
+        display::account_bytes_display(unsafe { std::slice::from_raw_parts(input, len) }).map_err(
+            |error| match error {
+                StableError::WrongNetwork => VaultNativeStatus::NetworkMismatch,
+                StableError::UnsupportedRequest => VaultNativeStatus::UnsupportedRequest,
+                StableError::UnsupportedVersion => VaultNativeStatus::UnsupportedVersion,
+                StableError::InputTooLarge | StableError::TransportLimit => {
+                    VaultNativeStatus::ResourceLimit
+                }
+                _ => VaultNativeStatus::InvalidInput,
+            },
+        )
     }))
     .unwrap_or(Err(VaultNativeStatus::Internal));
     match result {
@@ -864,49 +833,6 @@ pub(super) fn compiled_account_export(
 }
 
 #[cfg(test)]
-fn compiled_paired_account_export(
-    material: &VaultMaterial,
-) -> Result<AccountExport, VaultNativeStatus> {
-    let export = material
-        .paired_account_export()
-        .map_err(|_| VaultNativeStatus::Internal)?;
-    Ok(export)
-}
-
-#[cfg(test)]
-fn compiled_paired_account_export_with_passphrase(
-    material: &VaultMaterial,
-    passphrase: &vault_core::passphrase::NativePassphrase,
-) -> Result<AccountExport, VaultNativeStatus> {
-    let export = material
-        .paired_account_export_with_passphrase(passphrase)
-        .map_err(|_| VaultNativeStatus::Internal)?;
-    Ok(export)
-}
-
-#[cfg(test)]
-pub(super) fn paired_account_envelope(
-    material: &VaultMaterial,
-) -> Result<AccountPairingEnvelopeV1, VaultNativeStatus> {
-    material
-        .account_pairing_envelope(compiled_paired_account_export(material)?)
-        .map_err(|_| VaultNativeStatus::SigningFailed)
-}
-
-#[cfg(test)]
-pub(super) fn paired_account_envelope_with_passphrase(
-    material: &VaultMaterial,
-    passphrase: &vault_core::passphrase::NativePassphrase,
-) -> Result<AccountPairingEnvelopeV1, VaultNativeStatus> {
-    material
-        .account_pairing_envelope_with_passphrase(
-            compiled_paired_account_export_with_passphrase(material, passphrase)?,
-            passphrase,
-        )
-        .map_err(|_| VaultNativeStatus::SigningFailed)
-}
-
-#[cfg(test)]
 fn export_account(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     let material = selected_material(payload)?;
     let export = compiled_account_export(&material)?;
@@ -918,7 +844,7 @@ fn export_account(payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatu
 
 fn begin_review_scan_with_context(
     owner: &mut SessionOwner,
-    account: AccountContext,
+    account: SigningAccountContext,
     profile: SigningProfile,
     viewing_generation: u64,
     now: Instant,
@@ -940,57 +866,6 @@ fn begin_review_scan_with_context(
     Ok((handle, value.lifetime))
 }
 
-fn begin_linked_tex_review_scan_with_context(
-    owner: &mut SessionOwner,
-    account: AccountContext,
-    extension: TexAccountExtension,
-    viewing_generation: u64,
-    now: Instant,
-) -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeStatus> {
-    owner.clear_expired(now);
-    if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
-        return Err(VaultNativeStatus::Pending);
-    }
-    let handle = owner
-        .scan_begin_linked_tex(account, extension, viewing_generation, now)
-        .map(|bytes| VaultNativeToken { bytes })
-        .map_err(|error| match error {
-            StableError::SessionPending => VaultNativeStatus::Pending,
-            _ => VaultNativeStatus::Internal,
-        })?;
-    let SessionState::Scanning(value) = &owner.state else {
-        return Err(VaultNativeStatus::Internal);
-    };
-    Ok((handle, value.lifetime))
-}
-
-/// Opens the distinct complete linked-TEX scan using only locally derived
-/// account context. This native-only entry does not enable a product route.
-#[unsafe(no_mangle)]
-pub extern "C" fn vault_custody_begin_linked_tex_review_scan() -> VaultScanResult {
-    let _network_entry = crate::network_api::entry();
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let snapshot = viewing_api::snapshot()?;
-        viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
-            if !current {
-                return Err(VaultNativeStatus::ViewingStale);
-            }
-            begin_linked_tex_review_scan_with_context(
-                owner,
-                snapshot.identity.legacy_account().clone(),
-                snapshot.identity.tex_extension().clone(),
-                snapshot.generation,
-                Instant::now(),
-            )
-        })?
-    }))
-    .unwrap_or(Err(VaultNativeStatus::Internal));
-    match result {
-        Ok((handle, lifetime)) => VaultScanResult::success(handle, lifetime),
-        Err(status) => VaultScanResult::failure(status),
-    }
-}
-
 /// Adopts a vault-derived viewing context in the shared scan/review owner.
 /// This performs no approval or signing. The trusted native caller must enforce
 /// protected retrieval and exact-owner transfer/cleanup before exposing a handle.
@@ -1005,7 +880,7 @@ pub extern "C" fn vault_custody_begin_review_scan() -> VaultScanResult {
             }
             begin_review_scan_with_context(
                 owner,
-                snapshot.identity.legacy_account().clone(),
+                snapshot.identity.signing_account().clone(),
                 SigningProfile::Ordinary,
                 snapshot.generation,
                 Instant::now(),
@@ -1032,7 +907,7 @@ pub extern "C" fn vault_custody_begin_multiple_recipient_review_scan() -> VaultS
             }
             begin_review_scan_with_context(
                 owner,
-                snapshot.identity.legacy_account().clone(),
+                snapshot.identity.signing_account().clone(),
                 SigningProfile::MultipleRecipientV1,
                 snapshot.generation,
                 Instant::now(),
@@ -1059,7 +934,7 @@ pub extern "C" fn vault_custody_begin_independent_batch_review_scan() -> VaultSc
             }
             begin_review_scan_with_context(
                 owner,
-                snapshot.identity.legacy_account().clone(),
+                snapshot.identity.signing_account().clone(),
                 SigningProfile::IndependentTransactionBatchV1,
                 snapshot.generation,
                 Instant::now(),
@@ -1083,30 +958,8 @@ fn begin_review_scan(
     let identity = selected_material(payload)?
         .into_process_viewing_identity()
         .map_err(|_| VaultNativeStatus::Internal)?;
-    begin_review_scan_with_context(owner, identity.legacy_account().clone(), profile, 0, now)
+    begin_review_scan_with_context(owner, identity.signing_account().clone(), profile, 0, now)
         .map(|(handle, _)| handle)
-}
-
-#[cfg(test)]
-fn begin_linked_tex_review_scan(
-    owner: &mut SessionOwner,
-    payload: &[u8],
-    now: Instant,
-) -> Result<VaultNativeToken, VaultNativeStatus> {
-    if !matches!(owner.state, SessionState::Idle) || has_draft(now) {
-        return Err(VaultNativeStatus::Pending);
-    }
-    let identity = selected_material(payload)?
-        .into_process_viewing_identity()
-        .map_err(|_| VaultNativeStatus::Internal)?;
-    begin_linked_tex_review_scan_with_context(
-        owner,
-        identity.legacy_account().clone(),
-        identity.tex_extension().clone(),
-        0,
-        now,
-    )
-    .map(|(handle, _)| handle)
 }
 
 /// Validates canonical custody before deriving the native-selected transaction
@@ -1296,7 +1149,10 @@ mod tests {
             .unwrap();
 
         let encoded = export_account(payload.as_slice()).unwrap();
-        let Message::AccountExport(export) = Message::decode(encoded.as_slice()).unwrap() else {
+        let Message::AccountExport(export) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), encoded.as_slice())
+                .unwrap()
+        else {
             panic!("expected account export")
         };
         assert_eq!(export.network, selected_network());
@@ -1337,7 +1193,9 @@ mod tests {
             let exported = crate::export_api::export_for_test(1);
             assert_eq!(exported.status, VaultNativeStatus::Ok);
             let encoded = std::slice::from_raw_parts(exported.response.data, exported.response.len);
-            let Message::AccountExport(account) = Message::decode(encoded).unwrap() else {
+            let Message::AccountExport(account) =
+                Message::decode_for_ur_type(UrMessageType::Account.as_str(), encoded).unwrap()
+            else {
                 panic!("selected viewing account")
             };
             assert_eq!(account.network, selected_network());
@@ -1400,6 +1258,7 @@ mod tests {
         }
     }
 
+    #[cfg(any())]
     #[test]
     fn linked_tex_protected_scan_uses_selected_network_and_cannot_replace_an_owner() {
         let _global = crate::global_c_abi_test_guard();
@@ -1445,6 +1304,7 @@ mod tests {
         owner.cancel_handle(current.bytes, now).unwrap();
     }
 
+    #[cfg(any())]
     #[test]
     fn linked_tex_reveal_and_render_preserve_the_ordinary_record_on_selected_network() {
         let _global = crate::global_c_abi_test_guard();
@@ -1511,6 +1371,7 @@ mod tests {
         }
     }
 
+    #[cfg(any())]
     #[test]
     fn one_pairing_qr_carries_the_exact_unified_viewing_context() {
         let _global = crate::global_c_abi_test_guard();
@@ -1592,7 +1453,11 @@ mod tests {
         .unwrap();
         assert_ne!(token.bytes, [0; HANDLE_BYTES]);
         assert!(matches!(owner.state, SessionState::Scanning(_)));
-        let request = Message::decode(&crate::tests::selected_vault_wires().1).unwrap();
+        let request = Message::decode_for_ur_type(
+            UrMessageType::SignRequest.as_str(),
+            &crate::tests::selected_vault_wires().1,
+        )
+        .unwrap();
         let mut encoder = vault_protocol::UrFragmentEncoder::new(&request, 250).unwrap();
         for _ in 0..encoder.fragment_count() {
             owner
@@ -1706,9 +1571,10 @@ mod tests {
         )
         .unwrap();
         let request = if selected_network() == NetworkId::Testnet {
-            Message::decode(include_bytes!(
-                "../test-fixtures/multiple-recipient-native-vault/request.cbor"
-            ))
+            Message::decode_for_ur_type(
+                UrMessageType::SignRequest.as_str(),
+                include_bytes!("../test-fixtures/multiple-recipient-native-vault/request.cbor"),
+            )
             .unwrap()
         } else {
             let material = VaultMaterial::from_protected_payload(payload.as_slice()).unwrap();
@@ -1831,9 +1697,10 @@ mod tests {
         scanning
             .lifetime
             .set_deadline_for_test(now + SESSION_TIMEOUT);
-        let request = Message::decode(include_bytes!(
-            "../../../fixtures/native-vault/request.cbor"
-        ))
+        let request = Message::decode_for_ur_type(
+            UrMessageType::SignRequest.as_str(),
+            include_bytes!("../../../fixtures/native-vault/request.cbor"),
+        )
         .unwrap();
         let mut encoder = vault_protocol::UrFragmentEncoder::new(&request, 250).unwrap();
         assert!(encoder.fragment_count() > 1);

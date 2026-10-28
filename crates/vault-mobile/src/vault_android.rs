@@ -187,6 +187,15 @@ impl Drop for NativeReviewBuffer {
     }
 }
 
+struct NativeIndependentBatchReviewBuffer(VaultIndependentBatchReviewResult);
+impl Drop for NativeIndependentBatchReviewBuffer {
+    fn drop(&mut self) {
+        let buffer = std::mem::replace(&mut self.0.review_json, VaultMobileBuffer::empty());
+        // SAFETY: The native review entry point allocated this buffer once.
+        unsafe { vault_mobile_free(buffer) };
+    }
+}
+
 struct NativeDisplayBuffer(VaultNativeDisplayResult);
 impl Drop for NativeDisplayBuffer {
     fn drop(&mut self) {
@@ -665,6 +674,28 @@ fn append_spend_binding(output: &mut Vec<u8>, binding: &VaultSpendBinding) {
     output.extend_from_slice(&binding.shielded_sighash);
 }
 
+fn independent_batch_binding(bytes: &[u8]) -> Result<VaultNativeBatchBinding, VaultNativeStatus> {
+    if bytes.len() != 3 * HANDLE_BYTES {
+        return Err(VaultNativeStatus::InvalidInput);
+    }
+    let chunk = |offset| {
+        bytes[offset..offset + HANDLE_BYTES]
+            .try_into()
+            .map_err(|_| VaultNativeStatus::InvalidInput)
+    };
+    Ok(VaultNativeBatchBinding {
+        handle: VaultNativeToken { bytes: chunk(0)? },
+        batch_digest: chunk(32)?,
+        review_hash: chunk(64)?,
+    })
+}
+
+fn append_independent_batch_binding(output: &mut Vec<u8>, binding: &VaultNativeBatchBinding) {
+    output.extend_from_slice(&binding.handle.bytes);
+    output.extend_from_slice(&binding.batch_digest);
+    output.extend_from_slice(&binding.review_hash);
+}
+
 fn address_bytes(
     env: &JNIEnv<'_>,
     array: &JByteArray<'_>,
@@ -770,6 +801,38 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanAdoptRou
         // SAFETY: The bounded zeroizing copy remains immutable through return.
         round_scan_packet(&env, unsafe {
             vault_unified_scan_adopt_round(neutral, fragment.as_ptr(), fragment.len())
+        })
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanAdoptSpend<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    neutral: JByteArray<'local>,
+    fragment: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let neutral = match native_token(&env, &neutral) {
+            Ok(value) => value,
+            Err(status) => return spend_scan_packet(&env, VaultSpendScanResult::failure(status)),
+        };
+        let Ok(length) = env.get_array_length(&fragment) else {
+            return ptr::null_mut();
+        };
+        if length <= 0 || length as usize > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+            // SAFETY: Invalid bounds are rejected before the null region is read.
+            return spend_scan_packet(&env, unsafe {
+                vault_unified_scan_adopt_spend(neutral, ptr::null(), length.max(0) as usize)
+            });
+        }
+        let Ok(fragment) = env.convert_byte_array(&fragment).map(Zeroizing::new) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: The bounded zeroizing copy remains immutable through return.
+        spend_scan_packet(&env, unsafe {
+            vault_unified_scan_adopt_spend(neutral, fragment.as_ptr(), fragment.len())
         })
     }))
     .unwrap_or(ptr::null_mut())
@@ -1230,118 +1293,6 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendRequestProfile
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultLinkedTexReview<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    handle: JByteArray<'local>,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        let Ok(handle) = native_token(&env, &handle) else {
-            return ptr::null_mut();
-        };
-        let result = vault_custody_linked_tex_review(handle);
-        let accepted = result.status == VaultNativeStatus::Ok;
-        let packet = buffer_packet(&env, result);
-        if packet.is_null() && accepted {
-            let _ = vault_native_cancel_handle(handle);
-        }
-        packet
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultTransparentOperationReview<
-    'local,
->(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    handle: JByteArray<'local>,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        let Ok(handle) = native_token(&env, &handle) else {
-            return ptr::null_mut();
-        };
-        let result = vault_custody_transparent_operation_review(handle);
-        let accepted = result.status == VaultNativeStatus::Ok;
-        let packet = buffer_packet(&env, result);
-        if packet.is_null() && accepted {
-            let _ = vault_native_cancel_handle(handle);
-        }
-        packet
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultLinkedTexFinish<'local>(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    lease: JByteArray<'local>,
-    payload: JByteBuffer<'local>,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        let Ok(lease) = native_token(&env, &lease) else {
-            return ptr::null_mut();
-        };
-        if vault_request_profile(lease) != 2 {
-            return native_packet(&env, VaultNativeStatus::InvalidLease, &[])
-                .unwrap_or(ptr::null_mut());
-        }
-        let result = match direct_payload(&env, &payload) {
-            // SAFETY: Native custody owns and clears the borrowed record.
-            Ok(payload) => unsafe { vault_native_finish(lease, payload.as_ptr(), payload.len()) },
-            Err(status) => {
-                let _ = vault_native_abort(lease, 3);
-                VaultNativeFinishResult::failure(status)
-            }
-        };
-        let accepted = result.status == VaultNativeStatus::Ok;
-        let packet = buffer_packet(&env, result);
-        if packet.is_null() && accepted {
-            let _ = vault_native_abort(lease, 3);
-        }
-        packet
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultTransparentOperationFinish<
-    'local,
->(
-    env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    lease: JByteArray<'local>,
-    payload: JByteBuffer<'local>,
-) -> jbyteArray {
-    catch_unwind(AssertUnwindSafe(|| {
-        let Ok(lease) = native_token(&env, &lease) else {
-            return ptr::null_mut();
-        };
-        if vault_request_profile(lease) != 3 {
-            return native_packet(&env, VaultNativeStatus::InvalidLease, &[])
-                .unwrap_or(ptr::null_mut());
-        }
-        let result = match direct_payload(&env, &payload) {
-            // SAFETY: Native custody owns and clears the borrowed record.
-            Ok(payload) => unsafe { vault_native_finish(lease, payload.as_ptr(), payload.len()) },
-            Err(status) => {
-                let _ = vault_native_abort(lease, 3);
-                VaultNativeFinishResult::failure(status)
-            }
-        };
-        let accepted = result.status == VaultNativeStatus::Ok;
-        let packet = buffer_packet(&env, result);
-        if packet.is_null() && accepted {
-            let _ = vault_native_abort(lease, 3);
-        }
-        packet
-    }))
-    .unwrap_or(ptr::null_mut())
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultSpendReview<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
@@ -1379,6 +1330,43 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultSpendReview<'l
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultIndependentBatchReview<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    handle: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(handle) = native_token(&env, &handle) else {
+            return ptr::null_mut();
+        };
+        let result =
+            NativeIndependentBatchReviewBuffer(vault_custody_independent_batch_review(handle));
+        let mut output = Zeroizing::new(Vec::new());
+        if result.0.status == VaultNativeStatus::Ok {
+            if result.0.review_json.data.is_null()
+                || result.0.review_json.len == 0
+                || result.0.review_json.len > 128 * 1024
+            {
+                let _ = vault_native_cancel_handle(result.0.binding.handle);
+                return ptr::null_mut();
+            }
+            append_independent_batch_binding(&mut output, &result.0.binding);
+            // SAFETY: The guarded result owns this allocation until return.
+            output.extend_from_slice(unsafe {
+                std::slice::from_raw_parts(result.0.review_json.data, result.0.review_json.len)
+            });
+        }
+        native_packet(&env, result.0.status, &output).unwrap_or_else(|_| {
+            if result.0.status == VaultNativeStatus::Ok {
+                let _ = vault_native_cancel_handle(result.0.binding.handle);
+            }
+            ptr::null_mut()
+        })
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendBegin<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
@@ -1396,6 +1384,31 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendBegin<'local>(
         native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
             if result.status == VaultNativeStatus::Ok {
                 let _ = vault_spend_abort(result.lease);
+            }
+            ptr::null_mut()
+        })
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendBeginIndependentBatch<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    binding: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let bytes = match fixed_bytes::<96>(&env, &binding) {
+            Ok(bytes) => bytes,
+            Err(status) => return native_packet(&env, status, &[]).unwrap_or(ptr::null_mut()),
+        };
+        let result = match independent_batch_binding(&bytes) {
+            Ok(binding) => vault_native_begin_independent_batch(binding),
+            Err(status) => VaultNativeLeaseResult::failure(status),
+        };
+        native_packet(&env, result.status, &result.lease.bytes).unwrap_or_else(|_| {
+            if result.status == VaultNativeStatus::Ok {
+                let _ = vault_native_abort(result.lease, 3);
             }
             ptr::null_mut()
         })
@@ -1442,6 +1455,30 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultSpendFinish<'l
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultIndependentBatchFinish<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    lease: JByteArray<'local>,
+    payload: JByteBuffer<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(lease) = native_token(&env, &lease) else {
+            return ptr::null_mut();
+        };
+        let result = match direct_payload(&env, &payload) {
+            // SAFETY: Native custody owns and clears the borrowed record.
+            Ok(payload) => unsafe { vault_native_finish(lease, payload.as_ptr(), payload.len()) },
+            Err(status) => {
+                let _ = vault_native_abort(lease, 3);
+                VaultNativeFinishResult::failure(status)
+            }
+        };
+        buffer_packet(&env, result)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendRenderResponse<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
@@ -1456,8 +1493,12 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendRenderResponse
             return ptr::null_mut();
         };
         if length <= 0 || length as usize > vault_protocol::MAX_ENVELOPE_BYTES {
-            return native_packet(&env, VaultNativeStatus::InvalidInput, &[])
-                .unwrap_or(ptr::null_mut());
+            let status = if length <= 0 {
+                VaultNativeStatus::InvalidInput
+            } else {
+                VaultNativeStatus::ResponseLimit
+            };
+            return native_packet(&env, status, &[]).unwrap_or(ptr::null_mut());
         }
         let Ok(response) = env.convert_byte_array(&response) else {
             return ptr::null_mut();
@@ -1479,6 +1520,47 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_spendRenderResponse
             &[]
         };
         native_packet(&env, result.0.status, bytes).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_renderNativeResponse<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    lease: JByteArray<'local>,
+    response: JByteArray<'local>,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(lease) = native_token(&env, &lease) else {
+            return ptr::null_mut();
+        };
+        let Ok(length) = env.get_array_length(&response) else {
+            return ptr::null_mut();
+        };
+        if length <= 0 || length as usize > vault_protocol::MAX_ENVELOPE_BYTES {
+            let status = if length <= 0 {
+                VaultNativeStatus::InvalidInput
+            } else {
+                VaultNativeStatus::ResponseLimit
+            };
+            return display_packet(
+                &env,
+                VaultNativeDisplayResult {
+                    status,
+                    display: VaultMobileBuffer::empty(),
+                    lifetime_kind: 0,
+                    remaining_ms: 0,
+                },
+            );
+        }
+        let Ok(response) = env.convert_byte_array(&response).map(Zeroizing::new) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: The bounded owned response stays immutable through the call.
+        display_packet(&env, unsafe {
+            vault_native_render_response(lease, response.as_ptr(), response.len())
+        })
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -2057,25 +2139,62 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportCancel<'
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRenderPairingContext<'local>(
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_urMessageType<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
-    pairing: JByteArray<'local>,
+    fragment: JByteArray<'local>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(length) = env.get_array_length(&fragment) else {
+            return vault_protocol::UrMessageType::Unknown as jint;
+        };
+        if length <= 0 || length as usize > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+            return vault_protocol::UrMessageType::Unknown as jint;
+        }
+        let Ok(fragment) = env.convert_byte_array(&fragment) else {
+            return vault_protocol::UrMessageType::Unknown as jint;
+        };
+        let Ok(fragment) = std::str::from_utf8(&fragment) else {
+            return vault_protocol::UrMessageType::Unknown as jint;
+        };
+        // SAFETY: The owned UTF-8 fragment remains live for this synchronous call.
+        unsafe { vault_ur_message_type(fragment.as_ptr(), fragment.len()) as jint }
+    }))
+    .unwrap_or(vault_protocol::UrMessageType::Unknown as jint)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRenderAccount<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    account: JByteArray<'local>,
 ) -> jbyteArray {
     catch_unwind(AssertUnwindSafe(|| {
-        let Ok(length) = env.get_array_length(&pairing) else {
+        let Ok(length) = env.get_array_length(&account) else {
             return ptr::null_mut();
         };
-        if length <= 0 || length as usize > vault_protocol::MAX_ENVELOPE_BYTES {
-            return native_packet(&env, VaultNativeStatus::InvalidInput, &[])
-                .unwrap_or(ptr::null_mut());
+        if length <= 0 || length as usize > display::MAX_ACCOUNT_BYTES {
+            let status = if length <= 0 {
+                VaultNativeStatus::InvalidInput
+            } else {
+                VaultNativeStatus::ResourceLimit
+            };
+            return display_packet(
+                &env,
+                VaultNativeDisplayResult {
+                    status,
+                    display: VaultMobileBuffer::empty(),
+                    lifetime_kind: 0,
+                    remaining_ms: 0,
+                },
+            );
         }
-        let Ok(pairing) = env.convert_byte_array(&pairing).map(Zeroizing::new) else {
+        let Ok(account) = env.convert_byte_array(&account).map(Zeroizing::new) else {
             return ptr::null_mut();
         };
-        // SAFETY: The owned pairing bytes remain live through the native call.
+        // SAFETY: The owned account bytes remain live through the native call.
         display_packet(&env, unsafe {
-            vault_custody_render_pairing_context(pairing.as_ptr(), pairing.len())
+            vault_custody_render_account(account.as_ptr(), account.len())
         })
     }))
     .unwrap_or(ptr::null_mut())

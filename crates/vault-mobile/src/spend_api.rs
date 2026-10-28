@@ -59,8 +59,7 @@ pub(super) struct SpendPreflightSession {
 
 pub(super) enum SpendPreflightRequest {
     Legacy(PreflightedSpendV2),
-    LinkedTex(Box<vault_core::linked_tex::PreflightedLinkedTexRequest>),
-    TransparentOperation(Box<vault_core::transparent_operation::PreflightedTransparentOperation>),
+    IndependentBatch(vault_protocol::IndependentBatchRequest),
 }
 
 pub(super) struct SpendClaimSession {
@@ -164,8 +163,15 @@ pub struct VaultSpendReviewResult {
     pub review_json: VaultMobileBuffer,
 }
 
+#[repr(C)]
+pub struct VaultIndependentBatchReviewResult {
+    pub status: VaultNativeStatus,
+    pub binding: VaultNativeBatchBinding,
+    pub review_json: VaultMobileBuffer,
+}
+
 impl VaultSpendScanResult {
-    fn failure(status: VaultNativeStatus) -> Self {
+    pub(super) fn failure(status: VaultNativeStatus) -> Self {
         Self {
             status,
             handle: VaultNativeToken { bytes: [0; 32] },
@@ -175,11 +181,58 @@ impl VaultSpendScanResult {
     }
 }
 
+/// Transfers the exact neutral camera owner into the shared sign/batch
+/// receiver without refreshing its QR lifetime or changing the selected
+/// viewing identity. The caller holds viewing before session, matching the
+/// unified-scan lock order.
+pub(super) fn adopt_unified_locked(
+    viewing: &mut viewing_api::ViewingOwner,
+    owner: &mut SessionOwner,
+    neutral: VaultNativeToken,
+    now: Instant,
+) -> Result<VaultNativeToken, VaultNativeStatus> {
+    unified_scan_api::validate_transfer_locked(viewing, owner, neutral, now)?;
+    let SessionState::UnifiedScan(current) = &owner.state else {
+        unreachable!("validated unified scan owner")
+    };
+    let handle = unified_scan_api::fresh_handle_distinct_from(&[neutral.bytes])?;
+    let opened_at = current.opened_at;
+    let lifetime = current.lifetime;
+    let reassembler = if lifetime.deadline().is_some() {
+        UrReassembler::new_requests()
+    } else {
+        UrReassembler::new_untimed_requests()
+    };
+    let transferred = unified_scan_api::take_transfer_locked(owner, neutral);
+    debug_assert_eq!(transferred.opened_at, opened_at);
+    owner.state = SessionState::SpendScanning(SpendScanningSession {
+        handle,
+        opened_at,
+        lifetime,
+        reassembler,
+    });
+    Ok(VaultNativeToken { bytes: handle })
+}
+
 impl VaultSpendReviewResult {
     fn failure(status: VaultNativeStatus) -> Self {
         Self {
             status,
             binding: empty_binding(),
+            review_json: VaultMobileBuffer::empty(),
+        }
+    }
+}
+
+impl VaultIndependentBatchReviewResult {
+    fn failure(status: VaultNativeStatus) -> Self {
+        Self {
+            status,
+            binding: VaultNativeBatchBinding {
+                handle: VaultNativeToken { bytes: [0; 32] },
+                batch_digest: [0; 32],
+                review_hash: [0; 32],
+            },
             review_json: VaultMobileBuffer::empty(),
         }
     }
@@ -222,6 +275,29 @@ pub(super) fn active_handle(state: &SessionState) -> Option<[u8; HANDLE_BYTES]> 
         SessionState::SpendReviewing(value) => Some(value.handle),
         SessionState::SpendAuthorizing(value) => Some(value.handle),
         SessionState::SpendResponded(value) => Some(value.handle),
+        _ => None,
+    }
+}
+
+/// Returns a route only after typed reassembly has produced an exact request.
+/// The family is deliberately unknown while the shared camera is scanning.
+pub(super) fn request_profile(state: &SessionState, token: &[u8; HANDLE_BYTES]) -> Option<u32> {
+    match state {
+        SessionState::SpendAwaitingCameraStop(value) | SessionState::SpendAwaitingReview(value)
+            if value.handle == *token =>
+        {
+            Some(match value.request {
+                SpendPreflightRequest::Legacy(_) => 1,
+                SpendPreflightRequest::IndependentBatch(_) => 4,
+            })
+        }
+        SessionState::SpendReviewAuthenticating(value) if value.handle == *token => {
+            Some(value.profile)
+        }
+        SessionState::SpendReviewing(value) if value.handle == *token => Some(1),
+        SessionState::SpendAuthorizing(value) if value.operation.matches_lease(token) => Some(1),
+        SessionState::SpendSigning(value) if *value.lease == *token => Some(1),
+        SessionState::SpendResponded(value) if *value.lease == *token => Some(1),
         _ => None,
     }
 }
@@ -307,7 +383,17 @@ pub(super) fn phase_snapshot(
             value.lifetime.kind(),
             value.lifetime.remaining_ms_at(now),
         ),
-        _ => return native_api::linked_tex_phase_snapshot(state, token, now),
+        SessionState::Reviewing(value)
+            if matches!(value.request, PendingRequest::IndependentBatch(_)) =>
+        {
+            (
+                value.handle == *token,
+                5,
+                value.lifetime.kind(),
+                value.lifetime.remaining_ms_at(now),
+            )
+        }
+        _ => return native_api::independent_batch_phase_snapshot(state, token, now),
     };
     if !matches {
         return None;
@@ -1983,9 +2069,9 @@ pub extern "C" fn vault_spend_scan_begin() -> VaultSpendScanResult {
             let opened_at = Instant::now();
             let lifetime = qr_lifetime::QrLifetime::capture_at(opened_at, SCAN_TIMEOUT)?;
             let reassembler = if lifetime.deadline().is_some() {
-                UrReassembler::new()
+                UrReassembler::new_requests()
             } else {
-                UrReassembler::new_untimed()
+                UrReassembler::new_untimed_requests()
             };
             owner.state = SessionState::SpendScanning(SpendScanningSession {
                 handle,
@@ -2011,11 +2097,12 @@ pub extern "C" fn vault_spend_scan_begin() -> VaultSpendScanResult {
 fn scan_transport_failure(error: vault_protocol::Error) -> VaultNativeStatus {
     use vault_protocol::Error as E;
     match error {
-        E::PcztTooLarge(_)
+        E::UnsupportedVersion(_) => VaultNativeStatus::UnsupportedVersion,
+        E::UnsupportedMessageKind(_) | E::InvalidUrType => VaultNativeStatus::UnsupportedRequest,
+        E::ResourceLimit
+        | E::PcztTooLarge(_)
         | E::EnvelopeTooLarge(_)
-        | E::AccountPairingEnvelopeTooLarge(_)
         | E::IndependentBatchPcztBytes(_)
-        | E::LinkedTexPcztBytes(_)
         | E::UrFragmentTooLarge(_)
         | E::UniqueFragmentLimit
         | E::IngestAttemptLimit
@@ -2033,39 +2120,6 @@ fn scan_transport_failure(error: vault_protocol::Error) -> VaultNativeStatus {
             VaultNativeStatus::ResourceLimit
         }
         E::SessionTimedOut => VaultNativeStatus::Expired,
-        _ => VaultNativeStatus::InvalidInput,
-    }
-}
-
-pub(super) fn transparent_operation_preflight_failure(
-    error: &vault_core::transparent_operation::OperationError,
-) -> Option<VaultNativeStatus> {
-    use vault_core::{spend_v2::SpendError as S, transparent_operation::OperationError as O};
-    match error {
-        O::Validation(
-            S::ResourceBytes(_)
-            | S::ResourceCollections
-            | S::ResourceActions
-            | S::ResourceSignatures
-            | S::ResourceReviewItems
-            | S::ResourceReviewBytes,
-        ) => Some(VaultNativeStatus::ResourceLimit),
-        O::Validation(S::UnsupportedSapling) => Some(VaultNativeStatus::UnsupportedSapling),
-        O::Validation(S::ConsensusBranchExpiry) => Some(VaultNativeStatus::ConsensusBranchExpiry),
-        _ => None,
-    }
-}
-
-fn linked_tex_preflight_failure(
-    error: &vault_core::linked_tex::LinkedTexError,
-) -> VaultNativeStatus {
-    match error {
-        vault_core::linked_tex::LinkedTexError::Pczt(vault_core::Error::ConsensusBranchExpiry) => {
-            VaultNativeStatus::ConsensusBranchExpiry
-        }
-        vault_core::linked_tex::LinkedTexError::Pczt(vault_core::Error::UnsupportedSapling) => {
-            VaultNativeStatus::UnsupportedSapling
-        }
         _ => VaultNativeStatus::InvalidInput,
     }
 }
@@ -2127,6 +2181,13 @@ pub unsafe extern "C" fn vault_spend_scan_frame(
             let fragment =
                 std::str::from_utf8(unsafe { std::slice::from_raw_parts(fragment, len) })
                     .map_err(|_| VaultNativeStatus::InvalidInput)?;
+            if !matches!(
+                vault_protocol::ur_message_type(fragment),
+                vault_protocol::UrMessageType::SignRequest
+                    | vault_protocol::UrMessageType::BatchRequest
+            ) {
+                return Err(VaultNativeStatus::UnsupportedRequest);
+            }
             let elapsed = now.saturating_duration_since(session.opened_at);
             match session.reassembler.receive(fragment, elapsed) {
                 Ok(ReceiveStatus::Incomplete {
@@ -2165,58 +2226,19 @@ pub unsafe extern "C" fn vault_spend_scan_frame(
                     });
                     Ok((VaultNativeStatus::Ok, 0, 0))
                 }
-                Ok(ReceiveStatus::Complete(Message::LinkedTexRequest(request))) => {
+                Ok(ReceiveStatus::Complete(Message::IndependentBatchRequest(request))) => {
                     if request.network != selected_network() {
                         return Err(VaultNativeStatus::NetworkMismatch);
                     }
-                    let request = vault_core::linked_tex::preflight_linked_tex_request(
-                        Policy::exact(
-                            selected_network(),
-                            crate::branch_admission::branch_for_pczts([
-                                request.funding.pczt(),
-                                request.payment.pczt(),
-                            ])
-                            .map_err(crate::branch_admission::failure)?,
-                        ),
-                        *request,
-                    )
-                    .map_err(|error| linked_tex_preflight_failure(&error))?;
                     owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
                         handle: handle.bytes,
                         opened_at: now,
-                        lifetime: session.lifetime.bounded_phase(REVIEW_TIMEOUT)?,
-                        request: SpendPreflightRequest::LinkedTex(Box::new(request)),
+                        lifetime: session.lifetime.fresh_phase(REVIEW_TIMEOUT)?,
+                        request: SpendPreflightRequest::IndependentBatch(request),
                     });
                     Ok((VaultNativeStatus::Ok, 0, 0))
                 }
-                Ok(ReceiveStatus::Complete(Message::TransparentOperationRequest(request))) => {
-                    if request.network != selected_network() {
-                        return Err(VaultNativeStatus::NetworkMismatch);
-                    }
-                    let request =
-                        vault_core::transparent_operation::preflight_transparent_operation(
-                            SpendPolicyV2::provisional_exact(
-                                selected_network(),
-                                crate::branch_admission::branch_for_pczts(
-                                    request.transactions.iter().map(|tx| tx.pczt()),
-                                )
-                                .map_err(crate::branch_admission::failure)?,
-                            ),
-                            *request,
-                        )
-                        .map_err(|error| {
-                            transparent_operation_preflight_failure(&error)
-                                .unwrap_or(VaultNativeStatus::InvalidInput)
-                        })?;
-                    owner.state = SessionState::SpendAwaitingCameraStop(SpendPreflightSession {
-                        handle: handle.bytes,
-                        opened_at: now,
-                        lifetime: session.lifetime.bounded_phase(REVIEW_TIMEOUT)?,
-                        request: SpendPreflightRequest::TransparentOperation(Box::new(request)),
-                    });
-                    Ok((VaultNativeStatus::Ok, 0, 0))
-                }
-                Ok(ReceiveStatus::Complete(_)) => Err(VaultNativeStatus::InvalidInput),
+                Ok(ReceiveStatus::Complete(_)) => Err(VaultNativeStatus::UnsupportedRequest),
                 Err(error) => Err(scan_transport_failure(error)),
             }
         })?
@@ -2257,9 +2279,8 @@ pub extern "C" fn vault_spend_camera_stopped(handle: VaultNativeToken) -> VaultN
             value.opened_at = now;
             value.lifetime = match &value.request {
                 SpendPreflightRequest::Legacy(_) => value.lifetime.fresh_phase(REVIEW_TIMEOUT),
-                SpendPreflightRequest::LinkedTex(_)
-                | SpendPreflightRequest::TransparentOperation(_) => {
-                    value.lifetime.bounded_phase(REVIEW_TIMEOUT)
+                SpendPreflightRequest::IndependentBatch(_) => {
+                    value.lifetime.fresh_phase(REVIEW_TIMEOUT)
                 }
             }
             .unwrap_or(value.lifetime);
@@ -2286,12 +2307,6 @@ fn validate_review(
         if value.handle != handle.bytes {
             return Err(VaultNativeStatus::InvalidHandle);
         }
-        if matches!(
-            value.request,
-            SpendPreflightRequest::LinkedTex(_) | SpendPreflightRequest::TransparentOperation(_)
-        ) {
-            return Err(VaultNativeStatus::BindingMismatch);
-        }
         let lifetime = value.lifetime;
         let SessionState::SpendAwaitingReview(value) = std::mem::replace(
             &mut owner.state,
@@ -2315,21 +2330,16 @@ fn validate_review(
     };
     let result = match request {
         SpendPreflightRequest::Legacy(request) => {
-            let commitment = request.account_commitment();
-            let account = if commitment == snapshot.identity.paired_account().account_commitment() {
-                snapshot.identity.paired_account()
-            } else if commitment == snapshot.identity.legacy_account().account_commitment() {
-                snapshot.identity.legacy_account()
-            } else {
+            let account = snapshot.identity.signing_account().account_context();
+            if request.account_commitment() != account.account_commitment() {
                 let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
                 return Err(VaultNativeStatus::SigningFailed);
-            };
+            }
             request
                 .validate(account)
                 .map_err(|_| VaultNativeStatus::SigningFailed)
         }
-        SpendPreflightRequest::LinkedTex(_) => Err(VaultNativeStatus::BindingMismatch),
-        SpendPreflightRequest::TransparentOperation(_) => Err(VaultNativeStatus::BindingMismatch),
+        SpendPreflightRequest::IndependentBatch(_) => Err(VaultNativeStatus::BindingMismatch),
     };
     let validated = match result {
         Ok(value) => value,
@@ -2343,6 +2353,18 @@ fn validate_review(
             let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
         })?;
     let binding = binding(handle.bytes, &validated);
+    let projected_frames =
+        match display::spend_response_fragment_count(&binding, validated.required_signatures()) {
+            Ok(value) => value,
+            Err(_) => {
+                let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
+                return Err(VaultNativeStatus::ResourceLimit);
+            }
+        };
+    if projected_frames > display::MAX_SPEND_RESPONSE_FRAMES {
+        let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
+        return Err(VaultNativeStatus::ResourceLimit);
+    }
     let review_json = match encode_review_json(validated.review(), &binding.review_hash) {
         Ok(value) => value,
         Err(status) => {
@@ -2380,6 +2402,136 @@ fn validate_review(
         Ok(())
     })??;
     Ok((binding, review_json))
+}
+
+fn validate_independent_batch_review(
+    handle: VaultNativeToken,
+) -> Result<(VaultNativeBatchBinding, Vec<u8>), VaultNativeStatus> {
+    let (request, lifetime) = native_api::with_owner(|owner| {
+        let now = Instant::now();
+        if is_expired(&owner.state, now) {
+            owner.state = SessionState::Idle;
+            return Err(VaultNativeStatus::Expired);
+        }
+        let SessionState::SpendAwaitingReview(value) = &owner.state else {
+            return Err(VaultNativeStatus::InvalidHandle);
+        };
+        if value.handle != handle.bytes
+            || !matches!(value.request, SpendPreflightRequest::IndependentBatch(_))
+        {
+            return Err(VaultNativeStatus::InvalidHandle);
+        }
+        let lifetime = value.lifetime;
+        let SessionState::SpendAwaitingReview(value) = std::mem::replace(
+            &mut owner.state,
+            SessionState::SpendReviewAuthenticating(SpendClaimSession {
+                handle: handle.bytes,
+                lifetime,
+                action_deadline: lifetime.bounded_action_deadline(AUTH_TIMEOUT)?,
+                profile: 4,
+            }),
+        ) else {
+            unreachable!()
+        };
+        let SpendPreflightRequest::IndependentBatch(request) = value.request else {
+            unreachable!()
+        };
+        Ok((request, lifetime))
+    })??;
+
+    let snapshot = viewing_api::snapshot().inspect_err(|_| {
+        let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
+    })?;
+    let policy = IndependentBatchPolicy::exact(
+        selected_network(),
+        crate::branch_admission::branch_for_pczts(request.items.iter().map(|item| item.pczt()))
+            .map_err(crate::branch_admission::failure)?,
+    );
+    let validated =
+        validate_independent_batch_request(policy, &request, snapshot.identity.signing_account())
+            .map_err(independent_batch_validation_failure)
+            .map_err(|error| match error {
+                StableError::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
+                StableError::UnsupportedAddress => VaultNativeStatus::UnsupportedSapling,
+                _ => VaultNativeStatus::InvalidInput,
+            })
+            .inspect_err(|_| {
+                let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
+            })?;
+    let projected_response = validated
+        .response_projection(400)
+        .map_err(|_| VaultNativeStatus::ResourceLimit)
+        .inspect_err(|_| {
+            let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
+        })?;
+    if projected_response.fragment_count() > display::MAX_SPEND_RESPONSE_FRAMES {
+        let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
+        return Err(VaultNativeStatus::ResourceLimit);
+    }
+    let binding = VaultNativeBatchBinding {
+        handle,
+        batch_digest: *validated.batch_digest().as_bytes(),
+        review_hash: *validated.review_hash(),
+    };
+    let review_lifetime = lifetime.fresh_phase(REVIEW_TIMEOUT).inspect_err(|_| {
+        let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
+    })?;
+    let review_json = serialize_json(&IndependentBatchReviewResponse {
+        ok: true,
+        handle: hex::encode(handle.bytes),
+        profile: "independent_transaction_batch_v1",
+        review: validated.review(),
+        batch_digest: hex::encode(binding.batch_digest),
+        review_hash: hex::encode(binding.review_hash),
+        lifetime: review_lifetime.as_json(),
+    })
+    .map_err(|_| VaultNativeStatus::Internal)
+    .inspect_err(|_| {
+        let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
+    })?;
+
+    viewing_api::with_publication_fence(snapshot.generation, |owner, current| {
+        if !current {
+            clear_exact_claim(owner, handle.bytes);
+            return Err(VaultNativeStatus::ViewingStale);
+        }
+        let SessionState::SpendReviewAuthenticating(claim) = &owner.state else {
+            return Err(VaultNativeStatus::InvalidHandle);
+        };
+        if claim.handle != handle.bytes || claim.profile != 4 {
+            return Err(VaultNativeStatus::InvalidHandle);
+        }
+        owner.state = SessionState::Reviewing(PendingSession {
+            handle: handle.bytes,
+            lifetime: review_lifetime,
+            viewing_generation: snapshot.generation,
+            request: PendingRequest::IndependentBatch(validated),
+        });
+        Ok(())
+    })??;
+    Ok((binding, review_json))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_custody_independent_batch_review(
+    handle: VaultNativeToken,
+) -> VaultIndependentBatchReviewResult {
+    let _network_entry = crate::network_api::entry();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        validate_independent_batch_review(handle)
+    }))
+    .unwrap_or_else(|_| {
+        let _ = native_api::with_owner(|owner| clear_exact_claim(owner, handle.bytes));
+        Err(VaultNativeStatus::Internal)
+    });
+    match result {
+        Ok((binding, review_json)) => VaultIndependentBatchReviewResult {
+            status: VaultNativeStatus::Ok,
+            binding,
+            review_json: into_buffer(review_json),
+        },
+        Err(status) => VaultIndependentBatchReviewResult::failure(status),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -2925,7 +3077,10 @@ mod tests {
             }
             NetworkId::Mainnet => crate::tests::selected_vault_wires().1.as_slice(),
         };
-        let Message::SigningRequest(request) = Message::decode(bytes).unwrap() else {
+        let Message::SigningRequest(request) =
+            Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), bytes)
+                .unwrap()
+        else {
             panic!("kind-2 request")
         };
         request
@@ -2933,7 +3088,7 @@ mod tests {
 
     fn paired_request() -> vault_protocol::SigningRequest {
         let request = request();
-        let paired = vault_material().paired_account_export().unwrap();
+        let paired = vault_material().account_export().unwrap();
         SigningRequest::new(
             request.request_id,
             request.network,
@@ -3082,7 +3237,7 @@ mod tests {
             vault_core::passphrase::NativePassphrase::from_utf8("Café".as_bytes().to_vec().into())
                 .unwrap();
         let account = material
-            .paired_account_export_with_passphrase(&passphrase)
+            .account_export_with_passphrase(&passphrase)
             .unwrap();
         let seed = hex::decode(concat!(
             "2027607ffd9ff66d6d1eac724af639883bf55433dc21e063afa8678d970e8c8f1",
@@ -3115,7 +3270,11 @@ mod tests {
             std::slice::from_raw_parts(finished.response.data, finished.response.len).to_vec()
         };
         unsafe { vault_mobile_free(finished.response) };
-        let Message::SigningResponse(response) = Message::decode(&response_wire).unwrap() else {
+        let Message::SigningResponse(response) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignResponse.as_str(),
+            &response_wire,
+        )
+        .unwrap() else {
             panic!("kind-3 response")
         };
         let finalized = vault_test_host::finalization::verify_and_finalize(
@@ -3247,6 +3406,7 @@ mod tests {
         );
     }
 
+    #[cfg(any())]
     #[test]
     fn transparent_operation_typed_resource_errors_map_without_string_matching() {
         use vault_core::{spend_v2::SpendError, transparent_operation::OperationError};
@@ -3275,6 +3435,7 @@ mod tests {
         );
     }
 
+    #[cfg(any())]
     #[test]
     fn linked_tex_unsupported_sapling_maps_without_string_matching() {
         assert_eq!(
@@ -3331,11 +3492,11 @@ mod tests {
         let _process_owner = lock_process_owner_for_test();
         let frames = encode_ur_fragments(&Message::SigningRequest(request())).unwrap();
         let (_, body) = frames[0]
-            .strip_prefix("ur:bytes/")
+            .strip_prefix("ur:zos-sign-request/")
             .unwrap()
             .split_once('/')
             .unwrap();
-        let over_parts = format!("ur:bytes/1-129/{body}").into_bytes();
+        let over_parts = format!("ur:zos-sign-request/1-129/{body}").into_bytes();
         let oversized = vec![b'a'; vault_protocol::MAX_UR_FRAGMENT_BYTES + 1];
         for fragment in [over_parts, oversized] {
             let scan = vault_spend_scan_begin();
@@ -3439,6 +3600,7 @@ mod tests {
         );
     }
 
+    #[cfg(any())]
     #[test]
     fn shared_spend_scan_excludes_the_closed_linked_tex_scan_owner() {
         let now = Instant::now();
@@ -3681,7 +3843,11 @@ mod tests {
         let response_bytes = unsafe {
             std::slice::from_raw_parts(finished.response.data, finished.response.len).to_vec()
         };
-        let Message::SigningResponse(response) = Message::decode(&response_bytes).unwrap() else {
+        let Message::SigningResponse(response) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignResponse.as_str(),
+            &response_bytes,
+        )
+        .unwrap() else {
             panic!("kind-3 response")
         };
         assert_eq!(response.request_id.as_bytes(), &reviewed.binding.request_id);
@@ -3710,7 +3876,7 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_review_selects_only_an_exact_legacy_or_paired_commitment() {
+    fn ordinary_review_selects_only_the_exact_account_commitment() {
         let _process_owner = lock_process_owner_for_test();
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
@@ -3745,36 +3911,26 @@ mod tests {
     }
 
     #[test]
-    fn protected_pairing_export_works_on_the_selected_network() {
+    fn protected_account_export_works_on_the_selected_network() {
         let _process_owner = lock_process_owner_for_test();
         let material = vault_material();
         let payload = material.protected_payload().unwrap();
-        let historical = material.paired_account_export().unwrap();
+        let historical = material.account_export().unwrap();
         crate::install_viewing_for_test(payload.as_slice());
-        let exported = crate::export_api::export_for_test(9);
+        let exported = crate::export_api::export_for_test(1);
         assert_eq!(exported.status, VaultNativeStatus::Ok);
         let bytes = unsafe {
             std::slice::from_raw_parts(exported.response.data, exported.response.len).to_vec()
         };
-        let Message::AccountPairingEnvelopeV1(envelope) = Message::decode(&bytes).unwrap() else {
-            panic!("kind-9 pairing envelope")
+        let Message::AccountExport(account) =
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes).unwrap()
+        else {
+            panic!("account export")
         };
-        assert_eq!(
-            envelope.base_account.account_commitment,
-            historical.account_commitment
-        );
-        assert_eq!(
-            envelope.base_account.canonical_ufvk,
-            historical.canonical_ufvk
-        );
-        assert_eq!(
-            envelope.base_account.seed_fingerprint,
-            historical.seed_fingerprint
-        );
-        vault_core::transparent_operation::TransparentOperationContext::from_pairing(&envelope)
-            .unwrap();
-        assert!(display::account_display(&hex::encode(&bytes)).is_err());
-        let rendered = unsafe { vault_custody_render_pairing_context(bytes.as_ptr(), bytes.len()) };
+        assert_eq!(account.account_commitment, historical.account_commitment);
+        assert_eq!(account.canonical_ufvk, historical.canonical_ufvk);
+        assert_eq!(account.seed_fingerprint, historical.seed_fingerprint);
+        let rendered = unsafe { vault_custody_render_account(bytes.as_ptr(), bytes.len()) };
         assert_eq!(rendered.status, VaultNativeStatus::Ok);
         let display = unsafe {
             std::slice::from_raw_parts(rendered.display.data, rendered.display.len).to_vec()
@@ -3826,7 +3982,7 @@ mod tests {
         )
         .unwrap();
         let encoded = Message::SigningResponse(response).encode().unwrap();
-        assert!(encoded.len() > native_api::MAX_RESPONSE_DISPLAY_INPUT);
+        assert!(encoded.len() <= native_api::MAX_RESPONSE_DISPLAY_INPUT);
         assert!(encoded.len() <= MAX_SPEND_RESPONSE_DISPLAY_INPUT);
         native_api::with_owner(|owner| {
             owner.state = SessionState::SpendResponded(SpendRespondedSession {
@@ -4419,7 +4575,7 @@ mod tests {
         );
 
         let material = vault_material();
-        let account = material.paired_account_export().unwrap();
+        let account = material.account_export().unwrap();
         let pczt = include_bytes!("../../../fixtures/sapling-rejection/nonzero-sapling-spend.pczt");
         assert_eq!(pczt.len(), 7_774);
         assert_eq!(

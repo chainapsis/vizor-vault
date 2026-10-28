@@ -84,21 +84,6 @@ typedef struct VaultIndependentBatchReviewResult {
 VaultIndependentBatchReviewResult vault_custody_independent_batch_review(
     VaultNativeToken handle);
 
-
-/* Distinct linked-pair authority, even though its size equals the batch binding. */
-typedef struct VaultNativeLinkedTexBinding {
-  VaultNativeToken handle;
-  uint8_t linked_digest[32];
-  uint8_t review_hash[32];
-} VaultNativeLinkedTexBinding;
-
-/* General one- or two-transaction transparent-operation binding. */
-typedef struct VaultNativeTransparentOperationBinding {
-  VaultNativeToken handle;
-  uint8_t operation_digest[32];
-  uint8_t review_hash[32];
-} VaultNativeTransparentOperationBinding;
-
 /* Status: 0 ok, 1 invalid input, 2 invalid handle, 3 binding mismatch,
  * 4 pending, 5 expired, 6 invalid lease, 7 unavailable, 8 operation failed,
  * 9 internal, 10 response limit, 11 selected transaction network mismatch,
@@ -107,7 +92,9 @@ typedef struct VaultNativeTransparentOperationBinding {
  * 16 passphrase entries differ after standard NFKD normalization,
  * 17 fewer than 50 physical dice rolls, 18 a dice face exceeds 30 percent,
  * 19 unsupported Sapling spend or output (the matched scan owner is discarded),
- * 20 NU7 expiry precedes network activation (no signing authority is granted).
+ * 20 NU7 expiry precedes network activation (no signing authority is granted),
+ * 21 local one-time input verification is disabled,
+ * 22 unsupported typed request, 23 unsupported typed message version.
  * 11 describes request/selection mismatch, never corrupt custody.
  * Failure outputs are empty/zero. */
 typedef struct VaultNativeLeaseResult {
@@ -144,16 +131,6 @@ typedef struct VaultNativeFinishResult {
 VaultNativeLeaseResult vault_native_begin(VaultNativeBinding binding);
 VaultNativeLeaseResult vault_native_begin_independent_batch(
     VaultNativeBatchBinding binding);
-VaultNativeLeaseResult vault_native_begin_linked_tex(VaultNativeLinkedTexBinding binding);
-VaultNativeLeaseResult vault_native_begin_transparent_operation(
-    VaultNativeTransparentOperationBinding binding);
-/* Complete keyless capture must be stopped and acknowledged first. Reviews use
- * the process viewing identity and perform no protected read. */
-VaultNativeFinishResult vault_custody_linked_tex_review(VaultNativeToken handle);
-/* General transparent-input, linked-pair and return-shielding review. The
- * complete kind-15 capture must be stopped and acknowledged first. */
-VaultNativeFinishResult vault_custody_transparent_operation_review(
-    VaultNativeToken handle);
 uint32_t vault_native_status(VaultNativeToken lease);
 typedef struct VaultNativeRollbackResult {
   uint32_t status;
@@ -180,9 +157,10 @@ typedef struct VaultNativeDisplayResult {
   uint32_t lifetime_kind;
   uint32_t remaining_ms;
 } VaultNativeDisplayResult;
-/* Exact completed lease and canonical response CBOR, borrowed. Legacy profiles
- * remain capped at 1536 bytes; profile 3 alone permits 8192 bytes. No signing
- * or key access. Success returns bounded QR-matrix JSON; free display once
+/* Exact completed lease and canonical typed response CBOR, borrowed and
+ * structurally capped at 70 KiB. No signing or key access. Single and batch
+ * responses must fit at most 12 400-byte QR fragments before approval.
+ * Success returns bounded QR-matrix JSON; free display once
  * with vault_mobile_free and erase caller-owned CBOR.
  * Wrong input/lease/hash preserves ownership. Post-admission failure aborts
  * only this lease; repeated rendering cannot restart signing or presentation. */
@@ -414,9 +392,9 @@ VaultNativeFinishResult vault_custody_challenge(VaultNativeToken token); /* 3 po
 VaultNativeFinishResult vault_custody_confirm(VaultNativeToken token,
                                         const uint8_t *input, size_t len);
 uint32_t vault_custody_abort(VaultNativeToken token);
-/* Explicit selected-context account disclosure. Kinds are canonical protocol
- * kinds: 1 account, 6 TEX extension, 9 pairing envelope. Begin binds the kind,
- * exact 32-byte UI intent, selected viewing generation and one original
+/* Explicit selected-context account disclosure. Selector 1 is the only
+ * operation selector and is not a wire kind. Begin binds the selector, exact
+ * 32-byte UI intent, selected viewing generation and one original
  * 120-second deadline, native network epoch and viewing identity. Finish
  * reconstructs canonical CBOR from that viewing-only claim; it accepts no seed,
  * protected record or passphrase. No unavailable-context fallback exists. */
@@ -424,11 +402,8 @@ VaultQrLifetimeLeaseResult vault_custody_export_begin(uint32_t kind,
     const uint8_t *intent, size_t intent_len);
 VaultNativeFinishResult vault_custody_export_finish(VaultNativeToken lease);
 uint32_t vault_custody_export_cancel(VaultNativeToken lease);
-/* Separate public renderer for a completed kind-6 disclosure. */
-VaultNativeDisplayResult vault_custody_render_tex_account_extension(
-    const uint8_t *input, size_t len);
-/* Native QR renderer for the exact kind-9 bytes; returns bounded metadata and
- * modules without publishing the pairing CBOR through the Dart channel. */
+/* Native QR renderer for the exact protocol-v1 account map; returns bounded
+ * metadata and modules without publishing account CBOR through Dart. */
 VaultNativeDisplayResult vault_custody_render_account(
     const uint8_t *input, size_t len);
 /* Validate the complete canonical Mainnet custody record. Noncanonical
@@ -525,14 +500,10 @@ VaultScanResult vault_custody_begin_multiple_recipient_review_scan(
 VaultScanResult vault_custody_begin_independent_batch_review_scan(
     void);
 
-/* Closed selected-network linked funding/payment pair. */
-VaultScanResult vault_custody_begin_linked_tex_review_scan(
-    void);
-
 /* Bounded address recognition and selected-context verification. Recognition
  * accepts at most 4096 bytes and is network-independent. Verification retains
  * at most 512 exact printable ASCII bytes and uses the installed paired viewing
- * identity without authentication or seed access. */
+ * signing-account context without authentication or seed access. */
 VaultQrLifetimeLeaseResult vault_address_scan_begin(void);
 typedef struct VaultAddressClassificationResult {
   uint32_t status;

@@ -109,17 +109,17 @@ mod tests {
                     material.process_viewing_identity()
                 }
                 .unwrap();
-                let canonical = identity.account_pairing_envelope().unwrap();
+                let canonical = identity.account_export().unwrap();
                 for enabled in [false, true] {
                     assert_eq!(
                         vault_one_time_address_verification_policy_set(u32::from(enabled)),
                         VaultNativeStatus::Ok
                     );
                     assert_eq!(
-                        identity.transparent_operation().paired_account(),
-                        &canonical
+                        identity.transparent_context().account_context(),
+                        identity.signing_account().account_context()
                     );
-                    assert_eq!(identity.account_pairing_envelope().unwrap(), canonical);
+                    assert_eq!(identity.account_export().unwrap(), canonical);
                 }
             }
         }

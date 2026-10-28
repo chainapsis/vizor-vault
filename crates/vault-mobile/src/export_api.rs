@@ -6,14 +6,10 @@ use vault_core::native_vault::VaultMaterial;
 
 const EXPORT_INTENT_BYTES: usize = 32;
 const ACCOUNT_EXPORT_KIND: u32 = 1;
-const TEX_ACCOUNT_EXTENSION_KIND: u32 = 6;
-const ACCOUNT_PAIRING_ENVELOPE_KIND: u32 = 9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExportKind {
     Account,
-    TexAccountExtension,
-    AccountPairingEnvelope,
 }
 
 impl TryFrom<u32> for ExportKind {
@@ -22,8 +18,6 @@ impl TryFrom<u32> for ExportKind {
     fn try_from(value: u32) -> Result<Self, Self::Error> {
         match value {
             ACCOUNT_EXPORT_KIND => Ok(Self::Account),
-            TEX_ACCOUNT_EXTENSION_KIND => Ok(Self::TexAccountExtension),
-            ACCOUNT_PAIRING_ENVELOPE_KIND => Ok(Self::AccountPairingEnvelope),
             _ => Err(VaultNativeStatus::InvalidInput),
         }
     }
@@ -143,16 +137,9 @@ fn export_message(
         ExportKind::Account => Message::AccountExport(
             identity
                 .account_export()
-                .map_err(|_| VaultNativeStatus::BindingMismatch)?,
+                .map_err(|_| VaultNativeStatus::BindingMismatch)?
+                .with_software_version(Some(vault_protocol::current_software_version())),
         ),
-        ExportKind::TexAccountExtension => {
-            Message::TexAccountExtension(identity.tex_extension().clone())
-        }
-        ExportKind::AccountPairingEnvelope => Message::AccountPairingEnvelopeV1(Box::new(
-            identity
-                .account_pairing_envelope()
-                .map_err(|_| VaultNativeStatus::BindingMismatch)?,
-        )),
     })
 }
 
@@ -162,12 +149,6 @@ impl Drop for ZeroizingExportMessage {
     fn drop(&mut self) {
         match &mut self.0 {
             Message::AccountExport(export) => export.canonical_ufvk.zeroize(),
-            Message::TexAccountExtension(extension) => {
-                extension.transparent_account_pubkey.zeroize();
-            }
-            Message::AccountPairingEnvelopeV1(envelope) => {
-                envelope.base_account.canonical_ufvk.zeroize();
-            }
             _ => {}
         }
     }
@@ -385,109 +366,15 @@ mod tests {
     }
 
     fn decode(kind: u32) -> Message {
-        Message::decode(copied(export_for_test(kind)).as_slice()).unwrap()
+        Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            copied(export_for_test(kind)).as_slice(),
+        )
+        .unwrap()
     }
 
     #[test]
-    fn one_time_policy_keeps_disclosed_pairing_stable_across_networks_and_hidden_wallets() {
-        let _guard = crate::global_c_abi_test_guard();
-        let vault = material(102);
-        let payload = vault.protected_payload().unwrap();
-        let capture =
-            std::env::var_os("VAULT_PUBLIC_PAIRING_EXPORT_DIR").map(std::path::PathBuf::from);
-        if let Some(directory) = &capture {
-            std::fs::create_dir_all(directory).unwrap();
-        }
-        for network in [
-            vault_protocol::NetworkId::Mainnet,
-            vault_protocol::NetworkId::Testnet,
-        ] {
-            crate::install_viewing_for_test(payload.as_slice());
-            if crate::selected_network() != network {
-                let generation = [1; 32];
-                // SAFETY: The public fixture buffers remain readable for each synchronous call.
-                let switch = unsafe {
-                    crate::vault_network_switch_begin(
-                        network as u32,
-                        generation.as_ptr(),
-                        generation.len(),
-                    )
-                };
-                assert_eq!(switch.status, VaultNativeStatus::Ok);
-                assert_eq!(
-                    unsafe {
-                        crate::vault_network_switch_prepare(
-                            switch.token,
-                            payload.as_ptr(),
-                            payload.len(),
-                        )
-                    },
-                    VaultNativeStatus::Ok
-                );
-                assert_eq!(
-                    crate::vault_network_switch_commit(switch.token),
-                    VaultNativeStatus::Ok
-                );
-            }
-            for hidden in [false, true] {
-                if hidden {
-                    open_hidden(payload.as_slice(), "Café".as_bytes(), b"Cafe\xcc\x81");
-                }
-                let canonical = viewing_api::snapshot()
-                    .unwrap()
-                    .identity
-                    .account_pairing_envelope()
-                    .unwrap();
-                let canonical = Message::AccountPairingEnvelopeV1(Box::new(canonical))
-                    .encode()
-                    .unwrap();
-                for enabled in [false, true] {
-                    assert_eq!(
-                        crate::vault_one_time_address_verification_policy_set(u32::from(enabled)),
-                        VaultNativeStatus::Ok
-                    );
-                    let exported = copied(export_for_test(ACCOUNT_PAIRING_ENVELOPE_KIND));
-                    assert_eq!(exported.as_slice(), canonical);
-                    let Message::AccountPairingEnvelopeV1(pairing) =
-                        Message::decode(&exported).unwrap()
-                    else {
-                        panic!("kind9")
-                    };
-                    assert_eq!(pairing.base_account.network, network);
-
-                    if let Some(directory) = &capture {
-                        let network = if network == vault_protocol::NetworkId::Mainnet {
-                            "mainnet"
-                        } else {
-                            "testnet"
-                        };
-                        let label = if hidden { "hidden" } else { "base" };
-                        let state = if enabled { "on" } else { "off" };
-                        std::fs::write(
-                            directory.join(format!("{network}-{label}-{state}.cbor")),
-                            exported.as_slice(),
-                        )
-                        .unwrap();
-                    }
-                }
-                let after = viewing_api::snapshot()
-                    .unwrap()
-                    .identity
-                    .account_pairing_envelope()
-                    .unwrap();
-                assert_eq!(
-                    Message::AccountPairingEnvelopeV1(Box::new(after))
-                        .encode()
-                        .unwrap(),
-                    canonical
-                );
-            }
-            assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Ok);
-        }
-    }
-
-    #[test]
-    fn selected_base_and_nfkd_hidden_export_all_three_canonical_kinds() {
+    fn selected_base_and_nfkd_hidden_export_the_current_account() {
         let _guard = crate::global_c_abi_test_guard();
         assert_eq!(
             crate::vault_one_time_address_verification_policy_set(1),
@@ -500,34 +387,10 @@ mod tests {
         let Message::AccountExport(base) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("kind 1 account export")
         };
-
-        let Message::TexAccountExtension(base_tex) = decode(TEX_ACCOUNT_EXTENSION_KIND) else {
-            panic!("kind 6 TEX extension")
-        };
         assert_eq!(
-            base_tex.ordinary_account_commitment,
-            base.account_commitment
+            base.software_version,
+            Some(vault_protocol::current_software_version())
         );
-        let Message::AccountPairingEnvelopeV1(base_pairing) = decode(ACCOUNT_PAIRING_ENVELOPE_KIND)
-        else {
-            panic!("kind 9 pairing envelope")
-        };
-        let expected_paired = vault.paired_account_export().unwrap();
-
-        assert_eq!(
-            base_pairing.base_account.account_commitment,
-            expected_paired.account_commitment
-        );
-        assert_eq!(
-            base_pairing.base_account.canonical_ufvk,
-            expected_paired.canonical_ufvk
-        );
-        assert_ne!(
-            base_pairing.base_account.account_commitment,
-            base.account_commitment
-        );
-        vault_core::transparent_operation::TransparentOperationContext::from_pairing(&base_pairing)
-            .unwrap();
 
         let context = open_hidden(payload.as_slice(), "Café".as_bytes(), b"Cafe\xcc\x81");
         let passphrase = NativePassphrase::from_utf8("Café".as_bytes().to_vec().into()).unwrap();
@@ -538,40 +401,9 @@ mod tests {
 
         assert_eq!(hidden.account_commitment, expected.account_commitment);
         assert_eq!(hidden.canonical_ufvk, expected.canonical_ufvk);
-        let Message::TexAccountExtension(hidden_tex) = decode(TEX_ACCOUNT_EXTENSION_KIND) else {
-            panic!("hidden kind 6 TEX extension")
-        };
-        let expected_tex = vault
-            .tex_account_extension_with_passphrase(&passphrase)
-            .unwrap();
-        assert_eq!(hidden_tex, expected_tex);
         assert_eq!(
-            hidden_tex.ordinary_account_commitment,
-            hidden.account_commitment
-        );
-        let Message::AccountPairingEnvelopeV1(hidden_pairing) =
-            decode(ACCOUNT_PAIRING_ENVELOPE_KIND)
-        else {
-            panic!("hidden kind 9 pairing envelope")
-        };
-        let expected_pairing =
-            vault_api::paired_account_envelope_with_passphrase(&vault, &passphrase).unwrap();
-        let expected_paired = vault
-            .paired_account_export_with_passphrase(&passphrase)
-            .unwrap();
-        assert_eq!(*hidden_pairing, expected_pairing);
-
-        assert_eq!(
-            hidden_pairing.base_account.account_commitment,
-            expected_paired.account_commitment
-        );
-        assert_eq!(
-            hidden_pairing.base_account.canonical_ufvk,
-            expected_paired.canonical_ufvk
-        );
-        assert_ne!(
-            hidden_pairing.base_account.account_commitment,
-            hidden.account_commitment
+            hidden.software_version,
+            Some(vault_protocol::current_software_version())
         );
         assert_ne!(hidden.account_commitment, base.account_commitment);
 
@@ -634,10 +466,8 @@ mod tests {
             assert_eq!(*value.intent, intent);
         })
         .unwrap();
-        let pending = unsafe {
-            vault_custody_export_begin(TEX_ACCOUNT_EXTENSION_KIND, intent.as_ptr(), intent.len())
-        };
-        assert_eq!(pending.status, VaultNativeStatus::Pending);
+        let unsupported = unsafe { vault_custody_export_begin(6, intent.as_ptr(), intent.len()) };
+        assert_eq!(unsupported.status, VaultNativeStatus::InvalidInput);
         let mut stale = begun.lease;
         stale.bytes[0] ^= 1;
         assert_eq!(
@@ -662,12 +492,12 @@ mod tests {
         drop(payload);
         let intent = [0x44; EXPORT_INTENT_BYTES];
         let begun = unsafe {
-            vault_custody_export_begin(ACCOUNT_PAIRING_ENVELOPE_KIND, intent.as_ptr(), intent.len())
+            vault_custody_export_begin(ACCOUNT_EXPORT_KIND, intent.as_ptr(), intent.len())
         };
         let bytes = copied(vault_custody_export_finish(begun.lease));
         assert!(matches!(
-            Message::decode(&bytes).unwrap(),
-            Message::AccountPairingEnvelopeV1(_)
+            Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes).unwrap(),
+            Message::AccountExport(_)
         ));
         let retry = vault_custody_export_finish(begun.lease);
         assert_eq!(retry.status, VaultNativeStatus::InvalidLease);
@@ -683,7 +513,7 @@ mod tests {
         drop(payload);
         let intent = [0x45; EXPORT_INTENT_BYTES];
         let begun = unsafe {
-            vault_custody_export_begin(ACCOUNT_PAIRING_ENVELOPE_KIND, intent.as_ptr(), intent.len())
+            vault_custody_export_begin(ACCOUNT_EXPORT_KIND, intent.as_ptr(), intent.len())
         };
         let closing = vault_passphrase_context_close_begin();
         assert_eq!(closing.status, VaultNativeStatus::Ok);
@@ -703,7 +533,7 @@ mod tests {
         let payload = material(102).protected_payload().unwrap();
         crate::install_viewing_for_test(payload.as_slice());
         let intent = [0x46; 32];
-        let begun = unsafe { vault_custody_export_begin(9, intent.as_ptr(), intent.len()) };
+        let begun = unsafe { vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
         assert_eq!(begun.status, VaultNativeStatus::Ok);
         let before = crate::network_api::vault_network_state();
         let target = if before.network == 1 { 2 } else { 1 };
@@ -762,11 +592,11 @@ mod tests {
         open_hidden(payload.as_slice(), b"hidden", b"hidden");
         let intent = [0x66; EXPORT_INTENT_BYTES];
         let begun = unsafe {
-            vault_custody_export_begin(ACCOUNT_PAIRING_ENVELOPE_KIND, intent.as_ptr(), intent.len())
+            vault_custody_export_begin(ACCOUNT_EXPORT_KIND, intent.as_ptr(), intent.len())
         };
         assert_eq!(begun.status, VaultNativeStatus::Ok);
         let (authorization, kind) = take_authorization(begun.lease, Instant::now()).unwrap();
-        assert_eq!(kind, ExportKind::AccountPairingEnvelope);
+        assert_eq!(kind, ExportKind::Account);
         assert_eq!(
             vault_custody_export_cancel(begun.lease),
             VaultNativeStatus::Ok

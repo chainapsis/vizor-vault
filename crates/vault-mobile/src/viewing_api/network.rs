@@ -268,7 +268,7 @@ pub unsafe extern "C" fn vault_network_switch_begin(
             hidden
                 .other_identity
                 .as_ref()
-                .filter(|view| view.paired_account().network() == target)
+                .filter(|view| view.signing_account().account_context().network() == target)
                 .map(Arc::clone)
         });
         let requires_read =
@@ -680,7 +680,11 @@ mod tests {
         );
         let selected = snapshot().unwrap();
         assert_eq!(
-            selected.identity.paired_account().network(),
+            selected
+                .identity
+                .signing_account()
+                .account_context()
+                .network(),
             NetworkId::Testnet
         );
         assert_ne!(selected.generation, old.generation);

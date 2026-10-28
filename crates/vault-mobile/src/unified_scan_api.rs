@@ -233,10 +233,87 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_address(
     }
 }
 
+/// Transfers one exact neutral camera owner into the shared sign/batch scan
+/// path and replays the first typed request fragment once. Invalid coarse input
+/// preserves the neutral owner; a failure after transfer retires the fresh
+/// spend owner through the normal frame-ingest path.
+///
+/// # Safety
+/// `fragment` must remain readable and unchanged for `len` bytes during this
+/// call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_unified_scan_adopt_spend(
+    neutral: VaultNativeToken,
+    fragment: *const u8,
+    len: usize,
+) -> VaultSpendScanResult {
+    let _network_entry = network_api::entry();
+    let mut adopted_handle = None;
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if fragment.is_null() || len == 0 || len > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+            return VaultSpendScanResult::failure(if len > vault_protocol::MAX_UR_FRAGMENT_BYTES {
+                VaultNativeStatus::ResourceLimit
+            } else {
+                VaultNativeStatus::InvalidInput
+            });
+        }
+        // SAFETY: The bounded caller-owned bytes satisfy this function's contract.
+        let fragment =
+            Zeroizing::new(unsafe { std::slice::from_raw_parts(fragment, len).to_vec() });
+        let Ok(text) = std::str::from_utf8(fragment.as_slice()) else {
+            return VaultSpendScanResult::failure(VaultNativeStatus::InvalidInput);
+        };
+        if text.bytes().any(|byte| byte.is_ascii_uppercase())
+            || !matches!(
+                vault_protocol::ur_message_type(text),
+                vault_protocol::UrMessageType::SignRequest
+                    | vault_protocol::UrMessageType::BatchRequest
+            )
+        {
+            return VaultSpendScanResult::failure(VaultNativeStatus::UnsupportedRequest);
+        }
+        let adopted = {
+            let mut viewing = match viewing_api::owner().lock() {
+                Ok(value) => value,
+                Err(_) => {
+                    return VaultSpendScanResult::failure(VaultNativeStatus::Internal);
+                }
+            };
+            let mut owner = match OWNER
+                .get_or_init(|| Mutex::new(SessionOwner::default()))
+                .lock()
+            {
+                Ok(value) => value,
+                Err(_) => {
+                    return VaultSpendScanResult::failure(VaultNativeStatus::Internal);
+                }
+            };
+            spend_api::adopt_unified_locked(&mut viewing, &mut owner, neutral, Instant::now())
+        };
+        let handle = match adopted {
+            Ok(handle) => handle,
+            Err(status) => return VaultSpendScanResult::failure(status),
+        };
+        adopted_handle = Some(handle);
+        // SAFETY: `fragment` owns the exact immutable bytes through this call.
+        unsafe { vault_spend_scan_frame(handle, fragment.as_ptr(), fragment.len()) }
+    }));
+    match result {
+        Ok(result) => result,
+        Err(_) => {
+            if let Some(handle) = adopted_handle {
+                let _ = vault_native_cancel_handle(handle);
+            }
+            VaultSpendScanResult::failure(VaultNativeStatus::Internal)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use vault_core::native_vault::{PAYLOAD_BYTES, VaultDraft, WORD_COUNT};
+    use vault_protocol::{Message, UrMessageType, encode_ur_fragments};
 
     fn install_viewing() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
@@ -261,12 +338,20 @@ mod tests {
         .unwrap()
     }
 
+    fn ordinary_fragments() -> Vec<String> {
+        let wire = &crate::tests::selected_vault_wires().1;
+        let request = Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), wire)
+            .expect("typed signing request");
+        encode_ur_fragments(&request).expect("typed signing request fragments")
+    }
+
     #[test]
     fn neutral_address_transfer_is_fresh_exact_and_keeps_invalid_input_scanning() {
         let _guard = crate::global_c_abi_test_guard();
         let _payload = install_viewing();
         let neutral = vault_unified_scan_begin();
         assert_eq!(neutral.status, VaultNativeStatus::Ok);
+        assert_eq!(crate::vault_request_profile(neutral.lease), 0);
         assert_ne!(neutral.lease.bytes, [0; HANDLE_BYTES]);
         assert_eq!(
             crate::vault_address_scan_begin().status,
@@ -382,6 +467,91 @@ mod tests {
         assert_eq!(replacement.status, VaultNativeStatus::Ok);
         assert_eq!(
             crate::vault_native_cancel_handle(replacement.lease),
+            VaultNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn neutral_spend_transfer_rejects_other_families_without_consuming_owner() {
+        let _guard = crate::global_c_abi_test_guard();
+        let _payload = install_viewing();
+        let neutral = vault_unified_scan_begin();
+        assert_eq!(neutral.status, VaultNativeStatus::Ok);
+        let account = Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            &crate::tests::selected_vault_wires().0,
+        )
+        .unwrap();
+        let fragment = encode_ur_fragments(&account).unwrap().remove(0);
+        // SAFETY: The owned fragment remains readable for this call.
+        let rejected = unsafe {
+            vault_unified_scan_adopt_spend(neutral.lease, fragment.as_ptr(), fragment.len())
+        };
+        assert_eq!(rejected.status, VaultNativeStatus::UnsupportedRequest);
+        assert_eq!(rejected.handle.bytes, [0; HANDLE_BYTES]);
+        assert_eq!(
+            crate::vault_native_cancel_handle(neutral.lease),
+            VaultNativeStatus::Ok
+        );
+    }
+
+    #[test]
+    fn neutral_spend_transfer_replays_first_frame_with_fresh_handle_and_lifetime() {
+        let _guard = crate::global_c_abi_test_guard();
+        let _payload = install_viewing();
+        let neutral = vault_unified_scan_begin();
+        assert_eq!(neutral.status, VaultNativeStatus::Ok);
+        let captured = {
+            let owner = OWNER.get().unwrap().lock().unwrap();
+            let SessionState::UnifiedScan(value) = &owner.state else {
+                panic!("neutral owner must be active")
+            };
+            value.lifetime
+        };
+        let mut fragments = ordinary_fragments();
+        let fragment = fragments.remove(0);
+        // SAFETY: The owned fragment remains readable for this call.
+        let adopted = unsafe {
+            vault_unified_scan_adopt_spend(neutral.lease, fragment.as_ptr(), fragment.len())
+        };
+        assert!(matches!(
+            adopted.status,
+            VaultNativeStatus::Pending | VaultNativeStatus::Ok
+        ));
+        assert_ne!(adopted.handle.bytes, [0; HANDLE_BYTES]);
+        assert_ne!(adopted.handle.bytes, neutral.lease.bytes);
+        if adopted.status == VaultNativeStatus::Pending {
+            assert!(adopted.unique_fragments >= 1);
+            assert_eq!(crate::vault_request_profile(adopted.handle), 0);
+            let mut status = adopted.status;
+            for fragment in fragments {
+                // SAFETY: Each owned fragment remains readable for this call.
+                status = unsafe {
+                    vault_spend_scan_frame(adopted.handle, fragment.as_ptr(), fragment.len()).status
+                };
+                if status == VaultNativeStatus::Ok {
+                    break;
+                }
+            }
+            assert_eq!(status, VaultNativeStatus::Ok);
+        }
+        assert_eq!(crate::vault_request_profile(adopted.handle), 1);
+        assert_eq!(
+            crate::vault_native_cancel_handle(neutral.lease),
+            VaultNativeStatus::InvalidHandle
+        );
+        let transferred_lifetime = {
+            let owner = OWNER.get().unwrap().lock().unwrap();
+            match &owner.state {
+                SessionState::SpendScanning(value) => value.lifetime,
+                SessionState::SpendAwaitingCameraStop(value)
+                | SessionState::SpendAwaitingReview(value) => value.lifetime,
+                _ => panic!("unexpected spend state after first frame"),
+            }
+        };
+        assert_eq!(transferred_lifetime, captured);
+        assert_eq!(
+            crate::vault_native_cancel_handle(adopted.handle),
             VaultNativeStatus::Ok
         );
     }

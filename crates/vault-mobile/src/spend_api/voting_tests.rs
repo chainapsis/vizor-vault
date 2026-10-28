@@ -2,7 +2,6 @@ use super::*;
 use vault_core::{
     governance::{CONTEXT_KEY, GovernanceContext, PaddingOpening, RealNoteOpening},
     signing_round_verification::{self as rounds, SigningMemberReview, SigningRoundLimits},
-    transparent_operation::TransparentOperationContext,
 };
 use vault_protocol::{
     RequestId, SigningRequest,
@@ -17,8 +16,8 @@ mod fixtures;
 mod support;
 
 fn prepared(f: &fixtures::Fixture) -> rounds::PreparedCustodyFreeRound {
-    let context = fixtures::paired(f);
-    let account = &context.paired_account().base_account;
+    let context = fixtures::account(f);
+    let account = context.account_context();
     let requests: Vec<_> = (0..f.pczts.len())
         .map(|i| {
             SigningRequest::new(

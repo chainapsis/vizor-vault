@@ -1,5 +1,5 @@
 use super::*;
-use vault_protocol::{Message, NetworkId, encode_ur_fragments};
+use vault_protocol::{Message, NetworkId, UrMessageType, encode_ur_fragments};
 use vault_test_host::native_producer_corpus::{
     NativeCorpusCase, NativeCorpusRequest, validate_case, verify_case_response,
 };
@@ -18,40 +18,48 @@ fn copied_buffer(buffer: VaultMobileBuffer) -> Vec<u8> {
     bytes
 }
 
-fn assert_pairing_matches_current_schema(exported: &[u8], expected: &[u8]) {
-    let Message::AccountPairingEnvelopeV1(envelope) = Message::decode(exported).unwrap() else {
-        panic!("kind-9 pairing envelope")
-    };
-    vault_core::transparent_operation::TransparentOperationContext::from_pairing(&envelope)
-        .unwrap();
-    assert_eq!(exported.first().copied(), Some(0x83));
-    // Compare the current canonical pairing without any identity projection.
-    let Message::AccountPairingEnvelopeV1(current_expected) = Message::decode(expected).unwrap()
+fn assert_account_matches_current_schema(exported: &[u8], expected: &[u8]) {
+    let Message::AccountExport(account) =
+        Message::decode_for_ur_type(UrMessageType::Account.as_str(), exported).unwrap()
     else {
-        panic!("frozen kind-9 pairing envelope")
+        panic!("account export")
     };
+    vault_core::SigningAccountContext::from_account_export(&account).unwrap();
+    let Message::AccountExport(current_expected) =
+        Message::decode_for_ur_type(UrMessageType::Account.as_str(), expected).unwrap()
+    else {
+        panic!("frozen account export")
+    };
+    assert_eq!(account.network, current_expected.network);
+    assert_eq!(account.account_index, current_expected.account_index);
+    assert_eq!(account.seed_fingerprint, current_expected.seed_fingerprint);
+    assert_eq!(account.canonical_ufvk, current_expected.canonical_ufvk);
     assert_eq!(
-        exported,
-        Message::AccountPairingEnvelopeV1(current_expected)
-            .encode()
-            .unwrap()
+        account.account_commitment,
+        current_expected.account_commitment
+    );
+    assert_eq!(
+        account.software_version,
+        Some(vault_protocol::current_software_version())
     );
 }
 
-fn assert_pairing_export(profile: NativeProducerProfile, payload: &[u8]) {
+fn assert_account_export(profile: NativeProducerProfile, payload: &[u8]) {
     crate::install_viewing_for_test(payload);
-    let exported = crate::export_api::export_for_test(9);
+    let exported = crate::export_api::export_for_test(1);
     assert_eq!(exported.status, VaultNativeStatus::Ok);
     let bytes = copied_buffer(exported.response);
-    assert_pairing_matches_current_schema(&bytes, profile.pairing_bytes());
-    let rendered = unsafe { vault_custody_render_pairing_context(bytes.as_ptr(), bytes.len()) };
+    assert_account_matches_current_schema(&bytes, profile.account_bytes());
+    let rendered = unsafe { vault_custody_render_account(bytes.as_ptr(), bytes.len()) };
     assert_eq!(rendered.status, VaultNativeStatus::Ok);
     assert!(!copied_buffer(rendered.display).is_empty());
 }
 
 fn scan_to_review(profile: NativeProducerProfile, payload: &[u8]) -> VaultSpendReviewResult {
     crate::install_viewing_for_test(payload);
-    let message = Message::decode(profile.request_bytes()).unwrap();
+    let message =
+        Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), profile.request_bytes())
+            .unwrap();
     let begun = vault_spend_scan_begin();
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     let mut terminal = VaultNativeStatus::Pending;
@@ -78,7 +86,7 @@ fn run_flow(profile: NativeProducerProfile) -> CompletedFlow {
     reset_process_owner_for_test();
     let material = public_vault_material().unwrap();
     let payload = material.protected_payload().unwrap();
-    assert_pairing_export(profile, payload.as_slice());
+    assert_account_export(profile, payload.as_slice());
     let reviewed = scan_to_review(profile, payload.as_slice());
     let review_bytes = copied_buffer(reviewed.review_json);
     let review = strict_review_json(&review_bytes).unwrap();
@@ -110,7 +118,7 @@ fn run_flow(profile: NativeProducerProfile) -> CompletedFlow {
     assert_eq!(finished.status, VaultNativeStatus::Ok);
     let response = copied_buffer(finished.response);
     assert!(matches!(
-        Message::decode(&response).unwrap(),
+        Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &response).unwrap(),
         Message::SigningResponse(_)
     ));
     let verified = verify_response(profile, &response).unwrap();
@@ -131,7 +139,11 @@ fn actual_native_vault_producer_requests_complete_protected_signing_and_cleanup(
     if selected_network() != NetworkId::Testnet {
         reset_process_owner_for_test();
         for profile in NativeProducerProfile::ALL {
-            let message = Message::decode(profile.request_bytes()).unwrap();
+            let message = Message::decode_for_ur_type(
+                UrMessageType::SignRequest.as_str(),
+                profile.request_bytes(),
+            )
+            .unwrap();
             let begun = vault_spend_scan_begin();
             assert_eq!(begun.status, VaultNativeStatus::Ok);
             let mut terminal = VaultNativeStatus::Pending;
@@ -249,7 +261,9 @@ fn scan_corpus_to_review(
     payload: &[u8],
 ) -> (VaultNativeToken, VaultSpendReviewResult) {
     crate::install_viewing_for_test(payload);
-    let message = Message::decode(case.request_bytes()).unwrap();
+    let message =
+        Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), case.request_bytes())
+            .unwrap();
     let begun = vault_spend_scan_begin();
     assert_eq!(begun.status, VaultNativeStatus::Ok, "{}", case.label());
     let mut terminal = VaultNativeStatus::Pending;
@@ -376,7 +390,8 @@ fn run_corpus_flow(case: NativeCorpusCase) {
         "{}",
         case.label()
     );
-    let response = Message::decode(&response_bytes).unwrap();
+    let response =
+        Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &response_bytes).unwrap();
     let signatures = match (&expected.request, response) {
         (NativeCorpusRequest::Legacy(request), Message::SigningResponse(response)) => {
             response
@@ -439,7 +454,9 @@ fn opposite_network_corpus_never_reaches_protected_review() {
         .filter(|case| case.network() != selected_network())
     {
         reset_process_owner_for_test();
-        let message = Message::decode(case.request_bytes()).unwrap();
+        let message =
+            Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), case.request_bytes())
+                .unwrap();
         let begun = vault_spend_scan_begin();
         assert_eq!(begun.status, VaultNativeStatus::Ok);
         let mut terminal = VaultNativeStatus::Pending;

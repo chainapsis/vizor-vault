@@ -407,7 +407,11 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_round(
     catch_result(
         || {
             if fragment.is_null() || len == 0 || len > MAX_UR_FRAGMENT_BYTES {
-                return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
+                return VaultRoundScanResult::error(if len > MAX_UR_FRAGMENT_BYTES {
+                    VaultNativeStatus::ResourceLimit
+                } else {
+                    VaultNativeStatus::InvalidInput
+                });
             }
             // SAFETY: The caller contract and bounds above keep this region valid.
             let bytes =
@@ -415,11 +419,11 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_round(
             let Ok(fragment) = std::str::from_utf8(bytes.as_slice()) else {
                 return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
             };
-            if !fragment.is_ascii()
-                || !fragment.starts_with("ur:bytes/")
+            if vault_protocol::ur_message_type(fragment)
+                != vault_protocol::UrMessageType::RoundRequest
                 || fragment.bytes().any(|byte| byte.is_ascii_uppercase())
             {
-                return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
+                return VaultRoundScanResult::error(VaultNativeStatus::UnsupportedRequest);
             }
             let limits = match closed_round_limits() {
                 Ok(limits) => limits,
@@ -470,7 +474,11 @@ pub unsafe extern "C" fn vault_round_scan_frame(
     catch_result(
         || {
             if fragment.is_null() || len == 0 || len > MAX_UR_FRAGMENT_BYTES {
-                return VaultRoundScanResult::error(VaultNativeStatus::InvalidInput);
+                return VaultRoundScanResult::error(if len > MAX_UR_FRAGMENT_BYTES {
+                    VaultNativeStatus::ResourceLimit
+                } else {
+                    VaultNativeStatus::InvalidInput
+                });
             }
             // SAFETY: Pointer and length bounds were checked, and the caller
             // contract keeps this region valid and unchanged without concurrent
@@ -1194,10 +1202,17 @@ mod tests {
         let valid = round_api::intake_tests::abi_unified_fragments(80);
 
         let malformed_neutral = crate::vault_unified_scan_begin();
-        let malformed = "ur:bytes/example";
+        let malformed = "ur:unknown/example";
         let malformed_result = adopt_first(malformed_neutral.lease, malformed);
-        assert_eq!(malformed_result.status, VaultNativeStatus::BindingMismatch);
+        assert_eq!(
+            malformed_result.status,
+            VaultNativeStatus::UnsupportedRequest
+        );
         assert_eq!(malformed_result.scan.bytes, [0; 32]);
+        assert_eq!(
+            crate::vault_native_cancel_handle(malformed_neutral.lease),
+            VaultNativeStatus::Ok
+        );
         let retry = crate::vault_unified_scan_begin();
         assert_eq!(retry.status, VaultNativeStatus::Ok);
         assert_eq!(
@@ -1205,17 +1220,22 @@ mod tests {
             VaultNativeStatus::Ok
         );
 
-        let account = Message::decode(include_bytes!(
-            "../../../fixtures/native-vault/account-export.cbor"
-        ))
+        let account = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::Account.as_str(),
+            include_bytes!("../../../fixtures/native-vault/account-export.cbor"),
+        )
         .unwrap();
         let mut encoder = UrFragmentEncoder::new(&account, 400).unwrap();
         assert_eq!(encoder.fragment_count(), 1);
         let account_fragment = encoder.next_fragment().unwrap();
         let account_neutral = crate::vault_unified_scan_begin();
         let account_result = adopt_first(account_neutral.lease, &account_fragment);
-        assert_eq!(account_result.status, VaultNativeStatus::BindingMismatch);
+        assert_eq!(account_result.status, VaultNativeStatus::UnsupportedRequest);
         assert_eq!(account_result.scan.bytes, [0; 32]);
+        assert_eq!(
+            crate::vault_native_cancel_handle(account_neutral.lease),
+            VaultNativeStatus::Ok
+        );
         let retry = crate::vault_unified_scan_begin();
         assert_eq!(retry.status, VaultNativeStatus::Ok);
         assert_eq!(
@@ -1225,7 +1245,7 @@ mod tests {
 
         let body = valid[0].split('/').next_back().unwrap();
         let resource_fragment = format!(
-            "ur:bytes/1-{}/{body}",
+            "ur:zos-round-request/1-{}/{body}",
             vault_protocol::MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1
         );
         let resource_neutral = crate::vault_unified_scan_begin();

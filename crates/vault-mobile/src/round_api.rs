@@ -1338,7 +1338,7 @@ fn map_prepare(error: vault_core::native_operation::SigningRoundPrepareError) ->
         SigningRoundPrepareError::ResourceLimit | SigningRoundPrepareError::Arithmetic => {
             VaultNativeStatus::ResourceLimit
         }
-        _ => VaultNativeStatus::BindingMismatch,
+        _ => VaultNativeStatus::InvalidInput,
     }
 }
 
@@ -2177,8 +2177,13 @@ fn positive_remaining_ms(deadline: Instant) -> Result<u32, VaultNativeStatus> {
 fn map_intake_transport(error: vault_protocol::Error) -> VaultNativeStatus {
     use vault_protocol::Error;
     match error {
+        Error::UnsupportedVersion(_) => VaultNativeStatus::UnsupportedVersion,
+        Error::UnsupportedMessageKind(_) | Error::InvalidUrType => {
+            VaultNativeStatus::UnsupportedRequest
+        }
         Error::SessionTimedOut => VaultNativeStatus::Expired,
-        Error::PcztTooLarge(_)
+        Error::ResourceLimit
+        | Error::PcztTooLarge(_)
         | Error::EnvelopeTooLarge(_)
         | Error::UrFragmentTooLarge(_)
         | Error::FragmentDataLimit(_)
@@ -6077,12 +6082,12 @@ mod tests {
         let _guard = crate::lock_process_owner_for_test();
         let _selection = install_base_selection();
         let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-        let pairing = crate::viewing_api::snapshot()
+        let account = crate::viewing_api::snapshot()
             .unwrap()
             .identity
-            .account_pairing_envelope()
+            .account_export()
             .unwrap();
-        let pairing_bytes = vault_protocol::Message::AccountPairingEnvelopeV1(Box::new(pairing))
+        let account_bytes = vault_protocol::Message::AccountExport(account)
             .encode()
             .unwrap();
         let request_bytes = request.encode().unwrap();
@@ -6104,7 +6109,7 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(&output, review.review_json()).unwrap();
-        std::fs::write(output.with_extension("pairing.cbor"), pairing_bytes).unwrap();
+        std::fs::write(output.with_extension("account.cbor"), account_bytes).unwrap();
         std::fs::write(output.with_extension("request.cbor"), request_bytes).unwrap();
         drop(review);
         terminal_cancel(begun.terminal_cancel()).unwrap();
@@ -6816,14 +6821,14 @@ mod tests {
                 second_request.encode().unwrap(),
             )
             .unwrap();
-            let pairing = viewing_api::snapshot()
+            let account = viewing_api::snapshot()
                 .unwrap()
                 .identity
-                .account_pairing_envelope()
+                .account_export()
                 .unwrap();
             std::fs::write(
-                path.with_extension("pairing.cbor"),
-                vault_protocol::Message::AccountPairingEnvelopeV1(Box::new(pairing))
+                path.with_extension("account.cbor"),
+                vault_protocol::Message::AccountExport(account)
                     .encode()
                     .unwrap(),
             )
@@ -7683,7 +7688,11 @@ mod tests {
             include_bytes!("../test-fixtures/one-time-mixed-request.refund.cbor").as_slice(),
         ] {
             let vault_protocol::Message::SigningRequest(child) =
-                vault_protocol::Message::decode(bytes).unwrap()
+                vault_protocol::Message::decode_for_ur_type(
+                    vault_protocol::UrMessageType::SignRequest.as_str(),
+                    bytes,
+                )
+                .unwrap()
             else {
                 panic!("public payment")
             };
@@ -7734,30 +7743,17 @@ mod tests {
             include_bytes!("../test-fixtures/one-time-mixed-request.refund.cbor").as_slice(),
         ] {
             let vault_protocol::Message::SigningRequest(child) =
-                vault_protocol::Message::decode(bytes).unwrap()
+                vault_protocol::Message::decode_for_ur_type(
+                    vault_protocol::UrMessageType::SignRequest.as_str(),
+                    bytes,
+                )
+                .unwrap()
             else {
                 panic!("public child")
             };
             let scan = scan_one_time_policy_message(vault_protocol::Message::SigningRequest(child));
             assert_eq!(
                 crate::vault_custody_spend_review(scan).status,
-                VaultNativeStatus::OneTimeAddressVerificationDisabled
-            );
-            assert!(matches!(
-                OWNER.get().unwrap().lock().unwrap().state,
-                SessionState::Idle
-            ));
-        }
-        for bytes in [
-            include_bytes!("../test-fixtures/one-time-mixed-request.direct-mixed.cbor").as_slice(),
-            include_bytes!("../test-fixtures/one-time-mixed-request.direct-receive.cbor")
-                .as_slice(),
-            include_bytes!("../test-fixtures/one-time-mixed-request.direct-refund.cbor").as_slice(),
-        ] {
-            let message = vault_protocol::Message::decode(bytes).unwrap();
-            let scan = scan_one_time_policy_message(message);
-            assert_eq!(
-                crate::vault_custody_transparent_operation_review(scan).status,
                 VaultNativeStatus::OneTimeAddressVerificationDisabled
             );
             assert!(matches!(
@@ -7784,9 +7780,10 @@ mod tests {
             crate::vault_one_time_address_verification_policy_set(1),
             VaultNativeStatus::Ok
         );
-        let message = vault_protocol::Message::decode(include_bytes!(
-            "../test-fixtures/one-time-mixed-request.cbor"
-        ))
+        let message = vault_protocol::Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignRequest.as_str(),
+            include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),
+        )
         .unwrap();
         let scan = scan_one_time_policy_message(message);
         let reviewed = crate::vault_custody_spend_review(scan);
@@ -7804,9 +7801,12 @@ mod tests {
         };
         assert_eq!(finished.status, VaultNativeStatus::Ok);
         let vault_protocol::Message::SigningResponse(response) =
-            vault_protocol::Message::decode(unsafe {
-                std::slice::from_raw_parts(finished.response.data, finished.response.len)
-            })
+            vault_protocol::Message::decode_for_ur_type(
+                vault_protocol::UrMessageType::SignResponse.as_str(),
+                unsafe {
+                    std::slice::from_raw_parts(finished.response.data, finished.response.len)
+                },
+            )
             .unwrap()
         else {
             panic!("actual standalone response")
@@ -7829,10 +7829,13 @@ mod tests {
             .children()[0]
             .request()
             .clone();
-        let vault_protocol::Message::SigningRequest(later) = vault_protocol::Message::decode(
-            include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),
-        )
-        .unwrap() else {
+        let vault_protocol::Message::SigningRequest(later) =
+            vault_protocol::Message::decode_for_ur_type(
+                vault_protocol::UrMessageType::SignRequest.as_str(),
+                include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),
+            )
+            .unwrap()
+        else {
             panic!("public later child")
         };
         let manifest = LogicalSigningManifest::new(
@@ -7911,16 +7914,23 @@ mod tests {
         );
         let selection = install_one_time_testnet_selection();
         let selected = crate::viewing_api::snapshot().unwrap();
-        let vault_protocol::Message::SigningRequest(child) = vault_protocol::Message::decode(
-            include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),
-        )
-        .unwrap() else {
+        let vault_protocol::Message::SigningRequest(child) =
+            vault_protocol::Message::decode_for_ur_type(
+                vault_protocol::UrMessageType::SignRequest.as_str(),
+                include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),
+            )
+            .unwrap()
+        else {
             panic!("public one-time request");
         };
         assert_eq!(child.network, crate::selected_network());
         assert_eq!(
             child.account_commitment,
-            selected.identity.paired_account().account_commitment()
+            selected
+                .identity
+                .signing_account()
+                .account_context()
+                .account_commitment()
         );
         let request = final_one_child_round(child);
         let identity = &selected.identity;
@@ -7953,12 +7963,10 @@ mod tests {
             let path = std::path::PathBuf::from(path);
             std::fs::write(&path, snapshot.review_json()).unwrap();
             std::fs::write(
-                path.with_extension("pairing.cbor"),
-                vault_protocol::Message::AccountPairingEnvelopeV1(Box::new(
-                    identity.account_pairing_envelope().unwrap(),
-                ))
-                .encode()
-                .unwrap(),
+                path.with_extension("account.cbor"),
+                vault_protocol::Message::AccountExport(identity.account_export().unwrap())
+                    .encode()
+                    .unwrap(),
             )
             .unwrap();
             std::fs::write(
