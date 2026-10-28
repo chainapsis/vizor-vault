@@ -499,13 +499,13 @@ private enum IOSSigningRoundE2E {
     precondition(!IOSCreationModeE2E.enabled && !IOSDiceCreationE2E.enabled)
     if usesHiddenContext {
       precondition(digest(pairing(caseName: "nfkd-hidden-owned-transparent-two-round"))
-        == "1ea8a3cd86ec6857124601bfb215583e99ca79616d448255747427dfb7dccce2")
+        == "7ce2edcec3dbeda39a2387818524e81509ea660b6cdde61912e4d696f4baff83")
       precondition(lifecycleCase == .hiddenContext)
     } else {
       let ordinary = pairing(caseName: "base-ordinary-ironwood")
       let linked = pairing(caseName: "base-owned-transparent-two-round")
       precondition(ordinary == linked)
-      precondition(digest(ordinary) == "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9")
+      precondition(digest(ordinary) == "cc87997665c22b71a4fc139ffb8800997f5a97464ade3cf3a1b86bb99f25142d")
       if lifecycleCase != nil { precondition(profile == .ordinary) }
     }
   }
@@ -622,7 +622,7 @@ private enum IOSSigningRoundE2E {
     let data = try! Data(contentsOf: url)
     precondition(data.count <= 96 * 1024)
     let source = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-    precondition(Set(source.keys) == ["schema", "message", "fragmentDataBytes", "frames"])
+    precondition(Set(source.keys) == ["schema", "message", "fragmentDataBytes", "frames", "urType"])
     precondition(source["schema"] as? String == "seal.signing-round-app-e2e-frames.v1")
     precondition(source["message"] as? String == "SigningRoundRequest")
     precondition(source["fragmentDataBytes"] as? Int == 200)
@@ -635,6 +635,12 @@ private enum IOSSigningRoundE2E {
     default: expected = selected.round == 0 ? 10 : 3
     }
     precondition(frames.count == expected && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
+    let urType = source["urType"] as! String
+    precondition(frames.allSatisfy { frame in
+      frame.hasPrefix("ur:\(urType)/") && Array(frame.utf8).withUnsafeBufferPointer {
+        vault_ur_message_type($0.baseAddress, $0.count) == 4
+      }
+    })
     return frames
   }
 
@@ -753,14 +759,14 @@ private enum IOSSigningRoundE2E {
       "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
       "backgroundCompletionVerified": backgroundCompletionVerified,
       "pairingSha256": usesHiddenContext
-        ? "1ea8a3cd86ec6857124601bfb215583e99ca79616d448255747427dfb7dccce2"
-        : "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9",
+        ? "7ce2edcec3dbeda39a2387818524e81509ea660b6cdde61912e4d696f4baff83"
+        : "cc87997665c22b71a4fc139ffb8800997f5a97464ade3cf3a1b86bb99f25142d",
     ]
   }
 
   private static func pairing(caseName: String) -> Data {
     let url = Bundle.main.url(
-      forResource: "account-pairing", withExtension: "cbor",
+      forResource: "account-export", withExtension: "cbor",
       subdirectory: "seal-app-e2e/signing-round-v1/\(caseName)")!
     let data = try! Data(contentsOf: url)
     precondition(!data.isEmpty && data.count <= 16 * 1024)
@@ -1299,16 +1305,16 @@ enum IOSAppE2E {
     private static let argument = "--seal-ios-source-parts-e2e"
     private static let specs = [
       FixtureSpec(
-        name: "at-source-limit", count: 180, fragmentBytes: 393, framesBytes: 153_171,
-        framesSha256: "aed1459647724676484e2733bfa41d4cdccf35153d173d2b4e91896c701ed261",
+        name: "at-source-limit", count: 180, fragmentBytes: 385, framesBytes: 152_484,
+        framesSha256: "970329f7bdc8c0e4916f38ae512666acc8ea73cff9cf365267c627477781ecdd",
         admission: "review", firstFrameRejects: false),
       FixtureSpec(
-        name: "over-source-limit", count: 181, fragmentBytes: 390, framesBytes: 153_298,
-        framesSha256: "445d19c3498fe8be488a68203fced170c64154f00947f91c35119f24f89c56b8",
+        name: "over-source-limit", count: 181, fragmentBytes: 382, framesBytes: 152_607,
+        framesSha256: "1ad2904bcf154c7911cc832717157efdf95097ef1e36a019b79226c3db7793b7",
         admission: "transport_limit", firstFrameRejects: true),
       FixtureSpec(
-        name: "recovery-request", count: 88, fragmentBytes: 800, framesBytes: 146_785,
-        framesSha256: "0b7bf3ebd12cce3116da536d6389e44a177973939d73f3d145d14a5a0a0750ec",
+        name: "recovery-request", count: 87, fragmentBytes: 800, framesBytes: 144_977,
+        framesSha256: "666e8ebdfc9746e2700edd02720123a214fd2839bc7671aa49c17fc36c102768",
         admission: "review", firstFrameRejects: false),
     ]
 
@@ -1354,28 +1360,28 @@ enum IOSAppE2E {
 
       let manifestData = Self.readResource(
         name: "manifest", subdirectory: "seal-app-e2e/source-parts", maximum: 4 * 1024)
-      precondition(manifestData.count == 1_942
-        && Self.digest(manifestData) == "25524200688fe0f9e026d83ea4464b98a1d376892b5f17abf27ffcfb834bfaaf")
+      precondition(manifestData.count == 2_089
+        && Self.digest(manifestData) == "edffce8dab8bce123e3158d4e17f6efd0667d4f66aaaa59cd593db4328b002be")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
       precondition(Set(manifest.keys) == Set([
         "accountCommitment", "cases", "memberCount", "notEstablished", "referenceWallet",
         "requestBytes", "requestSha256", "requiredSignatures", "reviewOracleSha256",
         "sameCanonicalRequestForEveryCarrier", "schema", "scope", "sourceBuilder",
-        "sourcePairingSha256", "sourcePartLimit", "syntheticOnly",
+        "sourceAccountExportSha256", "sourcePartLimit", "syntheticOnly", "urTypes",
       ]))
       precondition(manifest["schema"] as? String == "seal.source-part-boundary-fixtures.v2"
         && manifest["syntheticOnly"] as? Bool == true
         && manifest["sourcePartLimit"] as? Int == 180
-        && manifest["requestBytes"] as? Int == 70_364
-        && manifest["requestSha256"] as? String == "ad73e8525988e6ff47a08cc42c10d48b3eff319f4fad51bb3178ad26a31601a8"
+        && manifest["requestBytes"] as? Int == 68_928
+        && manifest["requestSha256"] as? String == "f420df59fd7dddfbdcb1b3aff576ba9d012154eef3f2926c7f39dace08e393e7"
         && manifest["memberCount"] as? Int == 39
         && manifest["requiredSignatures"] as? Int == 94
         && manifest["sameCanonicalRequestForEveryCarrier"] as? Bool == true
-        && manifest["sourceBuilder"] as? String == "public-testnet-paired-orchard-transparent-signing-round-v1"
+        && manifest["sourceBuilder"] as? String == "public-testnet-account-export-orchard-transparent-signing-round-v1"
         && manifest["referenceWallet"] as? String == "testnet-bip39-zero256-empty-passphrase-account-0"
-        && manifest["sourcePairingSha256"] as? String == "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9"
+        && manifest["sourceAccountExportSha256"] as? String == "cc87997665c22b71a4fc139ffb8800997f5a97464ade3cf3a1b86bb99f25142d"
         && manifest["accountCommitment"] as? String == "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
-        && manifest["reviewOracleSha256"] as? String == "2e89385a782f4f82efd8e4b62c16d0f5ea498a9e4d4f31d3a03dcd87696bf1d2")
+        && manifest["reviewOracleSha256"] as? String == "20def68c8bef2204a5ebedfbe9912b88156e98889bea7931d0d50dfeb06e40d1")
       let caseRecords = manifest["cases"] as! [[String: Any]]
       precondition(caseRecords.count == Self.specs.count)
 
@@ -1397,7 +1403,7 @@ enum IOSAppE2E {
         precondition(data.count == spec.framesBytes && Self.digest(data) == spec.framesSha256)
         let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
         precondition(Set(object.keys) == Set([
-          "fragmentDataBytes", "frames", "primarySourceParts", "schema", "syntheticOnly",
+          "fragmentDataBytes", "frames", "primarySourceParts", "schema", "syntheticOnly", "urType",
         ]))
         let frames = object["frames"] as! [String]
         precondition(object["schema"] as? String == "seal.source-part-carrier.v1"
@@ -1405,7 +1411,13 @@ enum IOSAppE2E {
           && object["fragmentDataBytes"] as? Int == spec.fragmentBytes
           && object["primarySourceParts"] as? Int == spec.count
           && frames.count == spec.count
-          && frames.allSatisfy { IOSQrFrameValidator.isValidFragment($0) && $0.canBeConverted(to: .ascii) })
+          && object["urType"] as? String == (manifest["urTypes"] as? [String: String])?["roundRequest"]
+          && frames.allSatisfy { frame in
+            IOSQrFrameValidator.isValidFragment(frame) && frame.canBeConverted(to: .ascii)
+              && Array(frame.utf8).withUnsafeBufferPointer {
+                vault_ur_message_type($0.baseAddress, $0.count) == 4
+              }
+          })
         loaded.append(frames)
       }
       carriers = loaded
@@ -1419,7 +1431,7 @@ enum IOSAppE2E {
         && expectedReview["profile"] as? String == "signing_round_v1"
         && expectedReview["purpose"] as? String == "payment"
         && (expectedReview["members"] as? [[String: Any]])?.count == 39
-        && expectedReview["reviewBinding"] as? String == "ad6d3d88b851708b97a0c8c0aa442661a811e79003fa0bba446facb17bac2967")
+        && expectedReview["reviewBinding"] as? String == "7e80459e4666a354e12ee7c3163bc5414498ab3cbcbdcbb7872562272f5762f3")
     }
 
     func reset() {

@@ -239,17 +239,17 @@ enum IOSNativeProducerE2E {
       }
       let directory = "seal-app-e2e/native-producer/\(profile.rawValue)"
       let manifestURL = Bundle.main.url(forResource: "manifest", withExtension: "json", subdirectory: directory)!
-      let pairingURL = Bundle.main.url(forResource: "account-pairing", withExtension: "cbor", subdirectory: directory)!
+      let pairingURL = Bundle.main.url(forResource: "account-export", withExtension: "cbor", subdirectory: directory)!
       let framesURL = Bundle.main.url(forResource: "request-frames", withExtension: "json", subdirectory: directory)!
       let manifest = try! Data(contentsOf: manifestURL)
       expectedPairing = try! Data(contentsOf: pairingURL)
       let frames = try! Data(contentsOf: framesURL)
       let source = try! JSONSerialization.jsonObject(with: manifest) as! [String: Any]
       let pairingRecord = profile.isImmediate
-        ? source["pairing"] as? [String: Any]
+        ? source["account_export"] as? [String: Any]
         : profile.isRoundtrip
           ? (source["files"] as? [String: Any])?["account"] as? [String: Any]
-          : source["account_pairing"] as? [String: Any]
+          : source["account_export"] as? [String: Any]
       let sourceCase = profile.isImmediate ? source["case"] as? String : source["fixture"] as? String
       precondition(sourceCase == profile.rawValue
         && source["network"] as? String == profile.network.label
@@ -259,6 +259,12 @@ enum IOSNativeProducerE2E {
       let frameObject = try! JSONSerialization.jsonObject(with: frames) as! [String: Any]
       let fragments = frameObject["frames"] as! [String]
       precondition((1...128).contains(fragments.count))
+      let requestType = source["request_ur_type"] as! String
+      precondition(fragments.allSatisfy { frame in
+        frame.hasPrefix("ur:\(requestType)/") && Array(frame.utf8).withUnsafeBufferPointer {
+          vault_ur_message_type($0.baseAddress, $0.count) == 2
+        }
+      })
       expectedFrameCount = fragments.count
       fixture = [
         "manifestSha256": Self.sha256(manifest),
