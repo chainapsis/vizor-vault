@@ -55,7 +55,7 @@ pub fn sign_multiple_recipient_fixture_for_network(
     let fixture = build_multiple_recipient_fixture_for_seed_and_network(
         seed,
         recipient_count,
-        false,
+        true,
         network,
     )?;
     let seed_fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)

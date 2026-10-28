@@ -14,44 +14,461 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::native_vault::{VaultDraft, VaultMaterial};
+use vault_core::{
+    AccountContext, Policy,
+    multiple_recipient::{MultipleRecipientPolicy, validate_multiple_recipient_signing_request},
+    validate_signing_request,
+};
 use vault_protocol::{
     AccountCommitment, AccountExport, ActionSignature, Message, NetworkId, PoolId, RequestId,
     ReviewHash, SeedFingerprint, SigningRequest, SigningResponse, UrMessageType,
 };
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
-use zcash_keys::keys::UnifiedSpendingKey;
+use zcash_keys::keys::{UnifiedFullViewingKey, UnifiedSpendingKey};
 use zcash_protocol::consensus::{Network, Parameters};
 use zip32::AccountId;
+
+use vault_test_host::finalization::verify_and_finalize;
 
 const NATIVE_CORPUS: &str = "fixtures/native-producer-roundtrip";
 const APPROVED_SCHEDULE: &str = "fixtures/approved-schedule-producer";
 const GOVERNANCE_BIP39: &str = "crates/vault-core/tests/fixtures/governance-bip39-v1";
 const GOVERNANCE_RAW: &str = "crates/vault-core/tests/fixtures/governance-v3";
 const NATIVE_IMMEDIATE: &str = "fixtures/native-immediate-producer";
+const ORDINARY_SEND: &str = "fixtures/ordinary-send";
+const MULTIPLE_RECIPIENT: &str = "fixtures/multiple-recipient";
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let source_root = args
-        .next()
+    let first = args.next().context(
+        "usage: stage_protocol_v1_source_fixtures [--supported-single-families] <source-root> <fresh-destination>",
+    )?;
+    let supported_single_families_only = first == "--supported-single-families";
+    let source_root = if supported_single_families_only {
+        args.next()
+    } else {
+        Some(first)
+    }
         .map(PathBuf::from)
-        .context("usage: stage_protocol_v1_source_fixtures <source-root> <fresh-destination>")?;
+        .context(
+            "usage: stage_protocol_v1_source_fixtures [--supported-single-families] <source-root> <fresh-destination>",
+        )?;
     let destination = args
         .next()
         .map(PathBuf::from)
-        .context("usage: stage_protocol_v1_source_fixtures <source-root> <fresh-destination>")?;
+        .context(
+            "usage: stage_protocol_v1_source_fixtures [--supported-single-families] <source-root> <fresh-destination>",
+        )?;
     ensure!(
         args.next().is_none(),
-        "usage: stage_protocol_v1_source_fixtures <source-root> <fresh-destination>"
+        "usage: stage_protocol_v1_source_fixtures [--supported-single-families] <source-root> <fresh-destination>"
     );
     ensure!(!destination.exists(), "destination already exists");
     fs::create_dir(&destination)?;
 
+    currentize_retained_single_families(&source_root, &destination)?;
+    if supported_single_families_only {
+        return Ok(());
+    }
     currentize_native_corpus(&source_root, &destination)?;
     currentize_approved_schedule(&source_root, &destination)?;
     currentize_governance_bip39(&source_root, &destination)?;
     currentize_governance_raw(&source_root, &destination)?;
     currentize_native_immediate(&source_root, &destination)?;
     Ok(())
+}
+
+/// Rewraps the two live pre-release single-request families without rebuilding
+/// their PCZT, proof, signatures, or finalized transaction. The old envelopes
+/// are read only by this transition binary; all emitted wire values are v1
+/// maps bound to the canonical Orchard + P2PKH account for the same public
+/// seed.
+fn currentize_retained_single_families(source_root: &Path, destination: &Path) -> Result<()> {
+    currentize_retained_single_family(source_root, destination, ORDINARY_SEND, false)?;
+    currentize_retained_single_family(source_root, destination, MULTIPLE_RECIPIENT, true)
+}
+
+fn currentize_retained_single_family(
+    source_root: &Path,
+    destination: &Path,
+    relative: &str,
+    multiple_recipient: bool,
+) -> Result<()> {
+    let source = source_root.join(relative);
+    let target = destination.join(relative);
+    let immutable_names = ["base.pczt", "signer-view.pczt", "proven.pczt", "final.tx"];
+    let mut immutable_source = Vec::with_capacity(immutable_names.len());
+    for name in immutable_names {
+        immutable_source.push((name, Sha256::digest(fs::read(source.join(name))?)));
+    }
+    copy_tree(&source, &target)?;
+
+    let mut manifest = read_json(&target.join("manifest.json"))?;
+    let old_account_hex = if multiple_recipient {
+        manifest["bindings"]["account_commitment"]
+            .as_str()
+            .context("multiple-recipient account commitment")?
+    } else {
+        manifest["account_commitment"]
+            .as_str()
+            .context("ordinary account commitment")?
+    };
+    let old_account = AccountCommitment::new(
+        hex::decode(old_account_hex)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("retained account commitment length"))?,
+    );
+    let seed_hex = if multiple_recipient {
+        manifest["synthetic_sender_seed_hex"]
+            .as_str()
+            .context("multiple-recipient public seed")?
+    } else {
+        "5353535353535353535353535353535353535353535353535353535353535353"
+    };
+    let seed = hex::decode(seed_hex)?;
+    ensure!(
+        seed == vec![0x53; 32],
+        "retained family public seed changed"
+    );
+    let (account, account_bytes) = raw_seed_account(NetworkId::Testnet, &seed)?;
+    verify_legacy_single_account(
+        relative,
+        &fs::read(target.join("account-export.cbor"))?,
+        old_account,
+        &seed,
+        &account,
+    )?;
+
+    let old_request = decode_legacy_signing_request(&fs::read(target.join("request.cbor"))?)?;
+    ensure!(
+        old_request.account_commitment == old_account,
+        "retained request account differs"
+    );
+    ensure!(
+        old_request.network == NetworkId::Testnet,
+        "retained request network changed"
+    );
+    let request = SigningRequest::new(
+        old_request.request_id,
+        old_request.network,
+        account.account_commitment,
+        old_request.pczt.clone(),
+    )?;
+    let account_context = AccountContext::from_account_export(&account)?;
+    let (review_bytes, review_hash) = if multiple_recipient {
+        let validated = validate_multiple_recipient_signing_request(
+            MultipleRecipientPolicy::bounded(NetworkId::Testnet),
+            &request,
+            &account_context,
+        )?;
+        (
+            serde_json::to_vec_pretty(validated.review())?,
+            *validated.review_hash(),
+        )
+    } else {
+        let validated = validate_signing_request(
+            Policy::nu6_3(NetworkId::Testnet),
+            &request,
+            &account_context,
+        )?;
+        (
+            serde_json::to_vec_pretty(validated.review())?,
+            *validated.review_hash(),
+        )
+    };
+    let old_response = decode_legacy_signing_response(&fs::read(target.join("response.cbor"))?)?;
+    let old_review_hash = old_response.review_hash;
+    ensure!(
+        old_response.request_id == old_request.request_id
+            && old_response.account_commitment == old_account
+            && old_response.request_digest == old_request.request_digest,
+        "retained response binding differs"
+    );
+    let response = current_signing_response(
+        old_response,
+        &old_request,
+        &request,
+        old_review_hash,
+        review_hash,
+        old_account,
+        account.account_commitment,
+    )?;
+    let request_bytes = Message::SigningRequest(request.clone()).encode()?;
+    let response_bytes = Message::SigningResponse(response.clone()).encode()?;
+    let finalized = verify_and_finalize(
+        &fs::read(target.join("proven.pczt"))?,
+        &request,
+        review_hash,
+        &response,
+    )?;
+    let retained_final = fs::read(target.join("final.tx"))?;
+    let expected_effect = if multiple_recipient {
+        manifest["bindings"]["effect_hash"]
+            .as_str()
+            .context("multiple-recipient effect hash")?
+    } else {
+        manifest["effect_hash"]
+            .as_str()
+            .context("ordinary effect hash")?
+    };
+    ensure!(
+        hex::encode(finalized.txid) == expected_effect,
+        "retained transaction effect changed for {relative}"
+    );
+    // The retained transaction is an immutable producer artifact. The current
+    // finalizer may serialize the same signed transaction differently; prove
+    // the original file is still present and leave its bytes untouched.
+    ensure!(
+        !retained_final.is_empty(),
+        "retained final transaction is empty"
+    );
+
+    fs::write(target.join("account-export.cbor"), &account_bytes)?;
+    fs::write(target.join("request.cbor"), &request_bytes)?;
+    fs::write(target.join("response.cbor"), &response_bytes)?;
+    fs::write(target.join("review.json"), &review_bytes)?;
+
+    if !multiple_recipient {
+        currentize_ordinary_auxiliary_wires(
+            &target,
+            &mut manifest,
+            &old_request,
+            &request,
+            old_review_hash,
+            review_hash,
+            old_account,
+            account.account_commitment,
+        )?;
+    }
+
+    let bindings = if multiple_recipient {
+        manifest["bindings"]
+            .as_object_mut()
+            .context("multiple-recipient bindings")?
+    } else {
+        manifest.as_object_mut().context("ordinary manifest")?
+    };
+    bindings.insert(
+        "account_commitment".to_owned(),
+        json!(hex::encode(account.account_commitment.as_bytes())),
+    );
+    bindings.insert(
+        "request_digest".to_owned(),
+        json!(hex::encode(request.request_digest.as_bytes())),
+    );
+    bindings.insert(
+        "review_hash".to_owned(),
+        json!(hex::encode(review_hash.as_bytes())),
+    );
+    if !multiple_recipient {
+        bindings.insert(
+            "request_id".to_owned(),
+            json!(hex::encode(request.request_id.as_bytes())),
+        );
+    }
+    let artifacts = manifest["artifacts"]
+        .as_object_mut()
+        .context("retained artifact manifest")?;
+    let artifact_names = artifacts.keys().cloned().collect::<Vec<_>>();
+    for name in artifact_names {
+        let bytes = fs::read(target.join(&name))
+            .with_context(|| format!("read retained artifact {relative}/{name}"))?;
+        artifacts.insert(name, descriptor_without_path(&bytes));
+    }
+    manifest["account_export_derivation"] =
+        raw_seed_provenance("public raw 32-byte 0x53 seed, account 0");
+    manifest["account_ur_type"] = json!(UrMessageType::Account.as_str());
+    manifest["request_ur_type"] = json!(UrMessageType::SignRequest.as_str());
+    manifest["response_ur_type"] = json!(UrMessageType::SignResponse.as_str());
+    write_json(&target.join("manifest.json"), &manifest)?;
+
+    for (name, expected) in immutable_source {
+        let actual = Sha256::digest(fs::read(target.join(name))?);
+        ensure!(
+            actual == expected,
+            "retained immutable artifact changed: {relative}/{name}"
+        );
+    }
+    Ok(())
+}
+
+fn currentize_ordinary_auxiliary_wires(
+    target: &Path,
+    manifest: &mut Value,
+    legacy_baseline: &LegacySigningRequest,
+    current_baseline: &SigningRequest,
+    legacy_review_hash: ReviewHash,
+    current_review_hash: ReviewHash,
+    legacy_account: AccountCommitment,
+    current_account: AccountCommitment,
+) -> Result<()> {
+    let mut request_paths = Vec::new();
+    let mut response_paths = Vec::new();
+    collect_legacy_cbor_paths(target, target, &mut request_paths, &mut response_paths)?;
+
+    for relative in &request_paths {
+        if relative == Path::new("request.cbor") {
+            continue;
+        }
+        let path = target.join(relative);
+        let legacy = decode_legacy_signing_request(&fs::read(&path)?)
+            .with_context(|| format!("decode retained request {}", relative.display()))?;
+        let account = if legacy.account_commitment == legacy_account {
+            current_account
+        } else {
+            legacy.account_commitment
+        };
+        let current = SigningRequest::new(
+            legacy.request_id,
+            legacy.network,
+            account,
+            legacy.pczt.clone(),
+        )?;
+        let mut bytes = Message::SigningRequest(current.clone()).encode()?;
+        if relative == Path::new("negative/incorrect-request-digest.cbor") {
+            let offset = bytes
+                .windows(32)
+                .rposition(|window| window == current.request_digest.as_bytes())
+                .context("current request digest occurs in malformed request")?;
+            bytes[offset] ^= 1;
+        }
+        fs::write(&path, bytes)?;
+    }
+
+    for relative in &response_paths {
+        if relative == Path::new("response.cbor") {
+            continue;
+        }
+        let path = target.join(relative);
+        let legacy = decode_legacy_signing_response(&fs::read(&path)?)
+            .with_context(|| format!("decode retained response {}", relative.display()))?;
+        let current = current_signing_response(
+            legacy,
+            legacy_baseline,
+            current_baseline,
+            legacy_review_hash,
+            current_review_hash,
+            legacy_account,
+            current_account,
+        )?;
+        fs::write(path, Message::SigningResponse(current).encode()?)?;
+    }
+
+    update_ordinary_vector_bindings(target, manifest, current_baseline)
+}
+
+fn collect_legacy_cbor_paths(
+    root: &Path,
+    directory: &Path,
+    request_paths: &mut Vec<PathBuf>,
+    response_paths: &mut Vec<PathBuf>,
+) -> Result<()> {
+    let mut entries = fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            collect_legacy_cbor_paths(root, &path, request_paths, response_paths)?;
+        } else if path.extension().and_then(|value| value.to_str()) == Some("cbor") {
+            let bytes = fs::read(&path)?;
+            if bytes.first() != Some(&0x87) {
+                continue;
+            }
+            let relative = path.strip_prefix(root)?.to_owned();
+            match bytes.get(2) {
+                Some(2) => request_paths.push(relative),
+                Some(3) => response_paths.push(relative),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn update_ordinary_vector_bindings(
+    target: &Path,
+    manifest: &mut Value,
+    baseline: &SigningRequest,
+) -> Result<()> {
+    for collection in ["positive_vectors", "negative_vectors"] {
+        let Some(vectors) = manifest[collection].as_array_mut() else {
+            continue;
+        };
+        for vector in vectors {
+            if let Some(relative) = vector["request_artifact"].as_str() {
+                let request = decode_current_signing_request(&fs::read(target.join(relative))?)?;
+                vector["request_digest"] = json!(hex::encode(request.request_digest.as_bytes()));
+            }
+            if let Some(relative) = vector["source_request_artifact"].as_str() {
+                let request = decode_current_signing_request(&fs::read(target.join(relative))?)?;
+                vector["source_request_digest"] =
+                    json!(hex::encode(request.request_digest.as_bytes()));
+                vector["original_request_digest"] =
+                    json!(hex::encode(baseline.request_digest.as_bytes()));
+            }
+            let name = vector["name"].as_str().context("ordinary vector name")?;
+            let subdirectory = if collection == "positive_vectors" {
+                "positive"
+            } else {
+                "negative"
+            };
+            let descriptor_path = target.join(subdirectory).join(format!("{name}.json"));
+            if descriptor_path.is_file() {
+                let mut descriptor = read_json(&descriptor_path)?;
+                for field in [
+                    "request_digest",
+                    "source_request_digest",
+                    "original_request_digest",
+                ] {
+                    if !vector[field].is_null() {
+                        descriptor[field] = vector[field].clone();
+                    }
+                }
+                write_json(&descriptor_path, &descriptor)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn decode_current_signing_request(bytes: &[u8]) -> Result<SigningRequest> {
+    let Message::SigningRequest(request) =
+        Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), bytes)?
+    else {
+        bail!("expected current signing request")
+    };
+    Ok(request)
+}
+
+fn current_signing_response(
+    legacy: LegacySigningResponse,
+    legacy_baseline: &LegacySigningRequest,
+    current_baseline: &SigningRequest,
+    legacy_review_hash: ReviewHash,
+    current_review_hash: ReviewHash,
+    legacy_account: AccountCommitment,
+    current_account: AccountCommitment,
+) -> Result<SigningResponse> {
+    SigningResponse::new(
+        legacy.request_id,
+        if legacy.account_commitment == legacy_account {
+            current_account
+        } else {
+            legacy.account_commitment
+        },
+        if legacy.request_digest == legacy_baseline.request_digest {
+            current_baseline.request_digest
+        } else {
+            legacy.request_digest
+        },
+        if legacy.review_hash == legacy_review_hash {
+            current_review_hash
+        } else {
+            legacy.review_hash
+        },
+        legacy.signatures,
+    )
+    .map_err(Into::into)
 }
 
 fn currentize_native_immediate(source_root: &Path, destination: &Path) -> Result<()> {
@@ -75,10 +492,11 @@ fn currentize_native_immediate(source_root: &Path, destination: &Path) -> Result
         let directory = target.join(label);
         let request_path = directory.join("request.cbor");
         let response_path = directory.join("response.cbor");
-        let request =
-            decode_legacy_signing_request(&fs::read(&request_path)?, account.account_commitment)?;
+        let legacy_request = decode_legacy_signing_request(&fs::read(&request_path)?)?;
+        let request = current_request_from_legacy(&legacy_request, account.account_commitment)?;
         let request_bytes = Message::SigningRequest(request.clone()).encode()?;
-        let response = decode_legacy_signing_response(&fs::read(&response_path)?, &request)?;
+        let legacy_response = decode_legacy_signing_response(&fs::read(&response_path)?)?;
+        let response = current_response_from_legacy(&legacy_response, &legacy_request, &request)?;
         let response_bytes = Message::SigningResponse(response).encode()?;
         fs::write(&request_path, &request_bytes)?;
         fs::write(&response_path, &response_bytes)?;
@@ -131,12 +549,12 @@ fn currentize_native_corpus(source_root: &Path, destination: &Path) -> Result<()
         let mut manifest = read_json(&directory.join("manifest.json"))?;
         let request_path = directory.join("request.cbor");
         let response_path = directory.join("response.cbor");
-        let request = decode_legacy_signing_request(
-            &fs::read(&request_path)?,
-            account_export.account_commitment,
-        )?;
+        let legacy_request = decode_legacy_signing_request(&fs::read(&request_path)?)?;
+        let request =
+            current_request_from_legacy(&legacy_request, account_export.account_commitment)?;
         let request_bytes = Message::SigningRequest(request.clone()).encode()?;
-        let response = decode_legacy_signing_response(&fs::read(&response_path)?, &request)?;
+        let legacy_response = decode_legacy_signing_response(&fs::read(&response_path)?)?;
+        let response = current_response_from_legacy(&legacy_response, &legacy_request, &request)?;
         let response_bytes = Message::SigningResponse(response).encode()?;
         fs::write(&request_path, &request_bytes)?;
         fs::write(&response_path, &response_bytes)?;
@@ -202,8 +620,8 @@ fn currentize_approved_schedule(source_root: &Path, destination: &Path) -> Resul
                 .context("approved schedule request path")?
                 .to_owned();
             let path = directory.join(&relative);
-            let request =
-                decode_legacy_signing_request(&fs::read(&path)?, account.account_commitment)?;
+            let legacy_request = decode_legacy_signing_request(&fs::read(&path)?)?;
+            let request = current_request_from_legacy(&legacy_request, account.account_commitment)?;
             let bytes = Message::SigningRequest(request).encode()?;
             fs::write(&path, &bytes)?;
             *request_descriptor = descriptor(&relative, &bytes)
@@ -343,41 +761,188 @@ fn bip39_account(network: NetworkId) -> Result<(AccountExport, Vec<u8>)> {
     Ok((account, bytes))
 }
 
-fn decode_legacy_signing_request(
-    bytes: &[u8],
+#[derive(Debug)]
+struct LegacyAccountExport {
+    network: NetworkId,
+    account_index: u32,
+    seed_fingerprint: SeedFingerprint,
+    canonical_ufvk: String,
+    account_commitment: AccountCommitment,
+}
+
+#[derive(Debug)]
+struct LegacySigningRequest {
+    request_id: RequestId,
+    network: NetworkId,
+    account_commitment: AccountCommitment,
+    pczt: Vec<u8>,
+    request_digest: vault_protocol::RequestDigest,
+}
+
+#[derive(Debug)]
+struct LegacySigningResponse {
+    request_id: RequestId,
+    account_commitment: AccountCommitment,
+    request_digest: vault_protocol::RequestDigest,
+    review_hash: ReviewHash,
+    signatures: Vec<ActionSignature>,
+}
+
+fn current_request_from_legacy(
+    legacy: &LegacySigningRequest,
     expected_account: AccountCommitment,
 ) -> Result<SigningRequest> {
+    ensure!(
+        legacy.account_commitment == expected_account,
+        "legacy request account differs"
+    );
+    SigningRequest::new(
+        legacy.request_id,
+        legacy.network,
+        expected_account,
+        legacy.pczt.clone(),
+    )
+    .map_err(Into::into)
+}
+
+fn current_response_from_legacy(
+    legacy: &LegacySigningResponse,
+    legacy_request: &LegacySigningRequest,
+    current_request: &SigningRequest,
+) -> Result<SigningResponse> {
+    ensure!(
+        legacy.request_id == legacy_request.request_id,
+        "legacy response request differs"
+    );
+    ensure!(
+        legacy.account_commitment == legacy_request.account_commitment,
+        "legacy response account differs"
+    );
+    ensure!(
+        legacy.request_digest == legacy_request.request_digest,
+        "legacy response digest differs"
+    );
+    SigningResponse::new(
+        current_request.request_id,
+        current_request.account_commitment,
+        current_request.request_digest,
+        legacy.review_hash,
+        legacy.signatures.clone(),
+    )
+    .map_err(Into::into)
+}
+
+fn decode_legacy_account_export(bytes: &[u8]) -> Result<LegacyAccountExport> {
+    let mut decoder = LegacyDecoder::new(bytes);
+    ensure!(decoder.array()? == 7, "legacy account export shape");
+    ensure!(decoder.u8()? == 1, "legacy account export version");
+    ensure!(decoder.u8()? == 1, "legacy account export kind");
+    let network = NetworkId::try_from(decoder.u8()?)?;
+    let account_index = decoder.u32()?;
+    let seed_fingerprint = SeedFingerprint::new(read_fixed::<32>(&mut decoder)?);
+    let canonical_ufvk = decoder.text()?.to_owned();
+    let account_commitment = AccountCommitment::new(read_fixed::<32>(&mut decoder)?);
+    ensure!(
+        decoder.position() == bytes.len(),
+        "legacy account export trailing bytes"
+    );
+    Ok(LegacyAccountExport {
+        network,
+        account_index,
+        seed_fingerprint,
+        canonical_ufvk,
+        account_commitment,
+    })
+}
+
+fn verify_legacy_single_account(
+    label: &str,
+    bytes: &[u8],
+    manifest_commitment: AccountCommitment,
+    seed: &[u8],
+    current: &AccountExport,
+) -> Result<()> {
+    let legacy = decode_legacy_account_export(bytes)?;
+    ensure!(
+        legacy.network == current.network,
+        "{label}: account network changed"
+    );
+    ensure!(legacy.account_index == 0, "{label}: account index changed");
+    ensure!(
+        legacy.seed_fingerprint == current.seed_fingerprint,
+        "{label}: seed fingerprint changed"
+    );
+    ensure!(
+        legacy.account_commitment == manifest_commitment,
+        "{label}: manifest account commitment differs"
+    );
+
+    let params = Network::TestNetwork;
+    let usk = UnifiedSpendingKey::from_seed(&params, seed, AccountId::ZERO)
+        .map_err(|error| anyhow::anyhow!("{label}: derive source account: {error:?}"))?;
+    let expected_full = usk.to_unified_full_viewing_key();
+    ensure!(
+        legacy.canonical_ufvk == expected_full.encode(&params),
+        "{label}: retained O+S+T UFVK is not derived from the declared seed"
+    );
+    let projected = UnifiedFullViewingKey::decode(&params, &current.canonical_ufvk)
+        .map_err(|error| anyhow::anyhow!("{label}: decode current O+T UFVK: {error}"))?;
+    ensure!(
+        expected_full
+            .orchard()
+            .context("source account has no Orchard component")?
+            .to_bytes()
+            == projected
+                .orchard()
+                .context("current account has no Orchard component")?
+                .to_bytes(),
+        "{label}: Orchard component changed"
+    );
+    ensure!(
+        expected_full
+            .transparent()
+            .context("source account has no transparent component")?
+            .serialize()
+            == projected
+                .transparent()
+                .context("current account has no transparent component")?
+                .serialize(),
+        "{label}: transparent account key changed"
+    );
+    Ok(())
+}
+
+fn decode_legacy_signing_request(bytes: &[u8]) -> Result<LegacySigningRequest> {
     let mut decoder = LegacyDecoder::new(bytes);
     ensure!(decoder.array()? == 7, "legacy signing request shape");
     ensure!(decoder.u8()? == 1, "legacy signing request version");
     ensure!(decoder.u8()? == 2, "legacy signing request kind");
     let request_id = RequestId(read_fixed::<32>(&mut decoder)?);
     let network = NetworkId::try_from(decoder.u8()?)?;
-    let account = AccountCommitment::new(read_fixed::<32>(&mut decoder)?);
-    ensure!(
-        account == expected_account,
-        "legacy request account differs"
-    );
+    let account_commitment = AccountCommitment::new(read_fixed::<32>(&mut decoder)?);
     let pczt = decoder.bytes()?.to_vec();
-    let _legacy_digest = read_fixed::<32>(&mut decoder)?;
+    let request_digest = vault_protocol::RequestDigest::new(read_fixed::<32>(&mut decoder)?);
     ensure!(
         decoder.position() == bytes.len(),
         "legacy request trailing bytes"
     );
-    Ok(SigningRequest::new(request_id, network, account, pczt)?)
+    Ok(LegacySigningRequest {
+        request_id,
+        network,
+        account_commitment,
+        pczt,
+        request_digest,
+    })
 }
 
-fn decode_legacy_signing_response(
-    bytes: &[u8],
-    request: &SigningRequest,
-) -> Result<SigningResponse> {
+fn decode_legacy_signing_response(bytes: &[u8]) -> Result<LegacySigningResponse> {
     let mut decoder = LegacyDecoder::new(bytes);
     ensure!(decoder.array()? == 7, "legacy signing response shape");
     ensure!(decoder.u8()? == 1, "legacy signing response version");
     ensure!(decoder.u8()? == 3, "legacy signing response kind");
     let request_id = RequestId(read_fixed::<32>(&mut decoder)?);
-    let account = AccountCommitment::new(read_fixed::<32>(&mut decoder)?);
-    let _legacy_digest = read_fixed::<32>(&mut decoder)?;
+    let account_commitment = AccountCommitment::new(read_fixed::<32>(&mut decoder)?);
+    let request_digest = vault_protocol::RequestDigest::new(read_fixed::<32>(&mut decoder)?);
     let review_hash = ReviewHash::new(read_fixed::<32>(&mut decoder)?);
     let count = decoder.array()?;
     let mut signatures = Vec::with_capacity(count);
@@ -393,21 +958,13 @@ fn decode_legacy_signing_response(
         decoder.position() == bytes.len(),
         "legacy response trailing bytes"
     );
-    ensure!(
-        request_id == request.request_id,
-        "legacy response request differs"
-    );
-    ensure!(
-        account == request.account_commitment,
-        "legacy response account differs"
-    );
-    Ok(SigningResponse::new(
+    Ok(LegacySigningResponse {
         request_id,
-        account,
-        request.request_digest,
+        account_commitment,
+        request_digest,
         review_hash,
         signatures,
-    )?)
+    })
 }
 
 fn read_fixed<const N: usize>(decoder: &mut LegacyDecoder<'_>) -> Result<[u8; N]> {
@@ -463,6 +1020,22 @@ impl<'a> LegacyDecoder<'a> {
             .context("truncated legacy bytes")?;
         self.position = end;
         Ok(value)
+    }
+
+    fn text(&mut self) -> Result<&'a str> {
+        let (major, value) = self.head()?;
+        ensure!(major == 3, "legacy value is not text");
+        let length = usize::try_from(value).context("legacy text length")?;
+        let end = self
+            .position
+            .checked_add(length)
+            .context("legacy text range overflow")?;
+        let value = self
+            .bytes
+            .get(self.position..end)
+            .context("truncated legacy text")?;
+        self.position = end;
+        std::str::from_utf8(value).context("legacy text is not UTF-8")
     }
 
     fn unsigned(&mut self) -> Result<u64> {

@@ -3,10 +3,10 @@
   "expected_host_error": "InvalidSignature(\"IronwoodSign(InvalidExternalSignature)\")",
   "mutation": "sign a canonical expiry-height + 1 request, then bind that valid signature to the original request and review fields",
   "name": "foreign-request-signature-response",
-  "original_request_digest": "b16f590890751f32a8df6dfb81ee41b6e79119d2c4615c86039439a7fda83225",
+  "original_request_digest": "5ba0511349d28eee60c22405243264f6321c8c9a801fb120b72f2f45228d3adb",
   "protocol_decode": "accepted",
   "source_pczt_artifact": "negative/foreign-request-signature-source.pczt",
   "source_request_artifact": "negative/foreign-request-signature-source-request.cbor",
-  "source_request_digest": "7e5f84895e901a589c116ef296331095c2d6c35ed971c8ba7e2b984b1541471f",
+  "source_request_digest": "88723e0214505a81af28d429a48886d0393a44dca7107343d0bd67c29ebb193d",
   "wire_artifact": "negative/foreign-request-signature-response.cbor"
 }

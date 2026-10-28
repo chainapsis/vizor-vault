@@ -6,6 +6,6 @@
   "name": "bounded-unknown-proprietary-metadata",
   "pczt_artifact": "positive/bounded-unknown-proprietary-metadata.pczt",
   "request_artifact": "positive/bounded-unknown-proprietary-metadata-request.cbor",
-  "request_digest": "b0a7441dbfcbd44af4c0c7494aa924118e94fc5808a765622f21b8835df2514a",
+  "request_digest": "bd3206ae5c25bdc94d0bcabaf413745eb47e6c0f2b4f925f0ee47bb281a27e1f",
   "review_hash": "2e2f57dcf55c88641cd39688c509b77dc4aa2bacfa490cb4b29c1d7714399be6"
 }

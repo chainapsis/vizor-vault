@@ -1,12 +1,18 @@
 {
+  "account_export_derivation": {
+    "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export",
+    "authority": "public raw 32-byte 0x53 seed, account 0",
+    "producer_artifacts": "retained from the original producer source"
+  },
+  "account_ur_type": "zos-account",
   "activation": {
     "companion_mobile": "closed",
     "signer_mobile": "closed"
   },
   "artifacts": {
     "account-export.cbor": {
-      "bytes": 590,
-      "sha256": "6a294ec8db41563771e836fcd7f89b51c57efe052d12089c2641873b7bdd7aa2"
+      "bytes": 387,
+      "sha256": "9cc37d419bb33f364290b4ae367d65433c810eab51e7a86e2e30acdc404caac0"
     },
     "addresses.json": {
       "bytes": 622,
@@ -25,16 +31,16 @@
       "sha256": "819cae3c919f525f08dffc6dc17cbfc90a767d1cab23dabed2e218e077cf3578"
     },
     "request.cbor": {
-      "bytes": 3645,
-      "sha256": "281d24bec3ff375e90b920551a76ca916304fe91d012bb16b8bc4e1567d9aee3"
+      "bytes": 3650,
+      "sha256": "e9c70eabab70f21a1fc7dea66c8c8d77eda5acdbe07cc731652de48680d01fb6"
     },
     "response.cbor": {
-      "bytes": 209,
-      "sha256": "ad83a98865e962c0e2026f29fe1c04b6019a6ee54036061711c769fa679699b5"
+      "bytes": 219,
+      "sha256": "24e976543f48b94fc79a67a2a51fd3c930c6b6eeee24d409093720b262684d25"
     },
     "review.json": {
-      "bytes": 32734,
-      "sha256": "5e4c68305557fb28bd3f42883bac7e3451f515ffa9d95703ff50f41fba3c3228"
+      "bytes": 32729,
+      "sha256": "f7f855543cd5af61b226ed032064c6cfaf9897ab93322a55c43cb36ba84221e4"
     },
     "signer-view.pczt": {
       "bytes": 3536,
@@ -42,11 +48,11 @@
     }
   },
   "bindings": {
-    "account_commitment": "1ac711e8b18a07918b957676baa0c5c8b6eeb43f617fdd9d7233d556fffa8dc7",
+    "account_commitment": "89491aeb2f6e3b65c4a58fc87ed60c8e13ce045f5494d592a76c4763609db9a9",
     "effect_hash": "36c8768a19f7eb3d91986079fe00173f8c294fbfc537e2ae09dfd3bbc7f3e821",
     "final_txid": "36c8768a19f7eb3d91986079fe00173f8c294fbfc537e2ae09dfd3bbc7f3e821",
-    "request_digest": "f6e43cbcb8ecb17621d3a0f227168810e53e89f74c9daba28a6729d47f6329b3",
-    "review_hash": "92be4ed6b651acd22429f7d04862c95b236939ab6c007b8972f85d4dd681ed6d"
+    "request_digest": "8d17a4f9b598c87bb15d82862f96f416eab8fa8519eb60da8cecf0b25d08e837",
+    "review_hash": "c642ff6cc58b558faa4a1ca2c1b921c711812fb0bdce07db3931f8f5fc1961bd"
   },
   "fixture": {
     "action_count": 5,
@@ -82,6 +88,8 @@
     },
     "transaction_version": 6
   },
+  "request_ur_type": "zos-sign-request",
+  "response_ur_type": "zos-sign-response",
   "schema": "seal-multiple-recipient-host-vector-v1",
   "synthetic_only": true,
   "synthetic_seed_public": true,

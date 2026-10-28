@@ -6,5 +6,5 @@
   "name": "reserved-tx-modifiable-bit",
   "pczt_artifact": "negative/reserved-tx-modifiable-bit.pczt",
   "request_artifact": "negative/reserved-tx-modifiable-bit-request.cbor",
-  "request_digest": "3ad4de3753018b5209033c5a707a5630d55aca7ae19e52c8527ef446cb6c3c02"
+  "request_digest": "65f565535212e6aba3e8525131234732b2d9f6f512e28bfe9ba8d12bcb357994"
 }

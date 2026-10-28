@@ -6,5 +6,5 @@
   "name": "unsupported-consensus-branch",
   "pczt_artifact": "negative/unsupported-consensus-branch.pczt",
   "request_artifact": "negative/unsupported-consensus-branch-request.cbor",
-  "request_digest": "9c784c509b6236cca8073f2db59ede42b18c4004a1747dca8b8f87586647d743"
+  "request_digest": "3d7ab0a9b01c383c5a15217cac75d656f74ae20e8568e86d6e0bd29ac5fea329"
 }

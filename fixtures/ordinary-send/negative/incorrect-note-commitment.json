@@ -6,5 +6,5 @@
   "name": "incorrect-note-commitment",
   "pczt_artifact": "negative/incorrect-note-commitment.pczt",
   "request_artifact": "negative/incorrect-note-commitment-request.cbor",
-  "request_digest": "869f4c3ffd60b5d6144351182d34360d5c63b9423e7b1601df10ad8c8376d0b3"
+  "request_digest": "e2d3e733dce1fc979e1ac4573e0653e3999705d320feacc94f71094806ad86e0"
 }

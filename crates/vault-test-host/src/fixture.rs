@@ -559,7 +559,7 @@ fn build_fixture_variant(variant: FixtureVariant, create_proof: bool) -> Result<
         variant,
         create_proof,
         &SYNTHETIC_SENDER_SEED,
-        false,
+        true,
         vault_protocol::NetworkId::Testnet,
         OrdinaryFixtureValues {
             ordinal: 0,
@@ -719,7 +719,7 @@ pub fn build_multiple_recipient_fixture_for_seed(
     build_multiple_recipient_fixture_for_seed_and_network(
         seed,
         recipient_count,
-        false,
+        true,
         vault_protocol::NetworkId::Testnet,
     )
 }
@@ -1035,7 +1035,11 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
     })
 }
 
-fn canonical_vault_ufvk(params: &Network, seed: &[u8], account: zip32::AccountId) -> Result<String> {
+fn canonical_vault_ufvk(
+    params: &Network,
+    seed: &[u8],
+    account: zip32::AccountId,
+) -> Result<String> {
     use zcash_address::unified::{Encoding, Fvk, Ufvk};
 
     let full = zcash_keys::keys::UnifiedSpendingKey::from_seed(params, seed, account)

@@ -6,5 +6,5 @@
   "name": "incorrect-nullifier",
   "pczt_artifact": "negative/incorrect-nullifier.pczt",
   "request_artifact": "negative/incorrect-nullifier-request.cbor",
-  "request_digest": "34e1ac60fd23c79c2f44cb2cc88745a3ab6762ba096d1522ff63a59ca77e51f2"
+  "request_digest": "dbfd98b3a498883f8629c507f74b5f7aa55dc1d64ad554ea9ab98aac5a24896d"
 }
