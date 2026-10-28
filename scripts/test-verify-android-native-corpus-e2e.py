@@ -156,7 +156,12 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
             payment_group,
         )
         self.assertLess(payment_group, signing_group)
-        self.assertIn('if (internal.isEmpty()) revealFlutter("No change returned")', instrumentation)
+        self.assertIn(
+            'if (internal.isEmpty()) {\n'
+            '                revealFlutter("No change returned")\n'
+            '            }',
+            instrumentation,
+        )
         self.assertIn('stage = "Flutter review field: $label"', instrumentation)
 
     def test_accepts_self_payment_and_disclosed_internal_output(self):

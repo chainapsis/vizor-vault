@@ -33,6 +33,30 @@ def prepare_shape_app(root, network):
                    "CONFIGURATION": "Debug", "PLATFORM_NAME": "iphonesimulator",
                    "PRODUCT_BUNDLE_IDENTIFIER": BASE.PACKAGE, "VAULT_NATIVE_PRODUCER_CORPUS": "native-roundtrip",
                    "VAULT_E2E_FIXTURE_NETWORK": defines}
+    # These resources are copied but never parsed by this corpus shape lane.
+    # Temporary stand-ins do not establish hidden-wallet parsing or signing.
+    hidden_root = root / "unit-hidden-dependency-shapes"
+    hidden_root.mkdir(parents=True)
+    historical = ROOT / "artifacts/standard-ufvk-20261018"
+    hidden_sources = (
+        historical / "final2-hidden-producer/manifest.json",
+        historical / "final2-hidden-producer/request-frames.json",
+        historical / "final2-hidden-native-roundtrip/native-review.json",
+    )
+    hidden_shapes = {}
+    for index, source in enumerate(hidden_sources):
+        shape = hidden_root / f"{index}.json"
+        shape.write_text('{"unitShapeOnly":true}\n')
+        hidden_shapes[source] = shape
+    copy_file = shutil.copyfile
+    copied_hidden = []
+
+    def copy_fixture(source, destination, *arguments, **options):
+        if Path(source) in hidden_shapes:
+            copied_hidden.append(Path(source))
+            source = hidden_shapes[Path(source)]
+        return copy_file(source, destination, *arguments, **options)
+
     generated_cases = []
     def fake_command(arguments, **_):
         arguments = [str(item) for item in arguments]
@@ -56,8 +80,12 @@ def prepare_shape_app(root, network):
             if "receive-address-qr.swift" not in " ".join(arguments):
                 raise AssertionError(f"Unexpected fake packaging command: {arguments}")
         return subprocess.CompletedProcess(arguments, 0)
-    with patch.dict(os.environ, environment, clear=True), patch("subprocess.run", side_effect=fake_command):
+    with patch.dict(os.environ, environment, clear=True), \
+            patch("subprocess.run", side_effect=fake_command), \
+            patch("shutil.copyfile", side_effect=copy_fixture):
         runpy.run_path(str(ROOT / "scripts/prepare-ios-app-e2e.py"))
+    if copied_hidden != list(hidden_sources):
+        raise AssertionError("Packaging did not copy the three bounded dependency shapes")
     if generated_cases != [case.identifier for case in corpus.select_cases(network)]:
         raise AssertionError("Packaging did not generate exactly the selected native-network cases")
     return root / "Runner.app"

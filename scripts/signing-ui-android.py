@@ -20,7 +20,7 @@ PACKAGE = "com.chainapsis.seal.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
 TEST_ID = TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
 # Stable canonical kind-9 disclosure, independent of the experimental setting.
-PAIRING_SHA256 = "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc"
+PAIRING_SHA256 = "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9"
 HEX = set("0123456789abcdef")
 SIGNING_SYNTHETIC_ONLY = [
     "vault custody", "authentication", "decoded camera frames",

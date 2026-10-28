@@ -2805,7 +2805,7 @@ class RecoveryInstrumentation : Instrumentation() {
         activity: E2EMainActivity,
         case: String = "base-ordinary-ironwood",
         equivalentCase: String? = "base-owned-transparent-two-round",
-        frozenPeerSha256: String = "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a",
+        frozenPeerSha256: String = "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9",
     ): String {
         stage = "signing-round authenticated pairing identity"
         scrollFlutterToTop()
@@ -3034,7 +3034,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
         check(expected.getString("schema") == "seal.recoverable-voting-app-review.v1")
         check(expected.getString("sourceIndexSha256") ==
-            "816947df798180deeeecfba1d959d5cc8fd77ce7756a126b38957c97d52d0560")
+            "f02bac51256530a40de8e362edd2c152a81be11da8d5f9f451f73a3ae7de40cc")
         check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
         revealFlutter("Account 0")
         revealFlutter("Zcash testnet")
@@ -3572,15 +3572,15 @@ class RecoveryInstrumentation : Instrumentation() {
                 activity,
                 case = "nfkd-hidden-owned-transparent-two-round",
                 equivalentCase = null,
-                frozenPeerSha256 = "c6a5be508de2297b52f486f5da30700658e3f3a5b2b4d218c494f7c0818466d5",
+                frozenPeerSha256 = "1ea8a3cd86ec6857124601bfb215583e99ca79616d448255747427dfb7dccce2",
             )
         } else {
             verifySigningRoundPairing(activity)
         }
         val expectedPairing = if (hiddenOnly) {
-            "063fc4d8ec2f846d55c6c0405d7a9cb6f37c8e14d50db032174fdeb81d1f3daf"
+            "1ea8a3cd86ec6857124601bfb215583e99ca79616d448255747427dfb7dccce2"
         } else {
-            "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc"
+            "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9"
         }
         check(pairingSha256 == expectedPairing)
         val hiddenPairingEvidence = if (hiddenOnly) {
@@ -3730,7 +3730,7 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         awaitSharedSpendHome()
         val pairingSha256 = verifySigningRoundPairing(activity)
-        check(pairingSha256 == "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc")
+        check(pairingSha256 == "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9")
         E2EVaultKeys.protectedReads.set(0)
         mainNow { activity.appFaultCounters.reset(); activity.testAuth.resetEvidence() }
         val ordinary = signingRoundAsset("base-ordinary-ironwood", 0)
@@ -5406,9 +5406,9 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         val retainedBinding = binding ?: error("No retained production camera binding")
-        val expectedRequestDigest = "27d126596f56969271be0ac200d82fa5b8910f3b89f2c7109bccfef39e240ef7"
-        val expectedReviewHash = "e223c216336af69b69f1b73f1de4f9fec7ae2bda99aaac207178579fd568930a"
-        val expectedEffectHash = "39a4ff422ce3923269901f4e65b2d3717ac924acc55d84c9ba0a0d466d92b130"
+        val expectedRequestDigest = "03f57a07467c63941b8685c28a7ab4c66602f3b7aff7231deb21883f2405689c"
+        val expectedReviewHash = "96ffe45a2882b32043f8e56bf869f23dd1cd535ec6f8ac7b1dcca6a4a9003c40"
+        val expectedEffectHash = "a1d02dea1d85e6111acd619635c7adb9cf855fa297646fe02893faac9156dc81"
         var cameraXRuntimeEvidence: JSONObject? = null
         try {
             sendStatus(2, Bundle().apply { putString("cameraStage", "native_review_observed") })

@@ -28,22 +28,8 @@ void main() {
         File('test/fixtures/signing_round_owned_transparent_review.json')
             .readAsStringSync(),
       ) as Map<String, dynamic>;
-      const paymentKeys = {
-        'fee_zat',
-        'total_leaving_zat',
-        'pools',
-        'verified_intermediates',
-        'members',
-      };
-      final current = {
-        ...source,
-        'schema_version': 2,
-        'purpose': 'payment',
-        'roundCount': 2,
-        'content': {for (final key in paymentKeys) key: source[key]},
-      }..removeWhere((key, value) => paymentKeys.contains(key));
       final review = NativeSigningRoundReview.fromNative(
-        current,
+        source,
         expectedBinding: source['review_binding'] as String,
       );
       expect(review.members.length, 1);

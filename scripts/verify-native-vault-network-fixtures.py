@@ -12,11 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "fixtures" / "native-vault-v2"
 HISTORICAL = ROOT / "fixtures" / "native-vault"
 TESTNET_HASHES = {
-    "account-export.cbor": "dc0f7301851bd3c0f6a8416d182afb0551337d15b578bda45f023f6a2c751292",
-    "request.cbor": "52fd28cb1fbd4ccccbabc9984f5f71c1e85d2ae7e2c804a3b34dc1c092dd72fa",
-    "request-frames.json": "c6d3e9fd092f8bcb57113e393df36fd8f8c06fb5b3d47d8e6203f3b3c2f19a01",
+    "account-export.cbor": "576830c0a8ae03e6447f1e52c899d17f501f36df068273def3c2ae9134ce9052",
+    "request.cbor": "636183ca343fe1e52f80c4e464dfd3d0f33b2768a6b211ef1af329d97d8eefa6",
+    "request-frames.json": "3fe5d89a4df29809b1ccc5e5207bd2934c5384ec8f8b13cbc4896d421102a1c2",
     "receive-addresses.json": "2049ee26f1a4c450ae79810f7951af19e5859622c679ab33741d95c048c63fd2",
-    "manifest.json": "07b37fcbb0fcdbccb323a239f6bdec9453f5772f8f650756b670e11e8e5d4774",
+    "manifest.json": "60bfae82b3f51c6992f5f548846040a010ad42bbeacb91d53ccef30baf0ae915",
 }
 MAINNET_FILES = {
     "mainnet-account-export.cbor",
@@ -31,7 +31,7 @@ MAINNET_FILES = {
 }
 # The introduction included source overlays on this base; generation metadata
 # describes historical inputs, not reproducibility by the current worktree.
-MAINNET_MANIFEST_SHA256 = "44db3f15e3f91643b03882ef400706e088682f6dd2b187f6aaf0449661170e07"
+MAINNET_MANIFEST_SHA256 = "c6f16d4186d53f897bfbc3c301616548f0dbd9827f502e4d25c17126753352a3"
 CANONICAL_BASE_COMMIT = "dbdafeb5419b0bbb1dc967c52db28bff3eb4e5e8"
 
 

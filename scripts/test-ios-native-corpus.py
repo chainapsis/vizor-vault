@@ -85,7 +85,7 @@ class NativeCorpusDescriptorTests(unittest.TestCase):
     def test_exact_pinned_inventory_and_separate_native_network_cases(self):
         self.assertEqual(len(self.hashes), 62)
         self.assertEqual(tuple(case.identifier for case in self.cases), corpus.CASE_IDS)
-        for network, count, pairing_bytes in (("mainnet", 3, 385), ("testnet", 3, 389)):
+        for network, count, pairing_bytes in (("mainnet", 3, 384), ("testnet", 3, 388)):
             cases = corpus.select_cases(network)
             self.assertEqual(len(cases), count)
             self.assertTrue(all(case.network == network and case.file_record("account")["bytes"] == pairing_bytes

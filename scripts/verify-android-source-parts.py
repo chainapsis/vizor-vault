@@ -19,7 +19,7 @@ PACKAGE = "com.chainapsis.seal.e2e"
 verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
 REQUEST_SHA256 = "ad73e8525988e6ff47a08cc42c10d48b3eff319f4fad51bb3178ad26a31601a8"
 REVIEW_ORACLE_SHA256 = "2e89385a782f4f82efd8e4b62c16d0f5ea498a9e4d4f31d3a03dcd87696bf1d2"
-SOURCE_PAIRING_SHA256 = "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc"
+SOURCE_PAIRING_SHA256 = "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9"
 ACCOUNT_COMMITMENT = "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
 CASES = {
     "at-source-limit": (180, 393, "review", False),

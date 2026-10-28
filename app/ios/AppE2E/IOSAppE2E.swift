@@ -499,13 +499,13 @@ private enum IOSSigningRoundE2E {
     precondition(!IOSCreationModeE2E.enabled && !IOSDiceCreationE2E.enabled)
     if usesHiddenContext {
       precondition(digest(pairing(caseName: "nfkd-hidden-owned-transparent-two-round"))
-        == "c6a5be508de2297b52f486f5da30700658e3f3a5b2b4d218c494f7c0818466d5")
+        == "1ea8a3cd86ec6857124601bfb215583e99ca79616d448255747427dfb7dccce2")
       precondition(lifecycleCase == .hiddenContext)
     } else {
       let ordinary = pairing(caseName: "base-ordinary-ironwood")
       let linked = pairing(caseName: "base-owned-transparent-two-round")
       precondition(ordinary == linked)
-      precondition(digest(ordinary) == "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a")
+      precondition(digest(ordinary) == "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9")
       if lifecycleCase != nil { precondition(profile == .ordinary) }
     }
   }
@@ -753,8 +753,8 @@ private enum IOSSigningRoundE2E {
       "backgroundDrain": backgroundDrain.map { $0 as Any } ?? NSNull(),
       "backgroundCompletionVerified": backgroundCompletionVerified,
       "pairingSha256": usesHiddenContext
-        ? "c6a5be508de2297b52f486f5da30700658e3f3a5b2b4d218c494f7c0818466d5"
-        : "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a",
+        ? "1ea8a3cd86ec6857124601bfb215583e99ca79616d448255747427dfb7dccce2"
+        : "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9",
     ]
   }
 
@@ -1355,7 +1355,7 @@ enum IOSAppE2E {
       let manifestData = Self.readResource(
         name: "manifest", subdirectory: "seal-app-e2e/source-parts", maximum: 4 * 1024)
       precondition(manifestData.count == 1_942
-        && Self.digest(manifestData) == "53ac551d92942fe1db15b6b67fa6e6c20d4b106dd4eced328ee0c06c6c754d79")
+        && Self.digest(manifestData) == "25524200688fe0f9e026d83ea4464b98a1d376892b5f17abf27ffcfb834bfaaf")
       manifest = try! JSONSerialization.jsonObject(with: manifestData) as! [String: Any]
       precondition(Set(manifest.keys) == Set([
         "accountCommitment", "cases", "memberCount", "notEstablished", "referenceWallet",
@@ -1373,7 +1373,7 @@ enum IOSAppE2E {
         && manifest["sameCanonicalRequestForEveryCarrier"] as? Bool == true
         && manifest["sourceBuilder"] as? String == "public-testnet-paired-orchard-transparent-signing-round-v1"
         && manifest["referenceWallet"] as? String == "testnet-bip39-zero256-empty-passphrase-account-0"
-        && manifest["sourcePairingSha256"] as? String == "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc"
+        && manifest["sourcePairingSha256"] as? String == "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9"
         && manifest["accountCommitment"] as? String == "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80"
         && manifest["reviewOracleSha256"] as? String == "2e89385a782f4f82efd8e4b62c16d0f5ea498a9e4d4f31d3a03dcd87696bf1d2")
       let caseRecords = manifest["cases"] as! [[String: Any]]

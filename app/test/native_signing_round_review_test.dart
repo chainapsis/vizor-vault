@@ -12,8 +12,8 @@ import 'support/signing_round_display_fixtures.dart';
 const _id = 'abababababababababababababababababababababababababababababababab';
 
 // Exact second-round review emitted by the native C ABI transparent continuation
-// host test. The UTF-8 fixture is 3,122 bytes and has SHA-256
-// 7fa96f2e54d74899483bb9ca95ae97931eb8208672b95051cd3f09cac7f88779.
+// host test. The UTF-8 fixture is 3,165 bytes and has SHA-256
+// e028f92c155674f76876baa9807a2ec0edea47f8f7b89a2da49b428310b14e5a.
 final String _ownedTransparentReviewSource = File(
   'test/fixtures/signing_round_owned_transparent_review.json',
 ).readAsStringSync();
@@ -611,8 +611,8 @@ void main() {
   });
 
   test('decodes the canonical owned-transparent continuation review', () {
-    expect(utf8.encode(_ownedTransparentReviewSource), hasLength(3122));
-    final review = _paymentSchema2(_ownedTransparentReview());
+    expect(utf8.encode(_ownedTransparentReviewSource), hasLength(3165));
+    final review = _ownedTransparentReview();
 
     final parsed = NativeSigningRoundReview.fromNative(
       review,
@@ -630,24 +630,4 @@ void main() {
     expect(parsed.feeZat, 10000);
     expect(parsed.totalLeavingZat, 85000);
   });
-}
-
-Map<String, dynamic> _paymentSchema2(Map<String, dynamic> legacy) {
-  final source = Map<String, dynamic>.from(legacy);
-  final content = <String, dynamic>{
-    for (final key in const [
-      'fee_zat',
-      'total_leaving_zat',
-      'pools',
-      'verified_intermediates',
-      'members',
-    ])
-      key: source.remove(key),
-  };
-  source
-    ..['schema_version'] = 2
-    ..['purpose'] = 'payment'
-    ..['roundCount'] = (source['round_index'] as int) + 1
-    ..['content'] = content;
-  return source;
 }

@@ -337,7 +337,7 @@ class SigningUiAndroidTest(unittest.TestCase):
     def test_stable_disclosure_rejects_the_withdrawn_capability_projection(self):
         apk, evidence = self._apk_and_evidence("ordinary")
         self.assertEqual(MODULE.PAIRING_SHA256,
-                         "5d8988d42c21f8ceaa68feb755f3ce405843fdd0c1140635f3a85645c2bcb9bc")
+                         "bfe8fc78ec19772449c1896afa92021011ad429b329fc6f1bcaed2bd6f7bb5e9")
         evidence["pairingSha256"] = "982c68febb5d84b3adc7dbb7dec768584c74b3102db76b00bebdcf254232ed9a"
         with self.assertRaises(MODULE.AdapterError):
             MODULE.validate_evidence(evidence, "ordinary", apk, MODULE.digest(apk))

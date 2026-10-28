@@ -331,7 +331,7 @@ final class AppFlowUITests: XCTestCase {
     }
     let index = descriptor.schema == "seal.ios-native-immediate-ui.v1"
       ? "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3"
-      : "0436541e25f564876d69d10e9cd358101f277d2fa15f00270cabc13b88032b40"
+      : "75a7498c65098e034ee3d8e4781f9183647ccb4df4ee009ac3835a31d6f8432f"
     precondition(descriptor.indexSha256 == index
       && descriptor.cases.map(\.profile) == cases)
     for item in descriptor.cases {
@@ -1208,7 +1208,7 @@ final class AppFlowUITests: XCTestCase {
     let expected = try XCTUnwrap(cases[profile])
     XCTAssertEqual(expected["schema"] as? String, "seal.recoverable-voting-app-review.v1")
     XCTAssertEqual(expected["sourceIndexSha256"] as? String,
-      "816947df798180deeeecfba1d959d5cc8fd77ce7756a126b38957c97d52d0560")
+      "f02bac51256530a40de8e362edd2c152a81be11da8d5f9f451f73a3ae7de40cc")
     let delegated = try XCTUnwrap(expected["delegatedAmountZat"] as? Int64)
     let raw = try XCTUnwrap(expected["rawAmountZat"] as? Int64)
     let members = try XCTUnwrap(expected["memberCount"] as? Int)
