@@ -150,23 +150,6 @@ impl QrLifetime {
         }
     }
 
-    pub(crate) fn bounded_phase(self, duration: Duration) -> Result<Self, VaultNativeStatus> {
-        match self {
-            Self::Timed {
-                deadline: parent,
-                revision,
-            } => Ok(Self::Timed {
-                deadline: parent.min(
-                    Instant::now()
-                        .checked_add(duration)
-                        .ok_or(VaultNativeStatus::Internal)?,
-                ),
-                revision,
-            }),
-            Self::Untimed { revision } => Ok(Self::Untimed { revision }),
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn set_deadline_for_test(&mut self, deadline: Instant) {
         let revision = match *self {
@@ -328,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn fresh_and_bounded_phase_transitions_keep_their_distinct_contracts() {
+    fn phase_transitions_preserve_policy_and_revision() {
         let now = Instant::now();
         let parent_deadline = now + Duration::from_secs(30);
         let fresh = QrLifetime::timed_for_test(parent_deadline)
@@ -337,24 +320,10 @@ mod tests {
         assert!(fresh.deadline().unwrap() >= now + Duration::from_secs(119));
         assert!(fresh.deadline().unwrap() <= now + Duration::from_secs(121));
 
-        let bounded = QrLifetime::timed_for_test(parent_deadline)
-            .bounded_phase(Duration::from_secs(120))
-            .unwrap();
-        assert_eq!(bounded.deadline(), Some(parent_deadline));
-
-        let short_child = QrLifetime::timed_for_test(now + Duration::from_secs(300))
-            .bounded_phase(Duration::from_secs(1))
-            .unwrap();
-        assert!(short_child.deadline().unwrap() <= now + Duration::from_secs(2));
-
         let untimed_fresh = QrLifetime::Untimed { revision: 7 }
             .fresh_phase(Duration::from_secs(1))
             .unwrap();
-        let untimed_bounded = QrLifetime::Untimed { revision: 7 }
-            .bounded_phase(Duration::from_secs(1))
-            .unwrap();
         assert_eq!(untimed_fresh, QrLifetime::Untimed { revision: 7 });
-        assert_eq!(untimed_bounded, QrLifetime::Untimed { revision: 7 });
 
         let later = QrLifetime::Timed {
             deadline: now + Duration::from_secs(60),
