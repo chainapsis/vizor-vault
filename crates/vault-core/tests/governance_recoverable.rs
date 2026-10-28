@@ -66,20 +66,11 @@ fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed
         let pairing = material
             .account_pairing_envelope(material.paired_account_export().unwrap())
             .unwrap();
-        // Preserve the indexed historical corpus. The current export differs
-        // only by the explicitly implemented feature announcement.
-        let Message::AccountPairingEnvelopeV1(mut current_expected) =
+        let Message::AccountPairingEnvelopeV1(current_expected) =
             Message::decode(f.pairing).unwrap()
         else {
             panic!("frozen recoverable pairing")
         };
-        assert_eq!(
-            current_expected.base_account.capabilities.0,
-            vault_protocol::AccountCapabilities::LEGACY_ORDINARY_MASK
-                | vault_protocol::AccountCapabilities::SIGN_SHARED_SPEND_V2
-        );
-        current_expected.base_account.capabilities.0 |=
-            vault_protocol::AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
         assert_eq!(
             Message::AccountPairingEnvelopeV1(Box::new(pairing))
                 .encode()

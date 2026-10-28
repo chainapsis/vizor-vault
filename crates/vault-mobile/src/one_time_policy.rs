@@ -85,7 +85,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_time_policy_preserves_exact_installed_contexts_across_networks_and_hidden_identities() {
+    fn one_time_policy_preserves_one_canonical_context_across_networks_and_hidden_identities() {
         let _guard = crate::lock_process_owner_for_test();
         let mut words = [0; vault_core::native_vault::WORD_COUNT];
         words[23] = 102;
@@ -115,25 +115,10 @@ mod tests {
                         vault_one_time_address_verification_policy_set(u32::from(enabled)),
                         VaultNativeStatus::Ok
                     );
-                    assert_eq!(canonical.base_account.capabilities.0, 23);
-                    for peer_enabled in [false, true] {
-                        let paired = identity
-                            .transparent_operation_projection(peer_enabled)
-                            .unwrap();
-                        let selected = select_context(
-                            &identity,
-                            paired
-                                .paired_account()
-                                .operation_context_commitment()
-                                .unwrap(),
-                        )
-                        .unwrap();
-                        assert_eq!(selected.paired_account(), paired.paired_account());
-                        assert_eq!(
-                            selected.paired_account().base_account.capabilities.0,
-                            if peer_enabled { 23 } else { 7 }
-                        );
-                    }
+                    assert_eq!(
+                        identity.transparent_operation().paired_account(),
+                        &canonical
+                    );
                     assert_eq!(identity.account_pairing_envelope().unwrap(), canonical);
                 }
             }

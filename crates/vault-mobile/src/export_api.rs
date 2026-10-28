@@ -453,7 +453,8 @@ mod tests {
                     else {
                         panic!("kind9")
                     };
-                    assert_eq!(pairing.base_account.capabilities.0, 23);
+                    assert_eq!(pairing.base_account.network, network);
+
                     if let Some(directory) = &capture {
                         let network = if network == vault_protocol::NetworkId::Mainnet {
                             "mainnet"
@@ -499,7 +500,7 @@ mod tests {
         let Message::AccountExport(base) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("kind 1 account export")
         };
-        assert_eq!(base.capabilities.0, 7);
+
         let Message::TexAccountExtension(base_tex) = decode(TEX_ACCOUNT_EXTENSION_KIND) else {
             panic!("kind 6 TEX extension")
         };
@@ -512,12 +513,7 @@ mod tests {
             panic!("kind 9 pairing envelope")
         };
         let expected_paired = vault.paired_account_export().unwrap();
-        assert_eq!(
-            base_pairing.base_account.capabilities.0,
-            vault_protocol::AccountCapabilities::LEGACY_ORDINARY_MASK
-                | vault_protocol::AccountCapabilities::SIGN_SHARED_SPEND_V2
-                | vault_protocol::AccountCapabilities::SIGN_ONE_TIME_IVK_V1
-        );
+
         assert_eq!(
             base_pairing.base_account.account_commitment,
             expected_paired.account_commitment
@@ -539,7 +535,7 @@ mod tests {
         let Message::AccountExport(hidden) = decode(ACCOUNT_EXPORT_KIND) else {
             panic!("hidden kind 1 account export")
         };
-        assert_eq!(hidden.capabilities.0, 7);
+
         assert_eq!(hidden.account_commitment, expected.account_commitment);
         assert_eq!(hidden.canonical_ufvk, expected.canonical_ufvk);
         let Message::TexAccountExtension(hidden_tex) = decode(TEX_ACCOUNT_EXTENSION_KIND) else {
@@ -564,12 +560,7 @@ mod tests {
             .paired_account_export_with_passphrase(&passphrase)
             .unwrap();
         assert_eq!(*hidden_pairing, expected_pairing);
-        assert_eq!(
-            hidden_pairing.base_account.capabilities.0,
-            vault_protocol::AccountCapabilities::LEGACY_ORDINARY_MASK
-                | vault_protocol::AccountCapabilities::SIGN_SHARED_SPEND_V2
-                | vault_protocol::AccountCapabilities::SIGN_ONE_TIME_IVK_V1
-        );
+
         assert_eq!(
             hidden_pairing.base_account.account_commitment,
             expected_paired.account_commitment

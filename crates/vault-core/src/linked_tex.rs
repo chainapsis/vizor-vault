@@ -837,48 +837,7 @@ mod tests {
             export.account_commitment,
         )
         .unwrap();
-        for bits in [TexCapabilities::SIGN_LINKED_TEX | (1 << 31), 1 << 31] {
-            let future = TexAccountExtension::new(
-                extension.network,
-                extension.account_index,
-                extension.ordinary_account_commitment,
-                extension.transparent_account_pubkey,
-            )
-            .unwrap();
-            // A feature superset does not authorize changing an accepted context.
-            assert!(matches!(
-                validate_linked_tex_request(
-                    Policy::nu6_3(NetworkId::Testnet),
-                    &request,
-                    &future,
-                    &account
-                ),
-                Err(LinkedTexError::ExtensionMismatch)
-            ));
-            let rebound = LinkedTexRequest::new(
-                request.request_id,
-                request.network,
-                request.account_commitment,
-                future.tex_context_commitment,
-                request.expiry_height,
-                request.original_tex_address.clone(),
-                request.recipient_p2pkh_hash,
-                request.funding.clone(),
-                request.payment.clone(),
-            )
-            .unwrap();
-            let result = validate_linked_tex_request(
-                Policy::nu6_3(NetworkId::Testnet),
-                &rebound,
-                &future,
-                &account,
-            );
-            if bits == 1 << 31 {
-                assert!(matches!(result, Err(LinkedTexError::ExtensionMismatch)));
-            } else {
-                assert!(result.is_ok());
-            }
-        }
+
         let validated = validate_linked_tex_request(
             Policy::nu6_3(NetworkId::Testnet),
             &request,

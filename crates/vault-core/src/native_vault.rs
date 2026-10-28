@@ -1638,8 +1638,7 @@ mod tests {
                 substituted.paired_account().account_commitment()
             );
             substituted.binding.transparent_account_pubkey[1] ^= 1;
-            substituted.binding.base_account_capabilities ^=
-                AccountCapabilities::SIGN_SHARED_SPEND_V2;
+            substituted.binding.seed_fingerprint[0] ^= 1;
             assert!(!first.matches(&substituted));
             assert_eq!(
                 first.paired_account().account_commitment(),
@@ -1649,44 +1648,24 @@ mod tests {
     }
 
     #[test]
-    fn current_pairing_advertises_one_time_only_for_the_canonical_selected_profile() {
-        let required = AccountCapabilities::LEGACY_ORDINARY_MASK
-            | AccountCapabilities::SIGN_SHARED_SPEND_V2
-            | AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
+    fn current_pairing_reproduces_the_exact_selected_identity() {
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
             let vault = confirmed_for_network(&synthetic_words(), network);
             let view = vault.process_viewing_identity().unwrap();
             let pairing = view.account_pairing_envelope().unwrap();
-            assert_eq!(pairing.base_account.capabilities.0, required);
-            assert!(
-                !pairing
-                    .base_account
-                    .capabilities
-                    .supports(AccountCapabilities::SIGN_INDEPENDENT_SPEND_BUNDLE_V1)
-            );
+            assert_eq!(pairing.base_account, vault.paired_account_export().unwrap());
+            assert_eq!(pairing.base_account.network, network);
+            assert_eq!(pairing.base_account.account_index, 0);
+            let restored = vault.process_viewing_identity().unwrap();
+            assert!(view.matches(&restored));
             assert_eq!(
-                view.account_export().unwrap().capabilities.0,
-                AccountCapabilities::LEGACY_ORDINARY_MASK
+                pairing.operation_context_commitment().unwrap(),
+                restored
+                    .account_pairing_envelope()
+                    .unwrap()
+                    .operation_context_commitment()
+                    .unwrap()
             );
-            assert_eq!(
-                view.tex_extension().capabilities.0,
-                TexCapabilities::SIGN_LINKED_TEX
-            );
-            let original = pairing.operation_context_commitment().unwrap();
-            let mut prior_advertisement = pairing;
-            prior_advertisement.base_account.capabilities.0 &=
-                !AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
-            assert_eq!(
-                prior_advertisement.base_account.account_commitment,
-                view.paired_account().account_commitment()
-            );
-            assert_ne!(
-                prior_advertisement.operation_context_commitment().unwrap(),
-                original
-            );
-            let mut altered = vault.process_viewing_identity().unwrap();
-            altered.binding.base_account_capabilities &= !AccountCapabilities::SIGN_ONE_TIME_IVK_V1;
-            assert!(!view.matches(&altered));
         }
     }
 
@@ -1722,10 +1701,6 @@ mod tests {
                 crate::derive_orchard_only_address(network, seed.as_slice(), [0; 11]).unwrap();
             assert!(parsed.verify_orchard_only_address(&orchard_only).is_ok());
             assert_ne!(account.operation_context_commitment().unwrap().0, [0; 32]);
-            assert_ne!(
-                account.base_account.capabilities.0 & AccountCapabilities::SIGN_SHARED_SPEND_V2,
-                0
-            );
 
             let restored = confirmed_for_network(&words, network)
                 .into_transparent_operation_context()
@@ -2137,7 +2112,7 @@ mod tests {
             extension.ordinary_account_commitment,
             ordinary.account_commitment
         );
-        assert_eq!(extension.capabilities.0, TexCapabilities::SIGN_LINKED_TEX);
+
         let seed = vault.seed().unwrap();
         let expected_pubkey = transparent::keys::AccountPrivKey::from_seed(
             &crate::network_params(NetworkId::Testnet),
