@@ -43,7 +43,8 @@ final class SharedSpendTests: XCTestCase {
 
   private func independentBatchReviewBytes(
     _ binding: IOSSharedSpendBinding,
-    mutate: (inout [String: Any]) -> Void = { _ in }
+    mutate: (inout [String: Any]) -> Void = { _ in },
+    mutateEnvelope: (inout [String: Any]) -> Void = { _ in }
   ) -> Data {
     let expected = binding.dictionary()!
     let batchDigest = stride(from: 0, to: 64, by: 2).map { offset -> Int in
@@ -100,7 +101,17 @@ final class SharedSpendTests: XCTestCase {
       "total_debit_zat": 520_000,
     ]
     mutate(&review)
-    return try! JSONSerialization.data(withJSONObject: review)
+    var envelope: [String: Any] = [
+      "ok": true,
+      "handle": expected["handle"]!,
+      "profile": "independent_transaction_batch_v1",
+      "review": review,
+      "batchDigest": expected["batchDigest"]!,
+      "reviewHash": expected["reviewHash"]!,
+      "lifetime": ["kind": "untimed"],
+    ]
+    mutateEnvelope(&envelope)
+    return try! JSONSerialization.data(withJSONObject: envelope)
   }
 
   private func independentBatchReview(
@@ -1314,6 +1325,59 @@ final class SharedSpendTests: XCTestCase {
     }
   }
 
+  func testIndependentBatchReviewRequiresExactSdkEnvelopeBindingAndLifetime() {
+    let timedOwner = independentBatchBinding(seed: 41)
+    let timed = independentBatchReviewBytes(
+      timedOwner,
+      mutateEnvelope: { $0["lifetime"] = ["kind": "timed", "remainingMs": 1_000] }
+    ).withUnsafeBytes {
+      IOSSharedSpendReview(
+        independentBatchBytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+        ), binding: timedOwner
+      )
+    }
+    XCTAssertNotNil(timed)
+    XCTAssertNotNil((timed?.channelResult()?["review"] as? [String: Any])?["batch_id"])
+
+    for mutateEnvelope: (inout [String: Any]) -> Void in [
+      { $0["ok"] = 1 },
+      { $0["profile"] = "ordinary" },
+      { $0["handle"] = String(repeating: "0", count: 64) },
+      { $0["batchDigest"] = String(repeating: "0", count: 64) },
+      { $0["reviewHash"] = String(repeating: "0", count: 64) },
+      { $0["lifetime"] = ["kind": "timed", "remainingMs": 0] },
+      { $0["lifetime"] = ["kind": "untimed", "remainingMs": 1] },
+      { $0["lifetime"] = ["kind": "timed", "remainingMs": 1.5] },
+      { $0["lifetime"] = ["kind": "untimed", "extra": true] },
+    ] {
+      let owner = independentBatchBinding(seed: 51)
+      let parsed = independentBatchReviewBytes(
+        owner, mutateEnvelope: mutateEnvelope
+      ).withUnsafeBytes {
+        IOSSharedSpendReview(
+          independentBatchBytes: UnsafeBufferPointer(
+            start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+          ), binding: owner
+        )
+      }
+      XCTAssertNil(parsed)
+    }
+
+    let bareOwner = independentBatchBinding(seed: 61)
+    let wrapped = independentBatchReviewBytes(bareOwner)
+    let bare = (try! JSONSerialization.jsonObject(with: wrapped) as! [String: Any])["review"]!
+    let bareBytes = try! JSONSerialization.data(withJSONObject: bare)
+    let parsedBare = bareBytes.withUnsafeBytes {
+      IOSSharedSpendReview(
+        independentBatchBytes: UnsafeBufferPointer(
+          start: $0.bindMemory(to: UInt8.self).baseAddress, count: $0.count
+        ), binding: bareOwner
+      )
+    }
+    XCTAssertNil(parsedBare)
+  }
+
 
 
 
@@ -1662,6 +1726,7 @@ final class SharedSpendTests: XCTestCase {
       let ready = try! coordinator.reviewReadyReply(id: id).get()
       XCTAssertEqual(ready["phase"] as? String, "review")
       let result = ready["result"] as! [String: Any]
+      XCTAssertEqual(Set(result.keys), ["profile", "review", "binding", "lifetime"])
       XCTAssertEqual(result["profile"] as? String, "independent_transaction_batch_v1")
       XCTAssertEqual(
         Set((result["binding"] as! [String: Any]).keys),

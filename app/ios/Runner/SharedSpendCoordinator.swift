@@ -321,13 +321,24 @@ final class IOSSharedSpendReview {
 
   init?(independentBatchBytes bytes: UnsafeBufferPointer<UInt8>,
         binding: IOSSharedSpendBinding) {
-    let fields: Set<String> = [
+    let envelopeFields: Set<String> = [
+      "ok", "handle", "profile", "review", "batchDigest", "reviewHash", "lifetime",
+    ]
+    let reviewFields: Set<String> = [
       "network", "account_commitment", "batch_id", "batch_digest", "items",
       "total_recipient_zat", "total_fee_zat", "total_debit_zat",
     ]
     guard binding.profile == .independentBatch, !bytes.isEmpty, bytes.count <= Self.maximumBytes,
           let object = try? JSONSerialization.jsonObject(with: Data(buffer: bytes)),
-          let review = object as? [String: Any], Set(review.keys) == fields,
+          let envelope = object as? [String: Any], Set(envelope.keys) == envelopeFields,
+          Self.boolean(envelope["ok"]) == true,
+          envelope["profile"] as? String == IOSSharedSpendBinding.Profile.independentBatch.rawValue,
+          IOSQrLifetime.validatesChannelValue(envelope["lifetime"]),
+          let expected = binding.dictionary(),
+          envelope["handle"] as? String == expected["handle"],
+          envelope["batchDigest"] as? String == expected["batchDigest"],
+          envelope["reviewHash"] as? String == expected["reviewHash"],
+          let review = envelope["review"] as? [String: Any], Set(review.keys) == reviewFields,
           review["network"] as? String == IOSVaultNetwork.selected.label,
           let accountCommitment = Self.byteArray(review["account_commitment"], count: 32),
           let batchId = Self.byteArray(review["batch_id"], count: 32),
@@ -337,7 +348,6 @@ final class IOSSharedSpendReview {
           let totalFee = Self.unsigned(review["total_fee_zat"], maximum: Self.maximumAmountZat),
           let totalDebit = Self.unsigned(review["total_debit_zat"], maximum: Self.maximumAmountZat),
           Self.checkedAdd(totalRecipient, totalFee) == totalDebit,
-          let expected = binding.dictionary(),
           IOSSharedSpendBinding.hex(batchDigest) == expected["batchDigest"],
           Self.validIndependentBatchItems(
             items, network: IOSVaultNetwork.selected.label,
@@ -364,6 +374,12 @@ final class IOSSharedSpendReview {
       result["profile"] = IOSSharedSpendBinding.Profile.independentBatch.rawValue
     }
     return result
+  }
+
+  private static func boolean(_ value: Any?) -> Bool? {
+    guard let value = value as? NSNumber,
+          CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+    return value.boolValue
   }
 
   private static func integer(_ value: Any?) -> Int? {
