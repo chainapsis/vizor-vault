@@ -217,7 +217,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
         listOf("maximum-no-change", "ordinary", "self-payment").forEach { profile ->
             files.sync {
                 from(nativeProducerSource.dir("testnet-$profile")) {
-                    include("account-pairing.cbor", "manifest.json", "request.cbor")
+                    include("account-export.cbor", "manifest.json", "request.cbor")
                 }
                 from(nativeProducerQrSource.dir(profile)) {
                     include("frames.json", "review.json")
@@ -236,7 +236,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
         ).forEach { case ->
             files.sync {
                 from(nativeCorpusSource.dir(case)) {
-                    include("account-pairing.cbor", "manifest.json", "request.cbor")
+                    include("account-export.cbor", "manifest.json", "request.cbor")
                     rename("manifest.json", "source-manifest.json")
                 }
                 from(nativeCorpusQrSource.dir(case)) {
@@ -258,7 +258,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
             files.sync {
                 from(nativeImmediateQrSource.dir(case)) {
                     include(
-                        "account-pairing.cbor",
+                        "account-export.cbor",
                         "request.cbor",
                         "expected-review.json",
                         "manifest.json",
@@ -292,22 +292,38 @@ abstract class GenerateE2eAssets : DefaultTask() {
         )) { "Unknown app-fault coverage keys" }
         @Suppress("UNCHECKED_CAST")
         val cases = coverage["signerBoundary"] as List<Map<String, Any?>>
+        val protocol = manifest["protocol"] as? Map<*, *> ?: error("Missing app-fault protocol")
+        check(protocol.keys == setOf("fragmentDataBytes", "maxCumulativeUrBytes", "maxEnvelopeBytes",
+            "maxFragmentCount", "maxFragmentDataBytes", "maxUrFragmentBytes", "requestUrType", "responseUrType")) {
+            "Unknown app-fault protocol keys"
+        }
+        val requestType = protocol["requestUrType"] as? String ?: error("Missing request UR type")
+        val namespace = requestType.removeSuffix("-sign-request")
+        check(namespace.matches(Regex("[a-z0-9-]{3,8}")) && requestType == "$namespace-sign-request")
+        check(protocol["responseUrType"] == "$namespace-sign-response")
+        check(protocol["maxFragmentCount"] == 128 && protocol["maxUrFragmentBytes"] == 4096)
+        project.providers.environmentVariable("VAULT_PROTOCOL_V1_STAGED_ROOT").orNull?.let { staged ->
+            val published = JsonSlurper().parse(project.file(staged).resolve("protocol-v1-manifest.json")) as Map<*, *>
+            check(published["protocolNamespace"] == namespace)
+            check((published["urTypes"] as Map<*, *>)["signRequest"] == requestType)
+        }
         val selected = linkedMapOf(
-            "valid-current-request" to 2,
-            "wrong-account-request" to 2,
-            "wrong-network-request" to 2,
+            "valid-current-request" to requestType,
+            "wrong-account-request" to requestType,
+            "wrong-network-request" to requestType,
             "malformed-envelope" to null,
         )
         check(cases.map { it["name"] }.toSet().containsAll(selected.keys))
-        selected.forEach { (name, kind) ->
+        selected.forEach { (name, urType) ->
             val item = cases.single { it["name"] == name }
             check(item.keys == setOf(
-                "name", "lane", "directory", "payload", "frames", "messageKind", "wireType",
+                "name", "lane", "directory", "payload", "frames", "urType", "wireType",
                 "expectation", "directNativeOnly", "appQrTransportEligible", "productAdmission",
                 "payloadBytes", "payloadSha256", "frameCount", "maximumFrameBytes",
                 "framesJsonBytes", "details",
             )) { "Unknown app-fault case keys" }
-            check(item["lane"] == "signer" && item["messageKind"] == kind)
+            check(item["lane"] == "signer" && item["urType"] == urType)
+            check(item["wireType"] == if (urType == null) "raw-envelope" else "SigningRequest")
             check(item["directNativeOnly"] == false && item["appQrTransportEligible"] == true)
             check(item["productAdmission"] == if (name == "valid-current-request") {
                 "accepted-current-testnet-platform-e2e"
@@ -322,7 +338,7 @@ abstract class GenerateE2eAssets : DefaultTask() {
             check(digest == item["payloadSha256"])
             check(frames.length() == (item["framesJsonBytes"] as Number).toLong())
             check((item["frameCount"] as Number).toInt() in 1..128)
-            check((item["maximumFrameBytes"] as Number).toInt() in 1..2048)
+            check((item["maximumFrameBytes"] as Number).toInt() in 1..(protocol["maxUrFragmentBytes"] as Number).toInt())
         }
         files.sync {
             from(appFaultRoot) {
