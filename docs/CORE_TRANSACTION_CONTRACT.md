@@ -5,31 +5,28 @@ single-transaction path are implemented; Companion integration and physical
 acceptance remain separate work. Existing reference profiles retain their
 recorded evidence.
 
-## Capability advertisement
+## Account identity and request authority
 
-`AccountExport` remains protocol version 1, message kind 1. Capability bit 0 is
-Orchard receive-address verification, bit 1 is the historical Ironwood signing
-profile, and bit 2 (`SIGN_SHARED_SPEND_V2`) advertises the compiled review-schema
-2 single-transaction validator and protected signer. A historical value of 3
-remains a legacy ordinary account and must not expose expanded menus. A value of
-7 admits only the shared single-transaction contract described below: V5
-Orchard or V6 Orchard/Ironwood spending with independently verified supported
-outputs, including self payment, multiple inputs, and zero or multiple internal
-outputs. It does not advertise dependent migration authority, independent
-batches, linked TEX, or a host-negotiated extension.
+Account exports carry identity and viewing data, with no capability field,
+feature mask or feature negotiation. Vizor supports its Vault routes based on
+the signer kind and valid account binding. Vault independently accepts or
+refuses each request before review; unsupported formats, operations and disabled
+experimental verification never reach authentication or signatures.
 
-Capabilities describe implemented features for compatibility discovery; they
-do not grant Vault signing authority or override local policy. Consumers require
-known feature bits by inclusion. Unknown bits grant no feature and do not alone
-cause decoding to fail; raw `u32` capability words are retained for canonical
-encoding and evidence. The account commitment continues to use
-`zcash-offline-signer/account/v1` over network, account index, and canonical UFVK;
-capabilities are deliberately excluded, so a cap-3 and cap-7 export of the same
-account have the same identity. Operation and TEX context hashes still bind
-their complete raw inputs, and original-request and context comparisons remain
-exact. Current byte, allocation, and action bounds are compiled mechanical
-limits pending physical QR measurement; the bit makes no physical device maximum
-claim.
+`AccountExport` remains protocol version 1, message kind 1, with exactly seven
+elements: `[1,1,network,account_index,fingerprint,canonical_ufvk,account_id]`.
+The account commitment remains `zcash-offline-signer/account/v1` over network,
+account index and canonical UFVK. It is unchanged for the same public account.
+Operation and TEX context hashes bind their exact current identity inputs,
+without feature words. Original-request and context comparisons remain exact.
+Only the current shapes are decoded; the removed capability-bearing layouts
+have no compatibility parser, default, fallback or migration.
+
+An invalid or unavailable paired context requires an explicit same-account
+reconnect. Vizor replaces the pairing data without deleting or reimporting the
+account, its history, addresses or funds. Reconnecting does not grant Vault
+permission to sign. Parser, allocation, action and transport limits remain
+independent local policy.
 
 ## Paired account export and supported request pools
 
@@ -39,9 +36,11 @@ is the canonical kind-1 shape carrying the account-zero ZIP-316 UFVK with
 Orchard and 65-byte P2PKH components and the commitment over that complete
 key. Standalone kind-1 exports remain Orchard-only, and kind 6 remains the
 separate TEX extension. The kind-9 envelope is bounded to 2,048 bytes and
-requires definite arrays, canonical CBOR, raw `u32` capabilities, a valid nested
-export, and the expected paired-account commitment. Required known feature bits
-are checked separately by inclusion.
+requires definite arrays, canonical CBOR, a valid capability-free nested
+export, and the expected paired-account commitment. Kind 6 has exactly seven
+elements: `[1,6,network,account_index,ordinary_account_id,transparent_pubkey,
+tex_context_commitment]`. Its context hash binds the four identity components,
+without a feature word.
 
 Kind 9 has exactly three elements. The unshipped four-element Sapling-context
 draft and five-element transparent-context draft are rejected with no

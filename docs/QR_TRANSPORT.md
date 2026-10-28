@@ -356,7 +356,7 @@ No telemetry or ML Kit package is included. Google's [ML Kit data disclosure](ht
 
 ## Account QR display
 
-Protected **Show account** uses the native reveal channel described in [G2_MOBILE.md](G2_MOBILE.md#protected-account-reveal). Rust's non-authorizing JSON operation `{"op":"displayaccount","account":"<canonical AccountExport CBOR hex>"}` verifies the native-selected account-0 export, supported capability bits, key and derived account commitment before encoding primary `ur:bytes` frames. This operation creates presentation only; it cannot export a seed, approve a transaction or advance the signing owner. The protected export itself is a separate direct-native operation.
+Protected **Show account** uses the native reveal channel described in [G2_MOBILE.md](G2_MOBILE.md#protected-account-reveal). Rust's non-authorizing JSON operation `{"op":"displayaccount","account":"<canonical AccountExport CBOR hex>"}` verifies the native-selected account-0 export, key and derived account commitment before encoding primary `ur:bytes` frames. This operation creates presentation only; it cannot export a seed, approve a transaction or advance the signing owner. The protected export itself is a separate direct-native operation.
 
 The exact presentation object has eight keys: `ok:true`, `kind:"account"`, `protocolVersion:1`, the native-selected `network`, `accountIndex:0`, lowercase 64-character `accountCommitment` and `seedFingerprint`, and `frames`. Each frame has exactly `size` and a row-major binary `modules` string. Flutter receives private viewing data as matrices rather than plaintext keys/fragments, but matrices are recoverable account data and have the same privacy requirements. No matrices or identifiers enter production diagnostics.
 

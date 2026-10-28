@@ -50,10 +50,9 @@ after native policy publication. Once that marker is durable, an interrupted
 change returns OFF on the next launch; a write failure before that point keeps
 the previous acknowledged durable preference and reports a setting error. A successful final unlink with uncertain directory durability is
 reported as committed, with a possible conservative OFF after power loss.
-The account QR is independent of this preference and retains the canonical
-implemented capability bits, including 0x10. Changing the preference requires
-no reconnect. Capability metadata does not authorize signing or restrict the
-Companion's feature entry points: the Vault decides whether to accept each
+The account QR is independent of this preference and carries no capability
+field. No feature words participate in account identity or paired contexts.
+Changing the preference requires no reconnect. The Vault decides whether to accept each
 request. With the setting OFF, native validation rejects one-time address
 metadata before review, authentication or signing, including requests from an
 already paired Companion. Unknown request formats are also rejected before
@@ -239,7 +238,7 @@ Successful activation publishes only after target readiness and exact owner/work
 
 Cold entry uses one actual protected read, not an attributes-only authentication or a preliminary login. Native `begin -> prepare -> erase/release -> commit` installs a viewing-only identity after native-owned seeds, entropy buffers, protected plaintext and temporary private derivation keys have been cleared and any borrowed OS-managed CFData released. This does not promise that the OS zeroizes its internal CFData copies. Creation and restoration use their already-owned final material through the same sequence and do not prompt again. The native process owner holds no storage root and exposes no generic getter, serializer or QR export to Dart.
 
-One coherent derivation supplies the base viewing identity, the paired Orchard-plus-P2PKH account, and the separate TEX context. These forms are not interchangeable. Kind 9 carries only the paired account under one commitment; it has no separate Sapling viewing context. Standalone kind 1 remains Orchard-only and kind 6 remains the separate TEX extension. Full fresh-identity comparisons include network/account, the applicable Orchard and transparent public keys, paired commitments/capabilities, seed fingerprint and TEX context/capabilities. Matching only an account commitment is insufficient. Any Sapling spend or output, including zero-value and dummy outputs, is rejected before review, so no Sapling ownership or change key is retained for transaction classification.
+One coherent derivation supplies the base viewing identity, the paired Orchard-plus-P2PKH account, and the separate TEX context. These forms are not interchangeable. Kind 9 carries only the paired account under one commitment; it has no separate Sapling viewing context. Standalone kind 1 remains Orchard-only and kind 6 remains the separate TEX extension. Full fresh-identity comparisons include network/account, the applicable Orchard and transparent public keys, paired commitments, seed fingerprint and TEX context. Matching only an account commitment is insufficient. Any Sapling spend or output, including zero-value and dummy outputs, is rejected before review, so no Sapling ownership or change key is retained for transaction classification.
 
 An exact pending-install token and generation fence cancellation and late completion. Background retires an in-flight install but may preserve an identity already Ready. Request handles, approval leases, responses and displays retain their separate revocation rules. Actual custody replacement/removal or a confirmed fault invalidates viewing readiness; cancelling a removal preview does not. Viewing and session owners use only short `ViewingOwner -> SessionOwner` publication fences. Expensive validation and signing occur outside both locks, and stale generations cannot publish a review, consume an approval or publish a response.
 

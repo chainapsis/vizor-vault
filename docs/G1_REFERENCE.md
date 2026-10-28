@@ -144,7 +144,7 @@ one of these canonical arrays:
 
 ```text
 AccountExport = [1, 1, network, account_index, fingerprint:bstr32,
-                 canonical_ufvk:tstr, capabilities:u32, account_id:bstr32]
+                 canonical_ufvk:tstr, account_id:bstr32]
 SigningRequest = [1, 2, request_id:bstr32, network, account_id:bstr32,
                   exact_pczt:bstr, request_digest:bstr32]
 SigningResponse = [1, 3, request_id:bstr32, account_id:bstr32,
@@ -155,14 +155,13 @@ ActionSignature = [pool, action_index:u32, signature:bstr64]
 Network IDs are 1 for mainnet and 2 for testnet. Pool IDs are 1 transparent,
 2 Sapling, 3 Orchard and 4 Ironwood. Wire representation does not grant signing
 support for a pool or network. Signature tuples sort by `(pool, action_index)`;
-duplicates, an empty set and oversized sets are invalid. Account capability bit
-0 describes Orchard receiving-address verification, bit 1 describes the
-historical Ironwood signing profile, and bit 2 advertises the compiled
-review-schema 2 single-transaction contract. A cap-3 export remains legacy
-ordinary only; cap 7 does not advertise batches, linked TEX, or dependent
-migration authority. These are admission signals, not a negotiation of weaker
-policy. Capability bits are excluded from `account_id`, so upgrading the
-advertisement does not change the account identity.
+duplicates, an empty set and oversized sets are invalid. The current unreleased
+account export has no capability field. Its seven-element shape replaces the
+earlier feature-bearing prototype; old shapes are rejected, not upgraded.
+Account identity remains the same network/index/UFVK hash. The kind-9 wrapper
+and capability-free TEX context are specified in
+[the core transaction contract](CORE_TRANSACTION_CONTRACT.md). Historical
+checkpoint evidence remains bound to its recorded source.
 
 ```text
 account_id = SHA256("zcash-offline-signer/account/v1" || 0x00 ||

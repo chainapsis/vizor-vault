@@ -4,6 +4,23 @@ Vizor companion implementation lives in the complete private repository [chainap
 
 The companion implements independent account admission, owned UR sessions, atomic account/binding storage, Flutter onboarding/bootstrap recovery, an isolated iOS import/restart lane and native ordinary signing with atomic checkpoint, owned submission, observation-only restart recovery and transactional result acknowledgement. The recorded ordinary native verification scope is `native-ordinary-durable-submission-and-original-pczt-verification`; current shared-spend source, native and application acceptance are separate gates below. Dedicated desktop/mobile transaction routes, lifecycle drain and durable result adoption are implemented. Actual ordinary two-app software execution has passed with an Android signer/iOS companion, two separate iOS apps and an iOS signer/Android companion. Dedicated multiple-recipient and independent-batch Android-signer/iOS-companion software lanes also pass at their recorded revisions. TEX application acceptance, audit closure, release and physical acceptance remain outstanding. Ordinary signing and basic wallet tasks take priority; TEX is a later extension.
 
+## Current account contract
+
+The current account QR and TEX extension contain no capability field. Vault
+feature entry points, OT discovery and issuance do not inspect feature bits.
+The Companion retains signer-kind/account-zero/network and exact identity
+binding checks; Vault refuses unsupported or disabled requests before review
+and signs nothing. See [the exact current codec](CORE_TRANSACTION_CONTRACT.md).
+Earlier revision-bound checkpoints below retain their historical evidence and
+do not authorize decoding their old capability-bearing account layouts.
+
+If current binding metadata is invalid or unavailable, offer an explicit
+same-account reconnect. Replace only pairing data, preserving the account UUID,
+UFVK, birthday, addresses, settings, history and balance. Never require account
+deletion or reimport, and never derive a current binding by converting an old
+account QR. No capability columns, accepted masks, feature constraints,
+compatibility parser or migration belongs to the current contract.
+
 ## Source storage and confidentiality
 
 The designated writable checkout is `/Users/rowan/keplr-workspace/vizor-companion-android-device`, backed by the complete private repository at `/Users/rowan/keplr-workspace/vizor-wallet-offline-local`. Its active `rowan/` branch changes with the assigned task; confirm its current owner and branch before writing. The schema-3 manifest retains `rowan/offline-core-integration` as the paired branch and pins the exact source commit/tree. The checkout's only remote is `https://github.com/chainapsis/vizor-wallet-offline-companion.git`. The private repository is the durable full-source record. The PoC keeps protocol specifications, independent canonical validation/fixtures and `integration/vizor/pairing.toml`; it does not carry a parallel patch series or development mirror. Strict source verification uses a disposable standalone checkout with its own complete Git objects, only the private origin and the installed tracked guard; a linked development worktree does not satisfy that ownership check.
@@ -397,16 +414,20 @@ a hostile OS replacing descriptors or controlling the process.
 
 The integration base is `857c047c6bb7de47f41025e7b8f47ab950b73bb4`. Account storage, native ordinary ownership and the dedicated application path enforce the following contract. Ordinary two-app software execution passes separately; expanded application and physical acceptance remain outstanding:
 
-- PoC `AccountExport` carries network, account index, seed fingerprint, UFVK, capabilities and account commitment, but no birthday height. Vizor hardware account import requires a birthday. The initial pairing design reuses Vizor's birthday selection after account QR import; automatic birthday import requires an explicit protocol revision. Host input cannot expand signer capabilities.
+- PoC `AccountExport` carries network, account index, seed fingerprint, UFVK and account commitment, but no birthday height. Vizor hardware account import requires a birthday. The initial pairing design reuses Vizor's birthday selection after account QR import; automatic birthday import requires an explicit protocol revision. Host input cannot expand signer capabilities.
 - Dart/Rust signer kinds distinguish Keystone, Ledger, Offline and unavailable. Offline uses the distinct key source `vizor.hardware.offline.v1`. An explicit unknown source remains hardware/unavailable; only an absent native source identifies software. Legacy backfill accepts only Keystone/Ledger and never overwrites an explicit source.
-- Persist advertised protocol/capabilities and commitment with the account in one Rust DB transaction. Recompute the commitment from authoritative DB network/index/UFVK during bootstrap; missing or inconsistent metadata leaves that account unavailable. Deletion removes the metadata in the account's deletion transaction. Secure-store UI metadata cannot widen signer capabilities.
+- Persist the canonical current account envelope and commitment with the account in one Rust DB transaction. Recompute the commitment from authoritative DB network/index/UFVK during bootstrap; missing or inconsistent metadata leaves that account unavailable. Deletion removes the metadata in the account's deletion transaction. Secure-store UI metadata cannot widen signer capabilities.
 - Desktop/mobile ordinary send uses a distinct offline-signer payload and lifecycle. It does not reuse Keystone's incompatible application wire format.
 - Match request ID, account commitment, request digest, review binding, exact action set and signature locations to the original pending PCZT. Verify every signature against that PCZT's actual sighash and keys before applying it. Do not trust response hashes or indexes as proof by themselves.
 - Keep proposal ownership through proof/finalization, submission and durable result persistence. Cancellation and late responses must not affect another proposal. Clearly distinguish signing completion from submission and confirmation.
 
 The frozen initial product slice is the ordinary Ironwood reference in [G1_REFERENCE.md](G1_REFERENCE.md). The integrated shared single-transaction route additionally admits the exact core shapes in [CORE_TRANSACTION_CONTRACT.md](CORE_TRANSACTION_CONTRACT.md), including self, true Max and Immediate migration, only after profile-specific native/account/network admission. Independent batches, linked TEX, swaps, payment-link batches, voting and Private scheduled migration require separate support and verification before exposure. Both companion and signer enforce the admitted slice. Vizor retains sync, RPC, proving, finalization and broadcast; the signer retains only bounded QR exchange, local validation, review and authorized signing.
 
-The decoder checks the exact canonical v1 account array, real network-specific UFVK decoding/re-encoding, known capabilities and independently recomputed commitment. Capability value 3 identifies the deployed legacy ordinary profile and must not reveal expanded menus. Capability value 7 additionally identifies the shared-spend-v2 single-transaction profile. Companion admission for cap 7 must use the shared validator, schema-2 review binding and exact pool/action signature set; it must not route through the historical one-input verifier. The fingerprint is untrusted derivation metadata outside the account commitment; neither the commitment nor QR framing authenticates a peer. No birthday is inferred.
+The decoder checks the exact current seven-element canonical v1 account array,
+real network-specific UFVK decoding/re-encoding and independently recomputed
+commitment. No capability word is parsed or stored. The fingerprint is untrusted
+derivation metadata outside the account commitment; neither the commitment nor
+QR framing authenticates a peer. No birthday is inferred.
 
 The current kind-9 Connect payload is exactly
 `[1, 9, nested_kind_1_bytes]`. Its nested account export carries the canonical
@@ -452,7 +473,7 @@ After verification, the app clears the exact test Keychain namespace and owned d
 
 ## Authoritative import
 
-An admitted account is account zero with a supported network and an exact known capability set. Capability value 3 preserves the legacy ordinary route; capability value 7 selects the integrated shared-spend-v2 single-transaction route only after exact native/account/network admission. It does not enable unadvertised profiles. Its birthday must be between 1 and `u32::MAX`; it is supplied separately because AccountExport v1 has none. Account, initial receive address and `ext_vizor_offline_accounts` binding are written in one wallet extension transaction. Metadata insert or account deletion failure rolls back all account-scoped changes. No mnemonic is imported into the online companion.
+An admitted Vault account is account zero with a supported network and a verified current account binding. Its birthday must be between 1 and `u32::MAX`; it is supplied separately because AccountExport v1 has none. Account, initial receive address and `ext_vizor_offline_accounts` binding are written in one wallet extension transaction. Metadata insert or account deletion failure rolls back all account-scoped changes. No mnemonic is imported into the online companion.
 
 Bootstrap reads native key source, index, UFVK and metadata from one SQLite snapshot and recomputes the commitment. It checks metadata type and length before allocating the commitment. Missing, malformed or mismatched metadata leaves Offline unavailable; an inspection error blocks startup. Stored Flutter UI metadata grants no capability. Interrupted import validates signer kind, index and verified binding before treating an existing account as recovered. Name, profile and order may be restored from the journal; birthday remains authoritative in the wallet DB, including existing legacy birthday normalization.
 

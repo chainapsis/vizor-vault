@@ -96,12 +96,12 @@ G1 classifies the wire contract into reusable public standards, compatible Zcash
 
 | Type | Required data | Purpose |
 | --- | --- | --- |
-| Account export | network, account index, fingerprint, UFVK, protocol/capabilities | Create a watch-only account in Vizor |
+| Account export | network, account index, fingerprint, UFVK, protocol version and account commitment | Create a watch-only account in Vizor |
 | Signing request | version, random request ID, account commitment, network, exact signer-PCZT byte string | Review and sign one supported transaction |
 | Signing response | version, request ID, account commitment, request digest, review hash, signature for each pool/action index | Return only the signatures to apply to the original request |
 | Receiving-address verification | Text QR containing a canonical supported Zcash address | Verify supported address options against the paired public account while preserving whole-address uncertainty |
 
-This table describes the frozen initial G1 profile. Account 0, one external recipient and Orchard-only receive verification bound that first conformance implementation. The current shared single-transaction contract expands the admitted transaction shapes only through explicit local policy, capability and schema-2 validation; host-controlled expansion remains forbidden. Any further profile still requires its own policy and version/capability evidence.
+This table describes the frozen initial G1 profile. Account 0, one external recipient and Orchard-only receive verification bound that first conformance implementation. The current shared single-transaction contract expands the admitted transaction shapes only through explicit local policy and schema-2 validation; host-controlled expansion remains forbidden. Any further profile still requires its own policy and version evidence.
 
 Neither a fingerprint nor a request ID is an authentication mechanism. The request digest needs domain separation and canonical serialization rules. Do not confuse a transport digest with the actual consensus sighash. Verify, against the selected upstream version, how the host's proof/anchor processing relates to signable economic fields.
 
@@ -127,7 +127,14 @@ effect_hash = the pinned upstream transaction-ID digest of non-authorizing trans
 
 Pool/action indices in a response are untrusted selectors. The host compares them exactly against the actions required by its original PCZT and verifies every signature against that action's `rk` and actual sighash. Adding an arbitrary commitment or hash to the response does not prove this binding. Display receiving-address verification as a local result bound to the exact canonical UA, network, and `account_id`; never accept a host-provided `verified` claim or metadata as approval.
 
-Capabilities describe implemented features for compatibility discovery; only the offline signer's local policy grants authority. Unknown capability bits grant no known feature, while raw words remain intact for canonical evidence and context hashes. Unsupported wire or review-schema versions and host-requested policy expansion fail closed. G1 creates a compatibility table for the baseline Vizor and offline signer protocols. G3's deployment contract records the update order for both real applications and the version-removal policy. Do not add a legacy fallback for an unreleased version.
+Account QR codes and paired-context hashes contain no feature words. Vizor
+makes its Vault features available without capability negotiation; only the
+Vault's local request validation grants signing authority. Unsupported wire or
+review-schema versions and host-requested policy expansion fail closed before
+review. The current-only account and TEX layouts are specified in
+[the core transaction contract](CORE_TRANSACTION_CONTRACT.md). A same-account
+reconnect replaces invalid pairing data while preserving account history and
+funds. No legacy account decoder, feature default or migration is provided.
 
 The UFVK in an account QR is not a spending key, but it grants transaction viewing capability. Pairing exchanges account data; it is not a mutually authenticated network connection. Scanning a QR code does not authenticate the official Vizor or the offline signer application.
 

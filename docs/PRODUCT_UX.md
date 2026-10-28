@@ -34,9 +34,11 @@ default OFF. Changing it needs no authentication and does not change the
 account QR or require reconnecting Vizor. Vizor can prepare supported requests
 for an existing paired account; the Vault decides whether to accept them.
 Local OFF refuses one-time requests before review or a credential prompt,
-regardless of the paired capability metadata. The refusal explains that the feature is
+regardless of the online wallet's settings. The refusal explains that the feature is
 off and offers **Open Vault Settings**. Ordinary signing and voting retain their
-existing flow. Experimental verification remains an opt-in for small-value
+existing flow. The account QR contains no feature value. An unavailable current
+pairing is repaired by reconnecting the same account in Vizor, preserving its
+history and funds. Experimental verification remains an opt-in for small-value
 attended testing rather than a formal release claim.
 
 ## Experience principles
