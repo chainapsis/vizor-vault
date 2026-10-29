@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -6,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/address_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/vault_service.dart';
@@ -13,6 +15,7 @@ import 'package:vault/ui/address_controller.dart';
 import 'package:vault/ui/address_screen.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -89,6 +92,69 @@ void main() {
     ];
     await Future.wait(loaders.map((loader) => loader.load()));
   });
+  testWidgets(
+    'checking keeps scope and cancels from the header without a late result',
+    (tester) async {
+      final pending = Completer<AddressVerification>();
+      final service = RecordingAddressService()
+        ..onVerify = ((id, handle) => pending.future);
+      final controller = AddressController(
+        service,
+        camera: RequestCamera(),
+        waitForHiddenFrame: Future<void>.value,
+      );
+      addTearDown(() async {
+        await controller.close();
+        controller.dispose();
+        await service.privacy.close();
+      });
+      await controller.start();
+      final id = controller.operationId!;
+      final handle = controller.scanHandle!;
+      controller.acceptCameraResult(id, handle, {
+        'ok': true,
+        'handle': handle,
+        'status': 'addressAccepted',
+      });
+      var exits = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: AddressScreen(
+            controller: controller,
+            accountName: AccountDisplayName.fromLocalInput('Travel vault'),
+            onExit: () async {
+              exits++;
+              await controller.close();
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(controller.phase, AddressPhase.verifying);
+      expect(find.text('Travel vault (Account 0)'), findsOneWidget);
+      expect(find.text(ScreenCopy.checkingAddress), findsOneWidget);
+      final cancel = vaultControl(VaultSemanticIds.actionCancel);
+      expect(cancel.hitTestable(), findsOneWidget);
+      expect(
+        find.ancestor(of: cancel, matching: find.byType(AppBar)),
+        findsOneWidget,
+      );
+      expect(find.text(ScreenCopy.cancel), findsNothing);
+      await tester.tap(cancel);
+      await tester.pump();
+      expect(exits, 1);
+      expect(find.text(ScreenCopy.checkingAddress), findsNothing);
+      pending.complete(addressResult(id, handle, name: 'rotated_external'));
+      await tester.pumpAndSettle();
+      expect(controller.verification, isNull);
+      expect(find.text(_externalTitle), findsNothing);
+      expect(service.cancellations, [id]);
+      expect(service.acknowledgements, [id]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('receive result uses the shared local account display name', (
     tester,
   ) async {
@@ -194,21 +260,23 @@ void main() {
               expect(tester.getRect(fade).overlaps(buttonRect), isFalse);
             }
           }
-          await tester.runAsync(() async {
-            final image =
-                await (boundary.currentContext!.findRenderObject()!
-                        as RenderRepaintBoundary)
-                    .toImage();
-            final bytes = await image.toByteData(
-              format: ui.ImageByteFormat.png,
-            );
-            final destination = File(
-              '../artifacts/address-app-ui/$name-${theme.name}-${scale == 1 ? '390' : '320-200'}.png',
-            );
-            await destination.parent.create(recursive: true);
-            await destination.writeAsBytes(bytes!.buffer.asUint8List());
-            image.dispose();
-          });
+          if (const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
+            await tester.runAsync(() async {
+              final image =
+                  await (boundary.currentContext!.findRenderObject()!
+                          as RenderRepaintBoundary)
+                      .toImage();
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              final destination = File(
+                '../artifacts/address-app-ui/$name-${theme.name}-${scale == 1 ? '390' : '320-200'}.png',
+              );
+              await destination.parent.create(recursive: true);
+              await destination.writeAsBytes(bytes!.buffer.asUint8List());
+              image.dispose();
+            });
+          }
           final fullAddress = _chunkedAddress(
             addressFields(name)['address'] as String,
           );
@@ -323,6 +391,31 @@ void main() {
         spoken,
         isNot(contains(HazeChunkedValue.groups(address).take(2).join(' '))),
       );
+      final verification = controller.verification;
+      await tester.scrollUntilVisible(
+        find.text(ScreenCopy.addressCheckConfirms),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text(ScreenCopy.addressCheckConfirms));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(
+        find.textContaining('It cannot verify your wallet app'),
+        findsOneWidget,
+      );
+      expect(service.acknowledgements, isEmpty);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: vaultControl(VaultSemanticIds.actionClose),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(controller.verification, same(verification));
+      expect(service.acknowledgements, isEmpty);
+      expect(clipboardWrites, isEmpty);
       semantics.dispose();
       expect(tester.takeException(), isNull);
       await controller.close();
@@ -330,20 +423,16 @@ void main() {
     },
   );
 
-  for (final (width, inset) in [(390.0, 24.0), (320.0, 20.0)]) {
+  for (final (width, inset) in [(390.0, 16.0), (320.0, 16.0)]) {
     testWidgets(
-      'receive result body shares the app-bar title edge at $width wide',
+      'receive result cards share the decision dock gutter at $width wide',
       (tester) async {
         final controller = await _externalResult(
           tester,
           size: Size(width, width == 390 ? 844 : 568),
         );
-        final titleLeft = tester
-            .getTopLeft(find.text('Check receive address'))
-            .dx;
-        expect(titleLeft, closeTo(inset, 1));
+        expect(find.text('Check receive address'), findsOneWidget);
         final edges = <String, double>{
-          'status notice': tester.getTopLeft(find.byType(HazeNotice).first).dx,
           'address well': tester
               .getTopLeft(
                 find
@@ -364,7 +453,7 @@ void main() {
               .dx,
         };
         for (final MapEntry(:key, :value) in edges.entries) {
-          expect(value, closeTo(titleLeft, 1), reason: key);
+          expect(value, closeTo(inset, 1), reason: key);
         }
         expect(find.text('Account 0'), findsOneWidget);
         expect(find.text('Orchard'), findsNothing);

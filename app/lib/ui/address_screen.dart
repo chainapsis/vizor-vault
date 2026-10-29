@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../data/account_display_name.dart';
@@ -12,9 +14,9 @@ import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'scroll_affordance.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
-import 'vault_identified_semantics.dart';
 
 class AddressScreen extends StatelessWidget {
   const AddressScreen({
@@ -48,102 +50,100 @@ class AddressScreen extends StatelessWidget {
             appBar: hazeAppBar(
               context,
               title: const Text(ScreenCopy.checkReceiveAddress),
-              trailing: verifying
-                  ? null
-                  : VaultIdentifiedSemantics(
-                      identifier: VaultSemanticIds.actionClose,
-                      child: IconButton(
-                        tooltip: ScreenCopy.closeAddressCheck,
-                        onPressed: onExit,
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
+              trailing: HazeCloseButton(
+                label: verifying
+                    ? ScreenCopy.cancel
+                    : ScreenCopy.closeAddressCheck,
+                identifier: verifying
+                    ? VaultSemanticIds.actionCancel
+                    : VaultSemanticIds.actionClose,
+                onPressed: onExit,
+              ),
             ),
             body: AbsorbPointer(
               absorbing: controller.presentationPending,
               child: SafeArea(
                 child: HazePage(
+                  verticalInset: HazeSpacing.lg,
                   child: LayoutBuilder(
-                    builder: (context, bounds) => SingleChildScrollView(
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minHeight: bounds.maxHeight,
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (result != null) ...[
-                              HazeScopeLine(
-                                labels: [
-                                  accountName.signingLabel,
-                                  signerNetworkState.signerNetworkLabel,
-                                ],
-                                cautionLabels: kSignerNetwork == 'testnet'
-                                    ? {signerNetworkState.signerNetworkLabel}
-                                    : const {},
-                              ),
-                              const SizedBox(height: 20),
-                              HazeNotice(
-                                tone:
-                                    result.verdict ==
-                                        AddressVerdict.ownedReceive
-                                    ? HazeNoticeTone.verified
-                                    : result.verdict ==
-                                              AddressVerdict.ownedChange ||
-                                          result.verdict ==
-                                              AddressVerdict.ownedMixed
-                                    ? HazeNoticeTone.info
-                                    : HazeNoticeTone.caution,
-                                title: _verdictTitle(
-                                  result,
-                                  accountName.signingLabel,
-                                ),
-                                body: _verdictBody(
-                                  result,
-                                  accountName.signingLabel,
-                                ),
-                              ),
-                              if (_componentLines(result) case final lines
-                                  when lines.isNotEmpty) ...[
-                                const SizedBox(height: 12),
-                                for (final line in lines)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 4),
-                                    child: Text(line),
+                    builder: (context, bounds) => ScrollAffordance(
+                      fadeEnabled: result != null,
+                      builder: (scroll) => SingleChildScrollView(
+                        controller: scroll,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: bounds.maxHeight,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (result != null || verifying) ...[
+                                Center(
+                                  child: HazeScopeLine(
+                                    labels: [
+                                      accountName.signingLabel,
+                                      signerNetworkState.signerNetworkLabel,
+                                    ],
+                                    cautionLabels: kSignerNetwork == 'testnet'
+                                        ? {
+                                            signerNetworkState
+                                                .signerNetworkLabel,
+                                          }
+                                        : const {},
                                   ),
+                                ),
+                                const SizedBox(height: 20),
                               ],
-                              const SizedBox(height: 20),
-                              _AddressWell(
-                                address: result.address,
-                                kind: _addressKindLabel(result.kind),
-                              ),
-                              const SizedBox(height: 12),
-                              HazeDetailsRow(
-                                label: ScreenCopy.addressCheckConfirms,
-                                child: Text(_details(result)),
-                              ),
-                            ] else if (verifying) ...[
-                              HazeScanViewport(
-                                camera: const ColoredBox(color: Colors.black),
-                                verifying: true,
-                                message: ScreenCopy.checkingAddress,
-                              ),
-                            ] else ...[
-                              const HazeStatusBlock(
-                                icon: Icons.shield_outlined,
-                                title: ScreenCopy.addressCheckUnavailable,
-                                body: ScreenCopy.scanAddressAgain,
-                              ),
+                              if (result != null) ...[
+                                _AddressVerdictHeading(
+                                  result: result,
+                                  account: accountName.signingLabel,
+                                ),
+                                if (_componentLines(result) case final lines
+                                    when lines.isNotEmpty) ...[
+                                  const SizedBox(height: 12),
+                                  for (final line in lines)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 4),
+                                      child: Text(line),
+                                    ),
+                                ],
+                                const SizedBox(height: 20),
+                                _AddressWell(
+                                  address: result.address,
+                                  kind: _addressKindLabel(result.kind),
+                                ),
+                                const SizedBox(height: 12),
+                                HazeSurface(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: HazeSpacing.md,
+                                  ),
+                                  child: HazeDetailsRow(
+                                    label: ScreenCopy.addressCheckConfirms,
+                                    child: Text(_details(result)),
+                                  ),
+                                ),
+                              ] else if (verifying) ...[
+                                _AddressCheckingCard(
+                                  height: math.min(420.0, bounds.maxWidth),
+                                ),
+                              ] else ...[
+                                const HazeStatusBlock(
+                                  icon: Icons.shield_outlined,
+                                  title: ScreenCopy.addressCheckUnavailable,
+                                  body: ScreenCopy.scanAddressAgain,
+                                ),
+                              ],
+                              if (controller.message case final message?) ...[
+                                const SizedBox(height: 16),
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Text(controllerMessageText(message)),
+                                ),
+                              ],
                             ],
-                            if (controller.message case final message?) ...[
-                              const SizedBox(height: 16),
-                              Semantics(
-                                liveRegion: true,
-                                child: Text(controllerMessageText(message)),
-                              ),
-                            ],
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -163,7 +163,9 @@ class AddressScreen extends StatelessWidget {
                       onPressed: controller.presentationPending ? null : onExit,
                       semanticsIdentifier: VaultSemanticIds.responseHideHome,
                     )
-                  : verifying || controller.busy
+                  : verifying
+                  ? const SizedBox(height: HazeSizing.primaryAction)
+                  : controller.busy
                   ? HazeButton(
                       label: ScreenCopy.cancel,
                       kind: HazeButtonKind.secondary,
@@ -181,6 +183,119 @@ class AddressScreen extends StatelessWidget {
       );
     },
   );
+}
+
+class _AddressCheckingCard extends StatelessWidget {
+  const _AddressCheckingCard({required this.height});
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    height: height,
+    decoration: BoxDecoration(
+      color: const Color(0xFF232828),
+      borderRadius: BorderRadius.circular(HazeRadii.cameraQr),
+    ),
+    padding: const EdgeInsets.all(HazeSpacing.lg),
+    child: Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        SizedBox.square(
+          dimension: 28,
+          child: HazeMotion.reduced(context)
+              ? const Icon(
+                  Icons.hourglass_top_rounded,
+                  color: Color(0xFFF7F7F7),
+                )
+              : const CircularProgressIndicator(
+                  strokeWidth: 3,
+                  color: Color(0xFFF7F7F7),
+                  backgroundColor: Color(0xFF3A4040),
+                ),
+        ),
+        const SizedBox(height: HazeSpacing.md),
+        Text(
+          ScreenCopy.checkingAddress,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: const Color(0xFFC2C3C3)),
+        ),
+      ],
+    ),
+  );
+}
+
+class _AddressVerdictHeading extends StatelessWidget {
+  const _AddressVerdictHeading({required this.result, required this.account});
+  final AddressVerification result;
+  final String account;
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = result.verdict == AddressVerdict.ownedReceive
+        ? HazeNoticeTone.verified
+        : result.verdict == AddressVerdict.ownedChange ||
+              result.verdict == AddressVerdict.ownedMixed
+        ? HazeNoticeTone.info
+        : HazeNoticeTone.caution;
+    final color = switch (tone) {
+      HazeNoticeTone.verified => context.positiveMark,
+      HazeNoticeTone.info => context.secondaryText,
+      HazeNoticeTone.caution => context.warningMark,
+    };
+    final body = _verdictBody(result, account);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.xxs),
+      child: Semantics(
+        container: true,
+        liveRegion: true,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Theme.of(context).colorScheme.surface,
+                border: Border.all(color: Theme.of(context).dividerColor),
+              ),
+              child: Icon(
+                switch (tone) {
+                  HazeNoticeTone.verified => Icons.check_rounded,
+                  HazeNoticeTone.info => Icons.info_outline,
+                  HazeNoticeTone.caution => Icons.warning_amber_rounded,
+                },
+                color: color,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _verdictTitle(result, account),
+                    style: Theme.of(context).textTheme.headlineMedium
+                        ?.copyWith(height: 30 / 24),
+                  ),
+                  if (body != null) ...[
+                    const SizedBox(height: HazeSpacing.xxs),
+                    Text(
+                      body,
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: context.secondaryText),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 String _verdictTitle(AddressVerification result, String account) =>
@@ -279,26 +394,31 @@ class _AddressWell extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     width: double.infinity,
-    padding: const EdgeInsets.all(16),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      color: Theme.of(context).colorScheme.surface,
       borderRadius: BorderRadius.circular(HazeRadii.surface),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          ScreenCopy.checkedAddress,
-          style: Theme.of(context).textTheme.labelLarge,
+        HazeFactRow(
+          label: ScreenCopy.checkedAddress,
+          value: kind,
+          labelStyle: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(fontSize: 14, color: context.secondaryText),
+          valueStyle: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(fontSize: 14, color: context.secondaryText),
         ),
-        const SizedBox(height: 4),
-        Text(
-          kind,
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: context.secondaryText),
+        const SizedBox(height: HazeSpacing.xs),
+        HazeChunkedValue(
+          address,
+          style: HazeType.value.copyWith(
+            fontSize: 15,
+            height: 24 / 15,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
         ),
-        const SizedBox(height: 14),
-        HazeChunkedValue(address, style: HazeType.value),
       ],
     ),
   );
