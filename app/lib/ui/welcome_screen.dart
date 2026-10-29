@@ -16,12 +16,10 @@ class WelcomeScreen extends StatelessWidget {
     required this.onCreate,
     required this.onRestore,
     this.notice,
-    this.onSettings,
     super.key,
   });
   final VoidCallback onCreate, onRestore;
   final String? notice;
-  final VoidCallback? onSettings;
 
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
@@ -212,23 +210,6 @@ class WelcomeScreen extends StatelessWidget {
                 ),
               ),
             ),
-            if (onSettings != null)
-              Positioned(
-                top: MediaQuery.paddingOf(context).top,
-                right: 16,
-                width: 44,
-                height: 44,
-                child: VaultIdentifiedSemantics(
-                  identifier: VaultSemanticIds.settingsEntry,
-                  child: IconButton(
-                    key: const ValueKey('welcome-settings'),
-                    color: Colors.white,
-                    tooltip: ScreenCopy.settings,
-                    onPressed: onSettings,
-                    icon: const Icon(Icons.settings_outlined, size: 22),
-                  ),
-                ),
-              ),
           ],
         ),
       ),

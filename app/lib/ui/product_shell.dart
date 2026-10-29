@@ -264,7 +264,6 @@ class _ProductShellState extends State<ProductShell> {
     AppStage.requestReview
         when controller.requests.showsUnifiedScanPresentation =>
       'shared-scan',
-    AppStage.welcome => (AppStage.welcome, controller.section),
     _ => controller.stage,
   };
 
@@ -291,29 +290,8 @@ class _ProductShellState extends State<ProductShell> {
         animate: _ordinaryPage && _entrySerial == 0,
         reverse:
             controller.stage == AppStage.shell ||
-            (controller.stage == AppStage.welcome &&
-                controller.section == AppSection.home),
+            controller.stage == AppStage.welcome,
         child: switch (controller.stage) {
-          AppStage.welcome when controller.section == AppSection.settings =>
-            Scaffold(
-              appBar: AppBar(
-                title: const Text(ShellCopy.settings),
-                leading: VaultIdentifiedSemantics(
-                  identifier: VaultSemanticIds.actionBack,
-                  child: IconButton(
-                    tooltip: ShellCopy.back,
-                    onPressed: controller.busy
-                        ? null
-                        : () => controller.selectSection(AppSection.home),
-                    icon: const Icon(Icons.arrow_back),
-                  ),
-                ),
-              ),
-              body: SettingsScreen(
-                controller: controller,
-                connectionState: widget.connectionState,
-              ),
-            ),
           AppStage.loading ||
           AppStage.storageBlocked => StorageScreen(controller: controller),
           AppStage.welcome => WelcomeScreen(
@@ -322,7 +300,6 @@ class _ProductShellState extends State<ProductShell> {
             notice: controller.retirementMessage == null
                 ? null
                 : AppCopy.message(controller.retirementMessage!),
-            onSettings: () => controller.selectSection(AppSection.settings),
           ),
           AppStage.checklist => PreparationScreen(
             controller: controller,

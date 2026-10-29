@@ -12,6 +12,7 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
+import 'package:vault/ui/welcome_screen.dart';
 
 import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
@@ -351,29 +352,20 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets(
-    'Welcome Settings explains why Testnet needs the existing wallet',
-    (tester) async {
-      await tester.pumpWidget(
-        VaultApp(
-          controller: VaultController(CustodyObservationNative()),
-          vaultService: MemoryVaultService(),
-          passphraseService: PassphraseFake(),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('welcome-settings')));
-      await tester.pumpAndSettle();
-      expect(find.text('Settings'), findsOneWidget);
-      await tester.ensureVisible(find.byKey(const ValueKey('testnet-switch')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('testnet-switch')));
-      await tester.pumpAndSettle();
-      expect(kSignerNetwork, 'mainnet');
-      expect(find.text('Create or restore your wallet first.'), findsOneWidget);
-      expect(find.text('Storage could not be checked'), findsNothing);
-      expect(find.text('Settings'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+  testWidgets('empty Welcome has no Settings route', (tester) async {
+    final app = controller(MemoryVaultService());
+    await app.refreshInventory();
+    app.selectSection(AppSection.settings);
+    await tester.pumpWidget(MaterialApp(home: ProductShell(controller: app)));
+    await tester.pumpAndSettle();
+    expect(app.stage, AppStage.welcome);
+    expect(find.byType(WelcomeScreen), findsOneWidget);
+    expect(find.byType(SettingsScreen), findsNothing);
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.settingsEntry),
+      findsNothing,
+    );
+    expect(find.text('Create wallet'), findsOneWidget);
+    expect(find.text('Restore wallet'), findsOneWidget);
+  });
 }

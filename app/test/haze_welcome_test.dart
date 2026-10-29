@@ -68,6 +68,11 @@ void main() {
           find.bySemanticsIdentifier(VaultSemanticIds.screenWelcome),
           findsOneWidget,
         );
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.settingsEntry),
+          findsNothing,
+        );
+        expect(find.byIcon(Icons.settings_outlined), findsNothing);
         final create = find.bySemanticsIdentifier(VaultSemanticIds.setupCreate);
         final restore = find.bySemanticsIdentifier(
           VaultSemanticIds.setupRestore,
@@ -110,6 +115,7 @@ void main() {
               'scrollOffset': 0,
               'safeAreaTop': 47,
               'safeAreaBottom': 34,
+              'settingsEntry': false,
             },
           );
           await tester.ensureVisible(create);
@@ -132,6 +138,7 @@ void main() {
             'safeAreaTop': 47,
             'safeAreaBottom': 34,
             'bundledFonts': true,
+            'settingsEntry': false,
           },
         );
       } finally {
