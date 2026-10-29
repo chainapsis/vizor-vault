@@ -1202,7 +1202,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   func testSharedSpendPartialCancelRescan() throws {
-    try runPartialCancelRescan(expectedProgress: "Receiving request… 20% estimated")
+    try runPartialCancelRescan(expectedProgress: "Receiving request… 16% estimated")
   }
 
   func testSigningRoundPartialCancelRescan() throws {

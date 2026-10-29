@@ -130,7 +130,9 @@ private enum IOSUnifiedScanE2E {
       )!
       let data = try! Data(contentsOf: url)
       precondition(data.count <= 96 * 1024)
-      frames = try! JSONSerialization.jsonObject(with: data) as! [String]
+      let decoded = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+      precondition(decoded["message"] as? String == "SigningRequest")
+      frames = decoded["frames"] as! [String]
       precondition(
         (1...128).contains(frames.count) &&
           frames.allSatisfy(IOSQrFrameValidator.isValidFragment)
