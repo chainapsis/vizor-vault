@@ -5201,7 +5201,8 @@ final class VaultTests: XCTestCase {
     wait(for: [released, terminated], timeout: 8)
     XCTAssertNil(reply as? FlutterError)
     // Preserve the first cleanup failure rather than cascading into new-owner errors.
-    guard let closed = reply as? [String: Any] else { return }
+    if reply is FlutterError { return }
+    let closed = try XCTUnwrap(reply as? [String: Any])
     XCTAssertEqual(closed["status"] as? String, "closed")
     XCTAssertTrue(record.captureClosedAppDrained)
     XCTAssertFalse(record.hasFault)
