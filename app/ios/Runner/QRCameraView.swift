@@ -861,11 +861,13 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
        !bridge.registerScanPreviewCameraWork(admission) {
       bridge.releaseCamera(admission); cameraUse?.close(); cameraUse = nil; cameraAdmission = nil
     }
-    previewView.observeFirstVideoFrame(session: captureSession) { [weak self] in
-      guard let self, !self.firstVideoFrameRetired, !self.captureLifecycle.isClosed(),
-            self.captureRecord?.isClosing != true, self.captureRecord?.hasFault != true else { return }
-      self.observedFirstVideoFrame = true
-      self.publishFirstVideoFrameIfCurrent()
+    if cameraAdmission != nil, !firstVideoFrameRetired, !captureLifecycle.isClosed() {
+      previewView.observeFirstVideoFrame(session: captureSession) { [weak self] in
+        guard let self, !self.firstVideoFrameRetired, !self.captureLifecycle.isClosed(),
+              self.captureRecord?.isClosing != true, self.captureRecord?.hasFault != true else { return }
+        self.observedFirstVideoFrame = true
+        self.publishFirstVideoFrameIfCurrent()
+      }
     }
     installLifecycleObservers()
     channel?.setMethodCallHandler { [weak self] call, result in
