@@ -7713,6 +7713,131 @@ mod tests {
         }
     }
 
+    #[test]
+    fn one_time_typed_round_hidden_ack_preserves_disabled_status_without_review_or_qr() {
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = install_one_time_testnet_selection();
+        let standard = retained_round_fixture(RetainedRoundCase::Ordinary)
+            .request
+            .children()[0]
+            .request()
+            .clone();
+        for bytes in [
+            include_bytes!("../test-fixtures/one-time-mixed-request.cbor").as_slice(),
+            include_bytes!("../test-fixtures/one-time-mixed-request.receive.cbor").as_slice(),
+            include_bytes!("../test-fixtures/one-time-mixed-request.refund.cbor").as_slice(),
+        ] {
+            let vault_protocol::Message::SigningRequest(child) =
+                vault_protocol::Message::decode_for_ur_type(
+                    vault_protocol::UrMessageType::SignRequest.as_str(),
+                    bytes,
+                )
+                .unwrap()
+            else {
+                panic!("public one-time child")
+            };
+            let manifest = LogicalSigningManifest::new(
+                LogicalOperationId::new([0x71; 32]),
+                child.network,
+                child.account_commitment,
+                vec![
+                    LogicalManifestChild::new(0, standard.request_id, standard.request_digest),
+                    LogicalManifestChild::new(1, child.request_id, child.request_digest),
+                ],
+                vec![LogicalManifestRound::new(0, 0, 2)],
+                vec![],
+            )
+            .unwrap();
+            let batch = SigningRoundRequest::round_zero(
+                manifest,
+                vec![
+                    SigningRoundRequestChild::new(0, standard.clone()),
+                    SigningRoundRequestChild::new(1, child.clone()),
+                ],
+            )
+            .unwrap();
+            for request in [final_one_child_round(child), batch] {
+                let mut encoder =
+                    UrFragmentEncoder::for_signing_round_request(&request, 200).unwrap();
+                let fragments = (0..encoder.fragment_count())
+                    .map(|_| encoder.next_fragment().unwrap())
+                    .collect::<Vec<_>>();
+                let neutral = crate::vault_unified_scan_begin();
+                assert_eq!(neutral.status, VaultNativeStatus::Ok);
+                let adopted = adopt_unified_first(neutral.lease, &fragments[0]);
+                assert_eq!(adopted.status, VaultNativeStatus::Pending);
+                for fragment in &fragments[1..] {
+                    // SAFETY: Each public fragment remains readable for this synchronous call.
+                    let result = unsafe {
+                        crate::vault_round_scan_frame(
+                            adopted.scan,
+                            fragment.as_ptr(),
+                            fragment.len(),
+                        )
+                    };
+                    assert!(matches!(
+                        result.status,
+                        VaultNativeStatus::Pending | VaultNativeStatus::Ok
+                    ));
+                }
+                assert_eq!(crate::vault_round_scan_status(adopted.scan).phase, 3);
+                let hidden = crate::vault_round_camera_stopped(adopted.scan);
+                assert_eq!(hidden.status, VaultNativeStatus::Ok);
+                let denied = crate::vault_round_acknowledge_hidden(hidden.hidden);
+                assert_eq!(denied.status as u32, 21);
+                assert_eq!(
+                    denied.status,
+                    VaultNativeStatus::OneTimeAddressVerificationDisabled
+                );
+                assert_eq!(denied.outcome, 0);
+                assert_eq!(denied.review.bytes, [0; 32]);
+                assert_eq!(denied.request_retire.bytes, [0; 32]);
+                assert_eq!(denied.terminal_cancel.bytes, [0; 32]);
+                assert_eq!(denied.response.display.bytes, [0; 32]);
+                assert_eq!(denied.response.acknowledgement.bytes, [0; 32]);
+                assert_eq!((denied.lifetime_kind, denied.remaining_ms), (0, 0));
+                assert!(matches!(
+                    OWNER.get().unwrap().lock().unwrap().state,
+                    SessionState::Idle
+                ));
+                let review = crate::vault_custody_round_review(denied.review);
+                assert_eq!(review.status, VaultNativeStatus::InvalidHandle);
+                assert!(review.review_json.data.is_null());
+                assert_eq!(review.review_json.len, 0);
+                let observed = [0; 32];
+                // SAFETY: The test-owned binding remains readable for this synchronous call.
+                let approval = unsafe {
+                    crate::vault_round_approve(denied.review, observed.as_ptr(), observed.len())
+                };
+                assert_eq!(approval.status, VaultNativeStatus::InvalidHandle);
+                assert_eq!(approval.lease.bytes, [0; 32]);
+                let frame = crate::vault_round_response_frame(denied.response, 0);
+                assert_eq!(frame.status, VaultNativeStatus::ViewingStale);
+                assert!(frame.modules.data.is_null());
+                assert_eq!(
+                    (frame.modules.len, frame.frame_count, frame.side),
+                    (0, 0, 0)
+                );
+                let viewing = viewing_api::owner().lock().unwrap();
+                assert!(viewing.accepted_round.is_none());
+                assert_eq!(viewing.round_worker_claims, 0);
+                drop(viewing);
+                for enabled in [1, 0] {
+                    assert_eq!(
+                        crate::vault_one_time_address_verification_policy_set(enabled),
+                        VaultNativeStatus::Ok
+                    );
+                    let stale = crate::vault_round_acknowledge_hidden(hidden.hidden);
+                    assert_eq!(stale.status, VaultNativeStatus::InvalidHandle);
+                    assert_eq!(stale.outcome, 0);
+                    assert_eq!(stale.review.bytes, [0; 32]);
+                    assert_eq!(stale.response.display.bytes, [0; 32]);
+                }
+                assert_fresh_neutral_admission();
+            }
+        }
+    }
+
     fn scan_one_time_policy_message(message: vault_protocol::Message) -> VaultNativeToken {
         let scan = crate::vault_spend_scan_begin();
         assert_eq!(scan.status, VaultNativeStatus::Ok);

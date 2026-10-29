@@ -2322,8 +2322,10 @@ final class SharedSpendTests: XCTestCase {
 
   func testSigningRoundHiddenAcknowledgementPreservesNetworkCauseAndCleanup() {
     onMain {
-      for (status, expected): (UInt32, IOSVaultFailure) in [
-        (5, .expired), (11, .networkMismatch), (3, .native), (9, .native), (99, .native)
+      for (status, expected, malformed): (UInt32, IOSVaultFailure, Bool) in [
+        (5, .expired, false), (11, .networkMismatch, false),
+        (21, .oneTimeAddressVerificationDisabled, false), (21, .native, true),
+        (3, .native, false), (9, .native, false), (99, .native, false)
       ] {
         let id = String(repeating: "a", count: 64)
         let gate = IOSVaultStorageGate()
@@ -2336,6 +2338,7 @@ final class SharedSpendTests: XCTestCase {
           foreground: { true },
           acknowledge: { _, done in
             var result = VaultRoundHiddenAcknowledgeResult(); result.status = status
+            if malformed { result.review = self.token(12) }
             done(result)
           },
           review: { _, _, _, done in XCTFail("Failed intake must not review"); done(.failure(.native)) },

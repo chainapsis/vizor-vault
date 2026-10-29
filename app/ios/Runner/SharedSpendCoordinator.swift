@@ -2519,6 +2519,12 @@ final class IOSSigningRoundCoordinator {
         switch native.status {
         case 5: failure = .expired
         case 11: failure = .networkMismatch
+        case 21:
+          let canonical = native.outcome == 0 && Self.zero(native.review) &&
+            Self.zero(native.request_retire) && Self.zero(native.terminal_cancel) &&
+            Self.zero(native.response.display) && Self.zero(native.response.acknowledgement) &&
+            native.lifetime_kind == 0 && native.remaining_ms == 0
+          failure = canonical ? .oneTimeAddressVerificationDisabled : .native
         default: failure = .native
         }
         if failure == .expired { completion(.failure(failure)); self.terminateCurrent(failure) }
