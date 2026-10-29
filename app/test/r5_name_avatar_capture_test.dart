@@ -391,8 +391,10 @@ void main() {
       }
 
       Future<void> openRow(String label, String identifier) async {
-        await t.scrollUntilVisible(find.text(label), 160);
-        await t.ensureVisible(find.text(label));
+        await Scrollable.ensureVisible(
+          t.element(vaultControl(identifier)),
+          alignment: .5,
+        );
         await t.pump();
         await t.tap(vaultControl(identifier));
         await t.pumpAndSettle();
@@ -439,6 +441,10 @@ void main() {
         view.brightness,
       );
       await snapshot('settings', 'theme-system-saved');
+      expect(app.stage, AppStage.shell);
+      expect(app.section, AppSection.settings);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(vaultControl(VaultSemanticIds.settingsName), findsOneWidget);
 
       await openRow('Name', VaultSemanticIds.settingsName);
       await snapshot('settings-name-edit', 'open', sheet: true);
