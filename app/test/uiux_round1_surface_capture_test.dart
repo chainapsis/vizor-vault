@@ -1467,6 +1467,55 @@ void main() {
           });
           await app.requests.approve();
           expect(app.requests.phase, RequestPhase.responded);
+          final frame =
+              (jsonDecode(
+                    File('../fixtures/native-vault/response-display.json')
+                        .readAsStringSync(),
+                  ) as Map)['frames'][0]
+                  as Map;
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(AppVersionService.channel, (
+                call,
+              ) async {
+                final args = Map<String, dynamic>.from(call.arguments as Map);
+                return switch (call.method) {
+                  'beginQrPresentation' => {
+                    'version': 1,
+                    'id': args['id'],
+                    'status': 'active',
+                  },
+                  'endQrPresentation' => {
+                    'version': 1,
+                    'id': args['id'],
+                    'status': 'ended',
+                  },
+                  'sharedSpendResponseFrame' => {
+                    'version': 1,
+                    'id': args['id'],
+                    'displayId': args['displayId'],
+                    'index': args['index'],
+                    'count': 2,
+                    'size': frame['size'],
+                    'modules': Uint8List.fromList(
+                      (frame['modules'] as String).codeUnits,
+                    ),
+                  },
+                  'concealSharedSpendResponse' => {
+                    'version': 1,
+                    'id': args['id'],
+                    'status': 'hidden',
+                  },
+                  'terminateSigningOperation' ||
+                  'acknowledgeSharedSpendHidden' => {
+                    'version': 1,
+                    'id': args['id'],
+                    'status': 'closed',
+                  },
+                  _ => throw StateError(
+                    'Unexpected capture method ${call.method}',
+                  ),
+                };
+              });
           return _frame(viewport, boundary, ProductShell(controller: app));
         },
         afterPump: () async {
