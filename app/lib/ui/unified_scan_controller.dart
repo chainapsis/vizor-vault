@@ -153,6 +153,7 @@ final class UnifiedScanController extends ChangeNotifier {
     'resource_limit',
     'unsupported_request',
     'unsupported_version',
+    'one_time_address_verification_disabled',
     'storage',
     'native',
   };
@@ -940,6 +941,8 @@ final class UnifiedScanController extends ChangeNotifier {
     ),
     'network_mismatch' => networkMismatchMessage,
     'resource_limit' => SharedRequestController.resourceLimitMessage,
+    'one_time_address_verification_disabled' =>
+      SharedRequestController.oneTimeAddressVerificationDisabledMessage,
     'unsupported_request' => const ControllerMessage(
       ControllerMessageCode.unsupportedRequest,
     ),

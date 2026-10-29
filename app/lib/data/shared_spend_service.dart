@@ -1043,7 +1043,9 @@ List<int> _decodeHex(String value) => [
 QrLifetime _lifetime(Object? value) => QrLifetime.fromNative(value);
 
 String? _platformErrorCode(String value) {
-  if (value == 'unsupported_request' || value == 'unsupported_version') {
+  if (value == 'unsupported_request' ||
+      value == 'unsupported_version' ||
+      value == 'one_time_address_verification_disabled') {
     return value;
   }
   if (!value.startsWith('vault_')) return null;

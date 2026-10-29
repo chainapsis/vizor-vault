@@ -993,7 +993,8 @@ final class IOSUnifiedScanCoordinator {
       }
     case "error":
       let stable = ["inactive", "busy", "cancelled", "expired", "denied", "unavailable",
-                    "camera_permission", "network_mismatch", "resource_limit", "storage", "native"]
+                    "camera_permission", "network_mismatch", "resource_limit", "storage", "native",
+                    "one_time_address_verification_disabled"]
       let code = result["code"] as? String
       _ = mailbox.publishFailure(code: code.map(stable.contains) == true ? code! : "native")
     case "revoked": _ = mailbox.publishFailure(code: "cancelled", revoked: true)

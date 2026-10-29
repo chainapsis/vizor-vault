@@ -896,6 +896,38 @@ void main() {
     },
   );
 
+  test(
+    'one-time refusal retains its dedicated guidance through cleanup',
+    () async {
+      final value = rig();
+      await value.controller.start();
+      value.service.eventsController.add(
+        _event(
+          value.service.session,
+          'error',
+          errorCode: 'one_time_address_verification_disabled',
+        ),
+      );
+      await _flush();
+
+      expect(value.controller.phase, UnifiedScanPhase.idle);
+      expect(value.controller.settledOutcome, PrivateCloseOutcome.released);
+      expect(
+        value.controller.terminalFailure?.supportCode,
+        'one_time_address_verification_disabled',
+      );
+      expect(
+        value.controller.terminalFailure?.message,
+        SharedRequestController.oneTimeAddressVerificationDisabledMessage,
+      );
+      expect(value.prepared, isEmpty);
+      expect(value.service.selectionAcks, isEmpty);
+      expect(value.service.cancels, hasLength(1));
+      await value.controller.start();
+      expect(value.controller.terminalFailure, isNull);
+    },
+  );
+
   test('unsupported request errors retain exact update guidance', () async {
     for (final refusal in [
       (
