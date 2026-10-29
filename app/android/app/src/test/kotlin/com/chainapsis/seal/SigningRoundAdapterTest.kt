@@ -200,7 +200,8 @@ class SigningRoundAdapterTest {
 
     @Test fun hiddenAcknowledgementPreservesNetworkCauseAndOtherFailureCleanup() {
         for ((status, expected) in listOf(5 to VaultFailureCode.EXPIRED,
-            11 to VaultFailureCode.NETWORK_MISMATCH, 3 to VaultFailureCode.NATIVE,
+            11 to VaultFailureCode.NETWORK_MISMATCH,
+            21 to VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED, 3 to VaultFailureCode.NATIVE,
             9 to VaultFailureCode.NATIVE, 99 to VaultFailureCode.NATIVE)) {
             val f = Fixture(); f.native.hiddenStatus = status
             val alias = f.capture()
@@ -319,6 +320,82 @@ class SigningRoundAdapterTest {
             f.scheduler.drain()
             assertFalse(f.coordinator.hasOwner)
         }
+    }
+
+    @Test fun lateCapturedFramePreservesTheFirstTerminalWhileCancellationDrains() {
+        for (stageClosing in listOf(true, false)) {
+            for (firstCode in listOf(VaultFailureCode.CANCELLED, VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED)) {
+                val f = Fixture()
+                f.native.lifetimeKind = AndroidQrLifetime.UNTIMED_TAG; f.native.remaining = 0
+                val physical = CameraAdmission(1, 2, "cc".repeat(32), 1, CameraPurpose.UNIFIED)
+                var stops = 0
+                val record = ScanCaptureRecord(ScanCaptureSource(1, f.id, physical.handle, 1, physical), object : ScanCaptureResources {
+                    override fun stop(record: ScanCaptureRecord) { stops++ }
+                    override fun cleanupFailed(record: ScanCaptureRecord) { f.owner.block() }
+                    override fun releasePresentation(record: ScanCaptureRecord) = error("No physical close or hidden ACK in this component test")
+                }).also { it.fence {} }
+                val packet = ByteBuffer.allocate(56).putInt(4).put(f.native.scan).putInt(1).putInt(2)
+                    .putInt(2).putInt(0).putInt(1).array()
+                val alias = UnifiedRoundAdoption.consume(packet, AndroidQrLifetime.Untimed, f.scheduler.now()).use {
+                    f.coordinator.adoptInitial(f.id, it, record, true).getOrThrow().handle
+                }
+                val key = record.selectedBinding!!
+                val mailbox = record.selectedMailbox!!
+                assertTrue(record.acknowledgeSelection(record.source, alias))
+                if (firstCode != VaultFailureCode.CANCELLED) assertTrue(mailbox.failure(key, "error", firstCode))
+                var physicalClosed: Result<Unit>? = null
+                record.cancelSelected(key) { physicalClosed = it }
+                val before = mailbox.read(key, f.scheduler.now())
+                f.native.cancellationStatus = 4
+                var nativeClosed: Result<Boolean>? = null
+                if (stageClosing) f.coordinator.cancelScan(f.id, alias) { nativeClosed = it }
+                else f.native.frameStatusOverride = 21
+
+                // The Activity's active check won before cancellation; coordinator entry arrives late.
+                val late = f.coordinator.scanFrame(alias, byteArrayOf(1))
+                assertTrue(late.isFailure)
+                assertEquals(if (stageClosing) VaultFailureCode.CANCELLED else VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED,
+                    (late.exceptionOrNull() as VaultFailure).code)
+                assertEquals(before, mailbox.read(key, f.scheduler.now()))
+                assertFalse(mailbox.hasContractFault)
+                assertFalse(record.hasCleanupFault)
+                assertTrue(f.owner.isCurrent)
+                assertEquals(if (stageClosing) 0 else 1, f.native.intakeFrames)
+                if (!stageClosing) f.coordinator.cancelScan(f.id, alias) { nativeClosed = it }
+                f.scheduler.drain()
+                assertNull(nativeClosed)
+                assertNull(physicalClosed)
+                assertEquals(1, stops)
+                assertFalse(record.closedAndDrained)
+                assertEquals(0, f.protected.reads + f.native.approvals + f.native.displays)
+                assertTrue(f.coordinator.scanFrame("ee".repeat(32), byteArrayOf(2)).isFailure)
+                assertEquals(before, mailbox.read(key, f.scheduler.now()))
+
+                f.native.cancellationStatus = 0
+                f.scheduler.advance(20)
+                assertTrue(nativeClosed!!.isSuccess)
+                assertFalse(f.coordinator.hasOwner)
+                assertFalse(f.coordinator.hasCleanupFault)
+                assertFalse(record.hasCleanupFault)
+                assertNull(physicalClosed)
+                assertTrue(f.owner.isCurrent)
+                assertFalse(f.gate.hasCleanupFault)
+            }
+        }
+    }
+
+    @Test fun failedNativeCancellationStillBlocksAfterALateCapturedFrame() {
+        val f = Fixture()
+        val alias = f.coordinator.start(f.id).getOrThrow().handle
+        f.native.cancellationStatus = 9
+        var closed: Result<Boolean>? = null
+        f.coordinator.cancelScan(f.id, alias) { closed = it }
+        assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(1)).isFailure)
+        f.scheduler.drain()
+        assertTrue(closed!!.isFailure)
+        assertTrue(f.coordinator.hasCleanupFault)
+        assertTrue(f.coordinator.start("cd".repeat(32)).isFailure)
+        assertEquals(0, f.native.intakeFrames + f.protected.reads + f.native.approvals + f.native.displays)
     }
 
     @Test fun backgroundJoinsAnAlreadyCancellingStageInsteadOfDispatchingAnotherNativeCancel() {

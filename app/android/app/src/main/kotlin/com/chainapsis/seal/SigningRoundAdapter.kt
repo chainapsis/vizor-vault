@@ -264,7 +264,8 @@ internal class AndroidSigningRoundAdapter(
     }.onFailure { error ->
         val current = operation
         val stage = current?.stage?.takeIf { it.alias == alias }
-        if (current != null && stage != null) publishStageEvent(current, stage, "error", mapOf(
+        if (current != null && stage != null && !current.terminating &&
+            current.phase != Phase.CLOSING && stage.phase != Phase.CLOSING) publishStageEvent(current, stage, "error", mapOf(
             "code" to ((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT),
         ))
     }
@@ -752,7 +753,7 @@ internal class AndroidSigningRoundAdapter(
             val accepted = when (phase) {
                 "scanProgress" -> mailbox.progress(key, stage.unique, stage.expected, stage.lifetime)
                 "scanReady" -> mailbox.ready(key, stage.unique, stage.expected, stage.lifetime)
-                "error", "revoked" -> mailbox.failure(key, phase, VaultFailureCode.entries.firstOrNull {
+                "error", "revoked" -> mailbox.failureIfPending(key, phase, VaultFailureCode.entries.firstOrNull {
                     it.name.lowercase(java.util.Locale.ROOT) == result["code"]
                 } ?: VaultFailureCode.NATIVE)
                 else -> false
