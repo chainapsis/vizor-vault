@@ -896,6 +896,20 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
 
   func view() -> UIView { previewView }
 
+  #if DEBUG
+  var testCaptureRecord: IOSCaptureCleanupRecord? { captureRecord }
+  var testCaptureSessionRunning: Bool { captureSession.isRunning }
+
+  func testReceiveDecodedFragment(_ fragment: String) {
+    precondition(Thread.isMainThread)
+    coordinator.receive(fragment)
+  }
+
+  func testEnqueueMetadataWork(_ work: @escaping () -> Void) {
+    metadataQueue.async(execute: DispatchWorkItem(block: work))
+  }
+  #endif
+
   private func acceptTransferredAdmission(_ admission: IOSCameraAdmission) -> Bool {
     dispatchPrecondition(condition: .onQueue(.main))
     guard let current = cameraAdmission,
