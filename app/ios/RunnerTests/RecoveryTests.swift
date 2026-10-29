@@ -17,6 +17,12 @@ enum NativePolishCapture {
     Profile(name: "dense-light", width: 320, height: 568, style: .light, category: .accessibilityLarge),
     Profile(name: "dense-dark", width: 320, height: 568, style: .dark, category: .accessibilityLarge),
   ]
+  static let n1Profiles = [
+    Profile(name: "n1-light390", width: 390, height: 844, style: .light, category: .large),
+    Profile(name: "n1-dark390", width: 390, height: 844, style: .dark, category: .large),
+    Profile(name: "n1-compact-light", width: 320, height: 568, style: .light, category: .accessibilityLarge),
+    Profile(name: "n1-compact-dark", width: 320, height: 568, style: .dark, category: .accessibilityLarge),
+  ]
   static func apply(_ profile: Profile, to controller: UIViewController, setAppearance: Bool = true) {
     if setAppearance { controller.overrideUserInterfaceStyle = profile.style }
     if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
@@ -44,7 +50,8 @@ enum NativePolishCapture {
       let fitting = title.sizeThatFits(CGSize(width: title.bounds.width, height: .greatestFiniteMagnitude))
       XCTAssertEqual(title.numberOfLines, 0)
       XCTAssertFalse(title.adjustsFontSizeToFitWidth)
-      XCTAssertGreaterThanOrEqual(title.font.pointSize, 28)
+      XCTAssertGreaterThanOrEqual(title.font.pointSize, 24)
+      XCTAssertEqual(title.font.fontName, "YoungSerif-Regular")
       XCTAssertGreaterThanOrEqual(title.bounds.height + 1, fitting.height)
       return ["title": title.text ?? "", "number_of_lines": title.numberOfLines,
               "adjusts_font_size_to_fit_width": title.adjustsFontSizeToFitWidth,
@@ -280,6 +287,47 @@ final class RecoveryTests: XCTestCase {
     }
   }
   #if VAULT_NATIVE_POLISH_CAPTURE
+  func testN1RestoreEntryAndReviewCatalog() throws {
+    for profile in NativePolishCapture.n1Profiles {
+      let shown = expectation(description: "N1 public restore shown")
+      let done = expectation(description: "N1 public restore closed")
+      var ui: NativeRecoveryTestUI!
+      try onMain {
+        let controller = IOSRecoveryViewController(testMode: .restore,
+          committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+        controller.overrideUserInterfaceStyle = profile.style
+        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      }
+      wait(for: [shown], timeout: 8)
+      try onMain {
+        NativePolishCapture.apply(profile, to: ui.controller)
+        try NativePolishCapture.record("restore-entry", profile: profile, controller: ui.controller, test: self)
+        let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+          .compactMap { $0 as? UITextField }.first)
+        input.text = "ab"; input.sendActions(for: .editingChanged)
+        try NativePolishCapture.record("restore-prefix-multiple", profile: profile, controller: ui.controller, test: self)
+        input.text = "aban"; input.sendActions(for: .editingChanged)
+        try NativePolishCapture.record("restore-prefix-unique", profile: profile, controller: ui.controller, test: self)
+        XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? IOSSecretWordCell }
+          .allSatisfy { $0.accessibilityValue == nil }, "A unique prefix must not accept itself")
+      }
+      if profile.width == 390 {
+        try NativePolishCapture.keyboardCheckpoint("n1-restore-prefix-unique-" + profile.name, test: self)
+      }
+      try onMain {
+        for _ in 0..<23 { try ui.typeAndSubmit("abandon") }
+        try ui.typeAndSubmit("art")
+        try NativePolishCapture.record("restore-review", profile: profile, controller: ui.controller, test: self)
+        try ui.activate("Recovery word 1")
+        XCTAssertNotNil(NativeRecoveryTestUI.descendants(ui.controller.view)
+          .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryKeepCurrent })
+        try NativePolishCapture.record("restore-edit-existing", profile: profile, controller: ui.controller, test: self)
+        ui.hide()
+      }
+      wait(for: [done], timeout: 8)
+    }
+  }
+
   func testPolishRoundFourRecoveryCopyAndGridStatus() throws {
     func assertNoInputTimer(_ view: UIView) throws {
       let descendants = NativeRecoveryTestUI.descendants(view)

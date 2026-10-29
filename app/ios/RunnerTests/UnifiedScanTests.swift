@@ -1326,6 +1326,57 @@ final class ScanPreviewPresentationTests: XCTestCase {
     XCTAssertFalse(gate.hasForeignOwner(nil))
   }
 
+  private final class RenderingPreviewLayer: AVCaptureVideoPreviewLayer {
+    private var rendering = false
+    override var isPreviewing: Bool { rendering }
+    func setRendering(_ value: Bool) {
+      willChangeValue(forKey: #keyPath(AVCaptureVideoPreviewLayer.isPreviewing))
+      rendering = value
+      didChangeValue(forKey: #keyPath(AVCaptureVideoPreviewLayer.isPreviewing))
+    }
+  }
+
+  func testFirstVideoFrameObservesRealLayerPropertyAndConcealRetiresObservation() {
+    let layer = RenderingPreviewLayer()
+    let preview = IOSQrPreviewView(testPreviewLayer: layer)
+    let session = AVCaptureSession()
+    XCTAssertTrue(preview.attach(session))
+    var publications = 0
+    preview.observeFirstVideoFrame(session: session) {
+      XCTAssertTrue(Thread.isMainThread)
+      publications += 1
+    }
+    XCTAssertEqual(publications, 0, "Attaching a view/session is not rendering evidence")
+    XCTAssertFalse(preview.isRendering(session: session))
+    layer.setRendering(true)
+    XCTAssertEqual(publications, 1)
+    XCTAssertTrue(preview.isRendering(session: session))
+    XCTAssertFalse(preview.isRendering(session: AVCaptureSession()))
+    preview.conceal()
+    layer.setRendering(false); layer.setRendering(true)
+    XCTAssertEqual(publications, 1, "A concealed preview cannot notify late frames")
+    XCTAssertFalse(preview.isRendering(session: session))
+    XCTAssertEqual(preview.alpha, 1)
+    XCTAssertTrue(preview.isOpaque)
+    XCTAssertTrue(preview.detach(session))
+  }
+
+  func testFirstVideoFrameDropsQueuedOffMainObservationAfterConceal() {
+    let layer = RenderingPreviewLayer()
+    let preview = IOSQrPreviewView(testPreviewLayer: layer)
+    let session = AVCaptureSession()
+    XCTAssertTrue(preview.attach(session))
+    var publications = 0
+    preview.observeFirstVideoFrame(session: session) { publications += 1 }
+    DispatchQueue.global().sync { layer.setRendering(true) }
+    preview.conceal()
+    let drained = expectation(description: "queued rendering callback drained")
+    DispatchQueue.main.async { drained.fulfill() }
+    wait(for: [drained], timeout: 2)
+    XCTAssertEqual(publications, 0)
+    XCTAssertTrue(preview.detach(session))
+  }
+
   func testPreviewUsesOneSessionAndConcealsBeforeDetach() {
     let preview = IOSQrPreviewView(frame: CGRect(x: 0, y: 0, width: 32, height: 32))
     let session = AVCaptureSession()
@@ -1335,7 +1386,8 @@ final class ScanPreviewPresentationTests: XCTestCase {
     XCTAssertFalse(preview.layer === preview.testPreviewLayer)
     XCTAssertTrue(preview.testPreviewLayer.superlayer === preview.layer)
     XCTAssertTrue(preview.isOpaque)
-    XCTAssertEqual(preview.backgroundColor, .black)
+    XCTAssertEqual(preview.backgroundColor?.resolvedColor(with: .init(userInterfaceStyle: .dark)),
+      UIColor(red: 35/255, green: 40/255, blue: 40/255, alpha: 1))
     XCTAssertFalse(preview.isHidden)
     XCTAssertFalse(preview.layer.isHidden)
     XCTAssertFalse(preview.attach(AVCaptureSession()))

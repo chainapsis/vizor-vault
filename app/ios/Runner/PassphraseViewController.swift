@@ -19,6 +19,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private weak var attachedWindow: UIWindow?
   private weak var attachedScene: UIWindowScene?
   private let shield = UIView()
+  private let entryAppearance = IOSNativeEntryAppearance()
   private let scroll = UIScrollView()
   private let column = UIStackView()
   private let dock = UIStackView()
@@ -30,7 +31,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private lazy var confirmationGroup = inputGroup(label: confirmationLabel, field: confirmation)
   private let errorLabel = UILabel()
   private lazy var submitButton = IOSRecoveryButton(title: IOSNativeCopy.openWallet, filled: true)
-  private lazy var cancelButton = IOSRecoveryButton(title: IOSNativeCopy.cancel, filled: false)
+  private let cancelButton = UIButton(type: .system)
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
   var testMarkedText: (() -> Bool)?
@@ -92,25 +93,32 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     dock.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(scroll)
     view.addSubview(dock)
+    view.addSubview(cancelButton)
+    cancelButton.translatesAutoresizingMaskIntoConstraints = false
     scroll.addSubview(column)
     let restingBottom = dock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
     restingBottom.priority = .defaultHigh
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      scroll.topAnchor.constraint(equalTo: cancelButton.bottomAnchor, constant: 16),
+      cancelButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      cancelButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+      cancelButton.widthAnchor.constraint(equalToConstant: 44),
+      cancelButton.heightAnchor.constraint(equalToConstant: 44),
       scroll.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -16),
-      dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
-      dock.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+      dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+      dock.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
       dock.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -16),
       restingBottom,
-      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
-      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
-      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
-      column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
-      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
+      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
+      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
+      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
+      column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),
+      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
     ])
     let heading = label(IOSNativeCopy.passphraseTitle, size: 28, weight: "SemiBold")
+    heading.font = IOSRecoveryStyle.serif(28)
     heading.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseScreen
     heading.accessibilityTraits.insert(.header)
     column.addArrangedSubview(heading)
@@ -128,7 +136,12 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     errorLabel.isHidden = true
     column.addArrangedSubview(errorLabel)
     submitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
-    cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+    cancelButton.setImage(UIImage(systemName: "xmark", withConfiguration:
+      UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)), for: .normal)
+    cancelButton.tintColor = IOSRecoveryStyle.heading
+    cancelButton.backgroundColor = IOSRecoveryStyle.base
+    cancelButton.layer.cornerRadius = 22
+    cancelButton.accessibilityLabel = IOSNativeCopy.cancel
     submitButton.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseOpen
     cancelButton.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseCancel
     submitButton.addAction(UIAction { [weak self] _ in
@@ -137,9 +150,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     }, for: .touchUpInside)
     cancelButton.addAction(UIAction { [weak self] _ in self?.cancel() }, for: .touchUpInside)
     dock.addArrangedSubview(submitButton)
-    dock.addArrangedSubview(cancelButton)
     updateSubmitAvailability()
-    shield.backgroundColor = .black
+    shield.backgroundColor = IOSRecoveryStyle.ground
     shield.translatesAutoresizingMaskIntoConstraints = false
     shield.isUserInteractionEnabled = true
     shield.accessibilityElementsHidden = true
@@ -219,7 +231,9 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     field.restorationIdentifier = nil
     field.borderStyle = .none
     field.backgroundColor = IOSRecoveryStyle.base
-    field.layer.cornerRadius = IOSRecoveryStyle.surfaceRadius
+    field.layer.cornerRadius = IOSRecoveryStyle.inputRadius
+    field.layer.borderWidth = 1
+    field.layer.borderColor = IOSRecoveryStyle.divider.resolvedColor(with: traitCollection).cgColor
     field.clipsToBounds = true
     field.attributedPlaceholder = NSAttributedString(
       string: placeholder,
@@ -378,10 +392,21 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     confirmationGroup.isHidden = hidden
   }
 
+  func textFieldDidBeginEditing(_ textField: UITextField) { updateInputBorders() }
+  func textFieldDidEndEditing(_ textField: UITextField) { updateInputBorders() }
+  private func updateInputBorders() {
+    for field in [first, confirmation] {
+      field.layer.borderWidth = field.isFirstResponder ? 2 : 1
+      field.layer.borderColor = (field.isFirstResponder ? IOSRecoveryStyle.heading : IOSRecoveryStyle.divider)
+        .resolvedColor(with: traitCollection).cgColor
+    }
+  }
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    updateInputBorders()
+  }
   private func setCancelTitle(_ title: String) {
-    guard var configuration = cancelButton.configuration else { return }
-    configuration.title = title
-    cancelButton.configuration = configuration
+    cancelButton.accessibilityLabel = title
   }
 
   private func setSubmitTitle(_ title: String) {
@@ -391,14 +416,18 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   }
 
   private func setContentAccessibilityHidden(_ hidden: Bool) {
+    if hidden { entryAppearance.conceal() }
     column.accessibilityElementsHidden = hidden
     dock.accessibilityElementsHidden = hidden
+    cancelButton.accessibilityElementsHidden = hidden
+    cancelButton.isAccessibilityElement = !hidden
   }
 
   private func revealInput(focus: UIView? = nil, restoreKeyboard: Bool = false) {
     guard !closed, displayIsSafe() else { cancel(); return }
     setContentAccessibilityHidden(false)
     shield.isHidden = true
+    entryAppearance.reveal([scroll, dock, cancelButton])
     DispatchQueue.main.async { [weak self] in
       guard let self, !self.closed, self.displayIsSafe() else { return }
       if restoreKeyboard {

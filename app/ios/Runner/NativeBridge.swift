@@ -1193,6 +1193,14 @@ final class NativeBridge {
     return cameraAdmissions.isActive(admission) && cameraCanStart(admission.handle)
   }
 
+  /// Read-only presentation metadata. This never grants camera ingress/work,
+  /// authentication, ownership, acceptance, hidden receipts or cleanup authority.
+  func isCameraPresentationCurrent(_ admission: IOSCameraAdmission) -> Bool {
+    precondition(Thread.isMainThread)
+    return lifecycleGate.ticketIfActive() != nil && accountDisplayIsSafe &&
+      cameraAdmissions.isActive(admission) && cameraStorageOwner(admission.handle)?.isCurrent == true
+  }
+
   func canAcceptTransferredCamera(
     _ source: IOSCameraAdmission,
     to selected: IOSCameraAdmission

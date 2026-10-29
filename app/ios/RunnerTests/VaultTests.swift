@@ -1,3 +1,4 @@
+import AVFoundation
 import Darwin
 import CryptoKit
 import Flutter
@@ -629,6 +630,94 @@ private final class RetirementTestPresenter: UIViewController {
 }
 
 final class VaultTests: XCTestCase {
+  private final class FirstFramePreviewLayer: AVCaptureVideoPreviewLayer {
+    private var rendering = false
+    override var isPreviewing: Bool { rendering }
+    func setRendering(_ value: Bool) {
+      let key = #keyPath(AVCaptureVideoPreviewLayer.isPreviewing)
+      willChangeValue(forKey: key); rendering = value; didChangeValue(forKey: key)
+    }
+  }
+
+  func testNativeFirstVideoFramePublishesOnlyOnceForCurrentViewOnMainWithoutProtectedRead() {
+    let admission = IOSRustAdmission(), keychain = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+      testExpectations: SyntheticVaultExpectations(), admission: admission, sessions: FaultVaultSessions())
+    var presentationSafe = true
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { presentationSafe }, testCameraAuthorized: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    create(coordinator)
+    let arguments: [String: Any] = ["version": 1, "id": String(repeating: "cd", count: 32)]
+    let handle = (bridgeCall(messenger, "startVaultAddressScan", arguments) as! [String: Any])["handle"] as! String
+    var preview: IOSQrPreviewView!, platform: IOSQrCameraPlatformView!, layer: FirstFramePreviewLayer!
+    var events = 0
+    onMain {
+      layer = FirstFramePreviewLayer(); preview = IOSQrPreviewView(testPreviewLayer: layer)
+      messenger.outbound = { call in
+        guard call.method == "firstVideoFrame" else { return }
+        XCTAssertTrue(Thread.isMainThread)
+        let value = call.arguments as! [String: Any]
+        XCTAssertEqual(Set(value.keys), ["version", "viewId"])
+        XCTAssertEqual(value["version"] as? Int, 1)
+        XCTAssertEqual(value["viewId"] as? Int64, 91)
+        events += 1
+      }
+      platform = IOSQrCameraPlatformView(testPreview: preview, viewId: 91,
+        arguments: ["handle": handle], messenger: messenger, bridge: bridge)
+      XCTAssertTrue(platform.view() === preview)
+      XCTAssertEqual(events, 0)
+      presentationSafe = false
+      layer.setRendering(true)
+      XCTAssertEqual(events, 0)
+      presentationSafe = true
+      layer.setRendering(false); layer.setRendering(true)
+      XCTAssertEqual(events, 1)
+      layer.setRendering(false); layer.setRendering(true)
+      XCTAssertEqual(events, 1)
+      XCTAssertEqual(preview.alpha, 1)
+      XCTAssertTrue(preview.isOpaque)
+    }
+    XCTAssertTrue(keychain.readPolicies.isEmpty)
+    _ = bridgeCall(messenger, "cancelVaultAddressScan", arguments)
+    let detached = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in preview.testSession == nil }, object: nil)
+    wait(for: [detached], timeout: 8)
+    onMain { layer.setRendering(false); layer.setRendering(true); XCTAssertEqual(events, 1); platform = nil }
+    _ = bridgeCall(messenger, "acknowledgeVaultAddressScanHidden", arguments)
+  }
+
+  func testVizorNativeHeadingAndSuggestionsUseApprovedFontsWithoutChangingLabels() {
+    onMain {
+      do { try IOSRecoveryStyle.registerFonts() }
+      catch { XCTFail("Bundled native fonts unavailable: \(error)"); return }
+      let header = IOSSecretWordHeader(title: "Check your 24 words", closeLabel: "Cancel", close: {})
+      XCTAssertEqual(header.titleLabel.font.fontName, "YoungSerif-Regular")
+      XCTAssertEqual(header.titleLabel.textAlignment, .center)
+      XCTAssertEqual(header.closeButton.accessibilityLabel, "Cancel")
+      XCTAssertNotNil(header.closeButton.image(for: .normal))
+      let suggestion = IOSRecoverySuggestionButton(title: "abandon", unique: true)
+      XCTAssertEqual(suggestion.configuration?.title, "abandon")
+      XCTAssertEqual(suggestion.configuration?.background.cornerRadius, 10)
+      XCTAssertEqual(suggestion.configuration?.background.backgroundColor, IOSRecoveryStyle.heading)
+      XCTAssertEqual(IOSRecoveryStyle.valueFont(24, compatibleWith: .init()).fontName, "GeistMono-Regular")
+    }
+  }
+
+  func testNativeEntryAnimationCanBeConcealedSynchronouslyWithoutWaitingForCompletion() {
+    onMain {
+      let content = UIView()
+      let appearance = IOSNativeEntryAppearance()
+      appearance.reveal([content], reduceMotion: false)
+      appearance.conceal()
+      XCTAssertEqual(content.alpha, 1)
+      XCTAssertTrue(content.layer.animationKeys()?.isEmpty ?? true)
+      let reduced = IOSNativeEntryAppearance()
+      reduced.reveal([content], reduceMotion: true)
+      XCTAssertTrue(content.layer.animationKeys()?.isEmpty ?? true)
+    }
+  }
+
   func testApplicationSettingsRejectsMalformedArgumentsWithoutOpening() {
     let invalid: [Any?] = [nil, NSNull(), [:], ["version": 2], ["version": true],
       ["version": 1.0], ["version": "1"], ["version": 1, "url": "https://example.invalid"],
@@ -679,6 +768,49 @@ final class VaultTests: XCTestCase {
   }
 
   #if VAULT_NATIVE_POLISH_CAPTURE
+  func testN1PassphraseCatalog() throws {
+    for profile in NativePolishCapture.n1Profiles {
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
+      onMain { coordinator.didBecomeActive() }; create(coordinator)
+      let shown = expectation(description: "N1 public passphrase shown")
+      let done = expectation(description: "N1 public passphrase closed")
+      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
+      try polishOnMain {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          .first { $0.activationState == .foregroundActive })
+        previous = scene.windows.first { $0.isKeyWindow }
+        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
+        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
+        controller = IOSPassphraseViewController(id: "n1-public-passphrase", coordinator: coordinator,
+          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
+        controller.overrideUserInterfaceStyle = profile.style
+        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
+        presenter.present(controller, animated: false) { shown.fulfill() }
+      }
+      wait(for: [shown], timeout: 8)
+      try polishOnMain {
+        guard controller.testFirstField.isSecureTextEntry, controller.testConfirmationField.isSecureTextEntry else {
+          throw NSError(domain: "CleartextPassphraseCaptureRefused", code: 1)
+        }
+        try NativePolishCapture.record("passphrase-entry", profile: profile, controller: controller, test: self)
+        controller.testFirstField.becomeFirstResponder()
+      }
+      if profile.width == 390 {
+        try NativePolishCapture.keyboardCheckpoint("n1-passphrase-entry-" + profile.name, test: self)
+      }
+      try polishOnMain {
+        controller.testSubmit()
+        try NativePolishCapture.record("passphrase-input-error", profile: profile, controller: controller, test: self)
+        controller.testFillPublicFixture()
+        try NativePolishCapture.record("passphrase-masked", profile: profile, controller: controller, test: self)
+        controller.testCancelButton.sendActions(for: .touchUpInside)
+      }
+      wait(for: [done], timeout: 8)
+      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    }
+  }
+
   func testPolishRoundFiveNativeThemePresentation() throws {
     for mode in IOSAppAppearance.allCases {
       for dense in [false, true] {
@@ -823,7 +955,7 @@ final class VaultTests: XCTestCase {
           if retryAllowed {
             controller.testSubmitButton.sendActions(for: .touchUpInside)
           } else {
-            XCTAssertEqual(controller.testCancelButton.configuration?.title, "Close")
+            XCTAssertEqual(controller.testCancelButton.accessibilityLabel, "Close")
             controller.testCancelButton.sendActions(for: .touchUpInside)
           }
         }
@@ -3538,7 +3670,7 @@ final class VaultTests: XCTestCase {
         XCTAssertNil(field.restorationIdentifier)
         XCTAssertEqual(field.borderStyle, .none)
         XCTAssertEqual(field.backgroundColor, IOSRecoveryStyle.base)
-        XCTAssertEqual(field.layer.cornerRadius, IOSRecoveryStyle.surfaceRadius)
+        XCTAssertEqual(field.layer.cornerRadius, IOSRecoveryStyle.inputRadius)
         XCTAssertEqual(field.leftView?.frame.width, 12)
         XCTAssertEqual(field.rightView?.frame.width, 12)
       }
@@ -3751,6 +3883,10 @@ final class VaultTests: XCTestCase {
       let tag = IOSScanPreviewHost.privacyCoverTag
       appearance.install(in: window, tag: tag)
       let cover = window.viewWithTag(tag)!
+      let publicMarks = cover.subviews.compactMap { $0 as? UIImageView }
+      XCTAssertEqual(publicMarks.count, 1, "The public bundled seal must decode without private snapshots")
+      XCTAssertNotNil(publicMarks.first?.image)
+      XCTAssertTrue(cover.accessibilityElementsHidden)
       for mode in [IOSAppAppearance.light, .dark, .system] {
         XCTAssertTrue(store.write(mode)); store.apply(to: window)
         XCTAssertEqual(window.overrideUserInterfaceStyle, mode.style)

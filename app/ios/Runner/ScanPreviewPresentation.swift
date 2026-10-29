@@ -48,7 +48,7 @@ final class IOSPrivacyCoverAppearance {
   init(
     reduceMotionEnabled: @escaping () -> Bool = { UIAccessibility.isReduceMotionEnabled },
     makeAnimator: @escaping AnimatorFactory = { duration, animations in
-      UIViewPropertyAnimator(duration: duration, curve: .easeOut, animations: animations)
+      UIViewPropertyAnimator(duration: duration, curve: .linear, animations: animations)
     }
   ) {
     self.reduceMotionEnabled = reduceMotionEnabled
@@ -66,7 +66,26 @@ final class IOSPrivacyCoverAppearance {
       cover.tag = tag
       cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       cover.isUserInteractionEnabled = true
+      cover.accessibilityElementsHidden = true
       window.addSubview(cover)
+      // Conceal synchronously before even loading the public decoration.
+      restoreOpaque(cover, in: window)
+      // This bundled public mark contains no captured or private content.
+      if let frameworks = Bundle.main.privateFrameworksURL,
+         let mark = UIImage(contentsOfFile: frameworks.appendingPathComponent(
+          "App.framework/flutter_assets/assets/marks/vault-seal.webp").path) {
+        let seal = UIImageView(image: mark)
+        seal.contentMode = .scaleAspectFit
+        seal.translatesAutoresizingMaskIntoConstraints = false
+        seal.isAccessibilityElement = false
+        cover.addSubview(seal)
+        NSLayoutConstraint.activate([
+          seal.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+          seal.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+          seal.widthAnchor.constraint(equalToConstant: 56),
+          seal.heightAnchor.constraint(equalToConstant: 56),
+        ])
+      }
     }
     restoreOpaque(cover, in: window)
   }
