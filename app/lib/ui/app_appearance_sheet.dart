@@ -26,7 +26,7 @@ Future<void> showAppAppearanceSheet(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final value in AppAppearance.values)
+        for (final value in AppAppearance.values) ...[
           Semantics(
             identifier: _themeIdentifier(value),
             selected: controller.value == value,
@@ -34,6 +34,7 @@ Future<void> showAppAppearanceSheet(
             child: ListTile(
               enabled: !controller.busy,
               contentPadding: EdgeInsets.zero,
+              minTileHeight: 52,
               title: Text(AppAppearanceController.labelFor(value)),
               trailing: controller.value == value
                   ? const Icon(Icons.check)
@@ -54,6 +55,8 @@ Future<void> showAppAppearanceSheet(
                     },
             ),
           ),
+          if (value != AppAppearance.values.last) const Divider(height: 1),
+        ],
         if (controller.busy)
           const LinearProgressIndicator(semanticsLabel: ScreenCopy.savingTheme),
         if (controller.message case final message?)

@@ -129,7 +129,7 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.settingsName));
       await pumpProductFrames(tester);
       await tester.enterText(find.byType(TextField), 'Public name');
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      await tester.tap(vaultControl(VaultSemanticIds.settingsNameCancel));
       await pumpProductFrames(tester);
       await Scrollable.ensureVisible(
         tester.element(vaultControl(VaultSemanticIds.settingsTheme)),

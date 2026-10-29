@@ -6,6 +6,7 @@ import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'haze_sheet.dart';
 import 'scroll_affordance.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
@@ -169,6 +170,10 @@ Future<T?> showHazeDetailsSheet<T>(
   required Widget child,
   Listenable? dismissalListenable,
   bool Function()? canDismiss,
+  String closeLabel = ScreenCopy.close,
+  String closeIdentifier = VaultSemanticIds.actionClose,
+  Key? closeKey,
+  T? closeResult,
 }) async {
   final entry = _SheetDismissalEntry<T>(canDismiss?.call() ?? true);
   ModalRoute<T>? route;
@@ -182,8 +187,16 @@ Future<T?> showHazeDetailsSheet<T>(
       useSafeArea: true,
       // A guarded editor must not be dragged past its pending Save boundary.
       enableDrag: canDismiss == null,
-      showDragHandle: canDismiss == null,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      showDragHandle: false,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: HazeSheetTokens.scrim,
+      sheetAnimationStyle: HazeMotion.reduced(context)
+          ? AnimationStyle.noAnimation
+          : const AnimationStyle(
+              duration: HazeSheetTokens.enter,
+              reverseDuration: HazeSheetTokens.exit,
+            ),
       constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
       builder: (context) {
         if (canDismiss != null && route == null) {
@@ -194,72 +207,21 @@ Future<T?> showHazeDetailsSheet<T>(
           final dismissible = canDismiss?.call() ?? true;
           return PopScope(
             canPop: dismissible,
-            child: Padding(
-              padding: EdgeInsets.only(
-                bottom: math.max(
-                  MediaQuery.viewPaddingOf(context).bottom,
-                  MediaQuery.viewInsetsOf(context).bottom,
-                ),
-              ),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-                ),
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    HazeSpacing.pageInset(MediaQuery.sizeOf(context).width),
-                    canDismiss == null ? 0 : HazeSpacing.md,
-                    HazeSpacing.pageInset(MediaQuery.sizeOf(context).width),
-                    HazeSpacing.lg,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        crossAxisAlignment:
-                            canDismiss != null &&
-                                MediaQuery.textScalerOf(context).scale(14) > 18
-                            ? CrossAxisAlignment.start
-                            : CrossAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              title,
-                              style: Theme.of(context).textTheme.titleLarge,
-                            ),
-                          ),
-                          VaultIdentifiedSemantics(
-                            identifier: VaultSemanticIds.actionClose,
-                            child: IconButton(
-                              tooltip: ScreenCopy.close,
-                              onPressed: dismissible
-                                  ? () {
-                                      if (canDismiss?.call() ?? true) {
-                                        Navigator.of(context).pop();
-                                      }
-                                    }
-                                  : null,
-                              icon: const Icon(Icons.close_rounded),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: HazeSpacing.sm),
-                      Flexible(
-                        child: canDismiss == null
-                            ? SingleChildScrollView(child: child)
-                            : ScrollAffordance(
-                                expand: false,
-                                builder: (scroll) => SingleChildScrollView(
-                                  controller: scroll,
-                                  child: child,
-                                ),
-                              ),
-                      ),
-                    ],
-                  ),
-                ),
+            child: HazeFloatingSheet(
+              child: HazeSheetContents(
+                title: title,
+                closeLabel: closeLabel,
+                closeIdentifier: closeIdentifier,
+                closeKey: closeKey,
+                showScrollAffordance: canDismiss != null,
+                onClose: dismissible
+                    ? () {
+                        if (canDismiss?.call() ?? true) {
+                          Navigator.of(context).pop(closeResult);
+                        }
+                      }
+                    : null,
+                child: child,
               ),
             ),
           );

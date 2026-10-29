@@ -14,6 +14,10 @@ Future<bool?> showAccountNameEditorSheet(
     return await showHazeDetailsSheet<bool>(
       context,
       title: ScreenCopy.accountNameTitle,
+      closeLabel: ScreenCopy.cancel,
+      closeIdentifier: VaultSemanticIds.settingsNameCancel,
+      closeKey: const ValueKey('account-name-cancel'),
+      closeResult: false,
       dismissalListenable: Listenable.merge([controller, saving]),
       canDismiss: () => !controller.busy && !saving.value,
       child: Builder(
@@ -114,10 +118,6 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
     }
   }
 
-  void _close() {
-    if (!_busy) widget.onFinished(false);
-  }
-
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -161,8 +161,15 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
             ),
           ),
         ),
-      const SizedBox(height: 8),
-      if (!widget.controller.value.isDefault)
+      const SizedBox(height: 24),
+      HazeButton(
+        key: const ValueKey('account-name-save'),
+        label: _saving ? ScreenCopy.saving : ScreenCopy.save,
+        semanticsIdentifier: VaultSemanticIds.settingsNameSave,
+        onPressed: _busy ? null : _save,
+      ),
+      if (!widget.controller.value.isDefault) ...[
+        const SizedBox(height: 4),
         HazeButton(
           key: const ValueKey('account-name-reset'),
           label: ScreenCopy.useDefaultAccountName,
@@ -170,19 +177,7 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
           kind: HazeButtonKind.secondary,
           onPressed: _busy ? null : _text.clear,
         ),
-      HazeButton(
-        key: const ValueKey('account-name-save'),
-        label: _saving ? ScreenCopy.saving : ScreenCopy.save,
-        semanticsIdentifier: VaultSemanticIds.settingsNameSave,
-        onPressed: _busy ? null : _save,
-      ),
-      HazeButton(
-        key: const ValueKey('account-name-cancel'),
-        label: ScreenCopy.cancel,
-        semanticsIdentifier: VaultSemanticIds.settingsNameCancel,
-        kind: HazeButtonKind.secondary,
-        onPressed: _busy ? null : _close,
-      ),
+      ],
     ],
   );
 }

@@ -1,0 +1,133 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/design_tokens.dart';
+import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/haze_sheet.dart';
+import 'package:vault/ui/task_components.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
+
+import 'support/vault_semantic_finders.dart';
+
+void main() {
+  for (final view in [
+    (size: const Size(390, 844), scale: 1.0, keyboard: 0.0),
+    (size: const Size(320, 740), scale: 2.0, keyboard: 260.0),
+  ]) {
+    testWidgets('floating sheet keeps fixed close and keyboard gap $view', (
+      t,
+    ) async {
+      t.view.physicalSize = view.size;
+      t.view.devicePixelRatio = 1;
+      t.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+      t.view.padding = FakeViewPadding(
+        top: 47,
+        bottom: view.keyboard == 0 ? 34 : 0,
+      );
+      t.view.viewInsets = FakeViewPadding(bottom: view.keyboard);
+      t.platformDispatcher.textScaleFactorTestValue = view.scale;
+      addTearDown(t.view.reset);
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      bool? result = true;
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  result = await showHazeDetailsSheet<bool>(
+                    context,
+                    title: 'Details',
+                    closeLabel: 'Keep signing',
+                    child: HazeSurface(
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < 30; i++) Text('Detail $i'),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('Open'));
+      await t.pumpAndSettle();
+      final surface = find.byWidgetPredicate(
+        (w) =>
+            w is Material &&
+            w.shape is RoundedRectangleBorder &&
+            (w.shape! as RoundedRectangleBorder).borderRadius ==
+                BorderRadius.circular(HazeSheetTokens.radius),
+      );
+      final rect = t.getRect(surface);
+      expect(rect.left, 16);
+      expect(rect.right, view.size.width - 16);
+      expect(
+        rect.bottom,
+        view.size.height - 16 - (view.keyboard > 0 ? view.keyboard : 34),
+      );
+      expect(rect.height, lessThanOrEqualTo(view.size.height * .85));
+      expect(
+        t.widget<BottomSheet>(find.byType(BottomSheet)).showDragHandle,
+        isFalse,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(HazeSurface),
+          matching: find.byType(Material),
+        ),
+        findsNothing,
+      );
+      final close = vaultControl(VaultSemanticIds.actionClose);
+      final closeRect = t.getRect(close);
+      expect(closeRect.top, rect.top + 15.5);
+      expect(closeRect.right, rect.right - 16);
+      expect(closeRect.size, const Size.square(32));
+      await t.drag(find.byType(SingleChildScrollView), const Offset(0, -500));
+      await t.pumpAndSettle();
+      expect(t.getRect(close), closeRect);
+      await t.tap(close);
+      await t.pumpAndSettle();
+      expect(result, isNull); // Closing the prompt keeps the current flow.
+      expect(t.takeException(), isNull);
+    });
+  }
+
+  testWidgets('reduced motion opens the same sheet without an animation', (
+    t,
+  ) async {
+    t.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(reduceMotion: true);
+    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showHazeDetailsSheet<void>(
+                context,
+                title: 'Details',
+                child: const Text('Public fixture'),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('Open'));
+    await t.pump();
+    await t.pump();
+    final route = ModalRoute.of(t.element(find.byType(HazeSheetContents)))!;
+    expect(route.animation!.value, 1);
+    await t.tap(vaultControl(VaultSemanticIds.actionClose));
+    await t.pumpAndSettle();
+    expect(find.byType(HazeSheetContents), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+}

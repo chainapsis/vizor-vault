@@ -573,7 +573,10 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
-          home: ProductShell(controller: app),
+          home: ProductShell(
+            controller: app,
+            cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
+          ),
         ),
       );
       await app.openRequestReview();
@@ -606,7 +609,8 @@ void main() {
       expect(service.starts, [id, id]);
       expect(service.terminated, isEmpty);
 
-      await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
+      // Continuation scanning uses the retained-round close control.
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();
       expect(find.text('Cancel remaining requests?'), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.requestKeepSigning));

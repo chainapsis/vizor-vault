@@ -1,13 +1,13 @@
 import 'copy/screen_copy.dart';
 
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../data/account_avatar.dart';
 import 'account_avatar_controller.dart';
 import 'design_tokens.dart';
+import 'haze_sheet.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
 
@@ -55,6 +55,14 @@ Future<bool?> showAccountAvatarSheet(
       enableDrag: false,
       showDragHandle: false,
       backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: HazeSheetTokens.scrim,
+      sheetAnimationStyle: HazeMotion.reduced(context)
+          ? AnimationStyle.noAnimation
+          : const AnimationStyle(
+              duration: HazeSheetTokens.enter,
+              reverseDuration: HazeSheetTokens.exit,
+            ),
       constraints: const BoxConstraints(maxWidth: HazeSizing.contentWidth),
       builder: (context) {
         if (route == null) {
@@ -65,37 +73,12 @@ Future<bool?> showAccountAvatarSheet(
           valueListenable: entry.canPopNotifier,
           builder: (context, dismissible, _) => PopScope(
             canPop: dismissible,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                HazeSpacing.md,
-                0,
-                HazeSpacing.md,
-                math.max(
-                      MediaQuery.viewPaddingOf(context).bottom,
-                      MediaQuery.viewInsetsOf(context).bottom,
-                    ) +
-                    HazeSpacing.md,
-              ),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(context).height * .85,
-                ),
-                child: Material(
-                  key: const ValueKey('avatar-sheet-surface'),
-                  color: Theme.of(context).scaffoldBackgroundColor,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(HazeRadii.surface),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(HazeSpacing.md),
-                    child: AccountAvatarPicker(
-                      controller: controller,
-                      onClose: () => Navigator.of(context).pop(),
-                      onFinished: (saved) => Navigator.of(context).pop(saved),
-                    ),
-                  ),
-                ),
+            child: HazeFloatingSheet(
+              surfaceKey: const ValueKey('avatar-sheet-surface'),
+              child: AccountAvatarPicker(
+                controller: controller,
+                onClose: () => Navigator.of(context).pop(),
+                onFinished: (saved) => Navigator.of(context).pop(saved),
               ),
             ),
           ),
@@ -159,7 +142,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
     if (_cachedPixelRatio == pixelRatio) return;
     _cachedPixelRatio = pixelRatio;
     for (final avatar in AccountAvatar.values) {
-      for (final size in const [56.0, 72.0]) {
+      for (final size in const [HazeSheetTokens.avatarSize]) {
         final pixels = AccountAvatarImage._decodePixels(size, pixelRatio);
         unawaited(
           precacheImage(
@@ -221,62 +204,19 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
           ),
         ),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Stack(
-            children: [
-              Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 32),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_current && _draft != null) ...[
-                        AccountAvatarImage(
-                          key: const ValueKey('avatar-preview'),
-                          avatar: _draft,
-                          size: 72,
-                        ),
-                        const SizedBox(height: HazeSpacing.md),
-                      ],
-                      Text(
-                        ScreenCopy.profileImage,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.titleLarge,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Align(
-                alignment: Alignment.topRight,
-                child: Semantics(
-                  identifier: VaultSemanticIds.actionClose,
-                  child: IconButton(
-                    tooltip: ScreenCopy.close,
-                    onPressed: _busy
-                        ? null
-                        : widget.onClose ?? () => widget.onFinished(false),
-                    style: IconButton.styleFrom(
-                      backgroundColor:
-                          theme.colorScheme.surfaceContainerHighest,
-                      shape: const StadiumBorder(),
-                      minimumSize: const Size.square(32),
-                      maximumSize: const Size.square(32),
-                      padding: EdgeInsets.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    icon: const Icon(Icons.close_rounded, size: 20),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: HazeSpacing.lg),
-          _content(context),
-        ],
+      child: HazeSheetContents(
+        title: ScreenCopy.profileImage,
+        closeLabel: ScreenCopy.cancel,
+        closeIdentifier: VaultSemanticIds.settingsProfileImageCancel,
+        closeKey: const ValueKey('avatar-cancel'),
+        onClose: _busy
+            ? null
+            : () {
+                if (_busy) return;
+                (widget.onClose ?? () => widget.onFinished(false))();
+              },
+        showScrollAffordance: true,
+        child: _content(context),
       ),
     );
   }
@@ -323,7 +263,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
         ],
         LayoutBuilder(
           builder: (context, bounds) {
-            const size = 56.0;
+            const size = HazeSheetTokens.avatarSize;
             const minimumGap = 8.0;
             final columns =
                 ((bounds.maxWidth + minimumGap) / (size + minimumGap))
@@ -334,7 +274,7 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
                 : (bounds.maxWidth - columns * size) / (columns - 1);
             return Wrap(
               spacing: gap,
-              runSpacing: HazeSpacing.sm,
+              runSpacing: HazeSpacing.md,
               children: [
                 for (final avatar in AccountAvatar.values)
                   _AvatarChoice(
@@ -359,32 +299,11 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
           ),
           const SizedBox(height: 12),
         ],
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: HazeButton(
-                  key: const ValueKey('avatar-cancel'),
-                  label: ScreenCopy.cancel,
-                  semanticsIdentifier:
-                      VaultSemanticIds.settingsProfileImageCancel,
-                  kind: HazeButtonKind.secondary,
-                  onPressed: _busy ? null : () => widget.onFinished(false),
-                ),
-              ),
-              const SizedBox(width: HazeSpacing.sm),
-              Expanded(
-                child: HazeButton(
-                  key: const ValueKey('avatar-save'),
-                  label: _saving ? ScreenCopy.saving : ScreenCopy.save,
-                  semanticsIdentifier:
-                      VaultSemanticIds.settingsProfileImageSave,
-                  onPressed: _busy || _draft == null ? null : _save,
-                ),
-              ),
-            ],
-          ),
+        HazeButton(
+          key: const ValueKey('avatar-save'),
+          label: _saving ? ScreenCopy.saving : ScreenCopy.save,
+          semanticsIdentifier: VaultSemanticIds.settingsProfileImageSave,
+          onPressed: _busy || _draft == null ? null : _save,
         ),
       ],
     );
@@ -416,11 +335,14 @@ class _AvatarChoice extends StatelessWidget {
           onTap: onTap,
           customBorder: const CircleBorder(),
           child: SizedBox.square(
-            dimension: 56,
+            dimension: HazeSheetTokens.avatarSize,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                AccountAvatarImage(avatar: avatar, size: 56),
+                AccountAvatarImage(
+                  avatar: avatar,
+                  size: HazeSheetTokens.avatarSize,
+                ),
                 if (selected)
                   Positioned(
                     right: -4,

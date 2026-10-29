@@ -4,6 +4,7 @@ import '../data/review.dart' show formatZat;
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
+import 'haze_sheet.dart';
 import 'review_presentation.dart';
 import 'vault_identified_semantics.dart';
 
@@ -126,11 +127,13 @@ class HazeSurface extends StatelessWidget {
   final EdgeInsetsGeometry padding;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: color ?? Theme.of(context).colorScheme.surface,
-    borderRadius: BorderRadius.circular(HazeRadii.surface),
-    child: Padding(padding: padding, child: child),
-  );
+  Widget build(BuildContext context) => HazeSheetScope.contains(context)
+      ? child
+      : Material(
+          color: color ?? Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(HazeRadii.surface),
+          child: Padding(padding: padding, child: child),
+        );
 }
 
 /// Approved seal artwork, decorative within an explicitly named surface.

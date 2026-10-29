@@ -187,6 +187,7 @@ class _ProductShellState extends State<ProductShell> {
       confirmed = await showHazeDetailsSheet<bool>(
         context,
         title: ShellCopy.cancelRemainingRequests,
+        closeLabel: ShellCopy.keepSigning,
         child: Builder(
           builder: (promptContext) {
             _remainingRoundPromptContext = promptContext;
@@ -198,17 +199,24 @@ class _ProductShellState extends State<ProductShell> {
                   ShellCopy
                       .theSignedResponseAlreadyShownCannotBeCancelledYourWallet,
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 24),
                 HazeButton(
                   label: ShellCopy.keepSigning,
                   semanticsIdentifier: VaultSemanticIds.requestKeepSigning,
                   onPressed: () => Navigator.of(promptContext).pop(false),
                 ),
-                HazeButton(
-                  label: ShellCopy.cancelRemainingRequestsContinuation,
-                  semanticsIdentifier: VaultSemanticIds.requestCancelRemaining,
-                  kind: HazeButtonKind.destructive,
-                  onPressed: () => Navigator.of(promptContext).pop(true),
+                const SizedBox(height: 4),
+                VaultIdentifiedSemantics(
+                  identifier: VaultSemanticIds.requestCancelRemaining,
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF772E89),
+                    ),
+                    child: const Text(
+                      ShellCopy.cancelRemainingRequestsContinuation,
+                    ),
+                    onPressed: () => Navigator.of(promptContext).pop(true),
+                  ),
                 ),
               ],
             );

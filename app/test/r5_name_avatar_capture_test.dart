@@ -35,25 +35,25 @@ const enabled = bool.fromEnvironment('R5_PROFILE_CAPTURE');
 const views = <CaptureViewport>[
   (
     name: 'light',
-    size: Size(375, 812),
+    size: Size(390, 844),
     textScale: 1,
     brightness: Brightness.light,
   ),
   (
     name: 'dark',
-    size: Size(375, 812),
+    size: Size(390, 844),
     textScale: 1,
     brightness: Brightness.dark,
   ),
   (
     name: 'dense_light',
-    size: Size(320, 568),
+    size: Size(320, 740),
     textScale: 2,
     brightness: Brightness.light,
   ),
   (
     name: 'dense_dark',
-    size: Size(320, 568),
+    size: Size(320, 740),
     textScale: 2,
     brightness: Brightness.dark,
   ),
@@ -278,6 +278,11 @@ void main() {
         bool sheet = false,
         double keyboard = 0,
       }) async {
+        const selected = String.fromEnvironment('PROFILE_CAPTURE_CASES');
+        if (selected.isNotEmpty &&
+            !selected.split(',').contains('$id:$state')) {
+          return;
+        }
         final insets = sheet ? const [34.0, 48.0] : const [34.0];
         for (final bottom in insets) {
           t.view.viewPadding = FakeViewPadding(top: 47 * 3, bottom: bottom * 3);
@@ -395,7 +400,15 @@ void main() {
       }
 
       Future<void> closeSheet() async {
-        await t.tap(vaultControl(VaultSemanticIds.actionClose).last);
+        final close =
+            [
+                  VaultSemanticIds.actionClose,
+                  VaultSemanticIds.settingsNameCancel,
+                  VaultSemanticIds.settingsProfileImageCancel,
+                ]
+                .map(vaultControl)
+                .firstWhere((finder) => finder.evaluate().isNotEmpty);
+        await t.tap(close.last);
         await t.pumpAndSettle();
       }
 

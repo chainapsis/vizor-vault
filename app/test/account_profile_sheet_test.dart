@@ -104,7 +104,7 @@ void main() {
     await t.tap(vaultControl(VaultSemanticIds.settingsNameReset));
     await t.pump();
     expect(store.clears, 0);
-    await t.ensureVisible(find.text('Cancel'));
+    await t.ensureVisible(vaultControl(VaultSemanticIds.settingsNameCancel));
     await t.tap(vaultControl(VaultSemanticIds.settingsNameCancel));
     await settleProfile(t);
     expect(store.clears, 0);
@@ -142,7 +142,7 @@ void main() {
       t
           .widget<IconButton>(
             find.byWidgetPredicate(
-              (w) => w is IconButton && w.tooltip == 'Close',
+              (w) => w is IconButton && w.tooltip == 'Cancel',
             ),
           )
           .onPressed,
@@ -245,11 +245,37 @@ void main() {
       },
     );
     await t.tap(find.byKey(const ValueKey('avatar-choice-03')));
-    await t.tap(vaultControl(VaultSemanticIds.actionClose));
+    await t.tap(vaultControl(VaultSemanticIds.settingsProfileImageCancel));
     await settleProfile(t);
     expect(await result.future, isNull);
     expect(store.saves, 0);
     expect(ctrl.value, AccountAvatar.profile06);
+  });
+  testWidgets('avatar X rechecks Save before the disabled frame paints', (
+    t,
+  ) async {
+    final store = MemoryAvatarStore()..stored = AccountAvatar.profile06;
+    final ctrl = AccountAvatarController(store, canUse: () => true);
+    addTearDown(ctrl.dispose);
+    await ctrl.load();
+    final pending = Completer<void>();
+    store.onSave = (_) => pending.future;
+    await hostProfile(
+      t,
+      (context) =>
+          () => unawaited(showAccountAvatarSheet(context, controller: ctrl)),
+    );
+    final oldClose = t
+        .widget<IconButton>(find.byKey(const ValueKey('avatar-cancel')))
+        .onPressed!;
+    await t.tap(find.byKey(const ValueKey('avatar-save')));
+    oldClose();
+    await t.pump();
+    expect(find.byType(AccountAvatarPicker), findsOneWidget);
+    expect(store.saves, 1);
+    pending.complete();
+    await settleProfile(t);
+    expect(find.byType(AccountAvatarPicker), findsNothing);
   });
   testWidgets(
     'avatar pending ACK is exactly once and native failure keeps draft',
@@ -362,7 +388,10 @@ void main() {
       await t.pump();
       expect(find.byType(AccountAvatarImage), findsNothing);
       expect(find.byKey(const ValueKey('avatar-save')), findsNothing);
-      expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+      expect(
+        vaultControl(VaultSemanticIds.settingsProfileImageCancel),
+        findsOneWidget,
+      );
       expect(vaultControl(VaultSemanticIds.actionPageClose), findsOneWidget);
       expect(store.saves, 0);
       await t.tap(vaultControl(VaultSemanticIds.actionPageClose));

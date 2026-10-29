@@ -41,6 +41,36 @@ abstract final class HazeRadii {
   static const valueBar = 5.0;
 }
 
+/// Floating modal values shared with Vizor's mobile modal surface.
+abstract final class HazeSheetTokens {
+  static const margin = 16.0;
+  static const radius = 32.0;
+  static const top = 32.0;
+  static const bottom = 24.0;
+  static const side = 16.0;
+  static const titleGap = 16.0;
+  static const titleClearance = 40.0;
+  static const closeTop = 15.5;
+  static const closeSize = 32.0;
+  static const closeGlyph = 20.0;
+  static const heightFraction = .85;
+  static const avatarSize = 52.0;
+  static const scrim = Color(0x80141818);
+  static const enter = Duration(milliseconds: 200);
+  static const exit = Duration(milliseconds: 160);
+  static const shadows = [
+    BoxShadow(color: Color(0x14000000), offset: Offset(0, 14), blurRadius: 28),
+    BoxShadow(color: Color(0x08000000), offset: Offset(0, -6), blurRadius: 12),
+    BoxShadow(color: Color(0x0F000000), offset: Offset(0, 2), blurRadius: 8),
+  ];
+  static const title = TextStyle(
+    fontFamily: HazeType.uiFamily,
+    fontSize: 18,
+    height: 26 / 18,
+    fontWeight: FontWeight.w600,
+  );
+}
+
 abstract final class HazeType {
   static const brandFamily = 'Young Serif';
   static const uiFamily = 'Geist';

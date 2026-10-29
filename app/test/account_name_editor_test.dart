@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/ui/account_name_editor.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/haze_sheet.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -63,26 +64,35 @@ void main() {
 
   Future<void> host(WidgetTester tester) async {
     var closed = false;
+    var saving = false;
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
           body: StatefulBuilder(
-            builder: (context, setState) => ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                if (closed)
-                  const Text('Editor closed')
-                else
-                  AccountNameEditor(
-                    controller: controller,
-                    onFinished: (saved) {
-                      outcomes.add(saved);
-                      setState(() => closed = true);
-                    },
-                  ),
-              ],
-            ),
+            builder: (context, setState) {
+              void finish(bool saved) {
+                outcomes.add(saved);
+                setState(() => closed = true);
+              }
+
+              return closed
+                  ? const Text('Editor closed')
+                  : HazeSheetContents(
+                      title: ScreenCopy.accountNameTitle,
+                      closeLabel: ScreenCopy.cancel,
+                      closeIdentifier: VaultSemanticIds.settingsNameCancel,
+                      onClose: saving || controller.busy
+                          ? null
+                          : () => finish(false),
+                      child: AccountNameEditor(
+                        controller: controller,
+                        onSavingChanged: (value) =>
+                            setState(() => saving = value),
+                        onFinished: finish,
+                      ),
+                    );
+            },
           ),
         ),
       ),
@@ -236,6 +246,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await host(tester);
     await tester.enterText(find.byType(TextField), 'Travel');
+    await tester.pumpAndSettle();
     await tester.ensureVisible(vaultControl(VaultSemanticIds.settingsNameSave));
     await tester.pumpAndSettle();
     expect(find.text('Save').hitTestable(), findsOneWidget);
