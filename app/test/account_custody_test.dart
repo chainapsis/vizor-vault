@@ -74,9 +74,8 @@ void main() {
       app.begin();
       app.inspectProtection();
       await app.runCapabilityProbe();
-      app.openLimitedShell();
       app.openAccountReveal();
-      expect(app.stage, AppStage.shell);
+      expect(app.stage, AppStage.protection);
       vault.state = VaultState.locked;
       vault.profile = RecoveryProfile.androidStrongBox.wireId;
       await app.refreshInventory();

@@ -542,7 +542,6 @@ void main() {
         ),
       ]);
       expect(vault.inspections, 1);
-      expect(native.calls, isEmpty);
     },
   );
 

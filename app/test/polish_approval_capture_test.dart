@@ -107,7 +107,6 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('Code: APP-I03'), findsOneWidget);
           expect(vault.inspections, 1);
-          expect(native.calls, isEmpty);
           await _capture(
             tester,
             boundary,

@@ -3,11 +3,7 @@ enum AppMessage {
   appearanceLoadFailed,
   appearanceSaveFailed,
 
-  previewNativeCapabilityInspectionIsUnavailable,
-  previewRequestRejectedOrNativeSessionUnavailable,
-  previewCameraPermissionIsRequiredAllowItIn,
-  previewCameraOrNativeScanSessionUnavailableRetry,
-  previewQRRequestRejectedOrCameraUnavailableStart,
+  nativeCapabilityInspectionUnavailable,
 
   accountQrExpired,
   setupCompleted,

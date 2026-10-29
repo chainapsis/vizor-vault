@@ -30,7 +30,6 @@ void main() {
       expect(find.text('Trouble unlocking?'), findsOneWidget);
       expect(find.text('Remove wallet from this phone'), findsNothing);
       expect(rig.vault.authenticatedInspections, 0);
-      expect(rig.native.calls, isEmpty);
 
       await tester.tap(vaultControl(VaultSemanticIds.recoverySteps));
       await tester.pumpAndSettle();
@@ -42,7 +41,6 @@ void main() {
       expect(find.text('Trouble unlocking'), findsOneWidget);
       expect(find.text('Unlock wallet'), findsOneWidget);
       expect(rig.vault.authenticatedInspections, 0);
-      expect(rig.native.calls, isEmpty);
       expect(find.text('Remove wallet from this phone'), findsNothing);
 
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -500));
@@ -62,7 +60,6 @@ void main() {
       expect(rig.app.recoveryTopic, RecoveryTopic.unlockHelp);
       expect(find.text('Remove wallet from this phone'), findsNothing);
       expect(rig.vault.authenticatedInspections, 0);
-      expect(rig.native.calls, isEmpty);
       expect(tester.takeException(), isNull);
     },
   );
@@ -109,7 +106,6 @@ void main() {
       expect(find.text('Not unlocked. You can try again.'), findsOneWidget);
       expect(find.text('Review recovery steps'), findsNothing);
       expect(find.text('Remove wallet from this phone'), findsNothing);
-      expect(rig.native.calls, isEmpty);
 
       await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
       await tester.pumpAndSettle();
@@ -120,7 +116,6 @@ void main() {
       expect(find.text('Ready to sign'), findsOneWidget);
       expect(find.text('Trouble unlocking'), findsNothing);
       expect(find.text('Not unlocked. You can try again.'), findsNothing);
-      expect(rig.native.calls, isEmpty);
       expect(tester.takeException(), isNull);
     },
   );
@@ -145,7 +140,6 @@ void main() {
     expect(find.text('Review recovery steps'), findsOneWidget);
     expect(find.text('Trouble unlocking'), findsNothing);
     expect(find.text('Not unlocked. You can try again.'), findsNothing);
-    expect(rig.native.calls, isEmpty);
     expect(tester.takeException(), isNull);
   });
 
@@ -202,7 +196,6 @@ void main() {
     expect(find.text('Wallet locked'), findsOneWidget);
     expect(find.text('Trouble unlocking?'), findsOneWidget);
     expect(rig.vault.authenticatedInspections, 0);
-    expect(rig.native.calls, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

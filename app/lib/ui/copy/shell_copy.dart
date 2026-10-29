@@ -57,9 +57,6 @@ abstract final class ShellCopy {
   static const useADedicatedPhoneKeepTheOSCurrentAndTurn =
       'Use a dedicated phone, keep the OS current and turn off radios in system settings. These checks cannot prove that the phone is offline or uncompromised.';
   static const checkProtectionAgain = 'Check protection again';
-  static const openLimitedPreview = 'Open limited preview';
-  static const thePreviewHasNoActiveWalletAndCannotSign =
-      'The preview has no active wallet and cannot sign.';
   static const deviceProtection = 'Device protection';
   static const deviceProtectionNotChecked = 'Device protection not checked';
   static const thisPhoneCanProtectYourWallet =

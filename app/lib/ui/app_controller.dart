@@ -1044,8 +1044,6 @@ class AppController extends ChangeNotifier {
       inventory?.state == VaultState.empty &&
       selectedProfile != null &&
       recoveryProfiles.contains(selectedProfile) &&
-      signer.review == null &&
-      signer.scanHandle == null &&
       !requests.hasOwner &&
       !requests.hasCleanupFault &&
       !addresses.hasOwner &&
@@ -1062,8 +1060,6 @@ class AppController extends ChangeNotifier {
       _establishedProfile == null &&
       custodyFault == null &&
       inventory?.state == VaultState.empty &&
-      signer.review == null &&
-      signer.scanHandle == null &&
       !requests.hasOwner &&
       !requests.hasCleanupFault &&
       !addresses.hasOwner &&
@@ -1122,7 +1118,6 @@ class AppController extends ChangeNotifier {
           !passphraseBusy &&
           !accountBusy &&
           _retirementAttempt == null &&
-          stage != AppStage.syntheticReview &&
           stage != AppStage.requestReview &&
           stage != AppStage.unifiedScan &&
           stage != AppStage.addressCheck &&
@@ -1388,7 +1383,6 @@ class AppController extends ChangeNotifier {
             : AppEvent.inventoryEmpty,
       );
     } else if (observed.state == VaultState.locked &&
-        stage != AppStage.syntheticReview &&
         stage != AppStage.requestReview &&
         stage != AppStage.accountReveal &&
         stage != AppStage.phraseView) {
@@ -1602,7 +1596,6 @@ class AppController extends ChangeNotifier {
     _newPrivateRoute();
     notifyListeners();
     try {
-      await signer.cancel();
       if (_disposed || epoch != _passphraseEpoch || !_active) return;
       var opened = false;
       if (close) {
@@ -1711,7 +1704,6 @@ class AppController extends ChangeNotifier {
     final profile = selectedProfile!;
     final guardedRestoreEpoch = restoreEntryIntent ?? restoreRouteEpoch;
     if (guardedRestoreEpoch != null) {
-      await signer.cancel();
       if (!(restoreEntryIntent == null
               ? _isLiveRestoreRoute(guardedRestoreEpoch)
               : _isLiveRestoreEntry(restoreEntryIntent)) ||
@@ -1733,9 +1725,6 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     RecoveryOutcome? outcome;
     try {
-      // Clear a previous non-secret review before the native modal takes custody.
-      // Recovery has its own channel, so lifecycle reset is never queued behind it.
-      if (guardedRestoreEpoch == null) await signer.cancel();
       if (_disposed || !_active) return;
       outcome = await _recovery.launch(mode, profile);
       if (_disposed) return;
@@ -1838,7 +1827,6 @@ class AppController extends ChangeNotifier {
     _consumeSetupCompletedMessage();
     notifyListeners();
     try {
-      await signer.cancel();
       if (_disposed || !_active || epoch != _phraseEpoch) return;
       read.readReturn = ProtectedReadReturn.pending;
       final result = await NativeOutcome.capture(
@@ -2382,7 +2370,6 @@ class AppController extends ChangeNotifier {
     _consumeSetupCompletedMessage();
     notifyListeners();
     try {
-      await signer.cancel();
       if (_disposed || epoch != _accountEpoch || !_active) return;
       final result = await NativeOutcome.capture(
         () => _account.reveal(id),
@@ -2560,8 +2547,6 @@ class AppController extends ChangeNotifier {
       _hasRetirableStorage &&
       !(stage == AppStage.recoveryGuide &&
           recoveryTopic == RecoveryTopic.unlockHelp) &&
-      signer.review == null &&
-      signer.scanHandle == null &&
       const {
         AppStage.shell,
         AppStage.storageBlocked,
@@ -2960,15 +2945,6 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void openLimitedShell() {
-    if (signer.capability == null || busy || stage == AppStage.storageBlocked) {
-      return;
-    }
-    section = AppSection.home;
-    _dispatch(AppEvent.openPreview);
-    notifyListeners();
-  }
-
   void selectSection(AppSection value) {
     if (busy) return;
     section = value;
@@ -3007,21 +2983,6 @@ class AppController extends ChangeNotifier {
       _settleOperation(lease, PrivateCloseOutcome.released);
       if (!_disposed) notifyListeners();
     }
-  }
-
-  void openSyntheticReview() {
-    if (busy || stage == AppStage.storageBlocked) return;
-    _dispatch(AppEvent.openSyntheticReview);
-    notifyListeners();
-  }
-
-  Future<void> closeSyntheticReview() async {
-    if (recoveryBusy) return;
-    final navigationEpoch = ++_navigationEpoch;
-    await signer.cancel();
-    if (_disposed || navigationEpoch != _navigationEpoch) return;
-    _dispatch(AppEvent.closeSyntheticReview);
-    notifyListeners();
   }
 
   Future<void> goBack() async {
@@ -3080,9 +3041,6 @@ class AppController extends ChangeNotifier {
         _dispatch(AppEvent.backToChecklist);
       case AppStage.shell:
         if (!hasLockedVault) _dispatch(AppEvent.backToProtection);
-      case AppStage.syntheticReview:
-        await closeSyntheticReview();
-        return;
       case AppStage.accountReveal:
       case AppStage.unifiedScan:
       case AppStage.requestReview:

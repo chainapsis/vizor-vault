@@ -32,10 +32,6 @@ import 'support/request_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/unified_scan_fakes.dart';
 
-Map<String, dynamic> _review() {
-  return requestReviewFixture(List.filled(64, 'a').join());
-}
-
 Map<String, dynamic> _teeObservation() => {
   'platform': 'android',
   'status': 'available',
@@ -75,15 +71,7 @@ class ProductNative implements NativeService {
           };
 
   final Map<String, dynamic> observation;
-  final calls = <Map<String, dynamic>>[];
   var probeCalls = 0;
-
-  @override
-  Future<Map<String, dynamic>> call(Map<String, dynamic> command) async {
-    calls.add(command);
-    if (command['op'] == 'open') return _review();
-    return {'ok': true};
-  }
 
   @override
   Future<Map<String, dynamic>> probe() async {
@@ -92,25 +80,7 @@ class ProductNative implements NativeService {
   }
 }
 
-class DelayedResetNative extends ProductNative {
-  final resetStarted = Completer<void>();
-  final releaseReset = Completer<void>();
-
-  @override
-  Future<Map<String, dynamic>> call(Map<String, dynamic> command) async {
-    if (command['op'] == 'reset') {
-      if (!resetStarted.isCompleted) resetStarted.complete();
-      await releaseReset.future;
-      return {'ok': true};
-    }
-    return super.call(command);
-  }
-}
-
-VaultController _controller(ProductNative native) => VaultController(
-  native,
-  fixtureLoader: () async => {'account': '00', 'request': '00'},
-);
+VaultController _controller(ProductNative native) => VaultController(native);
 
 Future<void> _reachProtection(
   WidgetTester tester, {
@@ -222,7 +192,6 @@ void main() {
       final native = ProductNative();
       final controller = _controller(native);
       addTearDown(() async {
-        await controller.cancel();
         controller.dispose();
       });
 
@@ -253,25 +222,7 @@ void main() {
       expect(find.text('Create wallet'), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('Open limited preview').hitTestable(),
-        200,
-        scrollable: find.byType(Scrollable).last,
-      );
-      await tester.ensureVisible(
-        vaultControl(VaultSemanticIds.setupOpenLimitedPreview),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(vaultControl(VaultSemanticIds.setupOpenLimitedPreview));
-      await tester.pumpAndSettle();
-
-      expect(find.text('No wallet on this phone'), findsOneWidget);
-      expect(find.text('Scan request'), findsNothing);
-      expect(find.text('Connect a wallet app'), findsNothing);
-      expect(find.text('Open synthetic review'), findsNothing);
-      expect(find.text('No wallet on this phone'), findsOneWidget);
-      expect(controller.review, isNull);
-      await controller.cancel();
+      expect(find.text('Check protection again'), findsOneWidget);
     },
   );
 
@@ -288,7 +239,6 @@ void main() {
     );
     final controller = _controller(native);
     addTearDown(() async {
-      await controller.cancel();
       controller.dispose();
     });
     await tester.pumpWidget(
@@ -307,16 +257,9 @@ void main() {
     expect(find.text('This phone can’t protect a wallet yet'), findsOneWidget);
     expect(controller.capability!.recoveryProfiles, isEmpty);
     expect(find.text('Create wallet'), findsNothing);
-    expect(find.text('Open limited preview'), findsNothing);
     expect(find.text('Check protection again'), findsOneWidget);
     await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
     await tester.pumpAndSettle();
-    expect(find.text('Open limited preview'), findsOneWidget);
-    expect(
-      find.text('The preview has no active wallet and cannot sign.'),
-      findsOneWidget,
-    );
-    await controller.cancel();
   });
 
   testWidgets(
@@ -328,7 +271,6 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final controller = _controller(ProductNative());
       addTearDown(() async {
-        await controller.cancel();
         controller.dispose();
       });
       await tester.pumpWidget(
@@ -381,7 +323,6 @@ void main() {
           find.text(tee ? 'Android trusted environment' : 'Android StrongBox'),
           findsNothing,
         );
-        expect(find.text('Open limited preview'), findsNothing);
         await tester.ensureVisible(
           vaultControl(VaultSemanticIds.setupProtectionDetails),
         );
@@ -408,12 +349,9 @@ void main() {
     );
   }
 
-  testWidgets('setup and limited preview preserve their back path', (
-    tester,
-  ) async {
+  testWidgets('setup screens preserve their back path', (tester) async {
     final controller = _controller(ProductNative());
     addTearDown(() async {
-      await controller.cancel();
       controller.dispose();
     });
     await tester.pumpWidget(
@@ -435,54 +373,7 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.actionBack));
     await tester.pumpAndSettle();
     expect(find.text('Prepare this phone'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Check device protection'), 200);
-    await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
-    await tester.pumpAndSettle();
-    await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(
-      vaultControl(VaultSemanticIds.setupProtectionDetails),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
-    await tester.pumpAndSettle();
-    await Scrollable.ensureVisible(
-      tester.element(vaultControl(VaultSemanticIds.setupOpenLimitedPreview)),
-      alignment: 1,
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(vaultControl(VaultSemanticIds.setupOpenLimitedPreview));
-    await tester.pumpAndSettle();
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.text('Device protection'), findsOneWidget);
-  });
-
-  testWidgets('unmount ignores a delayed synthetic-review reset completion', (
-    tester,
-  ) async {
-    final native = DelayedResetNative();
-    final controller = _controller(native);
-    addTearDown(() {
-      if (!native.releaseReset.isCompleted) native.releaseReset.complete();
-      controller.dispose();
-    });
-
-    await tester.pumpWidget(
-      VaultApp(
-        connectionStateService: ConnectionFake(),
-        passphraseService: PassphraseFake(),
-        controller: controller,
-        startInSyntheticReview: true,
-      ),
-    );
-    await tester.tap(vaultControl(VaultSemanticIds.actionBackToPreview));
-    await native.resetStarted.future;
-    await tester.pumpWidget(const SizedBox.shrink());
-    native.releaseReset.complete();
-    await tester.pumpAndSettle();
-
-    expect(tester.takeException(), isNull);
+    expect(find.text('Prepare this phone'), findsOneWidget);
   });
 
   for (final profile in [
@@ -733,7 +624,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(vault.inspections, 2);
     expect(find.text('Details for support'), findsOneWidget);
-    expect(native.calls, isEmpty);
   });
 
   testWidgets('Home shows bounded scan failure and fixed support code', (
@@ -896,7 +786,6 @@ void main() {
         expect(vault.inspections, 1);
         expect(advice, findsOneWidget);
         expect(find.text('Scan request'), findsNothing);
-        expect(native.calls, isEmpty);
         await tester.scrollUntilVisible(
           vaultControl(VaultSemanticIds.reviewSupportDetails),
           180,
@@ -953,7 +842,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(vault.authenticatedInspections, 1);
       expect(find.text('Ready to sign'), findsOneWidget);
-      expect(native.calls, isEmpty);
     },
   );
 

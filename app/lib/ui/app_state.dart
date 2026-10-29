@@ -5,7 +5,6 @@ enum AppStage {
   checklist,
   protection,
   shell,
-  syntheticReview,
   accountReveal,
   unifiedScan,
   requestReview,
@@ -25,9 +24,6 @@ enum AppEvent {
   restoreEntry,
   cancelRestore,
   setupCancelled,
-  openPreview,
-  openSyntheticReview,
-  closeSyntheticReview,
   openAccount,
   closeAccount,
   openUnifiedScan,
@@ -101,11 +97,6 @@ final class AppState {
       AppEvent.cancelRestore || AppEvent.setupCancelled
           when _stage == AppStage.protection =>
         AppStage.welcome,
-      AppEvent.openPreview when _stage == AppStage.protection => AppStage.shell,
-      AppEvent.openSyntheticReview when _stage == AppStage.shell =>
-        AppStage.syntheticReview,
-      AppEvent.closeSyntheticReview when _stage == AppStage.syntheticReview =>
-        AppStage.shell,
       AppEvent.openAccount when _stage == AppStage.shell =>
         AppStage.accountReveal,
       AppEvent.closeAccount when _stage == AppStage.accountReveal =>

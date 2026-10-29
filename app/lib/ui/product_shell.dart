@@ -32,7 +32,6 @@ import 'shared_request_controller.dart';
 import 'shared_request_screen.dart';
 import 'unified_scan_screen.dart';
 import 'phrase_screen.dart';
-import 'vault_screen.dart';
 import 'recovery_guide.dart';
 import 'retirement_screen.dart';
 import 'scroll_affordance.dart';
@@ -385,11 +384,6 @@ class _ProductShellState extends State<ProductShell> {
             accountName: controller.accountDisplayName,
             onExit: controller.closeAddressCheck,
           ),
-          AppStage.syntheticReview => VaultScreen(
-            controller: controller.signer,
-            cameraBuilder: widget.cameraBuilder,
-            onExit: controller.closeSyntheticReview,
-          ),
         },
       ),
     ),
@@ -690,18 +684,6 @@ class ProtectionScreen extends StatelessWidget {
           kind: HazeButtonKind.secondary,
           onPressed: controller.busy ? null : controller.runCapabilityProbe,
         ),
-        HazeButton(
-          label: ShellCopy.openLimitedPreview,
-          semanticsIdentifier: VaultSemanticIds.setupOpenLimitedPreview,
-          kind: HazeButtonKind.secondary,
-          onPressed: controller.busy
-              ? null
-              : () {
-                  Navigator.of(context).pop();
-                  controller.openLimitedShell();
-                },
-        ),
-        const Text(ShellCopy.thePreviewHasNoActiveWalletAndCannotSign),
       ],
     ),
   );

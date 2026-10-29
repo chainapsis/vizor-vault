@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/app_appearance.dart';
+import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/vault_service.dart';
 import 'package:vault/main.dart';
 import 'package:vault/ui/vault_controller.dart';
 
@@ -53,7 +55,10 @@ void main() {
         VaultApp(
           controller: signer,
           appearance: appearance,
-          startInSyntheticReview: true,
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
         ),
       );
       await tester.pump();

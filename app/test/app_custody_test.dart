@@ -99,8 +99,6 @@ void main() {
         expect(app.canAttemptRecovery, isFalse);
         app.begin();
         app.inspectProtection();
-        app.openLimitedShell();
-        app.openSyntheticReview();
         app.openPhraseView();
         if (profile != null) {
           expect(app.stage, AppStage.phraseView);
@@ -257,90 +255,6 @@ void main() {
   );
 
   test(
-    'back invalidates restore while previous signer cleanup is pending',
-    () async {
-      final resetStarted = Completer<void>();
-      final releaseReset = Completer<void>();
-      native.onCall = (command) async {
-        if (command['op'] == 'reset') {
-          resetStarted.complete();
-          await releaseReset.future;
-        }
-        return {'ok': true};
-      };
-      await app.refreshInventory();
-
-      final pending = app.beginRestore();
-      await resetStarted.future;
-      expect(app.stage, AppStage.protection);
-
-      await app.goBack();
-      expect(app.stage, AppStage.welcome);
-      releaseReset.complete();
-      await pending;
-
-      expect(recovery.calls, isEmpty);
-      expect(app.stage, AppStage.welcome);
-    },
-  );
-
-  test(
-    'back invalidates automatic TEE restore while signer cleanup is pending',
-    () async {
-      native.profile = RecoveryProfile.androidTee.wireId;
-      await app.refreshInventory();
-
-      final resetStarted = Completer<void>();
-      final releaseReset = Completer<void>();
-      native.onCall = (command) async {
-        if (command['op'] == 'reset') {
-          resetStarted.complete();
-          await releaseReset.future;
-        }
-        return {'ok': true};
-      };
-
-      final pending = app.beginRestore();
-      await resetStarted.future;
-      await app.goBack();
-      expect(app.stage, AppStage.welcome);
-      releaseReset.complete();
-      await pending;
-
-      expect(recovery.calls, isEmpty);
-      expect(app.stage, AppStage.welcome);
-    },
-  );
-
-  test(
-    'background invalidates automatic TEE restore during signer cleanup',
-    () async {
-      native.profile = RecoveryProfile.androidTee.wireId;
-      await app.refreshInventory();
-
-      final resetStarted = Completer<void>();
-      final releaseReset = Completer<void>();
-      native.onCall = (command) async {
-        if (command['op'] == 'reset') {
-          resetStarted.complete();
-          await releaseReset.future;
-        }
-        return {'ok': true};
-      };
-
-      final pending = app.beginRestore();
-      await resetStarted.future;
-      app.setActive(false);
-      app.setActive(true);
-      releaseReset.complete();
-      await pending;
-
-      expect(recovery.calls, isEmpty);
-      expect(app.stage, AppStage.protection);
-    },
-  );
-
-  test(
     'background invalidates a delayed restore probe before native launch',
     () async {
       final probe = Completer<Map<String, dynamic>>();
@@ -481,10 +395,6 @@ void main() {
       expect(app.stage, AppStage.storageBlocked);
       expect(vault.inspections, 3);
       expect(recovery.calls, hasLength(1));
-      expect(native.calls, [
-        {'op': 'reset'},
-      ]);
-
       vault.onInventory = null;
       vault.state = VaultState.locked;
       vault.profile = RecoveryProfile.androidStrongBox.wireId;
@@ -545,7 +455,6 @@ void main() {
       await app.inspectStorage();
       expect(vault.authenticatedInspections, 1);
       expect(app.stage, AppStage.shell);
-      expect(native.calls, isEmpty);
       expect(recovery.calls, isEmpty);
     },
   );
@@ -692,32 +601,4 @@ void main() {
     expect(app.canAttemptRecovery, isFalse);
     expect(AppCopy.optional(app.recoveryMessage), contains('cleanup'));
   });
-
-  test('leaving a keyless preview does not inspect storage', () async {
-    await ready();
-    app.openLimitedShell();
-    app.openSyntheticReview();
-    app.setActive(false);
-    app.setActive(true);
-    await app.closeSyntheticReview();
-    expect(vault.inspections, 1);
-    expect(app.stage, AppStage.shell);
-  });
-
-  test(
-    'leaving a keyless preview while inactive keeps its return surface',
-    () async {
-      await ready();
-      app.openLimitedShell();
-      app.openSyntheticReview();
-      app.setActive(false);
-      await app.closeSyntheticReview();
-      expect(app.stage, AppStage.shell);
-      expect(vault.inspections, 1);
-      app.setActive(true);
-      await Future<void>.delayed(Duration.zero);
-      expect(app.stage, AppStage.shell);
-      expect(vault.inspections, 1);
-    },
-  );
 }

@@ -139,11 +139,7 @@ void main() {
           state: VaultState.locked,
           profile: RecoveryProfile.androidStrongBox.wireId,
         );
-        final signer = VaultController(
-          CustodyObservationNative(),
-          fixtureLoader: () async =>
-              throw StateError('The production route must not load a fixture'),
-        );
+        final signer = VaultController(CustodyObservationNative());
         addTearDown(signer.dispose);
         CameraResult? cameraResult;
         await tester.pumpWidget(
@@ -195,7 +191,10 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Start scan'), findsNothing);
-        expect(find.text('Cancel').hitTestable(), findsOneWidget);
+        expect(
+          vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
+          findsOneWidget,
+        );
         final requestCameraElement = tester.element(
           find.byKey(const ValueKey('request-camera'), skipOffstage: false),
         );
@@ -209,7 +208,7 @@ void main() {
         service.emitProgress(firstId, uniqueFragments: 9, expectedFragments: 9);
         await _pumpSharedRoute(tester);
         expect(
-          find.text('Receiving request… 95% estimated', skipOffstage: false),
+          find.text('Receiving request · 95%', skipOffstage: false),
           findsOneWidget,
         );
         expect(find.text('Review send'), findsNothing);
@@ -258,7 +257,6 @@ void main() {
 
         expect(service.approvals, [firstId]);
         expect(service.approvalBindings, hasLength(frozenBinding + 1));
-        expect(find.text('Step 2 of 2'), findsOneWidget);
         expect(find.text('Done'), findsOneWidget);
         expect(find.byType(LazyQrFramePlayer), findsOneWidget);
         expect(

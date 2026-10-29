@@ -57,7 +57,6 @@ abstract final class VaultSemanticIds {
   static const actionPageClose = 'vault.action.page_close';
   static const actionCloseRequest = 'vault.action.close_request';
   static const actionOpenSettings = 'vault.action.open_settings';
-  static const actionBackToPreview = 'vault.action.back_to_preview';
   static const actionContinue = 'vault.action.continue';
 
   static const accountExportApprove = 'vault.account_export.approve';
@@ -101,10 +100,7 @@ abstract final class VaultSemanticIds {
   static const recoverySteps = 'vault.recovery.steps';
   static const recoveryExposure = 'vault.recovery.exposure';
   static const recoveryDetails = 'vault.recovery.details';
-  static const actionStartScan = 'vault.action.start_scan';
-
   static const setupProtectionDetails = 'vault.setup.protection_details';
-  static const setupOpenLimitedPreview = 'vault.setup.open_limited_preview';
 
   static const reviewSource = 'vault.review.source';
   static const reviewTotalDebit = 'vault.review.total_debit';

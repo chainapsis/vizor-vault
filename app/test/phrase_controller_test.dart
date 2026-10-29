@@ -66,9 +66,8 @@ void main() {
       app.begin();
       app.inspectProtection();
       await app.runCapabilityProbe();
-      app.openLimitedShell();
       app.openPhraseView();
-      expect(app.stage, AppStage.shell);
+      expect(app.stage, AppStage.protection);
       vault.state = VaultState.locked;
       vault.profile = 'android-strongbox';
       await open();

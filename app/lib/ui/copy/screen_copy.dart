@@ -619,36 +619,9 @@ abstract final class ScreenCopy {
   static const signedResponseAnnouncement =
       'Signed response ready. Scan it with your wallet app.';
 
-  // Synthetic review preview.
-  static const reviewHidden = 'Review hidden';
-  static const backToPreview = 'Back to preview';
-  static const syntheticReview = 'Synthetic review';
-  static const scanSyntheticRequest = 'Scan synthetic request';
-  static const syntheticAccountOnly =
-      'Only the bundled synthetic test account is supported.';
-  static const waitingForQrFrames = 'Waiting for QR frames…';
-  static String receivedQrFrames(int unique, int expected) =>
-      '$unique unique frames · $expected source parts';
-  static const scanQrRequest = 'Scan QR request';
-  static const loadSyntheticRequest = 'Load synthetic signing request';
-  static const syntheticTransaction = 'Synthetic transaction';
-  static const recipientLabel = 'Recipient';
   static const fee = 'Fee';
   static const change = 'Change';
-  static const changeAddressLabel = 'Change address';
   static const memo = 'Memo';
-  static const inspectAllMemoBytes = 'Inspect all 512 memo bytes';
-  static const hexadecimal = 'Hexadecimal';
-  static const expiryHeight = 'Expiry height';
-  static const networkAndPool = 'Network / pool';
-  static const technicalBindings = 'Technical bindings';
-  static const reviewHash = 'Review hash';
-  static const signingUnavailable = 'Signing unavailable';
-  static const discardRequest = 'Discard request';
-  static const unableToContinue = 'Unable to continue';
-  static const testFixtureOnly = 'Test fixture only';
-  static const testFixtureLimitation =
-      'No vault, recovery, authorization, or signing is available.';
   static String actionAmount(String action, String amount) => '$action $amount';
   static const zecSuffix = ' ZEC';
   static const zecNonBreakingSuffix = '\u00a0ZEC';

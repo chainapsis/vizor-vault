@@ -49,7 +49,6 @@ class VaultApp extends StatefulWidget {
     required this.controller,
     this.cameraBuilder,
     this.appearance,
-    this.startInSyntheticReview = false,
     this.vaultService,
     this.networkService,
     this.recoveryService,
@@ -73,7 +72,6 @@ class VaultApp extends StatefulWidget {
   /// A supplied controller remains owned by the caller.
   final AppAppearanceController? appearance;
   final CameraBuilder? cameraBuilder;
-  final bool startInSyntheticReview;
   final VaultService? vaultService;
   final NetworkService? networkService;
   final RecoveryService? recoveryService;
@@ -121,9 +119,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     unifiedScanService: widget.unifiedScanService,
     unifiedCameraService: widget.unifiedCameraService,
     waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
-    initialStage: widget.startInSyntheticReview
-        ? AppStage.syntheticReview
-        : AppStage.loading,
+    initialStage: AppStage.loading,
   );
 
   @override
@@ -135,24 +131,19 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     _connectionState.onLifecycle(
       WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.detached,
     );
-    if (!widget.startInSyntheticReview) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _appController.onLifecycle(
-            WidgetsBinding.instance.lifecycleState ??
-                AppLifecycleState.detached,
-          );
-        }
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _appController.onLifecycle(
+          WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.detached,
+        );
+      }
+    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _connectionState.onLifecycle(state);
-    if (!widget.startInSyntheticReview) {
-      _appController.onLifecycle(state);
-    }
+    _appController.onLifecycle(state);
   }
 
   @override

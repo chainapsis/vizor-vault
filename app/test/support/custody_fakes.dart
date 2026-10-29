@@ -81,15 +81,7 @@ class CustodyObservationNative implements NativeService {
   String profile = 'android-strongbox';
   String status = 'available';
   Future<Map<String, dynamic>> Function()? onProbe;
-  Future<Map<String, dynamic>> Function(Map<String, dynamic>)? onCall;
   int probeCalls = 0;
-  final calls = <Map<String, dynamic>>[];
-  @override
-  Future<Map<String, dynamic>> call(Map<String, dynamic> command) async {
-    calls.add(Map.of(command));
-    if (onCall != null) return onCall!(command);
-    return {'ok': true};
-  }
 
   @override
   Future<Map<String, dynamic>> probe() async {

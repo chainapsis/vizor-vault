@@ -85,7 +85,7 @@ void main() {
     );
   }
 
-  test('bootstrap and limited shell do not emit completion', () async {
+  test('bootstrap and later inventory checks do not emit completion', () async {
     vault
       ..state = VaultState.locked
       ..profile = RecoveryProfile.androidStrongBox.wireId;
@@ -93,8 +93,7 @@ void main() {
     expect(app.stage, AppStage.shell);
     expect(app.setupCompletionSerial, 0);
 
-    await app.runCapabilityProbe();
-    app.openLimitedShell();
+    await app.refreshInventory();
     expect(app.setupCompletionSerial, 0);
   });
 
@@ -124,8 +123,6 @@ void main() {
         expect(app.setupCompletionSerial, 1);
         expect(app.stage, AppStage.shell);
 
-        await app.refreshInventory();
-        app.openLimitedShell();
         await app.refreshInventory();
         expect(app.setupCompletionSerial, 1);
       },

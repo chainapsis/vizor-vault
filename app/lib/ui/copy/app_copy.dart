@@ -17,16 +17,8 @@ abstract final class AppCopy {
       'Theme could not be loaded. Choose it again.',
     AppMessage.appearanceSaveFailed => 'Theme could not be saved. Try again.',
 
-    AppMessage.previewNativeCapabilityInspectionIsUnavailable =>
+    AppMessage.nativeCapabilityInspectionUnavailable =>
       'Native capability inspection is unavailable.',
-    AppMessage.previewRequestRejectedOrNativeSessionUnavailable =>
-      'Request rejected or native session unavailable.',
-    AppMessage.previewCameraPermissionIsRequiredAllowItIn =>
-      'Camera permission is required. Allow it in settings and retry.',
-    AppMessage.previewCameraOrNativeScanSessionUnavailableRetry =>
-      'Camera or native scan session unavailable. Retry while active.',
-    AppMessage.previewQRRequestRejectedOrCameraUnavailableStart =>
-      'QR request rejected or camera unavailable. Start a new scan.',
 
     AppMessage.accountQrExpired =>
       'Account QR expired. Slide again to show a new QR.',

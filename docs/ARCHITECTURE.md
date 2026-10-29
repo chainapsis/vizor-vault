@@ -62,7 +62,7 @@ vault/
     vault-protocol/      # bounded envelope/framing and response binding
     vault-test-host/     # synthetic fixtures, proofs, finalization, verification
     vault-mobile/        # G2.1: single review owner, C ABI and Android JNI
-  app/                 # G2.1: synthetic Flutter review and native platform probes
+  app/                   # G2.1: product Flutter routes and native platform probes
   docs/
 ```
 

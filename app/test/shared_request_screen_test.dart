@@ -1837,7 +1837,7 @@ void main() {
               'safeAreaBottom': 34,
               'nativeAuthenticationExecuted': false,
               'qrFixture': scene.startsWith('review')
-                  ? 'none; public synthetic review model'
+                  ? 'none; public fixture review model'
                   : 'frozen public native-vault response-display; one static frame repeated for control geometry only',
               'currentPairingOrMultipartAcceptance': false,
             },
