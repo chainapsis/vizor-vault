@@ -18,6 +18,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -100,22 +101,25 @@ class RecoveryInputPresentationTest {
             }
             val buttons = descendants(overlay).filterIsInstance<Button>()
             val submit = buttons.single { it.text.toString() == "Open wallet" }
-            val cancel = buttons.single { it.text.toString() == "Cancel" }
+            val cancel = overlay.findViewById<ImageButton>(R.id.vault_native_passphrase_cancel)
+            assertEquals("Cancel", cancel.contentDescription)
             val dock = submit.parent as LinearLayout
+            val header = cancel.parent as NativeVizorHeader
             val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
             val scrollParams = scroll.layoutParams as LinearLayout.LayoutParams
-            assertSame(dock, cancel.parent)
+            assertSame(scroll.parent, header.parent)
+            assertTrue(header.bottom <= scroll.top)
+            assertTrue(cancel.left >= header.width / 2)
+            assertTrue(cancel.height >= 48)
             assertSame(scroll.parent, dock.parent)
             assertFalse(descendants(scroll).contains(submit))
             assertFalse(descendants(scroll).contains(cancel))
             assertEquals(0, scrollParams.height)
             assertEquals(1f, scrollParams.weight)
             assertTrue(scroll.bottom <= dock.top)
-            assertTrue(submit.bottom <= cancel.top)
             assertTrue(dock.bottom <= overlay.height - overlay.paddingBottom)
             assertEquals(160, overlay.paddingBottom)
-            assertTrue(dock.indexOfChild(submit) < dock.indexOfChild(cancel))
-            assertEquals(android.view.Gravity.CENTER, cancel.gravity)
+            assertEquals(1, dock.childCount)
             val status = overlay.findViewById<TextView>(R.id.vault_native_passphrase_status)
             assertTrue(submit.isEnabled)
             submit.performClick()
@@ -194,6 +198,68 @@ class RecoveryInputPresentationTest {
             activityController.pause().stop().destroy()
             check(fontAssets.delete())
         }
+    }
+
+    @Test fun nativeEntryKeepsTheCoverOpaqueAndCancelsWithoutRetainingOutgoingContent() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val activity = controller.get()
+            for ((theme, color) in listOf(AppAppearance.Theme.LIGHT to "#F7F7F7",
+                AppAppearance.Theme.DARK to "#1B1F1F")) {
+                AppAppearance.write(activity, theme)
+                assertEquals(Color.parseColor(if (theme == AppAppearance.Theme.DARK) "#F7F7F7" else "#2E3232"),
+                    NativeVizorStyle(activity).control)
+                val cover = nativeVizorPrivacyCover(activity)
+                activity.setContentView(cover)
+                assertEquals(Color.parseColor(color),
+                    (cover.background as android.graphics.drawable.ColorDrawable).color)
+                assertTrue(cover.isOpaque)
+                assertEquals(1f, cover.alpha)
+                addNativeVizorCoverMark(cover)
+                assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, cover.importantForAccessibility)
+                assertEquals(1, cover.childCount)
+                val mark = cover.getChildAt(0) as ImageView
+                assertNotNull(mark.drawable)
+                assertFalse(mark.isSaveEnabled)
+                withAnimatorScale(1f) {
+                    NativeEntryMotion.showContent(cover)
+                    assertEquals(1f, cover.alpha)
+                    assertTrue(cover.isOpaque)
+                    assertEquals(0f, mark.alpha)
+                    assertEquals(200L, mark.animate().duration)
+                    NativeEntryMotion.cancel(cover)
+                    cover.removeAllViews()
+                    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
+                    assertEquals(1f, cover.alpha)
+                    assertNull(mark.parent)
+                    assertEquals(0, cover.childCount)
+                }
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun reducedMotionShowsNativeContentImmediatelyWithoutFadingTheOpaqueRoot() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val cover = nativeVizorPrivacyCover(controller.get())
+            val content = View(controller.get())
+            cover.addView(content)
+            withAnimatorScale(0f) {
+                NativeEntryMotion.showContent(cover)
+                assertEquals(1f, content.alpha)
+                assertEquals(1f, cover.alpha)
+                assertTrue(cover.isOpaque)
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    private fun withAnimatorScale(scale: Float, block: () -> Unit) {
+        val type = android.animation.ValueAnimator::class.java
+        val read = type.getDeclaredMethod("getDurationScale")
+        val write = type.getDeclaredMethod("setDurationScale", Float::class.javaPrimitiveType)
+        val previous = read.invoke(null)
+        write.invoke(null, scale)
+        try { block() } finally { write.invoke(null, previous) }
     }
 
     @Test fun phraseExpiryCopyPromisesOnlyAutomaticClosure() {
@@ -378,7 +444,7 @@ class RecoveryInputPresentationTest {
                     .single { it.text.toString() == "Confirm backup" }
                 assertFalse(protect.isEnabled)
                 assertEquals(1f, protect.alpha)
-                assertEquals(Color.parseColor(if (displayedDark) "#98A5A5" else "#5E6C6F"),
+                assertEquals(Color.parseColor(if (displayedDark) "#A3A4A4" else "#626767"),
                     protect.currentTextColor)
             }
             val ordinal = initialTitle.text.toString()
@@ -449,7 +515,8 @@ class RecoveryInputPresentationTest {
 
     private fun repositoryFontAssets(): File = File.createTempFile("vault-recovery-test-fonts-", ".apk").apply {
         ZipOutputStream(outputStream()).use { zip ->
-            for (name in listOf("Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf")) {
+            for (name in listOf("Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf",
+                "GeistMono-Regular.ttf", "YoungSerif-Regular.ttf")) {
                 zip.putNextEntry(ZipEntry("assets/flutter_assets/assets/fonts/$name"))
                 File("../../assets/fonts/$name").inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()

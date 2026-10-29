@@ -54,7 +54,7 @@ internal object AppAppearance {
 
     fun applyWindowBackground(activity: Activity) {
         activity.window.setBackgroundDrawable(ColorDrawable(Color.parseColor(
-            if (isDark(activity)) "#151B1D" else "#F8F7F3")))
+            if (isDark(activity)) "#1B1F1F" else "#F7F7F7")))
     }
 
     fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result): Boolean {

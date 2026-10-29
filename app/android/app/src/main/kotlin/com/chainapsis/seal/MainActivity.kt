@@ -2008,24 +2008,20 @@ open class MainActivity : FlutterActivity() {
         frozenPreview.clearAll()
         if (accountPrivacyCover != null) return
         val parent = findViewById<ViewGroup>(android.R.id.content)
-        val cover = android.view.View(this)
-        cover.setBackgroundColor(android.graphics.Color.BLACK)
-        cover.isClickable = true
-        cover.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        val cover = nativeVizorPrivacyCover(this)
         parent.addView(cover, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         accountPrivacyCover = cover
+        addNativeVizorCoverMark(cover)
     }
 
     private fun coverReviewDisplay() {
         frozenPreview.clearAll()
         if (reviewPrivacyCover != null) return
         val parent = findViewById<ViewGroup>(android.R.id.content)
-        val cover = android.view.View(this)
-        cover.setBackgroundColor(android.graphics.Color.BLACK)
-        cover.isClickable = true
-        cover.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        val cover = nativeVizorPrivacyCover(this)
         parent.addView(cover, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         reviewPrivacyCover = cover
+        addNativeVizorCoverMark(cover)
     }
 
     private fun expireAccountDisplay(id: String, deadline: Long) {

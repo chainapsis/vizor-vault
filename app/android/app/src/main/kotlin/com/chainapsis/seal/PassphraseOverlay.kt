@@ -1,7 +1,6 @@
 package com.chainapsis.seal
 
 import android.app.Activity
-import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -28,14 +27,13 @@ internal class AndroidPassphraseOverlay(
     private val foreground: () -> Boolean,
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
-    private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-        Configuration.UI_MODE_NIGHT_YES
-    private val ground = android.graphics.Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
-    private val headingInk = android.graphics.Color.parseColor(if (dark) "#F2F1EA" else "#1F2B2D")
-    private val bodyInk = android.graphics.Color.parseColor(if (dark) "#C5CDCD" else "#425457")
-    private val fieldFill = android.graphics.Color.parseColor(if (dark) "#1D2527" else "#F0F1ED")
-    private val buttonFill = android.graphics.Color.parseColor(if (dark) "#E7ECE8" else "#283334")
-    private val buttonInk = android.graphics.Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
+    private val style = NativeVizorStyle(context)
+    private val ground = style.ground
+    private val headingInk = style.heading
+    private val bodyInk = style.secondary
+    private val fieldFill = style.base
+    private val buttonFill = style.control
+    private val buttonInk = style.onControl
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -61,10 +59,11 @@ internal class AndroidPassphraseOverlay(
     private val submit = button(resources.getString(R.string.native_passphrase_open)) { submit() }.apply {
         id = R.id.vault_native_passphrase_open
     }
-    private val cancel = button(resources.getString(R.string.native_cancel), primary = false) { close() }.apply {
+    private val cancel = nativeSecretWordClose(context,
+        resources.getString(R.string.native_cancel), ground, headingInk) { close() }.apply {
         id = R.id.vault_native_passphrase_cancel
-        gravity = Gravity.CENTER
     }
+    private val header = NativeVizorHeader(context, null, cancel)
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var closing = false
     private var accepted = false
@@ -89,22 +88,23 @@ internal class AndroidPassphraseOverlay(
             setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
             insets
         }
-        column.setPadding(dp(24), dp(16), dp(24), dp(16))
+        column.setPadding(dp(16), dp(24), dp(16), dp(16))
         scroll.isSaveEnabled = false
         scroll.isFillViewport = true
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        content.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         content.addView(
             scroll,
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f),
         )
-        actionDock.setPadding(dp(24), dp(12), dp(24), dp(16))
+        actionDock.setPadding(dp(16), dp(16), dp(16), dp(16))
         content.addView(
             actionDock,
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT),
         )
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         column.addView(label(resources.getString(R.string.native_passphrase_title), 28f, true))
-        column.addView(label(resources.getString(R.string.native_passphrase_body), 16f, false))
+        column.addView(label(resources.getString(R.string.native_passphrase_body), 15f, false), rowParams(12))
         column.addView(fieldLabel(resources.getString(R.string.native_passphrase_field), first), rowParams(24))
         column.addView(first, rowParams(8))
         column.addView(fieldLabel(
@@ -114,7 +114,6 @@ internal class AndroidPassphraseOverlay(
         column.addView(confirmation, rowParams(8))
         column.addView(status, rowParams(12))
         actionDock.addView(submit, rowParams(0))
-        actionDock.addView(cancel, rowParams(12))
         updateSubmitEnabled()
     }
 
@@ -134,6 +133,7 @@ internal class AndroidPassphraseOverlay(
             child.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        NativeEntryMotion.showContent(this)
         requestApplyInsets()
         requestFocus()
         coordinator.beginPassphrase(id, ::authenticationRetry) { result ->
@@ -255,6 +255,7 @@ internal class AndroidPassphraseOverlay(
     private fun finish(result: Result<Unit>, opened: Boolean = false) {
         if (closing) return
         closing = true
+        NativeEntryMotion.cancel(this)
         updateSubmitEnabled()
         first.editableText.clear()
         confirmation.editableText.clear()
@@ -262,6 +263,7 @@ internal class AndroidPassphraseOverlay(
         actionDock.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         column.removeAllViews()
         actionDock.removeAllViews()
+        header.removeAllViews()
         fun delivered(cleanup: Result<Unit>) {
             val outcome = if (cleanup.isFailure) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result
             finished = cleanup
@@ -329,7 +331,8 @@ internal class AndroidPassphraseOverlay(
     private fun label(value: String, size: Float, heading: Boolean) = TextView(context).apply {
         text = value
         textSize = size
-        typeface = if (heading) medium else regular
+        typeface = if (heading) style.title else regular
+        if (heading) fontFeatureSettings = "lnum"
         setTextColor(if (heading) headingInk else bodyInk)
         isAccessibilityHeading = heading
         isSaveEnabled = false
@@ -370,11 +373,11 @@ internal class AndroidPassphraseOverlay(
     private fun inputSurface() = StateListDrawable().apply {
         fun surface(stroke: Int, width: Int) = GradientDrawable().apply {
             setColor(fieldFill)
-            cornerRadius = dp(NativeUiRadii.SURFACE).toFloat()
+            cornerRadius = dp(12).toFloat()
             setStroke(dp(width), stroke)
         }
         addState(intArrayOf(android.R.attr.state_enabled, android.R.attr.state_focused), surface(headingInk, 2))
-        addState(intArrayOf(), surface(bodyInk, 1))
+        addState(intArrayOf(), surface(style.raised, 1))
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()

@@ -108,7 +108,7 @@ class AppAppearanceTest {
 
     @Test fun startupAndWritesUpdateOnlyTheBackgroundAndPreserveSecureWindow() = withActivity { activity ->
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        for ((theme, color) in listOf(AppAppearance.Theme.DARK to "#151B1D", AppAppearance.Theme.LIGHT to "#F8F7F3")) {
+        for ((theme, color) in listOf(AppAppearance.Theme.DARK to "#1B1F1F", AppAppearance.Theme.LIGHT to "#F7F7F7")) {
             AppAppearance.write(activity, theme)
             AppAppearance.applyWindowBackground(activity)
             assertEquals(Color.parseColor(color), (activity.window.decorView.background as ColorDrawable).color)
