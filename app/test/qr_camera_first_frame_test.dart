@@ -1,0 +1,215 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/ui/qr_camera.dart';
+
+const _coverKey = ValueKey('qr-camera-first-frame-cover');
+const _codec = StandardMethodCodec();
+
+class _CameraPlatform {
+  _CameraPlatform(this.tester, this.platform);
+
+  final WidgetTester tester;
+  final TargetPlatform platform;
+  final ids = <int>[];
+  final calls = <MethodCall>[];
+  final results = <Map<String, dynamic>>[];
+  final handle = ValueNotifier('a' * 64);
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  Future<void> mount({bool reduced = false}) async {
+    expect(defaultTargetPlatform, platform);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+      call,
+    ) async {
+      if (call.method == 'create') {
+        final id = (call.arguments as Map)['id'] as int;
+        ids.add(id);
+        messenger.setMockMethodCallHandler(
+          MethodChannel('com.chainapsis.seal/qr-camera/$id'),
+          (call) async {
+            calls.add(call);
+            return null;
+          },
+        );
+      }
+      return null;
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      for (final id in ids) {
+        messenger.setMockMethodCallHandler(
+          MethodChannel('com.chainapsis.seal/qr-camera/$id'),
+          null,
+        );
+      }
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      handle.dispose();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(disableAnimations: reduced),
+          child: Scaffold(
+            body: SizedBox.square(
+              dimension: 240,
+              child: ValueListenableBuilder(
+                valueListenable: handle,
+                builder: (_, value, _) => QrCamera(
+                  key: const ValueKey('stable-camera'),
+                  handle: value,
+                  onResult: results.add,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(ids, hasLength(1));
+    expect(calls.where((call) => call.method == 'start'), hasLength(1));
+  }
+
+  double get opacity =>
+      tester.widget<FadeTransition>(find.byKey(_coverKey)).opacity.value;
+
+  Future<void> emit(Object? payload, {String method = 'firstVideoFrame'}) =>
+      messenger.handlePlatformMessage(
+        'com.chainapsis.seal/qr-camera/${ids.single}',
+        _codec.encodeMethodCall(MethodCall(method, payload)),
+        (_) {},
+      );
+
+  Future<void> firstFrame() => emit({'version': 1, 'viewId': ids.single});
+}
+
+void main() {
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    void platformTest(
+      String name,
+      Future<void> Function(WidgetTester) callback,
+    ) =>
+        testWidgets(name, callback, variant: TargetPlatformVariant({platform}));
+
+    platformTest('$platform waits for a real event then reveals over140ms', (
+      tester,
+    ) async {
+      final camera = _CameraPlatform(tester, platform);
+      await camera.mount();
+      await tester.pump(const Duration(seconds: 2));
+      expect(camera.opacity, 1);
+      expect(camera.results, isEmpty);
+      await camera.firstFrame();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(camera.opacity, closeTo(.5, .01));
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(camera.opacity, 0);
+      expect(camera.results, isEmpty);
+      expect(camera.ids, hasLength(1));
+    });
+
+    platformTest(
+      '$platform drops malformed view events without result routing',
+      (tester) async {
+        final camera = _CameraPlatform(tester, platform);
+        await camera.mount();
+        for (final payload in [
+          null,
+          {'version': 2, 'viewId': camera.ids.single},
+          {'version': 1, 'viewId': camera.ids.single + 1},
+          {'version': 1, 'viewId': '${camera.ids.single}'},
+          {'version': 1.0, 'viewId': camera.ids.single},
+          {'version': 1, 'viewId': camera.ids.single, 'extra': true},
+        ]) {
+          await camera.emit(payload);
+          await tester.pump(const Duration(milliseconds: 200));
+          expect(camera.opacity, 1);
+          expect(camera.results, isEmpty);
+        }
+        await camera.emit(
+          Uint8List.fromList(utf8.encode('{"ok":true}')),
+          method: 'result',
+        );
+        expect(camera.results, [
+          {'ok': true},
+        ]);
+        expect(camera.opacity, 1);
+      },
+    );
+
+    platformTest('$platform keeps one view and fade across consumer handoff', (
+      tester,
+    ) async {
+      final camera = _CameraPlatform(tester, platform);
+      await camera.mount();
+      final view = platform == TargetPlatform.iOS
+          ? find.byType(UiKitView)
+          : find.byType(PlatformViewLink);
+      final before = tester.state(view);
+      await camera.firstFrame();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      camera.handle.value = 'b' * 64;
+      await tester.pump();
+      await camera.firstFrame();
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(camera.opacity, 0);
+      expect(tester.state(view), same(before));
+      expect(camera.ids, hasLength(1));
+      expect(camera.calls.where((c) => c.method == 'stop'), isEmpty);
+    });
+
+    platformTest('$platform reduced motion still waits for first video', (
+      tester,
+    ) async {
+      final camera = _CameraPlatform(tester, platform);
+      await camera.mount(reduced: true);
+      expect(camera.opacity, 1);
+      await camera.firstFrame();
+      await tester.pump();
+      expect(camera.opacity, 0);
+    });
+
+    platformTest('$platform inactive presentation cannot be revived by event', (
+      tester,
+    ) async {
+      final camera = _CameraPlatform(tester, platform);
+      await camera.mount();
+      await camera.firstFrame();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(camera.opacity, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await camera.firstFrame();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(camera.opacity, 1);
+      expect(camera.results, isEmpty);
+    });
+
+    platformTest('$platform disposed view ignores a late first-frame event', (
+      tester,
+    ) async {
+      final camera = _CameraPlatform(tester, platform);
+      await camera.mount();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await camera.firstFrame();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(_coverKey), findsNothing);
+      expect(camera.results, isEmpty);
+      expect(camera.calls.where((c) => c.method == 'stop'), hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+  }
+}
