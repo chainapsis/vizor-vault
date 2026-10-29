@@ -1173,7 +1173,11 @@ void main() {
     );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
-    expect(find.text('Spending from'), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.reviewFundingDetails),
+      findsOneWidget,
+    );
+    expect(find.text('Funding'), findsOneWidget);
     await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pumpAndSettle();
     expect(find.text('Network fee'), findsOneWidget);

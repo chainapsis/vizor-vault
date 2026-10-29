@@ -26,6 +26,8 @@ void main() {
   tearDown(() => service.dispose());
 
   Future<SharedSpendResponse> response({String? owner}) async {
+    final session = await service.start(owner ?? id);
+    service.prepareAdoptedSession(session);
     final ready = await service.acknowledgeRoundScanHidden(
       owner ?? id,
       sharedSpendFixtureHandle,
