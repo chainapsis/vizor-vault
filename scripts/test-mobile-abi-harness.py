@@ -48,5 +48,41 @@ class NetworkLayoutTests(unittest.TestCase):
         self.assertEqual(QR.mobile_abi.NetworkSwitchResult.requires_read.offset, 36)
 
 
+class AccountExportContractTests(unittest.TestCase):
+    def setUp(self):
+        self.current = (QR.ROOT / "fixtures/native-vault/account-export.cbor").read_bytes()
+
+    def test_native_metadata_preserves_every_current_identity_field(self):
+        fields, _ = QR.mobile_abi.decode_account_export(self.current)
+        self.assertEqual(set(fields), set(range(1, 7)))
+        exported = QR.mobile_abi.native_metadata_export(self.current)
+        actual, _ = QR.mobile_abi.decode_account_export(exported)
+        self.assertEqual(actual, {**fields, 20: [0, 1, 0]})
+
+    def test_arrays_cannot_enter_the_current_account_contract(self):
+        _, offsets = QR.mobile_abi.decode_account_export(self.current)
+        old_array = b"\x88\x01\x01" + b"".join(
+            self.current[start:end] for start, end in offsets[1:5]
+        ) + b"\x03" + self.current[offsets[5][0]:offsets[5][1]]
+        self.assertEqual(old_array[0], 0x88)
+        with self.assertRaises(AssertionError):
+            QR.mobile_abi.decode_account_export(old_array)
+
+    def test_required_identity_and_canonical_map_fail_closed(self):
+        _, offsets = QR.mobile_abi.decode_account_export(self.current)
+        for value in (
+            self.current[:-1],
+            self.current + b"\x00",
+            b"\xb8\x06" + self.current[1:],
+            self.current[:2] + b"\x02" + self.current[3:],
+            self.current[:3] + b"\x01" + self.current[4:],
+            self.current[:4] + b"\x03" + self.current[5:],
+            self.current[:6] + b"\x01" + self.current[7:],
+            b"\xa5" + self.current[1:offsets[-1][0] - 1],
+        ):
+            with self.subTest(value=value[:8].hex()), self.assertRaises(AssertionError):
+                QR.mobile_abi.decode_account_export(value)
+
+
 if __name__ == "__main__":
     unittest.main()
