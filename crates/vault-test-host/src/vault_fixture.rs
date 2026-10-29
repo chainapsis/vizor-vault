@@ -36,7 +36,8 @@ fn generator_sources() -> serde_json::Value {
 }
 
 fn request_frames(request: &[u8]) -> Result<Vec<u8>> {
-    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), request)?;
+    let message =
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), request)?;
     ensure!(message.encode()? == request, "request is not canonical");
     let mut encoder = UrFragmentEncoder::new(&message, REQUEST_FRAGMENT_DATA_BYTES)?;
     let count = encoder.fragment_count();
@@ -210,13 +211,25 @@ mod tests {
             "../../../fixtures/native-vault-v2/mainnet/",
             "mainnet-response.cbor"
         ));
-        let Message::AccountExport(account) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), account_bytes).unwrap() else {
+        let Message::AccountExport(account) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::Account.as_str(),
+            account_bytes,
+        )
+        .unwrap() else {
             panic!("expected account export");
         };
-        let Message::SigningRequest(request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), request_bytes).unwrap() else {
+        let Message::SigningRequest(request) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignRequest.as_str(),
+            request_bytes,
+        )
+        .unwrap() else {
             panic!("expected signing request");
         };
-        let Message::SigningResponse(response) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), response_bytes).unwrap() else {
+        let Message::SigningResponse(response) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignResponse.as_str(),
+            response_bytes,
+        )
+        .unwrap() else {
             panic!("expected signing response");
         };
         assert_eq!(account.network, NetworkId::Mainnet);

@@ -49,6 +49,7 @@ struct CorpusBytes {
     transaction: &'static [u8],
 }
 
+#[cfg(test)]
 pub(crate) const INDEX_SHA256: &str =
     "2677befce68613428646d6a9c74778da7a30e9f8a35b40e273bfd84c37c0fd0c";
 pub(crate) const PRODUCER_COMMIT: &str = "cee14604d3e6ef7855f44a277ce63f9303a1183e";

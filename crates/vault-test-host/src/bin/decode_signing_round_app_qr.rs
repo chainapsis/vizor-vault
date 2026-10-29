@@ -183,7 +183,10 @@ fn validate_primary_cycle(kind: Kind, frames: &[String]) -> Result<()> {
             "decoded frame bytes exceed the cumulative limit"
         );
         let prefix = format!("ur:{}/", kind.ur_type().as_str());
-        ensure!(frame.starts_with(&prefix), "decoded frame has the wrong UR type");
+        ensure!(
+            frame.starts_with(&prefix),
+            "decoded frame has the wrong UR type"
+        );
         let suffix = &frame[prefix.len()..];
         if frames.len() == 1 {
             ensure!(
@@ -313,7 +316,11 @@ mod tests {
     }
 
     fn account_frames(case: &str) -> Vec<String> {
-        let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &case_fixture(case, "account-export.cbor")).unwrap();
+        let message = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::Account.as_str(),
+            &case_fixture(case, "account-export.cbor"),
+        )
+        .unwrap();
         let mut encoder = UrFragmentEncoder::new(&message, 200).unwrap();
         (0..encoder.fragment_count())
             .map(|_| encoder.next_fragment().unwrap())

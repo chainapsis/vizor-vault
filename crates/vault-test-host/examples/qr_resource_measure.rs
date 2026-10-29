@@ -122,11 +122,9 @@ fn raster(code: &QrCode) -> Vec<u8> {
 }
 
 fn decode_canonical(bytes: &[u8]) -> Result<Message> {
-    let message = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::SignRequest.as_str(),
-        bytes,
-    )
-    .context("decode canonical fixture")?;
+    let message =
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), bytes)
+            .context("decode canonical fixture")?;
     ensure!(message.encode()? == bytes, "fixture is not canonical");
     Ok(message)
 }

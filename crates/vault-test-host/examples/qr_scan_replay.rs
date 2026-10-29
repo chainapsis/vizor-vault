@@ -308,26 +308,22 @@ fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>> {
 
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
-    let ur_type = args
-        .next()
-        .context(
-            "usage: qr_scan_replay <ur-type> <canonical.cbor> <report.json> [scenarios.json]",
-        )?;
+    let ur_type = args.next().context(
+        "usage: qr_scan_replay <ur-type> <canonical.cbor> <report.json> [scenarios.json]",
+    )?;
     let ur_type = ur_type.to_str().context("UR type must be UTF-8")?;
     let ur_type = vault_protocol::UrMessageType::from_ur_type(ur_type);
     ensure!(
         ur_type != vault_protocol::UrMessageType::Unknown,
         "unsupported UR type"
     );
-    let input = args
-        .next()
-        .context("missing canonical CBOR path")?;
+    let input = args.next().context("missing canonical CBOR path")?;
     let output = args.next().context("missing report path")?;
     let scenarios = args.next();
     ensure!(args.next().is_none(), "unexpected extra argument");
     let bytes = read_bounded(Path::new(&input), MAX_ENVELOPE_BYTES)?;
-    let message = Message::decode_for_ur_type(ur_type.as_str(), &bytes)
-        .context("decode canonical input")?;
+    let message =
+        Message::decode_for_ur_type(ur_type.as_str(), &bytes).context("decode canonical input")?;
     ensure!(message.encode()? == bytes, "input must be canonical");
     let scenarios: Vec<Scenario> = match scenarios {
         Some(path) => serde_json::from_slice(&read_bounded(Path::new(&path), MAX_CONFIG_BYTES)?)

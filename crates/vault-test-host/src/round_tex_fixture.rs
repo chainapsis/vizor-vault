@@ -3,21 +3,11 @@
 use std::{collections::BTreeMap, convert::Infallible};
 
 use anyhow::{Context, Result, ensure};
-use incrementalmerkletree::Retention;
 use nonempty::NonEmpty;
-use orchard::tree::MerkleHashOrchard;
-use pczt::roles::{
-    creator::Creator, io_finalizer::IoFinalizer, redactor::Redactor, updater::Updater,
-};
-use rand::{SeedableRng, rngs::StdRng};
+use pczt::roles::{redactor::Redactor, updater::Updater};
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
-use shardtree::{ShardTree, store::memory::MemoryShardStore};
-use transparent::{
-    address::TransparentAddress,
-    bundle::{OutPoint, TxOut},
-    keys::TransparentKeyScope,
-};
+use transparent::{bundle::OutPoint, keys::TransparentKeyScope};
 use zcash_client_backend::{
     data_api::{
         Account, AccountBirthday, AccountPurpose, MaxSpendMode, WalletRead, WalletWrite,
@@ -35,26 +25,17 @@ use zcash_client_backend::{
 use zcash_client_sqlite::testing::{BlockCache, db::TestDbFactory};
 use zcash_keys::address::Address;
 use zcash_keys::keys::UnifiedSpendingKey;
-use zcash_note_encryption::try_note_decryption;
 use zcash_primitives::{
     block::BlockHash,
     transaction::{
         TxVersion,
-        builder::{
-            BuildConfig, Builder, BundlePadding, PRE_NU7_DEFAULT_TX_EXPIRY_DELTA, PcztResult,
-            default_tx_expiry_delta,
-        },
-        fees::zip317,
+        builder::{BundlePadding, PRE_NU7_DEFAULT_TX_EXPIRY_DELTA, default_tx_expiry_delta},
         txid::{TxIdDigester, to_txid},
     },
 };
 use zcash_protocol::consensus::{Network, NetworkConstants, Parameters};
 use zcash_protocol::{
-    ShieldedPool,
-    consensus::BlockHeight,
-    local_consensus::LocalNetwork,
-    memo::{Memo, MemoBytes},
-    value::Zatoshis,
+    ShieldedPool, consensus::BlockHeight, local_consensus::LocalNetwork, value::Zatoshis,
 };
 
 use transparent::keys::AccountPrivKey;
@@ -66,9 +47,7 @@ use vault_core::{
         validate_transparent_inputs,
     },
 };
-use vault_protocol::{
-    NetworkId, RequestId, SigningRequest,
-};
+use vault_protocol::{NetworkId, RequestId, SigningRequest};
 
 pub const LINKED_TEX_INPUT_VALUE: u64 = 100_000;
 /// Transparent value that lets the negative-balance funding fixture create

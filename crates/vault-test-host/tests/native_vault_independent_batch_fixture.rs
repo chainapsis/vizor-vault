@@ -16,19 +16,25 @@ fn public_native_vault_batch_finalizes_every_original_pczt_as_one_complete_set()
     let destination = temporary.path().join("fixture");
     write_public_native_vault_batch_fixture(&destination).unwrap();
 
-    let Message::AccountExport(account) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &fs::read(destination.join("account-export.cbor")).unwrap()).unwrap()
-    else {
+    let Message::AccountExport(account) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::Account.as_str(),
+        &fs::read(destination.join("account-export.cbor")).unwrap(),
+    )
+    .unwrap() else {
         panic!("account export")
     };
-    let Message::IndependentBatchRequest(request) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchRequest.as_str(), &fs::read(destination.join("request.cbor")).unwrap()).unwrap()
-    else {
+    let Message::IndependentBatchRequest(request) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::BatchRequest.as_str(),
+        &fs::read(destination.join("request.cbor")).unwrap(),
+    )
+    .unwrap() else {
         panic!("independent batch request")
     };
-    let Message::IndependentBatchResponse(response) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::BatchResponse.as_str(), &fs::read(destination.join("response.cbor")).unwrap()).unwrap()
-    else {
+    let Message::IndependentBatchResponse(response) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::BatchResponse.as_str(),
+        &fs::read(destination.join("response.cbor")).unwrap(),
+    )
+    .unwrap() else {
         panic!("independent batch response")
     };
     assert_eq!(request.items.len(), 3);
