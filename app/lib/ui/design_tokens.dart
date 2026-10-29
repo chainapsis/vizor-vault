@@ -55,6 +55,8 @@ abstract final class HazeSheetTokens {
   static const closeGlyph = 20.0;
   static const heightFraction = .85;
   static const avatarSize = 52.0;
+  static const inputRadius = 12.0;
+  static const inputHeight = 52.0;
   static const scrim = Color(0x80141818);
   static const enter = Duration(milliseconds: 200);
   static const exit = Duration(milliseconds: 160);

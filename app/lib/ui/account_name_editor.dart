@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/account_display_name.dart';
 import 'copy/screen_copy.dart';
+import 'design_tokens.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
 
@@ -123,8 +124,16 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     mainAxisSize: MainAxisSize.min,
     children: [
+      ExcludeSemantics(
+        child: Text(
+          ScreenCopy.accountNameField,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 14),
+        ),
+      ),
+      const SizedBox(height: 6),
       Semantics(
         identifier: VaultSemanticIds.settingsNameInput,
+        label: ScreenCopy.accountNameField,
         child: TextField(
           key: const ValueKey('account-name-input'),
           controller: _text,
@@ -134,13 +143,51 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
           textInputAction: TextInputAction.done,
           onSubmitted: (_) => _save(),
           decoration: InputDecoration(
-            labelText: ScreenCopy.accountNameField,
+            filled: true,
+            fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+            constraints: const BoxConstraints(
+              minHeight: HazeSheetTokens.inputHeight,
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 14,
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(HazeSheetTokens.inputRadius),
+              borderSide: BorderSide.none,
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(HazeSheetTokens.inputRadius),
+              borderSide: BorderSide.none,
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(HazeSheetTokens.inputRadius),
+              borderSide: BorderSide(
+                color: Theme.of(context).colorScheme.onSurface,
+                width: 1.5,
+              ),
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(HazeSheetTokens.inputRadius),
+              borderSide: BorderSide(
+                color: Theme.of(context).colorScheme.error,
+                width: 1.5,
+              ),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(HazeSheetTokens.inputRadius),
+              borderSide: BorderSide(
+                color: Theme.of(context).colorScheme.error,
+                width: 1.5,
+              ),
+            ),
             helperText: ScreenCopy.accountNameHelper,
             helperMaxLines: 4,
             errorText: _error,
             errorMaxLines: 6,
-            counterText: MediaQuery.textScalerOf(context).scale(14) > 18
-                ? ''
+            counterText: '',
+            suffixText: MediaQuery.textScalerOf(context).scale(14) > 18
+                ? null
                 : _counter,
           ),
         ),
