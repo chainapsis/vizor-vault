@@ -370,6 +370,16 @@ class StorageScreen extends StatelessWidget {
     final problem = controller.storageProblem;
     final locked = problem.kind == VaultProblemKind.authenticationRequired;
     return Scaffold(
+      appBar: loading
+          ? null
+          : hazeAppBar(
+              context,
+              title: Text(
+                ShellCopy.vizorVault,
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(fontSize: 15),
+              ),
+            ),
       body: SafeArea(
         child: HazePage(
           child: HazeStatusPanel(
@@ -390,28 +400,35 @@ class StorageScreen extends StatelessWidget {
                     children: [
                       HazeSurface(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: HazeSettingsRow(
-                          label: ShellCopy.settings,
-                          semanticsIdentifier: VaultSemanticIds.settingsEntry,
-                          onTap: controller.busy
-                              ? null
-                              : () => controller.selectSection(
-                                  AppSection.settings,
-                                ),
+                        child: Column(
+                          children: [
+                            HazeSettingsRow(
+                              label: ShellCopy.settings,
+                              semanticsIdentifier:
+                                  VaultSemanticIds.settingsEntry,
+                              showChevron: !controller.busy,
+                              onTap: controller.busy
+                                  ? null
+                                  : () => controller.selectSection(
+                                      AppSection.settings,
+                                    ),
+                            ),
+                            if (controller.inventory?.recoveryEligible ==
+                                true) ...[
+                              const Divider(height: 1),
+                              HazeSettingsRow(
+                                label: ShellCopy.viewRecoveryWords,
+                                semanticsIdentifier:
+                                    VaultSemanticIds.phraseEntry,
+                                showChevron: controller.canViewRecoveryWords,
+                                onTap: controller.canViewRecoveryWords
+                                    ? controller.openPhraseView
+                                    : null,
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      if (controller.inventory?.recoveryEligible == true)
-                        HazeSurface(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: HazeSettingsRow(
-                            label: ShellCopy.viewRecoveryWords,
-                            semanticsIdentifier: VaultSemanticIds.phraseEntry,
-                            onTap: controller.canViewRecoveryWords
-                                ? controller.openPhraseView
-                                : null,
-                          ),
-                        ),
                       const SizedBox(height: 12),
                       if (problem.canInspect)
                         HazeSurface(
@@ -495,39 +512,80 @@ class PreparationScreen extends StatelessWidget {
             children: [
               Text(
                 ShellCopy.setAScreenLock,
-                style: Theme.of(context).textTheme.titleMedium,
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 8),
-              const Text(ShellCopy.useThisPhoneSPasscodePINPatternOrPassword),
+              Text(
+                ShellCopy.useThisPhoneSPasscodePINPatternOrPassword,
+                style: Theme.of(context).textTheme.bodyLarge
+                    ?.copyWith(fontSize: 15, height: 22 / 15),
+              ),
               const SizedBox(height: 24),
               Text(
                 ShellCopy.keepThisPhoneOffline,
-                style: Theme.of(context).textTheme.titleMedium,
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 8),
-              _ConnectionChecklist(
-                state: connectionState,
-                showSettingsAction: true,
-              ),
+              _ConnectionChecklist(state: connectionState, framed: true),
               const SizedBox(height: 24),
-              const HazeDetailsRow(
-                label: ShellCopy.details,
-                semanticsIdentifier: VaultSemanticIds.setupProtectionDetails,
+              HazeSurface(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(ShellCopy.installCurrentOSUpdates),
-                    SizedBox(height: 8),
-                    Text(
-                      ShellCopy
-                          .updateBeforeCreatingAVaultThenReturnThePhoneOffline,
+                    HazeSettingsRow(
+                      label: ShellCopy.openConnectionSettings,
+                      semanticsIdentifier:
+                          VaultSemanticIds.connectionSettingsOpen,
+                      value:
+                          connectionState?.observation.support ==
+                              ConnectionSupport.observed
+                          ? null
+                          : ShellCopy.checkManually,
+                      showChevron:
+                          connectionState?.observation.support ==
+                          ConnectionSupport.observed,
+                      onTap:
+                          connectionState?.observation.support ==
+                              ConnectionSupport.observed
+                          ? connectionState!.openSettings
+                          : null,
                     ),
-                    SizedBox(height: 24),
-                    Text(ShellCopy.prepareAPrivateSpace),
-                    SizedBox(height: 8),
-                    Text(
-                      ShellCopy
-                          .recoveryWordsRequireAPrivateRoomAndADurablePaper,
+                    ListenableBuilder(
+                      listenable: Listenable.merge([connectionState]),
+                      builder: (context, _) =>
+                          switch (connectionState?.settingsFailure) {
+                            final failure? => Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: Text(controllerMessageText(failure)),
+                            ),
+                            null => const SizedBox.shrink(),
+                          },
+                    ),
+                    const Divider(height: 1),
+                    const HazeDetailsRow(
+                      label: ShellCopy.details,
+                      semanticsIdentifier:
+                          VaultSemanticIds.setupProtectionDetails,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(ShellCopy.installCurrentOSUpdates),
+                          SizedBox(height: 8),
+                          Text(
+                            ShellCopy
+                                .updateBeforeCreatingAVaultThenReturnThePhoneOffline,
+                          ),
+                          SizedBox(height: 24),
+                          Text(ShellCopy.prepareAPrivateSpace),
+                          SizedBox(height: 8),
+                          Text(
+                            ShellCopy
+                                .recoveryWordsRequireAPrivateRoomAndADurablePaper,
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -779,26 +837,39 @@ class HomeScreen extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: EdgeInsets.fromLTRB(side, 12, side, 16),
+              padding: EdgeInsets.fromLTRB(side, 8, side, 16),
               child: Row(
                 children: [
-                  const Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: HazeLockup(),
-                      ),
+                  if (controller.hasLockedVault) ...[
+                    AccountAvatarImage(
+                      avatar: controller.accountAvatar,
+                      size: 32,
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Text(
+                      controller.hasLockedVault
+                          ? controller.homeAccountLabel ??
+                                AppCopy.walletUnavailable
+                          : ShellCopy.noWallet,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
                   VaultIdentifiedSemantics(
                     identifier: VaultSemanticIds.settingsEntry,
                     child: IconButton(
                       tooltip: ShellCopy.settings,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 44,
+                        height: 44,
+                      ),
                       onPressed: controller.busy
                           ? null
                           : () => controller.selectSection(AppSection.settings),
-                      icon: const Icon(Icons.settings_outlined),
+                      icon: const Icon(Icons.settings_outlined, size: 22),
                     ),
                   ),
                 ],
@@ -806,15 +877,10 @@ class HomeScreen extends StatelessWidget {
             ),
             Expanded(
               child: ScrollAffordance(
-                builder: (scroll) => CustomScrollView(
+                builder: (scroll) => ListView(
                   controller: scroll,
-                  slivers: [
-                    SliverPadding(
-                      padding: EdgeInsets.symmetric(horizontal: side),
-                      sliver: SliverList.list(children: _content(context)),
-                    ),
-                    if (controller.hasLockedVault) const _HomeHorizon(),
-                  ],
+                  padding: EdgeInsets.fromLTRB(side, 0, side, 24),
+                  children: _content(context),
                 ),
               ),
             ),
@@ -836,37 +902,6 @@ class HomeScreen extends StatelessWidget {
   );
 
   List<Widget> _content(BuildContext context) => [
-    Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (controller.hasLockedVault) ...[
-          AccountAvatarImage(avatar: controller.accountAvatar, size: 36),
-          const SizedBox(width: 12),
-        ],
-        Expanded(
-          child: HazeScopeLine(
-            labels: [
-              controller.hasLockedVault
-                  ? (controller.homeAccountLabel ?? AppCopy.walletUnavailable)
-                        .replaceAll(
-                          ShellCopy.account0,
-                          ShellCopy.account0NonBreaking,
-                        )
-                  : ShellCopy.noWallet,
-              signerNetworkState.signerNetworkLabel,
-              if (controller.hasLockedVault && controller.homeAccessUnavailable)
-                ShellCopy.accessUnavailable,
-            ],
-            cautionLabels: {
-              if (kSignerNetwork == 'testnet')
-                signerNetworkState.signerNetworkLabel,
-              if (controller.homeAccessUnavailable) ShellCopy.accessUnavailable,
-            },
-          ),
-        ),
-      ],
-    ),
-    const SizedBox(height: 16),
     _ConnectionWarning(state: connectionState),
     if (ShellCopy.homeNotice(
           controller.unifiedScanFailureNotice?.message,
@@ -909,46 +944,72 @@ class HomeScreen extends StatelessWidget {
           onPressed: controller.busy ? null : controller.refreshInventory,
         ),
       ] else
-        HazeSurface(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                controller.busy
-                    ? ShellCopy.finishTheCurrentAction
-                    : controller.connectionIntroductionPending
-                    ? ShellCopy.connectYourWalletApp
-                    : ShellCopy.readyToSign,
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              if (controller.busy ||
-                  controller.connectionIntroductionPending) ...[
-                const SizedBox(height: 8),
-                Text(
-                  controller.busy
-                      ? ShellCopy
-                            .finishTheCurrentActionOnThisPhoneBeforeScanningOr
-                      : controller.setupMetadata?.origin ==
-                            VaultSetupOrigin.restored
-                      ? ShellCopy.connectVizorVaultInYourWalletAppIfThisAccount
-                      : ShellCopy.chooseToConnectVizorVaultInYourWalletAppThen,
-                ),
-              ],
-            ],
-          ),
-        ),
+        _HomeHero(controller: controller),
+      if (controller.busy) ...[
+        const SizedBox(height: 12),
+        const Text(ShellCopy.finishTheCurrentActionOnThisPhoneBeforeScanningOr),
+      ],
       const SizedBox(height: 12),
       HazeSurface(
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Column(
+        child: Row(
           children: [
-            HazeSettingsRow(
-              label: ShellCopy.connectAWalletApp,
-              semanticsIdentifier: VaultSemanticIds.homeConnectWallet,
-              onTap: controller.busy || !controller.hasViewingContext
-                  ? null
-                  : controller.openAccountReveal,
+            Icon(
+              Icons.qr_code_rounded,
+              size: 22,
+              color: Theme.of(context).colorScheme.onSurface,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: HazeSettingsRow(
+                label: ShellCopy.connectAWalletApp,
+                semanticsIdentifier: VaultSemanticIds.homeConnectWallet,
+                onTap: controller.busy || !controller.hasViewingContext
+                    ? null
+                    : controller.openAccountReveal,
+              ),
+            ),
+          ],
+        ),
+      ),
+      if (controller.connectionIntroductionPending) ...[
+        const SizedBox(height: 12),
+        Text(
+          controller.setupMetadata?.origin == VaultSetupOrigin.restored
+              ? ShellCopy.connectVizorVaultInYourWalletAppIfThisAccount
+              : ShellCopy.chooseToConnectVizorVaultInYourWalletAppThen,
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+      ],
+      const SizedBox(height: 20),
+      HazeSurface(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              ScreenCopy.thisPhone,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: context.secondaryText),
+            ),
+            const SizedBox(height: 4),
+            HazeFactRow(
+              label: ShellCopy.protectedBy,
+              value: _SettingsVisuals(controller).protectionLabel,
+            ),
+            const Divider(height: 20),
+            ListenableBuilder(
+              listenable: controller.oneTimeAddressVerification,
+              builder: (context, _) => HazeFactRow(
+                label: ShellCopy.oneTimeAddressVerification,
+                value: controller.oneTimeAddressVerification.busy
+                    ? ShellCopy.loading
+                    : !controller.oneTimeAddressVerification.available
+                    ? ShellCopy.unavailable
+                    : controller.oneTimeAddressVerification.enabled
+                    ? ShellCopy.on
+                    : ShellCopy.off,
+              ),
             ),
           ],
         ),
@@ -969,43 +1030,79 @@ class HomeScreen extends StatelessWidget {
   ];
 }
 
-/// Fills only the space Home's content leaves unused, so it never adds scroll
-/// extent and never sits beneath a control or text.
-class _HomeHorizon extends StatelessWidget {
-  const _HomeHorizon();
-
-  static const minimumHeight = 96.0;
-
+class _HomeHero extends StatelessWidget {
+  const _HomeHero({required this.controller});
+  final AppController controller;
   @override
-  Widget build(BuildContext context) => SliverLayoutBuilder(
-    builder: (context, constraints) {
-      final remaining =
-          constraints.viewportMainAxisExtent -
-          constraints.precedingScrollExtent;
-      if (!HazeHorizonBand.allowed(context) || remaining < minimumHeight) {
-        return const SliverToBoxAdapter(child: SizedBox.shrink());
-      }
-      final height = remaining < HazeHorizonBand.maxHeight(context)
-          ? remaining
-          : HazeHorizonBand.maxHeight(context);
-      return SliverFillRemaining(
-        hasScrollBody: false,
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: HazeHorizonBand(height: height),
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(16),
+    child: Stack(
+      children: [
+        Positioned.fill(
+          child: ExcludeSemantics(
+            child: Image.asset(
+              'assets/artwork/home-ink.webp',
+              fit: BoxFit.cover,
+              alignment: Alignment.centerRight,
+            ),
+          ),
         ),
-      );
-    },
+        const Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  Color(0xFF232828),
+                  Color(0xFF232828),
+                  Color(0x00232828),
+                ],
+                stops: [0, .22, 1],
+              ),
+            ),
+          ),
+        ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 208),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  signerNetworkState.signerNetworkLabel,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: kSignerNetwork == 'testnet'
+                        ? const Color(0xFFFFD595)
+                        : const Color(0xFFC2C3C3),
+                  ),
+                ),
+                const SizedBox(height: 48),
+                Text(
+                  controller.busy
+                      ? ShellCopy.finishTheCurrentAction
+                      : controller.hasViewingContext
+                      ? ShellCopy.readyToSign
+                      : ShellCopy.accessUnavailable,
+                  style: HazeType.task.copyWith(
+                    fontSize: 32,
+                    height: 38 / 32,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
   );
 }
 
 class _ConnectionChecklist extends StatelessWidget {
-  const _ConnectionChecklist({
-    required this.state,
-    this.showSettingsAction = false,
-  });
+  const _ConnectionChecklist({required this.state, this.framed = false});
   final ConnectionStateController? state;
-  final bool showSettingsAction;
+  final bool framed;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -1027,72 +1124,79 @@ class _ConnectionChecklist extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final row in [
-            (
-              ShellCopy.airplaneMode,
-              label(observation.airplaneMode),
-              observation.airplaneMode == ConnectionSetting.off,
-            ),
-            (
-              ShellCopy.wiFi,
-              label(observation.wifi),
-              observation.wifi == ConnectionSetting.on,
-            ),
-            (
-              ShellCopy.bluetooth,
-              label(observation.bluetooth),
-              observation.bluetooth == ConnectionSetting.on,
-            ),
-            (
-              ShellCopy.uSBDebugging,
-              observation.usbDebugging == UsbDebuggingSetting.on
-                  ? ShellCopy.on
-                  : ShellCopy.checkManually,
-              observation.usbDebugging == UsbDebuggingSetting.on,
-            ),
-          ])
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: HazeFactRow(
-                label: row.$1,
-                value: row.$2,
-                valueStyle: Theme.of(context).textTheme.bodyMedium,
-                valueChild: row.$3
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.warning_amber_outlined,
-                            size: 18,
-                            color: context.warningMark,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            row.$2,
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(color: context.warningMark),
-                          ),
-                        ],
-                      )
-                    : null,
-              ),
-            ),
-          const SizedBox(height: 8),
+          if (framed)
+            HazeSurface(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _rows(context, observation, label),
+            )
+          else
+            _rows(context, observation, label),
+          const SizedBox(height: 12),
           const Text(
             ShellCopy.cellularNFCAndUSBConnectionsAreNotFullyCheckedConfirm,
           ),
-          if (showSettingsAction && state != null) ...[
-            HazeSettingsRow(
-              label: ShellCopy.openConnectionSettings,
-              semanticsIdentifier: VaultSemanticIds.connectionSettingsOpen,
-              onTap: state!.openSettings,
-            ),
-            if (state?.settingsFailure case final failure?)
-              Text(controllerMessageText(failure)),
-          ],
         ],
       );
     },
+  );
+
+  Widget _rows(
+    BuildContext context,
+    ConnectionObservation observation,
+    String Function(ConnectionSetting) label,
+  ) => Column(
+    children: [
+      for (final row in [
+        (
+          ShellCopy.airplaneMode,
+          label(observation.airplaneMode),
+          observation.airplaneMode == ConnectionSetting.off,
+        ),
+        (
+          ShellCopy.wiFi,
+          label(observation.wifi),
+          observation.wifi == ConnectionSetting.on,
+        ),
+        (
+          ShellCopy.bluetooth,
+          label(observation.bluetooth),
+          observation.bluetooth == ConnectionSetting.on,
+        ),
+        (
+          ShellCopy.uSBDebugging,
+          observation.usbDebugging == UsbDebuggingSetting.on
+              ? ShellCopy.on
+              : ShellCopy.checkManually,
+          observation.usbDebugging == UsbDebuggingSetting.on,
+        ),
+      ])
+        Padding(
+          padding: EdgeInsets.symmetric(vertical: framed ? 16 : 4),
+          child: HazeFactRow(
+            label: row.$1,
+            value: row.$2,
+            valueStyle: Theme.of(context).textTheme.bodyMedium,
+            valueChild: row.$3
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.warning_amber_outlined,
+                        size: 18,
+                        color: context.warningMark,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        row.$2,
+                        style: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(color: context.warningMark),
+                      ),
+                    ],
+                  )
+                : null,
+          ),
+        ),
+    ],
   );
 }
 
@@ -1385,22 +1489,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _group(BuildContext context, String? title, List<Widget> rows) =>
       Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (title != null) ...[
-              Text(title, style: Theme.of(context).textTheme.labelMedium),
-              const SizedBox(height: 4),
-            ],
-            HazeSurface(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: rows,
-              ),
+        padding: const EdgeInsets.only(bottom: 20),
+        child: Theme(
+          data: Theme.of(context).copyWith(
+            textTheme: Theme.of(context).textTheme.copyWith(
+              bodyMedium: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(fontSize: 16, height: 22 / 16),
             ),
-          ],
+          ),
+          child: HazeSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (title != null) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      title,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: context.secondaryText),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                ],
+                ...rows,
+              ],
+            ),
+          ),
         ),
       );
 
@@ -1703,8 +1819,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? controller.openPhraseView
                       : null,
                 ),
-              ]),
-              _group(context, null, [
+                const Divider(height: 1),
                 HazeSettingsRow(
                   label: visuals.passphraseSelected
                       ? ShellCopy.closePassphraseWallet
@@ -1742,16 +1857,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _group(context, null, [
               FutureBuilder<AppVersionMetadata?>(
                 future: _version,
-                builder: (context, snapshot) => HazeSettingsRow(
-                  label: ShellCopy.version,
-                  value: snapshot.connectionState == ConnectionState.done
-                      ? snapshot.data?.label ?? ShellCopy.unavailable
-                      : ShellCopy.loading,
+                builder: (context, snapshot) => Column(
+                  children: [
+                    HazeSettingsRow(
+                      label: ShellCopy.version,
+                      value: snapshot.connectionState == ConnectionState.done
+                          ? snapshot.data?.label ?? ShellCopy.unavailable
+                          : ShellCopy.loading,
+                    ),
+                    const Divider(height: 1),
+                    HazeSettingsRow(
+                      label: ScreenCopy.supportedNetworkUpgrade,
+                      value: snapshot.connectionState == ConnectionState.done
+                          ? snapshot.data?.supportedNetworkUpgrade ??
+                                ShellCopy.unavailable
+                          : ShellCopy.loading,
+                    ),
+                  ],
                 ),
               ),
             ]),
             if (visuals.retirementVisible)
-              _group(context, ShellCopy.danger, [
+              _group(context, null, [
                 HazeSettingsRow(
                   label: ShellCopy.removeWalletFromThisPhone,
                   semanticsIdentifier: VaultSemanticIds.retirementEntry,

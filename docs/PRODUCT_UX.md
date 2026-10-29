@@ -54,7 +54,7 @@ attended testing rather than a formal release claim.
 
 ## Presentation
 
-The shipped presentation follows the Haze design system in [DESIGN.md](../DESIGN.md): locally bundled Newsreader for the Welcome headline and threshold status headlines, Geist for interface text and Geist Mono for addresses and identifiers, the Vizor Vault lockup, the crimson seal for signing, and the Welcome ink scene limited to threshold screens and Home's horizon band. The clickable wireframe predates that system; its Vizor colors, Young Serif covers and signet-ring motif are historical references only. Its route and state map below records that prototype. Current action names, approval controls and request flow follow DESIGN.md; current transaction admission follows CORE_TRANSACTION_CONTRACT.md.
+The current presentation follows the Vizor ink direction in [DESIGN.md](../DESIGN.md): locally bundled Young Serif for display headings, Geist for interface text and Geist Mono for full addresses and exact amounts. Welcome uses the approved dark seal scene with “Vizor Vault” and “Your Zcash, under seal.” Home uses the approved dark signing hero and the selected account’s actual metadata. The Welcome/Home illustrations and seal app icon are user-approved final assets. The clickable wireframe predates this system; its route/state map is historical. Current actions, deliberate approval and request flow follow DESIGN.md; transaction admission follows CORE_TRANSACTION_CONTRACT.md.
 
 First-run Home leads with **Connect a wallet app**; the connected signing flow keeps **Scan request**. Account export and address verification remain deliberate tasks. Payment review follows Vizor's amount, recipient, message and fee rows, with verified signer-only facts separated as DESIGN.md specifies. TEX's historical connected funding-to-payment rail remains a separate lower-priority study.
 
@@ -110,7 +110,7 @@ Scan request opens the camera directly. After capture stops, Verifying request c
 
 | ID | Purpose and content | Actions | Back / cancel | States |
 | --- | --- | --- | --- | --- |
-| ONB-01 | Vizor Vault mark, Privacy / by default on two lines without a final period, ronin artwork; no subtitle | Create wallet / Restore wallet | None | Light, dark, large text, removal notice |
+| ONB-01 | Vizor Vault heading; Your Zcash, under seal. subtitle; approved dark seal scene | Create wallet / Restore wallet | None | Light, dark, large text, removal notice |
 | ONB-02 | Creation-only guidance: screen lock and staying offline; OS updates and private space in Details | Continue to device protection | ONB-01 | Native protection inspection may block setup |
 | ONB-03 | Measured key profile result; restore lands here only when its single probe cannot safely continue | Continue / Open screen lock settings, Check again | ONB-02 for creation, ONB-01 for restore fallback | StrongBox, TEE, iOS Keychain, unsupported |
 | VLT-01 | Selected setup intent and exact observed protection profile | Create wallet or Restore wallet; deliberate alternate intent | ONB-03 | Available profile, native busy, cancelled, failed |

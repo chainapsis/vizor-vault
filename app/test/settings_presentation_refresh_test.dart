@@ -223,7 +223,7 @@ void main() {
         setting == 'network' ? 'qr-auto-close-switch' : 'testnet-switch',
       );
       final tile = find.byKey(ownKey);
-      await tester.ensureVisible(tile);
+      await Scrollable.ensureVisible(tester.element(tile), alignment: 1);
       await tester.pumpAndSettle();
       final own = find.descendant(
         of: tile,

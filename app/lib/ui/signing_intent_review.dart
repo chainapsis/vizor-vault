@@ -185,7 +185,9 @@ class SigningIntentReview extends StatelessWidget {
                       ),
                     ] else
                       ReviewActionAmount(
-                        action: action,
+                        action: voting != null
+                            ? ScreenCopy.votingPower
+                            : action,
                         amountZat: amountZat,
                         uniformDenomination: true,
                         eyebrowStyle: text.bodySmall?.copyWith(
@@ -249,7 +251,9 @@ class SigningIntentReview extends StatelessWidget {
                       key: ValueKey('verified-value-output-summary-$index'),
                       identifier: VaultSemanticIds.reviewOutputSummary(index),
                       label: recipient.amountZat == null
-                          ? ScreenCopy.intentTo(recipient.type)
+                          ? voting != null
+                                ? ScreenCopy.delegationRecipientLabel
+                                : ScreenCopy.intentTo(recipient.type)
                           : ScreenCopy.amountSemantics(
                               recipients.length == 1
                                   ? ScreenCopy.toRecipient
@@ -261,7 +265,9 @@ class SigningIntentReview extends StatelessWidget {
                             ),
                       excludeSemantics: true,
                       child: Text(
-                        ScreenCopy.intentTo(recipient.type),
+                        voting != null
+                            ? ScreenCopy.delegationRecipientLabel
+                            : ScreenCopy.intentTo(recipient.type),
                         style: text.bodySmall?.copyWith(
                           color: context.secondaryText,
                           fontSize: 13,
@@ -306,7 +312,34 @@ class SigningIntentReview extends StatelessWidget {
             style: text.bodyMedium,
           ),
         const SizedBox(height: 10),
-        if (publicRecipient)
+        if (voting != null)
+          HazeSurface(
+            color: Theme.of(context).brightness == Brightness.dark
+                ? const Color(0xFF15382A)
+                : const Color(0xFFE3F6EB),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.check_circle_outline,
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF83D9AC)
+                      : const Color(0xFF005B35),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    ScreenCopy.noFundsSent,
+                    style: text.bodyMedium?.copyWith(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFF83D9AC)
+                          : const Color(0xFF005B35),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else if (publicRecipient)
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -336,12 +369,17 @@ class SigningIntentReview extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (voting != null)
+              if (voting != null) ...[
                 IntentSummaryRow(
                   label: ScreenCopy.votingRoundLabel,
                   value: voting.roundName,
-                )
-              else ...[
+                ),
+                const Divider(),
+                IntentSummaryRow(
+                  label: ScreenCopy.snapshotHeight,
+                  value: '${voting.snapshotHeight}',
+                ),
+              ] else ...[
                 for (final (index, recipient) in recipients.indexed)
                   IntentSummaryRow(
                     label: recipients.length > 1
@@ -370,6 +408,13 @@ class SigningIntentReview extends StatelessWidget {
             ],
           ),
         ),
+        if (voting != null) ...[
+          const SizedBox(height: 12),
+          Text(
+            ScreenCopy.snapshotAndRoundProvenance,
+            style: text.bodySmall?.copyWith(color: context.secondaryText),
+          ),
+        ],
         const SizedBox(height: 16),
         HazeSurface(
           padding: const EdgeInsets.symmetric(horizontal: 16),

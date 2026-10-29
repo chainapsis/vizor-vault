@@ -603,7 +603,7 @@ void main() {
     await value.flush();
     await _pumpFrames(tester);
     expect(value.controller.phase, RequestPhase.authorizing);
-    expect(find.text('Approve internal move'), findsOneWidget);
+    expect(find.text('Confirm with your screen lock'), findsOneWidget);
     expect(find.text('Approve payment'), findsNothing);
     expect(value.controller.review, same(frozen));
     finish.complete({
@@ -711,7 +711,7 @@ void main() {
                   find.byKey(const ValueKey('review-action-amount')),
                 )
                 .label,
-            'You send $exact ZEC',
+            'You send $exact ZEC\nFrom Account 0',
           );
           final number = tester
               .widget<RichText>(
@@ -916,7 +916,10 @@ void main() {
           tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
           'Slide to send $expected ZEC',
         );
-        expect(find.bySemanticsLabel('You send $expected ZEC'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('You send $expected ZEC\nFrom Account 0'),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
         await _closeController(tester, value.controller);
       },
@@ -1180,7 +1183,7 @@ void main() {
       tester
           .getSemantics(find.byKey(const ValueKey('review-action-amount')))
           .label,
-      'You move 142.22500001 ZEC',
+      'You move 142.22500001 ZEC\nFrom Account 0',
     );
     expect(find.text('Spending from'), findsNothing);
     await tester.ensureVisible(
@@ -1206,12 +1209,12 @@ void main() {
     expect(value.controller.phase, RequestPhase.authorizing);
     expect(value.controller.review, same(frozen));
     await tester.scrollUntilVisible(
-      find.text('Approve migration'),
+      find.text('Confirm with your screen lock'),
       240,
       scrollable: find.byType(Scrollable).first,
     );
     await _pumpFrames(tester);
-    expect(find.text('Approve migration'), findsOneWidget);
+    expect(find.text('Confirm with your screen lock'), findsOneWidget);
 
     finish.complete({
       'version': 1,

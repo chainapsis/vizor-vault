@@ -1,13 +1,13 @@
 import '../data/signer_network.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
+import 'copy/model_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'scroll_affordance.dart';
-import 'task_components.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
 
@@ -19,32 +19,64 @@ class WelcomeScreen extends StatelessWidget {
     this.onSettings,
     super.key,
   });
-
-  final VoidCallback onCreate;
-  final VoidCallback onRestore;
+  final VoidCallback onCreate, onRestore;
   final String? notice;
   final VoidCallback? onSettings;
 
   @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final largeText = MediaQuery.textScalerOf(context).scale(56) > 84;
-    return Semantics(
+  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
+    value: SystemUiOverlayStyle.light,
+    child: Semantics(
       identifier: VaultSemanticIds.screenWelcome,
       container: true,
       child: Scaffold(
+        backgroundColor: const Color(0xFF030303),
         body: Stack(
           children: [
-            Positioned.fill(
+            Positioned(
+              top: 76,
+              left: 0,
+              right: 0,
               child: ExcludeSemantics(
-                child: Opacity(
-                  opacity: largeText ? .16 : 1,
+                child: AspectRatio(
+                  aspectRatio: 864 / 1536,
                   child: Image.asset(
-                    dark
-                        ? 'assets/artwork/welcome-night.webp'
-                        : 'assets/artwork/welcome-paper.webp',
+                    'assets/artwork/welcome-seal.webp',
                     fit: BoxFit.cover,
-                    alignment: Alignment.bottomCenter,
+                  ),
+                ),
+              ),
+            ),
+            const Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: 200,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xD9030303), Color(0x00030303)],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              height: 250,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0x00030303), Color(0xFF030303)],
+                    ),
                   ),
                 ),
               ),
@@ -54,80 +86,140 @@ class WelcomeScreen extends StatelessWidget {
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 520),
                   child: ScrollAffordance(
-                    builder: (scroll) => CustomScrollView(
-                      controller: scroll,
-                      slivers: [
-                        SliverFillRemaining(
-                          hasScrollBody: false,
+                    fadeEnabled: false,
+                    builder: (scroll) => LayoutBuilder(
+                      builder: (context, bounds) => SingleChildScrollView(
+                        controller: scroll,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: bounds.maxHeight,
+                          ),
                           child: Padding(
-                            padding: const EdgeInsets.fromLTRB(24, 36, 24, 12),
+                            padding: const EdgeInsets.fromLTRB(16, 64, 16, 16),
                             child: Column(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                const _HazeSignature(),
-                                if (kSignerNetwork == 'testnet') ...[
-                                  const SizedBox(height: 12),
-                                  HazeScopeLine(
-                                    labels: [
-                                      signerNetworkState.signerNetworkLabel,
+                                Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Semantics(
+                                      header: true,
+                                      child: Text(
+                                        ScreenCopy.productName,
+                                        textAlign: TextAlign.center,
+                                        style: HazeType.brand.copyWith(
+                                          fontSize: 44,
+                                          height: 48 / 44,
+                                          letterSpacing: -.8,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    const Text(
+                                      ScreenCopy.yourZcashUnderSeal,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontFamily: 'Geist',
+                                        fontSize: 18,
+                                        height: 26 / 18,
+                                        color: Color(0xFFE0E0E0),
+                                      ),
+                                    ),
+                                    if (kSignerNetwork == 'testnet') ...[
+                                      const SizedBox(height: 12),
+                                      HazeScopeLine(
+                                        labels: [
+                                          signerNetworkState.signerNetworkLabel,
+                                        ],
+                                        cautionLabels: {
+                                          signerNetworkState.signerNetworkLabel,
+                                        },
+                                      ),
                                     ],
-                                    cautionLabels: {
-                                      signerNetworkState.signerNetworkLabel,
-                                    },
-                                  ),
-                                ],
-                                const SizedBox(height: 32),
-                                Semantics(
-                                  header: true,
-                                  label: ScreenCopy.privacyByDefault,
-                                  excludeSemantics: true,
-                                  child: Text(
-                                    ScreenCopy.privacyByDefaultStacked,
-                                    textAlign: TextAlign.center,
-                                    style: HazeType.brand.copyWith(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurface,
-                                    ),
-                                  ),
+                                    const SizedBox(height: 48),
+                                  ],
                                 ),
-                                const SizedBox(height: 96),
-                                const Spacer(),
-                                if (notice case final message?) ...[
-                                  HazeSurface(
-                                    child: Semantics(
-                                      liveRegion: true,
-                                      child: Text(message),
+                                Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (notice case final message?) ...[
+                                      HazeSurface(
+                                        child: Semantics(
+                                          liveRegion: true,
+                                          child: Text(message),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 16),
+                                    ],
+                                    SizedBox(
+                                      width: 272,
+                                      child: VaultIdentifiedSemantics(
+                                        identifier:
+                                            VaultSemanticIds.setupCreate,
+                                        child: FilledButton(
+                                          key: const ValueKey('welcome-create'),
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: const Color(
+                                              0xFFEDE3CC,
+                                            ),
+                                            foregroundColor: const Color(
+                                              0xFF1E1A16,
+                                            ),
+                                            minimumSize: const Size(272, 56),
+                                            textStyle: HazeType.action.copyWith(
+                                              fontFamily: HazeType.brandFamily,
+                                              fontSize: 19,
+                                              fontWeight: FontWeight.w400,
+                                            ),
+                                          ),
+                                          onPressed: onCreate,
+                                          child: const Text(
+                                            ScreenCopy.createWallet,
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                ],
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: HazeButton(
-                                    key: const ValueKey('welcome-create'),
-                                    onPressed: onCreate,
-                                    label: ScreenCopy.createWallet,
-                                    semanticsIdentifier:
-                                        VaultSemanticIds.setupCreate,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: HazeButton(
-                                    key: const ValueKey('welcome-restore'),
-                                    onPressed: onRestore,
-                                    kind: HazeButtonKind.secondary,
-                                    label: ScreenCopy.restoreWallet,
-                                    semanticsIdentifier:
-                                        VaultSemanticIds.setupRestore,
-                                  ),
+                                    const SizedBox(height: 12),
+                                    SizedBox(
+                                      width: 272,
+                                      child: VaultIdentifiedSemantics(
+                                        identifier:
+                                            VaultSemanticIds.setupRestore,
+                                        child: OutlinedButton(
+                                          key: const ValueKey(
+                                            'welcome-restore',
+                                          ),
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: const Color(
+                                              0xFFEDE3CC,
+                                            ),
+                                            side: const BorderSide(
+                                              color: Color(0x73EDE3CC),
+                                              width: 1.5,
+                                            ),
+                                            minimumSize: const Size(272, 56),
+                                            textStyle: HazeType.action.copyWith(
+                                              fontFamily: HazeType.brandFamily,
+                                              fontSize: 19,
+                                              fontWeight: FontWeight.w400,
+                                            ),
+                                          ),
+                                          onPressed: onRestore,
+                                          child: const Text(
+                                            ScreenCopy.restoreWallet,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -135,36 +227,24 @@ class WelcomeScreen extends StatelessWidget {
             ),
             if (onSettings != null)
               Positioned(
-                top: MediaQuery.paddingOf(context).top + 4,
-                right: 12,
-                width: 48,
-                height: 48,
+                top: MediaQuery.paddingOf(context).top,
+                right: 16,
+                width: 44,
+                height: 44,
                 child: VaultIdentifiedSemantics(
                   identifier: VaultSemanticIds.settingsEntry,
                   child: IconButton(
                     key: const ValueKey('welcome-settings'),
+                    color: Colors.white,
                     tooltip: ScreenCopy.settings,
                     onPressed: onSettings,
-                    icon: const Icon(Icons.settings_outlined),
+                    icon: const Icon(Icons.settings_outlined, size: 22),
                   ),
                 ),
               ),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _HazeSignature extends StatelessWidget {
-  const _HazeSignature();
-
-  @override
-  Widget build(BuildContext context) => const Center(
-    // Fixed logo size; it scales down only when the column is narrower.
-    child: FittedBox(
-      fit: BoxFit.scaleDown,
-      child: HazeLockup(size: HazeLockupSize.welcome),
     ),
   );
 }

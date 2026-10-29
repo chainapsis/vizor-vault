@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/camera_service.dart';
+import 'package:vault/data/one_time_address_verification_service.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/qr_lifetime.dart';
@@ -246,6 +247,17 @@ Map<String, dynamic> _round(Map<String, dynamic> source, _Case scenario) {
   return result;
 }
 
+final class _PublicVerificationPreference
+    implements OneTimeAddressVerificationService {
+  @override
+  Future<OneTimeAddressVerificationPreference> read() async =>
+      const OneTimeAddressVerificationPreference(enabled: false);
+  @override
+  Future<OneTimeAddressVerificationPreference> set({
+    required bool enabled,
+  }) async => throw StateError('Capture does not change preferences');
+}
+
 class _Rig {
   _Rig(this.scenario, {bool countdown = false, this.displayAlias}) {
     service = RecordingSharedSpendService(
@@ -301,6 +313,7 @@ class _Rig {
     app = AppController(
       signer,
       initialStage: AppStage.shell,
+      oneTimeAddressVerificationService: _PublicVerificationPreference(),
       vaultService: MemoryVaultService(
         state: VaultState.locked,
         profile: 'android-strongbox',
@@ -839,6 +852,29 @@ void main() {
         'review',
         note: 'Additional approved local-alias rendering example; same frozen request, display-only public alias, no storage or identity claim. Full alias and Account 0 remain in the existing details sheet.',
       );
+      await rig.dispose(tester);
+    });
+
+    testWidgets('pilot ordinary-signing ${view.field}', (tester) async {
+      _viewport(tester, view);
+      final rig = _Rig(_cases.first);
+      await rig.mount(tester, view);
+      rig.service.emitScanReady(rig.app.requests.operationId!);
+      await _pump(tester);
+      await rig.review(tester);
+      final signing = rig.app.requests.approve();
+      await _pump(tester);
+      expect(rig.app.requests.phase, RequestPhase.authorizing);
+      await _capture(
+        tester,
+        rig,
+        view,
+        'ordinary-signing',
+        'authorizing / signing',
+        note: 'Existing native-shaped finish RPC is pending; no OS credential UI or native execution.',
+      );
+      rig.approval.complete();
+      await signing;
       await rig.dispose(tester);
     });
 

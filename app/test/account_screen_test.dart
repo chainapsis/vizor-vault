@@ -288,7 +288,7 @@ void main() {
           );
           expect(find.text('Unified full viewing key'), findsNothing);
           expect(find.byType(CheckboxListTile), findsNothing);
-          expect(find.byTooltip('Close account QR'), findsNothing);
+          expect(find.byTooltip('Close account QR'), findsOneWidget);
           final reveal = find.byType(SlideToApprove);
           expect(reveal.hitTestable(), findsOneWidget);
           expect(account.reveals, isEmpty);
@@ -362,7 +362,7 @@ void main() {
             findsOneWidget,
           );
           expect(find.text('Viewing key · shielded account'), findsNothing);
-          await tester.scrollUntilVisible(find.text('Hide account QR'), 200);
+          await tester.scrollUntilVisible(find.text('Done'), 200);
           await tester.tap(
             find.bySemanticsIdentifier(VaultSemanticIds.accountExportHide),
           );

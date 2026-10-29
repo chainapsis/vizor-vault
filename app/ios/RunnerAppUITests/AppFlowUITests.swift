@@ -3337,13 +3337,13 @@ final class AppFlowUITests: XCTestCase {
   }
 
   func testWelcomeEntryCopy() {
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     XCTAssertTrue(element("Create wallet").exists)
     XCTAssertTrue(element("Restore wallet").exists)
   }
 
   func testRuntimeNetworkWalletSwitching() throws {
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     tap(identifier: "vault.settings.entry")
     let toggle = app.switches["vault.settings.network.testnet"]
     XCTAssertTrue(toggle.waitForExistence(timeout: 10))
@@ -3459,7 +3459,7 @@ final class AppFlowUITests: XCTestCase {
       ProcessInfo.processInfo.environment["VAULT_EXPECTED_SOURCE_REVISION"]
     )
     XCTAssertNotNil(revision.range(of: "^[0-9a-f]{40}$", options: .regularExpression))
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     // Restore the known public mnemonic without entering create preparation.
     restoreFixture(captureDesign: true)
     return revision
@@ -3784,7 +3784,7 @@ final class AppFlowUITests: XCTestCase {
   // Public-fixture semantic audit only. Do not call restoreFixture: that helper
   // deliberately retains a word-grid screenshot, which this lane forbids.
   func testPassphraseWalletNativeFlowAccessibilityBaseline() throws {
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     tap(identifier: "vault.setup.restore")
     let input = element(identifier: "vault.native.recovery.word_input")
     XCTAssertTrue(input.waitForExistence(timeout: 10))
@@ -4024,7 +4024,7 @@ final class AppFlowUITests: XCTestCase {
   private func runNativeRecoveryAccountAddressPhraseAndRetirement(
     includeExpandedSigning: Bool
   ) throws {
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     recordDesignScreen("haze-welcome.png")
     restoreFixture(captureDesign: true, exerciseEditReturn: true)
     if !includeExpandedSigning {
@@ -4225,7 +4225,7 @@ final class AppFlowUITests: XCTestCase {
   func testSuccessfulCreationModeRestartAndRestore() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     tap(identifier: "vault.setup.create")
     tap(identifier: "vault.setup.check_protection"); tap(identifier: "vault.setup.check_protection")
     wait("Create wallet"); tap(identifier: "vault.setup.create")
@@ -4256,7 +4256,7 @@ final class AppFlowUITests: XCTestCase {
     launchOnFixtureNetwork()
     authenticate("Allow")
     waitForLockedHome()
-    XCTAssertFalse(element("Privacy by default").exists)
+    XCTAssertFalse(element("Vizor Vault").exists)
     let restartedQrFrames = captureCreationModeAccount("restarted")
 
     // Remove the generated fixture, then restore the accepted public account
@@ -4290,7 +4290,7 @@ final class AppFlowUITests: XCTestCase {
   func testSuccessfulDiceCreationWithPublicUIAdapter() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     tap(identifier: "vault.setup.create")
     tap(identifier: "vault.setup.check_protection"); tap(identifier: "vault.setup.check_protection")
     tap(identifier: "vault.setup.other_options"); reveal("Create with physical dice"); tap(identifier: "vault.setup.create_with_dice")
@@ -4421,7 +4421,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func restorePublicFixtureForPassphraseTest() {
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Privacy by default")
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     restoreFixture()
   }
 

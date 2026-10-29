@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 
 import 'haze_components.dart';
+import 'design_tokens.dart';
+import 'scroll_affordance.dart';
 import 'copy/screen_copy.dart';
 import 'slide_to_approve.dart';
 import 'task_components.dart';
+
+enum RevealConsentPresentation { viewingAccess, recoveryWords }
 
 /// Shares the deliberate reveal gesture without owning keys or authentication.
 class RevealConsent extends StatefulWidget {
@@ -12,6 +16,8 @@ class RevealConsent extends StatefulWidget {
     required this.title,
     required this.heading,
     this.description,
+    this.presentation = RevealConsentPresentation.viewingAccess,
+    this.accountFacts,
     required this.warning,
     required this.scopeLabels,
     this.cautionLabels = const {},
@@ -33,6 +39,8 @@ class RevealConsent extends StatefulWidget {
   });
 
   final String title, heading, warning, binding;
+  final RevealConsentPresentation presentation;
+  final Widget? accountFacts;
   final String? description;
   final List<String> scopeLabels;
   final Set<String> cautionLabels;
@@ -69,52 +77,25 @@ class _RevealConsentState extends State<RevealConsent> {
     identifier: widget.screenSemanticsIdentifier,
     container: true,
     child: Scaffold(
-      appBar: hazeAppBar(context, title: Text(widget.title)),
-      body: SafeArea(
-        child: HazePage(
-          child:
-              widget.body ??
-              HazeShortStatusLayout(
-                child: Column(
-                  key: const ValueKey('reveal-consent-content'),
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      widget.heading,
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
-                    const SizedBox(height: 12),
-                    HazeScopeLine(
-                      labels: widget.scopeLabels,
-                      cautionLabels: widget.cautionLabels,
-                    ),
-                    const SizedBox(height: 12),
-                    if (widget.description case final description?) ...[
-                      Text(description),
-                      const SizedBox(height: 20),
-                    ],
-                    HazeNotice(
-                      tone: HazeNoticeTone.caution,
-                      title: widget.warning,
-                    ),
-                    const SizedBox(height: 12),
-                    HazeDetailsRow(
-                      label: ScreenCopy.details,
-                      semanticsIdentifier: widget.detailsSemanticsIdentifier,
-                      child: widget.details,
-                    ),
-                    if (widget.status case final status?) ...[
-                      const SizedBox(height: 12),
-                      status,
-                    ],
-                    ?widget.supportDetails,
-                  ],
-                ),
-              ),
+      appBar: hazeAppBar(
+        context,
+        title: Text(
+          widget.presentation == RevealConsentPresentation.recoveryWords
+              ? ScreenCopy.settings
+              : widget.title,
+          style: widget.presentation == RevealConsentPresentation.recoveryWords
+              ? Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 15)
+              : null,
+        ),
+        trailing: HazeCloseButton(
+          onPressed: widget.onCancel,
+          label: widget.cancelLabel,
+          identifier: widget.cancelSemanticsIdentifier ?? 'vault.action.close',
         ),
       ),
+      body: SafeArea(child: HazePage(child: widget.body ?? _content(context))),
       bottomNavigationBar: ReviewApprovalDock(
+        showCancel: false,
         binding: '${widget.binding}-$_attempt',
         label: widget.label,
         compactLabel: widget.compactLabel,
@@ -128,4 +109,76 @@ class _RevealConsentState extends State<RevealConsent> {
       ),
     ),
   );
+  Widget _content(BuildContext context) {
+    final words =
+        widget.presentation == RevealConsentPresentation.recoveryWords;
+    final content = Column(
+      key: const ValueKey('reveal-consent-content'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (words) ...[
+          Center(
+            child: Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Theme.of(context).colorScheme.surface,
+              ),
+              child: const Icon(Icons.key_outlined, size: 28),
+            ),
+          ),
+          const SizedBox(height: 24),
+        ],
+        Text(
+          widget.heading,
+          textAlign: words ? TextAlign.center : TextAlign.start,
+          style: HazeType.status.copyWith(
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
+        ),
+        const SizedBox(height: 16),
+        if (widget.description case final description?) ...[
+          Text(description, style: Theme.of(context).textTheme.bodyLarge),
+          const SizedBox(height: 24),
+        ],
+        if (words)
+          Text(
+            widget.warning,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyLarge,
+          )
+        else ...[
+          widget.accountFacts ??
+              HazeScopeLine(
+                labels: widget.scopeLabels,
+                cautionLabels: widget.cautionLabels,
+              ),
+          const SizedBox(height: 16),
+          HazeNotice(tone: HazeNoticeTone.caution, title: widget.warning),
+        ],
+        const SizedBox(height: 20),
+        HazeSurface(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: HazeDetailsRow(
+            label: ScreenCopy.details,
+            semanticsIdentifier: widget.detailsSemanticsIdentifier,
+            child: widget.details,
+          ),
+        ),
+        if (widget.status case final status?) ...[
+          const SizedBox(height: 12),
+          status,
+        ],
+        ?widget.supportDetails,
+      ],
+    );
+    return words
+        ? HazeShortStatusLayout(child: content)
+        : ScrollAffordance(
+            builder: (scroll) =>
+                SingleChildScrollView(controller: scroll, child: content),
+          );
+  }
 }

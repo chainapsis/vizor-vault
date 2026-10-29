@@ -60,19 +60,26 @@ class HazeCloseButton extends StatelessWidget {
     padding: const EdgeInsets.only(right: 16),
     child: VaultIdentifiedSemantics(
       identifier: identifier,
-      child: SizedBox.square(
-        dimension: 44,
-        child: IconButton(
-          tooltip: label,
-          onPressed: onPressed,
-          icon: const Icon(Icons.close_rounded, size: 20),
-          style: IconButton.styleFrom(
-            padding: EdgeInsets.zero,
-            minimumSize: const Size.square(44),
-            maximumSize: const Size.square(44),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            backgroundColor: Theme.of(context).colorScheme.surface,
-            side: BorderSide(color: Theme.of(context).dividerColor),
+      child: Semantics(
+        label: label,
+        button: true,
+        enabled: onPressed != null,
+        onTap: onPressed,
+        excludeSemantics: true,
+        child: SizedBox.square(
+          dimension: 44,
+          child: IconButton(
+            tooltip: label,
+            onPressed: onPressed,
+            icon: const Icon(Icons.close_rounded, size: 20),
+            style: IconButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size.square(44),
+              maximumSize: const Size.square(44),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: Theme.of(context).colorScheme.surface,
+              side: BorderSide(color: Theme.of(context).dividerColor),
+            ),
           ),
         ),
       ),
@@ -110,35 +117,33 @@ class HazePage extends StatelessWidget {
 class HazeSurface extends StatelessWidget {
   const HazeSurface({
     required this.child,
+    this.color,
     this.padding = const EdgeInsets.all(HazeSpacing.lg),
     super.key,
   });
   final Widget child;
+  final Color? color;
   final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) => Material(
-    color: Theme.of(context).colorScheme.surface,
+    color: color ?? Theme.of(context).colorScheme.surface,
     borderRadius: BorderRadius.circular(HazeRadii.surface),
     child: Padding(padding: padding, child: child),
   );
 }
 
-/// The selected ronin study reconstructed as a scalable monochrome mark.
-class HazeRoninMark extends StatelessWidget {
-  const HazeRoninMark({this.size = 40, this.color, super.key});
+/// Approved seal artwork, decorative within an explicitly named surface.
+class HazeBrandMark extends StatelessWidget {
+  const HazeBrandMark({this.size = 40, super.key});
   final double size;
-  final Color? color;
-
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
-    child: SizedBox.square(
-      dimension: size,
-      child: CustomPaint(
-        painter: _RoninPainter(
-          color ?? Theme.of(context).colorScheme.onSurface,
-        ),
-      ),
+    child: Image.asset(
+      'assets/marks/vault-seal.webp',
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
     ),
   );
 }
@@ -643,7 +648,7 @@ class HazeLockup extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          HazeRoninMark(size: header ? 26 : 46),
+          HazeBrandMark(size: header ? 26 : 46),
           SizedBox(width: header ? 8 : 12),
           Text.rich(
             TextSpan(

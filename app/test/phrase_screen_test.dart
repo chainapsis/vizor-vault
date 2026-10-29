@@ -90,17 +90,16 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
-          expect(find.text('View in private'), findsOneWidget);
-          expect(find.text('Passphrase wallet (Account 0)'), findsOneWidget);
+          expect(find.text('Recovery words'), findsOneWidget);
+          expect(find.text('Passphrase wallet (Account 0)'), findsNothing);
           expect(find.byType(HazeShortStatusLayout), findsOneWidget);
-          final inset = width < 360 ? 20.0 : 24.0;
-          for (final edge in ['View in private', 'Recovery words']) {
-            expect(
-              tester.getTopLeft(find.text(edge)).dx,
-              closeTo(inset, 1),
-              reason: '$edge starts on the shared page inset',
-            );
-          }
+          expect(find.byType(CheckboxListTile), findsNothing);
+          expect(find.text('No one can see your screen'), findsNothing);
+          expect(find.text('Your paper backup is ready'), findsNothing);
+          expect(
+            tester.widget<Text>(find.text('Recovery words')).textAlign,
+            TextAlign.center,
+          );
           expect(find.text('abandon'), findsNothing);
           expect(find.byType(EditableText), findsNothing);
           final boundary =
@@ -121,7 +120,7 @@ void main() {
           });
         }
         expect(find.byType(CheckboxListTile), findsNothing);
-        expect(find.byTooltip('Close phrase viewing'), findsNothing);
+        expect(find.byTooltip('Close phrase viewing'), findsOneWidget);
         final slide = find.byType(SlideToApprove);
         expect(slide.hitTestable(), findsOneWidget);
         expect(phrase.launches, isEmpty);

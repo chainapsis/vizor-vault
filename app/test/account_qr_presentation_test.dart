@@ -185,9 +185,9 @@ void main() {
         find.textContaining('created on this phone in 2026-10'),
         findsOneWidget,
       );
-      expect(find.text('Hide account QR'), findsOneWidget);
-      expect(find.byTooltip('Close account QR'), findsNothing);
-      expect(tester.widget<AppBar>(find.byType(AppBar)).actions, isNull);
+      expect(find.text('Done'), findsOneWidget);
+      expect(find.byTooltip('Close account QR'), findsOneWidget);
+      expect(tester.widget<AppBar>(find.byType(AppBar)).actions, isNotNull);
       final display = rig.app.accountDisplay!;
       await tester.tap(vaultControl(VaultSemanticIds.accountExportHide));
       expect(rig.app.accountDisplayId, isNull);

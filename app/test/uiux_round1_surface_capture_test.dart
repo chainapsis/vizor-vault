@@ -38,8 +38,13 @@ import 'package:vault/ui/vault_problem.dart' show RecoveryTopic;
 import 'package:vault/ui/welcome_screen.dart';
 
 import 'support/custody_fakes.dart';
+import 'support/connection_state_fake.dart';
+
+import 'package:vault/ui/connection_state_controller.dart';
+
 import 'support/address_fakes.dart';
 import 'support/uiux_round1_capture.dart';
+import 'support/design_capture.dart' show precacheVisibleImages;
 import 'support/linked_tex_fixtures.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/phrase_fakes.dart';
@@ -71,14 +76,14 @@ final _captureFilter = _captureFilterValue
 
 const _phoneViewports = <CaptureViewport>[
   (
-    name: '375x812-light',
-    size: Size(375, 812),
+    name: '390x844-light',
+    size: Size(390, 844),
     textScale: 1,
     brightness: Brightness.light,
   ),
   (
-    name: '375x812-dark',
-    size: Size(375, 812),
+    name: '390x844-dark',
+    size: Size(390, 844),
     textScale: 1,
     brightness: Brightness.dark,
   ),
@@ -86,14 +91,14 @@ const _phoneViewports = <CaptureViewport>[
 
 const _denseViewports = <CaptureViewport>[
   (
-    name: '320x568-200-light',
-    size: Size(320, 568),
+    name: '320x740-200-light',
+    size: Size(320, 740),
     textScale: 2,
     brightness: Brightness.light,
   ),
   (
-    name: '320x568-200-dark',
-    size: Size(320, 568),
+    name: '320x740-200-dark',
+    size: Size(320, 740),
     textScale: 2,
     brightness: Brightness.dark,
   ),
@@ -135,6 +140,9 @@ Future<Object?> _catalogMetadataCall(MethodCall call) async {
       'build': '2026102031',
       'supportedNetworkUpgrade': 'public upgrade',
     };
+  }
+  if (call.method == 'oneTimeAddressVerificationRead') {
+    return {'version': 1, 'enabled': false};
   }
   if (call.method == 'qrAutoCloseRead') {
     return {
@@ -546,6 +554,8 @@ void main() {
       } else {
         await tester.pump(const Duration(milliseconds: 200));
       }
+      await precacheVisibleImages(tester);
+      await tester.pump();
       await afterPump?.call();
       _assertExpectedCatalogState(tester, id);
       Future<String> snapshot(String scenario) async {
@@ -666,7 +676,14 @@ void main() {
           app.dispose();
           signer.dispose();
         });
-        return _frame(viewport, boundary, ProductShell(controller: app));
+        final connections = ConnectionStateController(ConnectionFake());
+        connections.onLifecycle(AppLifecycleState.resumed);
+        addTearDown(connections.dispose);
+        return _frame(
+          viewport,
+          boundary,
+          ProductShell(controller: app, connectionState: connections),
+        );
       });
       for (final unsupported in const [false, true]) {
         await capture(
@@ -1433,8 +1450,8 @@ void main() {
           {
             '375x812-light',
             '375x812-dark',
-            '320x568-200-light',
-            '320x568-200-dark',
+            '320x740-200-light',
+            '320x740-200-dark',
           },
           reason: id,
         );
@@ -1451,6 +1468,9 @@ void main() {
       String note, {
       String? renderId,
     }) {
+      if (_captureFilter.isNotEmpty && !rendered.containsKey(renderId ?? id)) {
+        return {'excluded': true};
+      }
       final files = rendered[renderId ?? id]!;
       final entry = _entry(
         flow: flow,
@@ -1459,10 +1479,10 @@ void main() {
         state: state,
         title: title,
         note: note,
-        light: files['375x812-light'],
-        dark: files['375x812-dark'],
-        denseLight: files['320x568-200-light'],
-        denseDark: files['320x568-200-dark'],
+        light: files['390x844-light'],
+        dark: files['390x844-dark'],
+        denseLight: files['320x740-200-light'],
+        denseDark: files['320x740-200-dark'],
       );
       if (files['details_sheets'] case final details?) {
         entry['details_sheets'] = details;
@@ -1503,7 +1523,7 @@ void main() {
         1,
         'first-run-welcome',
         'ready',
-        'Privacy by default',
+        'Vizor Vault',
         'Cold empty launch; create or restore a wallet.',
       ),
       shown(
@@ -1551,7 +1571,7 @@ void main() {
         7,
         'first-run-welcome',
         'choice',
-        'Privacy by default',
+        'Vizor Vault',
         'The Welcome surface is the product choice screen for create or restore.',
       ),
       absent(
@@ -1867,7 +1887,7 @@ void main() {
         16,
         'remove-complete',
         'removed',
-        'Privacy by default',
+        'Vizor Vault',
         'Removal completed; return to first run.',
       ),
       shown(
@@ -2354,6 +2374,13 @@ void main() {
       ),
     ];
 
+    if (_captureFilter.isNotEmpty) {
+      entries.removeWhere(
+        (entry) =>
+            entry['excluded'] == true ||
+            !_captureFilter.contains(entry['screen_id']),
+      );
+    }
     final counts = <String, Map<String, int>>{};
     for (final entry in entries) {
       final flow = entry['flow']! as String;
@@ -2369,7 +2396,7 @@ void main() {
     );
     final manifest = const JsonEncoder.withIndent('  ').convert({
       'schema': 'vizor-vault.screen-catalog.v1',
-      'generated': '2026-10-25',
+      'generated': '2026-10-29',
       'source_revision': const String.fromEnvironment(
         'VAULT_CAPTURE_SOURCE_REVISION',
         defaultValue: 'working-tree',
@@ -2394,7 +2421,14 @@ void main() {
     });
     output.createSync(recursive: true);
     File('${output.path}/manifest.json').writeAsStringSync('$manifest\n');
-    expect(entries.map((entry) => entry['flow']).toSet(), hasLength(13));
+    if (_captureFilter.isEmpty) {
+      expect(entries.map((entry) => entry['flow']).toSet(), hasLength(13));
+    } else {
+      expect(
+        entries.map((entry) => entry['screen_id']).toSet(),
+        _captureFilter,
+      );
+    }
     expect(
       entries.every(
         (entry) =>

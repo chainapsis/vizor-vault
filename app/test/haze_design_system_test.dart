@@ -128,13 +128,12 @@ void main() {
     expect(
       manifest.listAssets(),
       containsAll([
-        'assets/artwork/welcome-paper.webp',
-        'assets/artwork/welcome-night.webp',
+        'assets/artwork/welcome-seal.webp',
+        'assets/artwork/home-ink.webp',
+        'assets/marks/vault-seal.webp',
       ]),
     );
-    final font = await rootBundle.load(
-      'assets/fonts/Newsreader72pt-Regular.ttf',
-    );
+    final font = await rootBundle.load('assets/fonts/YoungSerif-Regular.ttf');
     expect(font.getUint32(0), 0x00010000);
   });
 
@@ -159,7 +158,7 @@ void main() {
               child: SingleChildScrollView(
                 child: Column(
                   children: [
-                    const HazeRoninMark(size: 40),
+                    const HazeBrandMark(size: 40),
                     const Text('Review a request', style: HazeType.task),
                     const SizedBox(height: 360),
                     FilledButton(

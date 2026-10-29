@@ -335,12 +335,12 @@ class _SlideToApproveState extends State<SlideToApprove>
     final fill = switch (widget.tone) {
       ApprovalTone.signing => scheme.primary,
       ApprovalTone.neutral => scheme.primary,
-      ApprovalTone.destructive => scheme.error,
+      ApprovalTone.destructive => const Color(0xFF772E89),
     };
     final onFill = switch (widget.tone) {
       ApprovalTone.signing => scheme.onPrimary,
       ApprovalTone.neutral => scheme.onPrimary,
-      ApprovalTone.destructive => scheme.onError,
+      ApprovalTone.destructive => Colors.white,
     };
     return Semantics(
       identifier: widget.semanticsIdentifier,
@@ -384,7 +384,9 @@ class _SlideToApproveState extends State<SlideToApprove>
                         child: DecoratedBox(
                           key: const ValueKey('slide-to-approve-control'),
                           decoration: BoxDecoration(
-                            color: scheme.primary,
+                            color: widget.tone == ApprovalTone.destructive
+                                ? fill
+                                : scheme.primary,
                             borderRadius: BorderRadius.circular(
                               HazeRadii.approval,
                             ),
@@ -450,7 +452,9 @@ class _SlideToApproveState extends State<SlideToApprove>
                                     ),
                                     _label(
                                       context,
-                                      scheme.onPrimary,
+                                      widget.tone == ApprovalTone.destructive
+                                          ? Colors.white
+                                          : scheme.onPrimary,
                                       _knobDiameter,
                                       key: const ValueKey(
                                         'slide-to-approve-label',
@@ -472,14 +476,22 @@ class _SlideToApproveState extends State<SlideToApprove>
                                           'slide-to-approve-knob',
                                         ),
                                         decoration: BoxDecoration(
-                                          color: scheme.onPrimary,
+                                          color:
+                                              widget.tone ==
+                                                  ApprovalTone.destructive
+                                              ? const Color(0xFFF6ECF9)
+                                              : scheme.onPrimary,
                                           shape: BoxShape.circle,
                                         ),
                                         child: SizedBox.square(
                                           dimension: _knobDiameter,
                                           child: Icon(
                                             Icons.arrow_forward_rounded,
-                                            color: scheme.primary,
+                                            color:
+                                                widget.tone ==
+                                                    ApprovalTone.destructive
+                                                ? fill
+                                                : scheme.primary,
                                           ),
                                         ),
                                       ),
@@ -514,6 +526,7 @@ class ReviewApprovalDock extends StatelessWidget {
     this.showCancel = true,
     this.summary,
     this.progressLabel,
+    this.progressDescription,
     this.onProgressChanged,
     this.label = ScreenCopy.slideToSign,
     this.compactLabel,
@@ -529,7 +542,7 @@ class ReviewApprovalDock extends StatelessWidget {
   final bool enabled;
   final bool showCancel;
   final Widget? summary;
-  final String? progressLabel;
+  final String? progressLabel, progressDescription;
   final String label;
   final String? compactLabel;
   final String cancelLabel;
@@ -572,34 +585,37 @@ class ReviewApprovalDock extends StatelessWidget {
             onProgressChanged: onProgressChanged,
             semanticsIdentifier: approvalSemanticsIdentifier,
           )
-        : LayoutBuilder(
-            builder: (context, bounds) => SizedBox(
-              height: math.max(
-                _approvalTrackHeight(
-                  context,
-                  bounds.maxWidth,
-                  _approvalVisibleLabel(context, label, compactLabel),
-                ),
-                _approvalLabelHeight(context, bounds.maxWidth, progressLabel!) +
-                    HazeSpacing.xxs +
-                    6,
-              ),
-              child: Semantics(
-                key: const ValueKey('review-approval-progress'),
-                liveRegion: true,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(progressLabel!, style: HazeType.action),
-                    const SizedBox(height: HazeSpacing.xxs),
-                    LinearProgressIndicator(
-                      minHeight: 6,
-                      borderRadius: BorderRadius.circular(HazeRadii.progress),
-                      color: context.seal,
+        : Container(
+            key: const ValueKey('review-approval-progress'),
+            constraints: const BoxConstraints(minHeight: 56),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.primary,
+              borderRadius: BorderRadius.circular(HazeRadii.approval),
+            ),
+            child: Semantics(
+              liveRegion: true,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Theme.of(context).colorScheme.onPrimary,
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      progressLabel!,
+                      textAlign: TextAlign.center,
+                      style: HazeType.action.copyWith(
+                        color: Theme.of(context).colorScheme.onPrimary,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           );
@@ -625,6 +641,15 @@ class ReviewApprovalDock extends StatelessWidget {
               Expanded(child: approval),
             ],
           ),
+          if (progressLabel != null && progressDescription != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              progressDescription!,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: context.secondaryText),
+            ),
+          ],
         ],
       ),
     );

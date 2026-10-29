@@ -39,6 +39,21 @@ class AccountScreen extends StatelessWidget {
       return RevealConsent(
         title: ScreenCopy.connectWalletApp,
         heading: ScreenCopy.shareViewingAccess,
+        accountFacts: HazeSurface(
+          child: Column(
+            children: [
+              HazeFactRow(
+                label: ScreenCopy.accountLabel,
+                value: controller.accountDisplayName.signingLabel,
+              ),
+              const Divider(height: 24),
+              HazeFactRow(
+                label: ScreenCopy.networkLabel,
+                value: signerNetworkState.signerNetworkLabel,
+              ),
+            ],
+          ),
+        ),
         description: ScreenCopy.viewingAccessDescription,
         warning: ScreenCopy.viewingAccessWarning,
         scopeLabels: [
@@ -77,17 +92,11 @@ class AccountScreen extends StatelessWidget {
         detailsSemanticsIdentifier: VaultSemanticIds.reviewDetails,
       );
     }
-    final qrFirst =
-        MediaQuery.textScalerOf(context).scale(14) >= 14 * 1.3 ||
-        MediaQuery.sizeOf(context).height < 640;
-    final scope = HazeScopeLine(
-      labels: [
-        controller.accountDisplayName.signingLabel,
-        signerNetworkState.signerNetworkLabel,
-      ],
-      cautionLabels: {
-        if (kSignerNetwork == 'testnet') signerNetworkState.signerNetworkLabel,
-      },
+    final scope = Text(
+      '${controller.accountDisplayName.signingLabel} · ${signerNetworkState.signerNetworkLabel}',
+      textAlign: TextAlign.center,
+      style: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: context.secondaryText),
     );
     return Semantics(
       identifier: VaultSemanticIds.screenAccountQr,
@@ -96,6 +105,11 @@ class AccountScreen extends StatelessWidget {
         appBar: hazeAppBar(
           context,
           title: const Text(ScreenCopy.connectWalletApp),
+          trailing: HazeCloseButton(
+            onPressed: controller.closeAccountReveal,
+            label: ScreenCopy.closeAccountQr,
+            identifier: VaultSemanticIds.actionClose,
+          ),
         ),
         body: SafeArea(
           child: HazePage(
@@ -112,12 +126,16 @@ class AccountScreen extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (!qrFirst) ...[scope, const SizedBox(height: 12)],
+                        const Text(
+                          ScreenCopy.accountQrScanInstruction,
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 24),
                         Center(
                           child: ConstrainedBox(
                             constraints: BoxConstraints(
                               maxWidth: bodyBounds.maxHeight
-                                  .clamp(0.0, 360.0)
+                                  .clamp(0.0, 300.0)
                                   .toDouble(),
                             ),
                             child: displayId == null
@@ -138,7 +156,7 @@ class AccountScreen extends StatelessWidget {
                                       preparing: true,
                                       semanticsIdentifierForPosition:
                                           VaultSemanticIds.qrAccountFrame,
-                                      maxSide: 280,
+                                      maxSide: 300,
                                       showControls: display.frameCount > 1,
                                     ),
                                     onUnavailable: (_) {
@@ -157,7 +175,7 @@ class AccountScreen extends StatelessWidget {
                                       frames: display.frames,
                                       isClosed: () => display.isClosed,
                                       label: ScreenCopy.accountQr,
-                                      maxSide: 280,
+                                      maxSide: 300,
                                       showControls: display.frameCount > 1,
                                       semanticsIdentifierForPosition:
                                           VaultSemanticIds.qrAccountFrame,
@@ -166,7 +184,8 @@ class AccountScreen extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 12),
-                        if (qrFirst) ...[scope, const SizedBox(height: 12)],
+                        scope,
+                        const SizedBox(height: 20),
                         _AccountAside(
                           icon: Icons.info_outline,
                           text: _birthdayGuidance(controller.setupMetadata),
@@ -188,7 +207,7 @@ class AccountScreen extends StatelessWidget {
           key: const ValueKey('account-primary-action-dock'),
           child: HazeButton(
             onPressed: controller.closeAccountReveal,
-            label: ScreenCopy.hideAccountQr,
+            label: ScreenCopy.done,
             semanticsIdentifier: VaultSemanticIds.accountExportHide,
           ),
         ),

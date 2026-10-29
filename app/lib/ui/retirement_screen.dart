@@ -8,12 +8,12 @@ import 'copy/app_messages.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'haze_components.dart';
+import 'design_tokens.dart';
 import 'slide_to_approve.dart';
 import 'task_components.dart';
 import 'vault_problem.dart';
 import 'vault_problem_details.dart';
 import 'vault_semantic_ids.dart';
-import 'vault_identified_semantics.dart';
 
 class RetirementScreen extends StatefulWidget {
   const RetirementScreen({
@@ -52,22 +52,23 @@ class _RetirementScreenState extends State<RetirementScreen> {
       identifier: VaultSemanticIds.screenRetirement,
       container: true,
       child: Scaffold(
-        appBar: controller.canLaunchRetirement
-            ? null
-            : hazeAppBar(
-                context,
-                title: const Text(ScreenCopy.removeWallet),
-                trailing: controller.canLaunchRetirement
-                    ? null
-                    : VaultIdentifiedSemantics(
-                        identifier: VaultSemanticIds.actionClose,
-                        child: IconButton(
-                          tooltip: ScreenCopy.close,
-                          onPressed: controller.closeRetirement,
-                          icon: const Icon(Icons.close),
-                        ),
-                      ),
-              ),
+        appBar: hazeAppBar(
+          context,
+          title: Text(
+            ScreenCopy.settings,
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(fontSize: 15),
+          ),
+          trailing: HazeCloseButton(
+            onPressed: controller.closeRetirement,
+            label: controller.canLaunchRetirement
+                ? ScreenCopy.keepWallet
+                : ScreenCopy.close,
+            identifier: controller.canLaunchRetirement
+                ? VaultSemanticIds.retirementKeep
+                : VaultSemanticIds.actionClose,
+          ),
+        ),
         body: SafeArea(
           child: HazePage(
             child: HazeShortStatusLayout(
@@ -76,27 +77,55 @@ class _RetirementScreenState extends State<RetirementScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Center(
+                    child: Container(
+                      width: 64,
+                      height: 64,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Theme.of(context).colorScheme.surface,
+                      ),
+                      child: const Icon(
+                        Icons.delete_outline,
+                        size: 28,
+                        color: Color(0xFF772E89),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
                   Text(
                     title,
-                    style: Theme.of(context).textTheme.headlineMedium,
+                    textAlign: TextAlign.center,
+                    style: HazeType.status.copyWith(
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
                   ),
                   const SizedBox(height: 16),
-                  Text(description),
+                  Text(
+                    description,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyLarge,
+                  ),
                   if (!controller.retirementBusy) ...[
                     const SizedBox(height: 20),
-                    const HazeNotice(
-                      tone: HazeNoticeTone.caution,
-                      title: ScreenCopy.confirmRecoveryWordsFirst,
-                    ),
-                    const SizedBox(height: 12),
-                    HazeSettingsRow(
-                      label: ScreenCopy.exposedWordsMoveFunds,
-                      semanticsIdentifier: VaultSemanticIds.recoveryExposure,
-                      onTap: controller.canOpenRecoveryGuide
-                          ? () => controller.openRecoveryGuide(
-                              topic: RecoveryTopic.phraseExposure,
-                            )
-                          : null,
+                    HazeSurface(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(ScreenCopy.confirmRecoveryWordsFirst),
+                          const Divider(height: 24),
+                          HazeSettingsRow(
+                            label: ScreenCopy.exposedWordsMoveFunds,
+                            semanticsIdentifier:
+                                VaultSemanticIds.recoveryExposure,
+                            onTap: controller.canOpenRecoveryGuide
+                                ? () => controller.openRecoveryGuide(
+                                    topic: RecoveryTopic.phraseExposure,
+                                  )
+                                : null,
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                   if (controller.retirementBusy) ...[
@@ -141,6 +170,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
         bottomNavigationBar: controller.canLaunchRetirement
             ? ReviewApprovalDock(
                 key: const ValueKey('retirement-primary-action-dock'),
+                showCancel: false,
                 binding: 'wallet-removal-$_attempt',
                 label: ScreenCopy.slideToRemove,
                 compactLabel: ScreenCopy.removeWallet,

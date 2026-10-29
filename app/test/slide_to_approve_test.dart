@@ -118,7 +118,8 @@ void main() {
         home: Scaffold(
           bottomNavigationBar: ReviewApprovalDock(
             binding: 'waiting-review',
-            progressLabel: 'Approve shielding',
+            progressLabel: 'Confirm with your screen lock',
+            progressDescription: 'Approving shielding: 0.002 ZEC',
             enabled: false,
             onCompleted: () => fail('progress cannot approve'),
             onCancel: () {},
@@ -127,8 +128,12 @@ void main() {
       ),
     );
     expect(find.byType(SlideToApprove), findsNothing);
-    expect(find.text('Approve shielding').hitTestable(), findsOneWidget);
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(
+      find.text('Confirm with your screen lock').hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Approving shielding: 0.002 ZEC'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('review-cancel-request')).hitTestable(),
       findsOneWidget,

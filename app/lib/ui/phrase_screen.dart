@@ -23,8 +23,9 @@ class PhraseScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => RevealConsent(
     title: ScreenCopy.recoveryWords,
-    heading: ScreenCopy.viewInPrivate,
-    warning: ScreenCopy.recoveryWordsWarning,
+    heading: ScreenCopy.recoveryWords,
+    presentation: RevealConsentPresentation.recoveryWords,
+    warning: ScreenCopy.recoveryWordsConsent,
     scopeLabels: [
       accountName.signingLabel,
       signerNetworkState.signerNetworkLabel,

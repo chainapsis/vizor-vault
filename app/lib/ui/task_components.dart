@@ -509,7 +509,7 @@ class HazeSettingsRow extends StatelessWidget {
     color: Colors.transparent,
     child: InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(HazeRadii.cameraQr),
+      borderRadius: BorderRadius.circular(HazeRadii.surface),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: HazeSizing.iconTarget),
         child: Padding(
@@ -521,7 +521,9 @@ class HazeSettingsRow extends StatelessWidget {
                 label,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: destructive
-                      ? Theme.of(context).colorScheme.error
+                      ? const Color(0xFF772E89)
+                      : onTap == null && showChevron == false
+                      ? context.secondaryText
                       : null,
                 ),
               );

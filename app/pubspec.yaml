@@ -18,6 +18,9 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/marks/vault-seal.webp
+    - assets/artwork/welcome-seal.webp
+    - assets/artwork/home-ink.webp
     - assets/fonts/YoungSerif-OFL.txt
     - assets/synthetic/account-export.cbor
     - assets/synthetic/request.cbor

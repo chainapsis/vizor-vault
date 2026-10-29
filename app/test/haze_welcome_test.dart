@@ -44,20 +44,16 @@ void main() {
         );
         await tester.runAsync(
           () => precacheImage(
-            AssetImage(
-              viewport.brightness == Brightness.dark
-                  ? 'assets/artwork/welcome-night.webp'
-                  : 'assets/artwork/welcome-paper.webp',
-            ),
+            const AssetImage('assets/artwork/welcome-seal.webp'),
             tester.element(find.byType(WelcomeScreen)),
           ),
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.bySemanticsLabel('Privacy by default'), findsOneWidget);
         expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
+        expect(find.text('Your Zcash, under seal.'), findsOneWidget);
         expect(find.text('Haze'), findsNothing);
-        expect(find.text('Privacy\nby default'), findsOneWidget);
+        expect(find.text('Vizor Vault'), findsOneWidget);
         expect(find.byType(Image), findsOneWidget);
         expect(find.text('Get started'), findsNothing);
         expect(
@@ -94,7 +90,7 @@ void main() {
         } else {
           expect(
             find.byKey(const ValueKey('scroll-bottom-fade')),
-            findsOneWidget,
+            findsNothing,
           );
           await captureDesignSurface(
             tester,

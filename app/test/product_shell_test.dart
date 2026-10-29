@@ -524,7 +524,7 @@ void main() {
         expect(find.text('Check device protection'), findsNothing);
         expect(find.byType(ChoiceChip), findsNothing);
         expect(find.byType(ProtectionScreen), findsNothing);
-        expect(find.text('Connect your wallet app'), findsOneWidget);
+        expect(find.text('Ready to sign'), findsOneWidget);
         expect(find.text('Scan request'), findsOneWidget);
         expect(find.text('Zcash testnet'), findsOneWidget);
         expect(find.textContaining('Zcash testnet ·'), findsNothing);
@@ -1082,32 +1082,31 @@ void main() {
         )
         .position;
 
-    testWidgets('presents the Vizor Vault lockup and one account line', (
+    testWidgets('presents the actual account above its signing hero', (
       tester,
     ) async {
       await pumpLockedHome(tester);
-      expect(find.text('Haze'), findsNothing);
-      expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
-      expect(find.byType(HazeLockup), findsOneWidget);
+      expect(find.byType(HazeLockup), findsNothing);
       expect(find.byTooltip('Settings'), findsOneWidget);
-      final account = tester.getRect(find.text('Account\u00a00'));
-      final network = tester.getRect(
-        find.text(signerNetworkState.signerNetworkLabel),
+      final account = find
+          .textContaining('Account')
+          .evaluate()
+          .where((e) => e.widget is Text)
+          .first;
+      final network = find.text(signerNetworkState.signerNetworkLabel);
+      expect(
+        tester.getRect(find.byWidget(account.widget)).bottom,
+        lessThan(tester.getRect(network).top),
       );
-      expect(network.left, greaterThan(account.right));
-      expect((network.center.dy - account.center.dy).abs(), lessThan(2));
-      expect(find.text(' · '), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('stacks the account line at large text', (tester) async {
+    testWidgets('keeps the account header above the hero at large text', (
+      tester,
+    ) async {
       await pumpLockedHome(tester, size: const Size(320, 740), textScale: 2);
-      final account = tester.getRect(find.text('Account\u00a00'));
-      final network = tester.getRect(
-        find.text(signerNetworkState.signerNetworkLabel),
-      );
-      expect(network.top, greaterThanOrEqualTo(account.bottom));
-      expect(find.text(' · '), findsNothing);
+      expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
+      expect(find.text(signerNetworkState.signerNetworkLabel), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -1137,56 +1136,29 @@ void main() {
     });
 
     for (final brightness in Brightness.values) {
-      testWidgets(
-        'rests the horizon band below content in ${brightness.name}',
-        (tester) async {
-          await pumpLockedHome(tester, brightness: brightness);
-          final band = find.byType(HazeHorizonBand);
-          expect(band, findsOneWidget);
-          final image = tester.widget<Image>(
-            find.descendant(of: band, matching: find.byType(Image)),
-          );
-          expect(
-            (image.image as AssetImage).assetName,
-            brightness == Brightness.dark
-                ? 'assets/artwork/home-horizon-night.webp'
-                : 'assets/artwork/home-horizon-paper.webp',
-          );
-          final position = homeScroll(tester);
-          expect(position.maxScrollExtent, 0);
-          final bandRect = tester.getRect(band);
-          expect(bandRect.left, 0);
-          expect(bandRect.right, 390);
-          expect(bandRect.height, greaterThanOrEqualTo(96));
-          expect(bandRect.height, lessThanOrEqualTo(844 * 0.22 + 0.01));
-          final viewport = tester.getRect(
-            find.descendant(
-              of: find.byType(HomeScreen),
-              matching: find.byType(Scrollable),
-            ),
-          );
-          expect(bandRect.bottom, closeTo(viewport.bottom, 0.01));
-          final lastRow = tester.getRect(
-            find
-                .ancestor(
-                  of: find.text('Connect a wallet app'),
-                  matching: find.byType(HazeSurface),
-                )
-                .first,
-          );
-          expect(bandRect.top, greaterThanOrEqualTo(lastRow.bottom));
-          expect(
-            find.byKey(const ValueKey('scroll-bottom-fade')),
-            findsNothing,
-          );
-          expect(tester.takeException(), isNull);
-        },
-      );
+      testWidgets('uses the approved dark hero in ${brightness.name}', (
+        tester,
+      ) async {
+        await pumpLockedHome(tester, brightness: brightness);
+        final image = find.byWidgetPredicate(
+          (widget) =>
+              widget is Image &&
+              widget.image is AssetImage &&
+              (widget.image as AssetImage).assetName ==
+                  'assets/artwork/home-ink.webp',
+        );
+        expect(image, findsOneWidget);
+        expect(tester.getSize(image).height, 208);
+        expect(find.byType(HazeHorizonBand), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
     }
-
-    testWidgets('omits the horizon band at larger text', (tester) async {
+    testWidgets('retains the hero and reachable scan at larger text', (
+      tester,
+    ) async {
       await pumpLockedHome(tester, textScale: 1.3);
       expect(find.byType(HazeHorizonBand), findsNothing);
+      expect(find.text('Scan request').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -1207,6 +1179,14 @@ void main() {
       expect(
         find.descendant(of: accountGroup, matching: find.text('Name')),
         findsOneWidget,
+      );
+      await tester.scrollUntilVisible(
+        find.text('Version'),
+        200,
+        scrollable: find.descendant(
+          of: find.byType(SettingsScreen),
+          matching: find.byType(Scrollable),
+        ),
       );
       final aboutGroup = find
           .ancestor(
@@ -1449,7 +1429,7 @@ void main() {
         final settings = vaultControlAncestor<HazeSettingsRow>(
           VaultSemanticIds.connectionSettingsOpen,
         );
-        await tester.ensureVisible(settings);
+        await tester.scrollUntilVisible(settings, 160);
         await tester.pumpAndSettle();
         expect(
           find.descendant(
@@ -1565,7 +1545,15 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(HazeFactRow), findsNothing);
-      expect(find.text('Open connection settings'), findsNothing);
+      expect(find.text('Open connection settings'), findsOneWidget);
+      expect(
+        tester
+            .widget<HazeSettingsRow>(
+              find.widgetWithText(HazeSettingsRow, 'Open connection settings'),
+            )
+            .onTap,
+        isNull,
+      );
       expect(service.reads, 0);
       expect(
         tester

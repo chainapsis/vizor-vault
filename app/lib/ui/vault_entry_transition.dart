@@ -140,7 +140,7 @@ class _VaultEntryTransitionState extends State<VaultEntryTransition>
                   IgnorePointer(
                     child: Opacity(
                       opacity: (1 - _animation.value * 3).clamp(0, 1),
-                      child: const Center(child: HazeRoninMark(size: 64)),
+                      child: const Center(child: HazeBrandMark(size: 64)),
                     ),
                   ),
                   Align(

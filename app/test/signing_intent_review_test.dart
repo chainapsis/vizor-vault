@@ -13,10 +13,53 @@ import 'package:vault/ui/spend_review_body.dart';
 
 import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/shared_spend_fixture_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  testWidgets(
+    'voting presents the frozen delegation and its snapshot provenance',
+    (tester) async {
+      final service = RecordingSharedSpendService(canonicalRound: true);
+      final source = service.votingRoundReview('ab' * 32);
+      final round = NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      );
+      final voting = round.voting!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SigningIntentReview(
+                amountZat: voting.delegatedAmountZat,
+                action: ScreenCopy.youDelegate,
+                accountName: AccountDisplayName.defaultAccount0,
+                roundReview: round,
+                detailsContent: const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text(ScreenCopy.votingPower), findsOneWidget);
+      expect(find.text(ScreenCopy.delegationRecipientLabel), findsOneWidget);
+      expect(
+        tester.widget<HazeChunkedValue>(find.byType(HazeChunkedValue)).value,
+        voting.hotkeyAddress,
+      );
+      expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
+      expect(find.text(voting.roundName), findsOneWidget);
+      expect(find.text('${voting.snapshotHeight}'), findsOneWidget);
+      expect(find.text(ScreenCopy.snapshotAndRoundProvenance), findsOneWidget);
+      expect(find.text('Raw note amount'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await service.dispose();
+    },
+  );
+
   for (final brightness in Brightness.values) {
     testWidgets(
       'exact move and full local alias remain available at 320/200 $brightness',

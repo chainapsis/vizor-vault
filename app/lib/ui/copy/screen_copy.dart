@@ -3,6 +3,28 @@
 /// Keep protocol identifiers, diagnostic codes, asset paths, and internal
 /// bindings at their point of use; this catalog owns display copy only.
 abstract final class ScreenCopy {
+  static const networkLabel = 'Network';
+  static const verificationSetting = 'One-time address verification';
+  static const settingOff = 'Off';
+  static String approvingAmount(String action, String amount) =>
+      'Approving $action: $amount ZEC';
+  static String approvingPayment(String amount, int recipients) =>
+      recipients == 1
+      ? 'Approving $amount ZEC to the address above'
+      : 'Approving $amount ZEC to $recipients recipients';
+  static String approvingTransactions(int count) =>
+      'Approving $count transactions';
+  static const confirmWithScreenLock = 'Confirm with your screen lock';
+  static const yourZcashUnderSeal = 'Your Zcash, under seal.';
+  static const thisPhone = 'This phone';
+  static const supportedNetworkUpgrade = 'Supported network upgrade';
+  static const accountQrScanInstruction =
+      'In your wallet app, choose to connect Vizor Vault, then scan this code.';
+  static const recoveryWordsConsent =
+      'Your recovery words give full access to your funds. View them in private, and never share or record them.';
+  static const delegationRecipientLabel = 'Delegation recipient';
+  static const snapshotAndRoundProvenance =
+      'Snapshot and round name are from your wallet app.';
   static const accountLabel = 'Account';
   // Approved shared signing presentation.
   static const youSend = 'You send',
