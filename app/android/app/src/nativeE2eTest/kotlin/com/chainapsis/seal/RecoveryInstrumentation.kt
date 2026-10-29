@@ -7364,7 +7364,7 @@ class RecoveryInstrumentation : Instrumentation() {
             R.id.vault_native_passphrase_cancel to "Cancel",
             R.id.vault_native_passphrase_input to "Passphrase",
             R.id.vault_native_passphrase_confirmation to "Confirm passphrase",
-            R.id.vault_native_passphrase_open to "Continue",
+            R.id.vault_native_passphrase_open to "Open wallet",
         )
         var allReachable = true
         controls.forEach { (id, expectedLabel) ->
@@ -7378,6 +7378,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         target.contentDescription.toString() == expectedLabel,
                     )
                     is android.widget.Button -> check(target.text.toString() == expectedLabel)
+                    is android.widget.ImageButton -> check(target.contentDescription.toString() == expectedLabel)
                     else -> error("Unexpected passphrase control type for $id")
                 }
                 if (target is android.widget.EditText) check(target.requestFocus())
