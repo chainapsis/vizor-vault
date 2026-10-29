@@ -15,6 +15,8 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.TextView
+import android.util.TypedValue
 
 /** Public presentation only. Secret ownership and concealment stay with each native modal. */
 internal class NativeVizorStyle(context: Context) {
@@ -38,7 +40,7 @@ internal class NativeVizorStyle(context: Context) {
     }
 }
 
-internal enum class NativeVizorGlyph { LOCK, TRASH, WARNING, INFO }
+internal enum class NativeVizorGlyph { LOCK, TRASH, WARNING, INFO, CHECK }
 
 /** Fixed public line icons; no secret text, image acquisition or retained snapshots. */
 internal fun nativeVizorGlyph(context: Context, kind: NativeVizorGlyph, ink: Int, circled: Boolean = false): ImageView {
@@ -64,6 +66,9 @@ internal fun nativeVizorGlyph(context: Context, kind: NativeVizorGlyph, ink: Int
             NativeVizorGlyph.INFO -> {
                 addCircle(12f, 12f, 9f, Path.Direction.CW)
                 moveTo(12f, 11f); lineTo(12f, 17f); moveTo(12f, 7f); lineTo(12f, 7.1f)
+            }
+            NativeVizorGlyph.CHECK -> {
+                moveTo(5f, 12f); lineTo(10f, 17f); lineTo(20f, 7f)
             }
         }
     }
@@ -99,6 +104,25 @@ internal class NativeVizorHeader(context: Context, title: View?, close: View) : 
     }
 }
 
+/** Only catalog headings fit their longest word. Body text keeps the full OS scale. */
+internal class NativeVizorTitle(context: Context, private val nominalSp: Float) : TextView(context) {
+    init {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, nominalSp)
+        fontFeatureSettings = "lnum"
+        hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+    }
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
+        val nominal = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, nominalSp, resources.displayMetrics)
+        val measuring = Paint(paint).apply { textSize = nominal }
+        val longest = text.toString().split(Regex("\\s+")).maxOfOrNull(measuring::measureText) ?: 0f
+        val fitted = if (width > 0 && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && longest > width)
+            nominal * width / longest else nominal
+        if (kotlin.math.abs(textSize - fitted) > 0.1f) setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+}
+
 internal object NativeEntryMotion {
     const val DURATION_MS = 200L
 
@@ -130,11 +154,29 @@ internal fun nativeVizorPrivacyCover(context: Context) = FrameLayout(context).ap
 
 /** Attach only after the opaque cover is installed; the mark is public and never captures content. */
 internal fun addNativeVizorCoverMark(cover: FrameLayout) {
-    val size = (192 * cover.resources.displayMetrics.density).toInt()
-    cover.addView(ImageView(cover.context).apply {
+    val size = (88 * cover.resources.displayMetrics.density).toInt()
+    cover.addView(object : ImageView(cover.context) {
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            // The approved launcher export has a186px seal tile centered in432px
+            // transparent padding. Crop only that padding at draw time.
+            val image = drawable ?: return
+            val scale = w / (image.intrinsicWidth * (186f / 432f))
+            imageMatrix = android.graphics.Matrix().apply {
+                setScale(scale, scale)
+                postTranslate((w - image.intrinsicWidth * scale) / 2, (h - image.intrinsicHeight * scale) / 2)
+            }
+        }
+    }.apply {
         isSaveEnabled = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         setImageResource(R.drawable.vault_launcher_mark)
-        scaleType = ImageView.ScaleType.FIT_CENTER
+        scaleType = ImageView.ScaleType.MATRIX
+        clipToOutline = true
+        outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, 20 * view.resources.displayMetrics.density)
+            }
+        }
     }, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
 }

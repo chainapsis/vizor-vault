@@ -317,6 +317,17 @@ internal class AndroidRecoverySession(
         return if (phase == Phase.CONFIRMING && answerCount < 3) positions?.get(answerCount)?.toInt() else null
     }
 
+    // Native canvas reads one slot at draw time; no answer-buffer snapshot or text DTO.
+    fun confirmationSlotPosition(slot: Int): Int? {
+        requireLive()
+        return if (phase == Phase.CONFIRMING && slot in 0..2) positions?.get(slot)?.toInt() else null
+    }
+
+    fun confirmationAnswerIndex(slot: Int): Int? {
+        requireLive()
+        return if (phase == Phase.CONFIRMING && slot in 0 until answerCount) readIndex(answers, slot) else null
+    }
+
     fun showWordsAgain() {
         requireLive()
         if (phase != Phase.CONFIRMING) throw VaultFailure(VaultFailureCode.CANCELLED)

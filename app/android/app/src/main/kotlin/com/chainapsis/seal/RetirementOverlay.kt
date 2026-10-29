@@ -43,7 +43,9 @@ internal class AndroidRetirementOverlay(
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val status = TextView(context)
-    private val title = text(resources.getString(R.string.native_retirement_title), 28f, style.title, ink).apply {
+    private val title = NativeVizorTitle(context, 28f).apply {
+        text = resources.getString(R.string.native_retirement_title); typeface = style.title; setTextColor(ink)
+        isSaveEnabled = false; setLineSpacing(0f, 1.2f)
         id = R.id.vault_native_retirement_title
         isAccessibilityHeading = true
         gravity = Gravity.CENTER; fontFeatureSettings = "lnum"

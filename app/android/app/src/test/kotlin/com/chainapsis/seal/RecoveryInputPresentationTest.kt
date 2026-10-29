@@ -125,6 +125,9 @@ class RecoveryInputPresentationTest {
             submit.performClick()
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals("Enter a passphrase.", status.text.toString())
+            assertNotNull(status.background)
+            assertNotNull(status.compoundDrawablesRelative[0])
+            assertEquals(Color.parseColor("#963E49"), status.currentTextColor)
             assertTrue(fields[0].hasFocus())
             assertTrue(shadowOf(activity.getSystemService(InputMethodManager::class.java)).isSoftInputVisible)
             assertEquals(0, authentications)
@@ -496,6 +499,13 @@ class RecoveryInputPresentationTest {
                 (input.parent as ViewGroup).indexOfChild(input))
             assertNoInputTimer(overlay)
             if (confirming) {
+                settle(root) // NativeSecretWordGrid mounts its cells on the first measured width.
+                val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
+                assertEquals(3, cells.size)
+                cells.forEach {
+                    assertNull(it.createAccessibilityNodeInfo().text)
+                    assertFalse(it.isSaveEnabled)
+                }
                 val protect = descendants(overlay).filterIsInstance<Button>()
                     .single { it.text.toString() == "Confirm backup" }
                 assertFalse(protect.isEnabled)

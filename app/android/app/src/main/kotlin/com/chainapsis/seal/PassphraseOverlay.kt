@@ -31,6 +31,7 @@ internal class AndroidPassphraseOverlay(
     private val ground = style.ground
     private val headingInk = style.heading
     private val bodyInk = style.secondary
+    private val errorInk = android.graphics.Color.parseColor(if (AppAppearance.isDark(context)) "#ED9FA7" else "#963E49")
     private val fieldFill = style.base
     private val buttonFill = style.control
     private val buttonInk = style.onControl
@@ -151,7 +152,7 @@ internal class AndroidPassphraseOverlay(
             return
         }
         if (!hasRequiredInput()) {
-            status.setText(R.string.native_passphrase_required)
+            showStatus(resources.getString(R.string.native_passphrase_required), error = true)
             first.requestFocus()
             first.post {
                 if (!closing && !accepted && foreground() && first.isAttachedToWindow && first.isEnabled && first.isShown) {
@@ -161,7 +162,7 @@ internal class AndroidPassphraseOverlay(
             return
         }
         if (first.hasComposition() || confirmation.hasComposition()) {
-            status.setText(R.string.native_passphrase_finish_typing)
+            showStatus(resources.getString(R.string.native_passphrase_finish_typing), error = true)
             return
         }
         var firstInput: DirectPassphraseInput? = null
@@ -181,26 +182,26 @@ internal class AndroidPassphraseOverlay(
                         accepted = true
                         updateSubmitEnabled()
                         setFieldsVisible(false)
-                        status.setText(R.string.native_passphrase_unlock)
+                        showStatus(resources.getString(R.string.native_passphrase_unlock))
                     }
                     AndroidPassphraseSubmitResult.MISMATCH ->
-                        status.setText(R.string.native_passphrase_mismatch)
+                        showStatus(resources.getString(R.string.native_passphrase_mismatch), error = true)
                     AndroidPassphraseSubmitResult.RESOURCE_LIMIT ->
-                        status.setText(R.string.native_passphrase_too_long)
+                        showStatus(resources.getString(R.string.native_passphrase_too_long), error = true)
                     AndroidPassphraseSubmitResult.INVALID_INPUT ->
-                        status.setText(R.string.native_passphrase_invalid)
+                        showStatus(resources.getString(R.string.native_passphrase_invalid), error = true)
                     null -> if (result.isFailure && !closing) {
                         finish(Result.failure(result.exceptionOrNull() ?: VaultFailure(VaultFailureCode.NATIVE)))
                     }
                 }
             }
         } catch (failure: AndroidPassphraseInputException) {
-            status.text = when (failure.reason) {
+            showStatus(when (failure.reason) {
                 AndroidPassphraseInputFailure.INVALID_INPUT ->
                     resources.getString(R.string.native_passphrase_invalid)
                 AndroidPassphraseInputFailure.RESOURCE_LIMIT ->
                     resources.getString(R.string.native_passphrase_too_long)
-            }
+            }, error = true)
         } finally {
             firstInput?.close()
             confirmationInput?.close()
@@ -215,11 +216,11 @@ internal class AndroidPassphraseOverlay(
         authenticationRetryReady = true
         updateSubmitEnabled()
         setFieldsVisible(false)
-        status.text = if (code == VaultFailureCode.DENIED) {
+        showStatus(if (code == VaultFailureCode.DENIED) {
             resources.getString(R.string.native_passphrase_unlock_denied)
         } else {
             resources.getString(R.string.native_passphrase_unlock_cancelled)
-        }
+        })
         submit.visibility = View.VISIBLE
         submit.setText(R.string.native_passphrase_unlock_retry)
         submit.setOnClickListener {
@@ -227,7 +228,7 @@ internal class AndroidPassphraseOverlay(
                 authenticationRetryReady = false
                 updateSubmitEnabled()
                 submit.visibility = View.INVISIBLE
-                status.setText(R.string.native_passphrase_unlock)
+                showStatus(resources.getString(R.string.native_passphrase_unlock))
             }
         }
     }
@@ -236,6 +237,21 @@ internal class AndroidPassphraseOverlay(
         first.visibility = if (visible) View.VISIBLE else View.INVISIBLE
         confirmation.visibility = if (visible) View.VISIBLE else View.INVISIBLE
         submit.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+    }
+
+    private fun showStatus(message: String, error: Boolean = false) {
+        status.text = message
+        status.setTextColor(if (error) errorInk else bodyInk)
+        status.setPadding(if (error) dp(16) else 0, if (error) dp(12) else 0,
+            if (error) dp(16) else 0, if (error) dp(12) else 0)
+        status.background = if (error) GradientDrawable().apply {
+            setColor(android.graphics.Color.parseColor(if (AppAppearance.isDark(context)) "#33272B" else "#F6E8E9"))
+            cornerRadius = dp(NativeUiRadii.SURFACE).toFloat(); setStroke(dp(1), errorInk)
+        } else null
+        status.compoundDrawablePadding = dp(8)
+        status.setCompoundDrawablesRelative(if (error)
+            nativeVizorGlyph(context, NativeVizorGlyph.WARNING, errorInk).drawable.apply { setBounds(0, 0, dp(18), dp(18)) }
+            else null, null, null, null)
     }
 
     override fun close() = close(null)
@@ -328,7 +344,8 @@ internal class AndroidPassphraseOverlay(
         }
     }
 
-    private fun label(value: String, size: Float, heading: Boolean) = TextView(context).apply {
+    private fun label(value: String, size: Float, heading: Boolean) =
+        (if (heading) NativeVizorTitle(context, size) else TextView(context)).apply {
         text = value
         textSize = size
         typeface = if (heading) style.title else regular

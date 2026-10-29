@@ -89,6 +89,7 @@ internal class AndroidRecoveryOverlay(
     private var diceMessage: DiceMessage? = null
     private var diceCountView: TextView? = null
     private var diceMessageView: TextView? = null
+    private var diceMessageBox: View? = null
     private val diceFaceControls = mutableListOf<Button>()
     private var diceUndoControl: Button? = null
     private var diceFinishControl: Button? = null
@@ -157,20 +158,8 @@ internal class AndroidRecoveryOverlay(
             AndroidRecoverySession.Phase.ENTERING, AndroidRecoverySession.Phase.CONFIRMING -> renderInput()
             AndroidRecoverySession.Phase.READY_TO_PROTECT -> renderReadyToProtect()
             AndroidRecoverySession.Phase.COMMITTING -> {
-                addTaskHeading(resources.getString(R.string.native_recovery_protecting_title))
-                val progress = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-                }
-                progress.addView(ProgressBar(context).apply {
-                    isIndeterminate = true
-                    indeterminateTintList = ColorStateList.valueOf(heading)
-                    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-                }, LinearLayout.LayoutParams(dp(24), dp(24)))
-                progress.addView(text(resources.getString(R.string.native_recovery_protecting_body), 16f, regular, body, 0),
-                    LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
-                column.addView(progress, rowParams(16))
+                renderStatus(resources.getString(R.string.native_recovery_protecting_title),
+                    resources.getString(R.string.native_recovery_protecting_body), NativeVizorGlyph.LOCK, heading)
             }
             AndroidRecoverySession.Phase.CLOSED -> Unit
         }
@@ -187,14 +176,14 @@ internal class AndroidRecoveryOverlay(
             14f, regular, secondary, 16,
         ))
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
-        column.addView(button(resources.getString(R.string.native_recovery_dice_base_done), true) {
+        pinPrimary(button(resources.getString(R.string.native_recovery_dice_base_done), true) {
             mutate {
                 session.finishDiceBasePreview()
                 render()
                 scroll.scrollTo(0, 0)
                 requestAccessibilityFocus(revealHeading, session.phase)
             }
-        }.apply { id = R.id.vault_native_recovery_primary }, rowParams(16))
+        }.apply { id = R.id.vault_native_recovery_primary })
     }
 
     private fun renderDiceEntry() {
@@ -213,12 +202,27 @@ internal class AndroidRecoveryOverlay(
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         }.also {
             diceCountView = it
-            column.addView(it)
         }
-        diceMessageView = text("", 15f, medium, heading, 12).apply {
+        val countRow = LinearLayout(context).apply {
+            orientation = if (resources.configuration.fontScale >= 1.3f) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        countRow.addView(diceCountView, if (countRow.orientation == LinearLayout.HORIZONTAL)
+            LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f) else rowParams(0))
+        diceUndoControl = button(resources.getString(R.string.native_recovery_dice_undo), false) {
+            mutate { diceMessage = null; session.undoDice(); updateDiceEntryState() }
+        }.apply { id = R.id.vault_native_recovery_dice_undo }
+            .also { countRow.addView(it, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)) }
+        column.addView(countRow, rowParams(16))
+        diceMessageView = text("", 15f, medium, heading, 0).apply {
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
-            visibility = View.GONE
-        }.also(column::addView)
+        }
+        diceMessageBox = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; visibility = View.GONE
+            addView(nativeVizorGlyph(context, NativeVizorGlyph.WARNING, style.warning),
+                LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) })
+            addView(diceMessageView, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }.also { column.addView(it, rowParams(12)) }
         listOf(listOf(1, 2, 3), listOf(4, 5, 6)).forEach { faces ->
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             faces.forEach { face ->
@@ -229,6 +233,8 @@ internal class AndroidRecoveryOverlay(
                         updateDiceEntryState()
                     }
                 }.apply {
+                    typeface = style.title; fontFeatureSettings = "lnum"; textSize = 28f; minHeight = dp(64)
+                    background = nativeRecoveryControl(base, heading, dp(16).toFloat(), dp(1), outline = style.raised)
                     id = R.id.vault_native_recovery_dice_face
                     contentDescription = resources.nativeFormat(R.string.native_recovery_dice_face, face)
                 }.also(diceFaceControls::add)
@@ -238,14 +244,6 @@ internal class AndroidRecoveryOverlay(
             }
             column.addView(row, rowParams(8))
         }
-        diceUndoControl = button(resources.getString(R.string.native_recovery_dice_undo), false) {
-            mutate {
-                diceMessage = null
-                session.undoDice()
-                updateDiceEntryState()
-            }
-        }.apply { id = R.id.vault_native_recovery_dice_undo }
-            .also { column.addView(it, rowParams(12)) }
         diceFinishControl = button(resources.getString(R.string.native_recovery_dice_finish), true) {
             mutate {
                 diceMessage = when (session.finishDice()) {
@@ -266,7 +264,7 @@ internal class AndroidRecoveryOverlay(
                 }
             }
         }.apply { id = R.id.vault_native_recovery_dice_finish }
-            .also { column.addView(it, rowParams(20)) }
+            .also(::pinPrimary)
         column.addView(text(
             resources.getString(R.string.native_recovery_dice_disclaimer),
             14f, regular, secondary, 16,
@@ -283,8 +281,8 @@ internal class AndroidRecoveryOverlay(
         )
         diceMessageView?.apply {
             text = diceMessage?.let(::diceMessageText).orEmpty()
-            visibility = if (diceMessage == null) View.GONE else View.VISIBLE
         }
+        diceMessageBox?.visibility = if (diceMessage == null) View.GONE else View.VISIBLE
         val restartRequired = session.diceRestartRequired
         diceFaceControls.forEach { control ->
             control.isEnabled = !restartRequired && session.diceCount < AndroidRecoverySession.MAX_DICE_ROLLS
@@ -304,13 +302,13 @@ internal class AndroidRecoveryOverlay(
         revealHeading = addTaskHeading(resources.getString(R.string.native_recovery_write_title))
         column.addView(text(resources.getString(R.string.native_recovery_write_body), 16f, regular, body, 12))
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
-        column.addView(button(resources.getString(R.string.native_recovery_write_done), true) {
+        pinPrimary(button(resources.getString(R.string.native_recovery_write_done), true) {
             mutate {
                 session.beginConfirmation()
                 render()
                 scroll.scrollTo(0, 0)
             }
-        }.apply { id = R.id.vault_native_recovery_primary }, rowParams(16))
+        }.apply { id = R.id.vault_native_recovery_primary })
     }
 
     private fun renderInput() {
@@ -320,12 +318,12 @@ internal class AndroidRecoveryOverlay(
             return
         }
         if (!restoring && session.answerCount == 3) {
-            addTaskHeading(resources.getString(R.string.native_recovery_backup_confirmed))
-            column.addView(text(resources.getString(R.string.native_recovery_backup_confirmed_body),
-                16f, regular, body, 12))
-            column.addView(button(resources.getString(R.string.native_recovery_save_wallet), true) {
+            renderStatus(resources.getString(R.string.native_recovery_backup_confirmed),
+                resources.getString(R.string.native_recovery_backup_confirmed_body), NativeVizorGlyph.CHECK,
+                color(if (dark) "#7EC5A0" else "#007F49"))
+            pinPrimary(button(resources.getString(R.string.native_recovery_save_wallet), true) {
                 mutate { protectVault() }
-            }.apply { id = R.id.vault_native_recovery_primary }, rowParams(20))
+            }.apply { id = R.id.vault_native_recovery_primary })
             addShowWordsAgain()
             return
         }
@@ -340,17 +338,7 @@ internal class AndroidRecoveryOverlay(
             }
             entryHeader = header
             addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP))
-            header.addView(NativeVizorHeader(context, text(
-                resources.getString(R.string.native_recovery_restore_wallet),
-                24f,
-                style.title,
-                heading,
-                0,
-            ).apply {
-                isAccessibilityHeading = true
-                gravity = Gravity.CENTER
-                fontFeatureSettings = "lnum"
-            },
+            header.addView(NativeVizorHeader(context, heading(resources.getString(R.string.native_recovery_restore_wallet)),
                 makeCloseControl().also { closeControl = it }))
             header.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
             selectedWords = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -358,6 +346,7 @@ internal class AndroidRecoveryOverlay(
         } else {
             addTaskHeading(resources.getString(R.string.native_recovery_confirm_title))
             column.addView(text(resources.getString(R.string.native_recovery_confirm_body), 16f, regular, body, 12))
+            selectedWords = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             column
         }
         inputTitle = text("", if (restoring) 14f else 16f, regular, secondary, 8).apply {
@@ -410,7 +399,7 @@ internal class AndroidRecoveryOverlay(
             it.requestFocus()
         }
         inputError = recoveryInputError().also { inputColumn.addView(it, rowParams(8)) }
-        if (restoring) selectedWords?.let { column.addView(it, rowParams(16)) }
+        selectedWords?.let { column.addView(it, rowParams(16)) }
         matches = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(8), dp(4), dp(8), dp(4))
@@ -447,7 +436,7 @@ internal class AndroidRecoveryOverlay(
             primary = button(resources.getString(R.string.native_recovery_confirm_backup), true) {
                 mutate { protectVault() }
             }.apply { id = R.id.vault_native_recovery_primary }
-                .also { column.addView(it, rowParams(20)) }
+                .also(::pinPrimary)
         }
         if (!restoring) addShowWordsAgain()
         refreshInput()
@@ -527,7 +516,15 @@ internal class AndroidRecoveryOverlay(
         val params = scroll.layoutParams as LayoutParams
         val top = entryHeader?.height ?: 0
         val pinned = (0 until childCount).map { getChildAt(it) }.filterIsInstance<Button>().firstOrNull()
-        val bottom = pinned?.let { it.height + dp(32) } ?: (suggestionBar?.height ?: 0)
+        val dockHeight = pinned?.let { it.height + dp(32) } ?: 0
+        suggestionBar?.let { bar ->
+            val barParams = bar.layoutParams as LayoutParams
+            if (barParams.bottomMargin != dockHeight) {
+                barParams.bottomMargin = dockHeight
+                bar.layoutParams = barParams
+            }
+        }
+        val bottom = dockHeight + (suggestionBar?.height ?: 0)
         if (params.topMargin != top || params.bottomMargin != bottom) {
             params.topMargin = top
             params.bottomMargin = bottom
@@ -648,6 +645,10 @@ internal class AndroidRecoveryOverlay(
         if (restoring) {
             selectedWords?.addView(NativeSecretWordGrid(activity,
                 List(24) { position -> WordView(position, editable = position < session.selectedCount) }))
+        } else {
+            selectedWords?.addView(NativeSecretWordGrid(activity, List(3) { slot ->
+                ConfirmationWordView(slot, checkNotNull(session.confirmationSlotPosition(slot)))
+            }))
         }
         prefixView?.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
         prefixInput?.isEnabled = if (restoring) {
@@ -725,6 +726,8 @@ internal class AndroidRecoveryOverlay(
         (scroll.layoutParams as LayoutParams).apply { topMargin = 0; bottomMargin = 0 }
         scroll.requestLayout()
         column.removeAllViews()
+        column.gravity = Gravity.TOP
+        (column.layoutParams as LayoutParams).height = LayoutParams.WRAP_CONTENT
         inputTitle = null
         inputError = null
         prefixView = null
@@ -736,6 +739,7 @@ internal class AndroidRecoveryOverlay(
         revealRange = null
         diceCountView = null
         diceMessageView = null
+        diceMessageBox = null
         diceFaceControls.clear()
         diceUndoControl = null
         diceFinishControl = null
@@ -743,6 +747,15 @@ internal class AndroidRecoveryOverlay(
 
     private class SecureRecoveryEditText(context: Context) : EditText(context) {
         var completionWord: (() -> String?)? = null
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val nominal = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 24f, resources.displayMetrics)
+            val available = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
+            val hintWidth = Paint(paint).apply { textSize = nominal }.measureText(hint?.toString().orEmpty())
+            val fitted = if (text.isNullOrEmpty() && available > 0 && hintWidth > available)
+                nominal * available / hintWidth else nominal
+            if (kotlin.math.abs(textSize - fitted) > 0.1f) setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val prefix = text?.toString().orEmpty()
@@ -791,9 +804,42 @@ internal class AndroidRecoveryOverlay(
 
     private fun addTaskHeading(value: String): TextView {
         val label = heading(value).apply { id = R.id.vault_native_recovery_title }
-        val close = makeCloseControl().also { closeControl = it }
-        column.addView(NativeVizorHeader(context, label, close))
+        mountHeader(label)
         return label
+    }
+
+    private fun mountHeader(title: View?) {
+        val close = makeCloseControl().also { closeControl = it }
+        entryHeader = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+            addView(NativeVizorHeader(context, title, close))
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
+        }.also { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP)) }
+    }
+
+    private fun pinPrimary(control: Button) {
+        primary = control
+        addView(control, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+            setMargins(dp(16), dp(16), dp(16), dp(16))
+        })
+        control.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
+    }
+
+    private fun renderStatus(title: String, message: String, glyph: NativeVizorGlyph, ink: Int) {
+        mountHeader(null)
+        column.gravity = Gravity.CENTER
+        (column.layoutParams as LayoutParams).height = LayoutParams.MATCH_PARENT
+        column.addView(nativeVizorGlyph(context, glyph, ink, circled = true),
+            LinearLayout.LayoutParams(dp(64), dp(64)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        column.addView(NativeVizorTitle(context, 28f).apply {
+            text = title; typeface = style.title; setTextColor(heading); gravity = Gravity.CENTER
+            isAccessibilityHeading = true; isSaveEnabled = false
+            id = R.id.vault_native_recovery_title
+        }, rowParams(20))
+        column.addView(text(message, 16f, regular, body, 0).apply {
+            gravity = Gravity.CENTER; accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        }, rowParams(12))
     }
 
     private fun makeCloseControl(): ImageButton = nativeSecretWordClose(
@@ -835,6 +881,13 @@ internal class AndroidRecoveryOverlay(
         )
     }
 
+    private inner class ConfirmationWordView(private val slot: Int, private val position: Int) :
+        NativeSecretWordCell(activity, position, style.mono, base, heading, secondary) {
+        override fun word(): String? = runCatching { session.confirmationAnswerIndex(slot) }.getOrNull()
+            ?.let { session.dictionary[it] }
+        override fun wordLabel(): String = resources.nativeFormat(R.string.native_recovery_word_number, position + 1)
+    }
+
     private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = TextView(context).apply {
         text = value
         textSize = size
@@ -846,10 +899,13 @@ internal class AndroidRecoveryOverlay(
         setTextIsSelectable(false)
     }
 
-    private fun heading(value: String) = text(value, 24f, style.title, heading, 0).apply {
+    private fun heading(value: String) = NativeVizorTitle(context, 24f).apply {
+        text = value
+        typeface = style.title
+        setTextColor(heading)
+        isSaveEnabled = false
         isAccessibilityHeading = true
         gravity = Gravity.CENTER
-        fontFeatureSettings = "lnum"
     }
 
     private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(context).apply {

@@ -206,10 +206,11 @@ internal class AndroidPhraseOverlay(
         setPadding(0, dp(top), 0, 0); setLineSpacing(0f, 1.2f)
         isSaveEnabled = false; setTextIsSelectable(false)
     }
-    private fun heading(value: String, size: Float = 24f) = text(value, size, style.title, heading, 0).apply {
+    private fun heading(value: String, size: Float = 24f) = NativeVizorTitle(context, size).apply {
+        text = value; typeface = style.title; setTextColor(heading); isSaveEnabled = false
+        setLineSpacing(0f, 1.2f)
         isAccessibilityHeading = true
         gravity = Gravity.CENTER
-        fontFeatureSettings = "lnum"
     }
     private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(context).apply {
         text = label; textSize = 16f; typeface = medium; isAllCaps = false

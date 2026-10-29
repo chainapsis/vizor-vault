@@ -110,6 +110,29 @@ class RecoverySessionTest {
         fun enterAnswers() { repeat(3) { choose(it) } }
     }
 
+    @Test fun confirmationCanvasReadsOnlyTheRequestedSlotAndActualEnteredAnswer() {
+        val f = Fixture(AndroidRecoverySession.Mode.CREATE)
+        assertNull(f.session.confirmationSlotPosition(0))
+        assertNull(f.session.confirmationAnswerIndex(0))
+        f.session.beginConfirmation()
+        assertEquals(listOf(1, 12, 23), (0..2).map(f.session::confirmationSlotPosition))
+        assertTrue((0..2).all { f.session.confirmationAnswerIndex(it) == null })
+        assertNull(f.session.confirmationSlotPosition(-1))
+        assertNull(f.session.confirmationSlotPosition(3))
+        f.choose(3) // Deliberately different from the generated word index zero.
+        assertEquals(3, f.session.confirmationAnswerIndex(0))
+        assertNull(f.session.confirmationAnswerIndex(-1))
+        assertNull(f.session.confirmationAnswerIndex(1))
+        assertEquals(1, f.session.answerCount)
+        assertEquals(12, f.session.confirmationPosition())
+        f.session.showWordsAgain()
+        assertNull(f.session.confirmationSlotPosition(0))
+        assertNull(f.session.confirmationAnswerIndex(0))
+        f.session.close()
+        assertThrows(VaultFailure::class.java) { f.session.confirmationSlotPosition(0) }
+        assertThrows(VaultFailure::class.java) { f.session.confirmationAnswerIndex(0) }
+    }
+
     @Test fun creationKeepsExactDraftAcrossRepeatedReveal() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         assertEquals(AndroidRecoverySession.Phase.REVEALING, f.session.phase)
