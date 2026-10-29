@@ -3,11 +3,11 @@ import Foundation
 import Vision
 
 private let requiredTest =
-  "VaultTests/testViewingAccountRevealExportsExactPairingWithoutProtectedRead()"
+  "VaultTests/testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead()"
 private let evidenceName = "native-pairing-qr-evidence.json"
 private let evidenceSchema = "seal.ios-pairing-qr-evidence.v1"
 private let maximumEvidenceBytes = 96 * 1024
-private let maximumFrames = 6
+private let maximumFrames = 1
 private let maximumSide = 117
 private let quietZone = 4
 private let moduleScale = 6
@@ -188,8 +188,8 @@ private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int,
           let payload = results[0].payloadStringValue else {
       throw VerificationFailure(description: "macOS Vision did not decode exactly one QR in frame \(index)")
     }
-    try require(payload.hasPrefix("ur:bytes/") && !payload.hasPrefix("UR:BYTES/"),
-                "pairing frame \(index) is not a lowercase bytes UR")
+    try require(payload.hasPrefix("ur:zos-account/") && payload == payload.lowercased(),
+                "pairing frame \(index) is not a lowercase account UR")
     decoded.append(payload)
   }
 
@@ -205,7 +205,7 @@ private func verifyEvidence(_ evidence: Data, root: URL) throws -> (frames: Int,
   ], options: [.prettyPrinted, .sortedKeys]).write(to: framesPath, options: .atomic)
   let output = try run("/usr/bin/env", [
     "cargo", "run", "--locked", "-q", "-p", "vault-test-host", "--",
-    "verify-pairing-frames",
+    "verify-account-export-frames",
     framesPath.path, expectedPath.path,
   ], cwd: root)
   if !output.isEmpty { FileHandle.standardOutput.write(output) }
@@ -234,4 +234,4 @@ try require(FileManager.default.fileExists(atPath: bundle.path, isDirectory: &is
               && isDirectory.boolValue, "xcresult bundle does not exist")
 let evidence = try loadEvidence(from: bundle)
 let result = try verifyEvidence(evidence, root: root)
-print("Verified \(result.frames) attached native pairing QR frames against \(result.cborBytes) exact kind-9 CBOR bytes on the macOS host.")
+print("Verified \(result.frames) attached native account QR frames against \(result.cborBytes) exact canonical account-map CBOR bytes on the macOS host.")
