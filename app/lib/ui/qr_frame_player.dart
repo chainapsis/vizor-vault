@@ -152,7 +152,7 @@ class QrPlaybackControls extends StatelessWidget {
       key: const ValueKey('qr-frame-controls'),
       decoration: BoxDecoration(
         color: context.groupedSurface,
-        borderRadius: BorderRadius.circular(HazeRadii.surface),
+        borderRadius: BorderRadius.circular(HazeRadii.pill),
       ),
       padding: const EdgeInsetsDirectional.fromSTEB(
         HazeSpacing.sm,

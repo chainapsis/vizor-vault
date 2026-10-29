@@ -13,6 +13,7 @@ import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
@@ -494,11 +495,23 @@ Future<void> _captureRouteGuidance(
   CaptureViewport viewport,
   String scenario,
 ) async {
+  await tester.ensureVisible(
+    vaultControl(VaultSemanticIds.reviewTransactionDetails),
+  );
+  await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
+  await tester.pumpAndSettle();
   final route = find.byType(ReviewRoute);
   await tester.ensureVisible(route);
   await _pumpFrames(tester);
   final routeRect = tester.getRect(route);
-  final bodyRect = tester.getRect(find.byType(Scrollable).first);
+  final bodyRect = tester.getRect(
+    find
+        .descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(Scrollable),
+        )
+        .last,
+  );
   expect(routeRect.top, greaterThanOrEqualTo(bodyRect.top));
   expect(routeRect.bottom, lessThanOrEqualTo(bodyRect.bottom));
   for (final element
@@ -516,22 +529,24 @@ Future<void> _captureRouteGuidance(
       reason: 'The full route fact "$text" is readable without splitting',
     );
   }
-  expect(find.byType(SlideToApprove).hitTestable(), findsOneWidget);
+  expect(
+    vaultControl(VaultSemanticIds.actionClose).last.hitTestable(),
+    findsOneWidget,
+  );
   await captureDesignSurface(
     tester,
     boundaryKey: rig.boundaryKey,
     scenario: scenario,
     viewport: viewport,
-    primaryControls: [
-      tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-      'Cancel request',
-    ],
+    primaryControls: const ['Close'],
     evidence: const {
       'sourceAndDestinationFullyVisible': true,
       'routeFactsRemainWhole': true,
-      'decisionDockReachable': true,
+      'existingDetailsCloseReachable': true,
     },
   );
+  await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -696,7 +711,7 @@ void main() {
                   find.byKey(const ValueKey('review-action-amount')),
                 )
                 .label,
-            'Send $exact ZEC',
+            'You send $exact ZEC',
           );
           final number = tester
               .widget<RichText>(
@@ -733,7 +748,7 @@ void main() {
           SharedRequestController.wrongNetworkMessage,
           'Wrong network',
           Icons.swap_horiz_rounded,
-          null,
+          ScreenCopy.wrongNetworkCause,
         ),
         (
           const ControllerMessage(
@@ -901,7 +916,7 @@ void main() {
           tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
           'Slide to send $expected ZEC',
         );
-        expect(find.bySemanticsLabel('Send $expected ZEC'), findsOneWidget);
+        expect(find.bySemanticsLabel('You send $expected ZEC'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await _closeController(tester, value.controller);
       },
@@ -1165,7 +1180,7 @@ void main() {
       tester
           .getSemantics(find.byKey(const ValueKey('review-action-amount')))
           .label,
-      'Move 142.22500001 ZEC',
+      'You move 142.22500001 ZEC',
     );
     expect(find.text('Spending from'), findsNothing);
     await tester.ensureVisible(
@@ -1210,7 +1225,7 @@ void main() {
     await _pumpFrames(tester, count: 6);
     expect(value.controller.phase, RequestPhase.responded);
     expect(value.controller.review, same(frozen));
-    expect(find.text('Step 2 of 2'), findsOneWidget);
+    expect(find.text('Scan response'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('142.22500001\u00a0ZEC'),
       160,
@@ -1322,11 +1337,11 @@ void main() {
       await _reachReview(tester, value);
       expect(find.text('Review internal move'), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.text('Total leaving Account\u00a00'),
+        find.text('Total'),
         240,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
+      expect(find.text('Total'), findsOneWidget);
       tester.semantics.tap(
         vaultSemanticsControl(VaultSemanticIds.reviewApprove),
       );
@@ -1445,13 +1460,10 @@ void main() {
           expect(chunked.semanticsLabel, 'Full address, $address');
           expect(find.text('Signing with'), findsNothing);
           expect(find.text('Network fee'), findsOneWidget);
-          expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
+          expect(find.text('Total'), findsOneWidget);
           expect(find.text('Spending from'), findsNothing);
           expect(find.text('Spending from (checked total)'), findsNothing);
-          final scope = tester.widget<HazeScopeLine>(
-            find.byType(HazeScopeLine).first,
-          );
-          expect(scope.labels, ['Zcash testnet']);
+          expect(find.text('Zcash testnet'), findsOneWidget);
           final scroll = tester.state<ScrollableState>(
             find
                 .descendant(
@@ -1673,9 +1685,9 @@ void main() {
       );
       expect(find.byType(SlideToApprove), findsNothing);
       expect(find.text('Try again'), findsNothing);
-      expect(find.text('Open Vault Settings').hitTestable(), findsOneWidget);
+      expect(find.text('Open Vault settings').hitTestable(), findsOneWidget);
 
-      await tester.tap(find.text('Open Vault Settings').hitTestable());
+      await tester.tap(find.text('Open Vault settings').hitTestable());
       await _pumpFrames(tester, count: 6);
       expect(settingsCalls, 1);
       expect(value.exitCompleted, isTrue);

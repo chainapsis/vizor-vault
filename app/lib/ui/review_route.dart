@@ -25,9 +25,13 @@ class ReviewActionAmount extends StatelessWidget {
     super.key,
     required this.action,
     required this.amountZat,
+    this.eyebrowStyle,
+    this.uniformDenomination = false,
   });
   final String action;
   final int amountZat;
+  final TextStyle? eyebrowStyle;
+  final bool uniformDenomination;
   @override
   Widget build(BuildContext context) => Semantics(
     key: const ValueKey('review-action-amount'),
@@ -48,12 +52,14 @@ class ReviewActionAmount extends StatelessWidget {
           ),
         );
         final actionStyle = effectiveStyle(
-          Theme.of(context).textTheme.labelLarge!,
+          eyebrowStyle ?? Theme.of(context).textTheme.labelLarge!,
         );
         final scaler = MediaQuery.textScalerOf(context);
         final full = formatReviewZecAmount(amountZat);
         final unitStyle = effectiveStyle(
-          Theme.of(context).textTheme.titleMedium!,
+          uniformDenomination
+              ? HazeType.amount
+              : Theme.of(context).textTheme.titleMedium!,
         );
         final preferredSize = style.fontSize!;
         final preferredRendered = scaler.scale(preferredSize);
@@ -76,7 +82,7 @@ class ReviewActionAmount extends StatelessWidget {
           fontSize: logicalSize(
             math.min(
               scaler.scale(unitStyle.fontSize!),
-              scaler.scale(size) * .6,
+              scaler.scale(size) * (uniformDenomination ? 1 : .6),
             ),
           ),
         );
@@ -120,12 +126,24 @@ class ReviewActionAmount extends StatelessWidget {
             inlineSize ??
             fittingSize(unit: false) ??
             logicalSize(minimumRendered);
-        final amount = Text.rich(
-          amountSpan(size, unit: true),
+        Widget exactAmount(bool unit) => Text.rich(
+          amountSpan(size, unit: unit),
           softWrap: false,
           maxLines: 1,
           overflow: TextOverflow.visible,
         );
+        final amount = uniformDenomination && inlineSize == null
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  exactAmount(false),
+                  Text(
+                    ScreenCopy.zecSuffix.trim(),
+                    style: fittedUnitStyle(size),
+                  ),
+                ],
+              )
+            : exactAmount(true);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

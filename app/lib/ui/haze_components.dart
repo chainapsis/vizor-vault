@@ -22,7 +22,7 @@ AppBar hazeAppBar(
 
   return AppBar(
     automaticallyImplyLeading: false,
-    centerTitle: leading != null && trailing == null,
+    centerTitle: true,
     titleSpacing: leading == null ? contentStart : null,
     title: DefaultTextStyle.merge(
       softWrap: true,
@@ -42,6 +42,41 @@ AppBar hazeAppBar(
           1.0,
           double.infinity,
         ),
+  );
+}
+
+/// A header close action; the caller retains its existing owner and cleanup.
+class HazeCloseButton extends StatelessWidget {
+  const HazeCloseButton({
+    super.key,
+    required this.onPressed,
+    required this.label,
+    required this.identifier,
+  });
+  final VoidCallback? onPressed;
+  final String label, identifier;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(right: 16),
+    child: VaultIdentifiedSemantics(
+      identifier: identifier,
+      child: SizedBox.square(
+        dimension: 44,
+        child: IconButton(
+          tooltip: label,
+          onPressed: onPressed,
+          icon: const Icon(Icons.close_rounded, size: 20),
+          style: IconButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size.square(44),
+            maximumSize: const Size.square(44),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            backgroundColor: Theme.of(context).colorScheme.surface,
+            side: BorderSide(color: Theme.of(context).dividerColor),
+          ),
+        ),
+      ),
+    ),
   );
 }
 
@@ -414,32 +449,30 @@ class HazeStatusBlock extends StatelessWidget {
     return Semantics(
       container: true,
       liveRegion: liveRegion,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
-            child: Icon(icon, size: 24, color: heading),
-          ),
-          const SizedBox(width: HazeSpacing.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: text.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: heading,
-                  ),
-                ),
-                if (body case final body?) ...[
-                  const SizedBox(height: HazeSpacing.xxs),
-                  Text(body, style: text.bodyMedium),
-                ],
-              ],
+          Container(
+            width: 64,
+            height: 64,
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surface,
+              shape: BoxShape.circle,
+              border: Border.all(color: Theme.of(context).dividerColor),
             ),
+            child: Icon(icon, size: 28, color: heading),
           ),
+          const SizedBox(height: 24),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: HazeType.status.copyWith(color: heading),
+          ),
+          if (body case final body?) ...[
+            const SizedBox(height: 16),
+            Text(body, textAlign: TextAlign.center, style: text.bodyMedium),
+          ],
         ],
       ),
     );
@@ -476,7 +509,7 @@ List<InlineSpan> hazeAmountSpans(
     if (parts.trailing.isNotEmpty)
       TextSpan(
         text: parts.trailing,
-        style: TextStyle(color: context.secondaryText),
+        style: TextStyle(color: context.insignificantZero),
       ),
     if (unit) TextSpan(text: ScreenCopy.zecNonBreakingSuffix, style: unitStyle),
   ];

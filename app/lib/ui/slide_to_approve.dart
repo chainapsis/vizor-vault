@@ -47,7 +47,7 @@ class SlideToApprove extends StatefulWidget {
 class _SlideToApproveState extends State<SlideToApprove>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const _completionThreshold = 0.95;
-  static const _knobDiameter = HazeSizing.action - 8;
+  static const _knobDiameter = HazeSizing.slider - 8;
   static const _knobHitSlop = 8.0;
   static const _verticalToleranceInTrackHeights = 1.5;
 
@@ -309,16 +309,6 @@ class _SlideToApproveState extends State<SlideToApprove>
         child: LayoutBuilder(
           builder: (context, bounds) {
             final label = _visibleLabel(context);
-            final style = HazeType.action.copyWith(color: color);
-            if (!_approvalNumber.hasMatch(label)) {
-              return Text(
-                label,
-                key: key,
-                softWrap: true,
-                textAlign: TextAlign.center,
-                style: style,
-              );
-            }
             final caption = _approvalCaption(
               context,
               bounds.maxWidth,
@@ -330,7 +320,7 @@ class _SlideToApproveState extends State<SlideToApprove>
               key: key,
               textAlign: TextAlign.center,
               semanticsLabel: label,
-              style: style,
+              style: caption.span.style,
             );
           },
         ),
@@ -343,12 +333,12 @@ class _SlideToApproveState extends State<SlideToApprove>
     final interactive = widget.enabled && !_completed;
     final scheme = Theme.of(context).colorScheme;
     final fill = switch (widget.tone) {
-      ApprovalTone.signing => context.seal,
+      ApprovalTone.signing => scheme.primary,
       ApprovalTone.neutral => scheme.primary,
       ApprovalTone.destructive => scheme.error,
     };
     final onFill = switch (widget.tone) {
-      ApprovalTone.signing => context.onSeal,
+      ApprovalTone.signing => scheme.onPrimary,
       ApprovalTone.neutral => scheme.onPrimary,
       ApprovalTone.destructive => scheme.onError,
     };
@@ -394,8 +384,10 @@ class _SlideToApproveState extends State<SlideToApprove>
                         child: DecoratedBox(
                           key: const ValueKey('slide-to-approve-control'),
                           decoration: BoxDecoration(
-                            color: context.raisedSurface,
-                            borderRadius: BorderRadius.circular(height / 2),
+                            color: scheme.primary,
+                            borderRadius: BorderRadius.circular(
+                              HazeRadii.approval,
+                            ),
                             boxShadow:
                                 _focusNode.hasFocus &&
                                     FocusManager.instance.highlightMode ==
@@ -416,7 +408,9 @@ class _SlideToApproveState extends State<SlideToApprove>
                                 : const [],
                           ),
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(height / 2),
+                            borderRadius: BorderRadius.circular(
+                              HazeRadii.approval,
+                            ),
                             child: LayoutBuilder(
                               builder: (context, constraints) {
                                 final travel = math.max(
@@ -447,7 +441,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                               color: fill,
                                               borderRadius:
                                                   BorderRadius.circular(
-                                                    height / 2,
+                                                    HazeRadii.approval,
                                                   ),
                                             ),
                                           ),
@@ -456,7 +450,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                     ),
                                     _label(
                                       context,
-                                      context.secondaryText,
+                                      scheme.onPrimary,
                                       _knobDiameter,
                                       key: const ValueKey(
                                         'slide-to-approve-label',
@@ -478,17 +472,14 @@ class _SlideToApproveState extends State<SlideToApprove>
                                           'slide-to-approve-knob',
                                         ),
                                         decoration: BoxDecoration(
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurface,
+                                          color: scheme.onPrimary,
                                           shape: BoxShape.circle,
                                         ),
                                         child: SizedBox.square(
                                           dimension: _knobDiameter,
                                           child: Icon(
                                             Icons.arrow_forward_rounded,
-                                            color: Theme.of(context)
-                                                .scaffoldBackgroundColor,
+                                            color: scheme.primary,
                                           ),
                                         ),
                                       ),
@@ -520,6 +511,7 @@ class ReviewApprovalDock extends StatelessWidget {
     required this.onCompleted,
     required this.onCancel,
     this.enabled = true,
+    this.showCancel = true,
     this.summary,
     this.progressLabel,
     this.onProgressChanged,
@@ -535,6 +527,7 @@ class ReviewApprovalDock extends StatelessWidget {
   final VoidCallback onCompleted;
   final VoidCallback onCancel;
   final bool enabled;
+  final bool showCancel;
   final Widget? summary;
   final String? progressLabel;
   final String label;
@@ -621,12 +614,14 @@ class ReviewApprovalDock extends StatelessWidget {
           ],
           Row(
             children: [
-              cancel,
-              SizedBox(
-                width: usesCompactConsentLayout(context)
-                    ? HazeSpacing.xs
-                    : HazeSpacing.sm,
-              ),
+              if (showCancel) ...[
+                cancel,
+                SizedBox(
+                  width: usesCompactConsentLayout(context)
+                      ? HazeSpacing.xs
+                      : HazeSpacing.sm,
+                ),
+              ],
               Expanded(child: approval),
             ],
           ),
@@ -638,10 +633,10 @@ class ReviewApprovalDock extends StatelessWidget {
 
 double _approvalTrackHeight(BuildContext context, double width, String label) {
   final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
-  final compactExtent = (HazeSizing.action * scale)
-      .clamp(HazeSizing.action, 80)
+  final compactExtent = (HazeSizing.slider * scale)
+      .clamp(HazeSizing.slider, 80)
       .toDouble();
-  const knobDiameter = HazeSizing.action - 8;
+  const knobDiameter = HazeSizing.slider - 8;
   final minimum = math.max(
     math.max(
       compactExtent,
@@ -680,7 +675,7 @@ double _approvalTrackHeight(BuildContext context, double width, String label) {
   bool fits(double height) {
     final clip = RRect.fromRectAndRadius(
       Rect.fromLTWH(0, 0, width, height),
-      Radius.circular(height / 2),
+      Radius.circular(HazeRadii.approval),
     );
     final offset = Offset(textLeft, (height - textHeight) / 2);
     return boxes.every((box) {
@@ -729,94 +724,111 @@ String _approvalVisibleLabel(
   BuildContext context,
   String label,
   String? compactLabel,
-) => usesCompactConsentLayout(context) && !_approvalNumber.hasMatch(label)
-    ? compactLabel ?? label
-    : label;
+) => label;
 
-/// Numbers stay whole, or break immediately before their decimal point.
-/// Inline children scale once through WidgetSpan, never through a fit/clamp.
+/// Fits the complete caption to two lines without splitting numeric tokens.
+/// Caption-only font fitting retains the selected scaler; inline boxes scale once.
 ({TextSpan span, List<PlaceholderDimensions> dimensions}) _approvalCaption(
   BuildContext context,
   double width,
   String label, {
   Color? color,
 }) {
-  var style = DefaultTextStyle.of(context).style.merge(HazeType.action);
+  var base = DefaultTextStyle.of(context).style
+      .merge(HazeType.action)
+      .copyWith(color: color);
   if (MediaQuery.boldTextOf(context)) {
-    style = style.copyWith(fontWeight: FontWeight.bold);
+    base = base.copyWith(fontWeight: FontWeight.bold);
   }
-  style = style.copyWith(color: color);
   final scaler = MediaQuery.textScalerOf(context);
-  final factor = scaler.scale(style.fontSize!) / style.fontSize!;
   final direction = Directionality.of(context);
-  final spans = <InlineSpan>[];
-  final dimensions = <PlaceholderDimensions>[];
-  ({Size size, double baseline}) measure(String text) {
-    final painter = TextPainter(
-      text: TextSpan(text: text, style: style),
-      textDirection: direction,
-      textScaler: TextScaler.noScaling,
-    )..layout();
-    final result = (
-      size: painter.size,
-      baseline: painter.computeDistanceToActualBaseline(
+  ({TextSpan span, List<PlaceholderDimensions> dimensions, double widestNumber})
+  make(double fontSize) {
+    final style = base.copyWith(fontSize: fontSize);
+    final factor = scaler.scale(fontSize) / fontSize;
+    final spans = <InlineSpan>[];
+    final dimensions = <PlaceholderDimensions>[];
+    var widestNumber = 0.0;
+    var start = 0;
+    for (final match in _approvalNumber.allMatches(label)) {
+      spans.add(TextSpan(text: label.substring(start, match.start)));
+      final value = match.group(0)!;
+      final measure = TextPainter(
+        text: TextSpan(text: value, style: style),
+        textDirection: direction,
+        textScaler: TextScaler.noScaling,
+      )..layout();
+      final size = measure.size;
+      final baseline = measure.computeDistanceToActualBaseline(
         TextBaseline.alphabetic,
-      ),
-    );
-    painter.dispose();
-    return result;
-  }
-
-  void addNumber(String value) {
-    final metric = measure(value);
-    dimensions.add(
-      PlaceholderDimensions(
-        size: metric.size * factor,
-        alignment: PlaceholderAlignment.baseline,
-        baseline: TextBaseline.alphabetic,
-        baselineOffset: metric.baseline * factor,
-      ),
-    );
-    spans.add(
-      WidgetSpan(
-        alignment: PlaceholderAlignment.baseline,
-        baseline: TextBaseline.alphabetic,
-        child: SizedBox(
-          width: metric.size.width,
-          height: metric.size.height,
-          child: Text(
-            value,
-            style: style,
-            softWrap: false,
-            maxLines: 1,
-            overflow: TextOverflow.visible,
-            // WidgetSpan supplies the selected text scale to this inline box.
-            textScaler: TextScaler.noScaling,
+      );
+      measure.dispose();
+      widestNumber = math.max(widestNumber, size.width * factor);
+      dimensions.add(
+        PlaceholderDimensions(
+          size: size * factor,
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          baselineOffset: baseline * factor,
+        ),
+      );
+      spans.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          child: SizedBox(
+            width: size.width,
+            height: size.height,
+            child: Text(
+              value,
+              style: style,
+              softWrap: false,
+              maxLines: 1,
+              overflow: TextOverflow.visible,
+              textScaler: TextScaler.noScaling,
+            ),
           ),
         ),
-      ),
+      );
+      start = match.end;
+    }
+    spans.add(TextSpan(text: label.substring(start)));
+    return (
+      span: TextSpan(style: style, children: spans),
+      dimensions: dimensions,
+      widestNumber: widestNumber,
     );
   }
 
-  var start = 0;
-  for (final match in _approvalNumber.allMatches(label)) {
-    spans.add(TextSpan(text: label.substring(start, match.start)));
-    final value = match.group(0)!;
-    final decimal = value.indexOf('.');
-    if (decimal > 0 && measure(value).size.width * factor > width) {
-      addNumber(value.substring(0, decimal));
-      spans.add(const TextSpan(text: '\u200b'));
-      addNumber(value.substring(decimal));
-    } else {
-      addNumber(value);
-    }
-    start = match.end;
+  bool fits(double size) {
+    final caption = make(size);
+    if (caption.widestNumber > width) return false;
+    final painter = TextPainter(
+      text: caption.span,
+      textDirection: direction,
+      textScaler: scaler,
+    )..setPlaceholderDimensions(caption.dimensions);
+    painter.layout(maxWidth: width);
+    final fits = painter.computeLineMetrics().length <= 2;
+    painter.dispose();
+    return fits;
   }
-  spans.add(TextSpan(text: label.substring(start)));
-  return (
-    span: TextSpan(style: style, children: spans),
-    dimensions: dimensions,
-  );
+
+  var size = base.fontSize!;
+  if (width.isFinite && width > 0 && !fits(size)) {
+    var low = 6.0, high = size;
+    for (var step = 0; step < 16; step++) {
+      final middle = (low + high) / 2;
+      if (fits(middle)) {
+        low = middle;
+      } else {
+        high = middle;
+      }
+    }
+    size = low;
+  }
+  final caption = make(size);
+  return (span: caption.span, dimensions: caption.dimensions);
 }
 
 class _LeadingClipper extends CustomClipper<RRect> {
@@ -827,7 +839,7 @@ class _LeadingClipper extends CustomClipper<RRect> {
   @override
   RRect getClip(Size size) => RRect.fromRectAndRadius(
     Rect.fromLTWH(0, 0, width.clamp(0, size.width), size.height),
-    Radius.circular(size.height / 2),
+    Radius.circular(HazeRadii.approval),
   );
 
   @override

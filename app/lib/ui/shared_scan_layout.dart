@@ -5,11 +5,9 @@ import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
-import 'task_components.dart';
 import 'vault_semantic_ids.dart';
 
-const _sharedScanGeometryMessage = ScreenCopy.sharedScanGuidance;
-const _sharedScanProgressHeight = 6.0;
+const _sharedScanProgressHeight = 4.0;
 
 /// The stable camera presentation shared by neutral and selected QR scans.
 ///
@@ -46,27 +44,18 @@ class SharedScanPresentation extends StatelessWidget {
       child: Scaffold(
         appBar: hazeAppBar(
           context,
-          title: compactHeight
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(ScreenCopy.scanRequest),
-                    ExcludeSemantics(
-                      child: SizedBox(
-                        key: const ValueKey('shared-scan-context-slot'),
-                        width: double.infinity,
-                        child: Text(
-                          contextLabel ?? ' ',
-                          maxLines: 1,
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
-                      ),
-                    ),
-                  ],
-                )
-              : const Text(ScreenCopy.scanRequest),
-          trailing: trailing,
+          title: const Text(ScreenCopy.scanRequest),
+          trailing:
+              trailing ??
+              HazeCloseButton(
+                label: ScreenCopy.cancelScan,
+                identifier: VaultSemanticIds.requestCancel,
+                onPressed: cancelEnabled
+                    ? () {
+                        onCancel();
+                      }
+                    : null,
+              ),
         ),
         body: SafeArea(
           child: HazePage(
@@ -76,7 +65,7 @@ class SharedScanPresentation extends StatelessWidget {
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: bounds.maxHeight),
                   child: Align(
-                    alignment: Alignment.bottomCenter,
+                    alignment: Alignment.center,
                     child: SharedScanViewport(
                       maxSide: bounds.maxWidth,
                       maxHeight: bounds.maxHeight,
@@ -91,15 +80,6 @@ class SharedScanPresentation extends StatelessWidget {
                 ),
               ),
             ),
-          ),
-        ),
-        bottomNavigationBar: HazeActionDock(
-          key: const ValueKey('shared-scan-action-dock'),
-          child: HazeButton(
-            label: ScreenCopy.cancel,
-            kind: HazeButtonKind.secondary,
-            onPressed: cancelEnabled ? onCancel : null,
-            semanticsIdentifier: VaultSemanticIds.requestCancel,
           ),
         ),
       ),
@@ -128,6 +108,10 @@ class SharedScanViewport extends StatelessWidget {
   final double maxSide;
   final double maxHeight;
   final bool compactHeight;
+  String get displayMessage =>
+      verifying || message == ScreenCopy.allowCameraAccess
+      ? message
+      : ScreenCopy.receivingRequest(((progress ?? 0) * 100).floor());
 
   @override
   Widget build(BuildContext context) {
@@ -135,8 +119,8 @@ class SharedScanViewport extends StatelessWidget {
         ? Theme.of(context).textTheme.bodySmall
         : Theme.of(context).textTheme.bodyMedium;
     final semanticsLabel = contextLabel == null
-        ? message
-        : ScreenCopy.scanSemantics(contextLabel!, message);
+        ? displayMessage
+        : ScreenCopy.scanSemantics(contextLabel!, displayMessage);
     return Semantics(
       container: true,
       liveRegion: true,
@@ -149,74 +133,68 @@ class SharedScanViewport extends StatelessWidget {
     );
   }
 
-  Widget _standardContent(BuildContext context, TextStyle? textStyle) {
-    final lineHeight = _lineHeight(context, textStyle);
+  Widget _standardContent(BuildContext context, TextStyle? textStyle) =>
+      _content(context, textStyle);
+  Widget _compactContent(BuildContext context, TextStyle? textStyle) =>
+      _content(context, textStyle);
+
+  Widget _content(BuildContext context, TextStyle? textStyle) {
     final width = maxSide.isFinite ? maxSide : MediaQuery.sizeOf(context).width;
-    final messageHeight = _reservedMessageHeight(
+    final statusStyle = Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(fontWeight: FontWeight.w500);
+    final guidanceHeight = _textHeight(
       context,
       textStyle,
+      ScreenCopy.scanKeepCameraGuidance,
       width,
-      minimumHeight: lineHeight * 4,
     );
-    final fixedHeight =
-        lineHeight +
-        HazeSpacing.sm +
-        HazeSpacing.md +
-        messageHeight +
-        HazeSpacing.sm +
-        _sharedScanProgressHeight;
-    final heightBudget = maxHeight.isFinite
-        ? (maxHeight - fixedHeight).clamp(0.0, double.infinity)
+    final statusHeight =
+        [
+              ScreenCopy.receivingRequest(95),
+              ScreenCopy.checkingRequest,
+              ScreenCopy.allowCameraAccess,
+            ]
+            .map((label) => _textHeight(context, statusStyle, label, width))
+            .reduce((a, b) => a > b ? a : b);
+    final contextHeight = _lineHeight(context, textStyle);
+    final fixedHeight = guidanceHeight + statusHeight + contextHeight + 64;
+    final budget = maxHeight.isFinite
+        ? (maxHeight - fixedHeight).clamp(120.0, width)
         : width;
-    final cameraSide = width < heightBudget ? width : heightBudget;
+    final side = width < budget ? width : budget;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ConstrainedBox(
-          key: const ValueKey('shared-scan-context-slot'),
-          constraints: BoxConstraints(minHeight: lineHeight),
-          child: Text(contextLabel ?? '', style: textStyle),
+        SizedBox(
+          height: contextHeight,
+          child: Text(
+            contextLabel ?? '',
+            key: const ValueKey('shared-scan-context-slot'),
+            textAlign: TextAlign.center,
+            style: textStyle,
+          ),
         ),
-        const SizedBox(height: HazeSpacing.sm),
-        Center(child: _cameraSurface(context, cameraSide)),
-        const SizedBox(height: HazeSpacing.md),
-        ConstrainedBox(
-          key: const ValueKey('shared-scan-message-slot'),
-          constraints: BoxConstraints(minHeight: messageHeight),
-          child: Text(message, style: textStyle),
+        const SizedBox(height: 12),
+        Center(child: _cameraSurface(context, side)),
+        const SizedBox(height: 16),
+        Center(child: SizedBox(width: 160, child: _progress(context))),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: statusHeight,
+          child: Text(
+            displayMessage,
+            key: const ValueKey('shared-scan-message-slot'),
+            textAlign: TextAlign.center,
+            style: statusStyle,
+          ),
         ),
-        const SizedBox(height: HazeSpacing.sm),
-        _progress(context),
-      ],
-    );
-  }
-
-  Widget _compactContent(BuildContext context, TextStyle? textStyle) {
-    final width = maxSide.isFinite ? maxSide : MediaQuery.sizeOf(context).width;
-    final messageHeight = _reservedMessageHeight(context, textStyle, width);
-    final fixedHeight =
-        HazeSpacing.xs +
-        messageHeight +
-        HazeSpacing.xs +
-        _sharedScanProgressHeight;
-    final heightBudget = maxHeight.isFinite
-        ? (maxHeight - fixedHeight).clamp(0.0, double.infinity)
-        : width;
-    final cameraSide = width < heightBudget ? width : heightBudget;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Center(child: _cameraSurface(context, cameraSide)),
-        const SizedBox(height: HazeSpacing.xs),
-        ConstrainedBox(
-          key: const ValueKey('shared-scan-message-slot'),
-          constraints: BoxConstraints(minHeight: messageHeight),
-          child: Text(message, style: textStyle),
+        const SizedBox(height: 8),
+        Text(
+          ScreenCopy.scanKeepCameraGuidance,
+          textAlign: TextAlign.center,
+          style: textStyle?.copyWith(color: context.secondaryText),
         ),
-        const SizedBox(height: HazeSpacing.xs),
-        _progress(context),
       ],
     );
   }
@@ -227,7 +205,7 @@ class SharedScanViewport extends StatelessWidget {
       key: const ValueKey('scan-viewport-square'),
       aspectRatio: 1,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(HazeRadii.surface),
+        borderRadius: BorderRadius.circular(HazeRadii.cameraQr),
         child: Stack(
           key: const ValueKey('shared-scan-camera-stack'),
           fit: StackFit.expand,
@@ -291,17 +269,6 @@ class SharedScanViewport extends StatelessWidget {
     painter.dispose();
     return height;
   }
-
-  double _reservedMessageHeight(
-    BuildContext context,
-    TextStyle? style,
-    double width, {
-    double minimumHeight = 0,
-  }) => [
-    minimumHeight,
-    _textHeight(context, style, message, width),
-    _textHeight(context, style, _sharedScanGeometryMessage, width),
-  ].reduce((left, right) => left > right ? left : right);
 
   double _lineHeight(BuildContext context, TextStyle? style) {
     final painter = TextPainter(

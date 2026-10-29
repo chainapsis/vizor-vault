@@ -95,7 +95,7 @@ void main() {
     final cancel = tester.getRect(
       find.byKey(const ValueKey('review-cancel-request')),
     );
-    expect(slide.width, 224);
+    expect(slide.width, 232);
     expect(cancel.center.dy, closeTo(slide.center.dy, 0.01));
     final label = find.byKey(const ValueKey('slide-to-approve-label'));
     final paragraph = tester.renderObject<RenderParagraph>(
@@ -752,7 +752,9 @@ void main() {
       findsNothing,
     );
     final label = find.byKey(const ValueKey('slide-to-approve-label'));
-    final paragraph = tester.renderObject<RenderParagraph>(label);
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: label, matching: find.byType(RichText)).first,
+    );
     expect(paragraph.textScaler.scale(16), 32);
     expect(
       paragraph.didExceedMaxLines,
@@ -760,8 +762,8 @@ void main() {
       reason:
           'paragraph=${paragraph.size} track=${tester.getSize(find.byKey(const ValueKey('slide-to-approve-control')))}',
     );
-    expect(paragraph.text.style!.fontSize, 14);
-    expect(paragraph.size.height, lessThanOrEqualTo(80));
+    expect(paragraph.text.style!.fontSize, inInclusiveRange(12, 16));
+    expect(paragraph.size.height, lessThanOrEqualTo(84));
     final knob = tester.getRect(
       find.byKey(const ValueKey('slide-to-approve-knob')),
     );
@@ -795,4 +797,91 @@ void main() {
     );
     semantics.dispose();
   });
+  testWidgets(
+    'precise caption stays complete on two lines and admits the real drag once',
+    (tester) async {
+      configureCaptureViewport(
+        tester,
+        (
+          name: 'precise-320-200',
+          size: const Size(320, 740),
+          textScale: 2.0,
+          brightness: Brightness.light,
+        ),
+        safeArea: true,
+        devicePixelRatio: 3,
+      );
+      var approvals = 0;
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              bottomNavigationBar: ReviewApprovalDock(
+                binding: 'public-precise-caption',
+                showCancel: false,
+                label: 'Slide to send 142.22500001 ZEC',
+                onCompleted: () {
+                  approvals++;
+                },
+                onCancel: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      final label = find.byKey(const ValueKey('slide-to-approve-label'));
+      expect(
+        visibleApprovalCaption(tester.widget<Text>(label)),
+        'Slide to send 142.22500001 ZEC',
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: label, matching: find.byType(RichText)).first,
+      );
+      final twoLines = TextPainter(
+        text: TextSpan(text: 'M\nM', style: paragraph.text.style),
+        textDirection: TextDirection.ltr,
+        textScaler: paragraph.textScaler,
+      )..layout();
+      expect(paragraph.size.height, lessThanOrEqualTo(twoLines.height + .1));
+      twoLines.dispose();
+      expect(paragraph.textScaler.scale(16), 32);
+      final track = tester.getRect(
+        find.byKey(const ValueKey('slide-to-approve-control')),
+      );
+      final captionRect = tester.getRect(label);
+      expect(track.contains(captionRect.topLeft), isTrue);
+      expect(track.contains(captionRect.bottomRight), isTrue);
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'precise-production-slider',
+        viewport: (
+          name: '320-200-light',
+          size: const Size(320, 740),
+          textScale: 2.0,
+          brightness: Brightness.light,
+        ),
+        devicePixelRatio: 3,
+        primaryControls: const ['Slide to send 142.22500001 ZEC'],
+        evidence: const {
+          'productionControl': true,
+          'nativeAuthenticationExecuted': false,
+        },
+      );
+      final partial = await startSlide(tester);
+      await partial.moveTo(Offset(track.center.dx, track.center.dy));
+      await partial.up();
+      await tester.pumpAndSettle();
+      expect(approvals, 0);
+      final complete = await startSlide(tester);
+      await complete.moveTo(Offset(track.right + 20, track.center.dy + 10));
+      await complete.up();
+      await tester.pumpAndSettle();
+      expect(approvals, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

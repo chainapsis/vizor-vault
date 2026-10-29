@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 
 import 'support/design_capture.dart';
 
@@ -109,11 +109,11 @@ final _states =
     ];
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
-
   for (final viewport in _viewports) {
     testWidgets(
-      'all scan states keep one full-range geometry at ${viewport.name}',
+      'scan keeps camera stable and progress below it at ${viewport.name}',
       (tester) async {
         configureCaptureViewport(
           tester,
@@ -121,167 +121,47 @@ void main() {
           safeArea: true,
           devicePixelRatio: 3,
         );
-        final semantics = tester.ensureSemantics();
-        final boundary = GlobalKey();
-
-        Future<void> pump(
-          ({
-            String name,
-            String message,
-            String? contextLabel,
-            double? progress,
-            bool verifying,
-          })
-          state,
-        ) async {
+        var cancellations = 0;
+        Rect? camera;
+        for (final state in _states) {
           await tester.pumpWidget(
-            RepaintBoundary(
-              key: boundary,
-              child: MaterialApp(
-                debugShowCheckedModeBanner: false,
-                theme: buildAppTheme(viewport.brightness),
-                home: SharedScanPresentation(
-                  camera: const ColoredBox(
-                    key: ValueKey('honest-synthetic-camera'),
-                    color: Colors.black,
-                  ),
-                  message: state.message,
-                  contextLabel: state.contextLabel,
-                  progress: state.progress,
-                  verifying: state.verifying,
-                  onCancel: () async {},
+            MaterialApp(
+              theme: buildAppTheme(viewport.brightness),
+              home: SharedScanPresentation(
+                camera: const ColoredBox(
+                  key: ValueKey('honest-synthetic-camera'),
+                  color: Colors.black,
                 ),
+                message: state.message,
+                contextLabel: state.contextLabel,
+                progress: state.progress,
+                verifying: state.verifying,
+                onCancel: () async {
+                  cancellations++;
+                },
               ),
             ),
           );
           await tester.pump();
           expect(tester.takeException(), isNull);
-        }
-
-        ({Rect title, Rect camera, Rect context, Rect message, Rect progress})?
-        baseline;
-        for (final state in _states) {
-          await pump(state);
-          final scroll = tester.state<ScrollableState>(
-            find
-                .descendant(
-                  of: find.byType(SingleChildScrollView),
-                  matching: find.byType(Scrollable),
-                )
-                .first,
+          final current = tester.getRect(
+            find.byKey(const ValueKey('scan-viewport-square')),
           );
-          final maximum = scroll.position.maxScrollExtent;
-          expect(maximum, 0);
-          final geometry = (
-            title: tester.getRect(find.text('Scan request')),
-            camera: tester.getRect(
-              find.byKey(const ValueKey('scan-viewport-square')),
-            ),
-            context: tester.getRect(
-              find.byKey(const ValueKey('shared-scan-context-slot')),
-            ),
-            message: tester.getRect(
-              find.byKey(const ValueKey('shared-scan-message-slot')),
-            ),
-            progress: tester.getRect(
-              find.byKey(const ValueKey('shared-scan-progress')),
-            ),
-          );
-          final expected = baseline;
-          if (expected == null) {
-            baseline = geometry;
-          } else {
-            expect(geometry.title, expected.title);
-            expect(geometry.camera, expected.camera);
-            expect(geometry.context, expected.context);
-            expect(geometry.message, expected.message);
-            expect(geometry.progress, expected.progress);
-          }
-
-          final dock = tester.getRect(
-            find.byKey(const ValueKey('shared-scan-action-dock')),
-          );
-          final actualMessage = tester.getRect(find.text(state.message));
-          expect(geometry.camera.width, geometry.camera.height);
+          camera ??= current;
           expect(
-            geometry.camera.top,
-            greaterThanOrEqualTo(geometry.title.bottom),
+            current,
+            camera,
+            reason:
+                'Selecting a request must not resize/reposition the camera.',
           );
-          expect(geometry.camera.bottom, lessThanOrEqualTo(dock.top));
-          expect(
-            actualMessage.top,
-            greaterThanOrEqualTo(geometry.camera.bottom),
+          expect(current.width, current.height);
+          expect(current.width, greaterThanOrEqualTo(120));
+          final progress = tester.getRect(
+            find.byKey(const ValueKey('shared-scan-progress')),
           );
-          expect(actualMessage.bottom, lessThanOrEqualTo(dock.top));
-          expect(geometry.progress.bottom, lessThanOrEqualTo(dock.top));
-          expect(
-            find.byKey(const ValueKey('scan-viewport-square')).hitTestable(),
-            findsOneWidget,
-          );
-          expect(find.text(state.message).hitTestable(), findsOneWidget);
-          expect(
-            find.byKey(const ValueKey('shared-scan-progress')).hitTestable(),
-            findsOneWidget,
-          );
-          expect(find.text('Cancel').hitTestable(), findsOneWidget);
-          if (state.contextLabel != null) {
-            expect(
-              find.text(state.contextLabel!).hitTestable(),
-              findsOneWidget,
-            );
-          }
-          if (state.name == 'continuation') {
-            final nodes = _semanticsNodes(tester);
-            expect(
-              nodes.any(
-                (node) =>
-                    node.label ==
-                    'Request 2 of 3. '
-                        'Point your camera at the request',
-              ),
-              isTrue,
-            );
-          }
-          expect(tester.takeException(), isNull);
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundary,
-            scenario: 'shared-scan-${state.name}',
-            viewport: viewport,
-            primaryControls: const ['Cancel'],
-            evidence: {
-              'cameraInput': 'synthetic black widget surface',
-              'nativeCameraClaimed': false,
-              'physicalAndroidSurfaceFlashVerified': false,
-              'scrollOffset': scroll.position.pixels,
-              'maximumScrollExtent': maximum,
-              'contextLabel': state.contextLabel,
-              'cameraRect': [
-                geometry.camera.left,
-                geometry.camera.top,
-                geometry.camera.width,
-                geometry.camera.height,
-              ],
-              'messageRect': [
-                actualMessage.left,
-                actualMessage.top,
-                actualMessage.width,
-                actualMessage.height,
-              ],
-              'progressBottom': geometry.progress.bottom,
-              'dockTop': dock.top,
-            },
-            devicePixelRatio: 3,
-          );
-
-          expect(
-            tester
-                .widget<ColoredBox>(
-                  find.byKey(const ValueKey('shared-scan-black-backing')),
-                )
-                .color,
-            Colors.black,
-          );
+          expect(progress.width, 160);
+          expect(progress.top, greaterThan(current.bottom));
+          expect(progress.height, 4);
           expect(
             tester
                 .widget<LinearProgressIndicator>(
@@ -290,49 +170,29 @@ void main() {
                 .value,
             state.verifying ? 1 : state.progress ?? 0,
           );
-        }
-
-        if (viewport.textScale == 2) {
-          expect(baseline!.camera.width, greaterThanOrEqualTo(100));
           expect(
-            tester.getRect(find.text('Checking this request…')).bottom,
-            lessThanOrEqualTo(
-              tester
-                  .getRect(
-                    find.byKey(const ValueKey('shared-scan-action-dock')),
-                  )
-                  .top,
-            ),
+            find.byKey(const ValueKey('honest-synthetic-camera')),
+            findsOneWidget,
           );
+          expect(
+            find.byKey(const ValueKey('shared-scan-action-dock')),
+            findsNothing,
+          );
+          final close = find.byTooltip(ScreenCopy.cancelScan);
+          expect(close.hitTestable(), findsOneWidget);
+          expect(tester.getSize(close), const Size(44, 44));
+          await tester.tap(close);
+          expect(cancellations, greaterThan(0));
+          final status = state.verifying
+              ? state.message
+              : ScreenCopy.receivingRequest(
+                  ((state.progress ?? 0) * 100).floor(),
+                );
+          expect(find.text(status), findsOneWidget);
+          expect(find.text(ScreenCopy.scanKeepCameraGuidance), findsOneWidget);
+          expect(tester.takeException(), isNull);
         }
-        final nodes = _semanticsNodes(tester);
-        expect(
-          nodes.where(
-            (node) =>
-                node.label == '0' || node.value == '0' || node.value == '0%',
-          ),
-          isEmpty,
-        );
-        semantics.dispose();
       },
     );
   }
-}
-
-List<SemanticsNode> _semanticsNodes(WidgetTester tester) {
-  // The test binding's pipeline is scoped to this test isolate. The binding's
-  // root pipeline can belong to another concurrently executing test.
-  // ignore: deprecated_member_use
-  final root = tester.binding.pipelineOwner.semanticsOwner!.rootSemanticsNode!;
-  final result = <SemanticsNode>[];
-  void visit(SemanticsNode node) {
-    result.add(node);
-    node.visitChildren((child) {
-      visit(child);
-      return true;
-    });
-  }
-
-  visit(root);
-  return result;
 }

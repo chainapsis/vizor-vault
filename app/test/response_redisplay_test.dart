@@ -636,7 +636,7 @@ void main() {
   for (final recovery in const [
     (
       code: 'network_mismatch',
-      action: 'Open Vault Settings',
+      action: 'Open Vault settings',
       opensVaultSettings: true,
     ),
     (

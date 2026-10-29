@@ -6,15 +6,16 @@ abstract final class HazeSpacing {
   static const sm = 12.0;
   static const md = 16.0;
   static const lg = 24.0;
-  static const compactInset = 20.0;
+  static const compactInset = 16.0;
 
-  /// The single page inset rule: 24, reduced to 20 below the compact width.
-  static double pageInset(double width) =>
-      width < HazeSizing.compactWidth ? compactInset : lg;
+  /// Shared mobile gutter from the approved Vizor language.
+  static double pageInset(double width) => compactInset;
 }
 
 abstract final class HazeSizing {
-  static const action = 56.0;
+  static const action = 50.0;
+  static const primaryAction = 56.0;
+  static const slider = 56.0;
   static const iconTarget = 48.0;
   static const icon = 24.0;
   static const contentWidth = 680.0;
@@ -33,13 +34,15 @@ abstract final class HazeToggleSizing {
 
 abstract final class HazeRadii {
   static const surface = 16.0;
+  static const cameraQr = 24.0;
+  static const approval = 28.0;
   static const pill = 999.0;
   static const progress = 3.0;
   static const valueBar = 5.0;
 }
 
 abstract final class HazeType {
-  static const brandFamily = 'Newsreader';
+  static const brandFamily = 'Young Serif';
   static const uiFamily = 'Geist';
   static const valueFamily = 'Geist Mono';
   static const brand = TextStyle(
@@ -49,17 +52,18 @@ abstract final class HazeType {
     height: 1.08,
   );
   static const task = TextStyle(
-    fontFamily: uiFamily,
-    fontSize: 28,
-    fontWeight: FontWeight.w500,
-    height: 1.2,
+    fontFamily: brandFamily,
+    fontSize: 24,
+    fontWeight: FontWeight.w400,
+    height: 28 / 24,
+    letterSpacing: -.4,
   );
   static const amount = TextStyle(
-    fontFamily: uiFamily,
-    fontSize: 44,
-    fontWeight: FontWeight.w500,
-    fontFeatures: [FontFeature.tabularFigures()],
-    height: 1.12,
+    fontFamily: brandFamily,
+    fontSize: 32,
+    fontWeight: FontWeight.w400,
+    fontFeatures: [FontFeature.liningFigures()],
+    height: 38 / 32,
   );
   static const value = TextStyle(
     fontFamily: valueFamily,
@@ -67,16 +71,16 @@ abstract final class HazeType {
     height: 1.6,
   );
 
-  /// Threshold status headlines such as Signed locally; never review or warning titles.
+  /// Centered short-status titles; review titles use the task role.
   static const status = TextStyle(
     fontFamily: brandFamily,
-    fontSize: 40,
+    fontSize: 28,
     fontWeight: FontWeight.w400,
-    height: 1.08,
+    height: 32 / 28,
   );
   static const action = TextStyle(
     fontFamily: uiFamily,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: FontWeight.w500,
     fontFeatures: [FontFeature.tabularFigures()],
     letterSpacing: 0,

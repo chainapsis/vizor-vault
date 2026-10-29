@@ -24,9 +24,7 @@ class HazeActionDock extends StatelessWidget {
   Widget build(BuildContext context) => Material(
     color: Theme.of(context).scaffoldBackgroundColor,
     child: DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: Theme.of(context).dividerColor)),
-      ),
+      decoration: BoxDecoration(),
       child: SafeArea(
         top: false,
         child: Center(
@@ -38,15 +36,11 @@ class HazeActionDock extends StatelessWidget {
             child: LayoutBuilder(
               builder: (context, bounds) => Padding(
                 padding: EdgeInsets.fromLTRB(
-                  bounds.maxWidth < HazeSizing.compactWidth
-                      ? HazeSpacing.compactInset
-                      : HazeSpacing.lg,
+                  HazeSpacing.md,
                   usesCompactConsentLayout(context)
                       ? HazeSpacing.xs
                       : HazeSpacing.sm,
-                  bounds.maxWidth < HazeSizing.compactWidth
-                      ? HazeSpacing.compactInset
-                      : HazeSpacing.lg,
+                  HazeSpacing.md,
                   usesCompactConsentLayout(context)
                       ? HazeSpacing.sm
                       : HazeSpacing.md,

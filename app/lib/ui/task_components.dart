@@ -67,6 +67,7 @@ class HazeStatusPanel extends StatelessWidget {
     this.secondary,
     this.supportDetails,
     this.centerContent = false,
+    this.supplement,
   });
 
   final IconData icon;
@@ -76,6 +77,7 @@ class HazeStatusPanel extends StatelessWidget {
   final Widget? secondary;
   final Widget? supportDetails;
   final bool centerContent;
+  final Widget? supplement;
 
   @override
   Widget build(BuildContext context) {
@@ -87,6 +89,10 @@ class HazeStatusPanel extends StatelessWidget {
         liveRegion: true,
       ),
       const SizedBox(height: HazeSpacing.lg),
+      if (supplement != null) ...[
+        supplement!,
+        const SizedBox(height: HazeSpacing.lg),
+      ],
       primary,
       if (secondary case final secondary?) ...[
         const SizedBox(height: HazeSpacing.xs),
@@ -281,6 +287,13 @@ class _SheetDismissalEntry<T> extends PopEntry<T> {
   final ValueNotifier<bool> canPopNotifier;
 }
 
+/// Existing detail disclosures render inline when combined in one review sheet.
+class HazeInlineDetails extends InheritedWidget {
+  const HazeInlineDetails({super.key, required super.child});
+  @override
+  bool updateShouldNotify(HazeInlineDetails oldWidget) => false;
+}
+
 class HazeDetailsRow extends StatelessWidget {
   const HazeDetailsRow({
     super.key,
@@ -293,12 +306,22 @@ class HazeDetailsRow extends StatelessWidget {
   final String? semanticsIdentifier;
 
   @override
-  Widget build(BuildContext context) => HazeSettingsRow(
-    label: label,
-    semanticsIdentifier: semanticsIdentifier,
-    onTap: () =>
-        showHazeDetailsSheet<void>(context, title: label, child: child),
-  );
+  Widget build(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HazeInlineDetails>() != null
+      ? Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(label, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 12),
+            child,
+          ],
+        )
+      : HazeSettingsRow(
+          label: label,
+          semanticsIdentifier: semanticsIdentifier,
+          onTap: () =>
+              showHazeDetailsSheet<void>(context, title: label, child: child),
+        );
 }
 
 /// A bounded scan window. The camera owner still controls capture and cleanup.
@@ -415,10 +438,13 @@ class HazeQrPlate extends StatelessWidget {
         child: SizedBox.square(
           key: const ValueKey('qr-plate-square'),
           dimension: extent,
-          child: ColoredBox(
-            color: Colors.white,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(HazeRadii.cameraQr),
+            ),
             child: Padding(
-              padding: const EdgeInsets.all(HazeSpacing.xs),
+              padding: const EdgeInsets.all(28),
               child:
                   child ??
                   ColoredBox(
@@ -483,7 +509,7 @@ class HazeSettingsRow extends StatelessWidget {
     color: Colors.transparent,
     child: InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(HazeRadii.surface),
+      borderRadius: BorderRadius.circular(HazeRadii.cameraQr),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: HazeSizing.iconTarget),
         child: Padding(

@@ -3,6 +3,44 @@
 /// Keep protocol identifiers, diagnostic codes, asset paths, and internal
 /// bindings at their point of use; this catalog owns display copy only.
 abstract final class ScreenCopy {
+  static const accountLabel = 'Account';
+  // Approved shared signing presentation.
+  static const youSend = 'You send',
+      youShield = 'You shield',
+      youMove = 'You move',
+      youDelegate = 'You delegate';
+  static const scanKeepCameraGuidance =
+      "Keep the camera on your wallet app's QR until it finishes.";
+  static const wrongNetworkCause =
+      'This request does not match the network selected on this phone.';
+  static const selectedOnPhone = 'Selected on this phone';
+  static const scanResponse = 'Scan response';
+  static const responseSendingInstruction =
+      'Scan this with your wallet app to finish sending.';
+  static const responseDelegatingInstruction =
+      'Scan this with your wallet app to finish delegating.';
+  static const responseRequestInstruction =
+      'Scan this with your wallet app to finish this request.';
+  static const responseSent = 'Sent';
+  static const intentTotal = 'Total', intentNone = 'None';
+  static const fromPrefix = 'From ';
+  static const publicRecipientCaution = 'This recipient is public.';
+  static const publicInputPrivacy =
+      'Shielded recipient. Transparent amounts are public.';
+  static const crossPoolPrivacy =
+      'Shielded recipient. Cross-pool amounts are public.';
+  static const privateIntent = 'Your recipient and amount stay private.';
+  static const retainedCrossPoolPrivacy =
+      'Stays in your wallet. Cross-pool amounts are public.';
+  static const retainedPublicInputPrivacy =
+      'Stays in your wallet. Transparent amounts are public.';
+  static const verifiedThisAccount = 'Verified as this account';
+  static const votingRoundLabel = 'Voting round';
+  static const memoDataDetails = 'Data · see transaction details';
+  static const saplingAddress = 'Sapling address';
+  static String intentTo(String type) => 'To · $type';
+  static String intentMemo(int index) => 'Memo $index';
+
   static const replaceUnavailableProfileMetadata =
       'Your profile image could not be loaded. Choose a new image and save, or close and try again later.';
   static const profileImageReadFailed =
@@ -469,8 +507,8 @@ abstract final class ScreenCopy {
   static const allowCameraAccess = 'Allow camera access to scan.';
   static const pointCameraAtRequest = 'Point your camera at the request';
   static String receivingRequest(int percent) =>
-      'Receiving request… $percent% estimated';
-  static const openVaultSettings = 'Open Vault Settings';
+      'Receiving request · $percent%';
+  static const openVaultSettings = 'Open Vault settings';
   static const openSettings = 'Open Settings';
   static const scanNewRequest = 'Scan new request';
   static const tryAgain = 'Try again';

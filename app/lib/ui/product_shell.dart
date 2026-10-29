@@ -329,11 +329,11 @@ class _ProductShellState extends State<ProductShell> {
             onExit: () => _requestRequestExit(controller.closeRequestReview),
             trailing: controller.requests.remainingRoundExitFence == null
                 ? null
-                : IconButton(
-                    tooltip: ScreenCopy.close,
+                : HazeCloseButton(
+                    label: ScreenCopy.cancelScan,
+                    identifier: VaultSemanticIds.actionClose,
                     onPressed: () =>
                         _requestRequestExit(controller.closeRequestReview),
-                    icon: const Icon(Icons.close),
                   ),
           ),
         AppStage.requestReview => SharedRequestScreen(
@@ -388,36 +388,49 @@ class StorageScreen extends StatelessWidget {
                 ? null
                 : Column(
                     children: [
-                      HazeSettingsRow(
-                        label: ShellCopy.settings,
-                        semanticsIdentifier: VaultSemanticIds.settingsEntry,
-                        onTap: controller.busy
-                            ? null
-                            : () =>
-                                  controller.selectSection(AppSection.settings),
+                      HazeSurface(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: HazeSettingsRow(
+                          label: ShellCopy.settings,
+                          semanticsIdentifier: VaultSemanticIds.settingsEntry,
+                          onTap: controller.busy
+                              ? null
+                              : () => controller.selectSection(
+                                  AppSection.settings,
+                                ),
+                        ),
                       ),
+                      const SizedBox(height: 12),
                       if (controller.inventory?.recoveryEligible == true)
-                        HazeSettingsRow(
-                          label: ShellCopy.viewRecoveryWords,
-                          semanticsIdentifier: VaultSemanticIds.phraseEntry,
-                          onTap: controller.canViewRecoveryWords
-                              ? controller.openPhraseView
-                              : null,
+                        HazeSurface(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: HazeSettingsRow(
+                            label: ShellCopy.viewRecoveryWords,
+                            semanticsIdentifier: VaultSemanticIds.phraseEntry,
+                            onTap: controller.canViewRecoveryWords
+                                ? controller.openPhraseView
+                                : null,
+                          ),
                         ),
+                      const SizedBox(height: 12),
                       if (problem.canInspect)
-                        HazeSettingsRow(
-                          label: locked
-                              ? ShellCopy.troubleUnlocking
-                              : ShellCopy.reviewRecoverySteps,
-                          semanticsIdentifier: VaultSemanticIds.recoverySteps,
-                          onTap: controller.canOpenRecoveryGuide
-                              ? () => controller.openRecoveryGuide(
-                                  topic: locked
-                                      ? RecoveryTopic.unlockHelp
-                                      : RecoveryTopic.deviceFault,
-                                )
-                              : null,
+                        HazeSurface(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: HazeSettingsRow(
+                            label: locked
+                                ? ShellCopy.troubleUnlocking
+                                : ShellCopy.reviewRecoverySteps,
+                            semanticsIdentifier: VaultSemanticIds.recoverySteps,
+                            onTap: controller.canOpenRecoveryGuide
+                                ? () => controller.openRecoveryGuide(
+                                    topic: locked
+                                        ? RecoveryTopic.unlockHelp
+                                        : RecoveryTopic.deviceFault,
+                                  )
+                                : null,
+                          ),
                         ),
+                      const SizedBox(height: 12),
                     ],
                   ),
             supportDetails: loading
