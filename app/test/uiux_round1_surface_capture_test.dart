@@ -35,7 +35,6 @@ import 'package:vault/ui/spend_review_body.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 import 'package:vault/ui/vault_problem.dart' show RecoveryTopic;
-import 'package:vault/ui/welcome_screen.dart';
 
 import 'support/custody_fakes.dart';
 import 'support/connection_state_fake.dart';

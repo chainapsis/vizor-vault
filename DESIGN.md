@@ -70,7 +70,6 @@ Verify normal-text contrast at4.5:1 and large text/control edges at3:1 in the ac
 
 Control outlines use **#858686 in both themes**, through `lightControlOutline` and `darkControlOutline`. Enabled outlined buttons and off-switch track outlines/thumbs keep their existing token path and the3:1 edge-contrast requirement against the selected ground. Decorative dividers keep their separate low-contrast role. Welcome’s Restore wallet cream/45%-alpha/1.5-point exception is unchanged.
 
-
 Use flat grouped surfaces, thin tonal rules and quiet address wells. Routine UI has no blurred backdrop, floating-card stack or ornamental brush border; only Welcome's full scene and Home's contained ready-card illustration use the approved artwork. QR plates remain pure white with square black modules and the established quiet zone in both appearances.
 
 Settings offers **Theme: System / Light / Dark**, with System as the default.
