@@ -27,9 +27,11 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/linked_tex_review_body.dart';
 import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
+import 'package:vault/ui/signing_intent_review.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/spend_review_body.dart';
 import 'package:vault/ui/task_components.dart';
@@ -51,6 +53,7 @@ import 'support/retirement_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/signing_round_display_fixtures.dart';
 import 'account_service_test.dart' show fixture;
 
 const _captureEnabled = bool.fromEnvironment('UIUX_ROUND2_CAPTURE');
@@ -488,6 +491,20 @@ void _assertExpectedCatalogState(WidgetTester tester, String id) {
     }
     expect(find.text('Restart Vizor Vault'), findsNothing, reason: id);
     return;
+  }
+  if (id == 'batch-review') {
+    expect(find.byType(SigningIntentReview), findsOneWidget, reason: id);
+    expect(find.text('2 transactions'), findsOneWidget, reason: id);
+    expect(find.text("Couldn't verify this request"), findsNothing, reason: id);
+  }
+  if (id == 'multi-recipient-review') {
+    expect(find.byType(SigningIntentReview), findsOneWidget, reason: id);
+    expect(find.text('Network fee'), findsOneWidget, reason: id);
+  }
+  if (id == 'account-connect-qr') {
+    expect(vaultControl(VaultSemanticIds.screenAccountQr), findsOneWidget);
+    expect(find.byType(QrFramePlayer), findsOneWidget, reason: id);
+    expect(find.text('Hide account QR'), findsOneWidget, reason: id);
   }
   if (id == 'protection-restore') {
     expect(find.text('Restore wallet'), findsOneWidget, reason: id);
@@ -1332,10 +1349,20 @@ void main() {
             title: scenario.startsWith('migration')
                 ? 'Review migration'
                 : 'Review send',
-            body: SpendReviewBody(
-              review: spendReviewFixture(scenario),
-              accountName: AccountDisplayName.defaultAccount0,
-            ),
+            body: scenario == 'many-recipients'
+                ? SigningIntentReview(
+                    amountZat: spendReviewFixture(scenario).externalPaymentZat,
+                    action: 'You send',
+                    review: spendReviewFixture(scenario),
+                    accountName: AccountDisplayName.defaultAccount0,
+                    detailsContent: SpendReviewBody(
+                      review: spendReviewFixture(scenario),
+                    ),
+                  )
+                : SpendReviewBody(
+                    review: spendReviewFixture(scenario),
+                    accountName: AccountDisplayName.defaultAccount0,
+                  ),
           ),
         );
       }
@@ -1354,8 +1381,9 @@ void main() {
               canonicalRound: true,
               autoClose: false,
               roundReviewBuilder: switch (scenario) {
-                'batch' => (id) => _duplicateMember(
+                'batch' => (id) => repeatIndependentRoundMembers(
                   service.defaultRoundReview(id),
+                  count: 2,
                 ),
                 'voting' => (id) => service.votingRoundReview(id),
                 _ => null,
@@ -2449,22 +2477,4 @@ void main() {
       isTrue,
     );
   });
-}
-
-Map<String, dynamic> _duplicateMember(Map<String, dynamic> source) {
-  final content = Map<String, dynamic>.from(source['content'] as Map);
-  final original = Map<String, dynamic>.from(
-    (content['members'] as List).single as Map,
-  );
-  source
-    ..['end_ordinal'] = 2
-    ..['content'] = content;
-  content
-    ..['members'] = [
-      {...original, 'global_ordinal': 0},
-      {...original, 'global_ordinal': 1},
-    ]
-    ..['fee_zat'] = (content['fee_zat'] as int) * 2
-    ..['total_leaving_zat'] = (content['total_leaving_zat'] as int) * 2;
-  return source;
 }
