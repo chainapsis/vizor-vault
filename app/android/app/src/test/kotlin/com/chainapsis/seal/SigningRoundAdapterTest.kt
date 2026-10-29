@@ -42,6 +42,7 @@ internal class RoundNativeFake : SigningRoundNative {
     var nativeId = "11".repeat(32)
     var roundIndex = 0
     var cancellations = 0
+    var cancellationStatus = 0
     var conceals = 0
     var terminals = 0
     var terminalStatus = 0
@@ -103,7 +104,7 @@ internal class RoundNativeFake : SigningRoundNative {
             number(lifetimeKind), number(remaining), ByteArray(responseSide * responseSide) { if (it == 0) 0x31 else 0x30 })
             .also { lastPacket = it }
     }
-    override fun cancel(scan: ByteArray): Int { cancellations++; return 0 }
+    override fun cancel(scan: ByteArray): Int { cancellations++; return cancellationStatus }
     override fun conceal(request: ByteArray): Int { conceals++; return 0 }
     override fun terminate(terminal: ByteArray): Int { terminals++; return terminalStatus }
     fun decode(bytes: ByteArray): Map<String, Any?> = if (bytes.single() == 1.toByte()) mapOf(
@@ -279,6 +280,44 @@ class SigningRoundAdapterTest {
                 f.scheduler.drain()
                 assertEquals(1, f.native.cancellations)
             }
+        }
+    }
+
+    @Test fun pendingPartialScanCancellationDrainsBeforeFreshFullReview() {
+        for (terminate in listOf(false, true)) {
+            val f = Fixture()
+            val alias = f.coordinator.start(f.id).getOrThrow().handle
+            f.native.frameState = 1
+            assertFalse(f.coordinator.scanFrame(alias, byteArrayOf(1)).getOrThrow().complete)
+            f.scheduler.drain()
+            f.native.cancellationStatus = 4
+            var cleaned: Result<Boolean>? = null
+            if (terminate) f.coordinator.terminate(f.id) { cleaned = it }
+            else f.coordinator.cancelScan(f.id, alias) { cleaned = it }
+            f.scheduler.drain()
+            assertNull(cleaned)
+            assertEquals(1, f.native.cancellations)
+            assertTrue(f.coordinator.hasOwner)
+            assertFalse(f.coordinator.hasCleanupFault)
+            val nextId = "cd".repeat(32)
+            assertTrue(f.coordinator.start(nextId).isFailure)
+            assertEquals(0, f.native.approvals + f.protected.reads)
+
+            f.native.cancellationStatus = 0
+            f.scheduler.advance(20)
+            assertTrue(cleaned!!.isSuccess)
+            assertEquals(2, f.native.cancellations)
+            assertFalse(f.coordinator.hasOwner)
+            assertFalse(f.coordinator.hasCleanupFault)
+            assertTrue(f.coordinator.scanFrame(alias, byteArrayOf(2)).isFailure)
+            f.native.frameState = 3
+            val review = f.reviewed(nextId)
+            assertEquals("reviewing", review["phase"])
+            assertEquals(0, f.native.approvals + f.protected.reads)
+            assertFalse(f.coordinator.hasCleanupFault)
+            f.coordinator.terminate(nextId) {}
+            f.scheduler.drain()
+            assertFalse(f.coordinator.hasOwner)
         }
     }
 
