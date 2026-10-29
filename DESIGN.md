@@ -29,7 +29,7 @@ colors:
   light-destructive: "#963E49"
   dark-destructive: "#ED9FA7"
 typography:
-  brand-display: Newsreader
+  brand-display: Young Serif
   task-display: Young Serif
   operational-ui: Geist
   verified-values: Geist Mono
@@ -49,18 +49,18 @@ This system is based on the existing Flutter screens and state contracts. Its ad
 
 ## Typography
 
-Everyday task typography follows the approved Vizor visual language: locally bundled Young Serif for task headings, headline amounts and status titles, with Geist and Geist Mono retained for reading and verified values. Welcome's existing Newsreader composition and ronin artwork remain unchanged. These visual rules do not rename Haze components or change native surfaces, custody or authentication.
+Typography follows the approved Vizor visual language: locally bundled Young Serif for serif roles throughout the app, including the Welcome headline, task headings, headline amounts and status titles, with Geist and Geist Mono retained for reading and verified values. Welcome's existing wording, line break, placement and ronin artwork remain unchanged. These visual rules do not rename Haze components or change native surfaces, custody or authentication.
 
-- **Brand display:** locally bundled Newsreader72pt Regular, 56/1.08 on ordinary phone layouts. Only Welcome and occasional non-sensitive brand display use it. The exact headline is **Privacy by default**, with an explicit line break after **Privacy** and no final period; existing large-text reflow applies and no subtitle is added.
+- **Brand display:** locally bundled Young Serif Regular, 56/1.08 on ordinary phone layouts. Only Welcome and occasional non-sensitive brand display use it. The exact headline is **Privacy by default**, with an explicit line break after **Privacy** and no final period; existing large-text reflow applies and no subtitle is added.
 - **Task headings:** Young Serif regular 24/28, centered; section and supporting headings retain Geist. Operational Home stays calm and does not repeat the Welcome headline or large scene.
 - **Reading and controls:** Geist regular 16/24 for instructions and 14/20 for support, with medium 16 action labels. Headline amounts use Young Serif regular 32/38. Supporting monetary values use Geist Mono 14; all monetary rendering preserves exact integer-zatoshi facts and tabular figures where supported.
 - **Verified values:** Geist Mono, LTR for addresses and identifiers; primary full addresses use 15/24 and supporting identifiers retain 13/1.6. Full values wrap; never ellipsize a value the user must verify.
 - **Status display:** Young Serif regular 28/32 for status, warning and error titles, with a separate status mark and cause. It scales with text; a title never supplies evidence of a completed native operation.
-- **Lockup:** the ronin mark with **Vizor Vault**, Vizor in medium and Vault in regular body colour. It is a logo: a fixed size (header 21, Welcome 34) with the semantics label "Vizor Vault", so it does not follow text scaling.
+- **Lockup:** the ronin mark with **Vizor Vault** in Geist, Vizor in medium and Vault in regular body colour. It is a logo: a fixed size (header 21, Welcome 34) with the semantics label "Vizor Vault", so it does not follow text scaling.
 
 Review headlines trim only insignificant fractional zeros from integer zatoshis, with **You send** above the serif amount and ZEC on its baseline. Preserve the selected text scale and complete numeric value when wrapping; never round or clip digits. Supporting amounts render all eight decimal places: insignificant trailing fractional zeros use the dedicated zero colour and significant digits remain primary. Never round a tiny amount. Semantics expose the complete canonical value without padding. Addresses show only a known human-readable address prefix separately, then four-character groups in alternating primary and secondary tones; transparent Base58 prefixes remain in the first group. Lines break between groups and semantics read the unspaced value. Hashes, digests and heights remain complete. Names that read as one unit, such as Account 0 and Zcash testnet, keep their identity readable at large text. The review's **From** alias alone may use two lines and ellipsis; its full local name and Account 0 remain in Transaction details. This exception never applies to an address or amount.
 
-All text except the lockup scales with the platform preference. Fonts are locally bundled with their licenses; no runtime font download. The existing [Newsreader source](https://github.com/productiontype/Newsreader) is revision cfcb4f7af0e5; its SIL OFL remains bundled with the asset. Young Serif supplies the operational serif roles without replacing the Welcome artwork or lockup.
+All text except the lockup scales with the platform preference. Young Serif, Geist and Geist Mono are locally bundled with their licenses; no runtime font download. The global serif choice does not replace the Welcome artwork or the Geist wordmark.
 
 ## Color and surfaces
 
