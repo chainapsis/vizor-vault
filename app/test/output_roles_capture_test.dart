@@ -214,6 +214,19 @@ void main() {
           ),
           findsNothing,
         );
+        if (review.internalOutputs.isEmpty) {
+          expect(
+            find.descendant(
+              of: group,
+              matching: find.text(ScreenCopy.backToYou),
+            ),
+            findsNothing,
+          );
+          expect(
+            find.descendant(of: group, matching: find.text(ScreenCopy.change)),
+            findsNothing,
+          );
+        }
         await shot('outputs');
         if (viewport.textScale > 1 && review.internalOutputs.isNotEmpty) {
           final label = find.descendant(

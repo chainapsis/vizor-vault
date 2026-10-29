@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_signing_round_review.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/review_details_components.dart';
 import 'package:vault/ui/spend_review_body.dart';
@@ -187,6 +188,63 @@ void main() {
       },
     );
   }
+
+  testWidgets('ordinary with no internal output has no invented change row', (
+    tester,
+  ) async {
+    final review = spendReviewFixture('max-no-change');
+    expect(review.internalOutputs, isEmpty);
+    await details(tester, review);
+    final group = find.byWidgetPredicate(
+      (w) => w is ReviewDetailsSection && w.title == ScreenCopy.outputs,
+    );
+    expect(
+      find.descendant(of: group, matching: find.text(ScreenCopy.backToYou)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: group, matching: find.text(ScreenCopy.change)),
+      findsNothing,
+    );
+    expect(
+      tester.widget<VerifiedOutputDetails>(outputs()).outputs.single.amountZat,
+      review.payments.single.amountZat,
+    );
+    expect(find.text(ScreenCopy.networkFee), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an explicitly supplied zero-value change output is retained', (
+    tester,
+  ) async {
+    // Presentation-only zero output; not a claim of native PCZT admission.
+    const zero = VerifiedValueOutput(
+      ownership: VerifiedOutputOwnership.retained,
+      role: SpendOutputRole.ownedInternal,
+      addressKind: SpendAddressKind.unified,
+      amountZat: 0,
+      poolLabel: 'Ironwood',
+      address: 'public-presentation-only-owned-address',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: VerifiedOutputDetails(outputs: [zero])),
+      ),
+    );
+    expect(find.text(ScreenCopy.change), findsOneWidget);
+    expect(
+      tester.widget<HazeAmountText>(find.byType(HazeAmountText)).amount,
+      0,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is HazeChunkedValue && w.value == zero.address,
+      ),
+      findsOneWidget,
+    );
+    expect(tester.widget<VerifiedOutputDetails>(outputs()).outputs, [zero]);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'aggregate-only output never acquires a type badge or change role',
