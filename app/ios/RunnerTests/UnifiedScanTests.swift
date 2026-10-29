@@ -41,6 +41,7 @@ final class UnifiedScanTests: XCTestCase {
     var cancelStatus: UInt32 = 0
     var adoptedLifetime: IOSQrLifetime?
     var adoptedOwner: IOSVaultStorageGate.Owner?
+    var roundAdoptedOwner: IOSVaultStorageGate.Owner?
     var addressNative: ((VaultQrLifetimeLeaseResult?) -> Void)?
     var roundNative: VaultRoundScanResult?
     var spendNative: VaultSpendScanResult?
@@ -135,13 +136,14 @@ final class UnifiedScanTests: XCTestCase {
           "lifetime": ["kind": "untimed"],
         ])
       },
-      adoptRound: { _, _, _, _, selectedHandle, _ in
+      adoptRound: { _, _, _, owner, selectedHandle, _ in
         self.roundAdoptCalls += 1
         if let failure = self.roundAdoptFailure { return .failure(failure) }
         guard selectedHandle == String(repeating: "3", count: 64) else {
           return .failure(.storage)
         }
         guard let selected = self.roundSelected else { return .failure(.native) }
+        self.roundAdoptedOwner = owner
         return .success(selected)
       },
       adoptSpend: { _, _, _, _, _ in
@@ -479,6 +481,12 @@ final class UnifiedScanTests: XCTestCase {
         "version": 1, "id": id, "handle": selected, "selection": "request",
       ])!
       XCTAssertTrue(rig.coordinator.acknowledgePresentation(presentation))
+      // Capture presentation closure does not terminate the adopted logical signer.
+      let owner = try XCTUnwrap(rig.roundAdoptedOwner)
+      XCTAssertTrue(owner.isCurrent)
+      XCTAssertTrue(rig.gate.hasForeignOwner(nil))
+      owner.close()
+      XCTAssertFalse(owner.isCurrent)
       XCTAssertFalse(rig.gate.hasForeignOwner(nil))
     }
   }
