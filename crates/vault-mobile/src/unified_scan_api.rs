@@ -555,4 +555,31 @@ mod tests {
             VaultNativeStatus::Ok
         );
     }
+
+    #[test]
+    fn cancelled_partial_spend_can_adopt_the_same_request_again() {
+        let _guard = crate::global_c_abi_test_guard();
+        let _payload = install_viewing();
+        let first_fragment = ordinary_fragments().remove(0);
+
+        for _ in 0..2 {
+            let neutral = vault_unified_scan_begin();
+            assert_eq!(neutral.status, VaultNativeStatus::Ok);
+            // SAFETY: The owned fragment remains readable for this call.
+            let adopted = unsafe {
+                vault_unified_scan_adopt_spend(
+                    neutral.lease,
+                    first_fragment.as_ptr(),
+                    first_fragment.len(),
+                )
+            };
+            assert_eq!(adopted.status, VaultNativeStatus::Pending);
+            assert_eq!(adopted.unique_fragments, 1);
+            assert_ne!(adopted.handle.bytes, [0; HANDLE_BYTES]);
+            assert_eq!(
+                crate::vault_native_cancel_handle(adopted.handle),
+                VaultNativeStatus::Ok
+            );
+        }
+    }
 }

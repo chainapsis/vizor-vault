@@ -32,6 +32,9 @@ private enum IOSUnifiedScanE2E {
   static var supplement: Bool {
     ProcessInfo.processInfo.arguments.contains("--seal-unified-scan-supplement")
   }
+  static var partialCancelRescan: Bool {
+    ProcessInfo.processInfo.arguments.contains("--seal-unified-partial-cancel-rescan-e2e")
+  }
   private static var prefix: String?
   private static var supplementIndex = 0
   private static var baselineReads: Int?
@@ -40,7 +43,7 @@ private enum IOSUnifiedScanE2E {
   static var hasPendingCapture: Bool { prefix != nil }
 
   static func configure(_ read: @escaping () -> IOSAppE2ERuntimeSnapshot) {
-    guard supplement || IOSAppE2E.isSourcePartBoundaryEnabled else { return }
+    guard supplement || partialCancelRescan || IOSAppE2E.isSourcePartBoundaryEnabled else { return }
     snapshot = read
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
       iosUnifiedScanExitCallback, "com.chainapsis.seal.unified-scan-e2e.observe-exit" as CFString,
@@ -113,6 +116,20 @@ private enum IOSUnifiedScanE2E {
         let input = IOSAppE2E.beginAddress(handle, name: name)
         frames = [input.1]; address = input.0
       }
+    } else if partialCancelRescan {
+      let url = Bundle.main.url(
+        forResource: "request-frames",
+        withExtension: "json",
+        subdirectory: "seal-app-e2e"
+      )!
+      let data = try! Data(contentsOf: url)
+      precondition(data.count <= 96 * 1024)
+      frames = try! JSONSerialization.jsonObject(with: data) as! [String]
+      precondition(
+        (1...128).contains(frames.count) &&
+          frames.allSatisfy(IOSQrFrameValidator.isValidFragment)
+      )
+      address = nil
     } else {
       IOSAppE2E.recordUnifiedSigningScanStartForE2E()
       frames = IOSSigningRoundE2E.nextFrames(); address = nil
@@ -206,6 +223,10 @@ private enum IOSUnifiedScanE2E {
     appendLifecycle("selectedTailResumed")
     prefix = nil
     return tail
+  }
+
+  static var shouldHoldSelectedTail: Bool {
+    partialCancelRescan && records.count == 1
   }
 
   static func captureInstalled(
@@ -4921,6 +4942,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
           DispatchQueue.main.async { [weak self] in
             guard let self, !self.closed, self.admission == selected else { return }
             self.frames = IOSUnifiedScanE2E.selectedTail(continuation)
+            if IOSUnifiedScanE2E.shouldHoldSelectedTail { return }
             if !self.frames.isEmpty { self.submit(0) }
           }
           return true

@@ -497,11 +497,15 @@ final class AppFlowUITests: XCTestCase {
     continueAfterFailure = false
     app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
     app.launchArguments = ["--seal-app-e2e"]
-    if name.contains("testSharedSpendV2SigningFlow") {
+    if name.contains("testSharedSpendV2SigningFlow") ||
+        name.contains("testSharedSpendPartialCancelRescan") {
       app.launchArguments += ["--seal-ordinary-viewing-e2e"]
     }
     if let signingRoundProfile {
       app.launchArguments += ["--seal-signing-round-e2e", signingRoundProfile]
+    }
+    if name.contains("testSharedSpendPartialCancelRescan") {
+      app.launchArguments += ["--seal-unified-partial-cancel-rescan-e2e"]
     }
     if name.contains("testUnifiedScanAddressOwnershipAndUnknownCancellation") {
       app.launchArguments += ["--seal-unified-scan-supplement"]
@@ -1191,6 +1195,25 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     assertFinalSigningHomeHasNoResponseCard()
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+  }
+
+  func testSharedSpendPartialCancelRescan() throws {
+    prepareCanonicalSigningRoundWallet()
+
+    tap(identifier: "vault.action.scan_request")
+    allowCameraIfPrompted()
+    waitForScreen(identifier: "vault.screen.request_scan", expectedText: "Receiving request… 20% estimated")
+    XCTAssertTrue(element(identifier: "vault.request.cancel").isEnabled)
+    tap(identifier: "vault.request.cancel")
+    waitForLockedHome()
+    observeUnifiedExit()
+
+    tap(identifier: "vault.action.scan_request")
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
+    XCTAssertTrue(element(identifier: "vault.request.cancel").isEnabled)
+    tap(identifier: "vault.request.cancel")
+    waitForLockedHome()
+    observeUnifiedExit()
   }
 
   func testCanonicalSigningRoundVotingSingle() throws {
