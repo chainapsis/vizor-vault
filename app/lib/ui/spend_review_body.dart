@@ -10,7 +10,7 @@ import 'haze_components.dart';
 import 'verified_value_flow.dart';
 import 'review_route.dart';
 import 'task_components.dart';
-import 'vault_identified_semantics.dart';
+import 'spend_review_details.dart';
 import 'vault_semantic_ids.dart';
 
 class SigningRoundReviewBody extends StatelessWidget {
@@ -87,9 +87,15 @@ class SigningRoundReviewBody extends StatelessWidget {
           m.review.review.poolBalances.where((p) => p.netZat != 0).length > 1,
     );
     final memberPaymentOffsets = <int>[];
+    final memberOutputOffsets = <int>[];
     var paymentOffset = 0;
+    var outputOffset = 0;
     for (final member in review.members) {
       memberPaymentOffsets.add(paymentOffset);
+      memberOutputOffsets.add(outputOffset);
+      outputOffset +=
+          member.review.review.payments.length +
+          member.review.review.internalOutputs.length;
       paymentOffset += member.review.review.payments.length;
     }
     // Dependent members can spend each other's outputs. Do not sum their inputs.
@@ -204,9 +210,10 @@ class SigningRoundReviewBody extends StatelessWidget {
                 ),
               for (final (index, member) in review.members.indexed) ...[
                 ReviewStepChips(count: review.members.length, ordinal: index),
-                _RoundMemberDetails(
+                SpendReviewDetails(
                   review: member.review.review,
-                  showInputSources: addressSource != null,
+                  outputIndexOffset: memberOutputOffsets[index],
+                  outputs: _reviewOutputs(member.review.review, accountName),
                 ),
                 const SizedBox(height: HazeSpacing.lg),
               ],
@@ -218,97 +225,6 @@ class SigningRoundReviewBody extends StatelessWidget {
       ],
     );
   }
-}
-
-class _RoundMemberDetails extends StatelessWidget {
-  const _RoundMemberDetails({
-    required this.review,
-    this.showInputSources = false,
-  });
-  final SpendReview review;
-  final bool showInputSources;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _SupportAmount(label: ScreenCopy.transactionFee, amount: review.feeZat),
-      HazeFactRow(
-        label: ScreenCopy.expiresAtBlock,
-        value: '${review.expiryHeight}',
-      ),
-      Text(_requiredInputCount(review)),
-      _InputSourceRows(review: review, showStandard: showInputSources),
-      if (review.internalOutputs.isEmpty)
-        const HazeFactRow(
-          label: ScreenCopy.backToYou,
-          valueChild: HazeAmountText(0, style: HazeType.value),
-        ),
-      for (final balance in review.poolBalances)
-        if (balance.inputZat != 0 || balance.outputZat != 0) ...[
-          _SupportAmount(
-            label: ScreenCopy.poolInputs(_poolLabel(balance.pool)),
-            amount: balance.inputZat,
-          ),
-          _SupportAmount(
-            label: ScreenCopy.poolOutputs(_poolLabel(balance.pool)),
-            amount: balance.outputZat,
-          ),
-          _PoolNet(balance: balance),
-        ],
-      for (final (index, output) in review.internalOutputs.indexed) ...[
-        _SupportAmount(
-          label: ScreenCopy.backToYouOf(
-            index + 1,
-            review.internalOutputs.length,
-          ),
-          amount: output.amountZat,
-        ),
-        HazeFactRow(
-          label: ScreenCopy.changePool,
-          value: _poolLabel(output.pool),
-        ),
-        const Text(ScreenCopy.verifiedByPhone),
-        HazeChunkedValue(
-          output.address,
-          semanticsLabel: ScreenCopy.fullAddress(output.address),
-        ),
-      ],
-      for (final (index, output) in [
-        ...review.payments,
-        ...review.internalOutputs,
-      ].indexed)
-        if (output.memo case final memo?) ...[
-          Text(ScreenCopy.rawMemoOutput(index + 1)),
-          ReviewMemoBytes(rawHex: memo.hex),
-        ],
-      if (review.scope case final DependentSpendScope scope) ...[
-        HazeFactRow(
-          label: ScreenCopy.scheduledAtBlock,
-          value: '${scope.scheduledHeight}',
-        ),
-        HazeFactRow(
-          label: ScreenCopy.targetBlock,
-          value: '${scope.targetHeight}',
-        ),
-        for (final (index, hash) in scope.parentEffectHashes.indexed)
-          _HashFact(
-            label: ScreenCopy.parentEffectHash(index + 1),
-            value: _hex(hash),
-          ),
-      ],
-      const Text(ScreenCopy.offlineChainLimit),
-      _HashFact(
-        label: ScreenCopy.requestDigest,
-        value: _hex(review.requestDigest),
-      ),
-      _HashFact(label: ScreenCopy.effectHash, value: _hex(review.effectHash)),
-      _HashFact(
-        label: ScreenCopy.shieldedSignatureHash,
-        value: _hex(review.shieldedSighash),
-      ),
-    ],
-  );
 }
 
 class _RoundDependencies extends StatelessWidget {
@@ -487,86 +403,9 @@ class SpendReviewBody extends StatelessWidget {
             VerifiedValueFlow(
               compact: !showSigningAccount,
               detailsSemanticsIdentifier: detailsSemanticsIdentifier,
-              supportDetails: _Section(
-                children: [
-                  if (!showFee)
-                    _SupportAmount(
-                      label: ScreenCopy.transactionFee,
-                      amount: review.feeZat,
-                    ),
-                  HazeFactRow(
-                    label: ScreenCopy.expiresAtBlock,
-                    value: '${review.expiryHeight}',
-                  ),
-                  const Text(ScreenCopy.offlineChainLimit),
-                  if (review.scope case final DependentSpendScope scope) ...[
-                    for (final (index, parent)
-                        in scope.parentEffectHashes.indexed)
-                      _HashFact(
-                        label: ScreenCopy.parentEffectHash(index + 1),
-                        value: _hex(parent),
-                      ),
-                    HazeFactRow(
-                      label: ScreenCopy.scheduledAtBlock,
-                      value: '${scope.scheduledHeight}',
-                    ),
-                    HazeFactRow(
-                      label: ScreenCopy.targetBlock,
-                      value: '${scope.targetHeight}',
-                    ),
-                    const Text(ScreenCopy.scheduleDetail),
-                  ],
-                  const SizedBox(height: HazeSpacing.sm),
-                  VaultIdentifiedSemantics(
-                    identifier: VaultSemanticIds.reviewFundingDetails,
-                    child: ExpansionTile(
-                      key: const ValueKey('spend-funding-details'),
-                      tilePadding: EdgeInsets.zero,
-                      title: const Text(ScreenCopy.howFunded),
-                      children: [
-                        Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(_requiredInputCount(review)),
-                              _InputSourceRows(review: review),
-                              for (final balance in activePoolBalances) ...[
-                                _SupportAmount(
-                                  label: ScreenCopy.poolInputs(
-                                    _poolLabel(balance.pool),
-                                  ),
-                                  amount: balance.inputZat,
-                                ),
-                                _SupportAmount(
-                                  label: ScreenCopy.poolOutputs(
-                                    _poolLabel(balance.pool),
-                                  ),
-                                  amount: balance.outputZat,
-                                ),
-                                _PoolNet(balance: balance),
-                              ],
-                              const Text(ScreenCopy.poolNetDetail),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: HazeSpacing.sm),
-                  _HashFact(
-                    label: ScreenCopy.requestDigest,
-                    value: _hex(review.requestDigest),
-                  ),
-                  _HashFact(
-                    label: ScreenCopy.effectHash,
-                    value: _hex(review.effectHash),
-                  ),
-                  _HashFact(
-                    label: ScreenCopy.shieldedSignatureHash,
-                    value: _hex(review.shieldedSighash),
-                  ),
-                ],
+              detailsContent: SpendReviewDetails(
+                review: review,
+                outputs: _reviewOutputs(review, accountName),
               ),
               facts: VerifiedValueFlowFacts(
                 source: VerifiedValueSource(
@@ -578,47 +417,7 @@ class SpendReviewBody extends StatelessWidget {
                     hasTransparent: review.transparentInputs.isNotEmpty,
                   ),
                 ),
-                outputs: [
-                  for (final payment in review.payments)
-                    VerifiedValueOutput(
-                      ownership: VerifiedOutputOwnership.recipient,
-                      amountZat: payment.amountZat,
-                      poolLabel: _poolLabel(payment.pool),
-                      address: payment.address,
-                      memo: payment.memo == null
-                          ? null
-                          : VerifiedMemoFacts(
-                              displayText: payment.memo!.displayText,
-                              rawHex: payment.memo!.hex,
-                            ),
-                      ownershipNote:
-                          payment.role == SpendOutputRole.ownedExternalPayment
-                          ? ScreenCopy.addressBelongsTo(
-                              accountName.signingLabel,
-                            )
-                          : null,
-                    ),
-                  for (final output in review.internalOutputs)
-                    VerifiedValueOutput(
-                      ownership: VerifiedOutputOwnership.retained,
-                      amountZat: output.amountZat,
-                      poolLabel: _poolLabel(output.pool),
-                      address: output.address,
-                      memo: output.memo == null
-                          ? null
-                          : VerifiedMemoFacts(
-                              displayText: output.memo!.displayText,
-                              rawHex: output.memo!.hex,
-                            ),
-                      ownershipNote: migrationOutput == output
-                          ? ScreenCopy.staysInAccountVerified(
-                              accountName.signingLabel,
-                            )
-                          : ScreenCopy.backToAccountVerified(
-                              accountName.signingLabel,
-                            ),
-                    ),
-                ],
+                outputs: _reviewOutputs(review, accountName),
                 networkFeeZat: review.feeZat,
                 externalDebitZat: showDebit ? review.externalDebitZat : null,
                 showResult: showResult,
@@ -665,134 +464,24 @@ Iterable<SpendInput> _realInputs(SpendReview review) => review.inputs.where(
 );
 
 String _addressSourceLabel(SpendInputAddressSource source) => switch (source) {
-  SpendInputAddressSource.standard => ScreenCopy.standardAddress,
+  SpendInputAddressSource.standard => ScreenCopy.shieldedAddress,
   SpendInputAddressSource.oneTime => ScreenCopy.oneTimeAddress,
-  SpendInputAddressSource.refund => ScreenCopy.refundAddress,
+  SpendInputAddressSource.refund => ScreenCopy.oneTimeAddress,
 };
 
 String? _inputSourceSummary(
   Iterable<SpendInput> inputs, {
   required bool hasTransparent,
 }) {
-  final sources = inputs.map((input) => input.addressSource).toSet();
-  if (!sources.any((source) => source != SpendInputAddressSource.standard)) {
+  final sources = inputs
+      .map((input) => _addressSourceLabel(input.addressSource))
+      .toSet();
+  if (sources.every((source) => source == ScreenCopy.shieldedAddress)) {
     return null;
   }
   return sources.length == 1 && !hasTransparent
-      ? _addressSourceLabel(sources.single)
+      ? sources.single
       : ScreenCopy.mixedAddresses;
-}
-
-class _InputSourceRows extends StatelessWidget {
-  const _InputSourceRows({required this.review, this.showStandard = false});
-  final SpendReview review;
-  final bool showStandard;
-  @override
-  Widget build(BuildContext context) {
-    final inputs = _realInputs(review).toList(growable: false);
-    if (!showStandard &&
-        !inputs.any(
-          (input) => input.addressSource != SpendInputAddressSource.standard,
-        )) {
-      return const SizedBox.shrink();
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (index, input) in inputs.indexed)
-          _SupportAmount(
-            label: ScreenCopy.inputAddressSource(
-              index + 1,
-              _poolLabel(input.pool),
-              _addressSourceLabel(input.addressSource),
-            ),
-            amount: input.valueZat,
-          ),
-      ],
-    );
-  }
-}
-
-class _HashFact extends StatelessWidget {
-  const _HashFact({required this.label, required this.value});
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: HazeSpacing.sm),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(height: HazeSpacing.xxs),
-        HazeChunkedValue(value),
-      ],
-    ),
-  );
-}
-
-class _SupportAmount extends StatelessWidget {
-  const _SupportAmount({required this.label, required this.amount});
-  final String label;
-  final int amount;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: HazeSpacing.xxs),
-    child: HazeFactRow(
-      label: label,
-      valueChild: HazeAmountText(amount, style: HazeType.value),
-    ),
-  );
-}
-
-class _PoolNet extends StatelessWidget {
-  const _PoolNet({required this.balance});
-  final SpendPoolBalance balance;
-
-  @override
-  Widget build(BuildContext context) {
-    final net = balance.netZat;
-    final label = switch (net.sign) {
-      1 => ScreenCopy.poolNetOut(_poolLabel(balance.pool)),
-      -1 => ScreenCopy.poolNetIn(_poolLabel(balance.pool)),
-      _ => ScreenCopy.poolNet(_poolLabel(balance.pool)),
-    };
-    final sign = switch (net.sign) {
-      1 => '+',
-      -1 => '−',
-      _ => '',
-    };
-    return HazeFactRow(
-      label: label,
-      valueChild: HazeAmountText(net.abs(), sign: sign, style: HazeType.value),
-    );
-  }
-}
-
-class _Section extends StatelessWidget {
-  const _Section({required this.children});
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => HazeSurface(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [...children],
-    ),
-  );
-}
-
-String _requiredInputCount(SpendReview review) {
-  final count =
-      review.inputs
-          .where(
-            (input) => input.authorization == SpendInputAuthorization.required,
-          )
-          .length +
-      review.transparentInputs.length;
-  return ScreenCopy.inputCount(count);
 }
 
 String _poolLabel(SpendPool pool) => switch (pool) {
@@ -807,5 +496,43 @@ String _networkLabel(SpendNetwork network) => switch (network) {
   SpendNetwork.testnet => ScreenCopy.zcashTestnet,
 };
 
-String _hex(List<int> value) =>
-    value.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+List<VerifiedValueOutput> _reviewOutputs(
+  SpendReview review,
+  AccountDisplayName accountName,
+) {
+  final migrationOutput = review.orchardToIronwoodOutput;
+  return [
+    for (final payment in review.payments)
+      VerifiedValueOutput(
+        ownership: VerifiedOutputOwnership.recipient,
+        amountZat: payment.amountZat,
+        poolLabel: _poolLabel(payment.pool),
+        address: payment.address,
+        memo: payment.memo == null
+            ? null
+            : VerifiedMemoFacts(
+                displayText: payment.memo!.displayText,
+                rawHex: payment.memo!.hex,
+              ),
+        ownershipNote: payment.role == SpendOutputRole.ownedExternalPayment
+            ? ScreenCopy.addressBelongsTo(accountName.signingLabel)
+            : null,
+      ),
+    for (final output in review.internalOutputs)
+      VerifiedValueOutput(
+        ownership: VerifiedOutputOwnership.retained,
+        amountZat: output.amountZat,
+        poolLabel: _poolLabel(output.pool),
+        address: output.address,
+        memo: output.memo == null
+            ? null
+            : VerifiedMemoFacts(
+                displayText: output.memo!.displayText,
+                rawHex: output.memo!.hex,
+              ),
+        ownershipNote: migrationOutput == output
+            ? ScreenCopy.staysInAccountVerified(accountName.signingLabel)
+            : ScreenCopy.backToAccountVerified(accountName.signingLabel),
+      ),
+  ];
+}

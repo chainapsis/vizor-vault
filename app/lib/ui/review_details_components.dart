@@ -1,0 +1,119 @@
+import 'package:flutter/material.dart';
+
+import 'app_theme.dart';
+import 'copy/screen_copy.dart';
+import 'design_tokens.dart';
+import 'haze_components.dart';
+
+/// A group inside the existing details sheet, never another review step.
+class ReviewDetailsSection extends StatelessWidget {
+  const ReviewDetailsSection({
+    super.key,
+    required this.title,
+    required this.children,
+  });
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: HazeSpacing.lg),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+        ),
+        const SizedBox(height: HazeSpacing.sm),
+        HazeSurface(
+          padding: const EdgeInsets.all(HazeSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class ReviewTechnicalDetails extends StatelessWidget {
+  const ReviewTechnicalDetails({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => ReviewDetailsSection(
+    title: ScreenCopy.technicalDetails,
+    children: [
+      ExpansionTile(
+        key: const ValueKey('review-technical-details'),
+        tilePadding: EdgeInsets.zero,
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        title: const Text(ScreenCopy.hashesAndMemoBytes),
+        children: children,
+      ),
+    ],
+  );
+}
+
+/// Display categories only; native address purposes and policy stay unchanged.
+enum ReviewInputAddressKind { shielded, transparent, oneTime }
+
+class ReviewInputAddressBadge extends StatelessWidget {
+  const ReviewInputAddressBadge({super.key, required this.kind});
+  final ReviewInputAddressKind kind;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final (label, icon, tint) = switch (kind) {
+      ReviewInputAddressKind.shielded => (
+        ScreenCopy.shieldedAddress,
+        Icons.shield_outlined,
+        dark ? AppColors.darkBody : AppColors.lightBody,
+      ),
+      ReviewInputAddressKind.transparent => (
+        ScreenCopy.transparentAddress,
+        Icons.public_outlined,
+        dark ? AppColors.warning : AppColors.lightWarning,
+      ),
+      ReviewInputAddressKind.oneTime => (
+        ScreenCopy.oneTimeAddress,
+        Icons.timelapse,
+        scheme.secondary,
+      ),
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(tint.withValues(alpha: 0.06), scheme.surface),
+        borderRadius: BorderRadius.circular(HazeRadii.pill),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: HazeSpacing.xs,
+          vertical: HazeSpacing.xxs,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ExcludeSemantics(child: Icon(icon, size: 16, color: tint)),
+            const SizedBox(width: HazeSpacing.xxs),
+            Flexible(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.3,
+                  fontWeight: FontWeight.w500,
+                  color: tint,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

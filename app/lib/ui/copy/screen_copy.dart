@@ -437,8 +437,17 @@ abstract final class ScreenCopy {
       'The schedule is separate from the time available to review. Returning the response does not broadcast or complete the operation.';
   static const howFunded = 'How this is funded';
   static const oneTimeAddress = 'One-time address';
-  static const refundAddress = 'Refund address';
-  static const standardAddress = 'Standard address';
+  static const transparentAddress = 'Transparent address';
+  static const funding = 'Funding';
+  static const feeAndExpiry = 'Fee & expiry';
+  static const inputs = 'Inputs';
+  static const outputs = 'Outputs';
+  static const technicalDetails = 'Technical details';
+  static const hashesAndMemoBytes = 'Hashes and memo bytes';
+  static const netOut = 'Net out';
+  static const netIn = 'Net in';
+  static const net = 'Net';
+  static String inputOrdinal(int index) => 'Input $index';
   static const mixedAddresses = 'Mixed addresses';
   static String inputAddressSource(int index, String pool, String source) =>
       'Input $index · $pool · $source';

@@ -101,18 +101,22 @@ void main() {
         65000,
       ]);
       await _openSupport(tester);
-      final funding = find.byKey(const ValueKey('spend-funding-details'));
-      await tester.ensureVisible(funding);
-      await tester.tap(funding);
-      await tester.pumpAndSettle();
-      final labels = ['Refund address', 'One-time address', 'Standard address'];
+      final labels = [
+        'One-time address',
+        'One-time address',
+        'Shielded address',
+      ];
       final amounts = [120000, 100000, 110000];
       for (var index = 0; index < labels.length; index++) {
         final row = find.ancestor(
-          of: find.text('Input ${index + 1} · Ironwood · ${labels[index]}'),
+          of: find.text('Input ${index + 1}'),
           matching: find.byType(HazeFactRow),
         );
         expect(row, findsOneWidget);
+        expect(
+          find.descendant(of: row, matching: find.text(labels[index])),
+          findsOneWidget,
+        );
         expect(
           tester
               .widget<HazeAmountText>(
@@ -146,10 +150,8 @@ void main() {
             frame(review, brightness: viewport.brightness),
           );
           await tester.pumpAndSettle();
-          final label = sources.toSet().length == 1
-              ? sources.first == 'one_time'
-                    ? 'One-time address'
-                    : 'Refund address'
+          final label = sources.every((s) => s != 'standard')
+              ? 'One-time address'
               : 'Mixed addresses';
           expect(find.text(label), findsOneWidget);
           final flow = tester.widget<VerifiedValueFlow>(
@@ -159,23 +161,24 @@ void main() {
           expect(flow.facts.source.selectedInputZat, 1000000);
           expect(flow.facts.externalDebitZat, review.externalDebitZat);
           await _openSupport(tester);
-          final funding = find.byKey(const ValueKey('spend-funding-details'));
-          await tester.ensureVisible(funding);
-          await tester.tap(funding);
-          await tester.pumpAndSettle();
           final names = {
-            'standard': 'Standard address',
+            'standard': 'Shielded address',
             'one_time': 'One-time address',
-            'refund': 'Refund address',
+            'refund': 'One-time address',
           };
           for (var index = 0; index < 2; index++) {
             final row = find.ancestor(
-              of: find.text(
-                'Input ${index + 1} · Ironwood · ${names[sources[index]]}',
-              ),
+              of: find.text('Input ${index + 1}'),
               matching: find.byType(HazeFactRow),
             );
             expect(row, findsOneWidget);
+            expect(
+              find.descendant(
+                of: row,
+                matching: find.text(names[sources[index]]!),
+              ),
+              findsOneWidget,
+            );
             expect(
               tester
                   .widget<HazeAmountText>(
@@ -209,11 +212,8 @@ void main() {
       );
       expect(find.text('Standard address'), findsNothing);
       await _openSupport(tester);
-      final funding = find.byKey(const ValueKey('spend-funding-details'));
-      await tester.ensureVisible(funding);
-      await tester.tap(funding);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Input 1 ·'), findsNothing);
+      expect(find.text('Shielded address'), findsOneWidget);
+      expect(find.text('Input 1'), findsOneWidget);
     },
   );
   testWidgets(
@@ -252,16 +252,37 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Mixed addresses'), findsOneWidget);
       await _openSupport(tester);
-      expect(
-        find.text('Input 1 · Ironwood · Standard address'),
-        findsOneWidget,
-      );
-      expect(
-        find.text('Input 1 · Ironwood · One-time address'),
-        findsOneWidget,
-      );
+      expect(find.text('Shielded address'), findsOneWidget);
+      expect(find.text('One-time address'), findsOneWidget);
       expect(find.textContaining('Input 2 ·'), findsNothing);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'technical facts stay collapsed while exact values and warning stay visible',
+    (tester) async {
+      final review = spendReviewFixture('ordinary');
+      await tester.pumpWidget(frame(review));
+      await _openSupport(tester);
+      expect(find.text('Request digest'), findsNothing);
+      expect(find.byType(ReviewMemoBytes), findsNothing);
+      expect(
+        find.text(
+          'This offline signer cannot check the current chain height or whether inputs remain unspent.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('${review.expiryHeight}'), findsOneWidget);
+      expect(find.text('Shielded address'), findsOneWidget);
+      expect(find.text('Standard address'), findsNothing);
+      expect(find.text('Refund address'), findsNothing);
+      final toggle = find.byKey(const ValueKey('review-technical-details'));
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.text('Request digest'), findsOneWidget);
+      expect(find.byType(ReviewMemoBytes), findsWidgets);
     },
   );
 
@@ -299,7 +320,7 @@ void main() {
         );
       }
       expect(find.text('Request digest'), findsNothing);
-      await _openSupport(tester);
+      await _openSupport(tester, technical: true);
       expect(find.text('Request digest'), findsOneWidget);
       expect(find.text('Effect hash'), findsOneWidget);
       expect(find.text('Shielded signature hash'), findsOneWidget);
@@ -407,7 +428,7 @@ void main() {
       );
       expect(review.payments[index].memo!.bytes, recipient['memo']);
     }
-    await _openSupport(tester);
+    await _openSupport(tester, technical: true);
     for (final (index, _) in recipients.indexed) {
       final bytes = tester.widget<ReviewMemoBytes>(
         find.byKey(ValueKey('verified-value-output-memo-bytes-$index')),
@@ -548,9 +569,15 @@ void main() {
   }
 }
 
-Future<void> _openSupport(WidgetTester tester) async {
+Future<void> _openSupport(WidgetTester tester, {bool technical = false}) async {
   final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
   await tester.ensureVisible(details);
   await tester.tap(details);
   await tester.pumpAndSettle();
+  if (technical) {
+    final toggle = find.byKey(const ValueKey('review-technical-details'));
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+  }
 }

@@ -443,6 +443,11 @@ void main() {
     );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
+    expect(find.text('Raw memo bytes'), findsNothing);
+    final technical = find.byKey(const ValueKey('review-technical-details'));
+    await tester.ensureVisible(technical);
+    await tester.tap(technical);
+    await tester.pumpAndSettle();
     expect(find.text('Raw memo bytes'), findsOneWidget);
     expect(find.text('Public recipient'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -469,6 +474,11 @@ void main() {
       vaultControl(VaultSemanticIds.reviewTransactionDetails),
     );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
+    await tester.pumpAndSettle();
+    expect(find.text('Raw memo bytes'), findsNothing);
+    final technical = find.byKey(const ValueKey('review-technical-details'));
+    await tester.ensureVisible(technical);
+    await tester.tap(technical);
     await tester.pumpAndSettle();
     expect(find.text('Raw memo bytes'), findsOneWidget);
     expect(tester.takeException(), isNull);

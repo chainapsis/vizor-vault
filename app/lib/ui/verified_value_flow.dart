@@ -9,6 +9,7 @@ import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'review_details_components.dart';
 
 /// Ownership established by the native review adapter.
 ///
@@ -95,11 +96,13 @@ class VerifiedValueFlow extends StatelessWidget {
     super.key,
     required this.facts,
     this.supportDetails,
+    this.detailsContent,
     this.detailsSemanticsIdentifier,
     this.compact = false,
   });
   final VerifiedValueFlowFacts facts;
   final Widget? supportDetails;
+  final Widget? detailsContent;
   final String? detailsSemanticsIdentifier;
   final bool compact;
 
@@ -291,82 +294,146 @@ class VerifiedValueFlow extends StatelessWidget {
           HazeDetailsRow(
             label: ScreenCopy.transactionDetails,
             semanticsIdentifier: detailsSemanticsIdentifier,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                HazeFactRow(
-                  label: facts.source.amountLabel,
-                  valueChild: HazeAmountText(
-                    facts.source.selectedInputZat,
-                    style: HazeType.value,
-                  ),
-                ),
-                const SizedBox(height: HazeSpacing.md),
-                for (final (i, output) in facts.outputs.indexed) ...[
-                  Semantics(
-                    label: ScreenCopy.amountSemantics(
-                      output.ownership == VerifiedOutputOwnership.retained
-                          ? ScreenCopy.backToYou
-                          : ScreenCopy.recipientOrdinal(
-                              recipients.indexOf(output) + 1,
+            child:
+                detailsContent ??
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ReviewDetailsSection(
+                      title: ScreenCopy.funding,
+                      children: [
+                        HazeFactRow(
+                          label: facts.source.amountLabel,
+                          valueChild: HazeAmountText(
+                            facts.source.selectedInputZat,
+                            style: HazeType.value.copyWith(
+                              fontWeight: FontWeight.w600,
                             ),
-                      formatZat(output.amountZat),
+                          ),
+                        ),
+                      ],
                     ),
-                    excludeSemantics: true,
-                    child: Text(
-                      output.ownership == VerifiedOutputOwnership.retained
-                          ? (retained.length == 1
-                                ? ScreenCopy.backToYou
-                                : ScreenCopy.backToYouOf(
-                                    retained.indexOf(output) + 1,
-                                    retained.length,
-                                  ))
-                          : ScreenCopy.recipientOrdinal(
-                              recipients.indexOf(output) + 1,
-                            ),
-                      style: Theme.of(context).textTheme.titleSmall,
+                    ReviewDetailsSection(
+                      title: ScreenCopy.outputs,
+                      children: [VerifiedOutputDetails(outputs: facts.outputs)],
                     ),
-                  ),
-                  if (output.poolLabel case final pool?)
-                    Semantics(
-                      label: ScreenCopy.poolSemantics(
-                        output.ownership == VerifiedOutputOwnership.retained
-                            ? ScreenCopy.changePool
-                            : ScreenCopy.recipientPool,
-                        pool,
+                    ?supportDetails,
+                    if (facts.outputs.any((o) => o.memo != null))
+                      ReviewTechnicalDetails(
+                        children: [
+                          VerifiedOutputMemoDetails(outputs: facts.outputs),
+                        ],
                       ),
-                      excludeSemantics: true,
-                      child: Text(pool),
-                    ),
-                  HazeAmountText(output.amountZat, style: HazeType.value),
-                  if (output.ownershipNote case final note?) Text(note),
-                  if (output.address case final address?
-                      when output.ownership == VerifiedOutputOwnership.retained)
-                    VaultIdentifiedSemantics(
-                      identifier: VaultSemanticIds.reviewOutputAddress(i),
-                      child: HazeChunkedValue(
-                        address,
-                        semanticsLabel: ScreenCopy.fullAddress(address),
-                      ),
-                    ),
-                  if (output.memo case final memo?) ...[
-                    const Text(ScreenCopy.rawMemoBytes),
-                    ReviewMemoBytes(
-                      rawHex: memo.rawHex,
-                      outputIndex: i,
-                      key: ValueKey('verified-value-output-memo-bytes-$i'),
-                    ),
                   ],
-                  const SizedBox(height: HazeSpacing.md),
-                ],
-                ?supportDetails,
-              ],
-            ),
+                ),
           ),
         ],
       ),
     );
   }
+}
+
+/// Exact output facts shared by detail layouts; ownership comes from native.
+class VerifiedOutputDetails extends StatelessWidget {
+  const VerifiedOutputDetails({
+    super.key,
+    required this.outputs,
+    this.outputIndexOffset = 0,
+  });
+  final List<VerifiedValueOutput> outputs;
+  final int outputIndexOffset;
+
+  @override
+  Widget build(BuildContext context) {
+    final recipients = outputs
+        .where((o) => o.ownership == VerifiedOutputOwnership.recipient)
+        .toList();
+    final retained = outputs
+        .where((o) => o.ownership == VerifiedOutputOwnership.retained)
+        .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, output) in outputs.indexed) ...[
+          if (i > 0) const Divider(height: HazeSpacing.lg),
+          Semantics(
+            label: ScreenCopy.amountSemantics(
+              output.ownership == VerifiedOutputOwnership.retained
+                  ? ScreenCopy.backToYou
+                  : ScreenCopy.recipientOrdinal(recipients.indexOf(output) + 1),
+              formatZat(output.amountZat),
+            ),
+            excludeSemantics: true,
+            child: Text(
+              output.ownership == VerifiedOutputOwnership.retained
+                  ? (retained.length == 1
+                        ? ScreenCopy.backToYou
+                        : ScreenCopy.backToYouOf(
+                            retained.indexOf(output) + 1,
+                            retained.length,
+                          ))
+                  : ScreenCopy.recipientOrdinal(recipients.indexOf(output) + 1),
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          ),
+          if (output.poolLabel case final pool?)
+            Semantics(
+              label: ScreenCopy.poolSemantics(
+                output.ownership == VerifiedOutputOwnership.retained
+                    ? ScreenCopy.changePool
+                    : ScreenCopy.recipientPool,
+                pool,
+              ),
+              excludeSemantics: true,
+              child: Text(pool),
+            ),
+          HazeAmountText(output.amountZat, style: HazeType.value),
+          if (output.ownershipNote case final note?) Text(note),
+          if (output.address case final address?
+              when output.ownership == VerifiedOutputOwnership.retained)
+            VaultIdentifiedSemantics(
+              identifier: VaultSemanticIds.reviewOutputAddress(
+                outputIndexOffset + i,
+              ),
+              child: HazeChunkedValue(
+                address,
+                semanticsLabel: ScreenCopy.fullAddress(address),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+class VerifiedOutputMemoDetails extends StatelessWidget {
+  const VerifiedOutputMemoDetails({
+    super.key,
+    required this.outputs,
+    this.outputIndexOffset = 0,
+  });
+  final List<VerifiedValueOutput> outputs;
+  final int outputIndexOffset;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final (i, output) in outputs.indexed)
+        if (output.memo case final memo?) ...[
+          Text(ScreenCopy.rawMemoOutput(outputIndexOffset + i + 1)),
+          const Text(ScreenCopy.rawMemoBytes),
+          ReviewMemoBytes(
+            rawHex: memo.rawHex,
+            outputIndex: outputIndexOffset + i,
+            key: ValueKey(
+              'verified-value-output-memo-bytes-${outputIndexOffset + i}',
+            ),
+          ),
+          const SizedBox(height: HazeSpacing.md),
+        ],
+    ],
+  );
 }
 
 /// Keeps complete verified recipient facts open in ordinary and round reviews.

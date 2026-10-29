@@ -101,6 +101,11 @@ void main() {
       );
       await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
       await tester.pumpAndSettle();
+      expect(find.text('Raw memo bytes'), findsNothing);
+      final technical = find.byKey(const ValueKey('review-technical-details'));
+      await tester.ensureVisible(technical);
+      await tester.tap(technical);
+      await tester.pumpAndSettle();
       expect(find.text('Raw memo bytes'), findsOneWidget);
       expect(find.bySemanticsLabel('Recipient 1, 0.002 ZEC'), findsOneWidget);
       expect(

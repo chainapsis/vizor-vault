@@ -9,6 +9,7 @@ import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'verified_value_flow.dart';
 import 'review_route.dart';
+import 'review_details_components.dart';
 
 /// Read-only product presentation of a native-validated transparent operation.
 class TransparentOperationReviewBody extends StatelessWidget {
@@ -249,19 +250,8 @@ class _Section extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => HazeSurface(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          header: true,
-          child: Text(title, style: Theme.of(context).textTheme.titleMedium),
-        ),
-        const SizedBox(height: HazeSpacing.md),
-        ...children,
-      ],
-    ),
-  );
+  Widget build(BuildContext context) =>
+      ReviewDetailsSection(title: title, children: children);
 }
 
 class _Amount extends StatelessWidget {

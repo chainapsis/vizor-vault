@@ -87,12 +87,10 @@ void main() {
     );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(
-      vaultControl(VaultSemanticIds.reviewFundingDetails),
-    );
-    await tester.tap(vaultControl(VaultSemanticIds.reviewFundingDetails));
-    await tester.pumpAndSettle();
     expect(find.text('2 inputs'), findsOneWidget);
+    expect(find.text('Shielded address'), findsOneWidget);
+    expect(find.text('Transparent address'), findsOneWidget);
+    expect(find.text('One-time address'), findsNothing);
   });
 
   testWidgets('batch keeps aggregate facts once and recipient intent visible', (
@@ -159,8 +157,19 @@ void main() {
     );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
+    expect(find.text('Request digest'), findsNothing);
+    final toggles = find.byKey(const ValueKey('review-technical-details'));
+    expect(toggles, findsNWidgets(2));
+    for (final toggle in toggles.evaluate().toList()) {
+      final target = find.byElementPredicate(
+        (element) => identical(element, toggle),
+      );
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
     expect(find.text('Request digest'), findsNWidgets(2));
-    expect(find.text('Transaction fee'), findsNWidgets(2));
+    expect(find.text('Network fee'), findsNWidgets(3));
   });
 
   testWidgets(
@@ -279,7 +288,7 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
       await tester.pumpAndSettle();
       expect(find.text('Linked transaction details'), findsOneWidget);
-      expect(find.text('Transaction fee'), findsNWidgets(2));
+      expect(find.text('Network fee'), findsNWidgets(3));
     },
   );
 
@@ -322,8 +331,8 @@ void main() {
     );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
-    expect(find.text('Change pool'), findsNWidgets(4));
-    expect(find.text('Transaction fee'), findsNWidgets(2));
+    expect(find.bySemanticsLabel(RegExp('^Change pool, ')), findsNWidgets(4));
+    expect(find.text('Network fee'), findsNWidgets(3));
   });
 
   testWidgets(
@@ -441,6 +450,15 @@ void main() {
       await tester.ensureVisible(details);
       await tester.tap(details);
       await tester.pumpAndSettle();
+      final technicalToggles = find.byKey(
+        const ValueKey('review-technical-details'),
+      );
+      for (var index = 0; index < review.members.length; index++) {
+        final toggle = technicalToggles.at(index);
+        await tester.ensureVisible(toggle);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+      }
       for (final member in review.members) {
         expect(
           find.byWidgetPredicate(
