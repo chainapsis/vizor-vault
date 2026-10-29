@@ -35,40 +35,52 @@ def canonical_cbor_head(data, offset, major):
 
 
 def decode_account_export(data):
-    length, offset = canonical_cbor_head(data, 0, 4)
-    assert length == 8
-    fields = []
+    length, offset = canonical_cbor_head(data, 0, 5)
+    assert 6 <= length <= 8
+    fields = {}
     offsets = []
-    for major in (0, 0, 0, 0, 2, 3, 0, 2):
+    previous = 0
+    for _ in range(length):
+        key, offset = canonical_cbor_head(data, offset, 0)
+        assert key > previous and key in (1, 2, 3, 4, 5, 6, 20, 21)
+        previous = key
         start = offset
+        major = {1: 0, 2: 0, 3: 0, 4: 2, 5: 3, 6: 2, 20: 4, 21: 3}[key]
         value, offset = canonical_cbor_head(data, offset, major)
-        if major in (2, 3):
+        if key == 20:
+            assert value == 3
+            parts = []
+            for _ in range(3):
+                part, offset = canonical_cbor_head(data, offset, 0)
+                assert part <= 65535
+                parts.append(part)
+            value = parts
+        elif major in (2, 3):
             end = offset + value
             if end > len(data):
                 raise AssertionError("truncated AccountExport field")
             raw = data[offset:end]
             value = raw.decode("utf-8") if major == 3 else raw
             offset = end
-        fields.append(value)
+        fields[key] = value
         offsets.append((start, offset))
     assert offset == len(data)
-    assert fields[0:2] == [1, 1]
-    assert fields[2] in (1, 2) and fields[3] == 0
+    assert set(range(1, 7)) <= fields.keys()
+    assert fields[1] == 1 and fields[2] in (1, 2) and fields[3] == 0
     assert len(fields[4]) == 32 and len(fields[5].encode()) <= 1024
-    assert fields[6] in (3, 7) and len(fields[7]) == 32
+    assert len(fields[6]) == 32
+    assert 21 not in fields or len(fields[21].encode()) <= 64
     return fields, offsets
 
 
-def shared_capability_export(legacy):
-    fields, offsets = decode_account_export(legacy)
-    assert fields[6] == 3
-    start, end = offsets[6]
-    shared = legacy[:start] + bytes([7]) + legacy[end:]
-    shared_fields, _ = decode_account_export(shared)
-    assert shared_fields[6] == 7
-    assert fields[:6] == shared_fields[:6]
-    assert fields[7] == shared_fields[7]
-    return shared
+def native_metadata_export(fixture):
+    fields, _ = decode_account_export(fixture)
+    assert set(fields) == set(range(1, 7)) and fixture[0] == 0xA6
+    # Native export adds current software metadata to the same v1 identity.
+    exported = bytes([0xA7]) + fixture[1:] + bytes([20, 0x83, 0, 1, 0])
+    exported_fields, _ = decode_account_export(exported)
+    assert exported_fields == {**fields, 20: [0, 1, 0]}
+    return exported
 
 
 class Buffer(ctypes.Structure):
@@ -359,8 +371,8 @@ def main():
     assert library.vault_custody_validate(None, 80) == 1
     for length in (0, 32, 64, 79, 81):
         assert secret_call(library.vault_custody_validate, (payload + bytes(81))[:length]) == 1
-    historical_export = (fixture / "account-export.cbor").read_bytes()
-    expected_mobile_export = shared_capability_export(historical_export)
+    fixture_export = (fixture / "account-export.cbor").read_bytes()
+    expected_mobile_export = native_metadata_export(fixture_export)
     export_intent = bytes([0xA5]) * 32
     unavailable_export = secret_call(library.vault_custody_export_begin, export_intent, 1)
     assert unavailable_export.status == 14 and bytes(unavailable_export.lease.bytes) == bytes(32)
@@ -456,10 +468,10 @@ def main():
 
     export_status, mobile_export = export_once()
     assert export_status == 0 and mobile_export == expected_mobile_export
-    historical_fields, _ = decode_account_export(historical_export)
+    fixture_fields, _ = decode_account_export(fixture_export)
     mobile_fields, _ = decode_account_export(mobile_export)
-    assert historical_fields[5] == mobile_fields[5]
-    assert historical_fields[7] == mobile_fields[7]
+    assert all(fixture_fields[key] == mobile_fields[key] for key in range(1, 7))
+    assert mobile_fields[20] == [0, 1, 0]
     assert payload == original_payload
     for index in (0, 8, 10, 11, 15, 16, 48, 79):
         corrupted = bytearray(payload)
@@ -665,7 +677,7 @@ def main():
         assert call(command) == {"ok":False, "error":"session_pending"}
         assert render(lease, b"", null=True) == (1, b"")
         assert render(lease, response, null=True) == (1, b"")
-        assert render(lease, bytes(1537)) == (10, b"")
+        assert render(lease, bytes(70 * 1024 + 1)) == (10, b"")
         assert render(wrong, response) == (6, b"")
         changed = bytes([response[0] ^ 1]) + response[1:]
         assert render(lease, changed) == (3, b"")

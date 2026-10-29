@@ -140,9 +140,11 @@ mod tests {
     #[test]
     fn changed_review_or_original_signature_cannot_verify() {
         for profile in NativeProducerProfile::ALL {
-            let Message::SigningResponse(mut response) =
-                Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), profile.response_bytes()).unwrap()
-            else {
+            let Message::SigningResponse(mut response) = Message::decode_for_ur_type(
+                vault_protocol::UrMessageType::SignResponse.as_str(),
+                profile.response_bytes(),
+            )
+            .unwrap() else {
                 panic!("ordinary response")
             };
             let correct = response.review_hash;

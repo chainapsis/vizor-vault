@@ -4,9 +4,9 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::{
+    signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningPurpose, SigningRoundLimits},
     spend_v2::SpendPolicyV2,
-    signing_account::SigningAccountContext,
 };
 use vault_protocol::{Message, PoolId, signing_round::SigningRoundRequest};
 
@@ -40,11 +40,14 @@ pub fn verify_dynamic_voting_response(
             .all(|pczt| !pczt.is_empty() && pczt.len() <= vault_protocol::MAX_PCZT_BYTES),
         "original PCZT exceeds capture bound"
     );
-    let Message::AccountExport(pairing) = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), account_export_bytes)? else {
+    let Message::AccountExport(pairing) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::Account.as_str(),
+        account_export_bytes,
+    )?
+    else {
         anyhow::bail!("captured account is not an account export")
     };
-    let context =
-        SigningAccountContext::from_account_export(&pairing).map_err(debug_error)?;
+    let context = SigningAccountContext::from_account_export(&pairing).map_err(debug_error)?;
     let request = SigningRoundRequest::decode(request_bytes)?;
     ensure!(
         request.round_index() == 0

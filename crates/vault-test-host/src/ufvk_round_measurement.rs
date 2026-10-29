@@ -1381,13 +1381,28 @@ mod tests {
             TARGET_SIGNATURES,
             None,
         );
-        let error = match exact {
-            Ok(_) => panic!("40/96 Testnet shape unexpectedly fit the envelope"),
-            Err(error) => error,
-        };
-        assert!(
-            format!("{error:#}").contains("EnvelopeTooLarge(71881)"),
-            "unexpected 40/96 obstruction: {error:#}"
+        let exact = exact.unwrap();
+        assert_eq!(exact.metadata.actual_members, 40);
+        assert_eq!(exact.metadata.actual_signatures, 96);
+        assert_eq!(exact.metadata.request_bytes, 70_442);
+        assert!(exact.metadata.combined_pczt_bytes <= MAX_PCZT_BYTES);
+        assert!(exact.metadata.request_bytes <= MAX_ENVELOPE_BYTES);
+        let error = build_shape(
+            &source.pairing,
+            "source-part-over-budget",
+            TARGET_MEMBERS + 1,
+            (0..TARGET_MEMBERS + 1)
+                .map(|index| if index < 16 { 3 } else { 2 })
+                .collect(),
+            TARGET_MEMBERS + 1,
+            TARGET_SIGNATURES + 2,
+            None,
+        )
+        .err()
+        .expect("41/98 Testnet shape must exceed the unchanged request budget");
+        assert_eq!(
+            format!("{error:#}"),
+            "combined PCZT bytes exceed protocol limit"
         );
     }
 
@@ -1402,7 +1417,7 @@ mod tests {
         assert!(generated.target.metadata.request_bytes <= MAX_ENVELOPE_BYTES);
         assert_eq!(
             generated.target.metadata.response_projected_primary_frames,
-            32
+            29
         );
         assert_eq!(generated.comparative.metadata.actual_members, 8);
         assert_eq!(generated.comparative.metadata.actual_signatures, 24);

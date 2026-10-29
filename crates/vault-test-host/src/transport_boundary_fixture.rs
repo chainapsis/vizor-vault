@@ -68,7 +68,7 @@ fn carriers() -> Result<Carriers> {
         over_limit_data_bytes,
         UrMessageType::RoundRequest.as_str(),
     )
-        .map_err(|error| anyhow::anyhow!("create one-over carrier: {error:?}"))?;
+    .map_err(|error| anyhow::anyhow!("create one-over carrier: {error:?}"))?;
     ensure!(
         encoder.fragment_count() == MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize + 1,
         "one-over carrier count differs"
@@ -238,7 +238,7 @@ mod tests {
         let carriers = carriers().unwrap();
         assert_eq!(carriers.at_limit.len(), 180);
         assert_eq!(carriers.over_limit.len(), 181);
-        assert_eq!(carriers.ordinary_cycle.len(), 88);
+        assert_eq!(carriers.ordinary_cycle.len(), 87);
         verify_carriers(&carriers).unwrap();
     }
 

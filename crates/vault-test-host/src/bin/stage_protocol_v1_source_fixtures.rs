@@ -237,7 +237,6 @@ fn currentize_retained_single_family(
             old_review_hash,
             review_hash,
             old_account,
-            account.account_commitment,
         )?;
     }
 
@@ -300,8 +299,8 @@ fn currentize_ordinary_auxiliary_wires(
     legacy_review_hash: ReviewHash,
     current_review_hash: ReviewHash,
     legacy_account: AccountCommitment,
-    current_account: AccountCommitment,
 ) -> Result<()> {
+    let current_account = current_baseline.account_commitment;
     let mut request_paths = Vec::new();
     let mut response_paths = Vec::new();
     collect_legacy_cbor_paths(target, target, &mut request_paths, &mut response_paths)?;

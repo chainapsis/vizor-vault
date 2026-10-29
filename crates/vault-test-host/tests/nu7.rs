@@ -7,14 +7,11 @@ use vault_core::{
     },
     sign_authorized, validate_signing_request,
 };
-use vault_protocol::{
-    AccountExport, NetworkId, RequestId, SeedFingerprint, SigningRequest,
-};
+use vault_protocol::{AccountExport, NetworkId, RequestId, SeedFingerprint, SigningRequest};
 use vault_test_host::{
     finalization::verify_and_finalize,
     fixture::{
-        SYNTHETIC_VAULT_SEED,
-        build_multiple_recipient_vault_nu7_fixture_for_seed_and_network,
+        SYNTHETIC_VAULT_SEED, build_multiple_recipient_vault_nu7_fixture_for_seed_and_network,
         build_vault_nu7_fixture_for_network, synthetic_nu7_target_height,
     },
 };

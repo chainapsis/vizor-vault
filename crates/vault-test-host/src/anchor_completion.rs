@@ -38,19 +38,19 @@ use crate::native_producer_finalization::verify_and_finalize_bound_proven_origin
 const ROOT: &str = "../../fixtures/approved-schedule-producer/consolidation";
 const PUBLIC_SDK_SEED: [u8; 32] = [0; 32];
 const VIZOR_OWNER_KEY: &str = "vizor:send-lock-owner-v1";
-const PAIRING_SHA256: &str = "e831e470019813079b01e2ab5f2140113a6de28034045fc8f4dd4e24503c16f0";
+const PAIRING_SHA256: &str = "9ff4236cbcaab5da603e45691d7d977fd8ea1b7cf4ac979a95927cbfcefaba3a";
 const PARENT_ORIGINAL_SHA256: &str =
     "067ca6f70ea6ed43dd8abf41362647664244d473df2cd6f21d15f45f6655eb19";
 const PARENT_COMPACT_SHA256: &str =
     "2f750b3c4397d0bc9a0889f6a227ee72196e5e001b9f2094ffbb42f43397f153";
 const PARENT_REQUEST_SHA256: &str =
-    "05f5b1f79f30e96bbb34fe1a3c09a5ac1cc37c0b4d1d097eba8cd6c9db0bd43c";
+    "08dcb3e15dc823b9d927b7713b64dbec8575c654379bd86cfaa774d5b1afa9a9";
 const CHILD_ORIGINAL_SHA256: &str =
     "7ad63d4f196fffc334ca9fe194bd2d69d77246e66ee7d16b02ecd2d3b139e03e";
 const CHILD_COMPACT_SHA256: &str =
     "638dc53e2040f91ce0e00a844903bd172dd40a3957b87d9ed4fecec4f5c1b347";
 const CHILD_REQUEST_SHA256: &str =
-    "e02151f306de9329dea93492bab9e0948d5934e6f09241a2c85eaee4e6d6ae31";
+    "47e83629bf7545dfadd2893daea83dc6547cd75a7a8ee05eb0a76fa6bdbd47b8";
 const FROZEN_EFFECT: [u8; 32] = [
     0xba, 0x09, 0x8c, 0x30, 0x34, 0xeb, 0x1d, 0x66, 0x75, 0xb1, 0xec, 0xc7, 0x5e, 0xf4, 0xa2, 0x3b,
     0x49, 0x12, 0x0e, 0xa6, 0x88, 0x22, 0x29, 0x42, 0x7a, 0xf0, 0x19, 0xc8, 0xcf, 0xe5, 0xd1, 0xc8,
@@ -107,13 +107,11 @@ fn canonical_message(
 }
 
 fn load_nodes() -> (AccountContext, LoadedNode, LoadedNode) {
-    let Message::AccountExport(pairing) =
-        canonical_message(
-            "account-export.cbor",
-            PAIRING_SHA256,
-            vault_protocol::UrMessageType::Account,
-        )
-    else {
+    let Message::AccountExport(pairing) = canonical_message(
+        "account-export.cbor",
+        PAIRING_SHA256,
+        vault_protocol::UrMessageType::Account,
+    ) else {
         panic!("retained account is not an account export")
     };
     let account = AccountContext::from_account_export(&pairing).unwrap();
@@ -145,13 +143,11 @@ fn load_node(
 ) -> LoadedNode {
     let original = read_bound(&format!("{root}/original.pczt"), original_sha256);
     let compact = read_bound(&format!("{root}/compact.pczt"), compact_sha256);
-    let Message::SigningRequest(request) =
-        canonical_message(
-            &format!("{root}/single-request.cbor"),
-            request_sha256,
-            vault_protocol::UrMessageType::SignRequest,
-        )
-    else {
+    let Message::SigningRequest(request) = canonical_message(
+        &format!("{root}/single-request.cbor"),
+        request_sha256,
+        vault_protocol::UrMessageType::SignRequest,
+    ) else {
         panic!("retained request is not a sign-request")
     };
     assert_eq!(request.pczt(), compact);

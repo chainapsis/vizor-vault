@@ -419,7 +419,7 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
         "payloadBytes": carrier.payload.len(),
         "pcztBytes": carrier.pczt_bytes,
         "urPayloadBytes": ur_payload.len(),
-        "urPayloadSha256": digest_hex(&ur_payload),
+        "urPayloadSha256": digest_hex(ur_payload),
         "sourceParts": frames.len(),
         "fragmentDataBytes": carrier.fragment_data_bytes,
         "deliveredAttempts": frames.len(),

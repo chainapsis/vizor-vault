@@ -440,6 +440,5 @@ mod tests {
                 source: OrdinaryError::UnsupportedSapling,
             })
         ));
-
     }
 }

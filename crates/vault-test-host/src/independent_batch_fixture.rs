@@ -104,7 +104,7 @@ pub fn sign_independent_batch_fixture_for_seed_and_network(
             fixture.signer_pczt.clone(),
         )
         .map_err(|error| anyhow::anyhow!("construct batch item request: {error}"))?;
-        let validated = validate_signing_request(Policy::nu6_3(network), &request, &account)
+        let validated = validate_signing_request(Policy::nu6_3(network), &request, account)
             .context("validate independent ordinary item")?;
         ensure!(
             validated.effect_hash() == &fixture.effect_hash,

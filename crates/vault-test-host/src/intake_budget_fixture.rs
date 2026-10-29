@@ -105,10 +105,7 @@ fn carriers() -> Result<Carriers> {
     );
     let unique = non_completing_fountain_frames(&ur_payload, RECOVERY_FRAGMENT_DATA_BYTES)?;
     let prefix = format!("ur:{}/", UrMessageType::SignRequest.as_str());
-    let decoded_ascii = format!(
-        "{prefix}{}",
-        "x".repeat(DECODED_ASCII_BYTES - prefix.len())
-    );
+    let decoded_ascii = format!("{prefix}{}", "x".repeat(DECODED_ASCII_BYTES - prefix.len()));
 
     for frame in attempt
         .frames

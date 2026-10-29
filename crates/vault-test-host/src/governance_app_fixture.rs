@@ -1,6 +1,9 @@
 //! Public recoverable SDK inputs for the existing signing-round app harness.
 
-use std::{env, fs, path::{Path, PathBuf}};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -55,10 +58,12 @@ fn fixture(case: &str) -> Result<&'static fixtures::Fixture> {
         let mut pczts = Vec::with_capacity(member_count);
         let mut signatures = Vec::with_capacity(member_count);
         for member in 0..member_count {
-            pczts.push(leak_bytes(fs::read(root.join(format!("bundle-{member}.pczt")))?));
-            signatures.push(leak_bytes(fs::read(root.join(format!(
-                "bundle-{member}-reference-signature.bin"
-            )))?));
+            pczts.push(leak_bytes(fs::read(
+                root.join(format!("bundle-{member}.pczt")),
+            )?));
+            signatures.push(leak_bytes(fs::read(
+                root.join(format!("bundle-{member}-reference-signature.bin")),
+            )?));
         }
         return Ok(Box::leak(Box::new(fixtures::Fixture {
             manifest,

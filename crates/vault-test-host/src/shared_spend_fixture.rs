@@ -13,7 +13,7 @@ use crate::finalization::{FinalizedTransaction, verify_and_finalize};
 
 const REQUEST: &[u8] = include_bytes!("../../../fixtures/native-vault/request.cbor");
 const PROVEN: &[u8] = include_bytes!("../../../fixtures/native-vault/proven.pczt");
-const REVIEW: &[u8] = include_bytes!("../../vault-mobile/test-fixtures/spend-v2-review.json");
+const REVIEW: &[u8] = include_bytes!("../test-fixtures/native-spend-v2-review.json");
 
 fn validated_request() -> Result<(SigningRequest, ValidatedSpendV2)> {
     // Published entropy-zero BIP39 vector. This fixture controls no funds.
@@ -30,7 +30,9 @@ fn validated_request() -> Result<(SigningRequest, ValidatedSpendV2)> {
         .confirm(&answers)
         .and_then(|material| material.into_review_context())
         .map_err(|_| anyhow::anyhow!("derive public fixture account failed"))?;
-    let Message::SigningRequest(request) = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), REQUEST)? else {
+    let Message::SigningRequest(request) =
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), REQUEST)?
+    else {
         anyhow::bail!("invalid frozen vault request");
     };
     ensure!(Message::SigningRequest(request.clone()).encode()? == REQUEST);
@@ -44,7 +46,8 @@ fn validated_request() -> Result<(SigningRequest, ValidatedSpendV2)> {
 }
 
 pub fn verify_response(bytes: &[u8]) -> Result<FinalizedTransaction> {
-    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), bytes)?;
+    let message =
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), bytes)?;
     ensure!(
         message.encode()? == bytes,
         "shared response must be canonical"
@@ -75,7 +78,13 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
             && expected["account_commitment"] == hex::encode(request.account_commitment.as_bytes())
             && expected["effect_hash"] == hex::encode(validated.effect_hash())
             && expected["shielded_sighash"] == hex::encode(validated.shielded_sighash()),
-        "frozen shared review binding differs from the actual protected account"
+        "frozen synthetic shared review binding differs: id {}, request {}, review {}, account {}, effect {}, sighash {}",
+        hex::encode(request.request_id.as_bytes()),
+        hex::encode(validated.request_digest().as_bytes()),
+        hex::encode(validated.review_hash().as_bytes()),
+        hex::encode(request.account_commitment.as_bytes()),
+        hex::encode(validated.effect_hash()),
+        hex::encode(validated.shielded_sighash())
     );
     crate::qr_fixture::write_vault_request_fixture(destination)?;
     fs::copy(
