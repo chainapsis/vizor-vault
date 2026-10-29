@@ -432,6 +432,57 @@ final class UnifiedScanTests: XCTestCase {
     XCTAssertFalse(rig.gate.hasForeignOwner(nil))
   }
 
+  func testSelectedMailboxPreservesOnlyKnownOneTimeRefusal() throws {
+    for code in ["one_time_address_verification_disabled", "unknown-provider-code"] {
+      let rig = Rig(begin: begin())
+      rig.roundNative = roundScan(unique: 1, expected: 3)
+      rig.roundSelected = (session: [
+        "version": 1, "id": id, "handle": selected, "phase": "scanning",
+        "lifetime": ["kind": "untimed"], "stagedFinalCandidate": false,
+      ], requestState: "scanning")
+      let started = try rig.coordinator.start(id: id).get()
+      let admission = rig.installCapture(started)
+      XCTAssertEqual(
+        rig.coordinator.receive(handle: started["handle"] as! String, fragment: "fixture-request:a"),
+        .candidate)
+      XCTAssertTrue(rig.fence(admission))
+      var adopted: Result<[String: Any], IOSVaultFailure>?
+      rig.coordinator.acknowledgeHidden(startedCommand(started, method: "adoptUnifiedScan")) {
+        adopted = $0
+      }
+      _ = try XCTUnwrap(adopted).get()
+      let acknowledgement = IOSUnifiedScanCommand.parse(
+        method: "acknowledgeUnifiedScanSelection", arguments: [
+          "version": 1, "id": id, "handle": started["handle"]!,
+          "generation": started["generation"]!, "selection": "request",
+          "selectedHandle": selected,
+        ])!
+      _ = try rig.coordinator.acknowledgeSelection(acknowledgement).get()
+      rig.coordinator.observeSelectedEvent([
+        "version": 1, "kind": "sharedSpend", "id": id, "phase": "error",
+        "result": ["code": code],
+      ], captureClosed: { false })
+      let read = IOSSelectedScanCommand.parse(method: "readSelectedScanState", arguments: [
+        "version": 1, "id": id, "handle": selected,
+      ])!
+      XCTAssertEqual(rig.coordinator.readSelected(read)["phase"] as? String, "error")
+      XCTAssertEqual(
+        rig.coordinator.readSelected(read)["code"] as? String,
+        code == "one_time_address_verification_disabled" ? code : "native")
+      let cleanup = expectation(description: "selected refusal cleanup")
+      rig.coordinator.finishSelectedCaptureCleanup(.request, id: id) {
+        XCTAssertTrue($0)
+        cleanup.fulfill()
+      }
+      wait(for: [cleanup], timeout: 1)
+      let presentation = IOSScanPresentationCommand.parse([
+        "version": 1, "id": id, "handle": selected, "selection": "request",
+      ])!
+      XCTAssertTrue(rig.coordinator.acknowledgePresentation(presentation))
+      XCTAssertFalse(rig.gate.hasForeignOwner(nil))
+    }
+  }
+
   func testRequestMailboxAndCaptureRootRemainUntilPresentationHiddenAck() throws {
     let rig = Rig(begin: begin())
     rig.roundNative = roundScan(unique: 1, expected: 3)

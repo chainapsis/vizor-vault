@@ -176,6 +176,24 @@ void main() {
       expect(parsed.lifetime, isNull);
     }
 
+    final refusal = SelectedScanState.fromReply(
+      _selectedSnapshot(
+        phase: 'error',
+        code: 'one_time_address_verification_disabled',
+      ),
+      selection,
+    ) as SelectedScanSnapshot;
+    expect(refusal.code, 'one_time_address_verification_disabled');
+    expect(refusal.progress, isNull);
+    expect(refusal.lifetime, isNull);
+    expect(
+      () => SelectedScanState.fromReply(
+        _selectedSnapshot(phase: 'error', code: 'vendor-secret-code'),
+        selection,
+      ),
+      throwsA(isA<NativeFailure>()),
+    );
+
     for (final status in ['retired', 'absent']) {
       expect(
         SelectedScanState.fromReply({
@@ -442,7 +460,11 @@ void main() {
     });
     expect((error as UnifiedScanError).failure.code, 'expired');
 
-    for (final code in ['unsupported_request', 'unsupported_version']) {
+    for (final code in [
+      'unsupported_request',
+      'unsupported_version',
+      'one_time_address_verification_disabled',
+    ]) {
       final refusal = UnifiedScanEvent.fromNative({
         'version': 1,
         'id': _id,
@@ -583,7 +605,11 @@ void main() {
         ),
       );
 
-      for (final code in ['unsupported_request', 'unsupported_version']) {
+      for (final code in [
+        'unsupported_request',
+        'unsupported_version',
+        'one_time_address_verification_disabled',
+      ]) {
         platformCode = 'vault_$code';
         await expectLater(
           service.start(_id),
@@ -596,6 +622,18 @@ void main() {
           ),
         );
       }
+
+      platformCode = 'one_time_address_verification_disabled';
+      await expectLater(
+        service.start(_id),
+        throwsA(
+          isA<NativeFailure>().having(
+            (failure) => failure.code,
+            'code',
+            'one_time_address_verification_disabled',
+          ),
+        ),
+      );
 
       platformCode = 'vendor-secret-code';
       await expectLater(

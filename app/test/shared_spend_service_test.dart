@@ -825,6 +825,14 @@ void main() {
         ('vault_native', 'native'),
         ('vault_camera_permission', 'camera_permission'),
         ('vault_network_mismatch', 'network_mismatch'),
+        (
+          'one_time_address_verification_disabled',
+          'one_time_address_verification_disabled',
+        ),
+        (
+          'vault_one_time_address_verification_disabled',
+          'one_time_address_verification_disabled',
+        ),
         ('unsupported_request', 'unsupported_request'),
         ('unsupported_version', 'unsupported_version'),
         ('vault_unsupported_request', 'unsupported_request'),
@@ -839,6 +847,12 @@ void main() {
           ),
         );
         await expectLater(service.start(_id), _failure(expected));
+        if (expected == 'one_time_address_verification_disabled') {
+          await expectLater(
+            service.acknowledgeRoundScanHidden(_id, _handle),
+            _failure(expected),
+          );
+        }
       }
 
       for (final (native, kind) in const [

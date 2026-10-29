@@ -19,6 +19,7 @@ const _stableUnifiedFailureCodes = {
   'resource_limit',
   'unsupported_request',
   'unsupported_version',
+  'one_time_address_verification_disabled',
   'storage',
   'native',
 };
