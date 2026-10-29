@@ -1,6 +1,13 @@
 package com.chainapsis.seal
 
 import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.StandardMethodCodec
+import androidx.camera.view.PreviewView
+import androidx.lifecycle.MutableLiveData
+import android.os.Looper
+import android.view.View
+import java.nio.ByteBuffer
 import java.lang.reflect.Proxy
 import java.util.concurrent.Executor
 import java.util.concurrent.ThreadFactory
@@ -10,11 +17,246 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class QrCameraViewHandoffTest {
+    /** Exact native owner/registry with synthetic STREAMING, never a camera or protected storage. */
+    private class PreviewFixture : AutoCloseable {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner()
+        val cameras = MainActivity::class.java.getDeclaredField("cameraAdmissions")
+            .apply { isAccessible = true }.get(activity) as CameraAdmissionRegistry
+        val messages = mutableListOf<MethodCall>()
+        val channels = mutableListOf<String>()
+        val publishedOnMain = mutableListOf<Boolean>()
+        private val messenger = Proxy.newProxyInstance(BinaryMessenger::class.java.classLoader,
+            arrayOf(BinaryMessenger::class.java)) { _, method, args ->
+            if (method.name == "send") {
+                val bytes = (args!![1] as ByteBuffer).duplicate().apply { flip() }
+                messages.add(StandardMethodCodec.INSTANCE.decodeMethodCall(bytes))
+                channels.add(args[0] as String)
+                publishedOnMain.add(Looper.myLooper() == Looper.getMainLooper())
+            }
+            null
+        } as BinaryMessenger
+        val physical: CameraAdmission
+        val view: QrCameraView
+        val record: ScanCaptureRecord
+        private val manager = CallbackDispatchManager(Executor { it.run() },
+            ThreadFactory { Thread(it, "preview-presentation-host-test") })
+        private val endpoint: CaptureCallbackEndpoint
+        val preview: PreviewView
+        val stream: MutableLiveData<PreviewView.StreamState>
+        init {
+            activityField("isForeground", true)
+            check(cameras.beginScan("11".repeat(32), CameraPurpose.UNIFIED))
+            physical = cameras.reserve(5, "11".repeat(32))!!
+            view = QrCameraView(activity, messenger, 5, physical.handle, physical)
+            record = ScanCaptureRecord(ScanCaptureSource(1, "22".repeat(32), physical.handle, 1, physical), view)
+            check(cameras.associateRecord(physical, record))
+            viewField("captureRecord", record)
+            activityField("currentCapture", record)
+            installScope(1)
+            val addresses = AndroidVaultAddressScan(activity.nativeVault, RoundScheduler(), { true }, { false },
+                { error("No native scan") }, { error("No native address classification") }, { false }, {}, { 0 }, {}, { 2 })
+            activityField("addressScans\$delegate", lazyOf(addresses))
+            endpoint = CaptureCallbackEndpoint(physical.token, 1, record, view, manager.acquire()!!)
+            viewField("endpoint", endpoint)
+            preview = QrCameraView::class.java.getDeclaredField("previewView")
+                .apply { isAccessible = true }.get(view) as PreviewView
+            stream = preview.previewStreamState as MutableLiveData<PreviewView.StreamState>
+            view.observePreviewFrames()
+        }
+        fun installScope(generation: Long) {
+            val kindClass = MainActivity::class.java.declaredClasses.single { it.simpleName == "ScopeKind" }
+            val kind = kindClass.enumConstants!!.single { (it as Enum<*>).name == "UNIFIED" }
+            val type = MainActivity::class.java.declaredClasses.single { it.simpleName == "NativeScope" }
+            activityField("nativeScope", type.declaredConstructors.single().apply { isAccessible = true }
+                .newInstance(kind, record.source.id, owner, generation))
+        }
+        fun pause(): SelectedScanBinding {
+            record.fence {}
+            return record.selectRequest(record.source, "33".repeat(32), 1, 3,
+                AndroidQrLifetime.Untimed, SelectedScanTransportBounds.SPEND)
+        }
+        fun transfer(binding: SelectedScanBinding) = checkNotNull(cameras.transferConsumer(physical, binding.handle))
+        fun activityField(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name)
+            .apply { isAccessible = true }.set(activity, value)
+        fun viewField(name: String, value: Any?) = QrCameraView::class.java.getDeclaredField(name)
+            .apply { isAccessible = true }.set(view, value)
+        fun assertOneFrame() {
+            assertEquals(listOf("firstVideoFrame"), messages.map { it.method })
+            assertEquals(mapOf("version" to 1, "viewId" to 5), messages.single().arguments)
+            assertEquals(listOf("com.chainapsis.seal/qr-camera/5"), channels)
+            assertEquals(listOf(true), publishedOnMain)
+        }
+        override fun close() { view.dispose(); endpoint.retire() }
+    }
+
+    @Test fun compatibleVisibleStreamPublishesOnlyTheExactMetadataOnce() {
+        PreviewFixture().use { f ->
+            assertEquals(PreviewView.ImplementationMode.COMPATIBLE, f.preview.implementationMode)
+            assertTrue(f.stream.hasObservers())
+            assertEquals(1f, f.view.view.alpha)
+            assertTrue(f.view.view.isOpaque)
+            assertEquals(android.graphics.Color.rgb(0x23, 0x28, 0x28),
+                (f.view.view.background as android.graphics.drawable.ColorDrawable).color)
+            f.stream.value = PreviewView.StreamState.IDLE
+            assertTrue(f.messages.isEmpty())
+            f.stream.value = PreviewView.StreamState.STREAMING
+            f.assertOneFrame()
+            assertFalse(f.stream.hasObservers())
+            f.stream.value = PreviewView.StreamState.IDLE
+            f.stream.value = PreviewView.StreamState.STREAMING
+            f.assertOneFrame()
+            assertTrue(f.record.ingressOpen)
+        }
+    }
+
+    @Test fun aRealStreamObservedWhileFencedPublishesAfterSuccessfulRebindWithoutOpeningIngress() {
+        PreviewFixture().use { f ->
+            f.record.fence {}
+            f.stream.value = PreviewView.StreamState.STREAMING
+            assertTrue(f.messages.isEmpty())
+            val binding = f.record.selectRequest(f.record.source, "33".repeat(32), 1, 3,
+                AndroidQrLifetime.Untimed, SelectedScanTransportBounds.SPEND)
+            val consumer = f.transfer(binding)
+            assertFalse(f.view.rebindConsumer(f.record, 1, 3))
+            assertTrue(f.messages.isEmpty())
+            assertTrue(f.view.rebindConsumer(f.record, 1, 2))
+            f.assertOneFrame()
+            assertFalse(f.record.ingressOpen)
+            assertFalse(f.activity.isCameraActive(consumer))
+            assertNull(f.record.admit(ScanCaptureDebt.WORKER, 2))
+            assertEquals(binding, f.record.previewPresentation!!.pausedBinding)
+        }
+    }
+
+    @Test fun anIdlePreviewDoesNotReuseEarlierRenderingEvidenceAtTheRebind() {
+        PreviewFixture().use { f ->
+            f.record.fence {}
+            f.stream.value = PreviewView.StreamState.STREAMING
+            f.stream.value = PreviewView.StreamState.IDLE
+            val binding = f.record.selectRequest(f.record.source, "33".repeat(32), 1, 3,
+                AndroidQrLifetime.Untimed, SelectedScanTransportBounds.SPEND)
+            f.transfer(binding)
+            assertTrue(f.view.rebindConsumer(f.record, 1, 2))
+            assertTrue(f.messages.isEmpty())
+            f.stream.value = PreviewView.StreamState.STREAMING
+            f.assertOneFrame()
+            assertFalse(f.record.ingressOpen)
+        }
+    }
+
+    @Test fun firstStreamCanArriveAfterTheSuccessfulPausedRebind() {
+        PreviewFixture().use { f ->
+            val binding = f.pause(); f.transfer(binding)
+            assertTrue(f.view.rebindConsumer(f.record, 1, 2))
+            assertTrue(f.messages.isEmpty())
+            f.stream.value = PreviewView.StreamState.STREAMING
+            f.assertOneFrame()
+            assertFalse(f.record.ingressOpen)
+        }
+    }
+
+    @Test fun selectedTransferKeepsTheAlreadyPublishedPreviewAndDoesNotReplay() {
+        PreviewFixture().use { f ->
+            val host = f.view.view
+            f.stream.value = PreviewView.StreamState.STREAMING
+            f.assertOneFrame()
+            val binding = f.pause(); f.transfer(binding)
+            assertTrue(f.view.rebindConsumer(f.record, 1, 2))
+            f.view.observePreviewFrames()
+            assertFalse(f.stream.hasObservers())
+            assertSame(host, f.view.view)
+            f.assertOneFrame()
+        }
+    }
+
+    @Test fun unsafeOrStalePresentationsCannotLatchOrPublishAFrame() {
+        val mutations: List<(PreviewFixture) -> Unit> = listOf(
+            { it.activityField("isForeground", false) },
+            { it.activityField("recoveryStarting", true) },
+            { it.activityField("reviewPrivacyId", "44".repeat(32)) },
+            { it.activityField("unifiedPrivacyId", "44".repeat(32)) },
+            { it.activityField("addressPrivacyId", "44".repeat(32)) },
+            { it.activityField("reviewPrivacyCover", View(it.activity)) },
+            { it.activityField("accountPrivacyCover", View(it.activity)) },
+            { it.activityField("currentCapture", null) },
+            { it.installScope(2) },
+            { it.viewField("admission", it.physical.copy(token = it.physical.token + 1)) },
+            { it.viewField("viewId", 6) },
+            { it.owner.block() },
+            { check(it.cameras.completeIntake(it.physical)) },
+        )
+        mutations.forEachIndexed { index, mutate ->
+            PreviewFixture().use { f ->
+                mutate(f)
+                f.stream.value = PreviewView.StreamState.STREAMING
+                assertTrue("Unsafe preview case $index", f.messages.isEmpty())
+            }
+        }
+    }
+
+    @Test fun aStaleConsumerEpochCannotPublishEvenWithRealRenderingEvidence() {
+        PreviewFixture().use { f ->
+            f.viewField("presentationConsumerEpoch", 2L)
+            f.stream.value = PreviewView.StreamState.STREAMING
+            assertTrue(f.messages.isEmpty())
+            assertFalse(f.activity.canPublishCameraPreview(f.record, f.physical, 5, 2))
+        }
+    }
+
+    @Test fun aBackgroundObservationIsNotReusedAtTheSelectedRebind() {
+        PreviewFixture().use { f ->
+            f.activityField("isForeground", false)
+            f.stream.value = PreviewView.StreamState.STREAMING
+            f.activityField("isForeground", true)
+            val binding = f.pause(); f.transfer(binding)
+            assertTrue(f.view.rebindConsumer(f.record, 1, 2))
+            assertTrue(f.messages.isEmpty())
+        }
+    }
+
+    @Test fun disposeRemovesTheObserverAndRejectsLateRenderingBeforeCleanupFinishes() {
+        PreviewFixture().use { f ->
+            val startup = f.record.admit(ScanCaptureDebt.STARTUP, 1)!!
+            try {
+                f.view.dispose()
+                assertNull(f.record.previewPresentation)
+                assertFalse(f.stream.hasObservers())
+                f.stream.value = PreviewView.StreamState.STREAMING
+                assertTrue(f.messages.isEmpty())
+            } finally { startup.close() }
+        }
+    }
+
+    @Test fun lifecycleCloseAlsoRemovesTheObserverWithoutWaitingForAFrame() {
+        PreviewFixture().use { f ->
+            f.view.closeForLifecycle()
+            assertFalse(f.stream.hasObservers())
+            assertNull(f.record.previewPresentation)
+            f.stream.value = PreviewView.StreamState.STREAMING
+            assertTrue(f.messages.isEmpty())
+        }
+    }
+
+    @Test fun offMainRenderingObservationRechecksForegroundOnTheMainThread() {
+        PreviewFixture().use { f ->
+            val method = QrCameraView::class.java.getDeclaredMethod("previewStreamChanged", PreviewView.StreamState::class.java)
+                .apply { isAccessible = true }
+            Thread { method.invoke(f.view, PreviewView.StreamState.STREAMING) }.apply { start(); join() }
+            assertTrue(f.messages.isEmpty())
+            f.activityField("isForeground", false)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(f.messages.isEmpty())
+        }
+    }
+
     private class Fixture {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         private val messenger = Proxy.newProxyInstance(BinaryMessenger::class.java.classLoader,

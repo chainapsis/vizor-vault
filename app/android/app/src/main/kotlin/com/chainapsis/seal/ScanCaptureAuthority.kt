@@ -24,6 +24,13 @@ internal interface ScanCaptureResources {
     fun releasePresentation(record: ScanCaptureRecord)
 }
 
+/** Read-only preview metadata; never grants frame ingress, custody or a selection ACK. */
+internal data class CapturePreviewPresentation(
+    val consumerEpoch: Long,
+    val ingressOpen: Boolean,
+    val pausedBinding: SelectedScanBinding?,
+)
+
 /** Native closure authority whose lifetime is independent of the selected signing stage. */
 internal class ScanCaptureRecord(
     val source: ScanCaptureSource,
@@ -63,6 +70,12 @@ internal class ScanCaptureRecord(
     val selectedMailbox get() = synchronized(gate) { mailbox }
     val selectedAddressHandle get() = synchronized(gate) { selected.takeIf { selection == "address" } }
     val ingressOpen get() = synchronized(gate) { authorized(epoch) }
+
+    val previewPresentation: CapturePreviewPresentation? get() = synchronized(gate) {
+        if (cleanupFault || phase !in setOf(Phase.SOURCE_ACTIVE, Phase.FENCING, Phase.QUIESCENT,
+                Phase.SELECTED_PAUSED, Phase.SELECTED_ACTIVE)) null
+        else CapturePreviewPresentation(epoch, authorized(epoch), binding.takeIf { phase == Phase.SELECTED_PAUSED })
+    }
 
     fun rebindSelectedConsumer(expected: SelectedScanBinding): Boolean {
         val owner = synchronized(gate) {

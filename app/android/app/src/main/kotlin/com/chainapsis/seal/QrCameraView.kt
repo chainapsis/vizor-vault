@@ -53,7 +53,7 @@ internal class QrCameraViewFactory(
 internal class QrCameraView(
     private val activity: MainActivity,
     messenger: BinaryMessenger,
-    viewId: Int,
+    private val viewId: Int,
     private val handle: String?,
     private val admission: CameraAdmission?,
 ) : PlatformView, CaptureFrameActor, CaptureWorkerWaiter, ScanCaptureResources {
@@ -65,12 +65,15 @@ internal class QrCameraView(
     private val channel = MethodChannel(messenger, "$VIEW_CHANNEL_PREFIX/$viewId")
     private val mainHandler = Handler(Looper.getMainLooper())
     private val host = FrameLayout(activity).apply {
-        val color = android.util.TypedValue()
-        activity.theme.resolveAttribute(android.R.attr.colorBackground, color, true)
-        setBackgroundColor(color.data or (0xff shl 24))
+        setBackgroundColor(android.graphics.Color.rgb(0x23, 0x28, 0x28))
         addView(previewView, FrameLayout.LayoutParams(-1, -1))
     }
     private val captureRecord = admission?.let { activity.createCaptureRecord(it, this) }
+    private var previewObserver: Observer<PreviewView.StreamState>? = null
+    private var firstVideoFrameObserved = false
+    private var firstVideoFrameSent = false
+    @Volatile private var presentationConsumerEpoch = captureRecord?.consumerEpoch ?: 1L
+    @Volatile private var disposed = false
     private var captureUse: AndroidVaultStorageGate.Use? = null
     private var startupDebt: ScanCaptureRecord.Debt? = null
     private var endpoint: CaptureCallbackEndpoint? = null
@@ -169,6 +172,7 @@ internal class QrCameraView(
         try {
             if (closed || startupDebt?.canRun != true || !activity.isCameraActive(admission)) return
             val provider = providerFuture.get()
+            observePreviewFrames()
             val localPreview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
             val localAnalysis = ImageAnalysis.Builder().setResolutionSelector(
                 ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy(Size(1280, 720),
@@ -198,11 +202,69 @@ internal class QrCameraView(
 
     internal fun cameraOpened() { addressCameraOpened = true }
 
+    internal fun observePreviewFrames() {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (closed || disposed || firstVideoFrameSent || previewObserver != null) return
+        val recipient = WeakReference(this)
+        val observer = Observer<PreviewView.StreamState> { state -> recipient.get()?.previewStreamChanged(state) }
+        previewObserver = observer
+        // COMPATIBLE STREAMING is the actual visible-preview signal. Observe
+        // before binding, never substitute provider OPEN or decoded fragments.
+        previewView.previewStreamState.observeForever(observer)
+    }
+
+    private fun previewStreamChanged(state: PreviewView.StreamState) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            val recipient = WeakReference(this)
+            mainHandler.post { recipient.get()?.previewStreamChanged(state) }
+            return
+        }
+        if (state != PreviewView.StreamState.STREAMING || closed || disposed || firstVideoFrameSent) return
+        val record = captureRecord ?: return
+        val physical = admission ?: return
+        if (activity.cameraPreviewPresentation(record, physical, viewId) == null) return
+        firstVideoFrameObserved = true
+        publishFirstVideoFrame()
+    }
+
+    private fun publishFirstVideoFrame() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            val recipient = WeakReference(this)
+            mainHandler.post { recipient.get()?.publishFirstVideoFrame() }
+            return
+        }
+        if (!firstVideoFrameObserved || firstVideoFrameSent || closed || disposed) return
+        if (previewView.previewStreamState.value != PreviewView.StreamState.STREAMING) return
+        val record = captureRecord ?: return
+        val physical = admission ?: return
+        if (!activity.canPublishCameraPreview(record, physical, viewId, presentationConsumerEpoch)) return
+        try {
+            channel.invokeMethod("firstVideoFrame", mapOf("version" to 1, "viewId" to viewId))
+            firstVideoFrameSent = true
+        } catch (_: Exception) {
+            // An uncertain metadata delivery never retries or affects the capture owner.
+            firstVideoFrameObserved = false
+        }
+        removePreviewObserver()
+    }
+
+    private fun removePreviewObserver() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            val recipient = WeakReference(this)
+            mainHandler.post { recipient.get()?.removePreviewObserver() }
+            return
+        }
+        previewObserver?.let { previewView.previewStreamState.removeObserver(it) }
+        previewObserver = null
+    }
+
     override fun rebindConsumer(record: ScanCaptureRecord, previous: Long, next: Long): Boolean {
         if (record !== captureRecord || closed || endpoint?.rebindConsumerEpoch(previous, next) != true) return false
         // The neutral first-frame delivery has drained; the same actor can now
         // decode selected fragments after the ACK opens its new epoch.
         analyzing.set(false)
+        presentationConsumerEpoch = next
+        publishFirstVideoFrame()
         return true
     }
 
@@ -419,6 +481,8 @@ internal class QrCameraView(
     }
 
     override fun dispose() {
+        disposed = true
+        removePreviewObserver()
         channel.setMethodCallHandler(null)
         stopLocal()
     }
@@ -460,6 +524,7 @@ internal class QrCameraView(
     internal fun stopCaptureOnMain(record: ScanCaptureRecord) {
         if (record !== captureRecord || closed) return
         closed = true
+        removePreviewObserver()
         callbackManager.withdrawWaiter(this)
         previewView.visibility = View.INVISIBLE
         record.observeConcealed(record.source)

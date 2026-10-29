@@ -2354,6 +2354,38 @@ open class MainActivity : FlutterActivity() {
 
     internal fun currentCameraConsumer(physical: CameraAdmission): CameraAdmission? = cameraAdmissions.currentConsumer(physical)
 
+    /** firstVideoFrame metadata only. Do not reuse this read-only check for scan/start/ACK admission. */
+    internal fun cameraPreviewPresentation(record: ScanCaptureRecord, physical: CameraAdmission,
+        viewId: Int): CapturePreviewPresentation? {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return null
+        val scope = nativeScope ?: return null
+        if (currentCapture !== record || record.source.admission !== physical || physical.viewId != viewId ||
+            scope.captureRootGeneration != record.source.rootGeneration || scope.id != record.source.id || !scope.owner.isCurrent ||
+            cameraAdmissions.recordFor(physical) !== record || !isForeground || custodyUnavailable ||
+            reviewScans.hasCleanupFault || sharedSpends.hasCleanupFault || unifiedScans.hasCleanupFault || addressScans.hasCleanupFault ||
+            reviewPrivacyId != null || unifiedPrivacyId != null || addressPrivacyId != null ||
+            reviewPrivacyCover != null || accountPrivacyCover != null) return null
+        val consumer = cameraAdmissions.currentConsumer(physical) ?: return null
+        if (consumer.token != physical.token || consumer.viewId != viewId || consumer.generation != physical.generation) return null
+        return record.previewPresentation
+    }
+
+    internal fun canPublishCameraPreview(record: ScanCaptureRecord, physical: CameraAdmission,
+        viewId: Int, expectedEpoch: Long): Boolean {
+        val state = cameraPreviewPresentation(record, physical, viewId) ?: return false
+        if (state.consumerEpoch != expectedEpoch) return false
+        val consumer = cameraAdmissions.currentConsumer(physical) ?: return false
+        if (state.ingressOpen) return isCameraActive(consumer)
+        // The successful endpoint rebind can precede selection ACK. The same
+        // visible preview is informational; its decoder ingress remains closed.
+        val binding = state.pausedBinding ?: return false
+        return physical.purpose == CameraPurpose.UNIFIED &&
+            binding.rootGeneration == record.source.rootGeneration && binding.id == record.source.id &&
+            binding.captureGeneration == physical.generation && binding.captureToken == physical.token &&
+            binding.viewId == viewId && binding.consumerEpoch == expectedEpoch && binding.purpose == CameraPurpose.SHARED_SPEND &&
+            consumer.handle == binding.handle && consumer.purpose == binding.purpose && cameraAdmissions.isActive(consumer)
+    }
+
     internal fun cancelCaptureConsumer(record: ScanCaptureRecord, admission: CameraAdmission, reason: VaultFailureCode) {
         if (currentCapture !== record || nativeScope?.captureRootGeneration != record.source.rootGeneration ||
             cameraAdmissions.recordFor(admission) !== record) return
