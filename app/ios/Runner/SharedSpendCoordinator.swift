@@ -2962,6 +2962,19 @@ final class IOSSigningRoundCoordinator {
       interrupt()
       return
     }
+    if let stage = current.stage, stage.phase == .scanning {
+      guard current.pendingTermination == nil else { completion(.failure(.busy)); return }
+      current.pendingTermination = (id, completion)
+      _ = rollbackStage(
+        current, stage: stage, failure: .cancelled, drainAsynchronously: true
+      ) { result in
+        guard result.failure == .storage,
+              let pending = current.pendingTermination else { return }
+        current.pendingTermination = nil
+        pending.completion(.failure(.storage))
+      }
+      return
+    }
     if let phase = current.stage?.phase, phase == .preparing || phase == .cancelling {
       guard current.pendingTermination == nil else { completion(.failure(.busy)); return }
       current.pendingTermination = (id, completion)

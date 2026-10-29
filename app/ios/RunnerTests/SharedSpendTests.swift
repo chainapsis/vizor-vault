@@ -3161,6 +3161,83 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertNotNil(retained)
     }
   }
+
+  func testSigningRoundScanningTerminationDrainsBeforeClosingOwner() {
+    onMain {
+      let id = String(repeating: "c", count: 64)
+      var drainCompletion: ((UInt32) -> Void)?
+      var directCancels = 0
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let coordinator = IOSSigningRoundCoordinator(
+        now: { 100 }, foreground: { true },
+        acknowledge: { _, _ in XCTFail("Partial scanning must not acknowledge a request") },
+        review: { _, _, _, _ in XCTFail("Partial scanning must not expose a review") },
+        finish: { _, _, _, _, _, _ in XCTFail("Partial scanning must not sign") },
+        redisplay: { _, _, _, _, _ in XCTFail("Partial scanning must not publish a response") },
+        frame: { _, _, _, _, _, _, _, _ in XCTFail("Partial scanning must not publish a frame") },
+        cancelIntake: { _ in directCancels += 1; return 2 },
+        drainIntake: { _, _, completion in drainCompletion = completion },
+        concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
+        event: { _ in }
+      )
+
+      _ = try! coordinator.adopt(
+        id: id, begin: roundScan(60), storageOwner: owner
+      ).get()
+      var termination: Result<[String: Any], IOSVaultFailure>?
+      coordinator.terminate(id: id) { termination = $0 }
+
+      XCTAssertNil(termination)
+      XCTAssertEqual(directCancels, 0)
+      XCTAssertTrue(coordinator.hasOwner)
+      XCTAssertTrue(owner.isCurrent)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+
+      drainCompletion?(0)
+
+      XCTAssertEqual(try! termination!.get()["status"] as? String, "closed")
+      XCTAssertEqual(directCancels, 1)
+      XCTAssertFalse(coordinator.hasOwner)
+      XCTAssertFalse(owner.isCurrent)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
+  }
+
+  func testSigningRoundScanningTerminationPreservesDrainFailure() {
+    onMain {
+      let id = String(repeating: "d", count: 64)
+      var drainCompletion: ((UInt32) -> Void)?
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let coordinator = IOSSigningRoundCoordinator(
+        now: { 100 }, foreground: { true },
+        acknowledge: { _, _ in XCTFail("Partial scanning must not acknowledge a request") },
+        review: { _, _, _, _ in XCTFail("Partial scanning must not expose a review") },
+        finish: { _, _, _, _, _, _ in XCTFail("Partial scanning must not sign") },
+        redisplay: { _, _, _, _, _ in XCTFail("Partial scanning must not publish a response") },
+        frame: { _, _, _, _, _, _, _, _ in XCTFail("Partial scanning must not publish a frame") },
+        cancelIntake: { _ in XCTFail("A failed drain must not retry on the caller"); return 9 },
+        drainIntake: { _, _, completion in drainCompletion = completion },
+        concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
+        event: { _ in }
+      )
+
+      _ = try! coordinator.adopt(
+        id: id, begin: roundScan(70), storageOwner: owner
+      ).get()
+      var termination: Result<[String: Any], IOSVaultFailure>?
+      coordinator.terminate(id: id) { termination = $0 }
+
+      XCTAssertNil(termination)
+      drainCompletion?(9)
+
+      XCTAssertEqual(termination?.failure, .storage)
+      XCTAssertTrue(coordinator.hasOwner)
+      XCTAssertFalse(owner.isCurrent)
+      XCTAssertTrue(coordinator.hasCleanupFault)
+    }
+  }
 }
 
 private extension Result {
