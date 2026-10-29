@@ -363,6 +363,8 @@ void main() {
         await _flush();
         expect(rig.unified.selectedReadsInFlight, 1);
 
+        // Hold review publication while the stale selected read returns.
+        rig.hiddenFrameGate = Completer<void>();
         rig.request.emitScanReady(id);
         await _flush();
         expect(rig.app.requests.phase, RequestPhase.verifying);
@@ -374,6 +376,11 @@ void main() {
         expect(rig.app.requests.hasOwner, isTrue);
         expect(rig.app.requests.message, isNull);
         expect(rig.request.terminated, isEmpty);
+
+        rig.hiddenFrameGate!.complete();
+        await _flush(10);
+        expect(rig.app.requests.phase, RequestPhase.reviewing);
+        expect(rig.request.approvals, isEmpty);
       },
     );
   }
@@ -394,6 +401,7 @@ void main() {
       ..emitSelectedHint();
     await _flush();
     expect(rig.unified.selectedReadsInFlight, 1);
+    rig.hiddenFrameGate = Completer<void>();
     rig.request.emitScanReady(id);
     await _flush();
     expect(rig.app.requests.phase, RequestPhase.verifying);
@@ -406,6 +414,11 @@ void main() {
     expect(rig.app.requests.message, isNull);
     expect(rig.app.requests.responseFailureCode, isNull);
     expect(rig.request.terminated, isEmpty);
+
+    rig.hiddenFrameGate!.complete();
+    await _flush(10);
+    expect(rig.app.requests.phase, RequestPhase.reviewing);
+    expect(rig.request.approvals, isEmpty);
   });
 
   test('direct ready fences a thrown in-flight selected consume', () async {
@@ -426,6 +439,7 @@ void main() {
     await _flush();
     expect(rig.unified.selectedConsumesInFlight, 1);
     expect(rig.app.requests.phase, RequestPhase.scanning);
+    rig.hiddenFrameGate = Completer<void>();
     rig.request.emitScanReady(id);
     await _flush();
     expect(rig.app.requests.phase, RequestPhase.verifying);
@@ -438,6 +452,11 @@ void main() {
     expect(rig.app.requests.message, isNull);
     expect(rig.app.requests.responseFailureCode, isNull);
     expect(rig.request.terminated, isEmpty);
+
+    rig.hiddenFrameGate!.complete();
+    await _flush(10);
+    expect(rig.app.requests.phase, RequestPhase.reviewing);
+    expect(rig.request.approvals, isEmpty);
   });
 
   test('newer direct progress fences an in-flight stale snapshot', () async {
@@ -609,6 +628,7 @@ void main() {
       expect(rig.app.requests.hasOwner, isTrue);
       expect(rig.request.terminated, isEmpty);
 
+      rig.hiddenFrameGate = Completer<void>();
       rig.unified
         ..selectedPhase = 'scanReady'
         ..selectedRevision = 3
@@ -616,14 +636,15 @@ void main() {
         ..emitSelectedHint();
       await _flush(10);
       expect(rig.app.requests.phase, RequestPhase.verifying);
-      rig.request.emitReview(id);
-      await _flush();
+      rig.hiddenFrameGate!.complete();
+      await _flush(10);
 
       expect(rig.app.requests.phase, RequestPhase.reviewing);
       expect(rig.request.starts, isEmpty);
       expect(rig.requestCamera.permissions, 0);
       expect(rig.unified.starts, hasLength(1));
       expect(rig.request.terminated, isEmpty);
+      expect(rig.request.approvals, isEmpty);
     },
   );
 
