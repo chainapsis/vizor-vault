@@ -28,6 +28,7 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/linked_tex_review_body.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/qr_frame_player.dart';
+import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
@@ -504,7 +505,7 @@ void _assertExpectedCatalogState(WidgetTester tester, String id) {
   if (id == 'account-connect-qr') {
     expect(vaultControl(VaultSemanticIds.screenAccountQr), findsOneWidget);
     expect(find.byType(QrFramePlayer), findsOneWidget, reason: id);
-    expect(find.text('Hide account QR'), findsOneWidget, reason: id);
+    expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
   }
   if (id == 'protection-restore') {
     expect(find.text('Restore wallet'), findsOneWidget, reason: id);
@@ -1413,6 +1414,60 @@ void main() {
           },
         );
       }
+      await capture(
+        'remaining-requests-confirmation',
+        viewport,
+        (boundary) async {
+          late final RecordingSharedSpendService service;
+          service = RecordingSharedSpendService(
+            canonicalRound: true,
+            autoClose: false,
+            roundReviewBuilder: (id) => {
+              ...service.defaultRoundReview(id),
+              'roundCount': 2,
+              'final_round': false,
+            },
+          )..installChannel();
+          final signer = VaultController(CustodyObservationNative());
+          final app = AppController(
+            signer,
+            vaultService: MemoryVaultService(
+              state: VaultState.locked,
+              profile: RecoveryProfile.androidStrongBox.wireId,
+            ),
+            passphraseService: PassphraseFake(),
+            sharedSpendService: service,
+            requestCameraService: RequestCamera(),
+            waitForHiddenFrame: Future<void>.value,
+          );
+          addTearDown(() async {
+            await app.requests.close(terminal: true);
+            app.dispose();
+            signer.dispose();
+            await service.dispose();
+          });
+          await app.refreshInventory();
+          await app.openRequestReview();
+          service.emitScanReady(app.requests.operationId!);
+          await tester.runAsync(() async {
+            for (var i = 0; i < 8; i++) {
+              await Future<void>.delayed(Duration.zero);
+            }
+          });
+          await app.requests.approve();
+          expect(app.requests.phase, RequestPhase.responded);
+          return _frame(viewport, boundary, ProductShell(controller: app));
+        },
+        afterPump: () async {
+          await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+          await tester.pumpAndSettle();
+          expect(find.text('Cancel remaining requests?'), findsOneWidget);
+          expect(
+            vaultControl(VaultSemanticIds.requestKeepSigning),
+            findsOneWidget,
+          );
+        },
+      );
       for (final failure in const {
         'request-error-expired': 'expired',
         'request-error-cancelled': 'cancelled',
