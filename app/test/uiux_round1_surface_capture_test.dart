@@ -489,6 +489,12 @@ void _assertExpectedCatalogState(WidgetTester tester, String id) {
     expect(find.text('Restart Vizor Vault'), findsNothing, reason: id);
     return;
   }
+  if (id == 'protection-restore') {
+    expect(find.text('Restore wallet'), findsOneWidget, reason: id);
+    expect(find.text('Create wallet'), findsNothing, reason: id);
+    expect(find.text('Secure chip'), findsOneWidget, reason: id);
+    expect(find.text('Other options'), findsNothing, reason: id);
+  }
   if (id == 'recovery-unlock-android' || id == 'recovery-unlock-ios') {
     expect(find.text('Trouble unlocking'), findsOneWidget, reason: id);
     expect(find.text('Try your screen lock again'), findsOneWidget, reason: id);
@@ -713,6 +719,21 @@ void main() {
           settle: unsupported,
         );
       }
+      await capture('protection-restore', viewport, (boundary) async {
+        final rig = await _rig(empty: true);
+        addTearDown(() {
+          rig.app.dispose();
+          rig.signer.dispose();
+        });
+        return _frame(
+          viewport,
+          boundary,
+          ProtectionScreen(
+            controller: rig.app,
+            setupMode: RecoveryMode.restore,
+          ),
+        );
+      });
       for (final scene in ['preparation-ready', 'home-ready', 'settings']) {
         await capture(scene, viewport, (boundary) async {
           final rig = await _rig(empty: scene == 'preparation-ready');
@@ -1292,9 +1313,14 @@ void main() {
           return _frame(viewport, boundary, ProductShell(controller: rig.app));
         });
       }
-      for (final scenario in ['max-no-change', 'migration-full-precision']) {
+      for (final scenario in [
+        'max-no-change',
+        'migration-full-precision',
+        'many-recipients',
+      ]) {
         final id = switch (scenario) {
           'max-no-change' => 'max-send-review',
+          'many-recipients' => 'multi-recipient-review',
           _ => 'migration-review',
         };
         await capture(
