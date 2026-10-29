@@ -5097,6 +5097,138 @@ final class VaultTests: XCTestCase {
     try reproduceSelectedCameraFailure(firstFramePresented: true)
   }
 
+  func testActualUnifiedCameraTerminationWaitsForMetadataQueueBeforeSelectionAck() throws {
+    // Public SingleRequest setup, not an optical/sensor or Round producer test.
+    // Cleanup uses the actual platform view, capture record, storage child and
+    // session/metadata queues. Never send the camera channel's start command.
+    let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
+    let keys = SyntheticVaultKeychain()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keys, testExpectations: SyntheticVaultExpectations(),
+      admission: admission, storageGate: gate)
+    create(coordinator)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testCameraAuthorized: { true })
+    let messenger = NativeBridgeTestMessenger()
+    onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    let reads = keys.readPolicies.count
+    let id = String(repeating: "d", count: 64)
+    let started = try XCTUnwrap(bridgeCall(messenger, "startUnifiedScan",
+      ["version": 1, "id": id]) as? [String: Any])
+    let sourceHandle = try XCTUnwrap(started["handle"] as? String)
+    let generation = try XCTUnwrap(started["generation"])
+    var platform: IOSQrCameraPlatformView!
+    onMain {
+      platform = IOSQrCameraPlatformView(
+        frame: CGRect(x: 0, y: 0, width: 160, height: 160), viewId: 4191,
+        arguments: ["handle": sourceHandle], messenger: messenger, bridge: bridge)
+      platform.view().layoutIfNeeded()
+      XCTAssertFalse(platform.testCaptureSessionRunning)
+    }
+    let record = try XCTUnwrap(platform.testCaptureRecord)
+    XCTAssertEqual(record.source.handle, sourceHandle)
+    XCTAssertFalse(record.isClosing)
+    let document = try XCTUnwrap(try JSONSerialization.jsonObject(
+      with: fixture("request-frames", "json")) as? [String: Any])
+    let frames = try XCTUnwrap(document["frames"] as? [String])
+    XCTAssertGreaterThan(frames.count, 1)
+    let first = try XCTUnwrap(frames.first)
+    let candidate = expectation(description: "actual source queue fence publishes candidate")
+    var observedCandidate = false
+    onMain {
+      messenger.outbound = { call in
+        guard call.method == "unifiedScanEvent",
+              let value = call.arguments as? [String: Any],
+              value["id"] as? String == id,
+              value["phase"] as? String == "candidate", !observedCandidate else { return }
+        observedCandidate = true
+        candidate.fulfill()
+      }
+      platform.testReceiveDecodedFragment(first)
+    }
+    wait(for: [candidate], timeout: 8)
+    onMain { messenger.outbound = nil }
+    let command: [String: Any] = [
+      "version": 1, "id": id, "handle": sourceHandle, "generation": generation,
+    ]
+    let adopted = try XCTUnwrap(bridgeCall(messenger, "adoptUnifiedScan", command) as? [String: Any])
+    XCTAssertEqual(adopted["requestState"] as? String, "scanning")
+    let session = try XCTUnwrap(adopted["session"] as? [String: Any])
+    let selectedHandle = try XCTUnwrap(session["handle"] as? String)
+    XCTAssertNotEqual(selectedHandle, sourceHandle)
+    // Cancel after native selection but before its presentation ACK. A live
+    // selection ACK requires an acquired sensor session, which this test must
+    // not fake. The real selected cleanup binding and camera child already exist.
+    XCTAssertEqual(record.currentConsumer.handle, selectedHandle)
+    XCTAssertFalse(record.captureClosedAppDrained)
+
+    let entered = expectation(description: "actual metadata queue is held before the production close sentinel")
+    let released = expectation(description: "actual metadata queue barrier released")
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    platform.testEnqueueMetadataWork {
+      entered.fulfill()
+      XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
+      released.fulfill()
+    }
+    wait(for: [entered], timeout: 8)
+    let terminated = expectation(description: "public termination joins actual camera cleanup")
+    var reply: Any?
+    onMain {
+      messenger.call("terminateSigningOperation", arguments: ["version": 1, "id": id]) {
+        reply = $0; terminated.fulfill()
+      }
+    }
+    let closing = expectation(description: "production capture close is waiting for metadata drain")
+    func observeClosing(_ remaining: Int) {
+      guard record.isClosing else {
+        guard remaining > 0 else {
+          XCTFail("Public termination never started actual capture cleanup")
+          closing.fulfill(); return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { observeClosing(remaining - 1) }
+        return
+      }
+      XCTAssertNil(reply, "The actual metadata queue must drain before the cleanup reply")
+      XCTAssertFalse(record.captureClosedAppDrained)
+      XCTAssertFalse(record.hasFault)
+      XCTAssertTrue(gate.hasForeignOwner(nil))
+      closing.fulfill()
+    }
+    onMain { observeClosing(200) }
+    wait(for: [closing], timeout: 4)
+    release.signal()
+    wait(for: [released, terminated], timeout: 8)
+    XCTAssertNil(reply as? FlutterError)
+    // Preserve the first cleanup failure rather than cascading into new-owner errors.
+    guard let closed = reply as? [String: Any] else { return }
+    XCTAssertEqual(closed["status"] as? String, "closed")
+    XCTAssertTrue(record.captureClosedAppDrained)
+    XCTAssertFalse(record.hasFault)
+    XCTAssertFalse(gate.hasCleanupFault)
+    onMain { XCTAssertFalse(platform.testCaptureSessionRunning) }
+    let hidden = try XCTUnwrap(bridgeCall(messenger, "acknowledgeScanPresentation", [
+      "version": 1, "id": id, "handle": selectedHandle, "selection": "request",
+    ]) as? [String: Any])
+    XCTAssertEqual(hidden["status"] as? String, "hidden")
+    XCTAssertTrue(record.hiddenAndRootReleased)
+    XCTAssertFalse(gate.hasForeignOwner(nil))
+    XCTAssertEqual(keys.readPolicies.count, reads)
+
+    let freshId = String(repeating: "e", count: 64)
+    let fresh = try XCTUnwrap(bridgeCall(messenger, "startUnifiedScan",
+      ["version": 1, "id": freshId]) as? [String: Any])
+    let freshHandle = try XCTUnwrap(fresh["handle"] as? String)
+    XCTAssertNotEqual(freshHandle, sourceHandle)
+    let freshCommand: [String: Any] = ["version": 1, "id": freshId,
+      "handle": freshHandle, "generation": try XCTUnwrap(fresh["generation"])]
+    _ = bridgeCall(messenger, "cancelUnifiedScan", freshCommand)
+    _ = bridgeCall(messenger, "acknowledgeUnifiedScanCancelledHidden", freshCommand)
+    XCTAssertFalse(gate.hasForeignOwner(nil))
+    XCTAssertFalse(gate.hasCleanupFault)
+    XCTAssertEqual(keys.readPolicies.count, reads)
+  }
+
   func testSelectedCameraFailureBeforeFirstPresentationClearsPendingFreeze() throws {
     try reproduceSelectedCameraFailure(firstFramePresented: false)
   }
