@@ -55,7 +55,7 @@ final class UnifiedScanScreen extends StatelessWidget {
                 onResult: (result) =>
                     controller.acceptCameraResult(id, handle, result),
               )
-            : const ColoredBox(color: Colors.black),
+            : const ColoredBox(color: Color(0xFF232828)),
         verifying: transferring,
         message: message,
         trailing: trailing,
@@ -101,7 +101,7 @@ final class UnifiedScanScreen extends StatelessWidget {
               onResult: (result) =>
                   selected.acceptSelectedCameraResult(id, handle, result),
             )
-          : const ColoredBox(color: Colors.black),
+          : const ColoredBox(color: Color(0xFF232828)),
       message: message,
       contextLabel: contextLabel,
       progress: estimate,

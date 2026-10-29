@@ -169,7 +169,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       child: Scaffold(
         appBar: hazeAppBar(
           context,
-          title: const Text(ScreenCopy.scanRequest),
+          title: Text(
+            ScreenCopy.scanRequest,
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(fontSize: 15),
+          ),
           trailing: _remainingRoundClose(
             controller,
             label: ScreenCopy.cancelScan,
@@ -475,7 +479,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                       onPressed: () => unawaited(widget.onExit()),
                     ),
             ),
-            body: Opacity(
+            body: AnimatedOpacity(
+              duration: showingReview && !HazeMotion.reduced(context)
+                  ? HazeMotion.feedback
+                  : Duration.zero,
               opacity: authorizing ? .55 : 1,
               child: AbsorbPointer(
                 absorbing: controller.presentationPending,

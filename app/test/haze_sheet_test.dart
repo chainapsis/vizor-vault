@@ -92,6 +92,8 @@ void main() {
       await t.pumpAndSettle();
       expect(t.getRect(close), closeRect);
       await t.tap(close);
+      await t.pump();
+      expect(find.text('Detail 0'), findsNothing);
       await t.pumpAndSettle();
       expect(result, isNull); // Closing the prompt keeps the current flow.
       expect(t.takeException(), isNull);

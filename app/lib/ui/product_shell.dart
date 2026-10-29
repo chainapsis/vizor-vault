@@ -41,6 +41,7 @@ import 'vault_problem_details.dart';
 import 'welcome_screen.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'haze_motion.dart';
 import 'task_components.dart';
 import 'settings_toggle.dart';
 import 'vault_entry_transition.dart';
@@ -259,6 +260,24 @@ class _ProductShellState extends State<ProductShell> {
     }
   }
 
+  Object get _pageIdentity => switch (controller.stage) {
+    AppStage.unifiedScan => 'shared-scan',
+    AppStage.requestReview
+        when controller.requests.showsUnifiedScanPresentation =>
+      'shared-scan',
+    AppStage.welcome => (AppStage.welcome, controller.section),
+    _ => controller.stage,
+  };
+
+  bool get _ordinaryPage => const {
+    AppStage.welcome,
+    AppStage.checklist,
+    AppStage.protection,
+    AppStage.shell,
+    AppStage.recoveryGuide,
+    AppStage.storageBlocked,
+  }.contains(controller.stage);
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
@@ -267,103 +286,112 @@ class _ProductShellState extends State<ProductShell> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_goBack());
       },
-      child: switch (controller.stage) {
-        AppStage.welcome when controller.section == AppSection.settings =>
-          Scaffold(
-            appBar: AppBar(
-              title: const Text(ShellCopy.settings),
-              leading: VaultIdentifiedSemantics(
-                identifier: VaultSemanticIds.actionBack,
-                child: IconButton(
-                  tooltip: ShellCopy.back,
-                  onPressed: controller.busy
-                      ? null
-                      : () => controller.selectSection(AppSection.home),
-                  icon: const Icon(Icons.arrow_back),
+      child: HazePageTransition(
+        identity: _pageIdentity,
+        retainOutgoing: _ordinaryPage,
+        animate: _ordinaryPage && _entrySerial == 0,
+        reverse:
+            controller.stage == AppStage.shell ||
+            (controller.stage == AppStage.welcome &&
+                controller.section == AppSection.home),
+        child: switch (controller.stage) {
+          AppStage.welcome when controller.section == AppSection.settings =>
+            Scaffold(
+              appBar: AppBar(
+                title: const Text(ShellCopy.settings),
+                leading: VaultIdentifiedSemantics(
+                  identifier: VaultSemanticIds.actionBack,
+                  child: IconButton(
+                    tooltip: ShellCopy.back,
+                    onPressed: controller.busy
+                        ? null
+                        : () => controller.selectSection(AppSection.home),
+                    icon: const Icon(Icons.arrow_back),
+                  ),
                 ),
               ),
+              body: SettingsScreen(
+                controller: controller,
+                connectionState: widget.connectionState,
+              ),
             ),
-            body: SettingsScreen(
+          AppStage.loading ||
+          AppStage.storageBlocked => StorageScreen(controller: controller),
+          AppStage.welcome => WelcomeScreen(
+            onCreate: () => _begin(RecoveryMode.create),
+            onRestore: () => _begin(RecoveryMode.restore),
+            notice: controller.retirementMessage == null
+                ? null
+                : AppCopy.message(controller.retirementMessage!),
+            onSettings: () => controller.selectSection(AppSection.settings),
+          ),
+          AppStage.checklist => PreparationScreen(
+            controller: controller,
+            connectionState: widget.connectionState,
+          ),
+          AppStage.protection => ProtectionScreen(
+            controller: controller,
+            setupMode: _setupMode,
+          ),
+          AppStage.accountReveal => AccountScreen(controller: controller),
+          AppStage.phraseView => PhraseScreen(
+            controller: controller,
+            accountName: controller.accountDisplayName,
+          ),
+          AppStage.recoveryGuide => RecoveryGuide(controller: controller),
+          AppStage.retirement => RetirementScreen(
+            controller: controller,
+            accountName: controller.accountDisplayName,
+          ),
+          AppStage.shell => VaultEntryTransition(
+            completionSerial: _entrySerial,
+            child: MainShell(
               controller: controller,
               connectionState: widget.connectionState,
             ),
           ),
-        AppStage.loading ||
-        AppStage.storageBlocked => StorageScreen(controller: controller),
-        AppStage.welcome => WelcomeScreen(
-          onCreate: () => _begin(RecoveryMode.create),
-          onRestore: () => _begin(RecoveryMode.restore),
-          notice: controller.retirementMessage == null
-              ? null
-              : AppCopy.message(controller.retirementMessage!),
-          onSettings: () => controller.selectSection(AppSection.settings),
-        ),
-        AppStage.checklist => PreparationScreen(
-          controller: controller,
-          connectionState: widget.connectionState,
-        ),
-        AppStage.protection => ProtectionScreen(
-          controller: controller,
-          setupMode: _setupMode,
-        ),
-        AppStage.accountReveal => AccountScreen(controller: controller),
-        AppStage.phraseView => PhraseScreen(
-          controller: controller,
-          accountName: controller.accountDisplayName,
-        ),
-        AppStage.recoveryGuide => RecoveryGuide(controller: controller),
-        AppStage.retirement => RetirementScreen(
-          controller: controller,
-          accountName: controller.accountDisplayName,
-        ),
-        AppStage.shell => VaultEntryTransition(
-          completionSerial: _entrySerial,
-          child: MainShell(
-            controller: controller,
-            connectionState: widget.connectionState,
-          ),
-        ),
-        AppStage.unifiedScan => UnifiedScanScreen(
-          controller: controller.unified,
-          cameraBuilder: widget.cameraBuilder,
-          onExit: controller.closeUnifiedScan,
-        ),
-        AppStage.requestReview
-            when controller.requests.showsUnifiedScanPresentation =>
-          UnifiedScanScreen(
+          AppStage.unifiedScan => UnifiedScanScreen(
             controller: controller.unified,
-            selectedController: controller.requests,
+            cameraBuilder: widget.cameraBuilder,
+            onExit: controller.closeUnifiedScan,
+          ),
+          AppStage.requestReview
+              when controller.requests.showsUnifiedScanPresentation =>
+            UnifiedScanScreen(
+              controller: controller.unified,
+              selectedController: controller.requests,
+              cameraBuilder: widget.cameraBuilder,
+              onExit: () => _requestRequestExit(controller.closeRequestReview),
+              trailing: controller.requests.remainingRoundExitFence == null
+                  ? null
+                  : HazeCloseButton(
+                      label: ScreenCopy.cancelScan,
+                      identifier: VaultSemanticIds.actionClose,
+                      onPressed: () =>
+                          _requestRequestExit(controller.closeRequestReview),
+                    ),
+            ),
+          AppStage.requestReview => SharedRequestScreen(
+            controller: controller.requests,
+            accountName: controller.accountDisplayName,
             cameraBuilder: widget.cameraBuilder,
             onExit: () => _requestRequestExit(controller.closeRequestReview),
-            trailing: controller.requests.remainingRoundExitFence == null
-                ? null
-                : HazeCloseButton(
-                    label: ScreenCopy.cancelScan,
-                    identifier: VaultSemanticIds.actionClose,
-                    onPressed: () =>
-                        _requestRequestExit(controller.closeRequestReview),
-                  ),
+            onResponseDone: controller.completeRequestResponse,
+            onOpenVaultSettings: _openRequestVaultSettings,
+            onOpenApplicationSettings: _openRequestApplicationSettings,
           ),
-        AppStage.requestReview => SharedRequestScreen(
-          controller: controller.requests,
-          accountName: controller.accountDisplayName,
-          cameraBuilder: widget.cameraBuilder,
-          onExit: () => _requestRequestExit(controller.closeRequestReview),
-          onResponseDone: controller.completeRequestResponse,
-          onOpenVaultSettings: _openRequestVaultSettings,
-          onOpenApplicationSettings: _openRequestApplicationSettings,
-        ),
-        AppStage.addressCheck => AddressScreen(
-          controller: controller.addresses,
-          accountName: controller.accountDisplayName,
-          onExit: controller.closeAddressCheck,
-        ),
-        AppStage.syntheticReview => VaultScreen(
-          controller: controller.signer,
-          cameraBuilder: widget.cameraBuilder,
-          onExit: controller.closeSyntheticReview,
-        ),
-      },
+          AppStage.addressCheck => AddressScreen(
+            controller: controller.addresses,
+            accountName: controller.accountDisplayName,
+            onExit: controller.closeAddressCheck,
+          ),
+          AppStage.syntheticReview => VaultScreen(
+            controller: controller.signer,
+            cameraBuilder: widget.cameraBuilder,
+            onExit: controller.closeSyntheticReview,
+          ),
+        },
+      ),
     ),
   );
 }
@@ -400,48 +428,45 @@ class StorageScreen extends StatelessWidget {
                 ? ShellCopy.stayInThisAppWhileYourPhoneChecksAccess
                 : problem.description,
             primary: loading
-                ? const Center(child: CircularProgressIndicator())
-                : const SizedBox.shrink(),
-            secondary: loading
-                ? null
-                : Column(
-                    children: [
-                      HazeSurface(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Column(
-                          children: [
-                            HazeSettingsRow(
-                              label: ShellCopy.settings,
-                              semanticsIdentifier:
-                                  VaultSemanticIds.settingsEntry,
-                              showChevron: !controller.busy,
-                              onTap: controller.busy
-                                  ? null
-                                  : () => controller.selectSection(
-                                      AppSection.settings,
-                                    ),
-                            ),
-                            if (controller.inventory?.recoveryEligible ==
-                                true) ...[
-                              const Divider(height: 1),
-                              HazeSettingsRow(
-                                label: ShellCopy.viewRecoveryWords,
-                                semanticsIdentifier:
-                                    VaultSemanticIds.phraseEntry,
-                                showChevron: controller.canViewRecoveryWords,
-                                onTap: controller.canViewRecoveryWords
-                                    ? controller.openPhraseView
-                                    : null,
-                              ),
-                            ],
-                          ],
-                        ),
+                ? const Center(
+                    child: SizedBox.square(
+                      dimension: 36,
+                      child: HazeDelayedIndicator(
+                        child: CircularProgressIndicator(),
                       ),
-                      const SizedBox(height: 12),
-                      if (problem.canInspect)
-                        HazeSurface(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: HazeSettingsRow(
+                    ),
+                  )
+                : const SizedBox.shrink(),
+            supplement: loading
+                ? null
+                : HazeSurface(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Column(
+                      children: [
+                        HazeSettingsRow(
+                          label: ShellCopy.settings,
+                          semanticsIdentifier: VaultSemanticIds.settingsEntry,
+                          showChevron: !controller.busy,
+                          onTap: controller.busy
+                              ? null
+                              : () => controller.selectSection(
+                                  AppSection.settings,
+                                ),
+                        ),
+                        if (controller.inventory?.recoveryEligible == true) ...[
+                          const Divider(height: 1),
+                          HazeSettingsRow(
+                            label: ShellCopy.viewRecoveryWords,
+                            semanticsIdentifier: VaultSemanticIds.phraseEntry,
+                            showChevron: controller.canViewRecoveryWords,
+                            onTap: controller.canViewRecoveryWords
+                                ? controller.openPhraseView
+                                : null,
+                          ),
+                        ],
+                        if (problem.canInspect) ...[
+                          const Divider(height: 1),
+                          HazeSettingsRow(
                             label: locked
                                 ? ShellCopy.troubleUnlocking
                                 : ShellCopy.reviewRecoverySteps,
@@ -454,9 +479,9 @@ class StorageScreen extends StatelessWidget {
                                   )
                                 : null,
                           ),
-                        ),
-                      const SizedBox(height: 12),
-                    ],
+                        ],
+                      ],
+                    ),
                   ),
             supportDetails: loading
                 ? null
@@ -705,46 +730,70 @@ class ProtectionScreen extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                HazeStatusBlock(
-                  icon: available
-                      ? Icons.shield_outlined
-                      : Icons.phonelink_lock_outlined,
-                  title: capability == null
-                      ? ShellCopy.deviceProtectionNotChecked
-                      : available
-                      ? ShellCopy.thisPhoneCanProtectYourWallet
-                      : ShellCopy.thisPhoneCanTProtectAWalletYet,
-                  body: capability == null
-                      ? ShellCopy
-                            .aSupportedScreenLockIsRequiredToProtectRecoveryWords
-                      : available
-                      ? ShellCopy.yourScreenLockProtectsRecoveryWordsOnThisPhone
-                      : ShellCopy.setAScreenLockThenCheckAgainIfProtectionStays,
+                Align(
+                  alignment: Alignment.center,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 310),
+                    child: HazeStatusBlock(
+                      iconColor: available
+                          ? Theme.of(context).brightness == Brightness.dark
+                                ? const Color(0xFF83D9AC)
+                                : const Color(0xFF007F49)
+                          : null,
+                      icon: available
+                          ? Icons.shield_outlined
+                          : Icons.phonelink_lock_outlined,
+                      title: capability == null
+                          ? ShellCopy.deviceProtectionNotChecked
+                          : available
+                          ? ShellCopy.thisPhoneCanProtectYourWallet
+                          : ShellCopy.thisPhoneCanTProtectAWalletYet,
+                      body: capability == null
+                          ? ShellCopy
+                                .aSupportedScreenLockIsRequiredToProtectRecoveryWords
+                          : available
+                          ? ShellCopy
+                                .yourScreenLockProtectsRecoveryWordsOnThisPhone
+                          : ShellCopy
+                                .setAScreenLockThenCheckAgainIfProtectionStays,
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 20),
-                if (available) ...[
-                  HazeScopeLine(
-                    labels: [
-                      capability?.platform == CapabilityPlatform.ios
-                          ? ShellCopy.devicePasscode
-                          : ShellCopy.secureChip,
+                HazeSurface(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (available) ...[
+                        HazeSettingsRow(
+                          label: ShellCopy.protectedBy,
+                          value: capability?.platform == CapabilityPlatform.ios
+                              ? ShellCopy.devicePasscode
+                              : ShellCopy.secureChip,
+                        ),
+                        const Divider(height: 1),
+                      ],
+                      HazeDetailsRow(
+                        label: ShellCopy.details,
+                        semanticsIdentifier:
+                            VaultSemanticIds.setupProtectionDetails,
+                        child: _details(context),
+                      ),
+                      if (available && setupMode == RecoveryMode.create) ...[
+                        const Divider(height: 1),
+                        HazeSettingsRow(
+                          label: ShellCopy.otherOptions,
+                          semanticsIdentifier:
+                              VaultSemanticIds.setupOtherOptions,
+                          onTap: controller.canAttemptRecovery
+                              ? () => _otherOptions(context)
+                              : null,
+                        ),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 12),
-                ],
-                HazeDetailsRow(
-                  label: ShellCopy.details,
-                  semanticsIdentifier: VaultSemanticIds.setupProtectionDetails,
-                  child: _details(context),
                 ),
-                if (available && setupMode == RecoveryMode.create)
-                  HazeSettingsRow(
-                    label: ShellCopy.otherOptions,
-                    semanticsIdentifier: VaultSemanticIds.setupOtherOptions,
-                    onTap: controller.canAttemptRecovery
-                        ? () => _otherOptions(context)
-                        : null,
-                  ),
                 if (controller.recoveryMessage case final message?) ...[
                   const SizedBox(height: 16),
                   Semantics(
@@ -816,7 +865,7 @@ class MainShell extends StatelessWidget {
               title: const Text(ShellCopy.settings),
             ),
       body: SafeArea(
-        child: IndexedStack(
+        child: HazeSectionStack(
           index: controller.section.index,
           children: sections,
         ),

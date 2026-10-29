@@ -382,6 +382,10 @@ void main() {
           findsNothing,
         );
         expect(find.text('Open limited preview'), findsNothing);
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.setupProtectionDetails),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
         await tester.pumpAndSettle();
         expect(
@@ -436,15 +440,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.setupProtectionDetails),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.setupProtectionDetails));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('Open limited preview').hitTestable(),
-      200,
-      scrollable: find.byType(Scrollable).last,
-    );
-    await tester.ensureVisible(
-      vaultControl(VaultSemanticIds.setupOpenLimitedPreview),
+    await Scrollable.ensureVisible(
+      tester.element(vaultControl(VaultSemanticIds.setupOpenLimitedPreview)),
+      alignment: 1,
     );
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.setupOpenLimitedPreview));
@@ -710,6 +714,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('Code:'), findsNothing);
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewSupportDetails),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      vaultControl(VaultSemanticIds.reviewSupportDetails).hitTestable(),
+      findsOneWidget,
+    );
     await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
     await tester.pumpAndSettle();
     expect(find.text('Code: IOS-A04'), findsOneWidget);
@@ -1264,10 +1276,10 @@ void main() {
 
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pump();
-        await tester.scrollUntilVisible(
+        await tester.ensureVisible(
           find.byKey(const ValueKey('one-time-address-verification-switch')),
-          160,
         );
+        await tester.pump(const Duration(milliseconds: 220));
         final toggle = tester.widget<HazeSettingsToggleTile>(
           find.byKey(const ValueKey('one-time-address-verification-switch')),
         );

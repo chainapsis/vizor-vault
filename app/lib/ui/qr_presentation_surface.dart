@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../data/native_service.dart';
 import '../data/presentation_preferences_service.dart';
+import 'haze_motion.dart';
 
 /// Shows private QR content only while its exact native presentation lease is
 /// confirmed and this route is eligible to present it.
@@ -236,7 +237,9 @@ class _QrPresentationSurfaceState extends State<QrPresentationSurface>
             child: SizedBox.square(
               key: ValueKey('qr-presentation-loading'),
               dimension: 24,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: HazeDelayedIndicator(
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
             ),
           );
     }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -60,12 +61,49 @@ class HazeFloatingSheet extends StatelessWidget {
               borderRadius: BorderRadius.circular(HazeSheetTokens.radius),
               border: Border.all(color: const Color(0x26FFFFFF)),
             ),
-            child: HazeSheetScope(child: child),
+            child: HazeSheetScope(child: _SheetExitRetirement(child: child)),
           ),
         ),
       ),
     ),
   );
+}
+
+/// The card may exit for 160ms; its dismissed content must leave immediately.
+/// Only dimensions are retained, never a widget snapshot or raster.
+class _SheetExitRetirement extends StatefulWidget {
+  const _SheetExitRetirement({required this.child});
+  final Widget child;
+  @override
+  State<_SheetExitRetirement> createState() => _SheetExitRetirementState();
+}
+
+class _SheetExitRetirementState extends State<_SheetExitRetirement> {
+  ModalRoute<dynamic>? _route;
+  Size _size = Size.zero;
+  bool _retired = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null && !identical(route, _route)) {
+      _route = route;
+      unawaited(
+        route.popped.then((_) {
+          if (!mounted || !identical(route, _route)) return;
+          final box = context.findRenderObject();
+          if (box is RenderBox && box.hasSize) _size = box.size;
+          setState(() => _retired = true);
+        }),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _retired
+      ? SizedBox(width: _size.width, height: _size.height)
+      : widget.child;
 }
 
 /// Fixed header and close action; only the body scrolls above the keyboard.

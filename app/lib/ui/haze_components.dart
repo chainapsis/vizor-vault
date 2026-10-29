@@ -5,6 +5,7 @@ import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_sheet.dart';
+import 'haze_motion.dart';
 import 'review_presentation.dart';
 import 'vault_identified_semantics.dart';
 
@@ -443,12 +444,14 @@ class HazeStatusBlock extends StatelessWidget {
     required this.title,
     this.body,
     this.liveRegion = false,
+    this.iconColor,
     super.key,
   });
   final IconData icon;
   final String title;
   final String? body;
   final bool liveRegion;
+  final Color? iconColor;
 
   @override
   Widget build(BuildContext context) {
@@ -457,31 +460,42 @@ class HazeStatusBlock extends StatelessWidget {
     return Semantics(
       container: true,
       liveRegion: liveRegion,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Container(
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surface,
-              shape: BoxShape.circle,
-              border: Border.all(color: Theme.of(context).dividerColor),
+      child: HazeBodyReveal(
+        identity: title,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surface,
+                shape: BoxShape.circle,
+                border: Border.all(color: Theme.of(context).dividerColor),
+              ),
+              child: Icon(icon, size: 28, color: iconColor ?? heading),
             ),
-            child: Icon(icon, size: 28, color: heading),
-          ),
-          const SizedBox(height: 24),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: HazeType.status.copyWith(color: heading),
-          ),
-          if (body case final body?) ...[
-            const SizedBox(height: 16),
-            Text(body, textAlign: TextAlign.center, style: text.bodyMedium),
+            const SizedBox(height: 24),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: HazeType.status.copyWith(color: heading),
+            ),
+            if (body case final body?) ...[
+              const SizedBox(height: 10),
+              Text(
+                body,
+                textAlign: TextAlign.center,
+                style: text.bodyMedium?.copyWith(
+                  fontSize: 16,
+                  height: 24 / 16,
+                  color: context.secondaryText,
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

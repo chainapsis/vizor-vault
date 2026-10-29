@@ -13,6 +13,7 @@ import 'copy/controller_copy.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
+import 'haze_motion.dart';
 import 'haze_components.dart';
 import 'scroll_affordance.dart';
 import 'task_components.dart';
@@ -202,16 +203,17 @@ class _AddressCheckingCard extends StatelessWidget {
       children: [
         SizedBox.square(
           dimension: 28,
-          child: HazeMotion.reduced(context)
-              ? const Icon(
-                  Icons.hourglass_top_rounded,
-                  color: Color(0xFFF7F7F7),
-                )
-              : const CircularProgressIndicator(
-                  strokeWidth: 3,
-                  color: Color(0xFFF7F7F7),
-                  backgroundColor: Color(0xFF3A4040),
-                ),
+          child: const HazeDelayedIndicator(
+            reducedChild: Icon(
+              Icons.hourglass_top_rounded,
+              color: Color(0xFFF7F7F7),
+            ),
+            child: CircularProgressIndicator(
+              strokeWidth: 3,
+              color: Color(0xFFF7F7F7),
+              backgroundColor: Color(0xFF3A4040),
+            ),
+          ),
         ),
         const SizedBox(height: HazeSpacing.md),
         Text(

@@ -5,6 +5,7 @@ import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'haze_motion.dart';
 import 'vault_semantic_ids.dart';
 
 const _sharedScanProgressHeight = 4.0;
@@ -212,7 +213,7 @@ class SharedScanViewport extends StatelessWidget {
           children: [
             const ColoredBox(
               key: ValueKey('shared-scan-black-backing'),
-              color: Colors.black,
+              color: Color(0xFF232828),
             ),
             camera,
             const IgnorePointer(child: CustomPaint(painter: _ScanCorners())),
@@ -223,16 +224,17 @@ class SharedScanViewport extends StatelessWidget {
                   child: SizedBox.square(
                     key: const ValueKey('shared-scan-verifying-indicator'),
                     dimension: 36,
-                    child: MediaQuery.disableAnimationsOf(context)
-                        ? const Icon(
-                            Icons.hourglass_top_rounded,
-                            size: 32,
-                            color: Colors.white,
-                          )
-                        : const CircularProgressIndicator(
-                            color: Colors.white,
-                            backgroundColor: Color(0x66FFFFFF),
-                          ),
+                    child: HazeDelayedIndicator(
+                      reducedChild: const Icon(
+                        Icons.hourglass_top_rounded,
+                        size: 32,
+                        color: Colors.white,
+                      ),
+                      child: const CircularProgressIndicator(
+                        color: Colors.white,
+                        backgroundColor: Color(0x66FFFFFF),
+                      ),
+                    ),
                   ),
                 ),
               ),

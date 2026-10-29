@@ -127,6 +127,7 @@ abstract final class HazeType {
 }
 
 abstract final class HazeMotion {
+  static const loadingDelay = Duration(milliseconds: 300);
   static const feedback = Duration(milliseconds: 140);
   static const disclosure = Duration(milliseconds: 200);
   static const page = Duration(milliseconds: 220);
