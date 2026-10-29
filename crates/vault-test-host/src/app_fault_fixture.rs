@@ -1380,7 +1380,7 @@ mod tests {
         }
         assert_eq!(
             snapshot_digest(&first_snapshot),
-            "964c7730e6863b786c89210b36d2b8e43ba213e4ff07dbea38890607c4ef5620",
+            "c0142591ba8b9e1b9089d4d90f4edcd452931ee6e544f278b854aa19a8e7f402",
             "frozen app-fault-fixtures v2 output changed"
         );
 
@@ -1578,7 +1578,7 @@ mod tests {
         .unwrap();
         assert_ne!(
             malformed_error,
-            ProtocolError::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1)
+            ProtocolError::ClaimedMessageLength(u32::try_from(MAX_ENVELOPE_BYTES + 1).unwrap())
         );
 
         let mut maximum = vec![0_u8; MAX_ENVELOPE_BYTES];
@@ -1588,7 +1588,7 @@ mod tests {
         let maximum_error = reassembly_error(&maximum_frames).unwrap();
         assert_ne!(
             maximum_error,
-            ProtocolError::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1)
+            ProtocolError::ClaimedMessageLength(u32::try_from(MAX_ENVELOPE_BYTES + 1).unwrap())
         );
         assert!(maximum_frames.len() <= MAX_FRAGMENT_COUNT as usize);
         assert!(
@@ -1605,7 +1605,7 @@ mod tests {
                     .unwrap(),
             )
             .unwrap(),
-            ProtocolError::EnvelopeTooLarge(MAX_ENVELOPE_BYTES + 1)
+            ProtocolError::ClaimedMessageLength(u32::try_from(MAX_ENVELOPE_BYTES + 1).unwrap())
         );
     }
 

@@ -79,19 +79,25 @@ fn public_native_vault_fixture_matches_account_and_finalizes_its_original_pczt()
         &Path::new(checked).join("response.cbor"),
     )
     .unwrap();
-    let Message::AccountExport(account) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &fs::read(destination.join("account-export.cbor")).unwrap()).unwrap()
-    else {
+    let Message::AccountExport(account) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::Account.as_str(),
+        &fs::read(destination.join("account-export.cbor")).unwrap(),
+    )
+    .unwrap() else {
         panic!("account export")
     };
-    let Message::SigningRequest(request) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &fs::read(destination.join("request.cbor")).unwrap()).unwrap()
-    else {
+    let Message::SigningRequest(request) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignRequest.as_str(),
+        &fs::read(destination.join("request.cbor")).unwrap(),
+    )
+    .unwrap() else {
         panic!("signing request")
     };
-    let Message::SigningResponse(response) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), &fs::read(destination.join("response.cbor")).unwrap()).unwrap()
-    else {
+    let Message::SigningResponse(response) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignResponse.as_str(),
+        &fs::read(destination.join("response.cbor")).unwrap(),
+    )
+    .unwrap() else {
         panic!("signing response")
     };
     let context = AccountContext::from_ufvk(
@@ -145,9 +151,11 @@ fn dynamic_verifier_binds_runtime_shaped_signed_and_proven_checkpoints() {
     let destination = temporary.path().join("fixture");
     write_public_native_vault_fixture(&destination).unwrap();
     let request_path = write_runtime_request_envelope(&destination, &destination);
-    let Message::SigningResponse(response) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), &fs::read(destination.join("response.cbor")).unwrap()).unwrap()
-    else {
+    let Message::SigningResponse(response) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignResponse.as_str(),
+        &fs::read(destination.join("response.cbor")).unwrap(),
+    )
+    .unwrap() else {
         panic!("signing response")
     };
     let signature =
@@ -173,7 +181,8 @@ fn dynamic_verifier_binds_runtime_shaped_signed_and_proven_checkpoints() {
 
     let tampered_response = destination.join("tampered-response.cbor");
     let mut bytes = fs::read(destination.join("response.cbor")).unwrap();
-    *bytes.last_mut().unwrap() ^= 1;
+    let signature_offset = signature_wire_offset(&bytes, &response.signatures[0].signature);
+    bytes[signature_offset + 63] ^= 1;
     fs::write(&tampered_response, bytes).unwrap();
     assert_dynamic_rejected(
         &destination,
@@ -211,14 +220,16 @@ fn dynamic_verifier_binds_runtime_shaped_signed_and_proven_checkpoints() {
         &duplicate_response,
     );
 
-    let parsed_request =
-        Pczt::parse(
-            &match Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &fs::read(destination.join("request.cbor")).unwrap()).unwrap() {
-                Message::SigningRequest(request) => request.pczt().to_vec(),
-                _ => panic!("signing request"),
-            },
-        )
-        .unwrap();
+    let parsed_request = Pczt::parse(&match Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignRequest.as_str(),
+        &fs::read(destination.join("request.cbor")).unwrap(),
+    )
+    .unwrap()
+    {
+        Message::SigningRequest(request) => request.pczt().to_vec(),
+        _ => panic!("signing request"),
+    })
+    .unwrap();
     let real_index = response.signatures[0].action_index as usize;
     let dummy_index = parsed_request
         .ironwood()
@@ -294,9 +305,11 @@ fn dynamic_verifier_binds_runtime_shaped_signed_and_proven_checkpoints() {
         &destination.join("response.cbor"),
     );
 
-    let Message::AccountExport(account) =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &fs::read(destination.join("account-export.cbor")).unwrap()).unwrap()
-    else {
+    let Message::AccountExport(account) = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::Account.as_str(),
+        &fs::read(destination.join("account-export.cbor")).unwrap(),
+    )
+    .unwrap() else {
         panic!("account export")
     };
     let alternate =
@@ -462,23 +475,22 @@ fn write_untrusted_signature_array_response(
 ) -> std::path::PathBuf {
     assert_eq!(response.signatures.len(), 1);
     let valid = Message::SigningResponse(response.clone()).encode().unwrap();
-    // SigningResponse v1 is a fixed seven-item array. Before its signature
-    // array it contains the one-byte version and kind plus four 32-byte byte
-    // strings, each with the canonical two-byte byte-string header.
-    const SIGNATURE_ARRAY_OFFSET: usize = 1 + 1 + 1 + 4 * (2 + 32);
+    // The v1 map has version at key 1, four fixed digests at keys 2..5,
+    // and signatures at key 6. Preserve optional metadata after that array.
+    const SIGNATURE_ARRAY_OFFSET: usize = 1 + 2 + 4 * (1 + 2 + 32) + 1;
     assert_eq!(
-        valid[0], 0x87,
-        "fixture response must be a seven-item array"
+        valid[0],
+        0xA6 + u8::from(response.software_version.is_some()),
+        "fixture response must use the current v1 map"
     );
-    assert_eq!(
-        valid[2], 3,
-        "fixture response must use the signing-response kind"
-    );
+    assert_eq!(&valid[1..3], &[1, 1]);
+    assert_eq!(valid[SIGNATURE_ARRAY_OFFSET - 1], 6);
     assert_eq!(
         valid[SIGNATURE_ARRAY_OFFSET], 0x81,
         "fixture response must contain exactly one signature"
     );
-    let signature_item = &valid[SIGNATURE_ARRAY_OFFSET + 1..];
+    let signature_end = signature_wire_offset(&valid, &response.signatures[0].signature) + 64;
+    let signature_item = &valid[SIGNATURE_ARRAY_OFFSET + 1..signature_end];
     assert!(
         !signature_item.is_empty() && signature_item.len() <= 128,
         "fixture signature item must remain bounded"
@@ -496,6 +508,7 @@ fn write_untrusted_signature_array_response(
             untrusted.extend_from_slice(signature_item);
         }
     }
+    untrusted.extend_from_slice(&valid[signature_end..]);
     assert!(
         untrusted.len() <= 1_536,
         "untrusted response exceeds display cap"
@@ -505,8 +518,8 @@ fn write_untrusted_signature_array_response(
     path
 }
 
-fn mutate_serialized_signature(pczt: &[u8], signature: &[u8; 64]) -> Vec<u8> {
-    let matches = pczt
+fn signature_wire_offset(bytes: &[u8], signature: &[u8; 64]) -> usize {
+    let matches = bytes
         .windows(signature.len())
         .enumerate()
         .filter(|(_, candidate)| *candidate == signature)
@@ -517,8 +530,12 @@ fn mutate_serialized_signature(pczt: &[u8], signature: &[u8; 64]) -> Vec<u8> {
         1,
         "fixture signature must have one wire location"
     );
+    matches[0]
+}
+
+fn mutate_serialized_signature(pczt: &[u8], signature: &[u8; 64]) -> Vec<u8> {
     let mut tampered = pczt.to_vec();
-    tampered[matches[0] + signature.len() - 1] ^= 1;
+    tampered[signature_wire_offset(pczt, signature) + signature.len() - 1] ^= 1;
     Pczt::parse(&tampered).unwrap();
     tampered
 }

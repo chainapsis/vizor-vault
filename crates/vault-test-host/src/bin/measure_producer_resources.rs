@@ -58,6 +58,22 @@ struct Index {
     schema: String,
     source: Value,
     fixtures: Vec<IndexFixture>,
+    account_export_derivation: Value,
+}
+
+impl Index {
+    fn validate_current_derivation(&self) -> Result<()> {
+        ensure!(
+            self.account_export_derivation
+                == json!({
+                    "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export",
+                    "authority": "public raw 32-byte zero seed",
+                    "producer_artifacts": "retained from the original producer source"
+                }),
+            "unexpected current account export derivation"
+        );
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -261,8 +277,7 @@ fn request_kind(message: &Message) -> Option<&'static str> {
         Message::AccountExport(_)
         | Message::SigningResponse(_)
         | Message::SigningRoundResponse(_)
-        | Message::IndependentBatchResponse(_)
-        => None,
+        | Message::IndependentBatchResponse(_) => None,
     }
 }
 
@@ -305,6 +320,7 @@ fn inspect_unified_rounds(root: &Path) -> Result<Value> {
     let index_path = root.join("INDEX.json");
     let index_bytes = read_bounded_regular(&index_path, MAX_INDEX_BYTES, "INDEX")?;
     let index: Index = serde_json::from_slice(&index_bytes).context("parse INDEX")?;
+    index.validate_current_derivation()?;
     ensure!(index.schema == INDEX_SCHEMA, "unexpected INDEX schema");
     ensure!(
         index.fixtures.len() == EXPECTED_FIXTURES.len(),
@@ -410,7 +426,11 @@ fn inspect_unified_fixture(
     manifest_descriptor: &FileDescriptor,
 ) -> Result<Value> {
     let account_bytes = verify_relative(root, &manifest.account_export, "account export")?;
-    let account_message = Message::decode_for_ur_type(vault_protocol::UrMessageType::Account.as_str(), &account_bytes).context("decode account export")?;
+    let account_message = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::Account.as_str(),
+        &account_bytes,
+    )
+    .context("decode account export")?;
     ensure!(
         account_message.encode()? == account_bytes,
         "non-canonical account export"
@@ -424,7 +444,11 @@ fn inspect_unified_fixture(
     let mut nodes = Vec::with_capacity(manifest.nodes.len());
     for node in &manifest.nodes {
         let request_bytes = verify_relative(root, &node.single_request, "single request")?;
-        let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &request_bytes).context("decode retained single request")?;
+        let message = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::SignRequest.as_str(),
+            &request_bytes,
+        )
+        .context("decode retained single request")?;
         ensure!(
             message.encode()? == request_bytes,
             "non-canonical single request"
@@ -976,6 +1000,7 @@ fn inspect_root(root: &Path) -> Result<Value> {
     let index_path = root.join("INDEX.json");
     let index_bytes = read_bounded_regular(&index_path, MAX_INDEX_BYTES, "INDEX")?;
     let index: Index = serde_json::from_slice(&index_bytes).context("parse INDEX")?;
+    index.validate_current_derivation()?;
     ensure!(index.schema == INDEX_SCHEMA, "unexpected INDEX schema");
     ensure!(
         index.fixtures.len() == EXPECTED_FIXTURES.len(),
@@ -1086,7 +1111,11 @@ fn inspect_node(root: &Path, node: &Node) -> Result<Value> {
         "original/compact/resolved action counts differ"
     );
 
-    let message = Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), &request_bytes).context("decode retained single request")?;
+    let message = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::SignRequest.as_str(),
+        &request_bytes,
+    )
+    .context("decode retained single request")?;
     let Message::SigningRequest(request) = &message else {
         anyhow::bail!("retained single request has the wrong message kind")
     };
@@ -1393,11 +1422,8 @@ mod tests {
         let request = Path::new(env!("CARGO_MANIFEST_DIR")).join(
             "../../fixtures/approved-schedule-producer/direct-canonical/nodes/000/single-request.cbor",
         );
-        let report = inspect_request_file(
-            &request,
-            vault_protocol::UrMessageType::SignRequest,
-        )
-        .unwrap();
+        let report =
+            inspect_request_file(&request, vault_protocol::UrMessageType::SignRequest).unwrap();
         assert_eq!(
             report["schema"],
             "seal.existing-request-resource-measurement.v1"

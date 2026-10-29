@@ -2125,17 +2125,27 @@ mod tests {
         assert_eq!(receipt.child_count, 1);
         assert_eq!(receipt.signature_count, 1);
 
+        fn signature_start(bytes: &[u8]) -> usize {
+            let response = SigningRoundResponse::decode(bytes).unwrap();
+            let signature = &response.children()[0].response().signatures[0].signature;
+            let offsets = bytes
+                .windows(signature.len())
+                .enumerate()
+                .filter_map(|(index, bytes)| (bytes == signature).then_some(index))
+                .collect::<Vec<_>>();
+            assert_eq!(offsets.len(), 1);
+            offsets[0]
+        }
+        let ordinary_signature_start = signature_start(&ordinary);
         let mut wrong_signature = ordinary.clone();
-        let signature = wrong_signature.len() - 64..;
-        wrong_signature[signature].fill(0);
+        wrong_signature[ordinary_signature_start..ordinary_signature_start + 64].fill(0);
         assert!(
             verify_captured_signing_round_response("base-ordinary-ironwood", 0, &wrong_signature,)
                 .is_err()
         );
 
         let mut bit_flipped_signature = ordinary.clone();
-        let last = bit_flipped_signature.len() - 1;
-        bit_flipped_signature[last] ^= 1;
+        bit_flipped_signature[ordinary_signature_start + 63] ^= 1;
         assert!(
             verify_captured_signing_round_response(
                 "base-ordinary-ironwood",
@@ -2187,9 +2197,9 @@ mod tests {
             assert_eq!(receipt.child_count, 1);
             assert_eq!(receipt.signature_count, 1);
 
+            let hidden_signature_start = signature_start(&hidden);
             let mut corrupt = hidden.clone();
-            let last = corrupt.len() - 1;
-            corrupt[last] ^= 1;
+            corrupt[hidden_signature_start + 63] ^= 1;
             assert!(
                 verify_captured_signing_round_response(
                     "nfkd-hidden-owned-transparent-two-round",
