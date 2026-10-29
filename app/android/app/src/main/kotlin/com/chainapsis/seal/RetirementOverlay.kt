@@ -1,7 +1,6 @@
 package com.chainapsis.seal
 
 import android.app.Activity
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -15,6 +14,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.ProgressBar
 
 /// Native final intent. Flutter cannot check this box or invoke its final button.
 internal class AndroidRetirementOverlay(
@@ -22,22 +22,31 @@ internal class AndroidRetirementOverlay(
     private var confirm: (() -> Unit)?,
     private var cancel: (() -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)) {
-    private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    private val ground = Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
-    private val ink = Color.parseColor(if (dark) "#F2F1EA" else "#1F2B2D")
-    private val body = Color.parseColor(if (dark) "#C5CDCD" else "#425457")
-    private val danger = Color.parseColor(if (dark) "#ED9FA7" else "#963E49")
+    private val style = NativeVizorStyle(context)
+    private val ground = style.ground
+    private val ink = style.heading
+    private val body = style.secondary
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
-    private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
-    private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(24), dp(24), dp(32)) }
+    private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(16)) }
+    private val dock = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(16)) }
     private val acknowledgment = CheckBox(context)
     private val primary = Button(context)
-    private val cancelButton = Button(context)
+    private val cancelButton = nativeSecretWordClose(context,
+        resources.getString(R.string.native_retirement_keep), ground, ink) {
+        if (!disabled && !authenticating) cancel?.invoke()
+    }.apply { id = R.id.vault_native_retirement_keep }
+    private val spinner = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
+        isIndeterminate = true; visibility = View.GONE
+        indeterminateTintList = android.content.res.ColorStateList.valueOf(style.onPlum)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     private val status = TextView(context)
-    private val title = text(resources.getString(R.string.native_retirement_title), 28f, semibold, ink).apply {
+    private val title = text(resources.getString(R.string.native_retirement_title), 28f, style.title, ink).apply {
         id = R.id.vault_native_retirement_title
         isAccessibilityHeading = true
+        gravity = Gravity.CENTER; fontFeatureSettings = "lnum"
     }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var disabled = false
@@ -59,52 +68,65 @@ internal class AndroidRetirementOverlay(
         }
         val scroll = ScrollView(context).apply { isFillViewport = true; isSaveEnabled = false
             addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
-        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        column.addView(title)
-        column.addView(text(resources.getString(R.string.native_retirement_body), 16f, regular, body), row(20))
-        column.addView(text(resources.getString(R.string.native_retirement_exposure_warning), 16f, regular, body), row(16))
-        column.addView(text(resources.getString(R.string.native_retirement_scope), 14f, regular, body), row(16))
+        content.addView(NativeVizorHeader(context, null, cancelButton).apply { setPadding(dp(16), 0, dp(16), 0) },
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        content.addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        content.addView(dock, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        val hero = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(8), 0, dp(8), 0) }
+        hero.addView(nativeVizorGlyph(context, NativeVizorGlyph.TRASH, style.plum, circled = true),
+            LinearLayout.LayoutParams(dp(64), dp(64)).apply { bottomMargin = dp(16) })
+        hero.addView(title)
+        hero.addView(text(resources.getString(R.string.native_retirement_body), 16f, regular, body).apply {
+            gravity = Gravity.CENTER
+        }, row(16))
+        column.addView(hero)
+        val notice = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; background = surface()
+            setPadding(dp(16), 0, dp(16), 0) }
+        notice.addView(noticeRow(R.string.native_retirement_exposure_warning, NativeVizorGlyph.WARNING, style.warning, ink, medium))
+        notice.addView(View(context).apply { setBackgroundColor(style.raised) },
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(1)))
+        notice.addView(noticeRow(R.string.native_retirement_scope, NativeVizorGlyph.INFO, body, body, regular))
+        column.addView(notice, row(20))
         acknowledgment.apply {
             id = R.id.vault_native_retirement_acknowledge
             setText(R.string.native_retirement_acknowledgment)
-            setTextColor(ink); typeface = regular; setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(ink); typeface = regular; setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             minHeight = dp(56); isSaveEnabled = false; filterTouchesWhenObscured = true
-            buttonTintList = android.content.res.ColorStateList.valueOf(ink)
+            gravity = Gravity.TOP or Gravity.START
+            background = surface(); setPadding(dp(16), dp(16), dp(16), dp(16))
+            buttonTintList = android.content.res.ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(style.plum, Color.parseColor("#858686")))
             setOnCheckedChangeListener { _, checked -> enablePrimary(checked && !disabled && !authenticating) }
         }
-        column.addView(acknowledgment, row(28))
+        column.addView(acknowledgment, row(20))
         primary.apply {
             id = R.id.vault_native_retirement_confirm
             setText(R.string.native_retirement_remove); isAllCaps = false; typeface = medium
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); setTextColor(danger)
-            minHeight = dp(56); isEnabled = false; alpha = 0.5f; filterTouchesWhenObscured = true
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); setTextColor(style.onPlum)
+            minHeight = dp(56); minimumWidth = 0; isEnabled = false; alpha = 0.4f; filterTouchesWhenObscured = true
+            setPadding(dp(12), dp(12), dp(12), dp(12))
             backgroundTintList = null
-            background = nativeRecoveryControl(ground, danger, dp(NativeUiRadii.PILL).toFloat(), dp(2), outline = danger)
+            background = nativeRecoveryControl(style.plum, style.onPlum, dp(NativeUiRadii.PILL).toFloat(), dp(2))
             setOnClickListener { if (!disabled && !authenticating && acknowledgment.isChecked && isAttachedToWindow) confirm?.invoke() }
         }
-        column.addView(primary, row(20))
-        cancelButton.apply {
-            id = R.id.vault_native_retirement_keep
-            isAllCaps = false; typeface = medium
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            minHeight = dp(56); filterTouchesWhenObscured = true
-            backgroundTintList = null
-            setOnClickListener { if (!disabled && !authenticating) cancel?.invoke() }
-        }
+        val primaryContainer = FrameLayout(context)
+        primaryContainer.addView(primary, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        primaryContainer.addView(spinner, LayoutParams(dp(18), dp(18), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+            marginStart = dp(24)
+        })
+        dock.addView(primaryContainer)
         updateDismissPresentation(false)
-        column.addView(cancelButton, row(12))
         status.apply {
             id = R.id.vault_native_retirement_status
             typeface = regular; setTextColor(body); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (dark) "#1D2527" else "#F0F1ED"))
-                cornerRadius = dp(NativeUiRadii.SURFACE).toFloat()
-            }
+            gravity = Gravity.CENTER
             visibility = View.GONE
         }
-        column.addView(status, row(16))
+        dock.addView(status, row(8))
     }
 
     fun present(parent: ViewGroup) {
@@ -115,6 +137,7 @@ internal class AndroidRetirementOverlay(
             child.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
         parent.addView(this, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        NativeEntryMotion.showContent(this)
         requestApplyInsets(); requestFocus()
     }
 
@@ -122,6 +145,7 @@ internal class AndroidRetirementOverlay(
         if (disabled || detached) return
         authenticating = pending
         acknowledgment.isEnabled = !pending
+        acknowledgment.alpha = if (pending) 0.55f else 1f
         cancelButton.isEnabled = !pending
         updateDismissPresentation(pending)
         enablePrimary(!pending && acknowledgment.isChecked)
@@ -142,6 +166,7 @@ internal class AndroidRetirementOverlay(
     }
 
     fun detach(): Result<Unit> = runCatching {
+        NativeEntryMotion.cancel(this)
         disable()
         confirm = null; cancel = null
         (parent as? ViewGroup)?.removeView(this)
@@ -157,21 +182,28 @@ internal class AndroidRetirementOverlay(
     }
 
     private fun updateDismissPresentation(busy: Boolean) {
-        cancelButton.setText(if (busy) R.string.native_close else R.string.native_retirement_keep)
-        val fill = if (busy) ground else Color.parseColor(if (dark) "#E7ECE8" else "#283334")
-        val ink = if (busy) body else Color.parseColor(if (dark) "#151B1D" else "#F8F7F3")
-        cancelButton.setTextColor(ink)
-        cancelButton.background = nativeRecoveryControl(fill, ink, dp(NativeUiRadii.PILL).toFloat(), dp(2))
+        cancelButton.contentDescription = resources.getString(if (busy) R.string.native_close else R.string.native_retirement_keep)
+        cancelButton.imageAlpha = if (busy) 128 else 255
+        spinner.visibility = if (busy) View.VISIBLE else View.GONE
+        primary.setPadding(dp(if (busy) 48 else 12), dp(12), dp(12), dp(12))
     }
 
     private fun text(value: String, size: Float, font: Typeface, color: Int) = TextView(context).apply {
         text = value; setTextSize(TypedValue.COMPLEX_UNIT_SP, size); typeface = font; setTextColor(color)
+        setLineSpacing(0f, 1.2f)
         gravity = Gravity.START; isSaveEnabled = false
     }
     private fun row(top: Int) = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) }
     private fun enablePrimary(enabled: Boolean) {
         primary.isEnabled = enabled
-        primary.alpha = if (enabled) 1f else 0.5f
+        primary.alpha = if (authenticating || disabled) 0.85f else if (enabled) 1f else 0.4f
     }
+    private fun surface() = GradientDrawable().apply { setColor(style.base); cornerRadius = dp(16).toFloat() }
+    private fun noticeRow(message: Int, glyph: NativeVizorGlyph, glyphInk: Int, textInk: Int, font: Typeface) =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(14), 0, dp(14))
+            addView(nativeVizorGlyph(context, glyph, glyphInk), LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) })
+            addView(text(resources.getString(message), 14f, font, textInk), LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }

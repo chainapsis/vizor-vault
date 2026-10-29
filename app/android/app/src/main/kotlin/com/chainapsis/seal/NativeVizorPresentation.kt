@@ -4,6 +4,11 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.ShapeDrawable
+import android.graphics.drawable.shapes.PathShape
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -22,11 +27,61 @@ internal class NativeVizorStyle(context: Context) {
     val secondary = Color.parseColor(if (dark) "#A3A4A4" else "#626767")
     val control = Color.parseColor(if (dark) "#F7F7F7" else "#2E3232")
     val onControl = ground
+    val plum = Color.parseColor(if (dark) "#C48AD4" else "#772E89")
+    val onPlum = if (dark) ground else Color.parseColor("#F7F7F7")
+    val warning = Color.parseColor(if (dark) "#D7B481" else "#9A5B00")
     val title: Typeface by lazy(LazyThreadSafetyMode.NONE) {
         Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/YoungSerif-Regular.ttf")
     }
     val mono: Typeface by lazy(LazyThreadSafetyMode.NONE) {
         Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/GeistMono-Regular.ttf")
+    }
+}
+
+internal enum class NativeVizorGlyph { LOCK, TRASH, WARNING, INFO }
+
+/** Fixed public line icons; no secret text, image acquisition or retained snapshots. */
+internal fun nativeVizorGlyph(context: Context, kind: NativeVizorGlyph, ink: Int, circled: Boolean = false): ImageView {
+    val density = context.resources.displayMetrics.density
+    fun dp(value: Int) = (value * density).toInt()
+    val path = Path().apply {
+        when (kind) {
+            NativeVizorGlyph.LOCK -> {
+                addRoundRect(5f, 10f, 19f, 21f, 2f, 2f, Path.Direction.CW)
+                moveTo(8f, 10f); lineTo(8f, 7f); cubicTo(8f, 2f, 16f, 2f, 16f, 7f); lineTo(16f, 10f)
+                moveTo(12f, 14f); lineTo(12f, 17f)
+            }
+            NativeVizorGlyph.TRASH -> {
+                moveTo(3f, 6f); lineTo(21f, 6f)
+                moveTo(8f, 6f); lineTo(8f, 3f); lineTo(16f, 3f); lineTo(16f, 6f)
+                moveTo(5f, 6f); lineTo(6f, 21f); lineTo(18f, 21f); lineTo(19f, 6f)
+                moveTo(10f, 10f); lineTo(10f, 17f); moveTo(14f, 10f); lineTo(14f, 17f)
+            }
+            NativeVizorGlyph.WARNING -> {
+                moveTo(12f, 3f); lineTo(22f, 21f); lineTo(2f, 21f); close()
+                moveTo(12f, 9f); lineTo(12f, 14f); moveTo(12f, 17f); lineTo(12f, 17.1f)
+            }
+            NativeVizorGlyph.INFO -> {
+                addCircle(12f, 12f, 9f, Path.Direction.CW)
+                moveTo(12f, 11f); lineTo(12f, 17f); moveTo(12f, 7f); lineTo(12f, 7.1f)
+            }
+        }
+    }
+    return ImageView(context).apply {
+        isSaveEnabled = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        setImageDrawable(ShapeDrawable(PathShape(path, 24f, 24f)).apply {
+            intrinsicWidth = dp(24); intrinsicHeight = dp(24)
+            paint.color = ink; paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.7f
+            paint.strokeCap = Paint.Cap.ROUND; paint.strokeJoin = Paint.Join.ROUND
+        })
+        if (circled) {
+            val style = NativeVizorStyle(context)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(style.base); setStroke(dp(1), style.raised)
+            }
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+        }
     }
 }
 

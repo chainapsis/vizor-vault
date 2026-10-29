@@ -262,6 +262,62 @@ class RecoveryInputPresentationTest {
         try { block() } finally { write.invoke(null, previous) }
     }
 
+    @Test fun retirementLayoutPreservesNativeAcknowledgmentAndPendingCancellationGates() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        @Suppress("DEPRECATION")
+        activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply { fontScale = 2f },
+            activity.resources.displayMetrics)
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        var confirms = 0
+        var cancels = 0
+        val overlay = AndroidRetirementOverlay(activity, { confirms++ }, { cancels++ })
+        try {
+            overlay.present(parent)
+            settle(parent, 320, 568)
+            val primary = overlay.findViewById<Button>(R.id.vault_native_retirement_confirm)
+            val close = overlay.findViewById<ImageButton>(R.id.vault_native_retirement_keep)
+            val ack = overlay.findViewById<android.widget.CheckBox>(R.id.vault_native_retirement_acknowledge)
+            val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
+            assertEquals("Keep wallet", close.contentDescription)
+            assertFalse(descendants(scroll).contains(close))
+            assertFalse(descendants(scroll).contains(primary))
+            assertFalse(descendants(overlay).filterIsInstance<Button>().any { it.text == "Keep wallet" })
+            assertFalse(primary.isEnabled)
+            primary.performClick()
+            assertEquals(0, confirms)
+            ack.isChecked = true
+            assertTrue(primary.isEnabled)
+            primary.performClick()
+            assertEquals(1, confirms)
+            overlay.setAuthenticating(true)
+            assertTrue(ack.isChecked)
+            assertFalse(ack.isEnabled)
+            assertFalse(primary.isEnabled)
+            assertFalse(close.isEnabled)
+            primary.performClick(); close.performClick()
+            assertEquals(1, confirms); assertEquals(0, cancels)
+            assertEquals(View.VISIBLE, descendants(overlay).filterIsInstance<android.widget.ProgressBar>().single().visibility)
+            val status = overlay.findViewById<TextView>(R.id.vault_native_retirement_status)
+            assertEquals(activity.getString(R.string.native_retirement_unlock), status.text)
+            overlay.setAuthenticating(false)
+            assertTrue(ack.isChecked); assertTrue(ack.isEnabled); assertTrue(primary.isEnabled); assertTrue(close.isEnabled)
+            assertEquals(View.GONE, descendants(overlay).filterIsInstance<android.widget.ProgressBar>().single().visibility)
+            assertEquals(activity.getString(R.string.native_retirement_not_completed), status.text)
+            close.performClick(); assertEquals(1, cancels)
+            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            overlay.detach().getOrThrow()
+            assertNull(overlay.parent)
+            primary.performClick(); close.performClick()
+            assertEquals(1, confirms); assertEquals(1, cancels)
+        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
     @Test fun phraseExpiryCopyPromisesOnlyAutomaticClosure() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         try {

@@ -1,7 +1,6 @@
 package com.chainapsis.seal
 
 import android.app.Activity
-import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -29,17 +28,21 @@ internal class AndroidPhraseOverlay(
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     private val dictionary = consumeRecoveryDictionary(NativeBridge.vaultDictionary())
-    private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    private val ground = color(if (dark) "#151B1D" else "#F8F7F3")
-    private val base = color(if (dark) "#1D2527" else "#F0F1ED")
-    private val heading = color(if (dark) "#F2F1EA" else "#1F2B2D")
-    private val body = color(if (dark) "#C5CDCD" else "#425457")
-    private val secondary = color(if (dark) "#98A5A5" else "#5E6C6F")
-    private val buttonFill = color(if (dark) "#E7ECE8" else "#283334")
-    private val buttonInk = color(if (dark) "#151B1D" else "#F8F7F3")
+    private val style = NativeVizorStyle(context)
+    private val ground = style.ground
+    private val base = style.base
+    private val heading = style.heading
+    private val body = style.secondary
+    private val secondary = style.secondary
+    private val buttonFill = style.control
+    private val buttonInk = style.onControl
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
-    private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
+    private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val header = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val dock = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(16))
+    }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private val scroll = ScrollView(context)
@@ -65,16 +68,27 @@ internal class AndroidPhraseOverlay(
             setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
-        column.setPadding(dp(24), dp(16), dp(24), dp(32))
+        header.setPadding(dp(16), 0, dp(16), 0)
+        column.setPadding(dp(24), dp(24), dp(24), dp(40))
+        column.gravity = Gravity.CENTER
         scroll.isSaveEnabled = false
         scroll.isFillViewport = true
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        column.addView(button(resources.getString(R.string.native_cancel), false) { close() }.apply {
-            id = R.id.vault_native_phrase_close
-        })
-        column.addView(heading(resources.getString(R.string.native_phrase_unlock_title)))
-        column.addView(text(resources.getString(R.string.native_phrase_unlock_body), 16f, regular, body, 12))
+        content.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        content.addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        content.addView(dock, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        header.addView(NativeVizorHeader(context, null,
+            nativeSecretWordClose(context, resources.getString(R.string.native_cancel), ground, heading) { close() }))
+        column.addView(nativeVizorGlyph(context, NativeVizorGlyph.LOCK, heading, circled = true),
+            LinearLayout.LayoutParams(dp(64), dp(64)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(24) })
+        column.addView(heading(resources.getString(R.string.native_phrase_unlock_title), 28f).apply {
+            maxWidth = dp(310)
+        }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        column.addView(text(resources.getString(R.string.native_phrase_unlock_body), 16f, regular, body, 10).apply {
+            maxWidth = dp(310); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        dock.visibility = View.GONE
     }
 
     fun present(parent: ViewGroup) {
@@ -85,6 +99,7 @@ internal class AndroidPhraseOverlay(
             child.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        NativeEntryMotion.showContent(this)
         requestApplyInsets()
         requestFocus()
         coordinator.revealPhrase(id, SystemClock.elapsedRealtime() + 120_000, { code -> finish(Result.failure(VaultFailure(code))) }) { result ->
@@ -120,7 +135,12 @@ internal class AndroidPhraseOverlay(
         if (!foreground()) {
             finish(Result.failure(VaultFailure(VaultFailureCode.EXPIRED))); return
         }
+        NativeEntryMotion.cancel(this)
         column.removeAllViews()
+        header.removeAllViews()
+        dock.removeAllViews()
+        column.gravity = Gravity.TOP
+        column.setPadding(dp(16), dp(16), dp(16), dp(16))
         phraseHeading = heading(resources.getString(R.string.native_phrase_title)).apply {
             id = R.id.vault_native_phrase_title
         }
@@ -132,21 +152,30 @@ internal class AndroidPhraseOverlay(
         ) {
             if (!closing) finish(Result.success(Unit))
         }
-        column.addView(NativeSecretWordHeader(activity, phraseHeading!!, close))
-        column.addView(text(resources.getString(R.string.native_phrase_warning), 16f, regular, body, 12))
-        column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
-        column.addView(button(resources.getString(R.string.native_phrase_done), true) {
+        header.addView(NativeVizorHeader(context, phraseHeading!!, close))
+        val warning = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), 0, dp(4), 0) }
+        warning.addView(nativeVizorGlyph(context, NativeVizorGlyph.WARNING, style.warning),
+            LinearLayout.LayoutParams(dp(18), dp(18)).apply { topMargin = dp(2); marginEnd = dp(10) })
+        warning.addView(text(resources.getString(R.string.native_phrase_warning), 14f, medium, heading, 0),
+            LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        column.addView(warning)
+        column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(20))
+        dock.visibility = View.VISIBLE
+        dock.addView(button(resources.getString(R.string.native_phrase_done), true) {
             finish(Result.success(Unit))
-        }.apply { id = R.id.vault_native_phrase_done }, rowParams(16))
+        }.apply { id = R.id.vault_native_phrase_done }, rowParams(0))
     }
 
     private fun finish(result: Result<Unit>) {
         if (closing) return
         closing = true
+        NativeEntryMotion.cancel(this)
         // Conceal before erasure/retirement. Keep the opaque modal mounted
         // until exact Rust cancellation and serial protected-read cleanup join.
         column.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         column.removeAllViews()
+        header.removeAllViews()
+        dock.removeAllViews()
         words?.close()
         words = null
         coordinator.closePhrase(id) { cleanup ->
@@ -167,7 +196,8 @@ internal class AndroidPhraseOverlay(
     }
 
     private inner class WordView(private val position: Int) :
-        NativeSecretWordCell(activity, position, medium, base, heading, secondary) {
+        NativeSecretWordCell(activity, position, style.mono, base, heading, secondary) {
+        init { background = GradientDrawable().apply { setColor(base); cornerRadius = dp(10).toFloat() } }
         override fun word(): String? = words?.wordIndex(position)?.let { dictionary[it] }
     }
 
@@ -176,8 +206,10 @@ internal class AndroidPhraseOverlay(
         setPadding(0, dp(top), 0, 0); setLineSpacing(0f, 1.2f)
         isSaveEnabled = false; setTextIsSelectable(false)
     }
-    private fun heading(value: String) = text(value, 28f, semibold, heading, 0).apply {
+    private fun heading(value: String, size: Float = 24f) = text(value, size, style.title, heading, 0).apply {
         isAccessibilityHeading = true
+        gravity = Gravity.CENTER
+        fontFeatureSettings = "lnum"
     }
     private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(context).apply {
         text = label; textSize = 16f; typeface = medium; isAllCaps = false

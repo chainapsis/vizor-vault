@@ -48,7 +48,8 @@ class MainActivitySecretLockTest {
         init {
             val fonts = File.createTempFile("vault-lock-test-fonts-", ".apk")
             ZipOutputStream(fonts.outputStream()).use { zip ->
-                for (name in listOf("Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf")) {
+                for (name in listOf("Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf",
+                    "GeistMono-Regular.ttf", "YoungSerif-Regular.ttf")) {
                     zip.putNextEntry(ZipEntry("assets/flutter_assets/assets/fonts/$name"))
                     File("../../assets/fonts/$name").inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()
@@ -108,7 +109,7 @@ class MainActivitySecretLockTest {
         assertEquals(1, completions)
     }
 
-    @Test fun screenOffConcealsAndErasesDisplayedWordsWithoutActivityPause() {
+    @Test @Config(sdk = [30, 35]) fun screenOffConcealsAndErasesDisplayedWordsWithoutActivityPause() {
         val f = Fixture()
         val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-test", f.coordinator, { true }) {
             assertTrue(f.revoked)
@@ -119,6 +120,18 @@ class MainActivitySecretLockTest {
         AndroidPhraseOverlay::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(overlay)
         f.parent.addView(overlay)
         set(f.activity, "phraseOverlay", overlay)
+        f.parent.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
+        f.parent.layout(0, 0, 375, 812)
+        val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
+        assertEquals(24, cells.size)
+        cells.forEach { cell ->
+            assertNull(cell.createAccessibilityNodeInfo().text)
+            assertFalse(cell.isSaveEnabled)
+            assertFalse(cell.isSaveFromParentEnabled)
+        }
+        assertEquals("Hide recovery words", overlay.findViewById<View>(R.id.vault_native_phrase_close).contentDescription)
+        assertEquals("Done viewing", overlay.findViewById<android.widget.Button>(R.id.vault_native_phrase_done).text)
         f.lock()
         assertTrue(packet.all { it == 0.toByte() })
         assertNull(overlay.parent)
