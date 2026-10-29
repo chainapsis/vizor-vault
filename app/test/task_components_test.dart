@@ -13,6 +13,39 @@ import 'support/design_capture.dart';
 void main() {
   setUpAll(loadCaptureFonts);
 
+  testWidgets('image-only settings value remains available to accessibility', (
+    t,
+  ) async {
+    final semantics = t.ensureSemantics();
+    try {
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: HazeSettingsRow(
+              label: 'Profile image',
+              semanticsIdentifier: VaultSemanticIds.settingsProfileImage,
+              semanticsValue: 'Profile 06',
+              trailing: const Icon(Icons.account_circle),
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Profile 06'), findsNothing);
+      expect(
+        t
+            .getSemantics(vaultControl(VaultSemanticIds.settingsProfileImage))
+            .getSemanticsData()
+            .value,
+        'Profile 06',
+      );
+      expect(t.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   for (final viewport in captureViewports) {
     for (final long in [false, true]) {
       testWidgets(

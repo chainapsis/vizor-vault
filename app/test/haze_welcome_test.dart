@@ -52,6 +52,14 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
         expect(find.text('Your Zcash, under seal.'), findsOneWidget);
+        final scrim = tester.getRect(
+          find.byKey(const ValueKey('welcome-title-scrim')),
+        );
+        final caption = tester.getRect(find.text('Your Zcash, under seal.'));
+        expect(scrim.width, viewport.size.width);
+        expect(scrim.bottom, greaterThanOrEqualTo(caption.bottom + 47));
+        expect(scrim.height, greaterThan(caption.bottom - scrim.top));
+
         expect(find.text('Haze'), findsNothing);
         expect(find.text('Vizor Vault'), findsOneWidget);
         expect(find.byType(Image), findsOneWidget);

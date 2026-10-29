@@ -287,7 +287,7 @@ void main() {
             await tester.pumpAndSettle();
             await precacheVisibleImages(tester);
             expect(_row(tester, 'Name').value, 'Travel');
-            expect(_row(tester, 'Profile image').value, 'Profile 06');
+            _expectNormalAvatar(tester, AccountAvatar.profile06);
             final idleGeometry = _accountGeometry(tester);
             (String?, String?, AccountAvatar?) pair() => (
               _row(tester, 'Name').value,
@@ -585,13 +585,13 @@ void main() {
                 }.contains(outcome) ||
                 outcome == _Outcome.prepaintCommit) {
               expect(_row(tester, 'Name').value, 'Target');
-              expect(_row(tester, 'Profile image').value, 'Profile 03');
+              _expectNormalAvatar(tester, AccountAvatar.profile03);
             } else if (outcome == _Outcome.nameFailure) {
               expect(
                 _row(tester, 'Name').value,
                 'Couldn’t load. Tap to retry.',
               );
-              expect(_row(tester, 'Profile image').value, 'Profile 03');
+              _expectNormalAvatar(tester, AccountAvatar.profile03);
             } else if (outcome == _Outcome.presentationFailure) {
               expect(_row(tester, 'Name').value, 'Travel');
               expect(
@@ -600,7 +600,7 @@ void main() {
               );
             } else {
               expect(_row(tester, 'Name').value, 'Travel');
-              expect(_row(tester, 'Profile image').value, 'Profile 06');
+              _expectNormalAvatar(tester, AccountAvatar.profile06);
             }
             if (outcome != _Outcome.presentationFailure &&
                 outcome != _Outcome.nameFailure) {
@@ -645,6 +645,12 @@ HazeSettingsRow _row(WidgetTester tester, String label) => tester
     .widgetList<HazeSettingsRow>(find.byType(HazeSettingsRow))
     .singleWhere((row) => row.label == label);
 
+void _expectNormalAvatar(WidgetTester tester, AccountAvatar expected) {
+  final row = _row(tester, 'Profile image');
+  expect(row.value, isNull);
+  expect((row.trailing! as AccountAvatarImage).avatar, expected);
+}
+
 void _expectTransitionPaint(
   WidgetTester tester,
   AppController app,
@@ -654,7 +660,7 @@ void _expectTransitionPaint(
   final avatar = _row(tester, 'Profile image');
   expect(name.value, 'Travel');
   expect(name.onTap, isNull);
-  expect(avatar.value, 'Profile 06');
+  expect(avatar.value, isNull);
   expect(avatar.onTap, isNull);
   expect(avatar.trailing, isA<AccountAvatarImage>());
   expect(
@@ -667,7 +673,7 @@ void _expectTransitionPaint(
   expect(find.text('None'), findsNothing);
   expect(find.text('Loading…'), findsNothing);
   expect(find.text('Travel'), findsOneWidget);
-  expect(find.text('Profile 06'), findsOneWidget);
+  expect(find.text('Profile 06'), findsNothing);
   expect(find.text('Target'), findsNothing);
   expect(find.text('Profile 03'), findsNothing);
   final toggle = tester.widget<HazeSettingsToggleTile>(

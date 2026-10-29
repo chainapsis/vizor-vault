@@ -339,7 +339,8 @@ void main() {
               // image until its successor presentation is complete.
               expect(imageModels, isNotEmpty);
               expect(imageModels.every((v) => v == avatar.id), isTrue);
-              expect(row?.value, avatar.label);
+              expect(row?.value, isNull);
+              expect((row!.trailing! as AccountAvatarImage).avatar, avatar);
             } else if (!app.accountAvatars.allowed ||
                 !app.accountAvatars.available) {
               expect(

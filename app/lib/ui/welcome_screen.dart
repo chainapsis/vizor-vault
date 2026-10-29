@@ -48,23 +48,6 @@ class WelcomeScreen extends StatelessWidget {
               ),
             ),
             const Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: 200,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0xD9030303), Color(0x00030303)],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const Positioned(
               bottom: 0,
               left: 0,
               right: 0,
@@ -100,46 +83,50 @@ class WelcomeScreen extends StatelessWidget {
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Semantics(
-                                      header: true,
-                                      child: Text(
-                                        ScreenCopy.productName,
-                                        textAlign: TextAlign.center,
-                                        style: HazeType.brand.copyWith(
-                                          fontSize: 44,
-                                          height: 48 / 44,
-                                          letterSpacing: -.8,
-                                          color: Colors.white,
+                                _WelcomeTitleBackdrop(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Semantics(
+                                        header: true,
+                                        child: Text(
+                                          ScreenCopy.productName,
+                                          textAlign: TextAlign.center,
+                                          style: HazeType.brand.copyWith(
+                                            fontSize: 44,
+                                            height: 48 / 44,
+                                            letterSpacing: -.8,
+                                            color: Colors.white,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    const Text(
-                                      ScreenCopy.yourZcashUnderSeal,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontFamily: 'Geist',
-                                        fontSize: 18,
-                                        height: 26 / 18,
-                                        color: Color(0xFFE0E0E0),
+                                      const SizedBox(height: 10),
+                                      const Text(
+                                        ScreenCopy.yourZcashUnderSeal,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontFamily: 'Geist',
+                                          fontSize: 18,
+                                          height: 26 / 18,
+                                          color: Color(0xFFE0E0E0),
+                                        ),
                                       ),
-                                    ),
-                                    if (kSignerNetwork == 'testnet') ...[
-                                      const SizedBox(height: 12),
-                                      HazeScopeLine(
-                                        labels: [
-                                          signerNetworkState.signerNetworkLabel,
-                                        ],
-                                        cautionLabels: {
-                                          signerNetworkState.signerNetworkLabel,
-                                        },
-                                      ),
+                                      if (kSignerNetwork == 'testnet') ...[
+                                        const SizedBox(height: 12),
+                                        HazeScopeLine(
+                                          labels: [
+                                            signerNetworkState
+                                                .signerNetworkLabel,
+                                          ],
+                                          cautionLabels: {
+                                            signerNetworkState
+                                                .signerNetworkLabel,
+                                          },
+                                        ),
+                                      ],
+                                      const SizedBox(height: 48),
                                     ],
-                                    const SizedBox(height: 48),
-                                  ],
+                                  ),
                                 ),
                                 Column(
                                   mainAxisSize: MainAxisSize.min,
@@ -246,5 +233,43 @@ class WelcomeScreen extends StatelessWidget {
         ),
       ),
     ),
+  );
+}
+
+/// The fade follows the laid-out title and caption, including text scaling.
+class _WelcomeTitleBackdrop extends StatelessWidget {
+  const _WelcomeTitleBackdrop({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Stack(
+    clipBehavior: Clip.none,
+    children: [
+      Positioned(
+        top: -64,
+        left: -16,
+        right: -16,
+        bottom: 0,
+        child: IgnorePointer(
+          key: const ValueKey('welcome-title-scrim'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Expanded(child: ColoredBox(color: Color(0xD9030303))),
+              Container(
+                height: 48,
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xD9030303), Color(0x00030303)],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      child,
+    ],
   );
 }

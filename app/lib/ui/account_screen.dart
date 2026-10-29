@@ -191,9 +191,12 @@ class AccountScreen extends StatelessWidget {
                           text: _birthdayGuidance(controller.setupMetadata),
                         ),
                         const SizedBox(height: 12),
-                        const HazeDetailsRow(
-                          label: ScreenCopy.details,
-                          child: Text(ScreenCopy.accountQrDetails),
+                        const HazeSurface(
+                          padding: EdgeInsets.symmetric(horizontal: 16),
+                          child: HazeDetailsRow(
+                            label: ScreenCopy.details,
+                            child: Text(ScreenCopy.accountQrDetails),
+                          ),
                         ),
                       ],
                     ),

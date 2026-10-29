@@ -441,6 +441,7 @@ class HazeSettingsRow extends StatelessWidget {
     super.key,
     required this.label,
     this.value,
+    this.semanticsValue,
     this.valueLayoutReferences,
     this.onTap,
     this.destructive = false,
@@ -450,6 +451,7 @@ class HazeSettingsRow extends StatelessWidget {
   });
   final String label;
   final String? value;
+  final String? semanticsValue;
 
   /// Reserves value height without rendering or exposing the reference labels.
   final List<String>? valueLayoutReferences;
@@ -468,7 +470,7 @@ class HazeSettingsRow extends StatelessWidget {
         : _content(context);
     return VaultIdentifiedSemantics(
       identifier: semanticsIdentifier,
-      child: content,
+      child: Semantics(value: semanticsValue, child: content),
     );
   }
 

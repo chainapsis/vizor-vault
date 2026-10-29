@@ -1708,10 +1708,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 key: const ValueKey('account-avatar-setting'),
                 label: ShellCopy.profileImage,
                 semanticsIdentifier: VaultSemanticIds.settingsProfileImage,
-                valueLayoutReferences: AccountAvatar.values
-                    .map(ModelCopy.accountAvatarLabel)
-                    .toList(growable: false),
-                value: avatarVisuals.avatarLabel,
+                valueLayoutReferences: avatarVisuals.avatarImageOnly
+                    ? null
+                    : AccountAvatar.values
+                          .map(ModelCopy.accountAvatarLabel)
+                          .toList(growable: false),
+                value: avatarVisuals.avatarImageOnly
+                    ? null
+                    : avatarVisuals.avatarLabel,
+                semanticsValue: avatarVisuals.avatarImageOnly
+                    ? avatarVisuals.avatarLabel
+                    : null,
                 trailing: AccountAvatarImage(
                   avatar: avatarVisuals.avatar,
                   size: 36,
@@ -1922,6 +1929,8 @@ final class _SettingsVisuals {
           !controller.hasPassphraseWallet &&
           controller.hasLockedVault,
       avatarAction = controller.canEditAccountAvatar,
+      avatarImageOnly =
+          controller.accountAvatars.available || controller.hasPassphraseWallet,
       wordsAction =
           controller.canViewRecoveryWords && !controller.accountNames.busy,
       passphraseAction =
@@ -1959,6 +1968,7 @@ final class _SettingsVisuals {
       passphraseSelected,
       nameAction,
       avatarAction,
+      avatarImageOnly,
       wordsAction,
       passphraseAction,
       retirementVisible,
