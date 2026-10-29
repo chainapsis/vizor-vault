@@ -70,6 +70,15 @@ const _harnessSourceRevision = String.fromEnvironment(
   defaultValue: 'working-tree',
 );
 
+Map<String, dynamic> _mainnetMemberReview() {
+  final round = jsonDecode(
+    File('test/fixtures/signing_round_schema2_review.json').readAsStringSync(),
+  ) as Map<String, dynamic>;
+  return Map<String, dynamic>.from(
+    ((round['content'] as Map)['members'] as List).first['review'] as Map,
+  );
+}
+
 final _captureFilter = _captureFilterValue
     .split(',')
     .map((value) => value.trim())
@@ -1379,6 +1388,7 @@ void main() {
             await _selectCatalogNetwork(scenario == 'voting' ? 2 : 1);
             late final RecordingSharedSpendService service;
             service = RecordingSharedSpendService(
+              review: scenario == 'voting' ? null : _mainnetMemberReview(),
               canonicalRound: true,
               autoClose: false,
               roundReviewBuilder: switch (scenario) {
@@ -1420,6 +1430,7 @@ void main() {
         (boundary) async {
           late final RecordingSharedSpendService service;
           service = RecordingSharedSpendService(
+            review: _mainnetMemberReview(),
             canonicalRound: true,
             autoClose: false,
             roundReviewBuilder: (id) => {
