@@ -197,7 +197,7 @@ internal class AndroidRecoveryOverlay(
             session.diceCount,
             AndroidRecoverySession.MIN_DICE_ROLLS,
         ), 18f,
-            semibold, heading, 24).apply {
+            semibold, heading, 0).apply {
             isFocusable = true
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         }.also {
