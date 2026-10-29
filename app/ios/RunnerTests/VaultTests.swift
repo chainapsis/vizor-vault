@@ -5106,11 +5106,11 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       testKeychain: keys, testExpectations: SyntheticVaultExpectations(),
       admission: admission, storageGate: gate)
-    create(coordinator)
     let bridge = NativeBridge(testVault: coordinator, admission: admission,
       testPresentationSafe: { true }, testCameraAuthorized: { true })
     let messenger = NativeBridgeTestMessenger()
     onMain { bridge.configure(messenger: messenger, presenter: { nil }); bridge.didBecomeActive() }
+    create(coordinator)
     let reads = keys.readPolicies.count
     let id = String(repeating: "d", count: 64)
     let started = try XCTUnwrap(bridgeCall(messenger, "startUnifiedScan",
