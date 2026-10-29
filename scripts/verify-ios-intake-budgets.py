@@ -21,21 +21,21 @@ OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSIntakeBudgetRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSIntakeBudgetRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = "1f924b28cc172a0b7b85a27585f06f71a9e90c732dcae0284cfba331baeef48c"
+MANIFEST_SHA256 = "17927112c589d6447723d48133aa8ef3f16db1d4e7548e4d9c19fe3f967fab58"
 EXPECTED_REVIEW_SHA256 = "b98d08ce8b22623cd9ad618b80af28541699fd1f59c19e886773232e121cd773"
 REVIEW_BINDING_FIELDS = {
     "handle", "requestId", "requestDigest", "accountCommitment",
     "reviewHash", "effectHash", "shieldedSighash",
 }
 CASES = (
-    ("ingest-attempt-limit", "IngestAttemptLimit", 512, 513, 230_912, 451, 2, 104, 200,
-     True, True, 5_026, "c1ae6491ac1cdf6bc10ba40de437206d413465cbd1975bd92bcce9b36f86b9f4"),
-    ("cumulative-byte-limit", "CumulativeByteLimit", 258, 259, 523_740, 2_030, 2, 21, 1024,
-     True, True, 6_408, "d33c8be5856438e50273177958d192649aa2f10d26da3f33bb167db80c9adc6e"),
-    ("unique-fragment-limit", "UniqueFragmentLimit", 256, 257, 116_386, 457, 256, 104, 200,
-     True, True, 121_733, "745dc3800cb91f9d39c1acaaa05118ed687f924197b2a74a0f1d7915422c4edc"),
+    ("ingest-attempt-limit", "IngestAttemptLimit", 512, 513, 236_544, 462, 2, 104, 200,
+     True, True, 5_048, "2c034ef9016a97e1a8f1aaa441ee634757c4d88b222e07f968a78092e096f0c2"),
+    ("cumulative-byte-limit", "CumulativeByteLimit", 256, 257, 522_496, 2_041, 2, 21, 1024,
+     True, True, 6_416, "5980e8bbf108df5df27ebca1902593c2c4d345aafbbc791d9e25c588966adaaf"),
+    ("unique-fragment-limit", "UniqueFragmentLimit", 256, 257, 119_196, 468, 256, 104, 200,
+     True, True, 124_554, "f01d89155b831572f0926a932051fbb3e4eb4b9a70962ee8b9b375e495adb19e"),
     ("decoded-ascii-limit", "UrFragmentTooLarge(4097)", 0, 1, 0, 4_097, 0, None, None,
-     False, False, 4_615, "22ef240d2a3856de5ae23ef33b9bae5d7679b32fe1ddd74abd268dc90e1ef79b"),
+     False, False, 4_615, "202adf0def4ef3b4daad4d7dad178fd4d91c246bd860ef9dd793bc85125b0967"),
 )
 
 sha256 = COMMON["sha256"]
@@ -77,12 +77,12 @@ def validate_fixture_root(root):
             or manifest.get("syntheticOnly") is not True
             or manifest.get("sourceCase") != "test-immediate-17"
             or manifest.get("sourceProducerCommit") != "cee14604d3e6ef7855f44a277ce63f9303a1183e"
-            or manifest.get("sourceIndexSha256") != "4138c8c78fcf503587eb33f86f3a621c71c5451b6f202d4338543cd675a48dd3"
-            or manifest.get("requestBytes") != 20_783
-            or manifest.get("requestSha256") != "56f1db9a11d326c9322209b42bb0ead937a5383ee29841571fabc1710b22fd3f"
+            or manifest.get("sourceIndexSha256") != "2677befce68613428646d6a9c74778da7a30e9f8a35b40e273bfd84c37c0fd0c"
+            or manifest.get("requestBytes") != 20_788
+            or manifest.get("requestSha256") != "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3"
             or manifest.get("expectedReviewSha256") != EXPECTED_REVIEW_SHA256
             or manifest.get("requiredSignatures") != 17
-            or manifest.get("urBytesPayloadSha256") != "e8020d9753d80f129224bfc15d0ed629f8b3ce31b9b2a689abe42e7dce705d10"
+            or manifest.get("urBytesPayloadSha256") != "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3"
             or manifest.get("limits") != {"decodedAsciiBytes": 4096, "uniqueFragments": 256,
                                            "ingestAttempts": 512, "cumulativeUrBytes": 524_288}
             or any(manifest.get(key) is not True for key in (
@@ -125,7 +125,7 @@ def validate_fixture_root(root):
                        for index in carrier["schedule"])):
             raise RuntimeError(f"Invalid intake-budget carrier for {name}")
         if name == "decoded-ascii-limit":
-            if carrier["fragments"] != ["x" * 4097] or carrier["schedule"] != [0]:
+            if carrier["fragments"] != ["ur:zos-sign-request/" + "x" * (4097 - len("ur:zos-sign-request/"))] or carrier["schedule"] != [0]:
                 raise RuntimeError("Decoded-ASCII carrier changed")
         elif any(not isinstance(frame, str) or not 1 <= len(frame.encode("ascii")) <= 4096
                  for frame in carrier["fragments"]):
@@ -133,14 +133,14 @@ def validate_fixture_root(root):
     recovery = manifest.get("recovery")
     expected_recovery = {
         "id": "recovery-request", "frames": "recovery-request/frames.json",
-        "framesSha256": "0a9f325be22387f18ec406ca103b2182a011ff0e16c517180cbb2a346d316cfa",
+        "framesSha256": "ce0a87db83057c4fa15ec5996ac1841a15aa0fb25f5a1d2c36f1027913f4e9ce",
         "freshReassembler": True, "sourceParts": 104, "fragmentDataBytes": 200,
         "producerDerived": True, "qrMRenderable": True, "exactProducerRequest": True,
     }
     if recovery != expected_recovery:
         raise RuntimeError("Recovery manifest record changed")
     recovery_data = regular_bytes(root / "recovery-request/frames.json", 64 * 1024)
-    if len(recovery_data) != 49_067 or sha256(recovery_data) != recovery["framesSha256"]:
+    if len(recovery_data) != 50_211 or sha256(recovery_data) != recovery["framesSha256"]:
         raise RuntimeError("Recovery carrier changed")
     recovery_carrier = json.loads(recovery_data)
     if (not isinstance(recovery_carrier, dict) or set(recovery_carrier) != carrier_keys
@@ -153,7 +153,7 @@ def validate_fixture_root(root):
             or recovery_carrier.get("schedule") != list(range(104))):
         raise RuntimeError("Invalid recovery carrier")
     request = regular_bytes(root / "request.cbor", 32 * 1024)
-    if len(request) != 20_783 or sha256(request) != manifest["requestSha256"]:
+    if len(request) != 20_788 or sha256(request) != manifest["requestSha256"]:
         raise RuntimeError("Generated request identity changed")
     review_data = regular_bytes(root / "expected-review.json", 16 * 1024)
     if len(review_data) != 7_730 or sha256(review_data) != EXPECTED_REVIEW_SHA256:
@@ -212,7 +212,7 @@ def verify_evidence(evidence, manifest, expected_review):
         raise RuntimeError("Invalid intake-budget counters")
     if totals["nativeCreations"] != 1 or deltas != {
         "protectedReads": 4, "authenticationEvents": 8, "cameraStops": 4,
-        "renderEvents": 0, "runtimeEvents": 1454,
+        "renderEvents": 0, "runtimeEvents": 1452,
     } or evidence["sharedSpendRenderEvents"] != []:
         raise RuntimeError("Unexpected intake-budget custody or terminal counts")
 

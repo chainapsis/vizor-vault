@@ -70,7 +70,7 @@ def evidence(manifest, review):
     baseline = {"protectedReads": 7, "authenticationEvents": 3, "cameraStops": 2,
                 "renderEvents": 1, "runtimeEvents": 0}
     deltas = {"protectedReads": 4, "authenticationEvents": 8, "cameraStops": 4,
-              "renderEvents": 0, "runtimeEvents": 1454}
+              "renderEvents": 0, "runtimeEvents": 1452}
     totals = {key: baseline[key] + deltas[key] for key in baseline}
     totals["nativeCreations"] = 1
     recovery_handles = handles[1::2]
