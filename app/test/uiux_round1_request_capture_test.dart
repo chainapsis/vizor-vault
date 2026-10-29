@@ -8,6 +8,14 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/camera_service.dart';
+import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/account_service.dart';
+import 'package:vault/data/qr_lifetime.dart';
+import 'package:vault/ui/account_screen.dart';
+import 'package:vault/ui/task_components.dart';
+
+import 'account_service_test.dart' show fixture;
+
 import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
@@ -45,93 +53,15 @@ final _out = Directory(
   ),
 );
 final _entries = <String, Map<String, Object?>>{};
-final _base = _mainnetReview();
-
-String _hex(List<dynamic> bytes) => bytes
-    .cast<int>()
-    .map((value) => value.toRadixString(16).padLeft(2, '0'))
-    .join();
-
-/// Lossless economic/address projection of the public Mainnet native review.
-/// Opaque request bindings remain synthetic; this is not native admission.
-Map<String, dynamic> _mainnetReview() {
-  final value = jsonDecode(
-    File('test/fixtures/spend_v2_review.json').readAsStringSync(),
-  ) as Map<String, dynamic>;
-  final native = jsonDecode(
-    File('../fixtures/native-vault-v2/mainnet/mainnet-review.json')
-        .readAsStringSync(),
-  ) as Map<String, dynamic>;
-  value['network'] = native['network'];
-  value['account_commitment'] = _hex(native['account_commitment'] as List);
-  for (final key in [
-    'transaction_version',
-    'consensus_branch_id',
-    'expiry_height',
-    'fee_zat',
-  ]) {
-    value[key] = native[key];
-  }
-  final pool = native['pool'];
-  final existingInputs = value['inputs'] as List;
-  value['inputs'] = [
-    for (final raw in native['inputs'] as List)
-      {
-        ...raw as Map,
-        'pool': pool,
-        'address_source': 'standard',
-        'authorization': raw['value_zat'] == 0
-            ? 'preauthorized_dummy'
-            : 'required',
-        'nullifier': _hex(raw['nullifier'] as List),
-        'randomized_key': _hex(raw['randomized_key'] as List),
-      },
-    // The legacy public review lists only required inputs. Keep the synthetic
-    // dummy-action presentation slot needed by the current schema-2 decoder.
-    ...existingInputs.where(
-      (input) => input['authorization'] == 'preauthorized_dummy',
-    ),
-  ];
-  final templates = value['outputs'] as List;
-  value['outputs'] = [
-    for (var i = 0; i < 2; i++)
-      {
-          ...templates[i] as Map,
-          ...native[i == 0 ? 'external' : 'change'] as Map,
-          'pool': pool,
-          'receiver_hex': _hex(
-            (native[i == 0 ? 'external' : 'change'] as Map)['receiver'] as List,
-          ),
-          'memo_hex': _hex(
-            (native[i == 0 ? 'external' : 'change'] as Map)['memo'] as List,
-          ),
-        }
-        ..remove('receiver')
-        ..remove('memo'),
-  ];
-  return value;
-}
-
-Map<String, dynamic> _mainnetProjection(Map<String, dynamic> source) {
-  Object? visit(Object? value) {
-    if (value is List) return value.map(visit).toList();
-    if (value is Map) {
-      return {
-        for (final entry in value.entries)
-          entry.key: entry.key == 'network' ? 'mainnet' : visit(entry.value),
-      };
-    }
-    if (value is String && value.startsWith('utest1')) {
-      return ((_base['outputs'] as List).first as Map)['address'];
-    }
-    if (value is String && value.startsWith('textest1')) {
-      return 'tex1cvv5ctuqzq93drk7mdjstgttwz3usdukpcv90r';
-    }
-    return value;
-  }
-
-  return Map<String, dynamic>.from(visit(source)! as Map);
-}
+final _base = Map<String, dynamic>.from(
+  ((jsonDecode(
+                File('test/fixtures/signing_round_schema2_review.json')
+                    .readAsStringSync(),
+              ) as Map)['content']['members']
+              as List)
+          .first['review']
+      as Map,
+);
 
 typedef _View = ({
   String field,
@@ -142,20 +72,20 @@ typedef _View = ({
 const _views = <_View>[
   (
     field: 'light',
-    size: Size(375, 812),
+    size: Size(390, 844),
     scale: 1,
     brightness: Brightness.light,
   ),
-  (field: 'dark', size: Size(375, 812), scale: 1, brightness: Brightness.dark),
+  (field: 'dark', size: Size(390, 844), scale: 1, brightness: Brightness.dark),
   (
     field: 'dense_light',
-    size: Size(320, 568),
+    size: Size(320, 740),
     scale: 2,
     brightness: Brightness.light,
   ),
   (
     field: 'dense_dark',
-    size: Size(320, 568),
+    size: Size(320, 740),
     scale: 2,
     brightness: Brightness.dark,
   ),
@@ -173,30 +103,6 @@ const _cases = <_Case>[
     id: 'ordinary',
     flow: 'Ordinary send',
     fixture: null,
-    canonical: false,
-    voting: false,
-    round: 0,
-  ),
-  (
-    id: 'multiple-recipient',
-    flow: 'Batch and multiple recipients',
-    fixture: 'many-recipients',
-    canonical: false,
-    voting: false,
-    round: 0,
-  ),
-  (
-    id: 'batch',
-    flow: 'Batch and multiple recipients',
-    fixture: null,
-    canonical: true,
-    voting: false,
-    round: 0,
-  ),
-  (
-    id: 'batch-forty',
-    flow: 'Batch and multiple recipients',
-    fixture: null,
     canonical: true,
     voting: false,
     round: 0,
@@ -205,22 +111,14 @@ const _cases = <_Case>[
     id: 'max-send',
     flow: 'Max send review',
     fixture: 'max-no-change',
-    canonical: false,
+    canonical: true,
     voting: false,
     round: 0,
   ),
   (
-    id: 'migration',
-    flow: 'Migration, Immediate and Private',
-    fixture: 'migration-full-precision',
-    canonical: false,
-    voting: false,
-    round: 0,
-  ),
-  (
-    id: 'migration-private-round-1',
-    flow: 'Migration, Immediate and Private',
-    fixture: 'migration-multiple-outputs',
+    id: 'batch',
+    flow: 'Batch and multiple recipients',
+    fixture: null,
     canonical: true,
     voting: false,
     round: 0,
@@ -234,20 +132,28 @@ const _cases = <_Case>[
     round: 1,
   ),
   (
-    id: 'voting',
-    flow: 'Voting',
-    fixture: null,
+    id: 'plain-transparent',
+    flow: 'Transparent payment',
+    fixture: '@output-roles/plain-t-mainnet.native-review.json',
     canonical: true,
-    voting: true,
+    voting: false,
     round: 0,
   ),
   (
-    id: 'voting-round-2',
-    flow: 'Voting',
-    fixture: null,
+    id: 'tex',
+    flow: 'Linked TEX',
+    fixture: '@signing_round_owned_transparent_review.json',
     canonical: true,
-    voting: true,
+    voting: false,
     round: 1,
+  ),
+  (
+    id: 'one-time-input',
+    flow: 'One-time input',
+    fixture: '@signing_round_one_time_mixed_review.json',
+    canonical: true,
+    voting: false,
+    round: 0,
   ),
 ];
 
@@ -289,12 +195,12 @@ Map<String, dynamic> _nativeReview(String scenario) {
     return value;
   }
 
-  return _mainnetProjection({
+  return {
     for (final e in spendReviewFields(scenario).entries)
       e.key: convert(e.value),
     'scope': {'kind': 'single'},
     'review_hash': _base['review_hash'],
-  });
+  };
 }
 
 Map<String, dynamic> _round(Map<String, dynamic> source, _Case scenario) {
@@ -303,7 +209,7 @@ Map<String, dynamic> _round(Map<String, dynamic> source, _Case scenario) {
   result['round_index'] = scenario.round;
   result['roundCount'] = (scenario.id == 'batch-forty')
       ? 1
-      : (scenario.canonical ? 2 : 1);
+      : (scenario.id == 'batch' || scenario.round > 0 ? 2 : 1);
   result['first_ordinal'] = start;
   result['expected_prefix_digest'] = scenario.round == 0 ? null : '56' * 32;
   final content = result['content'] as Map<String, dynamic>;
@@ -337,24 +243,31 @@ Map<String, dynamic> _round(Map<String, dynamic> source, _Case scenario) {
       !(scenario.id.endsWith('round-1') ||
           scenario.id == 'batch' ||
           scenario.id == 'voting');
-  return _mainnetProjection(result);
+  return result;
 }
 
 class _Rig {
-  _Rig(this.scenario, {bool countdown = false}) {
+  _Rig(this.scenario, {bool countdown = false, this.displayAlias}) {
     service = RecordingSharedSpendService(
-      review: scenario.fixture == null
+      review: scenario.fixture == null || scenario.fixture!.startsWith('@')
           ? _base
           : _nativeReview(scenario.fixture!),
       canonicalRound: scenario.canonical,
       autoClose: countdown,
       roundReviewBuilder: scenario.canonical
-          ? (id) => _round(
-              scenario.voting
-                  ? service.votingRoundReview(id)
-                  : service.defaultRoundReview(id),
-              scenario,
-            )
+          ? (id) => scenario.fixture?.startsWith('@') == true
+                ? (jsonDecode(
+                      File('test/fixtures/${scenario.fixture!.substring(1)}')
+                          .readAsStringSync(),
+                    ) as Map<String, dynamic>
+                    ..['operation_id'] = id
+                    ..['review_binding'] = sharedSpendFixtureHandle)
+                : _round(
+                    scenario.voting
+                        ? service.votingRoundReview(id)
+                        : service.defaultRoundReview(id),
+                    scenario,
+                  )
           : null,
     );
     final publicFrame = jsonDecode(
@@ -394,11 +307,17 @@ class _Rig {
       ),
       passphraseService: PassphraseFake(),
       sharedSpendService: service,
+      accountService: RecordingAccountService()
+        ..onReveal = (() async => AccountDisplay.fromNative(
+          fixture(),
+          lifetime: const UntimedQrLifetime(),
+        )),
       requestCameraService: _Camera(permission.future),
       waitForHiddenFrame: () async {},
     );
   }
   final _Case scenario;
+  final AccountDisplayName? displayAlias;
   late final RecordingSharedSpendService service;
   late final VaultController signer;
   late final AppController app;
@@ -413,6 +332,7 @@ class _Rig {
     WidgetTester tester,
     _View view, {
     bool captureOpening = false,
+    bool openScan = true,
   }) async {
     await app.refreshInventory();
     service.installChannel();
@@ -424,21 +344,33 @@ class _Rig {
           theme: buildAppTheme(view.brightness),
           home: ListenableBuilder(
             listenable: app,
-            builder: (_, _) => app.stage == AppStage.requestReview
+            builder: (_, _) => app.stage == AppStage.accountReveal
+                ? AccountScreen(
+                    controller: app,
+                    presentationService: presentation,
+                  )
+                : app.stage == AppStage.requestReview
                 ? SharedRequestScreen(
                     controller: app.requests,
-                    accountName: app.accountDisplayName,
+                    accountName: displayAlias ?? app.accountDisplayName,
                     cameraBuilder: (_, _) =>
                         const ColoredBox(color: Colors.black),
                     presentationService: presentation,
                     onExit: app.closeRequestReview,
                     onResponseDone: app.completeRequestResponse,
+                    onOpenVaultSettings: () async {
+                      await app.closeRequestReview();
+                      if (app.stage == AppStage.shell) {
+                        app.selectSection(AppSection.settings);
+                      }
+                    },
                   )
                 : ProductShell(controller: app),
           ),
         ),
       ),
     );
+    if (!openScan) return;
     final opening = app.openRequestReview();
     await _pump(tester);
     expect(app.requests.phase, RequestPhase.permission);
@@ -543,6 +475,8 @@ String _title(WidgetTester tester) {
     'Review migration',
     'Review shielding',
     'Review payment',
+    'Share viewing access',
+    'Show to your wallet app',
     'Ready to sign',
     'Scan request',
   ]) {
@@ -568,15 +502,17 @@ Future<void> _capture(
           of: find.byType(BottomSheet).last,
           matching: find.byType(Scrollable),
         );
-  final scrolls = scrollFinder
-      .evaluate()
-      .map((e) => (e as StatefulElement).state)
-      .whereType<ScrollableState>()
-      .toList();
-  final position = scrolls
-      .where((s) => s.position.maxScrollExtent > 0)
-      .firstOrNull
-      ?.position;
+  ScrollPosition? currentPosition() {
+    final active = scrollFinder
+        .evaluate()
+        .map((e) => (e as StatefulElement).state)
+        .whereType<ScrollableState>()
+        .where((state) => state.position.maxScrollExtent > 0)
+        .firstOrNull;
+    return active?.position;
+  }
+
+  var position = currentPosition();
   if (whole && position != null) {
     position.jumpTo(0);
     await _pump(tester);
@@ -584,6 +520,7 @@ Future<void> _capture(
   for (var segment = 1; segment <= 1024; segment++) {
     await precacheVisibleImages(tester);
     await _pump(tester);
+    position = currentPosition();
     final exception = tester.takeException();
     expect(exception, isNull, reason: '$id / ${view.field} layout');
     if (segment == 1 && state.startsWith('response QR')) {
@@ -619,6 +556,7 @@ Future<void> _capture(
           'pixel_width': image.width,
           'pixel_height': image.height,
           'text_scale': view.scale,
+          'theme': view.brightness.name,
           'safe_area': {
             'top': media.padding.top,
             'bottom': media.padding.bottom,
@@ -629,6 +567,14 @@ Future<void> _capture(
           'screen_id': id,
           'segment': segment,
           'native_phase': rig.app.requests.phase.name,
+          'response_player_positions': [
+            for (final n in [1, 2])
+              if (find
+                  .bySemanticsIdentifier(VaultSemanticIds.qrResponseFrame(n))
+                  .evaluate()
+                  .isNotEmpty)
+                n,
+          ],
           'approval_progress': find.byType(ReviewMotion).evaluate().isEmpty
               ? null
               : tester
@@ -640,6 +586,7 @@ Future<void> _capture(
       image.dispose();
     });
     files.add(file);
+    position = currentPosition();
     offsets.add(position?.pixels ?? 0);
     if (!whole || position == null || position.extentAfter < .5) break;
     final next = (position.pixels + position.viewportDimension * .8).clamp(
@@ -657,31 +604,59 @@ Future<void> _capture(
       fail('Whole-scroll capture exceeds 1024 ordered segments: $id');
     }
   }
-  final key = '${rig.scenario.flow}/$id';
+  final flow = id == 'home-single'
+      ? 'Home'
+      : id.startsWith('account-')
+      ? 'Connect a wallet app'
+      : rig.scenario.flow;
+  final key = '$flow/$id';
   final entry = _entries.putIfAbsent(
     key,
     () => {
-      'flow': rig.scenario.flow,
+      'flow': flow,
       'step': _entries.length + 1,
       'screen_id': id,
       'state': state,
       'title': _title(tester),
       'note': note ?? 'Production SharedRequestScreen/controller with public synthetic fixtures; no native authentication executed.',
       'synthetic_only': true,
-      'render_path': 'SharedRequestScreen / AppController',
+      'render_path': id.startsWith('account-')
+          ? 'AccountScreen / AppController'
+          : id == 'home-single' || state == 'Home after Done'
+          ? 'ProductShell / AppController'
+          : 'SharedRequestScreen / AppController',
+      'source_revision': _source,
+      'rendering_dart_files': id.startsWith('account-')
+          ? ['app/lib/ui/account_screen.dart', 'app/lib/ui/reveal_consent.dart']
+          : (state == 'Home after Done' || id == 'home-single')
+          ? ['app/lib/ui/product_shell.dart']
+          : [
+              'app/lib/ui/shared_request_screen.dart',
+              'app/lib/ui/signing_intent_review.dart',
+              'app/lib/ui/shared_scan_layout.dart',
+              'app/lib/ui/spend_review_body.dart',
+              'app/lib/ui/lazy_qr_frame_player.dart',
+              'app/lib/ui/qr_frame_player.dart',
+              'app/lib/ui/review_details_components.dart',
+              'app/lib/ui/spend_review_details.dart',
+              'app/lib/ui/verified_value_flow.dart',
+              'app/lib/ui/task_components.dart',
+            ],
       'device_pixel_ratio': 3,
       'fixture_provenance': {
         'kind': rig.scenario.id == 'batch-forty'
             ? 'synthetic_render_only_40_members'
-            : 'public_mainnet_economic_review_projection_with_synthetic_bindings',
+            : 'public_render_only_fixture_with_opaque_test_session_bindings',
         'native_request_admission': 'not_run',
         'native_signing': 'not_run',
         'optical_or_capacity_measurement': 'not_run',
-        'base_review':
-            '../fixtures/native-vault-v2/mainnet/mainnet-review.json',
+        'base_review': rig.scenario.fixture == null
+            ? 'test/fixtures/signing_round_schema2_review.json'
+            : rig.scenario.fixture!.startsWith('@')
+            ? 'test/fixtures/${rig.scenario.fixture!.substring(1)}'
+            : 'test/support/spend_review_fixtures.dart#${rig.scenario.fixture}',
         'response_raster': '../fixtures/native-vault/response-display.json',
-        'response_raster_scope':
-            'public stand-in for QR geometry; not this request response',
+        'response_raster_scope': 'same frozen public raster reused by existing two-frame test player; no authentic multi-frame response transport or request-binding claim',
       },
     },
   );
@@ -722,6 +697,7 @@ Future<void> _capture(
             'pixel_width': image.width,
             'pixel_height': image.height,
             'text_scale': view.scale,
+            'theme': view.brightness.name,
             'safe_area': {
               'top': media.padding.top,
               'bottom': media.padding.bottom,
@@ -752,14 +728,14 @@ Future<void> _capture(
 
 void _writeManifest() {
   const fixtureNote =
-      'Mainnet public-fixture review projection; synthetic binding/lifecycle service. Render-only: no native request admission, signing or capacity measurement.';
+      'Public Mainnet/Testnet presentation fixtures, retaining their network/economic facts; synthetic binding/lifecycle service. Render-only: no native request admission, signing or capacity measurement.';
   File('${_out.path}/manifest.json').writeAsStringSync(
     const JsonEncoder.withIndent('  ').convert({
       'schema': 'vizor-vault.screen-catalog.v1',
       'generated': DateTime.now().toUtc().toIso8601String(),
       'source_revision': _source,
       'synthetic_only': true,
-      'part': 'B: request lifecycle, flows 7–12, and Shielding',
+      'part': 'Signing pilot; capture only, no findings',
       'viewports': [
         for (final v in _views)
           {
@@ -767,6 +743,7 @@ void _writeManifest() {
             'width': v.size.width,
             'height': v.size.height,
             'text_scale': v.scale,
+            'theme': v.brightness.name,
             'device_pixel_ratio': 3,
           },
       ],
@@ -806,8 +783,18 @@ void main() {
   setUpAll(() async {
     _out.createSync(recursive: true);
     await loadCaptureFonts();
-    // The general test bootstrap selects Testnet for older fixtures. This
-    // catalogue explicitly restores the production Mainnet presentation state.
+    final prior = File('${_out.path}/manifest.json');
+    if (prior.existsSync()) {
+      final previous = jsonDecode(prior.readAsStringSync()) as Map;
+      if (previous['source_revision'] == _source) {
+        for (final value in previous['entries'] as List) {
+          final entry = Map<String, Object?>.from(value as Map);
+          _entries['${entry['flow']}/${entry['screen_id']}'] = entry;
+        }
+      }
+    }
+    // Select the public fixture network without rewriting its review facts.
+    // Testnet-only captures run separately from the default Mainnet captures.
     const channel = MethodChannel('com.chainapsis.seal/native');
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,
@@ -815,7 +802,14 @@ void main() {
       if (call.method != 'networkState' || call.arguments != null) {
         throw MissingPluginException();
       }
-      return {'version': 1, 'network': 1, 'epoch': 3};
+      return {
+        'version': 1,
+        'network': const int.fromEnvironment(
+          'VAULT_CAPTURE_NETWORK',
+          defaultValue: 1,
+        ),
+        'epoch': 3,
+      };
     });
     await verifyNativeSignerNetwork();
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
@@ -825,12 +819,91 @@ void main() {
   );
 
   for (final view in _views) {
+    testWidgets('targeted local alias ${view.field}', (tester) async {
+      _viewport(tester, view);
+      final rig = _Rig(
+        _cases.first,
+        displayAlias: AccountDisplayName.fromLocalInput(
+          'Daily spending wallet kept offline for family',
+        ),
+      );
+      await rig.mount(tester, view);
+      rig.service.emitScanReady(rig.app.requests.operationId!);
+      await _pump(tester);
+      await rig.review(tester);
+      await _capture(
+        tester,
+        rig,
+        view,
+        'ordinary-long-alias',
+        'review',
+        note: 'Additional approved local-alias rendering example; same frozen request, display-only public alias, no storage or identity claim. Full alias and Account 0 remain in the existing details sheet.',
+      );
+      await rig.dispose(tester);
+    });
+
+    for (final state in ['home-single', 'account-consent', 'account-display']) {
+      testWidgets('pilot $state ${view.field}', (tester) async {
+        _viewport(tester, view);
+        final rig = _Rig(_cases.first);
+        await rig.mount(tester, view, openScan: false);
+        if (state != 'home-single') {
+          rig.app.openAccountReveal();
+          await _pump(tester);
+          if (state == 'account-display') {
+            rig.app.acknowledgeAccount(true);
+            await rig.app.revealAccount();
+            await _pump(tester);
+          }
+        }
+        await _capture(
+          tester,
+          rig,
+          view,
+          state,
+          state,
+          note: 'Actual product widget and public synthetic account display fixture; no native OS authentication or private data.',
+        );
+        if (state != 'home-single') await rig.app.closeAccountReveal();
+        await rig.dispose(tester);
+      });
+    }
+    for (final state in ['experimental-off', 'cleanupUncertain']) {
+      testWidgets('pilot $state ${view.field}', (tester) async {
+        _viewport(tester, view);
+        final rig = _Rig(_cases.first);
+        await rig.mount(tester, view);
+        if (state == 'experimental-off') {
+          rig.service.emitError(
+            rig.app.requests.operationId!,
+            'one_time_address_verification_disabled',
+          );
+          await _pump(tester);
+        } else {
+          rig.service.onTerminate = (_) async =>
+              throw const NativeFailure('native');
+          await rig.app.closeRequestReview();
+          await _pump(tester);
+        }
+        await _capture(
+          tester,
+          rig,
+          view,
+          state,
+          'typed refusal',
+          note: 'Actual controller failure/cleanup path using the existing test service.',
+        );
+        await rig.dispose(tester);
+      });
+    }
     for (final scene in _cases) {
       testWidgets('catalog requests ${scene.id} ${view.field}', (tester) async {
         _viewport(tester, view);
         final rig = _Rig(scene);
-        await rig.mount(tester, view, captureOpening: true);
-        await _capture(tester, rig, view, '${scene.id}-scan', 'scan ready');
+        await rig.mount(tester, view, captureOpening: scene.id == 'ordinary');
+        if (scene.id == 'ordinary') {
+          await _capture(tester, rig, view, '${scene.id}-scan', 'scan ready');
+        }
         rig.service.emitProgress(
           rig.app.requests.operationId!,
           uniqueFragments: 3,
@@ -845,6 +918,22 @@ void main() {
           '${scene.id}-progress',
           'frame progress',
         );
+        if (scene.id == 'ordinary') {
+          rig.service.emitProgress(
+            rig.app.requests.operationId!,
+            uniqueFragments: 16,
+            expectedFragments: 17,
+            remainingMs: 120000,
+          );
+          await _pump(tester);
+          await _capture(
+            tester,
+            rig,
+            view,
+            'ordinary-nearly-complete',
+            'nearly complete scan',
+          );
+        }
         rig.service.emitScanReady(
           rig.app.requests.operationId!,
           remainingMs: 120000,
@@ -861,6 +950,29 @@ void main() {
           'review',
           note: null,
         );
+        if (scene.id != 'ordinary') {
+          await rig.dispose(tester);
+          return;
+        }
+        final paymentDetails = find.byType(HazeDetailsRow).first;
+        await tester.ensureVisible(paymentDetails);
+        await tester.tap(paymentDetails);
+        await _pump(tester);
+        final technical = find.byKey(
+          const ValueKey('review-technical-details'),
+        );
+        await tester.ensureVisible(technical);
+        await tester.tap(technical);
+        await _pump(tester);
+        await _capture(
+          tester,
+          rig,
+          view,
+          'ordinary-technical',
+          'Technical expanded',
+        );
+        await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+        await _pump(tester);
         if (scene.voting) {
           final details = vaultControl(
             VaultSemanticIds.reviewDelegationDetails,
@@ -928,6 +1040,44 @@ void main() {
           '${scene.id}-response',
           'response QR',
           note: 'Actual response UI; non-blank frozen public native-vault QR illustrates geometry, not a generated response or successful native signature for this request. Auto-close off.',
+        );
+        final pauseQr = vaultControl(VaultSemanticIds.qrPause);
+        await tester.ensureVisible(pauseQr);
+        await tester.tap(pauseQr);
+        await _pump(tester);
+        final frameOne = find.bySemanticsIdentifier(
+          VaultSemanticIds.qrResponseFrame(1),
+        );
+        if (frameOne.evaluate().isEmpty) {
+          await tester.tap(vaultControl(VaultSemanticIds.qrNextFrame));
+          await _pump(tester);
+        }
+        expect(frameOne, findsOneWidget);
+        await _capture(
+          tester,
+          rig,
+          view,
+          'ordinary-response-frame-1',
+          'response QR player position 1 of 2',
+          whole: false,
+          note: 'Actual paused player position 1. Frozen public raster, not transport-fragment evidence.',
+        );
+        final frameTwo = find.bySemanticsIdentifier(
+          VaultSemanticIds.qrResponseFrame(2),
+        );
+        for (var tick = 0; tick < 12 && frameTwo.evaluate().isEmpty; tick++) {
+          await tester.tap(vaultControl(VaultSemanticIds.qrNextFrame));
+          await _pump(tester);
+        }
+        expect(frameTwo, findsOneWidget);
+        await _capture(
+          tester,
+          rig,
+          view,
+          'ordinary-response-frame-2',
+          'response QR player position 2 of 2',
+          whole: false,
+          note: 'Actual player position 2. The existing service repeats the same frozen public raster; this is not an authentic second transport fragment.',
         );
         final continues = rig.app.requests.responseHasNextRound;
         await tester.tap(
@@ -1078,6 +1228,12 @@ void main() {
           ),
         ]) {
       testWidgets('catalog ${failure.id} ${view.field}', (tester) async {
+        if (!{
+          'ordinary-wrong-network',
+          'ordinary-verification-failed',
+        }.contains(failure.id)) {
+          return;
+        }
         _viewport(tester, view);
         final rig = _Rig(_cases.first);
         await rig.mount(tester, view);
@@ -1120,6 +1276,21 @@ void main() {
   }
   tearDownAll(() {
     for (final (flow, id, reason) in [
+      (
+        'Home',
+        'home-multiple-accounts',
+        'Not applicable at pinned main 0098d154: D27 multiple-account work is off main. The current ProductShell uses the single AppController.accountDisplayName (account 0). No invented account list. Dart: app/lib/ui/product_shell.dart, app/lib/ui/app_controller.dart, app/lib/data/account_display_name.dart.',
+      ),
+      (
+        'Approval',
+        'native-os-authentication',
+        'Native-only. The headless widget renderer cannot display an operating-system credential prompt. The actual pending Flutter review is captured as ordinary-authorizing. Dart: app/lib/ui/shared_request_screen.dart; native UI is outside this renderer.',
+      ),
+      (
+        'Response QR',
+        'native-multi-frame-response',
+        'No published authentic multi-frame raster fixture is used in this capture unit. The two-frame existing test player repeats one frozen public raster and is explicitly scoped as presentation evidence, not transport-fragment evidence. No new QR publication was generated.',
+      ),
       (
         'Linked TEX',
         'linked-tex-recovery',
