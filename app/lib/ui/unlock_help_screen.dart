@@ -4,7 +4,9 @@ import 'action_dock.dart';
 import 'app_controller.dart';
 import 'copy/app_copy.dart';
 import 'copy/screen_copy.dart';
+import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'scroll_affordance.dart';
 import 'task_components.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
@@ -61,25 +63,76 @@ class UnlockHelpScreen extends StatelessWidget {
       ),
       body: SafeArea(
         child: HazePage(
-          child: HazeStatusPanel(
-            centerContent: true,
-            icon: Icons.lock_outline,
-            title: ScreenCopy.retryScreenLock,
-            primary: const SizedBox.shrink(),
-            secondary: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+          verticalInset: HazeSpacing.lg,
+          child: ScrollAffordance(
+            builder: (scroll) => ListView(
+              controller: scroll,
               children: [
-                if (controller.unlockHelpMessage case final message?)
-                  Semantics(
+                Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 4),
+                  child: Semantics(
+                    container: true,
                     liveRegion: true,
-                    child: Text(AppCopy.message(message)),
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Theme.of(context).dividerColor,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.lock_outline,
+                            size: 28,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: HazeSpacing.md),
+                        Text(
+                          ScreenCopy.retryScreenLock,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(fontSize: 26, height: 30 / 26),
+                        ),
+                      ],
+                    ),
                   ),
-                for (final (title, detail) in causes)
-                  HazeDetailsRow(label: title, child: Text(detail)),
-                const HazeDetailsRow(
-                  label: ScreenCopy.recoveryOptions,
-                  semanticsIdentifier: VaultSemanticIds.recoveryExposure,
-                  child: Text(ScreenCopy.recoveryOptionsDetail),
+                ),
+                const SizedBox(height: 20),
+                if (controller.unlockHelpMessage case final message?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: HazeSpacing.md),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(AppCopy.message(message)),
+                    ),
+                  ),
+                HazeSurface(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: HazeSpacing.md,
+                  ),
+                  child: Column(
+                    children: [
+                      for (final (index, (title, detail))
+                          in causes.indexed) ...[
+                        if (index > 0) const Divider(height: 1),
+                        HazeDetailsRow(label: title, child: Text(detail)),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+                const HazeSurface(
+                  padding: EdgeInsets.symmetric(horizontal: HazeSpacing.md),
+                  child: HazeDetailsRow(
+                    label: ScreenCopy.recoveryOptions,
+                    semanticsIdentifier: VaultSemanticIds.recoveryExposure,
+                    child: Text(ScreenCopy.recoveryOptionsDetail),
+                  ),
                 ),
               ],
             ),

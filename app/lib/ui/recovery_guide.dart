@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'app_controller.dart';
+import 'app_theme.dart';
+import 'design_tokens.dart';
 import 'scroll_affordance.dart';
 import 'haze_components.dart';
 import 'task_components.dart';
@@ -70,6 +72,7 @@ class RecoveryGuide extends StatelessWidget {
         ),
         body: SafeArea(
           child: HazePage(
+            verticalInset: HazeSpacing.lg,
             child: ScrollAffordance(
               builder: (scroll) => ListView(
                 controller: scroll,
@@ -80,67 +83,95 @@ class RecoveryGuide extends StatelessWidget {
                       const Text(ScreenCopy.reopenBeforeProtectedAction),
                     const SizedBox(height: 12),
                   ],
-                  Text(
-                    exposure
-                        ? ScreenCopy.protectFreshWallet
-                        : ScreenCopy.recoverOnOfflinePhone,
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    exposure
-                        ? ScreenCopy.restoredWordsRemainExposed
-                        : ScreenCopy.keepUntilRestoredVerified,
-                  ),
-                  const SizedBox(height: 16),
-                  for (final (index, step) in steps.indexed)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Text(
-                        ScreenCopy.numberedStep(index + 1, step.$1),
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          exposure
+                              ? ScreenCopy.protectFreshWallet
+                              : ScreenCopy.recoverOnOfflinePhone,
+                          style: Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(fontSize: 26, height: 30 / 26),
+                        ),
+                        const SizedBox(height: HazeSpacing.xs),
+                        Text(
+                          exposure
+                              ? ScreenCopy.restoredWordsRemainExposed
+                              : ScreenCopy.keepUntilRestoredVerified,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: context.secondaryText),
+                        ),
+                      ],
                     ),
-                  const SizedBox(height: 12),
+                  ),
+                  const SizedBox(height: HazeSpacing.md),
+                  HazeSurface(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: HazeSpacing.md,
+                    ),
+                    child: Column(
+                      children: [
+                        for (final (index, step) in steps.indexed) ...[
+                          if (index > 0) const Divider(height: 1),
+                          _RecoveryStep(number: index + 1, title: step.$1),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: HazeSpacing.md),
                   const HazeNotice(
                     tone: HazeNoticeTone.caution,
                     title: ScreenCopy.keepRecoveryWordsOffline,
                   ),
-                  const SizedBox(height: 12),
-                  HazeDetailsRow(
-                    label: ScreenCopy.details,
-                    semanticsIdentifier: VaultSemanticIds.recoveryDetails,
+                  const SizedBox(height: HazeSpacing.md),
+                  HazeSurface(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: HazeSpacing.md,
+                    ),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        for (final step in steps) ...[
-                          Text(
-                            step.$1,
-                            style: Theme.of(context).textTheme.titleMedium,
+                        HazeDetailsRow(
+                          label: ScreenCopy.details,
+                          semanticsIdentifier: VaultSemanticIds.recoveryDetails,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final step in steps) ...[
+                                Text(
+                                  step.$1,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
+                                ),
+                                const SizedBox(height: 8),
+                                Text(step.$2),
+                                const SizedBox(height: 16),
+                              ],
+                              const Text(ScreenCopy.recoveryGuideDetail),
+                            ],
                           ),
-                          const SizedBox(height: 8),
-                          Text(step.$2),
-                          const SizedBox(height: 16),
-                        ],
-                        const Text(ScreenCopy.recoveryGuideDetail),
+                        ),
+                        const Divider(height: 1),
+                        HazeSettingsRow(
+                          label: exposure
+                              ? ScreenCopy.reviewPhoneProblem
+                              : ScreenCopy.recoveryWordsMayBeExposed,
+                          onTap: controller.canOpenRecoveryGuide
+                              ? () => controller.openRecoveryGuide(
+                                  topic: exposure
+                                      ? RecoveryTopic.deviceFault
+                                      : RecoveryTopic.phraseExposure,
+                                )
+                              : null,
+                          semanticsIdentifier: exposure
+                              ? VaultSemanticIds.recoverySteps
+                              : VaultSemanticIds.recoveryExposure,
+                        ),
                       ],
                     ),
-                  ),
-                  HazeSettingsRow(
-                    label: exposure
-                        ? ScreenCopy.reviewPhoneProblem
-                        : ScreenCopy.recoveryWordsMayBeExposed,
-                    onTap: controller.canOpenRecoveryGuide
-                        ? () => controller.openRecoveryGuide(
-                            topic: exposure
-                                ? RecoveryTopic.deviceFault
-                                : RecoveryTopic.phraseExposure,
-                          )
-                        : null,
-                    semanticsIdentifier: exposure
-                        ? VaultSemanticIds.recoverySteps
-                        : VaultSemanticIds.recoveryExposure,
                   ),
                   if (controller.canOpenRetirement) ...[
                     const SizedBox(height: 24),
@@ -150,7 +181,9 @@ class RecoveryGuide extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     HazeSurface(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: HazeSpacing.md,
+                      ),
                       child: HazeSettingsRow(
                         label: ScreenCopy.removeWalletFromPhone,
                         destructive: true,
@@ -175,6 +208,61 @@ class RecoveryGuide extends StatelessWidget {
             semanticsIdentifier: controller.guideFromStorage
                 ? VaultSemanticIds.setupBackToCheck
                 : VaultSemanticIds.actionPageBack,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RecoveryStep extends StatelessWidget {
+  const _RecoveryStep({required this.number, required this.title});
+
+  final int number;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final badgeSize = MediaQuery.textScalerOf(context).scale(26);
+    return Semantics(
+      container: true,
+      label: ScreenCopy.numberedStep(number, title),
+      excludeSemantics: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: HazeSpacing.sm),
+          child: Row(
+            children: [
+              Container(
+                width: badgeSize,
+                height: badgeSize,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: Theme.of(context).scaffoldBackgroundColor,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Theme.of(context).dividerColor),
+                ),
+                child: Text(
+                  '$number',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    fontSize: 13,
+                    height: 1,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+              ),
+              const SizedBox(width: HazeSpacing.sm),
+              Expanded(
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

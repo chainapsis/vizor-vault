@@ -9,6 +9,7 @@ import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/product_shell.dart';
@@ -145,21 +146,33 @@ void main() {
               tester,
               meetsGuideline(androidTapTargetGuideline),
             );
-            final image =
-                boundary.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary;
-            await tester.runAsync(() async {
-              final raster = await image.toImage();
-              final png = await raster.toByteData(
-                format: ui.ImageByteFormat.png,
+            if (const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
+              final image =
+                  boundary.currentContext!.findRenderObject()!
+                      as RenderRepaintBoundary;
+              await tester.runAsync(() async {
+                final raster = await image.toImage();
+                final png = await raster.toByteData(
+                  format: ui.ImageByteFormat.png,
+                );
+                final destination = File(
+                  '../artifacts/flutter-captures/recovery-$surface-${brightness.name}-${compact ? '320-200' : '390'}.png',
+                );
+                await destination.parent.create(recursive: true);
+                await destination.writeAsBytes(png!.buffer.asUint8List());
+                raster.dispose();
+              });
+            }
+            if (surface.endsWith('guide') && !compact) {
+              final firstStep = surface == 'device-guide'
+                  ? ScreenCopy.keepRecoveryBackupStep
+                  : ScreenCopy.freshWalletStep;
+              expect(find.text(firstStep), findsOneWidget);
+              expect(
+                find.bySemanticsLabel(ScreenCopy.numberedStep(1, firstStep)),
+                findsOneWidget,
               );
-              final destination = File(
-                '../artifacts/flutter-captures/recovery-$surface-${brightness.name}-${compact ? '320-200' : '390'}.png',
-              );
-              await destination.parent.create(recursive: true);
-              await destination.writeAsBytes(png!.buffer.asUint8List());
-              raster.dispose();
-            });
+            }
             if (surface == 'exposure-guide') {
               if (!compact) {
                 expect(

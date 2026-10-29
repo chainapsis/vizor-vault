@@ -5,6 +5,7 @@ import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/action_dock.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
@@ -47,12 +48,18 @@ void main() {
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -500));
       await tester.pumpAndSettle();
       expect(find.text('Recovery options'), findsOneWidget);
+      expect(find.text(ScreenCopy.recoveryOptionsDetail), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.recoveryExposure));
       await tester.pumpAndSettle();
       expect(
         find.textContaining('restore this wallet with your recovery words'),
         findsOneWidget,
       );
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text(ScreenCopy.recoveryOptionsDetail), findsNothing);
+      expect(rig.app.recoveryTopic, RecoveryTopic.unlockHelp);
       expect(find.text('Remove wallet from this phone'), findsNothing);
       expect(rig.vault.authenticatedInspections, 0);
       expect(rig.native.calls, isEmpty);
@@ -247,22 +254,24 @@ void main() {
           expect(before.height, greaterThanOrEqualTo(56));
           expect(viewport.size.height - before.bottom, lessThanOrEqualTo(72));
 
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundary,
-            scenario: 'unlock-help-${platform.name}',
-            viewport: viewport,
-            primaryControls: const ['Unlock wallet', 'Back'],
-            evidence: {
-              'fixture': 'public synthetic IOS-K03 storage observation',
-              'route': 'Wallet locked -> Trouble unlocking',
-              'presentationPlatform': platform.name,
-              'platformAuthenticationExecuted': false,
-              'capturePosition': 'initial viewport',
-              'protectedCalls': 0,
-              'deviceValidated': false,
-            },
-          );
+          if (const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: 'unlock-help-${platform.name}',
+              viewport: viewport,
+              primaryControls: const ['Unlock wallet', 'Back'],
+              evidence: {
+                'fixture': 'public synthetic IOS-K03 storage observation',
+                'route': 'Wallet locked -> Trouble unlocking',
+                'presentationPlatform': platform.name,
+                'platformAuthenticationExecuted': false,
+                'capturePosition': 'initial viewport',
+                'protectedCalls': 0,
+                'deviceValidated': false,
+              },
+            );
+          }
           for (final title
               in android
                   ? const [
