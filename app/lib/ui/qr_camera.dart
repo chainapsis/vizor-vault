@@ -77,6 +77,7 @@ class _QrCameraState extends State<QrCamera>
   late final AnimationController _previewCover;
   int _viewEpoch = 0;
   bool _firstFrameSeen = false;
+  bool _firstFramePresented = false;
   bool _presentationClosed = false;
 
   @override
@@ -95,6 +96,7 @@ class _QrCameraState extends State<QrCamera>
     super.didChangeDependencies();
     if (_firstFrameSeen &&
         !_presentationClosed &&
+        _foreground &&
         HazeMotion.reduced(context)) {
       _previewCover.value = 0;
     }
@@ -102,11 +104,28 @@ class _QrCameraState extends State<QrCamera>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) return;
-    // Native lifecycle retirement remains authoritative. A late preview event
-    // must never reveal this presentation after it has left the foreground.
-    _presentationClosed = true;
+    if (state == AppLifecycleState.resumed) {
+      _revealFirstFrame();
+      return;
+    }
+    // Native unified capture pauses across a transient inactive interval. Keep
+    // its rendering fact, but never reveal while inactive or after background.
+    if (state != AppLifecycleState.inactive) _presentationClosed = true;
     _previewCover.value = 1;
+  }
+
+  bool get _foreground =>
+      WidgetsBinding.instance.lifecycleState == null ||
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  void _revealFirstFrame() {
+    if (!_firstFrameSeen || _presentationClosed || !_foreground) return;
+    if (_firstFramePresented || HazeMotion.reduced(context)) {
+      _previewCover.value = 0;
+    } else {
+      _previewCover.reverse();
+    }
+    _firstFramePresented = true;
   }
 
   void _created(int id) async {
@@ -115,6 +134,7 @@ class _QrCameraState extends State<QrCamera>
     final epoch = ++_viewEpoch;
     _channel = channel;
     _firstFrameSeen = false;
+    _firstFramePresented = false;
     _previewCover.value = 1;
     channel.setMethodCallHandler((call) async {
       if (!mounted) return;
@@ -124,9 +144,6 @@ class _QrCameraState extends State<QrCamera>
             _firstFrameSeen ||
             epoch != _viewEpoch ||
             !identical(_channel, channel) ||
-            (WidgetsBinding.instance.lifecycleState != null &&
-                WidgetsBinding.instance.lifecycleState !=
-                    AppLifecycleState.resumed) ||
             payload is! Map ||
             payload.length != 2 ||
             payload['version'] is! int ||
@@ -136,11 +153,7 @@ class _QrCameraState extends State<QrCamera>
           return;
         }
         _firstFrameSeen = true;
-        if (HazeMotion.reduced(context)) {
-          _previewCover.value = 0;
-        } else {
-          _previewCover.reverse();
-        }
+        _revealFirstFrame();
         return;
       }
       if (call.method != 'result') return;

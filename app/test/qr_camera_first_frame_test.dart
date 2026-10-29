@@ -179,7 +179,7 @@ void main() {
       expect(camera.opacity, 0);
     });
 
-    platformTest('$platform inactive presentation cannot be revived by event', (
+    platformTest('$platform transient inactivity preserves the same preview', (
       tester,
     ) async {
       final camera = _CameraPlatform(tester, platform);
@@ -188,6 +188,31 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(camera.opacity, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(camera.opacity, 0);
+      expect(camera.ids, hasLength(1));
+      expect(camera.results, isEmpty);
+    });
+
+    platformTest('$platform defers a current event but retires on background', (
+      tester,
+    ) async {
+      final camera = _CameraPlatform(tester, platform);
+      await camera.mount();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await camera.firstFrame();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(camera.opacity, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(camera.opacity, closeTo(.5, .01));
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(camera.opacity, 0);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pump();
       expect(camera.opacity, 1);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
