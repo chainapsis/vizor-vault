@@ -134,6 +134,7 @@ final class AppFlowUITests: XCTestCase {
     if name.contains("testCanonicalSigningRoundVotingSingle") { return "voting-single" }
     if name.contains("testCanonicalSigningRoundVotingMulti") { return "voting-multi" }
     if name.contains("testCanonicalSigningRoundOrdinaryDone") ||
+        name.contains("testSigningRoundPartialCancelRescan") ||
         name.contains("testCanonicalSigningRoundReviewBackgroundDrain") ||
         name.contains("testCanonicalSigningRoundRetainedResponseBackgroundDrain") {
       return "ordinary"
@@ -506,6 +507,9 @@ final class AppFlowUITests: XCTestCase {
     }
     if name.contains("testSharedSpendPartialCancelRescan") {
       app.launchArguments += ["--seal-unified-partial-cancel-rescan-e2e"]
+    }
+    if name.contains("testSigningRoundPartialCancelRescan") {
+      app.launchArguments += ["--seal-unified-partial-cancel-rescan-round-e2e"]
     }
     if name.contains("testUnifiedScanAddressOwnershipAndUnknownCancellation") {
       app.launchArguments += ["--seal-unified-scan-supplement"]
@@ -1198,11 +1202,19 @@ final class AppFlowUITests: XCTestCase {
   }
 
   func testSharedSpendPartialCancelRescan() throws {
+    try runPartialCancelRescan(expectedProgress: "Receiving request… 20% estimated")
+  }
+
+  func testSigningRoundPartialCancelRescan() throws {
+    try runPartialCancelRescan(expectedProgress: "Receiving request… 11% estimated")
+  }
+
+  private func runPartialCancelRescan(expectedProgress: String) throws {
     prepareCanonicalSigningRoundWallet()
 
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    waitForScreen(identifier: "vault.screen.request_scan", expectedText: "Receiving request… 20% estimated")
+    waitForScreen(identifier: "vault.screen.request_scan", expectedText: expectedProgress)
     XCTAssertTrue(element(identifier: "vault.request.cancel").isEnabled)
     tap(identifier: "vault.request.cancel")
     waitForLockedHome()

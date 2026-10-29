@@ -32,8 +32,14 @@ private enum IOSUnifiedScanE2E {
   static var supplement: Bool {
     ProcessInfo.processInfo.arguments.contains("--seal-unified-scan-supplement")
   }
-  static var partialCancelRescan: Bool {
+  static var partialCancelRescanSingle: Bool {
     ProcessInfo.processInfo.arguments.contains("--seal-unified-partial-cancel-rescan-e2e")
+  }
+  static var partialCancelRescanRound: Bool {
+    ProcessInfo.processInfo.arguments.contains("--seal-unified-partial-cancel-rescan-round-e2e")
+  }
+  static var partialCancelRescan: Bool {
+    partialCancelRescanSingle || partialCancelRescanRound
   }
   private static var prefix: String?
   private static var supplementIndex = 0
@@ -116,7 +122,7 @@ private enum IOSUnifiedScanE2E {
         let input = IOSAppE2E.beginAddress(handle, name: name)
         frames = [input.1]; address = input.0
       }
-    } else if partialCancelRescan {
+    } else if partialCancelRescanSingle {
       let url = Bundle.main.url(
         forResource: "request-frames",
         withExtension: "json",
