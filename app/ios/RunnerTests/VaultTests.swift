@@ -633,6 +633,12 @@ final class VaultTests: XCTestCase {
   private final class FirstFramePreviewLayer: AVCaptureVideoPreviewLayer {
     private var rendering = false
     override var isPreviewing: Bool { rendering }
+    // AVFoundation's KVC backing getter does not use the Swift readonly override.
+    // Keep the synthetic KVO new-value packet consistent with the public test flag.
+    override func value(forKey key: String) -> Any? {
+      if key == #keyPath(AVCaptureVideoPreviewLayer.isPreviewing) { return NSNumber(value: rendering) }
+      return super.value(forKey: key)
+    }
     func setRendering(_ value: Bool) {
       let key = #keyPath(AVCaptureVideoPreviewLayer.isPreviewing)
       willChangeValue(forKey: key); rendering = value; didChangeValue(forKey: key)
@@ -3694,13 +3700,9 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(controller.testCancelButton.isDescendant(of: controller.testScrollView))
       XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Open wallet")
       XCTAssertTrue(controller.testSubmitButton.isEnabled)
-      XCTAssertTrue(controller.testSubmitButton.superview === controller.testCancelButton.superview)
-      if let stack = controller.testSubmitButton.superview as? UIStackView {
-        XCTAssertLessThan(stack.arrangedSubviews.firstIndex(of: controller.testSubmitButton)!,
-                          stack.arrangedSubviews.firstIndex(of: controller.testCancelButton)!)
-      } else {
-        XCTFail("Passphrase actions must share the vertical stack")
-      }
+      XCTAssertTrue(controller.testCancelButton.superview === controller.view)
+      XCTAssertFalse(controller.testSubmitButton.superview === controller.testCancelButton.superview)
+      XCTAssertLessThanOrEqual(cancelRect.maxY, scroll.frame.minY - 15)
       XCTAssertGreaterThan(controller.testScrollView.contentSize.height, 0)
       controller.testSubmit()
       XCTAssertEqual(controller.testError, "Enter a passphrase.")

@@ -1329,6 +1329,12 @@ final class ScanPreviewPresentationTests: XCTestCase {
   private final class RenderingPreviewLayer: AVCaptureVideoPreviewLayer {
     private var rendering = false
     override var isPreviewing: Bool { rendering }
+    // AVFoundation's KVC backing getter does not use the Swift readonly override.
+    // Keep the synthetic KVO new-value packet consistent with the public test flag.
+    override func value(forKey key: String) -> Any? {
+      if key == #keyPath(AVCaptureVideoPreviewLayer.isPreviewing) { return NSNumber(value: rendering) }
+      return super.value(forKey: key)
+    }
     func setRendering(_ value: Bool) {
       willChangeValue(forKey: #keyPath(AVCaptureVideoPreviewLayer.isPreviewing))
       rendering = value
@@ -1368,7 +1374,13 @@ final class ScanPreviewPresentationTests: XCTestCase {
     XCTAssertTrue(preview.attach(session))
     var publications = 0
     preview.observeFirstVideoFrame(session: session) { publications += 1 }
-    DispatchQueue.global().sync { layer.setRendering(true) }
+    let observedOffMain = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      XCTAssertFalse(Thread.isMainThread)
+      layer.setRendering(true)
+      observedOffMain.signal()
+    }
+    XCTAssertEqual(observedOffMain.wait(timeout: .now() + 2), .success)
     preview.conceal()
     let drained = expectation(description: "queued rendering callback drained")
     DispatchQueue.main.async { drained.fulfill() }
