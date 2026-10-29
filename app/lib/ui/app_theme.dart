@@ -15,7 +15,7 @@ abstract final class AppColors {
   static const darkBody = Color(0xFFC2C3C3);
   static const darkSecondary = Color(0xFFA3A4A4);
   static const darkBorder = Color(0xFF2D3232);
-  static const darkControlOutline = Color(0xFF626767);
+  static const darkControlOutline = Color(0xFF858686);
   static const lightGround = Color(0xFFF7F7F7);
   static const lightBase = Color(0xFFFFFFFF);
   static const lightRaised = Color(0xFFEBEBEB);
@@ -23,7 +23,7 @@ abstract final class AppColors {
   static const lightBody = Color(0xFF4D5252);
   static const lightSecondary = Color(0xFF626767);
   static const lightBorder = Color(0xFFEBEBEB);
-  static const lightControlOutline = Color(0xFF9A9A9A);
+  static const lightControlOutline = Color(0xFF858686);
   static const positive = Color(0xFF7EC5A0);
   static const lightPositive = Color(0xFF226C52);
   static const warning = Color(0xFFD7B481);
