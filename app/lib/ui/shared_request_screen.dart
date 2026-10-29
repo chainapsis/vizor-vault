@@ -9,6 +9,7 @@ import '../data/shared_spend_service.dart';
 import '../data/spend_review.dart';
 import '../data/signer_network.dart';
 import 'action_dock.dart';
+import 'app_theme.dart';
 import 'copy/controller_copy.dart';
 import 'copy/controller_messages.dart';
 import 'copy/screen_copy.dart';
@@ -151,7 +152,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
         child: SharedScanPresentation(
           camera: receiving && !verifying
               ? _camera(id, handle)
-              : const ColoredBox(color: Colors.black),
+              : const ColoredBox(color: AppColors.darkBase),
           message: scanMessage,
           contextLabel: roundLabel,
           progress: estimate,

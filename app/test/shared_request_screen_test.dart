@@ -22,6 +22,7 @@ import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
+import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -1752,6 +1753,18 @@ void main() {
             findsNothing,
           );
           expect(find.text('Checking this request…'), findsOneWidget);
+          expect(
+            tester
+                .widget<SharedScanPresentation>(
+                  find.byType(SharedScanPresentation),
+                )
+                .camera,
+            isA<ColoredBox>().having(
+              (box) => box.color,
+              'pending camera fill',
+              const Color(0xFF232828),
+            ),
+          );
         }
         if (scene == 'scan' || scene == 'verifying') {
           final camera = tester.getRect(
@@ -1801,30 +1814,35 @@ void main() {
           expect(plate.top, greaterThanOrEqualTo(scroll.top));
           expect(plate.bottom, lessThanOrEqualTo(scroll.bottom));
         }
-        await captureDesignSurface(
-          tester,
-          boundaryKey: value.boundaryKey,
-          scenario: 'request-design-$scene',
-          viewport: viewport,
-          primaryControls: [
-            if (scene.startsWith('review'))
-              tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
-            scene == 'response' ||
-                    scene == 'preparing' ||
-                    scene == 'last-minute'
-                ? 'Done'
-                : 'Cancel',
-          ],
-          evidence: {
-            'safeAreaTop': 47,
-            'safeAreaBottom': 34,
-            'nativeAuthenticationExecuted': false,
-            'qrFixture': scene.startsWith('review')
-                ? 'none; public synthetic review model'
-                : 'frozen public native-vault response-display; one static frame repeated for control geometry only',
-            'currentPairingOrMultipartAcceptance': false,
-          },
-        );
+        if ((scene != 'scan' && scene != 'verifying') ||
+            const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
+          await captureDesignSurface(
+            tester,
+            boundaryKey: value.boundaryKey,
+            scenario: 'request-design-$scene',
+            viewport: viewport,
+            primaryControls: [
+              if (scene.startsWith('review'))
+                tester
+                    .widget<SlideToApprove>(find.byType(SlideToApprove))
+                    .label,
+              scene == 'response' ||
+                      scene == 'preparing' ||
+                      scene == 'last-minute'
+                  ? 'Done'
+                  : 'Cancel',
+            ],
+            evidence: {
+              'safeAreaTop': 47,
+              'safeAreaBottom': 34,
+              'nativeAuthenticationExecuted': false,
+              'qrFixture': scene.startsWith('review')
+                  ? 'none; public synthetic review model'
+                  : 'frozen public native-vault response-display; one static frame repeated for control geometry only',
+              'currentPairingOrMultipartAcceptance': false,
+            },
+          );
+        }
         final preparingPlate = scene == 'preparing'
             ? tester.getRect(find.byKey(const ValueKey('qr-plate-square')))
             : null;
