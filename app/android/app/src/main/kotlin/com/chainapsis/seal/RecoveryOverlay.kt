@@ -338,8 +338,11 @@ internal class AndroidRecoveryOverlay(
             }
             entryHeader = header
             addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP))
-            header.addView(NativeVizorHeader(context, heading(resources.getString(R.string.native_recovery_restore_wallet)),
+            val title = heading(resources.getString(R.string.native_recovery_restore_wallet))
+            val scrollTitle = resources.configuration.fontScale >= 1.3f
+            header.addView(NativeVizorHeader(context, if (scrollTitle) null else title,
                 makeCloseControl().also { closeControl = it }))
+            if (scrollTitle) column.addView(title, rowParams(0))
             header.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
             selectedWords = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             column
@@ -804,7 +807,12 @@ internal class AndroidRecoveryOverlay(
 
     private fun addTaskHeading(value: String): TextView {
         val label = heading(value).apply { id = R.id.vault_native_recovery_title }
-        mountHeader(label)
+        // Keep cancellation reachable while large text and the IME share a short screen.
+        // The public title scrolls with the form instead of consuming its viewport.
+        if (resources.configuration.fontScale >= 1.3f) {
+            mountHeader(null)
+            column.addView(label, rowParams(0))
+        } else mountHeader(label)
         return label
     }
 

@@ -47,6 +47,8 @@ class RecoveryInputPresentationTest {
     @Test fun invalidRestoreInputUsesDarkErrorInk() = checkPresentation(false, true)
     @Test fun invalidConfirmationInputReturnsToOrdinaryGuidanceAfterEditing() = checkPresentation(true, false)
     @Test fun invalidConfirmationInputUsesDarkErrorInk() = checkPresentation(true, true)
+    @Test fun compactConfirmationKeepsAViewportWithLargeTextKeyboardAndDock() =
+        checkPresentation(true, false, fontScale = 2f)
 
     @Test fun selectedLightInputPaletteOverridesDarkSystemWithoutLosingPrivacy() =
         checkPresentation(false, true, AppAppearance.Theme.LIGHT)
@@ -458,13 +460,15 @@ class RecoveryInputPresentationTest {
         })
     }
 
-    private fun checkPresentation(confirming: Boolean, dark: Boolean, selectedTheme: AppAppearance.Theme? = null) {
+    private fun checkPresentation(confirming: Boolean, dark: Boolean, selectedTheme: AppAppearance.Theme? = null,
+                                  fontScale: Float = 1f) {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
         val fontAssets = repositoryFontAssets()
         check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
             .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
         activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+            this.fontScale = fontScale
             uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
                 if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
         }, activity.resources.displayMetrics)
@@ -485,7 +489,17 @@ class RecoveryInputPresentationTest {
         activity.setContentView(root)
         val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
         overlay.present(root)
+        fun layout() = settle(root, if (fontScale >= 1.3f) 320 else 375, if (fontScale >= 1.3f) 568 else 812)
         try {
+            if (fontScale >= 1.3f) {
+                overlay.dispatchApplyWindowInsets(WindowInsets.Builder()
+                    .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 24))
+                    .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 260)).build())
+                layout()
+                val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
+                assertTrue("The input form must retain a usable viewport", scroll.height >= 48)
+                assertTrue(overlay.findViewById<View>(R.id.vault_native_recovery_close).isShown)
+            }
             val input = descendants(overlay).filterIsInstance<EditText>().single()
             assertEquals(if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO,
                 activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
@@ -499,7 +513,7 @@ class RecoveryInputPresentationTest {
                 (input.parent as ViewGroup).indexOfChild(input))
             assertNoInputTimer(overlay)
             if (confirming) {
-                settle(root) // NativeSecretWordGrid mounts its cells on the first measured width.
+                layout() // NativeSecretWordGrid mounts its cells on the first measured width.
                 val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
                 assertEquals(3, cells.size)
                 cells.forEach {
@@ -516,7 +530,7 @@ class RecoveryInputPresentationTest {
             val ordinal = initialTitle.text.toString()
             input.setText("zzzzzzzz")
             input.onEditorAction(EditorInfo.IME_ACTION_NEXT)
-            settle(root)
+            layout()
             assertEquals(ordinal, initialTitle.text.toString())
             val message = descendants(overlay).filterIsInstance<TextView>().single { it.text == errorCopy }
             assertEquals(View.VISIBLE, message.parent.let { it as View }.visibility)
@@ -534,13 +548,13 @@ class RecoveryInputPresentationTest {
             assertEquals(errorCopy, message.createAccessibilityNodeInfo().text.toString())
 
             input.setText("aa")
-            settle(root)
+            layout()
             assertEquals(View.GONE, row.visibility)
             assertEquals(ordinal, initialTitle.text.toString())
             assertPrivateInput(input)
             input.setText(native.dictionaryWords.first())
             input.onEditorAction(EditorInfo.IME_ACTION_NEXT)
-            settle(root)
+            layout()
             assertEquals(View.GONE, row.visibility)
             assertEquals(1, if (confirming) session.answerCount else session.selectedCount)
             assertEquals(0, native.restores)

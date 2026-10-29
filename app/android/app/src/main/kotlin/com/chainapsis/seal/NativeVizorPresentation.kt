@@ -156,9 +156,13 @@ internal fun nativeVizorPrivacyCover(context: Context) = FrameLayout(context).ap
 internal fun addNativeVizorCoverMark(cover: FrameLayout) {
     val size = (88 * cover.resources.displayMetrics.density).toInt()
     cover.addView(object : ImageView(cover.context) {
+        private val tileClip = Path()
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            // The approved launcher export has a186px seal tile centered in432px
+            val radius = 20 * resources.displayMetrics.density
+            tileClip.reset()
+            tileClip.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radius, radius, Path.Direction.CW)
+            // The approved launcher export has a 186px seal tile centered in 432px
             // transparent padding. Crop only that padding at draw time.
             val image = drawable ?: return
             val scale = w / (image.intrinsicWidth * (186f / 432f))
@@ -166,6 +170,13 @@ internal fun addNativeVizorCoverMark(cover: FrameLayout) {
                 setScale(scale, scale)
                 postTranslate((w - image.intrinsicWidth * scale) / 2, (h - image.intrinsicHeight * scale) / 2)
             }
+        }
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val saved = canvas.save()
+            // Keep the public tile identical in hardware and native View.draw captures.
+            canvas.clipPath(tileClip)
+            super.onDraw(canvas)
+            canvas.restoreToCount(saved)
         }
     }.apply {
         isSaveEnabled = false
