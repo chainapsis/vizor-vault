@@ -28,6 +28,8 @@ colors:
   dark-warning: "#D7B481"
   light-destructive: "#963E49"
   dark-destructive: "#ED9FA7"
+  light-plum-foreground: "#772E89"
+  dark-plum-foreground: "#C48AD4"
 typography:
   brand-display: Young Serif
   task-display: Young Serif
@@ -52,13 +54,15 @@ This system is based on the existing Flutter screens and state contracts. Its ad
 Typography follows the approved Vizor visual language: locally bundled Young Serif for serif roles throughout the app, including the Welcome headline, task headings, headline amounts and status titles, with Geist and Geist Mono retained for reading and verified values. Welcome uses its approved two-line identity and subtitle over the full-screen draft illustration. These visual rules do not rename Haze components or change native surfaces, custody or authentication.
 
 - **Brand display:** Welcome shows **Vizor Vault** in Young Serif Regular44/48 and **Your Zcash, under seal.** in Geist18/26, with no additional headline or paragraph. These replace Privacy by default and its old line break. Welcome buttons use Young Serif19; ordinary task headings and amounts retain their shared roles below.
-- **Task headings:** Young Serif regular 24/28, centered; section and supporting headings retain Geist. Operational Home stays calm and does not repeat the Welcome headline or large scene.
+- **Task headings:** Young Serif regular 24/28, centered, with lining figures; section and supporting headings retain Geist. Operational Home stays calm and does not repeat the Welcome headline or large scene.
 - **Reading and controls:** Geist regular 16/24 for instructions and 14/20 for support, with medium 16 action labels. Headline amounts use Young Serif regular 32/38. Supporting monetary values use Geist Mono 14; all monetary rendering preserves exact integer-zatoshi facts and tabular figures where supported.
 - **Verified values:** Geist Mono, LTR for addresses and identifiers; primary full addresses use 15/24 and supporting identifiers retain 13/1.6. Full values wrap; never ellipsize a value the user must verify.
-- **Status display:** Young Serif regular 28/32 for status, warning and error titles, with a separate status mark and cause. It scales with text; a title never supplies evidence of a completed native operation.
+- **Status display:** Young Serif regular 28/32 with lining figures for status, warning and error titles, with a separate status mark and cause. It scales with text; a title never supplies evidence of a completed native operation.
 - **Lockup:** existing wordmarks outside Welcome retain Geist and the semantics label "Vizor Vault"; fixed logo sizes do not follow text scaling. Welcome instead uses its live Young Serif44/48 title, without inventing a new icon or ronin mark. Reading text follows the platform scale.
 
 Review headlines trim only insignificant fractional zeros from integer zatoshis, with **You send** above the serif amount and ZEC on its baseline. Preserve the selected text scale and complete numeric value when wrapping; never round or clip digits. Supporting amounts render all eight decimal places: insignificant trailing fractional zeros use the dedicated zero colour and significant digits remain primary. Never round a tiny amount. Semantics expose the complete canonical value without padding. Addresses show only a known human-readable address prefix separately, then four-character groups in alternating primary and secondary tones; transparent Base58 prefixes remain in the first group. Lines break between groups and semantics read the unspaced value. Hashes, digests and heights remain complete. Names that read as one unit, such as Account 0 and Zcash testnet, keep their identity readable at large text. The review's **From** alias alone may use two lines and ellipsis; its full local name and Account 0 remain in Transaction details. This exception never applies to an address or amount.
+
+All shared Young Serif title, status and amount roles use lining figures, including the Welcome title, so the digit 0 remains distinct from a lowercase o. Exact values and other font features stay unchanged.
 
 All text except the lockup scales with the platform preference. Young Serif, Geist and Geist Mono are locally bundled with their licenses; no runtime font download. The global serif choice does not approve a new application icon. Artwork and Welcome-specific type follow the composition below.
 
@@ -69,6 +73,8 @@ Use the semantic color roles above through the shared Flutter theme. Light appea
 Verify normal-text contrast at4.5:1 and large text/control edges at3:1 in the actual role pairs. Focus uses a clear heading-color ring outside the control rather than a barely visible tint. Disabled, pressed, focused and loading states must differ without moving the layout. Loading never implies authentication or successful signing.
 
 Control outlines use **#858686 in both themes**, through `lightControlOutline` and `darkControlOutline`. Enabled outlined buttons and off-switch track outlines/thumbs keep their existing token path and the3:1 edge-contrast requirement against the selected ground. Decorative dividers keep their separate low-contrast role. Welcome’s Restore wallet cream/45%-alpha/1.5-point exception is unchanged.
+
+Plum foreground text and marks use **#772E89 in light** and **#C48AD4 in dark**, through the shared `plumForeground` role. Apply it to destructive Settings/Recovery row labels, remaining-request cancellation text and the removal mark. General error/warning roles stay separate. **Slide to remove keeps #772E89 fill in both themes.**
 
 Use flat grouped surfaces, thin tonal rules and quiet address wells. Routine UI has no blurred backdrop, floating-card stack or ornamental brush border; only Welcome's full scene and Home's contained ready-card illustration use the approved artwork. QR plates remain pure white with square black modules and the established quiet zone in both appearances.
 

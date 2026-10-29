@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/account_display_name.dart';
 import 'app_controller.dart';
+import 'app_theme.dart';
 import 'action_dock.dart';
 import 'copy/app_copy.dart';
 import 'copy/app_messages.dart';
@@ -85,10 +86,10 @@ class _RetirementScreenState extends State<RetirementScreen> {
                         shape: BoxShape.circle,
                         color: Theme.of(context).colorScheme.surface,
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.delete_outline,
                         size: 28,
-                        color: Color(0xFF772E89),
+                        color: context.plumForeground,
                       ),
                     ),
                   ),

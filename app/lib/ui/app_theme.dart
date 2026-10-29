@@ -28,6 +28,8 @@ abstract final class AppColors {
   static const lightPositive = Color(0xFF226C52);
   static const warning = Color(0xFFD7B481);
   static const lightWarning = Color(0xFF825B29);
+  static const lightPlumForeground = Color(0xFF772E89);
+  static const darkPlumForeground = Color(0xFFC48AD4);
   static const destructive = Color(0xFFED9FA7);
   static const lightDestructive = Color(0xFF963E49);
 }
@@ -285,6 +287,9 @@ extension AppThemeContext on BuildContext {
       : AppColors.lightSecondary;
   Color get insignificantZero => const Color(0xFF858686);
   Color get positiveMark => Theme.of(this).colorScheme.tertiary;
+  Color get plumForeground => Theme.of(this).brightness == Brightness.dark
+      ? AppColors.darkPlumForeground
+      : AppColors.lightPlumForeground;
   Color get warningMark => Theme.of(this).brightness == Brightness.dark
       ? AppColors.warning
       : AppColors.lightWarning;

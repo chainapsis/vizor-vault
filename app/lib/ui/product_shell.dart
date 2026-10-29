@@ -211,7 +211,7 @@ class _ProductShellState extends State<ProductShell> {
                   identifier: VaultSemanticIds.requestCancelRemaining,
                   child: TextButton(
                     style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFF772E89),
+                      foregroundColor: context.plumForeground,
                     ),
                     child: const Text(
                       ShellCopy.cancelRemainingRequestsContinuation,

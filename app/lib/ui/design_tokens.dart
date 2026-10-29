@@ -87,12 +87,14 @@ abstract final class HazeType {
     fontFamily: brandFamily,
     fontSize: 56,
     fontWeight: FontWeight.w400,
+    fontFeatures: [FontFeature.liningFigures()],
     height: 1.08,
   );
   static const task = TextStyle(
     fontFamily: brandFamily,
     fontSize: 24,
     fontWeight: FontWeight.w400,
+    fontFeatures: [FontFeature.liningFigures()],
     height: 28 / 24,
     letterSpacing: -.4,
   );
@@ -114,6 +116,7 @@ abstract final class HazeType {
     fontFamily: brandFamily,
     fontSize: 28,
     fontWeight: FontWeight.w400,
+    fontFeatures: [FontFeature.liningFigures()],
     height: 32 / 28,
   );
   static const action = TextStyle(

@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/retirement_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/retirement_screen.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
@@ -31,6 +33,56 @@ void main() {
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     await Future.wait([geist.load(), icons.load()]);
   });
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'plum removal mark keeps the fixed slide fill in ${brightness.name}',
+      (t) async {
+        final signer = VaultController(CustodyObservationNative());
+        final app = AppController(
+          signer,
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: 'android-strongbox',
+          ),
+          passphraseService: PassphraseFake(),
+          retirementService: RecordingRetirementService(),
+        );
+        addTearDown(() {
+          app.dispose();
+          signer.dispose();
+        });
+        await app.refreshInventory();
+        app.openRetirement();
+        expect(app.stage, AppStage.retirement);
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: RetirementScreen(
+              controller: app,
+              accountName: AccountDisplayName.defaultAccount0,
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(
+          t.widget<Icon>(find.byIcon(Icons.delete_outline)).color,
+          brightness == Brightness.dark
+              ? const Color(0xFFC48AD4)
+              : const Color(0xFF772E89),
+        );
+        final track = t.widget<DecoratedBox>(
+          find.byKey(const ValueKey('slide-to-approve-control')),
+        );
+        expect(
+          (track.decoration as BoxDecoration).color,
+          const Color(0xFF772E89),
+        );
+        expect(find.text('Remove this wallet?'), findsOneWidget);
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
+
   for (final brightness in Brightness.values) {
     for (final compact in [false, true]) {
       testWidgets(

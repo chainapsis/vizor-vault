@@ -496,7 +496,7 @@ class HazeSettingsRow extends StatelessWidget {
                 label,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: destructive
-                      ? const Color(0xFF772E89)
+                      ? context.plumForeground
                       : onTap == null && showChevron == false
                       ? context.secondaryText
                       : null,

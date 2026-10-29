@@ -14,6 +14,29 @@ double contrast(Color a, Color b) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('shared serif titles and status digits use lining figures', () {
+    for (final role in [
+      HazeType.brand,
+      HazeType.task,
+      HazeType.status,
+      HazeType.amount,
+    ]) {
+      expect(role.fontFamily, 'Young Serif');
+      expect(role.fontFeatures, contains(const FontFeature.liningFigures()));
+    }
+    for (final brightness in Brightness.values) {
+      final theme = buildAppTheme(brightness);
+      expect(
+        theme.textTheme.headlineMedium!.fontFeatures,
+        contains(const FontFeature.liningFigures()),
+      );
+      expect(
+        theme.textTheme.titleLarge!.fontFeatures,
+        contains(const FontFeature.liningFigures()),
+      );
+    }
+  });
+
   for (final brightness in Brightness.values) {
     test('$brightness reading and primary actions meet text contrast', () {
       final theme = buildAppTheme(brightness);

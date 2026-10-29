@@ -572,7 +572,7 @@ void main() {
       await app.refreshInventory();
       await tester.pumpWidget(
         MaterialApp(
-          theme: buildAppTheme(Brightness.light),
+          theme: buildAppTheme(Brightness.dark),
           home: ProductShell(
             controller: app,
             cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
@@ -593,6 +593,15 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();
       expect(find.text('Cancel remaining requests?'), findsOneWidget);
+      final cancel = find.descendant(
+        of: vaultControl(VaultSemanticIds.requestCancelRemaining),
+        matching: find.byType(TextButton),
+      );
+      expect(
+        tester.widget<TextButton>(cancel).style!.foregroundColor!.resolve({}),
+        const Color(0xFFC48AD4),
+      );
+
       await tester.tap(vaultControl(VaultSemanticIds.requestKeepSigning));
       await tester.pumpAndSettle();
       expect(app.stage, AppStage.requestReview);

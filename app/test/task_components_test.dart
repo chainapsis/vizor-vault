@@ -13,6 +13,49 @@ import 'support/design_capture.dart';
 void main() {
   setUpAll(loadCaptureFonts);
 
+  for (final brightness in Brightness.values) {
+    testWidgets('$brightness plum destructive row keeps readable foreground', (
+      t,
+    ) async {
+      final expected = brightness == Brightness.dark
+          ? const Color(0xFFC48AD4)
+          : const Color(0xFF772E89);
+      var taps = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(brightness),
+          home: Scaffold(
+            body: HazeSettingsRow(
+              label: 'Remove wallet from this phone',
+              destructive: true,
+              onTap: () => taps++,
+            ),
+          ),
+        ),
+      );
+      final label = find.text('Remove wallet from this phone');
+      expect(t.widget<Text>(label).style!.color, expected);
+      final context = t.element(label);
+      expect(context.plumForeground, expected);
+      final theme = Theme.of(context);
+      for (final background in [
+        theme.scaffoldBackgroundColor,
+        theme.colorScheme.surface,
+        theme.colorScheme.surfaceContainerHighest,
+      ]) {
+        final a = expected.computeLuminance(),
+            b = background.computeLuminance();
+        expect(
+          ((a > b ? a : b) + .05) / ((a > b ? b : a) + .05),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
+      await t.tap(label);
+      expect(taps, 1);
+      expect(t.takeException(), isNull);
+    });
+  }
+
   testWidgets('image-only settings value remains available to accessibility', (
     t,
   ) async {
