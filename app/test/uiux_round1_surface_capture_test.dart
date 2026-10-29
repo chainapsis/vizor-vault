@@ -44,7 +44,6 @@ import 'package:vault/ui/connection_state_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/uiux_round1_capture.dart';
-import 'support/design_capture.dart' show precacheVisibleImages;
 import 'support/linked_tex_fixtures.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/phrase_fakes.dart';
@@ -1319,6 +1318,7 @@ void main() {
           },
           viewport,
           (boundary) async {
+            await _selectCatalogNetwork(scenario == 'voting' ? 2 : 1);
             late final RecordingSharedSpendService service;
             service = RecordingSharedSpendService(
               canonicalRound: true,
