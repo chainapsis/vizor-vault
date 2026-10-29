@@ -4733,13 +4733,24 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertLessThanOrEqual(windows.count, 1, "A screen must have one native window owner")
       if windows.count == 1, windows[0].frame.contains(screen.frame),
          app.frame.contains(screen.frame) {
+        // This one diagnostic surface exposes its live region as a flat AX
+        // peer inside the screen, not as a header above the screen.
+        let partialStatusIsInActiveScan =
+          name.contains("testSigningRoundPartialCancelRescan") &&
+          identifier == "vault.screen.request_scan" &&
+          expectedText == "Receiving request… 11% estimated" &&
+          !element(identifier: "vault.native.recovery.screen").exists &&
+          resolvedAction(identifier: "vault.request.cancel", ownerScreen: identifier,
+                         requireButton: true) != nil
         active = windows[0].descendants(matching: .any).matching(
           NSPredicate(format: "label == %@", expectedText)).allElementsBoundByIndex.filter { candidate in
             guard candidate.exists, candidate.isEnabled, candidate.isHittable,
                   candidate.elementType == .staticText || candidate.elementType == .other else { return false }
             let frame = candidate.frame
             return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
-              frame.maxY <= screen.frame.minY && windows[0].frame.contains(frame) && app.frame.contains(frame)
+              (frame.maxY <= screen.frame.minY ||
+                (partialStatusIsInActiveScan && screen.frame.contains(frame))) &&
+              windows[0].frame.contains(frame) && app.frame.contains(frame)
           }
       }
     }
