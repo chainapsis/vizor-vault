@@ -83,11 +83,17 @@ class HazeStatusPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final content = <Widget>[
-      HazeStatusBlock(
-        icon: icon,
-        title: title,
-        body: message,
-        liveRegion: true,
+      Align(
+        alignment: Alignment.center,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 310),
+          child: HazeStatusBlock(
+            icon: icon,
+            title: title,
+            body: message,
+            liveRegion: true,
+          ),
+        ),
       ),
       const SizedBox(height: HazeSpacing.lg),
       if (supplement != null) ...[

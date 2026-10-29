@@ -186,11 +186,16 @@ void main() {
             icon: Icons.lock_outline,
             title: 'Your wallet could not be opened',
             message: 'Unlock this phone and try again.',
-            primary: HazeButton(label: 'Unlock wallet', onPressed: () {}),
+            primary: HazeButton(
+              label: 'Unlock wallet',
+              semanticsIdentifier: VaultSemanticIds.settingsRecheck,
+              onPressed: () => approved++,
+            ),
             secondary: HazeButton(
               label: 'Trouble unlocking?',
               kind: HazeButtonKind.secondary,
-              onPressed: () {},
+              semanticsIdentifier: VaultSemanticIds.recoverySteps,
+              onPressed: () => cancelled++,
             ),
             supportDetails: const Text('Fixed public test diagnostic'),
           ),
@@ -270,10 +275,13 @@ void main() {
         expect(approved, 0);
         expect(cancelled, 0);
         if (scene == 'status') {
-          expect(
-            tester.getTopLeft(find.byType(HazeStatusBlock)).dy,
-            lessThanOrEqualTo(viewport.size.height * 0.2),
-          );
+          final heading = tester.getRect(find.byType(HazeStatusBlock));
+          final panel = tester.getRect(find.byType(HazeStatusPanel));
+          expect(heading.width, lessThanOrEqualTo(310));
+          expect(heading.center.dx, closeTo(panel.center.dx, 1));
+          expect(heading.top, lessThanOrEqualTo(viewport.size.height * 0.2));
+          expect(find.text('Unlock this phone and try again.'), findsOneWidget);
+          expect(find.text('Fixed public test diagnostic'), findsNothing);
         }
         if (scene == 'decision') {
           final dock = find.byType(ReviewApprovalDock);
@@ -286,16 +294,48 @@ void main() {
             const Size(48, 48),
           );
         }
-        await captureDesignSurface(
-          tester,
-          boundaryKey: boundary,
-          scenario: 'foundation-$scene',
-          viewport: viewport,
-          primaryControls: scene == 'decision' ? ['Slide to show QR'] : [],
-          evidence: const {
-            'scope': 'shared components only; not screen acceptance',
-          },
-        );
+        if (scene != 'status' ||
+            const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'foundation-$scene',
+            viewport: viewport,
+            primaryControls: scene == 'decision' ? ['Slide to show QR'] : [],
+            evidence: const {
+              'scope': 'shared components only; not screen acceptance',
+            },
+          );
+        }
+        if (scene == 'status') {
+          for (final identifier in [
+            VaultSemanticIds.settingsRecheck,
+            VaultSemanticIds.recoverySteps,
+          ]) {
+            await tester.scrollUntilVisible(vaultControl(identifier), 120);
+            await tester.pumpAndSettle();
+            await tester.tap(vaultControl(identifier));
+          }
+          expect(approved, 1);
+          expect(cancelled, 1);
+          await tester.scrollUntilVisible(
+            vaultControl(VaultSemanticIds.reviewSupportDetails),
+            120,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
+          await tester.pumpAndSettle();
+          expect(find.text('Fixed public test diagnostic'), findsOneWidget);
+          await tester.tap(
+            find.descendant(
+              of: find.byType(BottomSheet),
+              matching: vaultControl(VaultSemanticIds.actionClose),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Fixed public test diagnostic'), findsNothing);
+          expect(tester.takeException(), isNull);
+        }
       });
     }
   }
@@ -307,6 +347,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    const primary = HazeButton(
+      label: 'Unlock wallet',
+      semanticsIdentifier: VaultSemanticIds.settingsRecheck,
+      onPressed: null,
+    );
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
@@ -316,7 +361,7 @@ void main() {
               icon: Icons.lock_outline,
               title: 'Unlock your wallet',
               message: 'Use this phone’s screen lock.',
-              primary: HazeButton(label: 'Unlock wallet', onPressed: () {}),
+              primary: primary,
             ),
           ),
         ),
@@ -328,6 +373,12 @@ void main() {
       greaterThan(112),
     );
     expect(tester.getRect(find.byType(HazeButton)).bottom, lessThan(560));
+    expect(tester.widget<HazeButton>(find.byType(HazeButton)), same(primary));
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNull,
+    );
+    expect(vaultControl(VaultSemanticIds.settingsRecheck), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
