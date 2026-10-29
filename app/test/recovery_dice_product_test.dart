@@ -4,6 +4,7 @@ import 'package:vault/data/recovery_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -42,14 +43,15 @@ void main() {
     app.inspectProtection();
     await app.runCapabilityProbe();
     expect(app.canAttemptRecovery, isTrue);
+    final materialApp = MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: buildAppTheme(viewport?.brightness ?? Brightness.light),
+      home: ProtectionScreen(controller: app, setupMode: mode),
+    );
     await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(viewport?.brightness ?? Brightness.light),
-        home: RepaintBoundary(
-          key: captureKey,
-          child: ProtectionScreen(controller: app, setupMode: mode),
-        ),
-      ),
+      captureKey == null
+          ? materialApp
+          : RepaintBoundary(key: captureKey, child: materialApp),
     );
     await tester.pumpAndSettle();
     return (app, recovery);
@@ -70,6 +72,27 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.setupOtherOptions));
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
+      final rows = tester
+          .widgetList<HazeSettingsRow>(
+            find.descendant(
+              of: find.byType(BottomSheet),
+              matching: find.byType(HazeSettingsRow),
+            ),
+          )
+          .toList(growable: false);
+      expect(rows.map((row) => row.label), [
+        'Restore wallet',
+        'Create with physical dice',
+      ]);
+      expect(rows.every((row) => row.showChevron == true), isTrue);
+      expect(rows.every((row) => row.onTap != null), isTrue);
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(Divider),
+        ),
+        findsOneWidget,
+      );
       await tester.scrollUntilVisible(
         find.text('Create with physical dice').hitTestable(),
         180,
@@ -120,10 +143,12 @@ void main() {
       await captureDesignSurface(
         tester,
         boundaryKey: key,
-        scenario: 'dice-create-secondary-entry-v2',
+        scenario: 'sheet-other-options',
         viewport: viewport,
-        primaryControls: ['Create wallet'],
+        primaryControls: ['Restore wallet', 'Create with physical dice'],
         evidence: {
+          'surface': 'existing floating details sheet',
+          'publicSyntheticFixture': true,
           'secretFieldsInDart': false,
           'nativeSelectorOnly': 'createDice',
         },

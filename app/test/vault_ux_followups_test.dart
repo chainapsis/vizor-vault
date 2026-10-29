@@ -10,11 +10,13 @@ import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/native_support_diagnostic.dart';
 import 'package:vault/data/retirement_service.dart';
+import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/request_controller.dart';
+import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
@@ -79,6 +81,18 @@ final class _FailingApplicationSettings implements ApplicationSettingsService {
     calls++;
     throw const NativeFailure('application_settings_unavailable');
   }
+}
+
+final class _CaptureNetwork implements NetworkService {
+  @override
+  Future<RuntimeNetworkState> refresh() async => RuntimeNetworkState(
+    network: signerNetworkState.network,
+    epoch: signerNetworkState.epoch + 1,
+  );
+
+  @override
+  Future<RuntimeNetworkState> switchTo(int target) async =>
+      throw const NativeFailure('vault_expired');
 }
 
 Map<String, dynamic> _migrationReview() {
@@ -253,7 +267,7 @@ void main() {
         passphraseService: PassphraseFake(),
         vaultService: vault,
         retirementService: retirement,
-        networkService: RemovalNetworkService(),
+        networkService: _CaptureNetwork(),
         sharedSpendService: shared,
         requestCameraService: _Camera(),
         waitForHiddenFrame: () async {},
@@ -380,6 +394,31 @@ void main() {
       await capture('protection', ['Protection details']);
       await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();
+      final originalNetwork = signerNetworkState.network;
+      final networkToggle = find.byKey(const ValueKey('testnet-switch'));
+      await tester.scrollUntilVisible(networkToggle, 160);
+      await Scrollable.ensureVisible(
+        tester.element(networkToggle),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
+      final toggle = find.descendant(
+        of: networkToggle,
+        matching: find.byType(HazeSettingsToggle),
+      );
+      await tester.ensureVisible(toggle);
+      expect(toggle.hitTestable(), findsOneWidget);
+      await tester.tap(toggle.hitTestable());
+      await tester.pumpAndSettle();
+      expect(app.networkFailure, isNotNull);
+      await tester.scrollUntilVisible(find.text('Details for support'), 160);
+      await tester.tap(find.text('Details for support').hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text('Network switch'), findsOneWidget);
+      await capture('network-switch-details', ['Network switch']);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      await tester.pumpAndSettle();
+      expect(signerNetworkState.network, originalNetwork);
       await tester.tap(vaultControl(VaultSemanticIds.actionBack));
       await tester.pumpAndSettle();
       app.openRetirement();

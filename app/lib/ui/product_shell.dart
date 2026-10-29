@@ -652,11 +652,14 @@ class ProtectionScreen extends StatelessWidget {
           HazeSettingsRow(
             label: ShellCopy.restoreWallet,
             semanticsIdentifier: VaultSemanticIds.setupRestore,
+            showChevron: true,
             onTap: () => Navigator.of(context).pop(RecoveryMode.restore),
           ),
+          const Divider(height: 1),
           HazeSettingsRow(
             label: ShellCopy.createWithPhysicalDice,
             semanticsIdentifier: VaultSemanticIds.setupCreateWithDice,
+            showChevron: true,
             onTap: () => Navigator.of(context).pop(RecoveryMode.createDice),
           ),
         ],
