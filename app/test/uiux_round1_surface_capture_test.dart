@@ -653,15 +653,20 @@ void main() {
         });
         return _frame(viewport, boundary, ProductShell(controller: app));
       }, settle: false);
-      await capture(
-        'first-run-welcome',
-        viewport,
-        (boundary) async => _frame(
-          viewport,
-          boundary,
-          WelcomeScreen(onCreate: () {}, onRestore: () {}),
-        ),
-      );
+      await capture('first-run-welcome', viewport, (boundary) async {
+        final signer = VaultController(CustodyObservationNative());
+        final app = AppController(
+          signer,
+          passphraseService: PassphraseFake(),
+          vaultService: MemoryVaultService(state: VaultState.empty),
+        );
+        await app.refreshInventory();
+        addTearDown(() {
+          app.dispose();
+          signer.dispose();
+        });
+        return _frame(viewport, boundary, ProductShell(controller: app));
+      });
       await capture('storage-preparation', viewport, (boundary) async {
         final signer = VaultController(CustodyObservationNative());
         final app = AppController(
@@ -1448,10 +1453,8 @@ void main() {
         expect(
           rendered[id]!.keys.where((key) => key != 'details_sheets').toSet(),
           {
-            '375x812-light',
-            '375x812-dark',
-            '320x740-200-light',
-            '320x740-200-dark',
+            for (final viewport in [..._phoneViewports, ..._denseViewports])
+              viewport.name,
           },
           reason: id,
         );
@@ -1468,9 +1471,6 @@ void main() {
       String note, {
       String? renderId,
     }) {
-      if (_captureFilter.isNotEmpty && !rendered.containsKey(renderId ?? id)) {
-        return {'excluded': true};
-      }
       final files = rendered[renderId ?? id]!;
       final entry = _entry(
         flow: flow,
@@ -2374,13 +2374,6 @@ void main() {
       ),
     ];
 
-    if (_captureFilter.isNotEmpty) {
-      entries.removeWhere(
-        (entry) =>
-            entry['excluded'] == true ||
-            !_captureFilter.contains(entry['screen_id']),
-      );
-    }
     final counts = <String, Map<String, int>>{};
     for (final entry in entries) {
       final flow = entry['flow']! as String;
@@ -2421,14 +2414,7 @@ void main() {
     });
     output.createSync(recursive: true);
     File('${output.path}/manifest.json').writeAsStringSync('$manifest\n');
-    if (_captureFilter.isEmpty) {
-      expect(entries.map((entry) => entry['flow']).toSet(), hasLength(13));
-    } else {
-      expect(
-        entries.map((entry) => entry['screen_id']).toSet(),
-        _captureFilter,
-      );
-    }
+    expect(entries.map((entry) => entry['flow']).toSet(), hasLength(13));
     expect(
       entries.every(
         (entry) =>
