@@ -125,8 +125,13 @@ class _RevealConsentState extends State<RevealConsent> {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: Theme.of(context).colorScheme.surface,
+                border: Border.all(color: Theme.of(context).dividerColor),
               ),
-              child: const Icon(Icons.key_outlined, size: 28),
+              child: Icon(
+                Icons.key_outlined,
+                size: 28,
+                color: Theme.of(context).colorScheme.secondary,
+              ),
             ),
           ),
           const SizedBox(height: 24),
