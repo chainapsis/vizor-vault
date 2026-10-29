@@ -62,6 +62,7 @@ abstract final class ScreenCopy {
   static const saplingAddress = 'Sapling address';
   static String intentTo(String type) => 'To · $type';
   static String intentMemo(int index) => 'Memo $index';
+  static String toRecipientCount(int count) => 'To $count recipients';
 
   static const replaceUnavailableProfileMetadata =
       'Your profile image could not be loaded. Choose a new image and save, or close and try again later.';

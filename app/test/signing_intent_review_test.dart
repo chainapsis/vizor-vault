@@ -10,6 +10,8 @@ import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/signing_intent_review.dart';
 import 'package:vault/ui/spend_review_body.dart';
+import 'package:vault/ui/verified_value_flow.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
@@ -18,6 +20,98 @@ import 'support/shared_spend_fixture_service.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  for (final scale in [1.0, 2.0]) {
+    testWidgets(
+      'recipient cards keep all frozen addresses amounts and memos $scale',
+      (t) async {
+        configureCaptureViewport(t, (
+          name: 'recipients',
+          size: scale == 1 ? const Size(390, 844) : const Size(320, 740),
+          textScale: scale,
+          brightness: Brightness.light,
+        ), safeArea: true);
+        final semantics = t.ensureSemantics();
+        try {
+          final review = spendReviewFixture('many-recipients');
+          await t.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              home: Scaffold(
+                body: SafeArea(
+                  child: SingleChildScrollView(
+                    child: SigningIntentReview(
+                      amountZat: review.externalPaymentZat,
+                      action: ScreenCopy.youSend,
+                      accountName: AccountDisplayName.defaultAccount0,
+                      review: review,
+                      detailsContent: SpendReviewBody(review: review),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final last = find.byKey(
+            ValueKey('verified-recipient-card-${review.payments.length - 1}'),
+          );
+          expect(
+            find.byType(VerifiedRecipient),
+            findsNWidgets(review.payments.length),
+          );
+          for (final (i, output) in review.payments.indexed) {
+            final card = find.byKey(ValueKey('verified-recipient-card-$i'));
+            expect(
+              find.bySemanticsIdentifier(
+                VaultSemanticIds.reviewOutputSummary(i),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.bySemanticsIdentifier(VaultSemanticIds.reviewOutputPool(i)),
+              findsOneWidget,
+            );
+
+            expect(
+              find.descendant(
+                of: card,
+                matching: find.byWidgetPredicate(
+                  (w) => w is HazeChunkedValue && w.value == output.address,
+                ),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: card,
+                matching: find.byWidgetPredicate(
+                  (w) => w is HazeAmountText && w.amount == output.amountZat,
+                ),
+              ),
+              findsOneWidget,
+            );
+            if (output.memo?.decodedText case final memo?) {
+              expect(
+                find.descendant(of: card, matching: find.text(memo)),
+                findsOneWidget,
+              );
+            }
+          }
+          expect(
+            t.getRect(last).bottom,
+            lessThan(t.getRect(find.text(ScreenCopy.networkFee)).top),
+          );
+          expect(find.text('Memo 1'), findsNothing);
+          expect(
+            find.bySemanticsIdentifier(VaultSemanticIds.reviewApprove),
+            findsNothing,
+          );
+          expect(t.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  }
   testWidgets(
     'voting presents the frozen delegation and its snapshot provenance',
     (tester) async {

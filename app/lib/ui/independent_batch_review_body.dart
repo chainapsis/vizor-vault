@@ -39,6 +39,32 @@ class IndependentBatchReviewBody extends StatelessWidget {
         style: Theme.of(context).textTheme.titleMedium,
       ),
       const SizedBox(height: HazeSpacing.sm),
+      for (final (index, item) in review.items.indexed) ...[
+        VerifiedRecipient(
+          key: ValueKey('independent-batch-recipient-$index'),
+          output: VerifiedValueOutput(
+            ownership: VerifiedOutputOwnership.recipient,
+            amountZat: item.recipientZat,
+            poolLabel: _poolLabel(item.pool),
+            address: item.external['address'] as String,
+            memo:
+                item.memoText == null &&
+                    item.external['memo_kind'] != 'arbitrary'
+                ? null
+                : VerifiedMemoFacts(
+                    displayText: item.memoText ?? ScreenCopy.memoDataDetails,
+                    rawHex: item.memoHex,
+                  ),
+          ),
+          index: index,
+          semanticIndex: index,
+          count: review.items.length,
+          compact: !showSigningAccount,
+          showAmountAndPool: true,
+          asCard: true,
+        ),
+        const SizedBox(height: HazeSpacing.md),
+      ],
       HazeFactRow(
         label: ScreenCopy.networkFee,
         valueChild: HazeAmountText(review.totalFeeZat, style: HazeType.value),
@@ -48,29 +74,6 @@ class IndependentBatchReviewBody extends StatelessWidget {
         valueChild: HazeAmountText(review.totalDebitZat, style: HazeType.value),
       ),
       const SizedBox(height: HazeSpacing.lg),
-      for (final (index, item) in review.items.indexed) ...[
-        VerifiedRecipient(
-          key: ValueKey('independent-batch-recipient-$index'),
-          output: VerifiedValueOutput(
-            ownership: VerifiedOutputOwnership.recipient,
-            amountZat: item.recipientZat,
-            poolLabel: _poolLabel(item.pool),
-            address: item.external['address'] as String,
-            memo: item.memoText == null
-                ? null
-                : VerifiedMemoFacts(
-                    displayText: item.memoText!,
-                    rawHex: item.memoHex,
-                  ),
-          ),
-          index: index,
-          semanticIndex: index,
-          count: review.items.length,
-          compact: !showSigningAccount,
-          showAmountAndPool: true,
-        ),
-        const SizedBox(height: HazeSpacing.md),
-      ],
       HazeDetailsRow(
         label: ScreenCopy.transactionDetails,
         semanticsIdentifier: detailsSemanticsIdentifier,
@@ -88,6 +91,13 @@ class IndependentBatchReviewBody extends StatelessWidget {
             for (final (index, item) in review.items.indexed) ...[
               ReviewStepChips(count: review.items.length, ordinal: index),
               HazeFactRow(
+                label: ScreenCopy.recipient,
+                valueChild: HazeAmountText(
+                  item.recipientZat,
+                  style: HazeType.value,
+                ),
+              ),
+              HazeFactRow(
                 label: ScreenCopy.transactionFee,
                 valueChild: HazeAmountText(item.feeZat, style: HazeType.value),
               ),
@@ -95,6 +105,10 @@ class IndependentBatchReviewBody extends StatelessWidget {
                 label: ScreenCopy.expiresAtBlock,
                 value: '${item.expiryHeight}',
               ),
+              if (item.external['memo_kind'] == 'arbitrary') ...[
+                const Text(ScreenCopy.rawMemoBytes),
+                ReviewMemoBytes(rawHex: item.memoHex, outputIndex: index),
+              ],
               if (index + 1 < review.items.length)
                 const SizedBox(height: HazeSpacing.lg),
             ],

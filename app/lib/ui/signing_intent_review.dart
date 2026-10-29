@@ -14,6 +14,7 @@ import 'review_route.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
+import 'verified_value_flow.dart';
 
 /// Shared presentation of the already-frozen native review. It neither changes
 /// the request nor infers address type, ownership, or totals from an address.
@@ -83,6 +84,8 @@ class SigningIntentReview extends StatelessWidget {
         _Recipient(
           address: output.address,
           type: _addressType(output.addressKind),
+          addressKind: output.addressKind,
+          poolLabel: _poolLabel(output.pool),
           amountZat: output.amountZat,
           public: output.pool == SpendPool.transparent,
           memo: output.memo,
@@ -92,6 +95,8 @@ class SigningIntentReview extends StatelessWidget {
         for (final item in batch.items)
           _Recipient(
             address: item.external['address'] as String,
+            poolLabel: _poolLabel(item.pool),
+            memoHex: item.memoHex,
             type: item.pool == SpendPool.transparent
                 ? ScreenCopy.transparentAddress
                 : ScreenCopy.unifiedAddress,
@@ -106,6 +111,10 @@ class SigningIntentReview extends StatelessWidget {
           type: ScreenCopy.votingAuthority,
         ),
     ];
+    final cardRecipients =
+        batch != null ||
+        recipients.length > 1 ||
+        (round?.isPayment == true && round!.members.length > 1);
     final fee = voting != null
         ? null
         : batch?.totalFeeZat ??
@@ -219,85 +228,14 @@ class SigningIntentReview extends StatelessWidget {
                         height: 20 / 14,
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 6),
-        const Align(
-          alignment: Alignment.centerLeft,
-          child: SizedBox(
-            width: 40,
-            height: 30,
-            child: Icon(Icons.arrow_downward_rounded, size: 18),
-          ),
-        ),
-        for (final (index, recipient) in recipients.indexed) ...[
-          if (index > 0) const SizedBox(height: 16),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _IntentMark(
-                icon: recipient.public ? Icons.public : Icons.shield_outlined,
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Semantics(
-                      key: ValueKey('verified-value-output-summary-$index'),
-                      identifier: VaultSemanticIds.reviewOutputSummary(index),
-                      label: recipient.amountZat == null
-                          ? voting != null
-                                ? ScreenCopy.delegationRecipientLabel
-                                : ScreenCopy.intentTo(recipient.type)
-                          : ScreenCopy.amountSemantics(
-                              recipients.length == 1
-                                  ? ScreenCopy.toRecipient
-                                  : ScreenCopy.recipientOf(
-                                      index + 1,
-                                      recipients.length,
-                                    ),
-                              formatZat(recipient.amountZat!),
-                            ),
-                      excludeSemantics: true,
-                      child: Text(
-                        voting != null
-                            ? ScreenCopy.delegationRecipientLabel
-                            : ScreenCopy.intentTo(recipient.type),
-                        style: text.bodySmall?.copyWith(
-                          color: context.secondaryText,
-                          fontSize: 13,
-                          height: 18 / 13,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    VaultIdentifiedSemantics(
-                      key: ValueKey('verified-value-output-address-$index'),
-                      identifier: VaultSemanticIds.reviewOutputAddress(index),
-                      child: HazeChunkedValue(
-                        recipient.address,
-                        semanticsLabel: ScreenCopy.fullAddress(
-                          recipient.address,
-                        ),
-                        style: HazeType.value.copyWith(
-                          fontSize: 15,
-                          height: 24 / 15,
-                        ),
-                      ),
-                    ),
-                    if (recipients.length > 1 && recipient.amountZat != null)
-                      HazeAmountText(
-                        recipient.amountZat!,
-                        style: HazeType.value,
-                      ),
-                    if (recipient.owned)
+                    if (batch != null ||
+                        (round?.isPayment == true &&
+                            round!.members.length > 1 &&
+                            round.externalOutgoingZat > 0))
                       Text(
-                        ScreenCopy.verifiedThisAccount,
+                        ScreenCopy.transactionCount(
+                          batch?.items.length ?? round!.members.length,
+                        ),
                         style: text.bodySmall,
                       ),
                   ],
@@ -305,6 +243,139 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
+        ),
+        if (round?.isPayment == true && round!.intermediates.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(ScreenCopy.linkedSequence, style: text.bodySmall),
+        ],
+        if (batch == null) ...[
+          const SizedBox(height: 6),
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: SizedBox(
+              width: 40,
+              height: 30,
+              child: Icon(Icons.arrow_downward_rounded, size: 18),
+            ),
+          ),
+        ] else
+          const SizedBox(height: 16),
+        if (recipients.length > 1 && batch == null) ...[
+          Row(
+            children: [
+              const _IntentMark(icon: Icons.people_outline),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  ScreenCopy.toRecipientCount(recipients.length),
+                  style: text.bodyMedium,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+        ],
+        for (final (index, recipient) in recipients.indexed) ...[
+          if (index > 0) const SizedBox(height: 16),
+          if (cardRecipients)
+            VerifiedRecipient(
+              output: VerifiedValueOutput(
+                ownership: VerifiedOutputOwnership.recipient,
+                amountZat: recipient.amountZat!,
+                poolLabel: recipient.poolLabel,
+                addressKind: recipient.addressKind,
+                address: recipient.address,
+                ownershipNote: recipient.owned
+                    ? ScreenCopy.verifiedThisAccount
+                    : null,
+                memo:
+                    (recipient.memo == null &&
+                            recipient.memoText == null &&
+                            !recipient.hasMemoData) ||
+                        recipient.memo?.kind == ReviewMemoKind.empty
+                    ? null
+                    : VerifiedMemoFacts(
+                        displayText:
+                            recipient.hasMemoData ||
+                                recipient.memo?.kind == ReviewMemoKind.arbitrary
+                            ? ScreenCopy.memoDataDetails
+                            : recipient.memo?.decodedText ??
+                                  recipient.memoText ??
+                                  ScreenCopy.intentNone,
+                        rawHex: recipient.memo?.hex ?? recipient.memoHex!,
+                      ),
+              ),
+              index: index,
+              semanticIndex: index,
+              count: recipients.length,
+              compact: false,
+              asCard: true,
+            )
+          else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _IntentMark(
+                  icon: recipient.public ? Icons.public : Icons.shield_outlined,
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                        key: ValueKey('verified-value-output-summary-$index'),
+                        identifier: VaultSemanticIds.reviewOutputSummary(index),
+                        label: recipient.amountZat == null
+                            ? voting != null
+                                  ? ScreenCopy.delegationRecipientLabel
+                                  : ScreenCopy.intentTo(recipient.type)
+                            : ScreenCopy.amountSemantics(
+                                recipients.length == 1
+                                    ? ScreenCopy.toRecipient
+                                    : ScreenCopy.recipientOf(
+                                        index + 1,
+                                        recipients.length,
+                                      ),
+                                formatZat(recipient.amountZat!),
+                              ),
+                        excludeSemantics: true,
+                        child: Text(
+                          voting != null
+                              ? ScreenCopy.delegationRecipientLabel
+                              : ScreenCopy.intentTo(recipient.type),
+                          style: text.bodySmall?.copyWith(
+                            color: context.secondaryText,
+                            fontSize: 13,
+                            height: 18 / 13,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      VaultIdentifiedSemantics(
+                        key: ValueKey('verified-value-output-address-$index'),
+                        identifier: VaultSemanticIds.reviewOutputAddress(index),
+                        child: HazeChunkedValue(
+                          recipient.address,
+                          semanticsLabel: ScreenCopy.fullAddress(
+                            recipient.address,
+                          ),
+                          style: HazeType.value.copyWith(
+                            fontSize: 15,
+                            height: 24 / 15,
+                          ),
+                        ),
+                      ),
+                      if (recipient.owned)
+                        Text(
+                          ScreenCopy.verifiedThisAccount,
+                          style: text.bodySmall,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
         ],
         if (recipients.isEmpty)
           Text(
@@ -380,20 +451,22 @@ class SigningIntentReview extends StatelessWidget {
                   value: '${voting.snapshotHeight}',
                 ),
               ] else ...[
-                for (final (index, recipient) in recipients.indexed)
-                  IntentSummaryRow(
-                    label: recipients.length > 1
-                        ? ScreenCopy.intentMemo(index + 1)
-                        : ScreenCopy.memo,
-                    value:
-                        recipient.hasMemoData ||
-                            recipient.memo?.kind == ReviewMemoKind.arbitrary
-                        ? ScreenCopy.memoDataDetails
-                        : recipient.memo?.decodedText ??
-                              recipient.memoText ??
-                              ScreenCopy.intentNone,
-                  ),
-                const Divider(),
+                if (!cardRecipients) ...[
+                  for (final (index, recipient) in recipients.indexed)
+                    IntentSummaryRow(
+                      label: recipients.length > 1
+                          ? ScreenCopy.intentMemo(index + 1)
+                          : ScreenCopy.memo,
+                      value:
+                          recipient.hasMemoData ||
+                              recipient.memo?.kind == ReviewMemoKind.arbitrary
+                          ? ScreenCopy.memoDataDetails
+                          : recipient.memo?.decodedText ??
+                                recipient.memoText ??
+                                ScreenCopy.intentNone,
+                    ),
+                  const Divider(),
+                ],
                 IntentSummaryRow(label: ScreenCopy.networkFee, amountZat: fee),
                 const Divider(),
                 VaultIdentifiedSemantics(
@@ -449,6 +522,13 @@ class SigningIntentReview extends StatelessWidget {
   }
 }
 
+String _poolLabel(SpendPool pool) => switch (pool) {
+  SpendPool.transparent => ScreenCopy.transparent,
+  SpendPool.sapling => ScreenCopy.sapling,
+  SpendPool.orchard => ScreenCopy.orchard,
+  SpendPool.ironwood => ScreenCopy.ironwood,
+};
+
 String _addressType(SpendAddressKind kind) => switch (kind) {
   SpendAddressKind.unified => ScreenCopy.unifiedAddress,
   SpendAddressKind.transparent => ScreenCopy.transparentAddress,
@@ -461,6 +541,9 @@ class _Recipient {
     required this.address,
     required this.type,
     this.amountZat,
+    this.poolLabel,
+    this.addressKind,
+    this.memoHex,
     this.public = false,
     this.owned = false,
     this.memo,
@@ -471,7 +554,8 @@ class _Recipient {
   final int? amountZat;
   final bool public, owned, hasMemoData;
   final ReviewMemo? memo;
-  final String? memoText;
+  final String? memoText, poolLabel, memoHex;
+  final SpendAddressKind? addressKind;
 }
 
 class _IntentMark extends StatelessWidget {

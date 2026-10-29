@@ -6,6 +6,7 @@ import '../data/review.dart' show formatZat;
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
+import 'haze_sheet.dart';
 import 'haze_components.dart';
 import 'review_presentation.dart';
 
@@ -618,14 +619,20 @@ class ReviewStepChips extends StatelessWidget {
       for (final index
           in ordinal == null ? List.generate(count, (i) => i) : [ordinal!])
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          padding: HazeSheetScope.contains(context)
+              ? EdgeInsets.zero
+              : const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
-            color: context.groupedSurface,
+            color: HazeSheetScope.contains(context)
+                ? Colors.transparent
+                : context.groupedSurface,
             borderRadius: BorderRadius.circular(HazeRadii.surface),
           ),
           child: Text(
             ScreenCopy.transactionOf(index + 1, count),
-            style: Theme.of(context).textTheme.labelMedium,
+            style: HazeSheetScope.contains(context)
+                ? HazeSheetTokens.groupTitle
+                : Theme.of(context).textTheme.labelMedium,
           ),
         ),
     ],

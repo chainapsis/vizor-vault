@@ -273,7 +273,12 @@ class HazeDetailsRow extends StatelessWidget {
       ? Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(label, style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              label,
+              style: HazeSheetScope.contains(context)
+                  ? HazeSheetTokens.groupTitle
+                  : Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 12),
             child,
           ],

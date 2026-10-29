@@ -490,15 +490,107 @@ class VerifiedRecipient extends StatelessWidget {
     required this.compact,
     this.semanticIndex,
     this.showAmountAndPool = false,
+    this.asCard = false,
   });
   final VerifiedValueOutput output;
   final int index, count;
   final int? semanticIndex;
   final bool compact;
   final bool showAmountAndPool;
+  final bool asCard;
   @override
   Widget build(BuildContext context) {
     final outputIndex = semanticIndex ?? index;
+    if (asCard) {
+      return HazeSurface(
+        key: ValueKey('verified-recipient-card-$outputIndex'),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              container: true,
+              explicitChildNodes: true,
+              identifier: VaultSemanticIds.reviewOutputPool(outputIndex),
+              label: output.poolLabel == null
+                  ? null
+                  : ScreenCopy.poolSemantics(
+                      ScreenCopy.recipientPool,
+                      output.poolLabel!,
+                    ),
+              child: HazeFactRow(
+                label: ScreenCopy.recipientOf(index + 1, count),
+                labelChild: Semantics(
+                  key: ValueKey('verified-value-output-summary-$index'),
+                  identifier: VaultSemanticIds.reviewOutputSummary(outputIndex),
+                  label: ScreenCopy.amountSemantics(
+                    ScreenCopy.recipientOf(index + 1, count),
+                    formatZat(output.amountZat),
+                  ),
+                  excludeSemantics: true,
+                  child: Text(
+                    [
+                      ScreenCopy.recipientOf(index + 1, count),
+                      ?output.poolLabel,
+                    ].join(' · '),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontSize: 14,
+                      height: 20 / 14,
+                      color: context.secondaryText,
+                    ),
+                  ),
+                ),
+                valueChild: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: HazeAmountText(
+                    output.amountZat,
+                    style: HazeType.value.copyWith(fontSize: 15),
+                  ),
+                ),
+              ),
+            ),
+            if (output.addressKind == SpendAddressKind.tex)
+              const Text(ScreenCopy.texAddress),
+            const SizedBox(height: 10),
+            if (output.address case final address?)
+              VaultIdentifiedSemantics(
+                key: ValueKey('verified-value-output-address-$index'),
+                identifier: VaultSemanticIds.reviewOutputAddress(outputIndex),
+                child: HazeChunkedValue(
+                  address,
+                  semanticsLabel: ScreenCopy.fullAddress(address),
+                  style: HazeType.value.copyWith(fontSize: 15, height: 24 / 15),
+                ),
+              ),
+            if (output.ownershipNote case final note?) ...[
+              const SizedBox(height: 6),
+              Text(note, style: Theme.of(context).textTheme.bodySmall),
+            ],
+            if (output.memo case final memo?) ...[
+              const Padding(
+                padding: EdgeInsets.only(top: 10, bottom: 10),
+                child: Divider(height: 1),
+              ),
+              Text(
+                ScreenCopy.memo,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 2),
+              Semantics(
+                label: ScreenCopy.messageSemantics(memo.displayText),
+                excludeSemantics: true,
+                child: Text(
+                  memo.displayText,
+                  textDirection: TextDirection.ltr,
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(fontSize: 15),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
     return Semantics(
       container: true,
       explicitChildNodes: true,

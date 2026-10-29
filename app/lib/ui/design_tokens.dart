@@ -71,6 +71,12 @@ abstract final class HazeSheetTokens {
     height: 26 / 18,
     fontWeight: FontWeight.w600,
   );
+  static const groupTitle = TextStyle(
+    fontFamily: HazeType.uiFamily,
+    fontSize: 13,
+    height: 20 / 13,
+    fontWeight: FontWeight.w600,
+  );
 }
 
 abstract final class HazeType {
