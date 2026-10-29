@@ -152,7 +152,10 @@ void main() {
       await tester.pumpAndSettle();
       final kinds = tester
           .widgetList<ReviewInputAddressBadge>(
-            find.byType(ReviewInputAddressBadge),
+            find.descendant(
+              of: find.byKey(const ValueKey('review-inputs')),
+              matching: find.byType(ReviewInputAddressBadge),
+            ),
           )
           .map((w) => w.kind)
           .toList();

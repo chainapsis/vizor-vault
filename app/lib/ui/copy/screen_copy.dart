@@ -367,6 +367,8 @@ abstract final class ScreenCopy {
   static String recipients(int count) => '$count recipients';
   static const changePool = 'Change pool';
   static const recipientPool = 'Recipient pool';
+  static const destinationPool = 'Destination pool';
+  static const texAddress = 'TEX address';
   static String poolSemantics(String label, String pool) => '$label, $pool';
   static const toRecipient = 'To recipient';
   static String recipientOrdinal(int index) => 'Recipient $index';

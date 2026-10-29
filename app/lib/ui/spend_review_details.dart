@@ -143,7 +143,6 @@ class SpendReviewDetails extends StatelessWidget {
               outputs: outputs,
               outputIndexOffset: outputIndexOffset,
             ),
-            if (review.internalOutputs.isEmpty) _money(ScreenCopy.backToYou, 0),
           ],
         ),
         ReviewTechnicalDetails(

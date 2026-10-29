@@ -505,6 +505,8 @@ List<VerifiedValueOutput> _reviewOutputs(
     for (final payment in review.payments)
       VerifiedValueOutput(
         ownership: VerifiedOutputOwnership.recipient,
+        role: payment.role,
+        addressKind: payment.addressKind,
         amountZat: payment.amountZat,
         poolLabel: _poolLabel(payment.pool),
         address: payment.address,
@@ -521,6 +523,9 @@ List<VerifiedValueOutput> _reviewOutputs(
     for (final output in review.internalOutputs)
       VerifiedValueOutput(
         ownership: VerifiedOutputOwnership.retained,
+        role: output.role,
+        addressKind: output.addressKind,
+        isMoveTarget: identical(migrationOutput, output),
         amountZat: output.amountZat,
         poolLabel: _poolLabel(output.pool),
         address: output.address,
@@ -530,9 +535,6 @@ List<VerifiedValueOutput> _reviewOutputs(
                 displayText: output.memo!.displayText,
                 rawHex: output.memo!.hex,
               ),
-        ownershipNote: migrationOutput == output
-            ? ScreenCopy.staysInAccountVerified(accountName.signingLabel)
-            : ScreenCopy.backToAccountVerified(accountName.signingLabel),
       ),
   ];
 }

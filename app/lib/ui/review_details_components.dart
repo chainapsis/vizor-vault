@@ -58,7 +58,7 @@ class ReviewTechnicalDetails extends StatelessWidget {
 }
 
 /// Display categories only; native address purposes and policy stay unchanged.
-enum ReviewInputAddressKind { shielded, transparent, oneTime }
+enum ReviewInputAddressKind { shielded, transparent, oneTime, tex }
 
 class ReviewInputAddressBadge extends StatelessWidget {
   const ReviewInputAddressBadge({super.key, required this.kind});
@@ -77,6 +77,11 @@ class ReviewInputAddressBadge extends StatelessWidget {
       ReviewInputAddressKind.transparent => (
         ScreenCopy.transparentAddress,
         Icons.public_outlined,
+        dark ? AppColors.warning : AppColors.lightWarning,
+      ),
+      ReviewInputAddressKind.tex => (
+        ScreenCopy.texAddress,
+        Icons.north_east,
         dark ? AppColors.warning : AppColors.lightWarning,
       ),
       ReviewInputAddressKind.oneTime => (

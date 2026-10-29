@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/review.dart' show formatZat;
+import '../data/spend_review.dart' show SpendAddressKind, SpendOutputRole;
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'task_components.dart';
@@ -52,6 +53,9 @@ class VerifiedValueOutput {
     this.address,
     this.memo,
     this.ownershipNote,
+    this.role,
+    this.addressKind,
+    this.isMoveTarget = false,
   });
 
   final VerifiedOutputOwnership ownership;
@@ -62,6 +66,13 @@ class VerifiedValueOutput {
   final String? address;
   final VerifiedMemoFacts? memo;
   final String? ownershipNote;
+
+  /// Original typed native facts, absent in aggregate-only projections.
+  final SpendOutputRole? role;
+  final SpendAddressKind? addressKind;
+
+  /// Set only from the validated Orchard-to-Ironwood destination classifier.
+  final bool isMoveTarget;
 }
 
 @immutable
@@ -351,46 +362,63 @@ class VerifiedOutputDetails extends StatelessWidget {
     final retained = outputs
         .where((o) => o.ownership == VerifiedOutputOwnership.retained)
         .toList();
+    String title(VerifiedValueOutput output) {
+      if (output.role == SpendOutputRole.ownedInternal &&
+          !output.isMoveTarget) {
+        return ScreenCopy.change;
+      }
+      if (output.ownership == VerifiedOutputOwnership.recipient) {
+        return ScreenCopy.recipientOrdinal(recipients.indexOf(output) + 1);
+      }
+      return retained.length == 1
+          ? ScreenCopy.backToYou
+          : ScreenCopy.backToYouOf(
+              retained.indexOf(output) + 1,
+              retained.length,
+            );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final (i, output) in outputs.indexed) ...[
           if (i > 0) const Divider(height: HazeSpacing.lg),
           HazeFactRow(
-            label: output.ownership == VerifiedOutputOwnership.retained
-                ? ScreenCopy.backToYou
-                : ScreenCopy.recipientOrdinal(recipients.indexOf(output) + 1),
+            key: ValueKey('verified-value-output-detail-$i'),
+            label: title(output),
             labelChild: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Semantics(
                   label: ScreenCopy.amountSemantics(
-                    output.ownership == VerifiedOutputOwnership.retained
-                        ? ScreenCopy.backToYou
-                        : ScreenCopy.recipientOrdinal(
-                            recipients.indexOf(output) + 1,
-                          ),
+                    title(output),
                     formatZat(output.amountZat),
                   ),
                   excludeSemantics: true,
                   child: Text(
-                    output.ownership == VerifiedOutputOwnership.retained
-                        ? (retained.length == 1
-                              ? ScreenCopy.backToYou
-                              : ScreenCopy.backToYouOf(
-                                  retained.indexOf(output) + 1,
-                                  retained.length,
-                                ))
-                        : ScreenCopy.recipientOrdinal(
-                            recipients.indexOf(output) + 1,
-                          ),
+                    title(output),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                 ),
+                if (output.ownership == VerifiedOutputOwnership.recipient &&
+                    output.addressKind != null) ...[
+                  const SizedBox(height: HazeSpacing.xxs),
+                  ReviewInputAddressBadge(
+                    kind: switch (output.addressKind!) {
+                      SpendAddressKind.unified || SpendAddressKind.sapling =>
+                        ReviewInputAddressKind.shielded,
+                      SpendAddressKind.transparent =>
+                        ReviewInputAddressKind.transparent,
+                      SpendAddressKind.tex => ReviewInputAddressKind.tex,
+                    },
+                  ),
+                ],
                 if (output.poolLabel case final pool?)
                   Semantics(
                     label: ScreenCopy.poolSemantics(
-                      output.ownership == VerifiedOutputOwnership.retained
+                      output.isMoveTarget
+                          ? ScreenCopy.destinationPool
+                          : output.ownership == VerifiedOutputOwnership.retained
                           ? ScreenCopy.changePool
                           : ScreenCopy.recipientPool,
                       pool,
@@ -402,7 +430,9 @@ class VerifiedOutputDetails extends StatelessWidget {
             ),
             valueChild: HazeAmountText(output.amountZat, style: HazeType.value),
           ),
-          if (output.ownershipNote case final note?) Text(note),
+          if (output.role != SpendOutputRole.ownedInternal &&
+              output.ownershipNote != null)
+            Text(output.ownershipNote!),
           if (output.address case final address?
               when output.ownership == VerifiedOutputOwnership.retained)
             VaultIdentifiedSemantics(
