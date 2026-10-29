@@ -3238,6 +3238,60 @@ final class SharedSpendTests: XCTestCase {
       XCTAssertTrue(coordinator.hasCleanupFault)
     }
   }
+
+  func testSigningRoundCancellingInterruptRetainsScanThroughDrain() {
+    onMain {
+      let id = String(repeating: "e", count: 64)
+      var acknowledgement: ((VaultRoundHiddenAcknowledgeResult) -> Void)?
+      var drainCompletion: ((UInt32) -> Void)?
+      var directCancels = 0
+      let gate = IOSVaultStorageGate()
+      let owner = try! gate.reserveOwner()
+      let coordinator = IOSSigningRoundCoordinator(
+        now: { 100 }, foreground: { true },
+        acknowledge: { _, completion in acknowledgement = completion },
+        review: { _, _, _, _ in XCTFail("A cancelled preparation must not expose a review") },
+        finish: { _, _, _, _, _, _ in XCTFail("A cancelled preparation must not sign") },
+        redisplay: { _, _, _, _, _ in XCTFail("A cancelled preparation must not publish a response") },
+        frame: { _, _, _, _, _, _, _, _ in XCTFail("A cancelled preparation must not publish a frame") },
+        cancelIntake: { _ in directCancels += 1; return 2 },
+        drainIntake: { _, _, completion in drainCompletion = completion },
+        concealRequest: { _ in 0 }, terminalCancel: { _ in 0 }, clearCamera: { _ in },
+        event: { _ in }
+      )
+
+      let adopted = try! coordinator.adopt(
+        id: id, begin: roundScan(80), storageOwner: owner
+      ).get()
+      _ = coordinator.acceptFrame(
+        roundScan(80, state: 3, unique: 1, expected: 1), handle: adopted.handle
+      )
+      XCTAssertTrue(coordinator.cameraStopped(
+        handle: adopted.handle, result: roundHidden(81), completeCamera: { true }
+      ))
+      var preparationFailure: IOSVaultFailure?
+      coordinator.acknowledgeHidden(id: id, handle: adopted.handle) {
+        preparationFailure = $0.failure
+      }
+      XCTAssertNotNil(acknowledgement)
+      XCTAssertEqual(try! coordinator.cancelScan(
+        id: id, handle: adopted.handle
+      ).get()["status"] as? String, "revoked")
+
+      coordinator.interrupt()
+      XCTAssertTrue(coordinator.hasOwner)
+      XCTAssertTrue(owner.isCurrent)
+      XCTAssertEqual(directCancels, 0)
+
+      drainCompletion?(0)
+
+      XCTAssertEqual(preparationFailure, .cancelled)
+      XCTAssertEqual(directCancels, 1)
+      XCTAssertFalse(coordinator.hasOwner)
+      XCTAssertFalse(owner.isCurrent)
+      XCTAssertFalse(coordinator.hasCleanupFault)
+    }
+  }
 }
 
 private extension Result {

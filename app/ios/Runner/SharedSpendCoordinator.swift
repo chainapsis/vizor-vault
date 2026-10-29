@@ -3075,7 +3075,6 @@ final class IOSSigningRoundCoordinator {
         return
       }
       stage.review?.close()
-      current.stage = nil
       if current.lifecycleTerminating {
         _ = self.terminateNow(current)
         completion?(.failure(.cancelled))
@@ -3087,6 +3086,7 @@ final class IOSSigningRoundCoordinator {
         completion?(.failure(.cancelled))
         return
       }
+      current.stage = nil
       self.closeIfEmpty(current)
       completion?(.failure(failure))
     }
