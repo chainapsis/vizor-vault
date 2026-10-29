@@ -1368,10 +1368,9 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     guard captureRecord === record, record.canCloseCaptureUse,
           let use = cameraUse else { return }
     cameraUse = nil
-    guard use.isCurrent else {
+    guard use.closeAfterDrain() else {
       use.block(); use.close(); failCaptureCleanup(record); return
     }
-    use.close()
     guard record.mark(.captureUseClosed, capture: record.identity) else {
       failCaptureCleanup(record); return
     }

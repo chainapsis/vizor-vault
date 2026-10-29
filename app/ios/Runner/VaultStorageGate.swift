@@ -84,6 +84,18 @@ final class IOSVaultStorageGate {
       }
     }
     func block() { gate.synchronized { if !closed { gate.fault = true } } }
+    /// Consumes an accepted child after its caller proves cleanup has drained.
+    /// A closing owner cannot admit work, but must retain its children until
+    /// they finish. This grants no new work or storage-access authority.
+    func closeAfterDrain() -> Bool {
+      gate.synchronized {
+        guard !closed, !gate.fault, gate.removal == nil,
+              let owner, gate.owner === owner else { return false }
+        closed = true
+        owner.releaseChildLocked()
+        return true
+      }
+    }
     func close() {
       gate.synchronized {
         guard !closed else { return }

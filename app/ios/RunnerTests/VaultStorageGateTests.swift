@@ -28,6 +28,39 @@ final class VaultStorageGateTests: XCTestCase {
     XCTAssertFalse(gate.hasCleanupFault)
   }
 
+  func testDrainedCameraUseCanCloseAfterLogicalOwnerWithoutAuthorizingWork() throws {
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner()
+    let camera = try owner.acquireUse(), presentation = try owner.acquireUse()
+    owner.close()
+    XCTAssertFalse(owner.isCurrent)
+    XCTAssertFalse(camera.isCurrent)
+    fails(.cancelled) { _ = try owner.acquireUse() }
+    XCTAssertTrue(camera.closeAfterDrain())
+    XCTAssertFalse(camera.isCurrent)
+    XCTAssertFalse(camera.closeAfterDrain())
+    fails(.busy) { _ = try gate.reserveOwner() }
+    fails(.busy) { _ = try gate.reserveRemoval() }
+    presentation.close()
+    let replacement = try gate.reserveOwner()
+    XCTAssertFalse(camera.closeAfterDrain())
+    XCTAssertTrue(replacement.isCurrent)
+    XCTAssertFalse(gate.hasCleanupFault)
+    replacement.close()
+  }
+
+  func testDrainedUseClosePreservesRealCleanupFaults() throws {
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner(), camera = try owner.acquireUse()
+    owner.block()
+    owner.close()
+    XCTAssertFalse(camera.closeAfterDrain())
+    XCTAssertTrue(gate.hasCleanupFault)
+    camera.close()
+    fails(.storage) { _ = try gate.reserveOwner() }
+    fails(.storage) { _ = try gate.reserveRemoval() }
+  }
+
   func testStaleOwnersUsesAndRemovalsCannotReleaseOrPoisonReplacement() throws {
     let gate = IOSVaultStorageGate()
     let oldOwner = try gate.reserveOwner(), use = try oldOwner.acquireUse()
