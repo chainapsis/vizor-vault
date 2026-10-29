@@ -544,7 +544,13 @@ private enum IOSSigningRoundE2E {
   ) {
     lock.lock(); defer { lock.unlock() }
     precondition(IOSVaultNetwork.selected == .testnet)
-    let expected = scanBaselines.count + setupProtectedReads
+    let partialCancelRescan = IOSUnifiedScanE2E.partialCancelRescanRound
+    if partialCancelRescan {
+      precondition(scanBaselines.count < 2 && scans == scanBaselines.count)
+      precondition(approvals == 0 && finishes == 0)
+    }
+    let expected = partialCancelRescan
+      ? setupProtectedReads : scanBaselines.count + setupProtectedReads
     precondition(protectedReads == expected)
     precondition(authenticationPresented == expected && authenticationResolved == expected)
     scanBaselines.append([
@@ -675,8 +681,15 @@ private enum IOSSigningRoundE2E {
 
   static func recordReview(protectedReads: Int, result: VaultRoundReviewResult) {
     lock.lock()
-    precondition(scanBaselines.count > reviews)
-    precondition(protectedReads == scanBaselines[reviews]["protectedReads"]!)
+    if IOSUnifiedScanE2E.partialCancelRescanRound {
+      precondition(scans == 2 && scanBaselines.count == 2 && reviews == 0)
+      precondition(approvals == 0 && finishes == 0)
+      precondition(protectedReads == setupProtectedReads
+        && protectedReads == scanBaselines[scans - 1]["protectedReads"]!)
+    } else {
+      precondition(scanBaselines.count > reviews)
+      precondition(protectedReads == scanBaselines[reviews]["protectedReads"]!)
+    }
     reviews += 1
     precondition(reviews <= (usesSingleReview ? 1 : 2))
     if !usesSingleReview && reviews == 2 {
