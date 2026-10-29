@@ -1271,7 +1271,12 @@ void main() {
               'revision': 1,
               'retryRequired': false,
             },
-            'appVersion' => {'version': 1, 'name': 'host test', 'build': 'd9'},
+            'appVersion' => {
+              'version': 1,
+              'name': 'host test',
+              'build': 'd9',
+              'supportedNetworkUpgrade': 'public upgrade',
+            },
             _ => null,
           };
         });

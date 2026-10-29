@@ -129,6 +129,18 @@ pub extern "C" fn vault_signer_network() -> u32 {
     selected_network() as u32
 }
 
+/// Returns public core support metadata without a custody or request owner.
+/// Free the returned UTF-8 buffer with [`vault_mobile_free`].
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_supported_network_upgrade_name() -> VaultMobileBuffer {
+    into_buffer(
+        vault_core::SupportedConsensusBranch::latest()
+            .display_name()
+            .as_bytes()
+            .to_vec(),
+    )
+}
+
 /// Classifies a bounded ASCII typed-UR header without reading its body.
 /// Unknown, malformed, or unsupported families return zero.
 ///
@@ -1146,7 +1158,7 @@ mod android {
     use jni::{
         JNIEnv,
         objects::{JByteArray, JObject},
-        sys::{jbyteArray, jint},
+        sys::{jbyteArray, jint, jstring},
     };
 
     /// Returns the selected protocol `NetworkId` wire value.
@@ -1156,6 +1168,18 @@ mod android {
         _object: JObject<'local>,
     ) -> jint {
         vault_signer_network() as jint
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_supportedNetworkUpgradeName<
+        'local,
+    >(
+        env: JNIEnv<'local>,
+        _object: JObject<'local>,
+    ) -> jstring {
+        env.new_string(vault_core::SupportedConsensusBranch::latest().display_name())
+            .map(|value| value.into_raw())
+            .unwrap_or(std::ptr::null_mut())
     }
 
     pub(super) fn fixed_bytes<const N: usize>(
@@ -2623,11 +2647,38 @@ mod tests {
     }
 
     #[test]
+    fn supported_network_upgrade_metadata_is_public_owned_and_read_only() {
+        let _guard = lock_process_owner_for_test();
+        let before = vault_network_state();
+        let output = vault_supported_network_upgrade_name();
+        assert!(!output.data.is_null() && output.len > 0 && output.len <= 80);
+        // SAFETY: This is the unchanged live allocation returned above.
+        let bytes = unsafe { std::slice::from_raw_parts(output.data, output.len) };
+        assert_eq!(
+            bytes,
+            vault_core::SupportedConsensusBranch::latest()
+                .display_name()
+                .as_bytes()
+        );
+        assert!(bytes.iter().all(|byte| (32..=126).contains(byte)));
+        // SAFETY: Return the exact allocation once; no borrow is used afterward.
+        unsafe { vault_mobile_free(output) };
+        let after = vault_network_state();
+        assert_eq!(
+            (before.status, before.network, before.epoch),
+            (after.status, after.network, after.epoch)
+        );
+        assert_eq!(VaultNativeStatus::UnsupportedRequest as u32, 22);
+        assert_eq!(VaultNativeStatus::UnsupportedVersion as u32, 23);
+    }
+
+    #[test]
     fn public_header_keeps_json_and_fixed_native_operations_separate() {
         let header = include_str!("../include/vault_mobile.h");
         for symbol in [
             "vault_mobile_call",
             "vault_mobile_free",
+            "vault_supported_network_upgrade_name(",
             "vault_native_begin",
             "vault_native_status",
             "vault_native_abort",

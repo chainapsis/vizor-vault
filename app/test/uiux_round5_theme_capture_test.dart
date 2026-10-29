@@ -147,7 +147,12 @@ void main() {
           return {'version': 1, 'network': 1, 'epoch': epoch};
         }
         if (call.method == 'appVersion') {
-          return {'version': 1, 'name': 'R5 host', 'build': 'appearance'};
+          return {
+            'version': 1,
+            'name': 'R5 host',
+            'build': 'appearance',
+            'supportedNetworkUpgrade': 'public upgrade',
+          };
         }
         throw MissingPluginException(call.method);
       });

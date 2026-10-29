@@ -108,7 +108,12 @@ final class _DelayedQr implements QrAutoCloseService {
 
 Future<Object?> _platform(MethodCall call) async {
   if (call.method == 'appVersion') {
-    return {'version': 1, 'name': 'host baseline', 'build': '94f6b92a'};
+    return {
+      'version': 1,
+      'name': 'host baseline',
+      'build': '94f6b92a',
+      'supportedNetworkUpgrade': 'public upgrade',
+    };
   }
   if (call.method == 'networkState') {
     return {'version': 1, 'network': _network, 'epoch': _epoch};

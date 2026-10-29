@@ -172,6 +172,7 @@ void main() {
                 'version': 1,
                 'name': 'host-only',
                 'build': 'combined-profile',
+                'supportedNetworkUpgrade': 'public upgrade',
               };
             }
             throw MissingPluginException(call.method);

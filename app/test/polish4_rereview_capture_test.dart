@@ -578,6 +578,7 @@ void main() {
             'version': 1,
             'name': '0.1.0',
             'build': '2026102601',
+            'supportedNetworkUpgrade': 'public upgrade',
           },
           _ => throw MissingPluginException(),
         };

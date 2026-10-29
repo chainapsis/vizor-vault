@@ -44,3 +44,10 @@ fn nu7_expiry_rejects_only_the_statically_impossible_window() {
             .unwrap();
     }
 }
+
+#[test]
+fn supported_upgrade_metadata_comes_from_the_closed_core_authority() {
+    assert_eq!(Branch::latest(), Branch::Nu7);
+    assert_eq!(Branch::latest().display_name(), "NU7");
+    assert_eq!(Branch::Nu6_3.display_name(), "NU6.3");
+}

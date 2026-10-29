@@ -17,10 +17,16 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(AppVersionService.channel, (call) async {
             calls.add(call);
-            return {'version': 1, 'name': '0.1.0', 'build': '2026101909'};
+            return {
+              'version': 1,
+              'name': '0.1.0',
+              'build': '2026101909',
+              'supportedNetworkUpgrade': 'public upgrade',
+            };
           });
       final value = await AppVersionService().read();
       expect(value!.label, '0.1.0 (2026101909)');
+      expect(value.supportedNetworkUpgrade, 'public upgrade');
       expect(calls, hasLength(1));
       expect(calls.single.method, 'appVersion');
       expect(calls.single.arguments, isNull);
@@ -43,11 +49,26 @@ void main() {
     for (final value in [
       null,
       {},
-      {'version': 1.0, 'name': '0.1.0', 'build': '2'},
-      {'version': 1, 'name': null, 'build': null},
-      {'version': 1, 'name': '0.1.0', 'build': 2},
-      {'version': 1, 'name': '0.1.0\n', 'build': '2'},
-      {'version': 1, 'name': '0.1.0', 'build': '2', 'extra': true},
+      {'version': 1, 'name': '0.1.0', 'build': '2'},
+      for (final bad in [
+        {'version': 1.0},
+        {'name': null},
+        {'build': 2},
+        {'name': '0.1.0\n'},
+        {'supportedNetworkUpgrade': null},
+        {'supportedNetworkUpgrade': ''},
+        {'supportedNetworkUpgrade': 7},
+        {'supportedNetworkUpgrade': 'NU7\n'},
+        {'supportedNetworkUpgrade': 'x' * 81},
+        {'extra': true},
+      ])
+        {
+          'version': 1,
+          'name': '0.1.0',
+          'build': '2',
+          'supportedNetworkUpgrade': 'public upgrade',
+          ...bad,
+        },
     ]) {
       expect(AppVersionMetadata.fromReply(value), isNull);
     }

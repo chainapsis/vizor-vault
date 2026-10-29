@@ -109,7 +109,12 @@ class _Rig {
         return networkAck!.future;
       }
       if (call.method == 'appVersion') {
-        return {'version': 1, 'name': 'host-only', 'build': 'name-continuity'};
+        return {
+          'version': 1,
+          'name': 'host-only',
+          'build': 'name-continuity',
+          'supportedNetworkUpgrade': 'public upgrade',
+        };
       }
       throw MissingPluginException(call.method);
     });

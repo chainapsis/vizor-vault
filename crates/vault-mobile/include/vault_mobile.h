@@ -18,6 +18,8 @@ void vault_mobile_free(VaultMobileBuffer buffer);
 
 /* Current native-selected protocol network: mainnet = 1, testnet = 2. */
 uint32_t vault_signer_network(void);
+/* Public core metadata. UTF-8; free the result with vault_mobile_free. */
+VaultMobileBuffer vault_supported_network_upgrade_name(void);
 /* Type-only SDK classification; never a signing/admission grant. */
 typedef enum VaultUrMessageType {
   VAULT_UR_UNKNOWN = 0, VAULT_UR_ACCOUNT = 1,

@@ -714,7 +714,12 @@ Future<void> _catalogSelectNetwork(int network) async {
       };
     }
     if (call.method == 'appVersion') {
-      return {'version': 1, 'name': '0.1.0', 'build': '2026102031'};
+      return {
+        'version': 1,
+        'name': '0.1.0',
+        'build': '2026102031',
+        'supportedNetworkUpgrade': 'public upgrade',
+      };
     }
     throw MissingPluginException();
   });

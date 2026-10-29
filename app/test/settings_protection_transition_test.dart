@@ -115,7 +115,12 @@ void main() {
               }
               if (call.method == 'networkSwitch') return nativeReply.future;
               if (call.method == 'appVersion') {
-                return {'version': 1, 'name': 'host test', 'build': 'f2c'};
+                return {
+                  'version': 1,
+                  'name': 'host test',
+                  'build': 'f2c',
+                  'supportedNetworkUpgrade': 'public upgrade',
+                };
               }
               throw MissingPluginException(call.method);
             });

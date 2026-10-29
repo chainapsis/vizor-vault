@@ -48,7 +48,12 @@ void main() {
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(AppVersionService.channel, (call) async {
           if (call.method == 'appVersion') {
-            return {'version': 1, 'name': '0.1.0', 'build': '2026101909'};
+            return {
+              'version': 1,
+              'name': '0.1.0',
+              'build': '2026101909',
+              'supportedNetworkUpgrade': 'public upgrade',
+            };
           }
           if (call.method == 'qrAutoCloseRead') {
             return {

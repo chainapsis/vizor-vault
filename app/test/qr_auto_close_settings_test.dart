@@ -85,7 +85,12 @@ void main() {
           const MethodChannel('com.chainapsis.seal/native'),
           (call) async {
             if (call.method == 'appVersion') {
-              return {'version': 1, 'name': '0.1.0', 'build': '1'};
+              return {
+                'version': 1,
+                'name': '0.1.0',
+                'build': '1',
+                'supportedNetworkUpgrade': 'public upgrade',
+              };
             }
             throw MissingPluginException();
           },

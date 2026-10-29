@@ -1273,8 +1273,9 @@ open class MainActivity : FlutterActivity() {
                             val info = if (Build.VERSION.SDK_INT >= 33)
                                 packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
                             else packageManager.getPackageInfo(packageName, 0)
-                            appVersionMetadataPayload(info.versionName, info.longVersionCode)
-                        } catch (_: Exception) { appVersionMetadataPayload(null, null) }
+                            appVersionMetadataPayload(info.versionName, info.longVersionCode,
+                                NativeBridge.supportedNetworkUpgradeName())
+                        } catch (_: Exception) { appVersionMetadataPayload(null, null, null) }
                         result.success(metadata)
                     }
                     return@setMethodCallHandler

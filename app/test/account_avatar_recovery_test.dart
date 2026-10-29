@@ -90,7 +90,12 @@ void main() {
             return {'version': 1, 'network': 0, 'avatar': saved};
           }
           if (call.method == 'appVersion') {
-            return {'version': 1, 'name': 'Public fixture', 'build': 'avatar'};
+            return {
+              'version': 1,
+              'name': 'Public fixture',
+              'build': 'avatar',
+              'supportedNetworkUpgrade': 'public upgrade',
+            };
           }
           if (call.method == 'qrAutoCloseRead') {
             return {

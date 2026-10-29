@@ -11,6 +11,17 @@ pub enum SupportedConsensusBranch {
 }
 
 impl SupportedConsensusBranch {
+    pub const fn latest() -> Self {
+        Self::Nu7
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Nu6_3 => "NU6.3",
+            Self::Nu7 => "NU7",
+        }
+    }
+
     pub fn from_pczt(bytes: &[u8], max_bytes: usize) -> Result<Self, Error> {
         // Never let branch discovery bypass the allocation-bounded parser.
         bounded::inspect_purpose(bytes, max_bytes)?;
