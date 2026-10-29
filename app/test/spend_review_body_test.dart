@@ -212,7 +212,13 @@ void main() {
       );
       expect(find.text('Standard address'), findsNothing);
       await _openSupport(tester);
-      expect(find.text('Shielded address'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('review-inputs')),
+          matching: find.text('Shielded address'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Input 1'), findsOneWidget);
     },
   );
@@ -252,7 +258,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Mixed addresses'), findsOneWidget);
       await _openSupport(tester);
-      expect(find.text('Shielded address'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('review-inputs')),
+          matching: find.text('Shielded address'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('One-time address'), findsOneWidget);
       expect(find.textContaining('Input 2 ·'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -274,7 +286,13 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('${review.expiryHeight}'), findsOneWidget);
-      expect(find.text('Shielded address'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('review-inputs')),
+          matching: find.text('Shielded address'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Standard address'), findsNothing);
       expect(find.text('Refund address'), findsNothing);
       final toggle = find.byKey(const ValueKey('review-technical-details'));

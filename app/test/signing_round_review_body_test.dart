@@ -88,7 +88,13 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
     expect(find.text('2 inputs'), findsOneWidget);
-    expect(find.text('Shielded address'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('review-inputs')),
+        matching: find.text('Shielded address'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Transparent address'), findsOneWidget);
     expect(find.text('One-time address'), findsNothing);
   });
