@@ -84,7 +84,9 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(ReviewRoute),
-          matching: find.bySemanticsLabel('Recipient pool, Ironwood'),
+          matching: find.bySemanticsLabel(
+            RegExp(RegExp.escape('Recipient pool, Ironwood')),
+          ),
         ),
         findsOneWidget,
       );
@@ -107,22 +109,32 @@ void main() {
       await tester.tap(technical);
       await tester.pumpAndSettle();
       expect(find.text('Raw memo bytes'), findsOneWidget);
-      expect(find.bySemanticsLabel('Recipient 1, 0.002 ZEC'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp(RegExp.escape('Recipient 1, 0.002 ZEC'))),
+        findsOneWidget,
+      );
       expect(
         find.descendant(
           of: find.byType(BottomSheet),
-          matching: find.bySemanticsLabel('Back to you, 0.0079 ZEC'),
+          matching: find.bySemanticsLabel(
+            RegExp(RegExp.escape('Back to you, 0.0079 ZEC')),
+          ),
         ),
         findsOneWidget,
       );
       expect(
         find.descendant(
           of: find.byType(BottomSheet),
-          matching: find.bySemanticsLabel('Recipient pool, Ironwood'),
+          matching: find.bySemanticsLabel(
+            RegExp(RegExp.escape('Recipient pool, Ironwood')),
+          ),
         ),
         findsOneWidget,
       );
-      expect(find.bySemanticsLabel('Change pool, Ironwood'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp(RegExp.escape('Change pool, Ironwood'))),
+        findsOneWidget,
+      );
       expect(
         find.byWidgetPredicate(
           (w) => w is HazeChunkedValue && w.value == '00a1',

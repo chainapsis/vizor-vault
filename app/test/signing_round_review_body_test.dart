@@ -331,7 +331,7 @@ void main() {
     );
     await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel(RegExp('^Change pool, ')), findsNWidgets(4));
+    expect(find.bySemanticsLabel(RegExp('Change pool, ')), findsNWidgets(4));
     expect(find.text('Network fee'), findsNWidgets(3));
   });
 

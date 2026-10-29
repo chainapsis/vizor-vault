@@ -356,38 +356,52 @@ class VerifiedOutputDetails extends StatelessWidget {
       children: [
         for (final (i, output) in outputs.indexed) ...[
           if (i > 0) const Divider(height: HazeSpacing.lg),
-          Semantics(
-            label: ScreenCopy.amountSemantics(
-              output.ownership == VerifiedOutputOwnership.retained
-                  ? ScreenCopy.backToYou
-                  : ScreenCopy.recipientOrdinal(recipients.indexOf(output) + 1),
-              formatZat(output.amountZat),
-            ),
-            excludeSemantics: true,
-            child: Text(
-              output.ownership == VerifiedOutputOwnership.retained
-                  ? (retained.length == 1
+          HazeFactRow(
+            label: output.ownership == VerifiedOutputOwnership.retained
+                ? ScreenCopy.backToYou
+                : ScreenCopy.recipientOrdinal(recipients.indexOf(output) + 1),
+            labelChild: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  label: ScreenCopy.amountSemantics(
+                    output.ownership == VerifiedOutputOwnership.retained
                         ? ScreenCopy.backToYou
-                        : ScreenCopy.backToYouOf(
-                            retained.indexOf(output) + 1,
-                            retained.length,
-                          ))
-                  : ScreenCopy.recipientOrdinal(recipients.indexOf(output) + 1),
-              style: Theme.of(context).textTheme.titleSmall,
+                        : ScreenCopy.recipientOrdinal(
+                            recipients.indexOf(output) + 1,
+                          ),
+                    formatZat(output.amountZat),
+                  ),
+                  excludeSemantics: true,
+                  child: Text(
+                    output.ownership == VerifiedOutputOwnership.retained
+                        ? (retained.length == 1
+                              ? ScreenCopy.backToYou
+                              : ScreenCopy.backToYouOf(
+                                  retained.indexOf(output) + 1,
+                                  retained.length,
+                                ))
+                        : ScreenCopy.recipientOrdinal(
+                            recipients.indexOf(output) + 1,
+                          ),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                if (output.poolLabel case final pool?)
+                  Semantics(
+                    label: ScreenCopy.poolSemantics(
+                      output.ownership == VerifiedOutputOwnership.retained
+                          ? ScreenCopy.changePool
+                          : ScreenCopy.recipientPool,
+                      pool,
+                    ),
+                    excludeSemantics: true,
+                    child: Text(pool),
+                  ),
+              ],
             ),
+            valueChild: HazeAmountText(output.amountZat, style: HazeType.value),
           ),
-          if (output.poolLabel case final pool?)
-            Semantics(
-              label: ScreenCopy.poolSemantics(
-                output.ownership == VerifiedOutputOwnership.retained
-                    ? ScreenCopy.changePool
-                    : ScreenCopy.recipientPool,
-                pool,
-              ),
-              excludeSemantics: true,
-              child: Text(pool),
-            ),
-          HazeAmountText(output.amountZat, style: HazeType.value),
           if (output.ownershipNote case final note?) Text(note),
           if (output.address case final address?
               when output.ownership == VerifiedOutputOwnership.retained)
