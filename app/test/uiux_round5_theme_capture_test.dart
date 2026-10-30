@@ -83,32 +83,50 @@ void _validateCaptureDestination(String directory, String source) {
 
 void main() {
   const enabled = bool.fromEnvironment('UIUX_ROUND5_CAPTURE');
-  const views = <CaptureViewport>[
-    (
-      name: '375x812-light',
-      size: Size(375, 812),
-      textScale: 1,
-      brightness: Brightness.light,
-    ),
-    (
-      name: '375x812-dark',
-      size: Size(375, 812),
-      textScale: 1,
-      brightness: Brightness.dark,
-    ),
-    (
-      name: '320x568-200-light',
-      size: Size(320, 568),
-      textScale: 2,
-      brightness: Brightness.light,
-    ),
-    (
-      name: '320x568-200-dark',
-      size: Size(320, 568),
-      textScale: 2,
-      brightness: Brightness.dark,
-    ),
-  ];
+  const exact390SheetOnly = bool.fromEnvironment(
+    'UIUX_ROUND5_CAPTURE_EXACT_390_SHEET',
+  );
+  const views = exact390SheetOnly
+      ? <CaptureViewport>[
+          (
+            name: '390x844-light',
+            size: Size(390, 844),
+            textScale: 1,
+            brightness: Brightness.light,
+          ),
+          (
+            name: '390x844-dark',
+            size: Size(390, 844),
+            textScale: 1,
+            brightness: Brightness.dark,
+          ),
+        ]
+      : <CaptureViewport>[
+          (
+            name: '375x812-light',
+            size: Size(375, 812),
+            textScale: 1,
+            brightness: Brightness.light,
+          ),
+          (
+            name: '375x812-dark',
+            size: Size(375, 812),
+            textScale: 1,
+            brightness: Brightness.dark,
+          ),
+          (
+            name: '320x568-200-light',
+            size: Size(320, 568),
+            textScale: 2,
+            brightness: Brightness.light,
+          ),
+          (
+            name: '320x568-200-dark',
+            size: Size(320, 568),
+            textScale: 2,
+            brightness: Brightness.dark,
+          ),
+        ];
   if (!enabled) {
     test(
       'R5 theme changed captures are opt-in',
@@ -271,7 +289,7 @@ void main() {
         }
       }
 
-      await capture('settings-appearance');
+      if (!exact390SheetOnly) await capture('settings-appearance');
       // Keep the original label's scroll geometry while locating its row by ID.
       final themeLabel = find
           .descendant(
@@ -287,12 +305,20 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(vaultControl(VaultSemanticIds.settingsTheme));
       await tester.pumpAndSettle();
-      await capture('settings-theme-sheet');
+      if (exact390SheetOnly) {
+        await captureFrame('settings-theme-sheet');
+      } else {
+        await capture('settings-theme-sheet');
+      }
       expect(find.text('System'), findsOneWidget);
       expect(find.text('Light').evaluate().isNotEmpty, isTrue);
       expect(find.text('Dark').evaluate().isNotEmpty, isTrue);
       await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();
+      if (exact390SheetOnly) {
+        await tester.pumpWidget(const SizedBox.shrink());
+        return;
+      }
       await tester.scrollUntilVisible(
         find.text('Remove wallet from this phone'),
         180,
