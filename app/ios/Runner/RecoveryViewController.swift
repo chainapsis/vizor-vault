@@ -103,6 +103,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var diceMessageLabel: UILabel?
   private var diceMessageContainer: UIStackView?
   private var centeredStatus: IOSNativeStatusContent?
+  private var backupConfirmationAccepted = false
   private var diceFaceControls: [UIButton] = []
   private var diceUndoControl: UIButton?
   private var diceFinishControl: UIButton?
@@ -292,6 +293,7 @@ final class IOSRecoveryViewController: UIViewController {
     case .diceBase: focusTarget = try renderDiceBase(session)
     case .diceEntry: focusTarget = renderDiceEntry(session)
     case .revealing:
+      backupConfirmationAccepted = false
       focusTarget = addSetupHeading(IOSNativeCopy.writeDownRecoveryWords)
       column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.writeDownRecoveryWordsDetail,
         symbol: "exclamationmark.triangle"))
@@ -424,7 +426,7 @@ final class IOSRecoveryViewController: UIViewController {
     if restoring, session.selectedCount == 24, session.editingPosition == nil {
       return renderRestoreReview(session)
     }
-    if !restoring, session.answerCount == 3 {
+    if !restoring, session.answerCount == 3, backupConfirmationAccepted {
       let heading = addCenteredStatus(IOSNativeCopy.backupConfirmed, body: IOSNativeCopy.backupConfirmedDetail,
         symbol: "checkmark")
       let save = addPinnedPrimary(IOSNativeCopy.saveWallet) { self.mutate { try self.submitRecovery() } }
@@ -537,17 +539,19 @@ final class IOSRecoveryViewController: UIViewController {
     }
     if selectedWords == nil { selectedWords = stack(); column.addArrangedSubview(selectedWords!) }
     if !restoring {
-      primary = addButton(
-        IOSNativeCopy.confirmBackupAction,
-        filled: true,
-        identifier: IOSNativeAccessibilityID.recoveryConfirm
-      ) {
-        self.mutate { try self.submitRecovery() }
+      primary = addPinnedPrimary(IOSNativeCopy.confirmBackupAction) {
+        self.mutate {
+          guard session.answerCount == 3 else { throw IOSVaultFailure.corrupt }
+          self.backupConfirmationAccepted = true
+          try self.render()
+          self.scroll.setContentOffset(.zero, animated: false)
+        }
       }
+      primary?.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryConfirm
       addShowWordsAgain(session)
     }
     try refreshInput()
-    input.becomeFirstResponder()
+    if input.isEnabled { input.becomeFirstResponder() }
     return heading
   }
 
@@ -628,9 +632,6 @@ final class IOSRecoveryViewController: UIViewController {
     if restoring, session.selectedCount == 24, session.editingPosition == nil {
       try render(postFocus: postFocus); scroll.setContentOffset(.zero, animated: false); return
     }
-    if !restoring, session.answerCount == 3 {
-      try render(postFocus: postFocus); scroll.setContentOffset(.zero, animated: false); return
-    }
     if restoring {
       if let position = session.editingPosition {
         inputTitle?.text = IOSNativeCopy.replaceWord(position + 1)
@@ -698,6 +699,10 @@ final class IOSRecoveryViewController: UIViewController {
     prefixInput?.isEnabled = restoring
       ? session.editingPosition != nil || session.selectedCount < 24
       : session.answerCount < 3
+    let confirmationComplete = !restoring && session.answerCount == 3
+    prefixInput?.isHidden = confirmationComplete
+    matches?.isHidden = confirmationComplete
+    if confirmationComplete { prefixInput?.resignFirstResponder() }
     primary?.isEnabled = restoring ? session.readyForConfirmation : session.answerCount == 3
     keepCurrent?.isHidden = !restoring || session.editingPosition == nil
     if restoring && session.selectedCount == 24 && session.editingPosition == nil {

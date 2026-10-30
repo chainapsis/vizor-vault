@@ -4246,6 +4246,7 @@ final class AppFlowUITests: XCTestCase {
       enterRecoveryWord(generatedWords[position - 1])
     }
     XCTAssertEqual(Set(challenges).count, 3)
+    tap(identifier: "vault.native.recovery.confirm")
     wait("Backup confirmed"); tap(identifier: "vault.native.recovery.save")
     waitForLockedHome()
     XCTAssertFalse(element("Write down your recovery words").exists)
@@ -4332,6 +4333,7 @@ final class AppFlowUITests: XCTestCase {
       enterRecoveryWord(diceWalletWords[position - 1])
     }
     XCTAssertEqual(Set(challenges).count, 3)
+    tap(identifier: "vault.native.recovery.confirm")
     wait("Backup confirmed"); tap(identifier: "vault.native.recovery.save")
     waitForLockedHome()
 

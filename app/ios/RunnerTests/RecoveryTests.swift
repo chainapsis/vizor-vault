@@ -363,6 +363,50 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
+  func testCreationKeepsExplicitPinnedConfirmAfterThirdEntry() throws {
+    let shown = expectation(description: "public confirmation shown")
+    let done = expectation(description: "public confirmation closed")
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    let committer = ManualRecoveryCommitter()
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(testMode: .create, native: native,
+        committer: committer, capture: { .safe }) { _ in done.fulfill() }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      try ui.click("I've written all 24 words")
+      var confirm = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm })
+      XCTAssertFalse(confirm.isEnabled); XCTAssertTrue(confirm.superview === ui.controller.view)
+      for _ in 0..<3 {
+        let prompt = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+          .compactMap { ($0 as? UILabel)?.text }.first { $0.hasPrefix("Enter word ") })
+        try ui.typeAndSubmit(prompt == "Enter word 24" ? "art" : "abandon")
+      }
+      ui.controller.view.setNeedsLayout(); ui.controller.view.layoutIfNeeded()
+      confirm = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm })
+      XCTAssertTrue(confirm.isEnabled); XCTAssertTrue(confirm.superview === ui.controller.view)
+      XCTAssertFalse(ui.controller.testRecoveryInputIsFirstResponder)
+      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui.controller.view).filter { $0 is IOSSecretWordCell }.count, 3)
+      XCTAssertFalse(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }.contains("Backup confirmed"))
+      XCTAssertNil(committer.token)
+      XCTAssertEqual(confirm.convert(confirm.bounds, to: ui.controller.view).maxY,
+        ui.controller.view.bounds.maxY - ui.controller.view.safeAreaInsets.bottom - 16, accuracy: 1)
+      try ui.click("Confirm backup")
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }.contains("Backup confirmed"))
+      XCTAssertNil(committer.token, "Confirm changes only presentation; Save wallet keeps the protected commit")
+      try ui.click("Show words again")
+      try ui.click("I've written all 24 words")
+      confirm = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm })
+      XCTAssertFalse(confirm.isEnabled, "A fresh confirmation cannot inherit the prior explicit acceptance")
+      ui.hide()
+    }
+    wait(for: [done], timeout: 8)
+  }
+
   func testNativeHeaderCloseUsesApprovedVectorAndPreservesAction() throws {
     try onMain {
       let button = UIButton(type: .custom); button.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
@@ -468,6 +512,7 @@ final class RecoveryTests: XCTestCase {
             .compactMap { ($0 as? UILabel)?.text }.first { $0.hasPrefix("Enter word ") })
           try ui.typeAndSubmit(prompt == "Enter word 24" ? "art" : "abandon")
         }
+        try ui.click("Confirm backup")
         let status = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
           .compactMap { $0 as? IOSNativeStatusContent }.first)
         status.layoutIfNeeded()
@@ -663,6 +708,8 @@ final class RecoveryTests: XCTestCase {
               try setup.typeAndSubmit(position == 24 ? "art" : "abandon")
               if slot == 0 { try NativePolishCapture.record("create-confirm-entered", profile: profile, controller: setup.controller, test: self) }
             }
+            try NativePolishCapture.record("create-confirm-done", profile: profile, controller: setup.controller, test: self)
+            try setup.click("Confirm backup")
             try NativePolishCapture.record("create-confirmed", profile: profile, controller: setup.controller, test: self)
             try setup.click("Save wallet")
             XCTAssertNotNil(committer.token)
@@ -706,6 +753,20 @@ final class RecoveryTests: XCTestCase {
           try ui.typeAndSubmit(prompt == "Enter word 24" ? "art" : "abandon")
           if slot == 0 { try NativePolishCapture.record("create-confirm-entered", profile: profile, controller: ui.controller, test: self) }
         }
+      }
+      let keyboardEnded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        !ui.controller.testRecoveryInputIsFirstResponder && ui.controller.testKeyboardTop == nil
+      }, object: nil)
+      wait(for: [keyboardEnded], timeout: 5)
+      NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
+      try onMain {
+        try NativePolishCapture.record("create-confirm-done", profile: profile, controller: ui.controller, test: self)
+      }
+      if profile.width == 390 {
+        try NativePolishCapture.keyboardCheckpoint("create-confirm-done-" + profile.name, test: self)
+      }
+      try onMain {
+        try ui.click("Confirm backup")
         try NativePolishCapture.record("create-confirmed", profile: profile, controller: ui.controller, test: self)
         ui.hide()
       }
@@ -808,6 +869,7 @@ final class RecoveryTests: XCTestCase {
             XCTAssertFalse(buttons.contains { $0.configuration?.title == "Protect vault" })
             try NativePolishCapture.record("create-confirm", profile: profile, controller: ui.controller, test: self)
             for _ in 0..<3 { try ui.typeAndSubmit("abandon") }
+            try ui.click("Confirm backup")
             let completed = NativeRecoveryTestUI.descendants(ui.controller.view)
             XCTAssertTrue(completed.contains { ($0 as? UILabel)?.text == "Backup confirmed" })
             XCTAssertTrue(completed.contains { ($0 as? UILabel)?.text?.contains("Protect your vault on this device to finish setup.") == true })
