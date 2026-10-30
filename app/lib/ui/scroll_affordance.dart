@@ -1,5 +1,17 @@
 import 'package:flutter/material.dart';
 
+/// Keeps product scrolling gesture-driven without platform-injected bars.
+class VaultScrollBehavior extends MaterialScrollBehavior {
+  const VaultScrollBehavior();
+
+  @override
+  Widget buildScrollbar(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) => child;
+}
+
 class ScrollAffordance extends StatefulWidget {
   const ScrollAffordance({
     super.key,

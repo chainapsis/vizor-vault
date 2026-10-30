@@ -3,6 +3,29 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/scroll_affordance.dart';
 
 void main() {
+  testWidgets('product scroll behavior never injects platform scrollbars', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.macOS),
+        scrollBehavior: const VaultScrollBehavior(),
+        home: Scaffold(
+          body: ListView(children: const [SizedBox(height: 1600)]),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Scrollbar), findsNothing);
+    expect(find.byType(RawScrollbar), findsNothing);
+    final scrollable = tester.state<ScrollableState>(find.byType(Scrollable));
+    expect(scrollable.position.maxScrollExtent, greaterThan(0));
+    await tester.drag(find.byType(ListView), const Offset(0, -100));
+    await tester.pumpAndSettle();
+    expect(scrollable.position.pixels, greaterThan(0));
+  });
+
   testWidgets('long content uses pointer-transparent smoothstep fades', (
     tester,
   ) async {

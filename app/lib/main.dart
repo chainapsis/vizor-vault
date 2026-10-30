@@ -27,6 +27,7 @@ import 'ui/connection_state_controller.dart';
 import 'ui/app_theme.dart';
 import 'ui/product_shell.dart';
 import 'ui/qr_camera.dart';
+import 'ui/scroll_affordance.dart';
 import 'ui/vault_controller.dart';
 
 Future<void> main() async {
@@ -167,6 +168,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
           theme: buildAppTheme(Brightness.light),
           darkTheme: buildAppTheme(Brightness.dark),
           themeMode: _appearance.themeMode,
+          scrollBehavior: const VaultScrollBehavior(),
           home: ProductShell(
             controller: _appController,
             connectionState: _connectionState,
