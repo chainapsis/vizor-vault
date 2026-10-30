@@ -182,84 +182,109 @@ class SigningIntentReview extends StatelessWidget {
           key: const ValueKey('verified-value-source'),
           identifier: VaultSemanticIds.reviewSource,
           container: true,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const _IntentMark(
-                icon: Icons.account_balance_wallet_outlined,
-                tone: _IntentMarkTone.source,
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (round?.isPayment == true &&
-                        round!.members.length > 1 &&
-                        round.externalOutgoingZat == 0) ...[
-                      Text(action, style: text.bodySmall),
-                      Text(
-                        ScreenCopy.transactionCount(round.members.length),
-                        style: HazeType.amount,
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              const markGap = 14.0;
+              final badgeBelow =
+                  isPassphraseWallet &&
+                  PassphraseWalletBadge.naturalWidth(context) >
+                      bounds.maxWidth - _IntentMark.diameter - markGap;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const _IntentMark(
+                        icon: Icons.account_balance_wallet_outlined,
+                        tone: _IntentMarkTone.source,
                       ),
-                    ] else
-                      ReviewActionAmount(
-                        action: voting != null
-                            ? ScreenCopy.votingPower
-                            : action,
-                        amountZat: amountZat,
-                        uniformDenomination: true,
-                        eyebrowStyle: text.bodySmall?.copyWith(
-                          color: context.secondaryText,
-                          fontSize: 14,
-                          height: 20 / 14,
-                        ),
-                      ),
-                    const SizedBox(height: 2),
-                    Wrap(
-                      spacing: HazeSpacing.xs,
-                      runSpacing: HazeSpacing.xxs,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text.rich(
-                          TextSpan(
-                            text: ScreenCopy.fromPrefix,
-                            children: [
-                              TextSpan(
-                                text: alias,
-                                style: TextStyle(
-                                  color: heading,
-                                  fontWeight: FontWeight.w500,
+                      const SizedBox(width: markGap),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (round?.isPayment == true &&
+                                round!.members.length > 1 &&
+                                round.externalOutgoingZat == 0) ...[
+                              Text(action, style: text.bodySmall),
+                              Text(
+                                ScreenCopy.transactionCount(
+                                  round.members.length,
+                                ),
+                                style: HazeType.amount,
+                              ),
+                            ] else
+                              ReviewActionAmount(
+                                action: voting != null
+                                    ? ScreenCopy.votingPower
+                                    : action,
+                                amountZat: amountZat,
+                                uniformDenomination: true,
+                                eyebrowStyle: text.bodySmall?.copyWith(
+                                  color: context.secondaryText,
+                                  fontSize: 14,
+                                  height: 20 / 14,
                                 ),
                               ),
-                            ],
-                          ),
-                          key: const ValueKey('intent-from-alias'),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.bodySmall?.copyWith(
-                            color: context.secondaryText,
-                            fontSize: 14,
-                            height: 20 / 14,
-                          ),
+                            const SizedBox(height: 2),
+                            Wrap(
+                              spacing: HazeSpacing.xs,
+                              runSpacing: HazeSpacing.xxs,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text.rich(
+                                  TextSpan(
+                                    text: ScreenCopy.fromPrefix,
+                                    children: [
+                                      TextSpan(
+                                        text: alias,
+                                        style: TextStyle(
+                                          color: heading,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  key: const ValueKey('intent-from-alias'),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: text.bodySmall?.copyWith(
+                                    color: context.secondaryText,
+                                    fontSize: 14,
+                                    height: 20 / 14,
+                                  ),
+                                ),
+                                if (isPassphraseWallet && !badgeBelow)
+                                  const PassphraseWalletBadge(),
+                              ],
+                            ),
+                            if (batch != null ||
+                                (round?.isPayment == true &&
+                                    round!.members.length > 1 &&
+                                    round.externalOutgoingZat > 0))
+                              Text(
+                                ScreenCopy.transactionCount(
+                                  batch?.items.length ?? round!.members.length,
+                                ),
+                                style: text.bodySmall,
+                              ),
+                          ],
                         ),
-                        if (isPassphraseWallet) const PassphraseWalletBadge(),
-                      ],
-                    ),
-                    if (batch != null ||
-                        (round?.isPayment == true &&
-                            round!.members.length > 1 &&
-                            round.externalOutgoingZat > 0))
-                      Text(
-                        ScreenCopy.transactionCount(
-                          batch?.items.length ?? round!.members.length,
-                        ),
-                        style: text.bodySmall,
                       ),
-                  ],
-                ),
-              ),
-            ],
+                    ],
+                  ),
+                  if (badgeBelow)
+                    const Padding(
+                      padding: EdgeInsets.only(top: HazeSpacing.xxs),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: PassphraseWalletBadge(),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
         if (round?.isPayment == true && round!.intermediates.isNotEmpty) ...[
@@ -599,6 +624,7 @@ enum _IntentMarkTone { source, shielded, transparent }
 
 class _IntentMark extends StatelessWidget {
   const _IntentMark({required this.icon, required this.tone});
+  static const diameter = 40.0;
   final IconData icon;
   final _IntentMarkTone tone;
   @override
@@ -613,8 +639,8 @@ class _IntentMark extends StatelessWidget {
     };
     return ExcludeSemantics(
       child: Container(
-        width: 40,
-        height: 40,
+        width: diameter,
+        height: diameter,
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surface,
           shape: BoxShape.circle,

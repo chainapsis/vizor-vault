@@ -24,7 +24,14 @@ void main() {
                 data: MediaQueryData(textScaler: TextScaler.linear(scale)),
                 child: const Align(
                   alignment: Alignment.topLeft,
-                  child: SizedBox(width: 180, child: PassphraseWalletBadge()),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [Text('Account 0'), PassphraseWalletBadge()],
+                    ),
+                  ),
                 ),
               ),
             ),

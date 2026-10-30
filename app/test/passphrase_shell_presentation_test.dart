@@ -116,6 +116,23 @@ void main() {
             matching: find.byType(AccountAvatarImage),
           );
           expect(tester.widget<AccountAvatarImage>(avatar).avatar, isNull);
+          final badge = tester.getRect(find.byType(PassphraseWalletBadge));
+          final settings = tester.getRect(
+            vaultControl(VaultSemanticIds.settingsEntry),
+          );
+          if (scale == 2) {
+            expect(badge.top, greaterThanOrEqualTo(settings.bottom));
+            expect(
+              badge.top,
+              greaterThanOrEqualTo(tester.getRect(avatar).bottom),
+            );
+            expect(badge.left, tester.getRect(avatar).left);
+            expect(badge.right, lessThanOrEqualTo(settings.right));
+          } else {
+            expect(badge.center.dy, closeTo(settings.center.dy, .01));
+            expect(badge.left, greaterThan(tester.getRect(avatar).right));
+          }
+          expect(tester.takeException(), isNull);
           await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
           await tester.pumpAndSettle();
           expect(find.byType(PassphraseWalletBadge), findsOneWidget);

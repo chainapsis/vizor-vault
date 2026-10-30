@@ -865,65 +865,102 @@ class HomeScreen extends StatelessWidget {
             .toDouble();
         final side =
             (bounds.maxWidth - width) / 2 + HazeSpacing.pageInset(width);
+        const avatarSize = 32.0;
+        const avatarGap = 12.0;
+        const settingsSize = 44.0;
+        final hasAvatar = controller.hasLockedVault && !unavailable;
+        final showBadge = !unavailable && controller.homeShowsPassphraseBadge;
+        final theme = Theme.of(context);
+        final settingsTapTarget =
+            theme.iconButtonTheme.style?.tapTargetSize ??
+            theme.materialTapTargetSize;
+        final settingsWidth = settingsTapTarget == MaterialTapTargetSize.padded
+            ? HazeSizing.iconTarget
+            : settingsSize;
+        final nameWidth =
+            bounds.maxWidth -
+            side * 2 -
+            (hasAvatar ? avatarSize + avatarGap : 0) -
+            settingsWidth;
+        final badgeBelowHeader =
+            showBadge &&
+            PassphraseWalletBadge.naturalWidth(context) > nameWidth;
+        final selectedAccountTitle = Text(
+          ModelCopy.account0,
+          style: theme.textTheme.titleMedium,
+        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
               padding: EdgeInsets.fromLTRB(side, 8, side, 16),
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (controller.hasLockedVault && !unavailable) ...[
-                    AccountAvatarImage(
-                      avatar: controller.homeShowsPassphraseBadge
-                          ? null
-                          : controller.accountAvatar,
-                      size: 32,
-                    ),
-                    const SizedBox(width: 12),
-                  ],
-                  if (unavailable)
-                    const Spacer()
-                  else
-                    Expanded(
-                      child: controller.homeShowsPassphraseBadge
-                          ? Wrap(
-                              spacing: 8,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(
-                                  ModelCopy.account0,
+                  Row(
+                    children: [
+                      if (hasAvatar) ...[
+                        AccountAvatarImage(
+                          avatar: controller.homeShowsPassphraseBadge
+                              ? null
+                              : controller.accountAvatar,
+                          size: avatarSize,
+                        ),
+                        const SizedBox(width: avatarGap),
+                      ],
+                      if (unavailable)
+                        const Spacer()
+                      else
+                        Expanded(
+                          child: showBadge
+                              ? badgeBelowHeader
+                                    ? selectedAccountTitle
+                                    : Wrap(
+                                        spacing: 8,
+                                        runSpacing: 4,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          selectedAccountTitle,
+                                          const PassphraseWalletBadge(),
+                                        ],
+                                      )
+                              : Text(
+                                  controller.hasLockedVault
+                                      ? controller.homeAccountLabel ??
+                                            AppCopy.walletUnavailable
+                                      : ShellCopy.noWallet,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: Theme.of(context)
                                       .textTheme
                                       .titleMedium,
                                 ),
-                                const PassphraseWalletBadge(),
-                              ],
-                            )
-                          : Text(
-                              controller.hasLockedVault
-                                  ? controller.homeAccountLabel ??
-                                        AppCopy.walletUnavailable
-                                  : ShellCopy.noWallet,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                    ),
-                  VaultIdentifiedSemantics(
-                    identifier: VaultSemanticIds.settingsEntry,
-                    child: IconButton(
-                      tooltip: ShellCopy.settings,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 44,
-                        height: 44,
+                        ),
+                      VaultIdentifiedSemantics(
+                        identifier: VaultSemanticIds.settingsEntry,
+                        child: IconButton(
+                          tooltip: ShellCopy.settings,
+                          constraints: const BoxConstraints.tightFor(
+                            width: settingsSize,
+                            height: settingsSize,
+                          ),
+                          onPressed: controller.busy
+                              ? null
+                              : () => controller.selectSection(
+                                  AppSection.settings,
+                                ),
+                          icon: const Icon(Icons.settings_outlined, size: 22),
+                        ),
                       ),
-                      onPressed: controller.busy
-                          ? null
-                          : () => controller.selectSection(AppSection.settings),
-                      icon: const Icon(Icons.settings_outlined, size: 22),
-                    ),
+                    ],
                   ),
+                  if (badgeBelowHeader)
+                    const Padding(
+                      padding: EdgeInsets.only(top: HazeSpacing.xs),
+                      child: PassphraseWalletBadge(),
+                    ),
                 ],
               ),
             ),
@@ -2087,6 +2124,50 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
     },
   );
 
+  Widget _checkButton(
+    BuildContext context, {
+    required String label,
+    required String semanticsIdentifier,
+    required VoidCallback? onPressed,
+  }) {
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        filledButtonTheme: FilledButtonThemeData(
+          style: (theme.filledButtonTheme.style ?? const ButtonStyle())
+              .copyWith(
+                minimumSize: const WidgetStatePropertyAll(Size.fromHeight(48)),
+                backgroundColor: WidgetStatePropertyAll(
+                  theme.brightness == Brightness.dark
+                      ? AppColors.darkRaised
+                      : AppColors.lightGround,
+                ),
+                foregroundColor: WidgetStatePropertyAll(
+                  theme.colorScheme.onSurface,
+                ),
+                padding: const WidgetStatePropertyAll(
+                  EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                ),
+                textStyle: const WidgetStatePropertyAll(
+                  TextStyle(
+                    fontFamily: HazeType.uiFamily,
+                    fontSize: 16,
+                    height: 24 / 16,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+        ),
+      ),
+      child: HazeButton(
+        label: label,
+        semanticsIdentifier: semanticsIdentifier,
+        loading: controller.signer.busy,
+        onPressed: onPressed,
+      ),
+    );
+  }
+
   Widget _details(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2094,6 +2175,18 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
       HazeFactRow(
         label: ShellCopy.protectedBy,
         value: _SettingsVisuals(controller).protectionLabel,
+        labelStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          fontSize: 15,
+          height: 22 / 15,
+          fontWeight: FontWeight.w400,
+          color: context.secondaryText,
+        ),
+        valueStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          fontSize: 15,
+          height: 22 / 15,
+          fontWeight: FontWeight.w500,
+          color: Theme.of(context).colorScheme.onSurface,
+        ),
       ),
       if (widget.connectionState?.observation.support ==
           ConnectionSupport.observed) ...[
@@ -2105,11 +2198,10 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
       const SizedBox(height: 16),
       const Text(ShellCopy.keepThisPhoneSOSCurrent),
       const SizedBox(height: 24),
-      HazeButton(
+      _checkButton(
+        context,
         label: ShellCopy.checkDeviceProtection,
         semanticsIdentifier: VaultSemanticIds.setupCheckProtection,
-        kind: HazeButtonKind.secondary,
-        loading: controller.signer.busy,
         onPressed: controller.busy ? null : _check,
       ),
     ],
@@ -2150,7 +2242,14 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
                     ),
                     const SizedBox(width: 6),
                   ],
-                  Flexible(child: Text(profile.statusLabel)),
+                  Flexible(
+                    child: Text(
+                      profile.statusLabel,
+                      style: profile.status == CapabilityStatus.available
+                          ? TextStyle(color: context.positiveMark)
+                          : null,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -2166,11 +2265,10 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
             ],
         ],
         const SizedBox(height: 24),
-        HazeButton(
+        _checkButton(
+          context,
           label: ShellCopy.checkProtectionAgain,
           semanticsIdentifier: VaultSemanticIds.settingsRecheck,
-          kind: HazeButtonKind.secondary,
-          loading: controller.signer.busy,
           onPressed: controller.busy ? null : controller.runCapabilityProbe,
         ),
       ],
@@ -2234,6 +2332,12 @@ class _ProtectionStep extends StatelessWidget {
                     final belowControls =
                         measurement.width >
                         bounds.maxWidth - left - HazeSheetTokens.titleClearance;
+                    final titleOffset = !belowControls && onBack != null
+                        ? HazeSheetTokens.closeTop +
+                              HazeSheetTokens.closeSize / 2 -
+                              HazeSheetTokens.top -
+                              measurement.height / 2
+                        : 0.0;
                     measurement.dispose();
                     return Padding(
                       padding: EdgeInsets.only(
@@ -2248,7 +2352,10 @@ class _ProtectionStep extends StatelessWidget {
                             ? 0
                             : HazeSheetTokens.titleClearance,
                       ),
-                      child: Text(title, style: HazeSheetTokens.title),
+                      child: Transform.translate(
+                        offset: Offset(0, titleOffset),
+                        child: Text(title, style: HazeSheetTokens.title),
+                      ),
                     );
                   },
                 ),

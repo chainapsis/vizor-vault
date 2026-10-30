@@ -78,6 +78,54 @@ void main() {
               expect(badge.left, greaterThanOrEqualTo(review.left));
               expect(badge.right, lessThanOrEqualTo(review.right));
               expect(badge.height, greaterThanOrEqualTo(24));
+              final badgeText = find.descendant(
+                of: find.byType(PassphraseWalletBadge),
+                matching: find.text('Passphrase wallet'),
+              );
+              expect(
+                tester.getSize(badgeText).height,
+                closeTo(16 * view.textScale, .01),
+                reason: 'The full scaled badge label stays on one line',
+              );
+              final textBounds = tester.getRect(badgeText);
+              expect(textBounds.left, greaterThanOrEqualTo(badge.left));
+              expect(textBounds.right, lessThanOrEqualTo(badge.right));
+              if (view.textScale == 2) {
+                expect(
+                  badge.left,
+                  tester
+                      .getRect(
+                        find.byKey(const ValueKey('verified-value-source')),
+                      )
+                      .left,
+                  reason: 'The badge uses the full source width, including the mark column',
+                );
+                expect(
+                  badge.top,
+                  greaterThanOrEqualTo(
+                    tester
+                        .getRect(
+                          find.byKey(const ValueKey('intent-from-alias')),
+                        )
+                        .bottom,
+                  ),
+                  reason: 'The source moves the entire badge to its next line',
+                );
+              } else {
+                expect(
+                  badge.center.dy,
+                  closeTo(
+                    tester
+                        .getRect(
+                          find.byKey(const ValueKey('intent-from-alias')),
+                        )
+                        .center
+                        .dy,
+                    .01,
+                  ),
+                  reason: 'The normal-size badge remains inline with From',
+                );
+              }
             }
             expect(tester.takeException(), isNull);
           }

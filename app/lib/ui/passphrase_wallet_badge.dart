@@ -8,38 +8,70 @@ import 'design_tokens.dart';
 class PassphraseWalletBadge extends StatelessWidget {
   const PassphraseWalletBadge({super.key});
 
+  static const _padding = EdgeInsets.fromLTRB(7, 3, 9, 3);
+  static const _iconSize = 13.0;
+  static const _borderWidth = 1.0;
+  static const _typography = TextStyle(
+    fontFamily: HazeType.uiFamily,
+    fontSize: 12,
+    height: 16 / 12,
+    fontWeight: FontWeight.w500,
+  );
+
+  static Color _ink(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.brightness == Brightness.dark
+        ? AppColors.lightGround
+        : theme.colorScheme.onSurface;
+  }
+
+  /// Width of the complete scaled badge, for its parent's wrapping decision.
+  static double naturalWidth(BuildContext context) {
+    var style = DefaultTextStyle.of(context).style.merge(_typography);
+    if (MediaQuery.boldTextOf(context)) {
+      style = style.merge(const TextStyle(fontWeight: FontWeight.bold));
+    }
+    final painter = TextPainter(
+      text: TextSpan(text: AppCopy.passphraseWallet, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxLines: 1,
+    )..layout();
+    final width =
+        painter.width +
+        _iconSize +
+        HazeSpacing.xxs +
+        _padding.horizontal +
+        2 * _borderWidth;
+    painter.dispose();
+    return width;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final ink = theme.brightness == Brightness.dark
-        ? AppColors.lightGround
-        : theme.colorScheme.onSurface;
+    final ink = _ink(context);
     return Container(
       constraints: const BoxConstraints(minHeight: 24),
-      padding: const EdgeInsets.fromLTRB(7, 3, 9, 3),
+      padding: _padding,
       decoration: BoxDecoration(
         color: context.groupedSurface,
-        border: Border.all(color: theme.dividerColor),
+        border: Border.all(color: theme.dividerColor, width: _borderWidth),
         borderRadius: BorderRadius.circular(HazeRadii.pill),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           ExcludeSemantics(
-            child: Icon(Icons.key_outlined, size: 13, color: ink),
+            child: Icon(Icons.key_outlined, size: _iconSize, color: ink),
           ),
           const SizedBox(width: HazeSpacing.xxs),
-          Flexible(
-            child: Text(
-              AppCopy.passphraseWallet,
-              style: TextStyle(
-                fontFamily: HazeType.uiFamily,
-                fontSize: 12,
-                height: 16 / 12,
-                fontWeight: FontWeight.w500,
-                color: ink,
-              ),
-            ),
+          Text(
+            AppCopy.passphraseWallet,
+            maxLines: 1,
+            softWrap: false,
+            style: _typography.copyWith(color: ink),
           ),
         ],
       ),

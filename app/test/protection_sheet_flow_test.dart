@@ -42,6 +42,31 @@ Finder _control(String id) => find.descendant(
   matching: vaultControl(id),
 );
 
+void _expectCheckPill(WidgetTester tester, String id) {
+  final button = find.descendant(
+    of: _control(id),
+    matching: find.byType(FilledButton),
+  );
+  expect(button, findsOneWidget);
+  final context = tester.element(button);
+  final theme = Theme.of(context);
+  final surface = tester.widget<Material>(
+    find.descendant(of: button, matching: find.byType(Material)),
+  );
+  expect(
+    surface.color,
+    theme.brightness == Brightness.dark
+        ? AppColors.darkRaised
+        : AppColors.lightGround,
+  );
+  final label = find.descendant(of: button, matching: find.byType(Text));
+  final style = DefaultTextStyle.of(tester.element(label)).style;
+  expect(style.fontSize, 16);
+  expect(style.fontWeight, FontWeight.w500);
+  expect(style.color, theme.colorScheme.onSurface);
+  expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
@@ -122,6 +147,19 @@ void main() {
       expect(text('Protection details'), findsOneWidget);
       expect(text('Protected by'), findsOneWidget);
       expect(text('Secure chip'), findsOneWidget);
+      final label = tester.widget<Text>(text('Protected by')).style!;
+      final value = tester.widget<Text>(text('Secure chip')).style!;
+      expect(label.fontSize, 15);
+      expect(label.fontWeight, FontWeight.w400);
+      expect(label.color, AppColors.lightSecondary);
+      expect(value.fontSize, 15);
+      expect(value.fontWeight, FontWeight.w500);
+      expect(value.color, AppColors.lightHeading);
+      _expectCheckPill(tester, VaultSemanticIds.setupCheckProtection);
+      expect(
+        tester.getSize(_control(VaultSemanticIds.setupCheckProtection)).height,
+        48,
+      );
       expect(
         tester.getTopLeft(text('Airplane Mode')).dy,
         greaterThan(tester.getBottomLeft(text('Protected by')).dy),
@@ -158,12 +196,22 @@ void main() {
     expect(find.text('Device protection'), findsOneWidget);
     final title = tester.getRect(find.text('Device protection'));
     final back = tester.getRect(_control(VaultSemanticIds.actionBack));
-    final sheet = tester.getRect(find.byType(HazeFloatingSheet));
     expect(title.left, back.left + HazeSheetTokens.titleClearance);
-    expect(title.top, sheet.top + HazeSheetTokens.top);
+    expect(title.center.dy, closeTo(back.center.dy, .01));
     expect(find.text('Android · Checked by the app'), findsOneWidget);
     expect(find.text('Public measured StrongBox reason.'), findsOneWidget);
     expect(find.text('Available'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text('Available')).style!.color,
+      tester
+          .widget<Icon>(find.byIcon(Icons.check_circle_outline_rounded))
+          .color,
+    );
+    _expectCheckPill(tester, VaultSemanticIds.settingsRecheck);
+    expect(
+      tester.getSize(_control(VaultSemanticIds.settingsRecheck)).height,
+      48,
+    );
     expect(find.byIcon(Icons.check_circle_outline_rounded), findsOneWidget);
     expect(find.text('Physically checked'), findsNothing);
     await tester.tap(_control(VaultSemanticIds.actionBack));
@@ -265,6 +313,7 @@ void main() {
           _control(VaultSemanticIds.settingsRecheck).hitTestable(),
           findsOneWidget,
         );
+        _expectCheckPill(tester, VaultSemanticIds.settingsRecheck);
         expect(
           _control(VaultSemanticIds.actionBack).hitTestable(),
           findsOneWidget,
