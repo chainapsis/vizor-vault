@@ -152,6 +152,21 @@ void main() {
       expect(find.text(voting.roundName), findsOneWidget);
       expect(find.text('${voting.snapshotHeight}'), findsOneWidget);
       expect(
+        tester.getTopLeft(find.text(ScreenCopy.snapshotHeight)).dy -
+            tester.getTopLeft(find.text(ScreenCopy.votingRoundLabel)).dy,
+        greaterThanOrEqualTo(49),
+      );
+      final votingFacts = find
+          .ancestor(
+            of: find.text(ScreenCopy.votingRoundLabel),
+            matching: find.byType(HazeSurface),
+          )
+          .first;
+      expect(
+        find.descendant(of: votingFacts, matching: find.byType(Divider)),
+        findsOneWidget,
+      );
+      expect(
         tester.widget<Text>(find.text(voting.roundName)).style!.fontWeight,
         FontWeight.w400,
       );
