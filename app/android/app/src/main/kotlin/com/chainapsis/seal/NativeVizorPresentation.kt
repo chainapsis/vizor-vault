@@ -121,7 +121,7 @@ internal object NativeEntryMotion {
     const val DURATION_MS = 200L
     const val RETURN_DURATION_MS = 220L
     private val reveals = java.util.WeakHashMap<ViewGroup, Any>()
-    private val pendingDraws = java.util.WeakHashMap<ViewGroup, ViewTreeObserver.OnPreDrawListener>()
+    private val pendingDraws = java.util.WeakHashMap<ViewGroup, ViewTreeObserver.OnDrawListener>()
 
     fun showContent(root: ViewGroup) {
         cancel(root)
@@ -142,30 +142,39 @@ internal object NativeEntryMotion {
             reveals.remove(root)
             return
         }
-        val observer = object : ViewTreeObserver.OnPreDrawListener {
-            override fun onPreDraw(): Boolean {
-                if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnPreDrawListener(this)
-                if (pendingDraws[root] === this) pendingDraws.remove(root)
-                root.postOnAnimation {
-                    if (reveals[root] !== token || !root.isAttachedToWindow) return@postOnAnimation
-                    repeat(root.childCount) { index ->
-                        root.getChildAt(index).animate().alpha(1f).translationY(0f)
-                            .setDuration(DURATION_MS).setInterpolator(DecelerateInterpolator())
-                            .withEndAction { if (reveals[root] === token) reveals.remove(root) }.start()
+        val observer = object : ViewTreeObserver.OnDrawListener {
+            private var coveredFrameDrawn = false
+
+            override fun onDraw() {
+                if (coveredFrameDrawn || reveals[root] !== token) return
+                coveredFrameDrawn = true
+                // OnDraw is the first proof that the opaque root and hidden
+                // content reached an actual draw. Remove the listener outside
+                // draw dispatch, then reveal on the following frame only.
+                root.post remove@{
+                    if (pendingDraws[root] !== this) return@remove
+                    if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnDrawListener(this)
+                    pendingDraws.remove(root)
+                    root.postOnAnimation {
+                        if (reveals[root] !== token || !root.isAttachedToWindow) return@postOnAnimation
+                        repeat(root.childCount) { index ->
+                            root.getChildAt(index).animate().alpha(1f).translationY(0f)
+                                .setDuration(DURATION_MS).setInterpolator(DecelerateInterpolator())
+                                .withEndAction { if (reveals[root] === token) reveals.remove(root) }.start()
+                        }
                     }
                 }
-                return true
             }
         }
         pendingDraws[root] = observer
-        root.viewTreeObserver.addOnPreDrawListener(observer)
+        root.viewTreeObserver.addOnDrawListener(observer)
     }
 
     /** Called before replacing/removing content; no outgoing view is retained to animate dismissal. */
     fun cancel(root: ViewGroup) {
         reveals.remove(root)
         pendingDraws.remove(root)?.let { observer ->
-            if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnPreDrawListener(observer)
+            if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnDrawListener(observer)
         }
         repeat(root.childCount) { index ->
             root.getChildAt(index).apply { animate().cancel(); alpha = 1f; translationY = 0f }

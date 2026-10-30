@@ -245,13 +245,15 @@ final class IOSRecoveryViewController: UIViewController {
       submission = IOSRecoverySubmission(session: session, committer: committer)
       started = true
       try render()
+      let entryContent = [scroll, entryHeader, primary].compactMap { $0 }
+      entryAppearance.prepare(entryContent, over: view)
       guard displayIsSafe() else { finish(.failure(.unavailable)); return }
       column.accessibilityElementsHidden = false
       entryHeader?.accessibilityElementsHidden = false
       closeControl?.accessibilityElementsHidden = false
       primary?.accessibilityElementsHidden = false
       shield.isHidden = true
-      entryAppearance.reveal([scroll, entryHeader, primary].compactMap { $0 })
+      entryAppearance.reveal(entryContent)
     } catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
   }
 
@@ -1376,63 +1378,136 @@ final class IOSNativeNoticeRow: UIStackView {
 
 /// Reveals only this controller's current content over its opaque ground.
 /// Concealment and terminal cleanup never wait for an appearance animation.
-final class IOSNativeEntryAppearance {
+private final class IOSNativeCoveredFrameProbe: UIView {
+  private let observed: () -> Void
+
+  init(observed: @escaping () -> Void) {
+    self.observed = observed
+    super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    isOpaque = false
+    backgroundColor = .clear
+    isUserInteractionEnabled = false
+    isAccessibilityElement = false
+    accessibilityElementsHidden = true
+  }
+  required init?(coder: NSCoder) { nil }
+  override func draw(_ rect: CGRect) {
+    super.draw(rect)
+    observed()
+  }
+}
+
+final class IOSNativeEntryAppearance: NSObject {
   static let duration: TimeInterval = 0.2
   static let rise: CGFloat = 24
   private var animator: UIViewPropertyAnimator?
+  private var displayLink: CADisplayLink?
+  private var displayGeneration: UInt = 0
+  private var coveredFrameProbe: IOSNativeCoveredFrameProbe?
   private var content: [UIView] = []
   private var hasRevealed = false
+  private var revealRequested = false
+  private var coveredFrameDrawn = false
   private var revealGeneration: UInt = 0
   private var observer: NSObjectProtocol?
 
-  init() {
+  override init() {
+    super.init()
     observer = NotificationCenter.default.addObserver(
       forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main
     ) { [weak self] _ in
       if UIAccessibility.isReduceMotionEnabled { self?.conceal() }
     }
   }
-  deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+  deinit {
+    displayLink?.invalidate()
+    if let observer { NotificationCenter.default.removeObserver(observer) }
+  }
 
-  func prepare(_ views: [UIView], reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) {
+  func prepare(_ views: [UIView], over opaqueGround: UIView,
+               reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) {
     precondition(Thread.isMainThread)
     guard !hasRevealed, content.isEmpty else { return }
     content = views
     guard !reduceMotion else { return }
+    revealGeneration &+= 1
+    let generation = revealGeneration
     content.forEach {
       $0.alpha = 0
       $0.transform = CGAffineTransform(translationX: 0, y: Self.rise)
     }
+    let probe = IOSNativeCoveredFrameProbe { [weak self] in
+      self?.coveredFrameDidDraw(generation: generation)
+    }
+    coveredFrameProbe = probe
+    opaqueGround.addSubview(probe)
+    probe.setNeedsDisplay()
   }
 
   func reveal(_ views: [UIView], reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) {
     precondition(Thread.isMainThread)
     guard !hasRevealed else { return }
-    if content.isEmpty { prepare(views, reduceMotion: reduceMotion) }
     hasRevealed = true
-    guard !reduceMotion else { conceal(); return }
-    revealGeneration &+= 1
-    let generation = revealGeneration
-    // The opaque native ground is already attached. Starting on the following
-    // run-loop turn guarantees one committed covered frame before disclosure.
-    DispatchQueue.main.async { [weak self] in
-      guard let self, self.hasRevealed, self.revealGeneration == generation,
-            !self.content.isEmpty else { return }
-      let animator = UIViewPropertyAnimator(duration: Self.duration, curve: .easeOut) {
-        self.content.forEach { $0.alpha = 1; $0.transform = .identity }
-      }
-      self.animator = animator
-      animator.addCompletion { [weak self] _ in
-        guard let self, self.revealGeneration == generation else { return }
-        self.animator = nil
-        self.content.removeAll()
-      }
-      animator.startAnimation()
+    guard !reduceMotion else {
+      views.forEach { $0.alpha = 1; $0.transform = .identity }
+      cancelFrameBoundary()
+      content.removeAll()
+      return
     }
+    guard !content.isEmpty else { return }
+    revealRequested = true
+    armDisplayBoundaryIfReady()
   }
+
+  private func coveredFrameDidDraw(generation: UInt) {
+    precondition(Thread.isMainThread)
+    guard revealGeneration == generation, coveredFrameProbe != nil else { return }
+    coveredFrameDrawn = true
+    armDisplayBoundaryIfReady()
+  }
+
+  private func armDisplayBoundaryIfReady() {
+    guard revealRequested, coveredFrameDrawn, displayLink == nil else { return }
+    displayGeneration = revealGeneration
+    let link = CADisplayLink(target: self, selector: #selector(displayBoundaryReached))
+    displayLink = link
+    link.add(to: .main, forMode: .common)
+  }
+
+  @objc private func displayBoundaryReached() {
+    precondition(Thread.isMainThread)
+    let generation = displayGeneration
+    displayLink?.invalidate()
+    displayLink = nil
+    guard hasRevealed, revealRequested, coveredFrameDrawn,
+          revealGeneration == generation, !content.isEmpty else { return }
+    coveredFrameProbe?.removeFromSuperview()
+    coveredFrameProbe = nil
+    let animator = UIViewPropertyAnimator(duration: Self.duration, curve: .easeOut) {
+      self.content.forEach { $0.alpha = 1; $0.transform = .identity }
+    }
+    self.animator = animator
+    animator.addCompletion { [weak self] _ in
+      guard let self, self.revealGeneration == generation else { return }
+      self.animator = nil
+      self.content.removeAll()
+    }
+    animator.startAnimation()
+  }
+
+  private func cancelFrameBoundary() {
+    displayLink?.invalidate()
+    displayLink = nil
+    coveredFrameProbe?.removeFromSuperview()
+    coveredFrameProbe = nil
+    revealRequested = false
+    coveredFrameDrawn = false
+  }
+
   func conceal() {
     precondition(Thread.isMainThread)
     revealGeneration &+= 1
+    cancelFrameBoundary()
     animator?.stopAnimation(true)
     animator = nil
     content.forEach {

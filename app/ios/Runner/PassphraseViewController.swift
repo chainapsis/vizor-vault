@@ -200,6 +200,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       shield.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
     setContentAccessibilityHidden(true)
+    entryAppearance.prepare([scroll, dock, cancelButton], over: view)
     observers.append(NotificationCenter.default.addObserver(
       forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.cancel() })

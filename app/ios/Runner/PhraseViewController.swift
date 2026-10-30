@@ -138,7 +138,9 @@ final class IOSPhraseViewController: UIViewController {
     do {
       try IOSRecoveryStyle.registerFonts()
       configureUnlockStatus()
-      entryAppearance.reveal(shield.subviews)
+      let entryContent = shield.subviews
+      entryAppearance.prepare(entryContent, over: shield)
+      entryAppearance.reveal(entryContent)
       dictionary = try IOSRecoveryDictionary.load()
       started = true
       coordinator.withStorageOwner(storageOwner) { coordinator.revealPhrase(id: id, conceal: { [weak self] failure in

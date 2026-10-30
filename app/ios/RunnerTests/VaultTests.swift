@@ -715,17 +715,23 @@ final class VaultTests: XCTestCase {
   func testNativeEntryAnimationCanBeConcealedSynchronouslyWithoutWaitingForCompletion() {
     onMain {
       let content = UIView()
+      let ground = UIView()
       let appearance = IOSNativeEntryAppearance()
-      appearance.prepare([content], reduceMotion: false)
+      appearance.prepare([content], over: ground, reduceMotion: false)
       XCTAssertEqual(content.alpha, 0)
       XCTAssertEqual(content.transform.ty, IOSNativeEntryAppearance.rise)
       appearance.reveal([content], reduceMotion: false)
+      XCTAssertEqual(content.alpha, 0, "Entry must wait for the covered draw boundary")
+      XCTAssertEqual(ground.subviews.count, 1)
       appearance.conceal()
       XCTAssertEqual(content.alpha, 1)
       XCTAssertEqual(content.transform, .identity)
+      XCTAssertTrue(ground.subviews.isEmpty)
       XCTAssertTrue(content.layer.animationKeys()?.isEmpty ?? true)
       let reduced = IOSNativeEntryAppearance()
+      reduced.prepare([content], over: ground, reduceMotion: true)
       reduced.reveal([content], reduceMotion: true)
+      XCTAssertEqual(content.alpha, 1)
       XCTAssertTrue(content.layer.animationKeys()?.isEmpty ?? true)
     }
   }

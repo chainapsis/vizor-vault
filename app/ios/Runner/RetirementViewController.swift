@@ -132,7 +132,7 @@ final class IOSRetirementViewController: UIViewController {
     status.textAlignment = .center; status.textColor = IOSRecoveryStyle.secondary; status.isHidden = true
     dock.addArrangedSubview(status)
     refreshBorderColors()
-    entryAppearance.prepare([scroll, dock, keep])
+    entryAppearance.prepare([scroll, dock, keep], over: view)
     for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
                  UIApplication.userDidTakeScreenshotNotification] {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in

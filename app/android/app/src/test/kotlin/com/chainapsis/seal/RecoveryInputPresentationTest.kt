@@ -11,6 +11,7 @@ import android.text.method.PasswordTransformationMethod
 import android.view.View
 import android.view.WindowManager
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -334,6 +335,8 @@ class RecoveryInputPresentationTest {
                     assertEquals(0f, mark.alpha)
                     assertEquals(24f * cover.resources.displayMetrics.density, mark.translationY)
                     assertEquals(200L, mark.animate().duration)
+                    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
+                    assertEquals("Entry must not reveal without an actual draw callback", 0f, mark.alpha)
                     NativeEntryMotion.cancel(cover)
                     cover.removeAllViews()
                     shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
@@ -784,6 +787,9 @@ class RecoveryInputPresentationTest {
         repeat(3) {
             shadowOf(Looper.getMainLooper()).idle()
             measureAndLayout(root, width, height)
+            ViewTreeObserver::class.java.getDeclaredMethod("dispatchOnDraw").apply {
+                isAccessible = true
+            }.invoke(root.viewTreeObserver)
         }
     }
 
