@@ -338,6 +338,7 @@ final class IOSRecoveryViewController: UIViewController {
     addText(IOSNativeCopy.enterPhysicalDiceRollsDetail)
     let countRow = stack(); countRow.axis = .horizontal; countRow.spacing = 12; countRow.alignment = .center
     let count = makeText("", size: 18, weight: "SemiBold"); count.textColor = IOSRecoveryStyle.body
+    count.setContentHuggingPriority(.defaultLow, for: .horizontal)
     count.accessibilityTraits.insert(.updatesFrequently); diceCountLabel = count
     countRow.addArrangedSubview(count); column.addArrangedSubview(countRow)
     let message = makeText("", size: 14, weight: "Medium")
@@ -377,7 +378,10 @@ final class IOSRecoveryViewController: UIViewController {
       }
     }
     diceUndoControl?.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryDiceUndo
-    if let undo = diceUndoControl { countRow.addArrangedSubview(undo) }
+    if let undo = diceUndoControl {
+      undo.setContentHuggingPriority(.required, for: .horizontal)
+      countRow.addArrangedSubview(undo)
+    }
     diceFinishControl = addPinnedPrimary(IOSNativeCopy.mixAndShowWalletBackup) {
       self.mutate {
         switch try session.finishDice() {
@@ -1112,9 +1116,17 @@ enum IOSRecoveryStyle {
   static let plumFill = role(0x772E89, 0x772E89)
   static let plumForeground = role(0x772E89, 0xC48AD4)
   static func configureCloseButton(_ button: UIButton) {
-    button.setImage(UIImage(systemName: "xmark", withConfiguration:
-      UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)), for: .normal)
-    button.tintColor = heading
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 22, height: 22)).image { context in
+      context.cgContext.scaleBy(x: 22 / 24, y: 22 / 24)
+      let path = UIBezierPath()
+      path.move(to: CGPoint(x: 6, y: 6)); path.addLine(to: CGPoint(x: 18, y: 18))
+      path.move(to: CGPoint(x: 18, y: 6)); path.addLine(to: CGPoint(x: 6, y: 18))
+      path.lineWidth = 1.8; path.lineCapStyle = .round
+      UIColor.black.setStroke(); path.stroke()
+    }
+    button.setImage(image.withRenderingMode(.alwaysTemplate), for: .normal)
+    button.imageView?.contentMode = .center
+    button.tintColor = buttonFill
     button.backgroundColor = .clear
     button.layer.cornerRadius = 22
   }

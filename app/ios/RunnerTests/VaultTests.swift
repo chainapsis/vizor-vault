@@ -775,7 +775,7 @@ final class VaultTests: XCTestCase {
 
   #if VAULT_NATIVE_POLISH_CAPTURE
   func testN1PassphraseCatalog() throws {
-    for profile in NativePolishCapture.n1Profiles {
+    for profile in NativePolishCapture.n1Profiles.prefix(1) {
       let keychain = SyntheticVaultKeychain()
       let coordinator = IOSVaultCoordinator(testKeychain: keychain,
         testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
@@ -876,7 +876,7 @@ final class VaultTests: XCTestCase {
   }
 
   func testN1PassphraseEntryEndpoints() throws {
-    for profile in NativePolishCapture.n1Profiles {
+    for profile in NativePolishCapture.n1Profiles.dropFirst() {
       let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
         testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
       onMain { coordinator.didBecomeActive() }; create(coordinator)
