@@ -24,6 +24,7 @@ import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/data/home_art.dart';
+import 'package:vault/data/setup_metadata_service.dart';
 import 'package:vault/data/home_art_store.dart';
 import 'package:vault/ui/home_art_controller.dart';
 import 'package:vault/ui/home_image_picker.dart';
@@ -986,6 +987,7 @@ void main() {
       final signer = _controller(ProductNative());
       addTearDown(signer.dispose);
       final app = VaultApp(
+        homeArt: homeArt,
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: signer,
@@ -994,9 +996,7 @@ void main() {
           profile: RecoveryProfile.androidStrongBox.wireId,
         ),
       );
-      await tester.pumpWidget(
-        homeArt == null ? app : HomeArtScope(controller: homeArt, child: app),
-      );
+      await tester.pumpWidget(app);
       await tester.pumpAndSettle();
       return signer;
     }
@@ -1009,6 +1009,83 @@ void main() {
           ),
         )
         .position;
+
+    for (final brightness in Brightness.values) {
+      for (final compact in [false, true]) {
+        for (final origin in VaultSetupOrigin.values) {
+          testWidgets(
+            'intro ring paints after Material settles: ${brightness.name} $compact ${origin.name}',
+            (tester) async {
+              tester.platformDispatcher.accessibilityFeaturesTestValue =
+                  const FakeAccessibilityFeatures(disableAnimations: true);
+              addTearDown(
+                tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+              );
+              final size = compact
+                  ? const Size(320, 693)
+                  : const Size(390, 844);
+              await pumpLockedHome(
+                tester,
+                size: size,
+                textScale: compact ? 2 : 1,
+                brightness: brightness,
+              );
+              final app = tester
+                  .widget<ProductShell>(find.byType(ProductShell))
+                  .controller;
+              final tile = find.byWidgetPredicate(
+                (w) =>
+                    w is HomeActionTile &&
+                    w.identifier == VaultSemanticIds.homeConnectWallet,
+              );
+              final border = find.descendant(
+                of: tile,
+                matching: find.byWidgetPredicate(
+                  (w) => w is CustomPaint && w.foregroundPainter != null,
+                ),
+              );
+              final ink = brightness == Brightness.dark
+                  ? Colors.white
+                  : const Color(0xFF141818);
+              app
+                ..connectionIntroductionPending = true
+                ..setupMetadata = VaultSetupMetadata(
+                  origin: origin,
+                  month: '2026-10',
+                );
+              app.notifyListeners();
+              await tester.pump();
+              expect(tester.widget<HomeActionTile>(tile).emphasized, isTrue);
+              expect(
+                find.byKey(const ValueKey('home-guidance-introduction')),
+                findsOneWidget,
+              );
+              expect(border, findsOneWidget);
+              // The old capture helper sampled this zero-elapsed tween frame.
+              expect(
+                tester.renderObject(border),
+                isNot(paints..drrect(color: ink)),
+              );
+              await tester.pumpAndSettle();
+              await tester.ensureVisible(tile);
+              await tester.pumpAndSettle();
+              final material = tester.widget<Material>(
+                find.descendant(of: tile, matching: find.byType(Material)),
+              );
+              final shape = material.shape! as RoundedRectangleBorder;
+              expect(shape.side, BorderSide(color: ink, width: 1.5));
+              expect(tester.renderObject(border), paints..drrect(color: ink));
+              expect(tester.getRect(tile).top, greaterThanOrEqualTo(0));
+              expect(
+                tester.getRect(tile).bottom,
+                lessThanOrEqualTo(size.height),
+              );
+              expect(tester.takeException(), isNull);
+            },
+          );
+        }
+      }
+    }
 
     testWidgets('presents the actual account above its signing hero', (
       tester,

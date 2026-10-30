@@ -208,6 +208,7 @@ class HomeActionTile extends StatelessWidget {
         fontSize: 15,
         height: 20 / 15,
         fontWeight: FontWeight.w500,
+        color: dark ? Colors.white : const Color(0xFF141818),
       ),
     );
     final content = compact

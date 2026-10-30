@@ -70,6 +70,50 @@ void main() {
   }
 
   for (final brightness in Brightness.values) {
+    testWidgets('Home action tile ink and disabled opacity: $brightness', (
+      tester,
+    ) async {
+      viewport(tester);
+      for (final enabled in [true, false]) {
+        await tester.pumpWidget(
+          _home(brightness: brightness, action: enabled ? () {} : null),
+        );
+        await tester.pumpAndSettle();
+        for (final (id, label) in [
+          ('connect', 'Connect a wallet app'),
+          ('receive', 'Check receive address'),
+        ]) {
+          final tile = find.byKey(ValueKey(id));
+          final text = tester.widget<Text>(
+            find.descendant(of: tile, matching: find.text(label)),
+          );
+          expect(
+            text.style!.color,
+            brightness == Brightness.dark
+                ? Colors.white
+                : const Color(0xFF141818),
+          );
+          expect(text.style!.fontSize, 15);
+          expect(text.style!.fontWeight, FontWeight.w500);
+          expect(tester.widget<Semantics>(tile).properties.enabled, enabled);
+          expect(
+            tester
+                .widget<Opacity>(
+                  find
+                      .descendant(of: tile, matching: find.byType(Opacity))
+                      .first,
+                )
+                .opacity,
+            enabled ? 1 : .38,
+          );
+          expect(tester.getSize(tile).height, 96);
+        }
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final brightness in Brightness.values) {
     testWidgets(
       'Home fullbleed/panel geometry survives system insets: $brightness',
       (tester) async {
