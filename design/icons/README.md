@@ -1,0 +1,30 @@
+# Vault icons
+
+The 47 monochrome icons in `source/` are the approved Vault-owned artwork.
+Preserve their geometry and original stroke-width exceptions. State colors,
+display sizes and accessible labels belong to the existing call sites.
+
+`filled/` contains one `currentColor` fill path per 24-unit icon. The same
+geometry is compiled into Flutter paths, iOS template SVG image sets with
+preserved vector representation, and Android tintable VectorDrawables.
+There is no runtime SVG package, font icon dependency or source parser.
+
+To change approved artwork, edit its source SVG and regenerate with a
+development virtual environment containing `requirements.txt`:
+
+```sh
+python scripts/generate-vault-icons.py
+cd app
+fvm dart format lib/ui/vault_icon_paths.g.dart
+```
+
+The dev-only converter uses picosvg to expand inherited paints, transforms
+and strokes. Because picosvg does not support SVG masks, this script resolves
+the source's binary white/black masks with ordered Boolean path operations
+before merging each icon into one nonzero fill path. It rejects other mask
+paints instead of silently dropping them. The original filled silhouettes,
+cutouts, overlays and rounded line ends remain vector geometry.
+
+Android requires a base fill color in XML; opaque black is a template only.
+Native callers must tint it with the existing state color. iOS template
+images and Flutter paint likewise inherit the current call-site color.
