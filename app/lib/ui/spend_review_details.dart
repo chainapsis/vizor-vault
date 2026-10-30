@@ -345,38 +345,52 @@ class _SummaryRow extends StatelessWidget {
   final String? semanticsIdentifier;
 
   @override
-  Widget build(BuildContext context) => VaultIdentifiedSemantics(
-    identifier: semanticsIdentifier,
-    child: Container(
-      constraints: const BoxConstraints(minHeight: 48),
-      decoration: divider
-          ? BoxDecoration(
-              border: Border(
-                bottom: BorderSide(color: Theme.of(context).dividerColor),
-              ),
-            )
-          : null,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: strong
-                    ? Theme.of(context).colorScheme.onSurface
-                    : context.secondaryText,
-                fontSize: 15,
-                height: 22 / 15,
-                fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
-              ),
-            ),
-          ),
-          const SizedBox(width: HazeSpacing.md),
-          Flexible(child: value),
-        ],
-      ),
-    ),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final labelWidget = Text(
+        label,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: strong
+              ? Theme.of(context).colorScheme.onSurface
+              : context.secondaryText,
+          fontSize: 15,
+          height: 22 / 15,
+          fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
+        ),
+      );
+      final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+      return VaultIdentifiedSemantics(
+        identifier: semanticsIdentifier,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          decoration: divider
+              ? BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: Theme.of(context).dividerColor),
+                  ),
+                )
+              : null,
+          child: stacked
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    labelWidget,
+                    const SizedBox(height: HazeSpacing.xxs),
+                    value,
+                  ],
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(child: labelWidget),
+                    const SizedBox(width: HazeSpacing.sm),
+                    value,
+                  ],
+                ),
+        ),
+      );
+    },
   );
 }
 
