@@ -212,6 +212,7 @@ class CreationModeInstrumentation : Instrumentation() {
             positions += position
             enterWord(owned, if (position == 24) "art" else "abandon")
         }
+        click(owned, R.id.vault_native_recovery_primary)
         awaitNativeText(owned, R.id.vault_native_recovery_title, "Backup confirmed")
         return positions.toList()
     }

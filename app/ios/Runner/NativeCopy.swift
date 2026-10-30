@@ -7,6 +7,7 @@ import Foundation
 /// values only.
 enum IOSNativeCopy {
   static var close: String { text("native_close") }
+  static var passphraseSpaceWarning: String { text("native_passphrase_space_warning") }
   static var passphraseTooLongRetry: String { text("native_passphrase_too_long_retry") }
   static var passphraseUnlockDeniedRetry: String { text("native_passphrase_unlock_denied_retry") }
   static var passphraseUnlockUnavailable: String { text("native_passphrase_unlock_unavailable") }

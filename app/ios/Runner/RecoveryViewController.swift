@@ -103,6 +103,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var diceMessageLabel: UILabel?
   private var diceMessageContainer: UIStackView?
   private var centeredStatus: IOSNativeStatusContent?
+  private var backupConfirmationAccepted = false
   private var diceFaceControls: [UIButton] = []
   private var diceUndoControl: UIButton?
   private var diceFinishControl: UIButton?
@@ -292,6 +293,7 @@ final class IOSRecoveryViewController: UIViewController {
     case .diceBase: focusTarget = try renderDiceBase(session)
     case .diceEntry: focusTarget = renderDiceEntry(session)
     case .revealing:
+      backupConfirmationAccepted = false
       focusTarget = addSetupHeading(IOSNativeCopy.writeDownRecoveryWords)
       column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.writeDownRecoveryWordsDetail,
         symbol: "exclamationmark.triangle"))
@@ -338,6 +340,7 @@ final class IOSRecoveryViewController: UIViewController {
     addText(IOSNativeCopy.enterPhysicalDiceRollsDetail)
     let countRow = stack(); countRow.axis = .horizontal; countRow.spacing = 12; countRow.alignment = .center
     let count = makeText("", size: 18, weight: "SemiBold"); count.textColor = IOSRecoveryStyle.body
+    count.setContentHuggingPriority(.defaultLow, for: .horizontal)
     count.accessibilityTraits.insert(.updatesFrequently); diceCountLabel = count
     countRow.addArrangedSubview(count); column.addArrangedSubview(countRow)
     let message = makeText("", size: 14, weight: "Medium")
@@ -377,7 +380,10 @@ final class IOSRecoveryViewController: UIViewController {
       }
     }
     diceUndoControl?.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryDiceUndo
-    if let undo = diceUndoControl { countRow.addArrangedSubview(undo) }
+    if let undo = diceUndoControl {
+      undo.setContentHuggingPriority(.required, for: .horizontal)
+      countRow.addArrangedSubview(undo)
+    }
     diceFinishControl = addPinnedPrimary(IOSNativeCopy.mixAndShowWalletBackup) {
       self.mutate {
         switch try session.finishDice() {
@@ -420,7 +426,7 @@ final class IOSRecoveryViewController: UIViewController {
     if restoring, session.selectedCount == 24, session.editingPosition == nil {
       return renderRestoreReview(session)
     }
-    if !restoring, session.answerCount == 3 {
+    if !restoring, session.answerCount == 3, backupConfirmationAccepted {
       let heading = addCenteredStatus(IOSNativeCopy.backupConfirmed, body: IOSNativeCopy.backupConfirmedDetail,
         symbol: "checkmark")
       let save = addPinnedPrimary(IOSNativeCopy.saveWallet) { self.mutate { try self.submitRecovery() } }
@@ -533,17 +539,19 @@ final class IOSRecoveryViewController: UIViewController {
     }
     if selectedWords == nil { selectedWords = stack(); column.addArrangedSubview(selectedWords!) }
     if !restoring {
-      primary = addButton(
-        IOSNativeCopy.confirmBackupAction,
-        filled: true,
-        identifier: IOSNativeAccessibilityID.recoveryConfirm
-      ) {
-        self.mutate { try self.submitRecovery() }
+      primary = addPinnedPrimary(IOSNativeCopy.confirmBackupAction) {
+        self.mutate {
+          guard session.answerCount == 3 else { throw IOSVaultFailure.corrupt }
+          self.backupConfirmationAccepted = true
+          try self.render()
+          self.scroll.setContentOffset(.zero, animated: false)
+        }
       }
+      primary?.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryConfirm
       addShowWordsAgain(session)
     }
     try refreshInput()
-    input.becomeFirstResponder()
+    if input.isEnabled { input.becomeFirstResponder() }
     return heading
   }
 
@@ -624,9 +632,6 @@ final class IOSRecoveryViewController: UIViewController {
     if restoring, session.selectedCount == 24, session.editingPosition == nil {
       try render(postFocus: postFocus); scroll.setContentOffset(.zero, animated: false); return
     }
-    if !restoring, session.answerCount == 3 {
-      try render(postFocus: postFocus); scroll.setContentOffset(.zero, animated: false); return
-    }
     if restoring {
       if let position = session.editingPosition {
         inputTitle?.text = IOSNativeCopy.replaceWord(position + 1)
@@ -694,6 +699,10 @@ final class IOSRecoveryViewController: UIViewController {
     prefixInput?.isEnabled = restoring
       ? session.editingPosition != nil || session.selectedCount < 24
       : session.answerCount < 3
+    let confirmationComplete = !restoring && session.answerCount == 3
+    prefixInput?.isHidden = confirmationComplete
+    matches?.isHidden = confirmationComplete
+    if confirmationComplete { prefixInput?.resignFirstResponder() }
     primary?.isEnabled = restoring ? session.readyForConfirmation : session.answerCount == 3
     keepCurrent?.isHidden = !restoring || session.editingPosition == nil
     if restoring && session.selectedCount == 24 && session.editingPosition == nil {
@@ -1112,9 +1121,17 @@ enum IOSRecoveryStyle {
   static let plumFill = role(0x772E89, 0x772E89)
   static let plumForeground = role(0x772E89, 0xC48AD4)
   static func configureCloseButton(_ button: UIButton) {
-    button.setImage(UIImage(systemName: "xmark", withConfiguration:
-      UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)), for: .normal)
-    button.tintColor = heading
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 22, height: 22)).image { context in
+      context.cgContext.scaleBy(x: 22 / 24, y: 22 / 24)
+      let path = UIBezierPath()
+      path.move(to: CGPoint(x: 6, y: 6)); path.addLine(to: CGPoint(x: 18, y: 18))
+      path.move(to: CGPoint(x: 18, y: 6)); path.addLine(to: CGPoint(x: 6, y: 18))
+      path.lineWidth = 1.8; path.lineCapStyle = .round
+      UIColor.black.setStroke(); path.stroke()
+    }
+    button.setImage(image.withRenderingMode(.alwaysTemplate), for: .normal)
+    button.imageView?.contentMode = .center
+    button.tintColor = buttonFill
     button.backgroundColor = .clear
     button.layer.cornerRadius = 22
   }

@@ -324,16 +324,6 @@ internal class AndroidRecoveryOverlay(
             renderRestoreReview()
             return
         }
-        if (!restoring && session.answerCount == 3) {
-            renderStatus(resources.getString(R.string.native_recovery_backup_confirmed),
-                resources.getString(R.string.native_recovery_backup_confirmed_body), NativeVizorGlyph.CHECK,
-                color(if (dark) "#7EC5A0" else "#007F49"))
-            pinPrimary(button(resources.getString(R.string.native_recovery_save_wallet), true) {
-                mutate { protectVault() }
-            }.apply { id = R.id.vault_native_recovery_primary })
-            addShowWordsAgain()
-            return
-        }
         val editing = restoring && session.editingPosition != null
         val inputColumn = if (restoring) {
             val header = LinearLayout(context).apply {
@@ -448,7 +438,11 @@ internal class AndroidRecoveryOverlay(
         }
         if (!restoring) {
             primary = button(resources.getString(R.string.native_recovery_confirm_backup), true) {
-                mutate { protectVault() }
+                mutate {
+                    if (session.phase == AndroidRecoverySession.Phase.CONFIRMING && session.answerCount == 3) {
+                        renderConfirmedBackup()
+                    }
+                }
             }.apply { id = R.id.vault_native_recovery_primary }
                 .also(::pinPrimary)
         }
@@ -538,7 +532,7 @@ internal class AndroidRecoveryOverlay(
                 bar.layoutParams = barParams
             }
         }
-        val bottom = dockHeight + (suggestionBar?.height ?: 0)
+        val bottom = dockHeight + (suggestionBar?.takeIf { it.visibility != View.GONE }?.height ?: 0)
         if (params.topMargin != top || params.bottomMargin != bottom) {
             params.topMargin = top
             params.bottomMargin = bottom
@@ -590,12 +584,15 @@ internal class AndroidRecoveryOverlay(
         if (closed) return
         inputError?.visibility = View.GONE
         val restoring = session.phase == AndroidRecoverySession.Phase.ENTERING
-        if ((restoring && session.selectedCount == 24 && session.editingPosition == null) ||
-            (!restoring && session.answerCount == 3)) {
+        if (restoring && session.selectedCount == 24 && session.editingPosition == null) {
             render()
             scroll.scrollTo(0, 0)
             return
         }
+        val inputVisibility = if (!restoring && session.answerCount == 3) View.GONE else View.VISIBLE
+        prefixView?.visibility = inputVisibility
+        suggestionBar?.visibility = inputVisibility
+        updateEntryLayout()
         val nextTitle = if (restoring) {
             session.inputPosition()?.let { position ->
                 if (session.editingPosition != null) {
@@ -673,7 +670,8 @@ internal class AndroidRecoveryOverlay(
         } else session.answerCount == 3
         primary?.let { updateProtectVaultEnabled(it, primaryEnabled) }
         keepCurrent?.visibility = if (restoring && session.editingPosition != null) View.VISIBLE else View.GONE
-        if (restoring && session.selectedCount == 24 && session.editingPosition == null) {
+        if ((!restoring && session.answerCount == 3) ||
+            (restoring && session.selectedCount == 24 && session.editingPosition == null)) {
             prefixInput?.clearFocus()
             prefixInput?.windowToken?.let { token ->
                 activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(token, 0)
@@ -695,6 +693,17 @@ internal class AndroidRecoveryOverlay(
     private fun protectVault() {
         submission.submit { finish(it) }
         if (!closed) render()
+    }
+
+    private fun renderConfirmedBackup() {
+        clearColumn()
+        renderStatus(resources.getString(R.string.native_recovery_backup_confirmed),
+            resources.getString(R.string.native_recovery_backup_confirmed_body), NativeVizorGlyph.CHECK,
+            color(if (dark) "#7EC5A0" else "#007F49"))
+        pinPrimary(button(resources.getString(R.string.native_recovery_save_wallet), true) {
+            mutate { protectVault() }
+        }.apply { id = R.id.vault_native_recovery_primary })
+        addShowWordsAgain()
     }
 
     private fun finish(result: Result<Unit>) {

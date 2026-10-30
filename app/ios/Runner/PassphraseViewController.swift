@@ -1,5 +1,17 @@
 import UIKit
 
+enum IOSPassphraseSpaceWarning {
+  static func matches(_ value: String) -> Bool {
+    var first = true, previousSpace = false
+    for scalar in value.unicodeScalars {
+      let space = scalar.properties.generalCategory == .spaceSeparator
+      if space && (first || previousSpace) { return true }
+      first = false; previousSpace = space
+    }
+    return previousSpace
+  }
+}
+
 /// Native-only passphrase input. Flutter receives only the operation id and a
 /// terminal status; text never leaves this controller through a channel.
 final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
@@ -31,17 +43,23 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private lazy var confirmationGroup = inputGroup(label: confirmationLabel, field: confirmation)
   private let errorLabel = UILabel()
   private let errorGroup = UIStackView()
+  private let spaceWarningGroup = UIStackView()
+  private let spaceWarningLabel = UILabel()
   private lazy var submitButton = IOSRecoveryButton(title: IOSNativeCopy.openWallet, filled: true)
   private let cancelButton = UIButton(type: .system)
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
   var testMarkedText: (() -> Bool)?
   var testFocus: ((UIView) -> Void)?
+  var testSpaceWarningAnnouncement: ((String) -> Void)?
+  var testSpaceWarningVisible: Bool { !spaceWarningGroup.isHidden }
+  var testSpaceWarningView: UIView { spaceWarningGroup }
   func setTestCapture(_ value: @escaping () -> CaptureState) { testCapture = value }
   func testSubmit() { submit() }
   func testFillPublicFixture() {
     first.text = " public café passphrase "
     confirmation.text = " public café passphrase "
+    first.sendActions(for: .editingChanged)
   }
   func testCaptureChanged() { captureChanged() }
   var testFirstField: UITextField { first }
@@ -143,6 +161,18 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     errorIcon.heightAnchor.constraint(equalToConstant: 20).isActive = true
     errorGroup.addArrangedSubview(errorIcon); errorGroup.addArrangedSubview(errorLabel)
     errorGroup.isHidden = true; column.addArrangedSubview(errorGroup)
+    spaceWarningGroup.axis = .horizontal; spaceWarningGroup.spacing = 10; spaceWarningGroup.alignment = .top
+    spaceWarningGroup.isLayoutMarginsRelativeArrangement = true
+    spaceWarningGroup.layoutMargins = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+    let spaceIcon = UIImageView(image: UIImage(systemName: "exclamationmark.triangle"))
+    spaceIcon.tintColor = IOSRecoveryStyle.role(0x9A5B00, 0xE6C48F); spaceIcon.isAccessibilityElement = false
+    spaceIcon.widthAnchor.constraint(equalToConstant: 18).isActive = true
+    spaceIcon.heightAnchor.constraint(equalToConstant: 18).isActive = true
+    spaceWarningLabel.text = IOSNativeCopy.passphraseSpaceWarning
+    spaceWarningLabel.numberOfLines = 0; spaceWarningLabel.adjustsFontForContentSizeCategory = true
+    spaceWarningLabel.font = IOSRecoveryStyle.font(14, "Medium"); spaceWarningLabel.textColor = IOSRecoveryStyle.heading
+    spaceWarningGroup.addArrangedSubview(spaceIcon); spaceWarningGroup.addArrangedSubview(spaceWarningLabel)
+    spaceWarningGroup.isHidden = true; column.addArrangedSubview(spaceWarningGroup)
     submitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
     IOSRecoveryStyle.configureCloseButton(cancelButton)
     cancelButton.accessibilityLabel = IOSNativeCopy.cancel
@@ -255,7 +285,21 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
 
   @objc private func inputChanged() {
     guard !retryOnly else { return }
+    updateSpaceWarning()
     updateSubmitAvailability()
+  }
+
+  private func updateSpaceWarning() {
+    let show = !firstGroup.isHidden && (first.text.map(IOSPassphraseSpaceWarning.matches) ?? false)
+    let announce = show && spaceWarningGroup.isHidden
+    spaceWarningGroup.isHidden = !show
+    if announce {
+      let message = IOSNativeCopy.passphraseSpaceWarning
+      #if DEBUG
+      testSpaceWarningAnnouncement?(message)
+      #endif
+      UIAccessibility.post(notification: .announcement, argument: message)
+    }
   }
 
   private var hasInitialInput: Bool {
@@ -395,6 +439,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     fields.forEach { $0.isHidden = hidden }
     firstGroup.isHidden = hidden
     confirmationGroup.isHidden = hidden
+    if hidden { spaceWarningGroup.isHidden = true }
   }
 
   func textFieldDidBeginEditing(_ textField: UITextField) { updateInputBorders() }
@@ -507,6 +552,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private func clearFields() {
     first.text = nil
     confirmation.text = nil
+    spaceWarningGroup.isHidden = true
   }
 
   private func captureState() -> CaptureState {

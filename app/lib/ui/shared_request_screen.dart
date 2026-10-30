@@ -556,7 +556,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                         SizedBox(
                                           height: responseTimeLeft == null
                                               ? 22
-                                              : 14,
+                                              : 10,
                                         ),
                                         Center(
                                           child: ConstrainedBox(
@@ -801,14 +801,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                               .reviewDelegationDetails,
                                                   )
                                                 : batchReview != null
-                                                ? IndependentBatchReviewBody(
+                                                ? IndependentBatchTransactionDetails(
                                                     review: batchReview,
-                                                    accountName:
-                                                        widget.accountName,
-                                                    showSigningAccount: true,
-                                                    detailsSemanticsIdentifier:
-                                                        VaultSemanticIds
-                                                            .reviewTransactionDetails,
                                                   )
                                                 : isSingleSendDetailsReview(
                                                     review!,

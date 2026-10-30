@@ -447,16 +447,14 @@ class SigningIntentReview extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (voting != null) ...[
-                HazeRequestFactRow(
+                _VotingFactRow(
                   label: ScreenCopy.votingRoundLabel,
                   value: voting.roundName,
-                  valueFontWeight: FontWeight.w400,
                 ),
                 const Divider(),
-                HazeRequestFactRow(
+                _VotingFactRow(
                   label: ScreenCopy.snapshotHeight,
                   value: '${voting.snapshotHeight}',
-                  valueFontWeight: FontWeight.w400,
                 ),
               ] else ...[
                 if (!cardRecipients) ...[
@@ -514,7 +512,7 @@ class SigningIntentReview extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (detailsIncludeAccount) ...[
+                  if (batch == null && detailsIncludeAccount) ...[
                     HazeFactRow(
                       label: ScreenCopy.accountLabel,
                       value: ModelCopy.account0,
@@ -526,6 +524,18 @@ class SigningIntentReview extends StatelessWidget {
                       ),
                   ],
                   detailsContent,
+                  if (batch != null) ...[
+                    const SizedBox(height: HazeSpacing.lg),
+                    HazeFactRow(
+                      label: ScreenCopy.accountLabel,
+                      value: ModelCopy.account0,
+                    ),
+                    if (!accountName.isDefault)
+                      HazeFactRow(
+                        label: ScreenCopy.accountNameTitle,
+                        value: alias,
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -603,6 +613,26 @@ class _IntentMark extends StatelessWidget {
       ),
     );
   }
+}
+
+class _VotingFactRow extends StatelessWidget {
+  const _VotingFactRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 48),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: HazeRequestFactRow(
+        label: label,
+        value: value,
+        valueFontWeight: FontWeight.w400,
+      ),
+    ),
+  );
 }
 
 /// A shared review/response card row with a stable right edge and exact value.

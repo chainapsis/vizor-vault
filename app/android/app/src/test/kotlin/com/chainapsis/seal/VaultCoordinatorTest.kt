@@ -558,6 +558,31 @@ class VaultCoordinatorTest {
         assertFalse(f.coordinator.isBusy)
     }
 
+    @Test fun matchingSpacePassphrasesReachAuthenticationWithExactRawInput() {
+        for (value in listOf(" ", " alpha ", "a\u00a0\u3000b")) {
+            val f = fixture()
+            f.existingVault()
+            val id = "bc".repeat(32)
+            assertTrue(hasPassphraseSpaceWarning(value))
+            assertTrue(f.coordinator.beginPassphrase(id, {}) {})
+            val expected = value.encodeToByteArray()
+            val first = ByteBuffer.allocateDirect(expected.size).put(expected).apply { flip() }
+            val second = ByteBuffer.allocateDirect(expected.size).put(expected).apply { flip() }
+            var submitted: AndroidPassphraseSubmitResult? = null
+            f.coordinator.submitPassphrase(id, first, expected.size, second, expected.size) {
+                submitted = it.getOrThrow()
+            }
+            assertEquals(AndroidPassphraseSubmitResult.ACCEPTED, submitted)
+            assertArrayEquals(expected, f.sessions.passphraseInputs.single().first)
+            assertArrayEquals(expected, f.sessions.passphraseInputs.single().second)
+            f.scheduler.drain()
+            assertEquals(1, f.auth.prompts.size)
+            assertEquals(VaultAuthReason.PASSPHRASE_OPEN, f.auth.reasons.single())
+            f.coordinator.cancelPassphrase(id) {}
+            f.scheduler.drain()
+        }
+    }
+
     @Test fun cancelledPassphraseCredentialRetriesTheSameAcceptedToken() {
         val f = fixture()
         f.existingVault()

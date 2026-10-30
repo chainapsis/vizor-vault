@@ -6,6 +6,8 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Looper
 import android.text.InputType
+import android.text.Editable
+import android.text.TextWatcher
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
@@ -56,6 +58,31 @@ internal class AndroidPassphraseOverlay(
         setTextColor(bodyInk)
         isSaveEnabled = false
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        visibility = View.GONE
+    }
+    private val spaceWarning = LinearLayout(context).apply {
+        tag = R.string.native_passphrase_space_warning
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.TOP
+        setPadding(dp(4), 0, dp(4), 0)
+        visibility = View.GONE
+        isSaveEnabled = false
+        val ink = android.graphics.Color.parseColor(if (AppAppearance.isDark(context)) "#E6C48F" else "#9A5B00")
+        addView(nativeVizorGlyph(context, NativeVizorGlyph.WARNING, ink).apply {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        },
+            LinearLayout.LayoutParams(dp(18), dp(18)).apply { topMargin = dp(1); marginEnd = dp(10) })
+        addView(TextView(context).apply {
+            text = resources.getString(R.string.native_passphrase_space_warning)
+            textSize = 14f
+            typeface = medium
+            setTextColor(headingInk)
+            includeFontPadding = false
+            setLineHeight(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                20f, resources.displayMetrics).toInt())
+            isSaveEnabled = false
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
+        }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
     }
     private val submit = button(resources.getString(R.string.native_passphrase_open)) { submit() }.apply {
         id = R.id.vault_native_passphrase_open
@@ -114,12 +141,27 @@ internal class AndroidPassphraseOverlay(
         ), rowParams(16))
         column.addView(confirmation, rowParams(8))
         column.addView(status, rowParams(12))
+        column.addView(spaceWarning, rowParams(18))
+        first.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) { updateSpaceWarning() }
+        })
         actionDock.addView(submit, rowParams(0))
         updateSubmitEnabled()
     }
 
     private fun hasRequiredInput(): Boolean =
         first.editableText.isNotEmpty() && confirmation.editableText.isNotEmpty()
+
+    private fun updateSpaceWarning() {
+        val visible = !closing && !accepted && hasPassphraseSpaceWarning(first.editableText)
+        val wasVisible = spaceWarning.visibility == View.VISIBLE
+        spaceWarning.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible && !wasVisible) {
+            spaceWarning.announceForAccessibility(resources.getString(R.string.native_passphrase_space_warning))
+        }
+    }
 
     private fun updateSubmitEnabled() {
         // A credential-only retry uses retained native input, never the erased visible fields.
@@ -237,9 +279,11 @@ internal class AndroidPassphraseOverlay(
         first.visibility = if (visible) View.VISIBLE else View.INVISIBLE
         confirmation.visibility = if (visible) View.VISIBLE else View.INVISIBLE
         submit.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        if (!visible) spaceWarning.visibility = View.GONE
     }
 
     private fun showStatus(message: String, error: Boolean = false) {
+        status.visibility = View.VISIBLE
         status.text = message
         status.setTextColor(if (error) errorInk else bodyInk)
         status.setPadding(if (error) dp(16) else 0, if (error) dp(12) else 0,
@@ -398,4 +442,17 @@ internal class AndroidPassphraseOverlay(
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+}
+
+internal fun hasPassphraseSpaceWarning(value: CharSequence): Boolean {
+    var offset = 0
+    var previousSpace = false
+    while (offset < value.length) {
+        val codePoint = Character.codePointAt(value, offset)
+        val space = Character.getType(codePoint) == Character.SPACE_SEPARATOR.toInt()
+        if (space && (offset == 0 || previousSpace)) return true
+        previousSpace = space
+        offset += Character.charCount(codePoint)
+    }
+    return previousSpace
 }

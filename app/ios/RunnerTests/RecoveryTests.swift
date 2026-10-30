@@ -65,6 +65,8 @@ enum NativePolishCapture {
       return ["title": title.text ?? "", "number_of_lines": title.numberOfLines,
               "adjusts_font_size_to_fit_width": title.adjustsFontSizeToFitWidth,
               "font_point_size": title.font.pointSize, "available_width": title.bounds.width,
+              "close_hit_width": header.closeButton.bounds.width, "close_hit_height": header.closeButton.bounds.height,
+              "close_image_width": header.closeButton.image(for: .normal)?.size.width ?? 0,
               "visible_height": title.bounds.height, "fitting_height": fitting.height]
     }
     XCTAssertTrue(descendants.compactMap { $0 as? UIScrollView }.allSatisfy {
@@ -361,6 +363,106 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
+  func testCreationKeepsExplicitPinnedConfirmAfterThirdEntry() throws {
+    let shown = expectation(description: "public confirmation shown")
+    let done = expectation(description: "public confirmation closed")
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    let committer = ManualRecoveryCommitter()
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(testMode: .create, native: native,
+        committer: committer, capture: { .safe }) { _ in done.fulfill() }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      try ui.click("I've written all 24 words")
+      var confirm = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm })
+      XCTAssertFalse(confirm.isEnabled); XCTAssertTrue(confirm.superview === ui.controller.view)
+      for _ in 0..<3 {
+        let prompt = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+          .compactMap { ($0 as? UILabel)?.text }.first { $0.hasPrefix("Enter word ") })
+        try ui.typeAndSubmit(prompt == "Enter word 24" ? "art" : "abandon")
+      }
+      ui.controller.view.setNeedsLayout(); ui.controller.view.layoutIfNeeded()
+      confirm = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm })
+      XCTAssertTrue(confirm.isEnabled); XCTAssertTrue(confirm.superview === ui.controller.view)
+      XCTAssertFalse(ui.controller.testRecoveryInputIsFirstResponder)
+      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui.controller.view).filter { $0 is IOSSecretWordCell }.count, 3)
+      XCTAssertFalse(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }.contains("Backup confirmed"))
+      XCTAssertNil(committer.token)
+      XCTAssertEqual(confirm.convert(confirm.bounds, to: ui.controller.view).maxY,
+        ui.controller.view.bounds.maxY - ui.controller.view.safeAreaInsets.bottom - 16, accuracy: 1)
+      try ui.click("Confirm backup")
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { ($0 as? UILabel)?.text }.contains("Backup confirmed"))
+      XCTAssertNil(committer.token, "Confirm changes only presentation; Save wallet keeps the protected commit")
+      try ui.click("Show words again")
+      try ui.click("I've written all 24 words")
+      confirm = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm })
+      XCTAssertFalse(confirm.isEnabled, "A fresh confirmation cannot inherit the prior explicit acceptance")
+      ui.hide()
+    }
+    wait(for: [done], timeout: 8)
+  }
+
+  func testNativeHeaderCloseUsesApprovedVectorAndPreservesAction() throws {
+    try onMain {
+      let button = UIButton(type: .custom); button.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+      var callbacks = 0
+      button.addAction(UIAction { _ in callbacks += 1 }, for: .touchUpInside)
+      IOSRecoveryStyle.configureCloseButton(button); button.layoutIfNeeded()
+      let image = try XCTUnwrap(button.image(for: .normal))
+      XCTAssertEqual(image.size, CGSize(width: 22, height: 22))
+      XCTAssertFalse(image.isSymbolImage); XCTAssertEqual(image.renderingMode, .alwaysTemplate)
+      XCTAssertEqual(button.backgroundColor, .clear)
+      XCTAssertEqual(button.bounds.size, CGSize(width: 44, height: 44))
+      XCTAssertEqual(button.imageView?.bounds.size, CGSize(width: 22, height: 22))
+      for style in [UIUserInterfaceStyle.light, .dark] {
+        button.overrideUserInterfaceStyle = style
+        XCTAssertEqual(button.tintColor.resolvedColor(with: button.traitCollection),
+          IOSRecoveryStyle.buttonFill.resolvedColor(with: button.traitCollection))
+      }
+      button.sendActions(for: .touchUpInside); XCTAssertEqual(callbacks, 1)
+    }
+  }
+
+  #if VAULT_NATIVE_POLISH_CAPTURE
+  func testDiceCounterAndUndoUseOneNormalLineWithoutShrinkingText() throws {
+    let shown = expectation(description: "public native dice layout shown")
+    let done = expectation(description: "public native dice layout closed")
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(testMode: .createDice, native: native,
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      NativePolishCapture.apply(NativePolishCapture.n1Profiles[0], to: ui.controller)
+      try ui.click("I've written all 24 starting words")
+      for rolls in [0, 64] {
+        if rolls > 0 { for _ in 0..<rolls { try ui.click("1") } }
+        ui.controller.view.setNeedsLayout(); ui.controller.view.layoutIfNeeded()
+        let nodes = NativeRecoveryTestUI.descendants(ui.controller.view)
+        let counter = try XCTUnwrap(nodes.compactMap { $0 as? UILabel }.first { $0.text == "\(rolls) of at least 50 rolls" })
+        let undo = try XCTUnwrap(nodes.compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryDiceUndo })
+        let natural = (counter.text! as NSString).size(withAttributes: [.font: counter.font!])
+        XCTAssertGreaterThanOrEqual(counter.bounds.width + 0.5, natural.width)
+        XCTAssertLessThanOrEqual(counter.bounds.height, ceil(counter.font.lineHeight) + 1)
+        XCTAssertEqual(counter.font.pointSize, 18); XCTAssertEqual(counter.font.fontName, "Geist-SemiBold")
+        XCTAssertFalse(counter.adjustsFontSizeToFitWidth)
+        XCTAssertGreaterThanOrEqual(undo.bounds.height, 44)
+        XCTAssertLessThanOrEqual(counter.convert(counter.bounds, to: ui.controller.view).maxX,
+          undo.convert(undo.bounds, to: ui.controller.view).minX)
+      }
+      ui.hide()
+    }
+    wait(for: [done], timeout: 8)
+  }
+  #endif
+
   func testPinnedGoogleYoungSerifRegistersTheBundledFont() throws {
     try IOSRecoveryStyle.registerFonts()
     let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
@@ -410,6 +512,7 @@ final class RecoveryTests: XCTestCase {
             .compactMap { ($0 as? UILabel)?.text }.first { $0.hasPrefix("Enter word ") })
           try ui.typeAndSubmit(prompt == "Enter word 24" ? "art" : "abandon")
         }
+        try ui.click("Confirm backup")
         let status = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
           .compactMap { $0 as? IOSNativeStatusContent }.first)
         status.layoutIfNeeded()
@@ -530,7 +633,7 @@ final class RecoveryTests: XCTestCase {
   }
   #if VAULT_NATIVE_POLISH_CAPTURE
   func testN1RestoreEntryAndReviewCatalog() throws {
-    for profile in NativePolishCapture.n1Profiles {
+    for profile in NativePolishCapture.n1Profiles.prefix(1) {
       let shown = expectation(description: "N1 public restore shown")
       let done = expectation(description: "N1 public restore closed")
       var ui: NativeRecoveryTestUI!
@@ -605,6 +708,8 @@ final class RecoveryTests: XCTestCase {
               try setup.typeAndSubmit(position == 24 ? "art" : "abandon")
               if slot == 0 { try NativePolishCapture.record("create-confirm-entered", profile: profile, controller: setup.controller, test: self) }
             }
+            try NativePolishCapture.record("create-confirm-done", profile: profile, controller: setup.controller, test: self)
+            try setup.click("Confirm backup")
             try NativePolishCapture.record("create-confirmed", profile: profile, controller: setup.controller, test: self)
             try setup.click("Save wallet")
             XCTAssertNotNil(committer.token)
@@ -648,10 +753,55 @@ final class RecoveryTests: XCTestCase {
           try ui.typeAndSubmit(prompt == "Enter word 24" ? "art" : "abandon")
           if slot == 0 { try NativePolishCapture.record("create-confirm-entered", profile: profile, controller: ui.controller, test: self) }
         }
+      }
+      let keyboardEnded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        !ui.controller.testRecoveryInputIsFirstResponder && ui.controller.testKeyboardTop == nil
+      }, object: nil)
+      wait(for: [keyboardEnded], timeout: 5)
+      NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
+      try onMain {
+        try NativePolishCapture.record("create-confirm-done", profile: profile, controller: ui.controller, test: self)
+      }
+      if profile.width == 390 {
+        try NativePolishCapture.keyboardCheckpoint("create-confirm-done-" + profile.name, test: self)
+      }
+      try onMain {
+        try ui.click("Confirm backup")
         try NativePolishCapture.record("create-confirmed", profile: profile, controller: ui.controller, test: self)
         ui.hide()
       }
       wait(for: [done], timeout: 8)
+    }
+  }
+
+  func testSharedFidelityDiceAndRestoreRepresentatives() throws {
+    for profile in NativePolishCapture.n1Profiles.dropFirst() {
+      for mode in [IOSRecoverySession.Mode.restore, .createDice] {
+        let shown = expectation(description: "public shared fidelity shown")
+        let done = expectation(description: "public shared fidelity closed")
+        let native = RecoveryFaultNative(); native.publicDisplay = true
+        var ui: NativeRecoveryTestUI!
+        try onMain {
+          let controller = IOSRecoveryViewController(testMode: mode, native: native,
+            committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+          controller.overrideUserInterfaceStyle = profile.style
+          if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
+          ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+        }
+        wait(for: [shown], timeout: 8)
+        NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
+        try onMain {
+          if mode == .createDice { try ui.click("I've written all 24 starting words") }
+          try NativePolishCapture.record(mode == .restore ? "restore-entry" : "dice-entry",
+            profile: profile, controller: ui.controller, test: self)
+          if mode == .createDice {
+            for _ in 0..<64 { try ui.click("1") }
+            try NativePolishCapture.record("dice-entry-64", profile: profile, controller: ui.controller, test: self)
+          }
+          ui.hide()
+        }
+        wait(for: [done], timeout: 8)
+      }
     }
   }
 
@@ -719,6 +869,7 @@ final class RecoveryTests: XCTestCase {
             XCTAssertFalse(buttons.contains { $0.configuration?.title == "Protect vault" })
             try NativePolishCapture.record("create-confirm", profile: profile, controller: ui.controller, test: self)
             for _ in 0..<3 { try ui.typeAndSubmit("abandon") }
+            try ui.click("Confirm backup")
             let completed = NativeRecoveryTestUI.descendants(ui.controller.view)
             XCTAssertTrue(completed.contains { ($0 as? UILabel)?.text == "Backup confirmed" })
             XCTAssertTrue(completed.contains { ($0 as? UILabel)?.text?.contains("Protect your vault on this device to finish setup.") == true })

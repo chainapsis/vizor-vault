@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pczt::{Pczt, roles::signer::Signer};
 use serde::Deserialize;
-use serde_with::serde_as;
+use serde_with::{As, Same};
 use thiserror::Error;
 use transparent::{
     address::TransparentAddress,
@@ -611,7 +611,6 @@ struct TransparentBundleWire {
     outputs: Vec<TransparentOutputWire>,
 }
 
-#[serde_as]
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 struct TransparentInputWire {
@@ -624,10 +623,10 @@ struct TransparentInputWire {
     value: u64,
     script_pubkey: Vec<u8>,
     redeem_script: Option<Vec<u8>>,
-    #[serde_as(as = "BTreeMap<[_; 33], _>")]
+    #[serde(with = "As::<BTreeMap<[Same; 33], Same>>")]
     partial_signatures: BTreeMap<[u8; 33], Vec<u8>>,
     sighash_type: u8,
-    #[serde_as(as = "BTreeMap<[_; 33], _>")]
+    #[serde(with = "As::<BTreeMap<[Same; 33], Same>>")]
     bip32_derivation: BTreeMap<[u8; 33], Zip32Wire>,
     ripemd160_preimages: BTreeMap<[u8; 20], Vec<u8>>,
     sha256_preimages: BTreeMap<[u8; 32], Vec<u8>>,
@@ -637,14 +636,13 @@ struct TransparentInputWire {
     _proprietary: BTreeMap<String, Vec<u8>>,
 }
 
-#[serde_as]
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 struct TransparentOutputWire {
     value: u64,
     script_pubkey: Vec<u8>,
     redeem_script: Option<Vec<u8>>,
-    #[serde_as(as = "BTreeMap<[_; 33], _>")]
+    #[serde(with = "As::<BTreeMap<[Same; 33], Same>>")]
     bip32_derivation: BTreeMap<[u8; 33], Zip32Wire>,
     #[allow(dead_code)]
     user_address: Option<String>,

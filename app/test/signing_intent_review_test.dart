@@ -5,15 +5,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/native_signing_round_review.dart';
+import 'package:vault/data/review.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/independent_batch_review_body.dart';
+import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/signing_intent_review.dart';
 import 'package:vault/ui/spend_review_body.dart';
 import 'package:vault/ui/verified_value_flow.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
+import 'support/independent_batch_fakes.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 
@@ -117,6 +121,137 @@ void main() {
     );
   }
   testWidgets(
+    'batch details start with transaction facts and retain main review facts',
+    (tester) async {
+      final envelope = independentBatchReview();
+      final review = IndependentBatchReview.fromSharedNative(
+        handle: envelope['handle'] as String,
+        batchDigest: envelope['batchDigest'] as String,
+        reviewHash: envelope['reviewHash'] as String,
+        review: envelope['review'],
+      );
+      final accountName = AccountDisplayName.fromLocalInput('Daily spending');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SigningIntentReview(
+                amountZat: review.totalRecipientZat,
+                action: ScreenCopy.youSend,
+                accountName: accountName,
+                batchReview: review,
+                detailsContent: IndependentBatchTransactionDetails(
+                  review: review,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        find.byType(VerifiedRecipient),
+        findsNWidgets(review.items.length),
+      );
+      for (final item in review.items) {
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is HazeChunkedValue &&
+                widget.value == item.external['address'],
+          ),
+          findsOneWidget,
+        );
+        if (item.memoText case final memo?) {
+          expect(find.text(memo), findsWidgets);
+        }
+      }
+      expect(
+        tester
+            .widgetList<HazeAmountText>(find.byType(HazeAmountText))
+            .map((amount) => amount.amount),
+        containsAll([review.totalFeeZat, review.totalDebitZat]),
+      );
+
+      await tester.ensureVisible(find.text(ScreenCopy.transactionDetails));
+      await tester.tap(find.text(ScreenCopy.transactionDetails));
+      await tester.pumpAndSettle();
+
+      final sheet = find.byType(BottomSheet);
+      expect(sheet, findsOneWidget);
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.text(ScreenCopy.transactionOf(1, review.items.length)),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheet, matching: find.byType(ReviewActionAmount)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: sheet, matching: find.byType(VerifiedRecipient)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.text(ScreenCopy.transactionDetails),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheet, matching: find.text(ScreenCopy.networkFee)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: sheet, matching: find.text(ScreenCopy.signingWith)),
+        findsNothing,
+      );
+      for (final (index, item) in review.items.indexed) {
+        expect(
+          find.descendant(
+            of: sheet,
+            matching: find.text(ScreenCopy.recipientOrdinal(index + 1)),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widgetList<HazeAmountText>(
+                find.descendant(
+                  of: sheet,
+                  matching: find.byType(HazeAmountText),
+                ),
+              )
+              .map((amount) => amount.amount),
+          containsAll([item.recipientZat, item.feeZat]),
+        );
+      }
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Text &&
+                (widget.data ?? widget.textSpan?.toPlainText() ?? '')
+                        .replaceAll('\u00a0', ' ') ==
+                    'Account 0',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sheet, matching: find.text('Daily spending')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'voting presents the frozen delegation and its snapshot provenance',
     (tester) async {
       final service = RecordingSharedSpendService(canonicalRound: true);
@@ -151,6 +286,21 @@ void main() {
       expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
       expect(find.text(voting.roundName), findsOneWidget);
       expect(find.text('${voting.snapshotHeight}'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text(ScreenCopy.snapshotHeight)).dy -
+            tester.getTopLeft(find.text(ScreenCopy.votingRoundLabel)).dy,
+        greaterThanOrEqualTo(49),
+      );
+      final votingFacts = find
+          .ancestor(
+            of: find.text(ScreenCopy.votingRoundLabel),
+            matching: find.byType(HazeSurface),
+          )
+          .first;
+      expect(
+        find.descendant(of: votingFacts, matching: find.byType(Divider)),
+        findsOneWidget,
+      );
       expect(
         tester.widget<Text>(find.text(voting.roundName)).style!.fontWeight,
         FontWeight.w400,
