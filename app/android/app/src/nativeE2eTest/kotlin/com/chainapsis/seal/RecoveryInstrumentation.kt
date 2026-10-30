@@ -7582,7 +7582,9 @@ class RecoveryInstrumentation : Instrumentation() {
                     if (layout != null) repeat(layout.lineCount) { line -> check(layout.getEllipsisCount(line) == 0) }
                     val location = IntArray(2).also(title::getLocationInWindow)
                     headers.put(JSONObject().put("title", title.text.toString())
-                        .put("window_x_px", location[0]).put("window_y_px", location[1]).put("line_height_px", title.lineHeight)
+                        .put("window_x_px", location[0]).put("window_y_px", location[1])
+                        .put("line_height_px", layout?.let { it.getLineBottom(0) - it.getLineTop(0) } ?: title.lineHeight)
+                        .put("natural_font_line_height_px", title.lineHeight)
                         .put("font_px", title.textSize.toDouble()).put("max_lines", title.maxLines)
                         .put("line_count", title.lineCount).put("auto_size", title.autoSizeTextType)
                         .put("available_width_px", title.width).put("visible_height_px", title.height))
