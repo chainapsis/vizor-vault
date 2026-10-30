@@ -401,8 +401,14 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
             dimension: side,
           );
         }
-        return QrPresentationLayout(
-          maxSide: side,
+        return ResponseQrPresentation(
+          side: side,
+          index: _index,
+          count: _frameCount,
+          playing: _playing,
+          onTogglePlaying: visible ? _togglePlaying : null,
+          onNext: visible ? _showNext : null,
+          timeLeft: widget.timeLeft,
           plate: Semantics(
             identifier: widget.semanticsIdentifierForPosition?.call(_index + 1),
             container: true,
@@ -420,23 +426,17 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
                 child: HazeQrPlate(
                   size: side,
                   child: visible
-                      ? CustomPaint(painter: QrMatrixPainter(frame))
+                      ? CustomPaint(
+                          painter: QrMatrixPainter(
+                            frame,
+                            quietZoneOutside: HazeQrPlate.quietZonePadding,
+                          ),
+                        )
                       : null,
                 ),
               ),
             ),
           ),
-          controls: _frameCount > 1
-              ? QrPlaybackControls(
-                  part: ScreenCopy.qrPart(_index + 1, _frameCount),
-                  playing: _playing,
-                  onTogglePlaying: visible ? _togglePlaying : null,
-                  onNext: visible ? _showNext : null,
-                  timeLeft: widget.timeLeft,
-                )
-              : widget.timeLeft == null
-              ? null
-              : QrTimeLeftPill(remaining: widget.timeLeft!),
         );
       },
     );

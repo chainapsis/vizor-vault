@@ -155,6 +155,66 @@ void main() {
     },
   );
 
+  for (final count in [2, 8, 9]) {
+    testWidgets(
+      'response card keeps controls and its $count-part position together',
+      (tester) async {
+        final source = _FakeSource(count);
+        await _showFirst(tester, source);
+        final card = find.byKey(const ValueKey('response-qr-card'));
+        expect(find.descendant(of: card, matching: _controls), findsOneWidget);
+        expect(
+          tester.getRect(_controls).top,
+          greaterThanOrEqualTo(
+            tester
+                .getRect(find.byKey(const ValueKey('qr-plate-square')))
+                .bottom,
+          ),
+        );
+        if (count <= 8) {
+          expect(
+            find.byKey(const ValueKey('response-position-bar')),
+            findsNothing,
+          );
+          expect(
+            tester.getSize(find.byKey(const ValueKey('response-position-0'))),
+            const Size(18, 6),
+          );
+        } else {
+          expect(
+            tester
+                .getSize(find.byKey(const ValueKey('response-position-bar')))
+                .width,
+            120,
+          );
+        }
+        expect(find.byTooltip('Pause'), findsOneWidget);
+        expect(find.byTooltip('Next'), findsOneWidget);
+        expect(find.text('Pause'), findsNothing);
+        await tester.tap(_next);
+        await tester.pump();
+        source.calls.last.completer.complete(_frame(1));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 140));
+        expect(find.text('Part 2 of $count'), findsOneWidget);
+        expect(find.byTooltip('Play'), findsOneWidget);
+        final playButton = tester.widget<IconButton>(_playPause);
+        expect(
+          playButton.style!.backgroundColor!.resolve({}),
+          const Color(0xFF2E3232),
+        );
+        expect(playButton.style!.foregroundColor!.resolve({}), Colors.white);
+        if (count <= 8) {
+          expect(
+            tester.getSize(find.byKey(const ValueKey('response-position-1'))),
+            const Size(18, 6),
+          );
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets('one response frame keeps the existing response presentation', (
     tester,
   ) async {
@@ -334,7 +394,7 @@ void main() {
 
     await tester.tap(vaultControl(VaultSemanticIds.qrPause));
     await tester.pump();
-    expect(find.text('Play'), findsOneWidget);
+    expect(find.byTooltip('Play'), findsOneWidget);
     final late = _frame(1);
     source.calls[1].completer.complete(late);
     await tester.pump();
@@ -443,8 +503,8 @@ void main() {
         );
         int pixel(int x, int y, int channel) =>
             bytes!.getUint8((y * image.width + x) * 4 + channel);
-        expect(pixel(49, 49, 0), 0);
-        expect(pixel(49, 49, 1), 0);
+        expect(pixel(44, 44, 0), 0);
+        expect(pixel(44, 44, 1), 0);
         image.dispose();
       });
 
@@ -495,7 +555,7 @@ void main() {
     await tester.pump();
     expect(_paintedFrame(tester), same(manual));
     expect(find.text('Part 2 of 4'), findsOneWidget);
-    expect(find.text('Play'), findsOneWidget);
+    expect(find.byTooltip('Play'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -744,7 +804,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      'reuses square quiet-zone painter and 48 targets at 320/200% $brightness',
+      'reuses square quiet-zone painter and 44 targets at 320/200% $brightness',
       (tester) async {
         final source = _FakeSource(2);
         final boundaryKey = GlobalKey();
@@ -771,8 +831,8 @@ void main() {
         expect(controls.width, closeTo(plate.width, 1));
         expect(controls.top, greaterThanOrEqualTo(plate.bottom));
         for (final target in [_playPause, _next]) {
-          expect(tester.getRect(target).width, greaterThanOrEqualTo(48));
-          expect(tester.getRect(target).height, greaterThanOrEqualTo(48));
+          expect(tester.getRect(target).width, greaterThanOrEqualTo(44));
+          expect(tester.getRect(target).height, greaterThanOrEqualTo(44));
         }
         expect(
           tester.widget<CustomPaint>(_plate).painter,
@@ -789,10 +849,10 @@ void main() {
           );
           int pixel(int x, int y, int channel) =>
               bytes!.getUint8((y * image.width + x) * 4 + channel);
-          expect(pixel(1, 1, 0), 255);
-          expect(pixel(1, 1, 1), 255);
-          expect(pixel(49, 49, 0), 0);
-          expect(pixel(49, 49, 1), 0);
+          expect(pixel(28, 28, 0), 255);
+          expect(pixel(28, 28, 1), 255);
+          expect(pixel(44, 44, 0), 0);
+          expect(pixel(44, 44, 1), 0);
           image.dispose();
         });
 

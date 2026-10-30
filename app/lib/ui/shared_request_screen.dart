@@ -395,17 +395,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           : presentationReview != null && presentationReview.payments.isEmpty
           ? ScreenCopy.keepInWalletVerb
           : ScreenCopy.sendAmountVerb(formatReviewZecAmount(responseAmount));
-      final responseDestination = votingRound != null
-          ? votingRound.roundName
-          : batchReview != null
-          ? ScreenCopy.recipients(batchReview.items.length)
-          : batchRound
-          ? ScreenCopy.transactionCount(roundReview.members.length)
-          : presentationReview == null || presentationReview.payments.isEmpty
-          ? ScreenCopy.thisAccount
-          : presentationReview.payments.length == 1
-          ? compactReviewAddress(presentationReview.payments.single.address)
-          : ScreenCopy.recipients(presentationReview.payments.length);
       final pendingDescription = votingRound != null
           ? ScreenCopy.approvingAmount(
               ScreenCopy.votingPower.toLowerCase(),
@@ -502,9 +491,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                   child: SafeArea(
                     child: LayoutBuilder(
                       builder: (context, bounds) {
-                        final inset = HazeSpacing.pageInset(
-                          MediaQuery.sizeOf(context).width,
-                        );
+                        final inset = showingResponse
+                            ? 24.0
+                            : HazeSpacing.pageInset(
+                                MediaQuery.sizeOf(context).width,
+                              );
                         return Center(
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(
@@ -532,9 +523,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                   child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
-                                    mainAxisAlignment: showingResponse
-                                        ? MainAxisAlignment.center
-                                        : MainAxisAlignment.start,
+                                    mainAxisAlignment: MainAxisAlignment.start,
                                     children: [
                                       if (roundLabel != null &&
                                           showingReview) ...[
@@ -640,95 +629,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                             ),
                                           ),
                                         ),
-                                        if (roundLabel != null) ...[
-                                          const SizedBox(height: 12),
-                                          HazeFactRow(
-                                            label: ScreenCopy.signingRequest,
-                                            value: roundLabel,
-                                          ),
-                                        ],
-                                        const SizedBox(height: 10),
-                                        if (frozen != null)
-                                          HazeSurface(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 16,
-                                            ),
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.stretch,
-                                              children: [
-                                                IntentSummaryRow(
-                                                  label: votingRound == null
-                                                      ? ScreenCopy.responseSent
-                                                      : ScreenCopy.votingPower,
-                                                  amountZat: responseAmount,
-                                                ),
-                                                const Divider(),
-                                                IntentSummaryRow(
-                                                  label: votingRound == null
-                                                      ? ScreenCopy.to
-                                                      : ScreenCopy.round,
-                                                  value: responseDestination,
-                                                ),
-                                                const Divider(),
-                                                HazeDetailsRow(
-                                                  label: votingRound == null
-                                                      ? ScreenCopy
-                                                            .transactionDetails
-                                                      : ScreenCopy
-                                                            .delegationDetails,
-                                                  reviewNavigation:
-                                                      votingRound == null,
-                                                  leading: votingRound == null
-                                                      ? const VaultIcon(
-                                                          VaultGlyph.list,
-                                                        )
-                                                      : null,
-                                                  semanticsIdentifier:
-                                                      votingRound == null
-                                                      ? VaultSemanticIds
-                                                            .reviewTransactionDetails
-                                                      : VaultSemanticIds
-                                                            .reviewDelegationDetails,
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .stretch,
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      const Text(
-                                                        ScreenCopy
-                                                            .responseRetentionDetail,
-                                                      ),
-                                                      const SizedBox(
-                                                        height: 16,
-                                                      ),
-                                                      if (roundReview != null)
-                                                        SigningRoundReviewBody(
-                                                          review: roundReview,
-                                                          accountName: widget
-                                                              .accountName,
-                                                        )
-                                                      else if (batchReview !=
-                                                          null)
-                                                        IndependentBatchReviewBody(
-                                                          review: batchReview,
-                                                          accountName: widget
-                                                              .accountName,
-                                                        )
-                                                      else
-                                                        SpendReviewBody(
-                                                          review: review!,
-                                                          accountName: widget
-                                                              .accountName,
-                                                        ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
                                       ] else if (showingReview) ...[
                                         if ((roundReview?.network ??
                                                 batchReview?.network ??

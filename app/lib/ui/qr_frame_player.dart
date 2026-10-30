@@ -286,6 +286,265 @@ class QrTimeLeftPill extends StatelessWidget {
   }
 }
 
+/// Response-only chrome; source ownership and frame scheduling stay in the player.
+class ResponseQrPresentation extends StatelessWidget {
+  const ResponseQrPresentation({
+    super.key,
+    required this.plate,
+    required this.side,
+    required this.index,
+    required this.count,
+    required this.playing,
+    required this.onTogglePlaying,
+    required this.onNext,
+    this.timeLeft,
+  });
+  final Widget plate;
+  final double side;
+  final int index, count;
+  final bool playing;
+  final VoidCallback? onTogglePlaying, onNext;
+  final Duration? timeLeft;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final card = Container(
+        key: const ValueKey('response-qr-card'),
+        width: side,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(24),
+        ),
+        foregroundDecoration: BoxDecoration(
+          border: Border.all(color: const Color(0xFFEBEBEB)),
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (bounds.hasBoundedHeight) Flexible(child: plate) else plate,
+            if (count > 1)
+              ResponseQrControls(
+                index: index,
+                count: count,
+                playing: playing,
+                onTogglePlaying: onTogglePlaying,
+                onNext: onNext,
+              ),
+          ],
+        ),
+      );
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (bounds.hasBoundedHeight) Flexible(child: card) else card,
+          if (timeLeft case final remaining?) ...[
+            const SizedBox(height: 20),
+            _ResponseTimeLeft(remaining: remaining),
+          ],
+        ],
+      );
+    },
+  );
+}
+
+class ResponseQrControls extends StatelessWidget {
+  const ResponseQrControls({
+    super.key,
+    required this.index,
+    required this.count,
+    required this.playing,
+    required this.onTogglePlaying,
+    required this.onNext,
+  });
+  final int index, count;
+  final bool playing;
+  final VoidCallback? onTogglePlaying, onNext;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget button({
+      required String id,
+      required Key key,
+      required String label,
+      required VaultGlyph glyph,
+      required VoidCallback? onPressed,
+      bool active = false,
+    }) => VaultIdentifiedSemantics(
+      identifier: id,
+      child: IconButton(
+        key: key,
+        tooltip: label,
+        onPressed: onPressed,
+        style: IconButton.styleFrom(
+          fixedSize: const Size.square(44),
+          minimumSize: const Size.square(44),
+          maximumSize: const Size.square(44),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          backgroundColor: active
+              ? const Color(0xFF2E3232)
+              : const Color(0xFFF7F7F7),
+          foregroundColor: active ? Colors.white : const Color(0xFF2E3232),
+          disabledForegroundColor: const Color(0xFF2E3232)
+              .withValues(alpha: .38),
+          disabledBackgroundColor: const Color(0xFFF7F7F7),
+          shape: const CircleBorder(),
+        ),
+        icon: VaultIcon(glyph, size: 20),
+      ),
+    );
+    return ConstrainedBox(
+      key: const ValueKey('qr-frame-controls'),
+      constraints: const BoxConstraints(minHeight: 56),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        child: Row(
+          children: [
+            button(
+              id: playing ? VaultSemanticIds.qrPause : VaultSemanticIds.qrPlay,
+              key: const ValueKey('qr-frame-play-pause'),
+              label: playing ? ScreenCopy.pause : ScreenCopy.play,
+              glyph: playing ? VaultGlyph.pause : VaultGlyph.play,
+              onPressed: onTogglePlaying,
+              active: !playing,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    ScreenCopy.qrPart(index + 1, count),
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: const Color(0xFF141818),
+                      fontSize: 14,
+                      height: 20 / 14,
+                      fontWeight: FontWeight.w500,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  ExcludeSemantics(
+                    child: count <= 8
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (var i = 0; i < count; i++) ...[
+                                if (i > 0) const SizedBox(width: 5),
+                                AnimatedContainer(
+                                  key: ValueKey('response-position-$i'),
+                                  duration: HazeMotion.reduced(context)
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 140),
+                                  width: i == index ? 18 : 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: i == index
+                                        ? const Color(0xFF141818)
+                                        : const Color(0xFFD5D6D6),
+                                    borderRadius: BorderRadius.circular(3),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          )
+                        : ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 120),
+                            child: SizedBox(
+                              height: 6,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  Container(
+                                    key: const ValueKey(
+                                      'response-position-bar',
+                                    ),
+                                    height: 4,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFD5D6D6),
+                                      borderRadius: BorderRadius.circular(2),
+                                    ),
+                                  ),
+                                  AnimatedAlign(
+                                    duration: HazeMotion.reduced(context)
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 140),
+                                    alignment: Alignment(
+                                      -1 + 2 * index / (count - 1),
+                                      0,
+                                    ),
+                                    child: Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: const BoxDecoration(
+                                        color: Color(0xFF141818),
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            button(
+              id: VaultSemanticIds.qrNextFrame,
+              key: const ValueKey('qr-frame-next'),
+              label: ScreenCopy.next,
+              glyph: VaultGlyph.skipNext,
+              onPressed: onNext,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ResponseTimeLeft extends StatelessWidget {
+  const _ResponseTimeLeft({required this.remaining});
+  final Duration remaining;
+  @override
+  Widget build(BuildContext context) {
+    final seconds = math.max(0, (remaining.inMilliseconds / 1000).ceil());
+    final label = ScreenCopy.closesIn(seconds ~/ 60, seconds % 60);
+    final color = seconds <= 30 ? context.warningMark : context.secondaryText;
+    return Semantics(
+      key: const ValueKey('qr-time-left'),
+      container: true,
+      value: label,
+      child: ExcludeSemantics(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            VaultIcon(VaultGlyph.clock, size: 14, color: color),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: color,
+                  fontSize: 13,
+                  height: 18 / 13,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Square black modules, a four-module white quiet zone, and no interpolation.
 class QrMatrixPainter extends CustomPainter {
   QrMatrixPainter(this.frame, {this.quietZoneOutside = 0});

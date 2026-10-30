@@ -1058,7 +1058,7 @@ void main() {
   });
 
   testWidgets(
-    'timed response shows retained time beside its part and never live-announces ticks',
+    'timed response shows retained time below its card without live-announcing ticks',
     (tester) async {
       var now = Duration.zero;
       final value = rig(now: () => now)
@@ -1080,7 +1080,13 @@ void main() {
         find.descendant(of: controls, matching: find.text('Part 1 of 2')),
         findsOneWidget,
       );
-      expect(find.descendant(of: controls, matching: pill), findsOneWidget);
+      expect(find.descendant(of: controls, matching: pill), findsNothing);
+      expect(
+        tester.getRect(pill).top,
+        greaterThan(
+          tester.getRect(find.byKey(const ValueKey('response-qr-card'))).bottom,
+        ),
+      );
       expect(find.text('Closes in 2:05'), findsOneWidget);
       var data = tester.getSemantics(pill).getSemanticsData();
       expect(data.value, 'Closes in 2:05');
@@ -1472,15 +1478,10 @@ void main() {
     expect(value.controller.phase, RequestPhase.responded);
     expect(value.controller.review, same(frozen));
     expect(find.text('Scan response'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('142.22500001\u00a0ZEC'),
-      160,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await _pumpFrames(tester);
-    expect(find.text('142.22500001\u00a0ZEC'), findsOneWidget);
+    expect(find.byKey(const ValueKey('response-qr-card')), findsOneWidget);
+    expect(find.text('142.22500001\u00a0ZEC'), findsNothing);
     expect(find.text('0\u00a0ZEC'), findsNothing);
-    expect(find.text('Transaction details'), findsOneWidget);
+    expect(find.text('Transaction details'), findsNothing);
     expect(find.text('Signed payment details'), findsNothing);
     expect(find.textContaining('actual confirmation'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -1785,7 +1786,7 @@ void main() {
   );
 
   testWidgets(
-    'response summarizes all retained outputs without a zero payment',
+    'response keeps QR and controls without repeating payment details',
     (tester) async {
       final value = rig(
         nativeReview: _nativeMigrationReview('migration-multiple-outputs'),
@@ -1805,13 +1806,12 @@ void main() {
       await value.flush();
       await _pumpFrames(tester, count: 6);
       expect(value.controller.phase, RequestPhase.responded);
-      await tester.scrollUntilVisible(
-        find.text('0.00990000\u00a0ZEC'),
-        160,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('0.00990000\u00a0ZEC'), findsOneWidget);
-      expect(find.text('This account'), findsOneWidget);
+      expect(find.byKey(const ValueKey('response-qr-card')), findsOneWidget);
+      expect(find.text('Sent'), findsNothing);
+      expect(find.text('To'), findsNothing);
+      expect(find.text('Transaction details'), findsNothing);
+      expect(find.text('0.00990000\u00a0ZEC'), findsNothing);
+      expect(find.text('This account'), findsNothing);
       expect(find.bySemanticsLabel('0 ZEC'), findsNothing);
       expect(tester.takeException(), isNull);
       await _closeController(tester, value.controller);
@@ -1857,20 +1857,11 @@ void main() {
           },
         );
         if (stage == 'response') {
-          await tester.scrollUntilVisible(
-            find.text('142.22500001\u00a0ZEC'),
-            160,
-            scrollable: find.byType(Scrollable).first,
-          );
-          await _pumpFrames(tester);
-          expect(find.text('0\u00a0ZEC'), findsNothing);
-          await captureDesignSurface(
-            tester,
-            boundaryKey: value.boundaryKey,
-            scenario: 'shared-migration-response-summary',
-            viewport: viewport,
-            primaryControls: ['Done'],
-            evidence: {'presentationOnly': true, 'exactTargetVisible': true},
+          expect(find.text('142.22500001\u00a0ZEC'), findsNothing);
+          expect(find.text('Transaction details'), findsNothing);
+          expect(
+            find.byKey(const ValueKey('response-qr-card')),
+            findsOneWidget,
           );
         }
         await _closeController(tester, value.controller);
