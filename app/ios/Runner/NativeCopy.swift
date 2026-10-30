@@ -25,6 +25,8 @@ enum IOSNativeCopy {
   static var recoveryWordInput: String { text("native_recovery_word_input") }
 
   static var phraseExpiry: String { text("native_phrase_expiry") }
+  static var phraseUnlockTitle: String { text("native_phrase_unlock_title") }
+  static var phraseUnlockBody: String { text("native_phrase_unlock_body") }
   static var phraseTitle: String { text("native_phrase_title") }
   static var hideRecoveryWords: String { text("native_phrase_hide") }
   static var phraseWarning: String {

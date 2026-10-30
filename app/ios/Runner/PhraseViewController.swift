@@ -28,6 +28,8 @@ final class IOSPhraseViewController: UIViewController {
   private let shield = UIView()
   private let scroll = UIScrollView()
   private let column = UIStackView()
+  private let header = UIStackView()
+  private let dock = UIStackView()
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
   var testScreenFocus: ((UIView) -> Void)?
@@ -56,24 +58,31 @@ final class IOSPhraseViewController: UIViewController {
     view.backgroundColor = IOSRecoveryStyle.ground
     view.accessibilityViewIsModal = true
     column.axis = .vertical
-    column.spacing = 12
+    column.spacing = 20
     column.translatesAutoresizingMaskIntoConstraints = false
     scroll.translatesAutoresizingMaskIntoConstraints = false
     scroll.alwaysBounceVertical = false
-    view.addSubview(scroll)
+    for stack in [header, dock] { stack.axis = .vertical; stack.translatesAutoresizingMaskIntoConstraints = false }
+    view.addSubview(header); view.addSubview(scroll); view.addSubview(dock)
     scroll.addSubview(column)
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-      scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
-      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
+      header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+      header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+      header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+      scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12),
+      scroll.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -16),
+      dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+      dock.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+      dock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
+      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
       column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
       column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -32),
-      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
+      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
     ])
-    shield.backgroundColor = .black
+    shield.backgroundColor = IOSRecoveryStyle.ground
     shield.translatesAutoresizingMaskIntoConstraints = false
     shield.isUserInteractionEnabled = true
     shield.accessibilityElementsHidden = true
@@ -82,7 +91,7 @@ final class IOSPhraseViewController: UIViewController {
       shield.leadingAnchor.constraint(equalTo: view.leadingAnchor), shield.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       shield.topAnchor.constraint(equalTo: view.topAnchor), shield.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
-    column.accessibilityElementsHidden = true
+    setPrivateAccessibilityHidden(true)
     for name in [UIApplication.didEnterBackgroundNotification,
                  UIApplication.userDidTakeScreenshotNotification] {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -126,6 +135,7 @@ final class IOSPhraseViewController: UIViewController {
           attachedScene?.activationState == .foregroundActive else { finish(.failure(.inactive)); return }
     do {
       try IOSRecoveryStyle.registerFonts()
+      configureUnlockStatus()
       dictionary = try IOSRecoveryDictionary.load()
       started = true
       coordinator.withStorageOwner(storageOwner) { coordinator.revealPhrase(id: id, conceal: { [weak self] failure in
@@ -171,7 +181,7 @@ final class IOSPhraseViewController: UIViewController {
     // A native protected read may hand off to the OS prompt before any words
     // exist. Visible words never survive inactivity, even with a stale handoff.
     shield.isHidden = false
-    column.accessibilityElementsHidden = true
+    setPrivateAccessibilityHidden(true)
     if words != nil || hasShownWords {
       finish(.failure(.cancelled))
     } else if !protectedReadHandoff {
@@ -235,7 +245,7 @@ final class IOSPhraseViewController: UIViewController {
     if captureState() == .captured { failPresentation(phase: "phrase-presentation"); return }
     guard displayIsSafe() else {
       shield.isHidden = false
-      column.accessibilityElementsHidden = true
+      setPrivateAccessibilityHidden(true)
       if canDeferPresentation {
         diagnostics.mark("phrase-waiting-display")
       } else { failPresentation(phase: "phrase-presentation") }
@@ -256,7 +266,7 @@ final class IOSPhraseViewController: UIViewController {
 
   private func render() {
     shield.isHidden = false
-    column.accessibilityElementsHidden = true
+    setPrivateAccessibilityHidden(true)
     guard !closed else { return }
     guard coordinator.phrasePresentationState(id: id).current else {
       finish(.failure(.cancelled)); return
@@ -268,19 +278,21 @@ final class IOSPhraseViewController: UIViewController {
       self?.finish(.success(()))
     }
     header.closeButton.accessibilityIdentifier = IOSNativeAccessibilityID.phraseClose
-    column.addArrangedSubview(header)
+    self.header.addArrangedSubview(header)
     let heading = header.titleLabel
     heading.accessibilityIdentifier = IOSNativeAccessibilityID.phraseScreen
-    addText(IOSNativeCopy.phraseWarning)
+    column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.phraseWarning,
+      symbol: "exclamationmark.triangle"))
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSPhraseWordView(words, dictionary, $0) }))
-    let done = addButton(IOSNativeCopy.doneViewing, filled: true) { self.finish(.success(())) }
+    let done = button(IOSNativeCopy.doneViewing, filled: true) { self.finish(.success(())) }
+    dock.addArrangedSubview(done)
     done.accessibilityIdentifier = IOSNativeAccessibilityID.phraseDone
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
     guard words.wordIndex(at: 23) != nil else { finish(.failure(.cancelled)); return }
     guard !closed, coordinator.phrasePresentationState(id: id).current else {
       finish(.failure(.cancelled)); return
     }
-    column.accessibilityElementsHidden = false
+    setPrivateAccessibilityHidden(false)
     shield.isHidden = true
     hasShownWords = true
     protectedHandoffObserved = false
@@ -295,7 +307,7 @@ final class IOSPhraseViewController: UIViewController {
     }
     closed = true
     shield.isHidden = false
-    column.accessibilityElementsHidden = true
+    setPrivateAccessibilityHidden(true)
     clearColumn()
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     words?.close(); words = nil
@@ -333,7 +345,26 @@ final class IOSPhraseViewController: UIViewController {
       else { self.dismiss(animated: false) { self.disappeared = true; self.completeIfReady() } }
     }
   }
-  private func clearColumn() { column.arrangedSubviews.forEach { column.removeArrangedSubview($0); $0.removeFromSuperview() } }
+  private func setPrivateAccessibilityHidden(_ hidden: Bool) {
+    for stack in [column, header, dock] { stack.accessibilityElementsHidden = hidden }
+  }
+  private func clearColumn() {
+    for stack in [column, header, dock] {
+      stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
+    }
+  }
+  private func configureUnlockStatus() {
+    let status = IOSNativeStatusContent(title: IOSNativeCopy.phraseUnlockTitle,
+      body: IOSNativeCopy.phraseUnlockBody)
+    status.translatesAutoresizingMaskIntoConstraints = false
+    shield.addSubview(status)
+    NSLayoutConstraint.activate([
+      status.leadingAnchor.constraint(equalTo: shield.leadingAnchor),
+      status.trailingAnchor.constraint(equalTo: shield.trailingAnchor),
+      status.topAnchor.constraint(equalTo: shield.topAnchor),
+      status.bottomAnchor.constraint(equalTo: shield.bottomAnchor),
+    ])
+  }
   private func postScreenFocus(_ target: UIView) {
     DispatchQueue.main.async { [weak self, weak target] in
       guard let self, let target, !self.closed, self.words != nil,
@@ -346,20 +377,6 @@ final class IOSPhraseViewController: UIViewController {
       #endif
       UIAccessibility.post(notification: .screenChanged, argument: target)
     }
-  }
-  @discardableResult
-  private func addText(_ text: String, size: CGFloat = 16, weight: String = "Regular") -> UILabel {
-    let label = UILabel(); label.text = text; label.numberOfLines = 0
-    label.font = IOSRecoveryStyle.font(size, weight)
-    label.textColor = size == 28 ? IOSRecoveryStyle.heading : IOSRecoveryStyle.body
-    label.adjustsFontForContentSizeCategory = true
-    if size == 28 { label.accessibilityTraits.insert(.header) }
-    column.addArrangedSubview(label)
-    return label
-  }
-  @discardableResult
-  private func addButton(_ title: String, filled: Bool, action: @escaping () -> Void) -> UIButton {
-    let value = button(title, filled: filled, action: action); column.addArrangedSubview(value); return value
   }
   private func button(_ title: String, filled: Bool, action: @escaping () -> Void) -> UIButton {
     let button = IOSRecoveryButton(title: title, filled: filled)

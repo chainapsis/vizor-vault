@@ -1277,19 +1277,20 @@ final class VaultTests: XCTestCase {
         .first { $0.text == "Remove wallet from this phone" }
       let acknowledgment = descendants.compactMap { $0 as? UIButton }
         .first { $0.configuration?.title == "I have a recovery copy or have verified that my funds moved" }!
-      let remove = descendants.compactMap { $0 as? UIButton }.first { $0.currentTitle == "Remove wallet" }!
-      let keep = descendants.compactMap { $0 as? UIButton }.first { $0.currentTitle == "Keep wallet" }!
+      let remove = descendants.compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.retirementConfirm }!
+      let keep = descendants.compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.retirementKeep }!
       XCTAssertTrue(title?.accessibilityTraits.contains(.header) == true)
 
-      func assertBorders(_ style: UIUserInterfaceStyle) {
+      func assertSurfaces(_ style: UIUserInterfaceStyle) {
         controller.overrideUserInterfaceStyle = style
         controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-        XCTAssertEqual(acknowledgment.layer.borderColor,
-          IOSRecoveryStyle.secondary.resolvedColor(with: controller.traitCollection).cgColor)
-        XCTAssertEqual(remove.layer.borderColor,
-          IOSRecoveryStyle.role(0x963E49, 0xED9FA7).resolvedColor(with: controller.traitCollection).cgColor)
+        XCTAssertEqual(acknowledgment.layer.borderWidth, 0)
+        XCTAssertEqual(remove.configuration?.background.backgroundColor, IOSRecoveryStyle.plumFill)
+        XCTAssertTrue(keep.superview === controller.view)
+        XCTAssertEqual(keep.accessibilityLabel, "Keep wallet")
+        XCTAssertFalse(remove.isDescendant(of: descendants.compactMap { $0 as? UIScrollView }.first!))
       }
-      assertBorders(.light); assertBorders(.dark); assertBorders(.light)
+      assertSurfaces(.light); assertSurfaces(.dark); assertSurfaces(.light)
       acknowledgment.sendActions(for: .touchUpInside)
       XCTAssertTrue(remove.isEnabled)
       func assertAcknowledgmentRendering(enabled: Bool) {
@@ -1299,7 +1300,7 @@ final class VaultTests: XCTestCase {
           ink.resolvedColor(with: controller.traitCollection))
         XCTAssertLessThanOrEqual(acknowledgment.imageView?.bounds.width ?? .infinity, 32)
         XCTAssertLessThanOrEqual(acknowledgment.imageView?.bounds.height ?? .infinity, 32)
-        XCTAssertEqual(acknowledgment.configuration?.background.backgroundColor?.cgColor.alpha, 0)
+        XCTAssertEqual(acknowledgment.configuration?.background.backgroundColor, IOSRecoveryStyle.base)
         XCTAssertEqual(acknowledgment.titleLabel?.backgroundColor?.cgColor.alpha ?? 0, 0)
       }
       func capture(_ style: UIUserInterfaceStyle, _ name: String, enabled: Bool) {

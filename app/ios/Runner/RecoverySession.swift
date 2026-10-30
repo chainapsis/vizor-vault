@@ -355,6 +355,21 @@ final class IOSRecoverySession {
     } catch { let cleanup = close(); throw cleanup.failure ?? error }
   }
 
+  /// Native display only: requested positions and the user's actual entries.
+  /// Never reads the expected-answer packet or produces a word/string snapshot.
+  func confirmationRequestedPosition(at slot: Int) throws -> Int? {
+    try requireLive()
+    guard phase == .confirming, hasChallenge, token != nil, (0..<3).contains(slot) else { return nil }
+    return Int(positions[slot])
+  }
+  func confirmationEnteredIndex(at slot: Int) throws -> Int? {
+    try requireLive()
+    guard phase == .confirming, hasChallenge, token != nil, (0..<3).contains(slot), slot < answerCount else { return nil }
+    let index = answers.index(at: slot)
+    guard dictionary.indices.contains(index) else { throw IOSVaultFailure.corrupt }
+    return index
+  }
+
   func confirmationPosition() throws -> Int? {
     try requireLive()
     guard phase == .confirming, answerCount < 3, hasChallenge else { return nil }

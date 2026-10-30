@@ -76,14 +76,15 @@ final class IOSPrivacyCoverAppearance {
           "App.framework/flutter_assets/assets/marks/vault-seal.webp").path) {
         let seal = UIImageView(image: mark)
         seal.contentMode = .scaleAspectFit
+        seal.layer.cornerRadius = 20; seal.clipsToBounds = true
         seal.translatesAutoresizingMaskIntoConstraints = false
         seal.isAccessibilityElement = false
         cover.addSubview(seal)
         NSLayoutConstraint.activate([
           seal.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
           seal.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
-          seal.widthAnchor.constraint(equalToConstant: 56),
-          seal.heightAnchor.constraint(equalToConstant: 56),
+          seal.widthAnchor.constraint(equalToConstant: 88),
+          seal.heightAnchor.constraint(equalToConstant: 88),
         ])
       }
     }

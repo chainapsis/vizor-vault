@@ -2,9 +2,10 @@ import UIKit
 
 /// Public native final intent. No recovery words or protected read are needed.
 final class IOSRetirementViewController: UIViewController {
-  private static let destructiveBorder = IOSRecoveryStyle.role(0x963E49, 0xED9FA7)
   private let scroll = UIScrollView()
   private let column = UIStackView()
+  private let dock = UIStackView()
+  private let badge = UIView()
   private let acknowledgment = UIButton(type: .system)
   private let primary = UIButton(type: .system)
   private let keep = UIButton(type: .system)
@@ -59,42 +60,74 @@ final class IOSRetirementViewController: UIViewController {
     super.viewDidLoad()
     view.backgroundColor = IOSRecoveryStyle.ground
     view.accessibilityViewIsModal = true
-    column.axis = .vertical; column.spacing = 16
+    column.axis = .vertical; column.spacing = 20
     column.translatesAutoresizingMaskIntoConstraints = false
     scroll.translatesAutoresizingMaskIntoConstraints = false
     scroll.alwaysBounceVertical = true
-    view.addSubview(scroll); scroll.addSubview(column)
+    dock.axis = .vertical; dock.spacing = 8; dock.translatesAutoresizingMaskIntoConstraints = false
+    keep.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(keep); view.addSubview(scroll); view.addSubview(dock); scroll.addSubview(column)
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-      scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
-      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
-      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
-      column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -32),
-      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
+      keep.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      keep.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+      keep.widthAnchor.constraint(equalToConstant: 44), keep.heightAnchor.constraint(equalToConstant: 44),
+      scroll.topAnchor.constraint(equalTo: keep.bottomAnchor, constant: 16),
+      scroll.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -16),
+      dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+      dock.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+      dock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
+      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
+      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
+      column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
     ])
-    let heading = addText(IOSNativeCopy.retirementTitle, size: 28, weight: "SemiBold")
+    let hero = UIStackView(); hero.axis = .vertical; hero.spacing = 16; hero.alignment = .center
+    badge.backgroundColor = IOSRecoveryStyle.base; badge.layer.cornerRadius = 32; badge.layer.borderWidth = 1
+    badge.widthAnchor.constraint(equalToConstant: 64).isActive = true
+    badge.heightAnchor.constraint(equalToConstant: 64).isActive = true
+    let trash = UIImageView(image: UIImage(systemName: "trash", withConfiguration:
+      UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)))
+    trash.tintColor = IOSRecoveryStyle.plumForeground; trash.translatesAutoresizingMaskIntoConstraints = false
+    trash.isAccessibilityElement = false; badge.addSubview(trash)
+    NSLayoutConstraint.activate([trash.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
+      trash.centerYAnchor.constraint(equalTo: badge.centerYAnchor)])
+    let heading = IOSNativeTitleLabel(size: 28)
+    heading.text = IOSNativeCopy.retirementTitle; heading.textAlignment = .center
     heading.accessibilityIdentifier = IOSNativeAccessibilityID.retirementScreen
-    addText(IOSNativeCopy.retirementDetail)
-    addText(IOSNativeCopy.retirementExposureWarning)
-    addText(IOSNativeCopy.retirementCopiesDetail, size: 14)
+    let detail = makeText(IOSNativeCopy.retirementDetail); detail.textAlignment = .center
+    detail.textColor = IOSRecoveryStyle.secondary
+    hero.addArrangedSubview(badge); hero.addArrangedSubview(heading); hero.addArrangedSubview(detail)
+    column.addArrangedSubview(hero)
+    let notices = UIStackView(); notices.axis = .vertical; notices.spacing = 14
+    notices.isLayoutMarginsRelativeArrangement = true
+    notices.layoutMargins = UIEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+    notices.backgroundColor = IOSRecoveryStyle.base; notices.layer.cornerRadius = IOSRecoveryStyle.surfaceRadius
+    notices.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.retirementExposureWarning,
+      symbol: "exclamationmark.triangle"))
+    let divider = UIView(); divider.backgroundColor = IOSRecoveryStyle.divider
+    divider.heightAnchor.constraint(equalToConstant: 1).isActive = true; notices.addArrangedSubview(divider)
+    notices.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.retirementCopiesDetail,
+      symbol: "info.circle", emphasis: false))
+    column.addArrangedSubview(notices)
     configureAcknowledgment()
     acknowledgment.accessibilityIdentifier = IOSNativeAccessibilityID.retirementAcknowledge
     acknowledgment.accessibilityValue = IOSNativeCopy.unchecked
     acknowledgment.addTarget(self, action: #selector(toggleAcknowledgment), for: .touchUpInside)
-    configure(primary, title: IOSNativeCopy.removeWallet, filled: false)
+    configurePrimary()
     primary.accessibilityIdentifier = IOSNativeAccessibilityID.retirementConfirm
-    // Destructive meaning remains readable without color; Keep wallet is filled.
     primary.addTarget(self, action: #selector(confirmRemoval), for: .touchUpInside)
-    primary.isEnabled = false; primary.alpha = 0.5
-    configure(keep, title: IOSNativeCopy.keepWallet, filled: true)
+    primary.isEnabled = false; primary.alpha = 0.4
+    IOSRecoveryStyle.configureCloseButton(keep)
+    keep.accessibilityLabel = IOSNativeCopy.keepWallet
     keep.accessibilityIdentifier = IOSNativeAccessibilityID.retirementKeep
     keep.addTarget(self, action: #selector(keepWallet), for: .touchUpInside)
     status.numberOfLines = 0; status.font = IOSRecoveryStyle.font(14, "Regular")
     status.adjustsFontForContentSizeCategory = true; status.textColor = IOSRecoveryStyle.body
-    column.addArrangedSubview(status)
+    status.textAlignment = .center; status.textColor = IOSRecoveryStyle.secondary; status.isHidden = true
+    dock.addArrangedSubview(status)
     refreshBorderColors()
     for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
                  UIApplication.userDidTakeScreenshotNotification] {
@@ -194,19 +227,23 @@ final class IOSRetirementViewController: UIViewController {
     authenticating = pending
     acknowledgment.isEnabled = !pending
     primary.isEnabled = !pending && acknowledgment.isSelected
-    primary.alpha = primary.isEnabled ? 1 : 0.5
+    primary.alpha = pending ? 0.85 : (primary.isEnabled ? 1 : 0.4)
     keep.isEnabled = !pending
     status.text = pending ? IOSNativeCopy.retirementUnlock : ""
+    status.isHidden = !pending
+    acknowledgment.alpha = pending ? 0.55 : 1
+    refreshPrimaryConfiguration()
   }
 
   func disable() {
     precondition(Thread.isMainThread)
     guard !disabled else { return }
     disabled = true
-    acknowledgment.isEnabled = false; primary.isEnabled = false; primary.alpha = 0.5; keep.isEnabled = false
+    acknowledgment.isEnabled = false; primary.isEnabled = false; primary.alpha = 0.85; keep.isEnabled = false
     acknowledgment.updateConfiguration()
     confirm = nil; cancel = nil
-    status.text = IOSNativeCopy.finishingOnPhone
+    status.text = IOSNativeCopy.finishingOnPhone; status.isHidden = false
+    refreshPrimaryConfiguration()
     postBusyFocus()
   }
   func dismissVerified(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
@@ -243,7 +280,7 @@ final class IOSRetirementViewController: UIViewController {
     acknowledgment.updateConfiguration()
     acknowledgment.accessibilityValue = acknowledgment.isSelected ? IOSNativeCopy.checked : IOSNativeCopy.unchecked
     primary.isEnabled = acknowledgment.isSelected
-    primary.alpha = primary.isEnabled ? 1 : 0.5
+    primary.alpha = primary.isEnabled ? 1 : 0.4
   }
   @objc private func confirmRemoval() {
     guard acknowledgment.isSelected, presentationIsCurrent else {
@@ -253,18 +290,16 @@ final class IOSRetirementViewController: UIViewController {
   }
   @objc private func keepWallet() { cancel?() }
   @discardableResult
-  private func addText(_ text: String, size: CGFloat = 16, weight: String = "Regular") -> UILabel {
+  private func makeText(_ text: String, size: CGFloat = 16, weight: String = "Regular") -> UILabel {
     let label = UILabel(); label.text = text; label.numberOfLines = 0
     label.font = IOSRecoveryStyle.font(size, weight); label.adjustsFontForContentSizeCategory = true
     label.textColor = size == 28 ? IOSRecoveryStyle.heading : IOSRecoveryStyle.body
     if size == 28 { label.accessibilityTraits.insert(.header) }
-    column.addArrangedSubview(label)
     return label
   }
   private func refreshBorderColors() {
     guard isViewLoaded else { return }
-    acknowledgment.layer.borderColor = IOSRecoveryStyle.secondary.resolvedColor(with: traitCollection).cgColor
-    primary.layer.borderColor = Self.destructiveBorder.resolvedColor(with: traitCollection).cgColor
+    badge.layer.borderColor = IOSRecoveryStyle.divider.resolvedColor(with: traitCollection).cgColor
   }
   private func configureAcknowledgment() {
     var configuration = UIButton.Configuration.plain()
@@ -273,15 +308,15 @@ final class IOSRetirementViewController: UIViewController {
     configuration.imagePadding = 12
     configuration.cornerStyle = .fixed
     configuration.background.cornerRadius = IOSRecoveryStyle.surfaceRadius
-    configuration.background.backgroundColor = .clear
+    configuration.background.backgroundColor = IOSRecoveryStyle.base
     configuration.contentInsets = NSDirectionalEdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
     acknowledgment.configuration = configuration
     acknowledgment.configurationUpdateHandler = { [weak self] _ in self?.refreshAcknowledgmentConfiguration() }
     acknowledgment.titleLabel?.adjustsFontForContentSizeCategory = true
     acknowledgment.titleLabel?.numberOfLines = 0
-    acknowledgment.titleLabel?.textAlignment = .center
+    acknowledgment.titleLabel?.textAlignment = .left
     acknowledgment.layer.cornerRadius = IOSRecoveryStyle.surfaceRadius
-    acknowledgment.layer.borderWidth = 1
+    acknowledgment.layer.borderWidth = 0
     acknowledgment.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
     column.addArrangedSubview(acknowledgment)
     refreshAcknowledgmentConfiguration()
@@ -294,16 +329,17 @@ final class IOSRetirementViewController: UIViewController {
     configuration.image = UIImage(systemName: symbol,
       withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .medium))
     configuration.baseForegroundColor = ink
-    configuration.imageColorTransformer = UIConfigurationColorTransformer { _ in ink }
-    configuration.background.backgroundColor = .clear
+    let mark = acknowledgment.isSelected ? IOSRecoveryStyle.plumForeground : ink
+    configuration.imageColorTransformer = UIConfigurationColorTransformer { _ in mark }
+    configuration.background.backgroundColor = IOSRecoveryStyle.base
     configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
       var result = attributes
-      result.font = IOSRecoveryStyle.font(16, "Medium", compatibleWith: environment)
+      result.font = IOSRecoveryStyle.font(15, "Regular", compatibleWith: environment)
       result.foregroundColor = ink
       return result
     }
     acknowledgment.configuration = configuration
-    acknowledgment.backgroundColor = .clear
+    acknowledgment.backgroundColor = IOSRecoveryStyle.base
     acknowledgment.titleLabel?.invalidateIntrinsicContentSize()
     acknowledgment.invalidateIntrinsicContentSize()
     acknowledgment.setNeedsLayout()
@@ -323,18 +359,33 @@ final class IOSRetirementViewController: UIViewController {
       UIAccessibility.post(notification: .layoutChanged, argument: self.status)
     }
   }
-  private func configure(_ button: UIButton, title: String, filled: Bool) {
-    button.setTitle(title, for: .normal)
-    button.titleLabel?.font = IOSRecoveryStyle.font(16, "Medium")
-    button.titleLabel?.adjustsFontForContentSizeCategory = true; button.titleLabel?.numberOfLines = 0
-    button.titleLabel?.textAlignment = .center
-    button.backgroundColor = filled ? IOSRecoveryStyle.buttonFill : .clear
-    button.setTitleColor(filled ? IOSRecoveryStyle.buttonInk : IOSRecoveryStyle.heading, for: .normal)
-    button.tintColor = IOSRecoveryStyle.heading
-    button.layer.borderWidth = filled ? 0 : 1
-    button.layer.borderColor = IOSRecoveryStyle.secondary.resolvedColor(with: traitCollection).cgColor
-    button.contentEdgeInsets = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
-    column.addArrangedSubview(button)
+  private func configurePrimary() {
+    primary.setTitle(IOSNativeCopy.removeWallet, for: .normal)
+    primary.titleLabel?.adjustsFontForContentSizeCategory = true
+    primary.titleLabel?.numberOfLines = 0
+    primary.configurationUpdateHandler = { [weak self] _ in self?.refreshPrimaryConfiguration() }
+    primary.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
+    dock.addArrangedSubview(primary)
+    refreshPrimaryConfiguration()
+  }
+  private func refreshPrimaryConfiguration() {
+    var configuration = UIButton.Configuration.filled()
+    configuration.title = IOSNativeCopy.removeWallet
+    configuration.cornerStyle = .capsule
+    configuration.contentInsets = NSDirectionalEdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
+    configuration.baseBackgroundColor = IOSRecoveryStyle.plumFill
+    configuration.background.backgroundColor = IOSRecoveryStyle.plumFill
+    configuration.background.backgroundColorTransformer = UIConfigurationColorTransformer { _ in IOSRecoveryStyle.plumFill }
+    let ink = IOSRecoveryStyle.role(0xF7F7F7, 0xF7F7F7)
+    configuration.baseForegroundColor = ink
+    configuration.showsActivityIndicator = authenticating || disabled
+    let environment = traitCollection
+    configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+      var result = attributes
+      result.font = IOSRecoveryStyle.font(16, "Medium", compatibleWith: environment)
+      result.foregroundColor = ink
+      return result
+    }
+    primary.configuration = configuration
   }
 }

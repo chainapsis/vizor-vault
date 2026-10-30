@@ -30,6 +30,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private lazy var firstGroup = inputGroup(label: firstLabel, field: first)
   private lazy var confirmationGroup = inputGroup(label: confirmationLabel, field: confirmation)
   private let errorLabel = UILabel()
+  private let errorGroup = UIStackView()
   private lazy var submitButton = IOSRecoveryButton(title: IOSNativeCopy.openWallet, filled: true)
   private let cancelButton = UIButton(type: .system)
   #if DEBUG
@@ -117,8 +118,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),
       column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
     ])
-    let heading = label(IOSNativeCopy.passphraseTitle, size: 28, weight: "SemiBold")
-    heading.font = IOSRecoveryStyle.serif(28)
+    let heading = IOSNativeTitleLabel(size: 28)
+    heading.text = IOSNativeCopy.passphraseTitle
     heading.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseScreen
     heading.accessibilityTraits.insert(.header)
     column.addArrangedSubview(heading)
@@ -134,13 +135,16 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     errorLabel.font = IOSRecoveryStyle.font(14, "Medium")
     errorLabel.adjustsFontForContentSizeCategory = true
     errorLabel.isHidden = true
-    column.addArrangedSubview(errorLabel)
+    errorGroup.isHidden = true
+    errorGroup.axis = .horizontal; errorGroup.spacing = 8; errorGroup.alignment = .top
+    let errorIcon = UIImageView(image: UIImage(systemName: "exclamationmark.triangle.fill"))
+    errorIcon.tintColor = IOSRecoveryStyle.error; errorIcon.isAccessibilityElement = false
+    errorIcon.widthAnchor.constraint(equalToConstant: 18).isActive = true
+    errorIcon.heightAnchor.constraint(equalToConstant: 20).isActive = true
+    errorGroup.addArrangedSubview(errorIcon); errorGroup.addArrangedSubview(errorLabel)
+    errorGroup.isHidden = true; column.addArrangedSubview(errorGroup)
     submitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
-    cancelButton.setImage(UIImage(systemName: "xmark", withConfiguration:
-      UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)), for: .normal)
-    cancelButton.tintColor = IOSRecoveryStyle.heading
-    cancelButton.backgroundColor = IOSRecoveryStyle.base
-    cancelButton.layer.cornerRadius = 22
+    IOSRecoveryStyle.configureCloseButton(cancelButton)
     cancelButton.accessibilityLabel = IOSNativeCopy.cancel
     submitButton.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseOpen
     cancelButton.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseCancel
@@ -335,6 +339,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     authenticating = true
     updateSubmitAvailability()
     errorLabel.isHidden = true
+    errorGroup.isHidden = true
     first.resignFirstResponder(); confirmation.resignFirstResponder()
     shield.isHidden = false
     setContentAccessibilityHidden(true)
@@ -450,6 +455,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private func showError(_ message: String) {
     errorLabel.text = message
     errorLabel.isHidden = false
+    errorGroup.isHidden = false
     UIAccessibility.post(notification: .announcement, argument: message)
   }
 

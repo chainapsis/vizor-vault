@@ -235,6 +235,57 @@ private final class RecoveryFaultNative: IOSRecoveryNative {
 }
 
 final class RecoveryTests: XCTestCase {
+  func testConfirmationDisplayReadsOnlyRequestedPositionsAndActualEnteredIndices() throws {
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    let session = try IOSRecoverySession(mode: .create, native: native)
+    defer { _ = session.close() }
+    XCTAssertNil(try session.confirmationRequestedPosition(at: 0))
+    try session.beginConfirmation()
+    for slot in 0..<3 {
+      let position = try XCTUnwrap(session.confirmationRequestedPosition(at: slot))
+      XCTAssertTrue((0..<24).contains(position))
+      XCTAssertNil(try session.confirmationEnteredIndex(at: slot), "An unentered slot cannot reveal an expected word")
+    }
+    XCTAssertNil(try session.confirmationRequestedPosition(at: -1))
+    XCTAssertNil(try session.confirmationEnteredIndex(at: 3))
+    try session.replacePrefix("abandon")
+    try session.select(0)
+    XCTAssertEqual(try session.confirmationEnteredIndex(at: 0), 0)
+    XCTAssertNil(try session.confirmationEnteredIndex(at: 1))
+    XCTAssertEqual(session.answerCount, 1)
+    try session.showWordsAgain()
+    XCTAssertNil(try session.confirmationEnteredIndex(at: 0))
+    _ = session.close()
+    XCTAssertThrowsError(try session.confirmationRequestedPosition(at: 0))
+  }
+
+  func testNativeTitleFitsWholeWordsAtLargeTextWithoutReducingBodyScale() throws {
+    try IOSRecoveryStyle.registerFonts()
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      let previous = scene.windows.first { $0.isKeyWindow }
+      let window = UIWindow(windowScene: scene), parent = UIViewController(), child = UIViewController()
+      window.rootViewController = parent; window.makeKeyAndVisible()
+      defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+      parent.addChild(child); parent.view.addSubview(child.view); child.didMove(toParent: parent)
+      child.view.frame = CGRect(x: 0, y: 0, width: 320, height: 568)
+      parent.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge), forChild: child)
+      let title = IOSNativeTitleLabel(size: 28); title.text = "Open a passphrase wallet"
+      child.view.addSubview(title)
+      title.frame = CGRect(x: 0, y: 0, width: 184, height: 240)
+      title.setNeedsLayout(); title.layoutIfNeeded()
+      let preferred = IOSRecoveryStyle.serif(28, compatibleWith: title.traitCollection)
+      let widest = title.text!.split(separator: " ").map {
+        (String($0) as NSString).size(withAttributes: [.font: title.font!]).width
+      }.max()!
+      XCTAssertLessThanOrEqual(widest, title.bounds.width)
+      XCTAssertLessThan(title.font.pointSize, preferred.pointSize)
+      let body = IOSRecoveryStyle.font(16, "Regular", compatibleWith: title.traitCollection)
+      XCTAssertGreaterThan(body.pointSize, 16)
+    }
+  }
+
   func testSecretWordHeaderWrapsLongTitleWithoutScalingOrClipping() throws {
     try IOSRecoveryStyle.registerFonts()
     onMain {
@@ -296,6 +347,7 @@ final class RecoveryTests: XCTestCase {
         let controller = IOSRecoveryViewController(testMode: .restore,
           committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
         controller.overrideUserInterfaceStyle = profile.style
+        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
         ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
       }
       wait(for: [shown], timeout: 8)
