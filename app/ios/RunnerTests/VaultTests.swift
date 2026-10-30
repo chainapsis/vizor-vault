@@ -908,6 +908,18 @@ final class VaultTests: XCTestCase {
         try NativePolishCapture.record("passphrase-space-warning", profile: profile, controller: controller, test: self)
       }
       if profile.width == 390 {
+        let keyboardReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+          controller.view.keyboardLayoutGuide.layoutFrame.height > controller.view.safeAreaInsets.bottom + 1
+        }, object: nil)
+        wait(for: [keyboardReady], timeout: 5)
+        try polishOnMain {
+          controller.view.layoutIfNeeded()
+          let warning = controller.testSpaceWarningView
+          let scroll = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIScrollView }.first)
+          scroll.scrollRectToVisible(warning.convert(warning.bounds, to: scroll), animated: false)
+          controller.view.layoutIfNeeded()
+          XCTAssertTrue(scroll.bounds.insetBy(dx: -1, dy: -1).contains(warning.convert(warning.bounds, to: scroll)))
+        }
         try NativePolishCapture.keyboardCheckpoint("passphrase-space-warning-" + profile.name, test: self)
       }
       onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
