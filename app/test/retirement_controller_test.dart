@@ -4,10 +4,13 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_avatar.dart';
+import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/account_service.dart';
 import 'package:vault/data/address_service.dart';
 import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/passphrase_service.dart';
 import 'package:vault/data/phrase_service.dart';
 import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/retirement_service.dart';
@@ -17,6 +20,8 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/vault_problem.dart';
 
+import 'account_name_editor_test.dart' show EditorStore;
+import 'support/account_avatar_fakes.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
@@ -69,7 +74,9 @@ class RetirementRig {
     request.installChannel();
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: passphrase,
+      accountDisplayNameStore: names,
+      accountAvatarStore: avatars,
       vaultService: vault,
       recoveryService: recovery,
       phraseService: phrase,
@@ -88,6 +95,10 @@ class RetirementRig {
     profile: 'android-strongbox',
   );
   final retirement = RecordingRetirementService();
+  final passphrase = PassphraseFake();
+  final names = EditorStore()
+    ..stored = AccountDisplayName.fromLocalInput('Main');
+  final avatars = MemoryAvatarStore()..stored = AccountAvatar.profile06;
   final recovery = RecordingRecoveryService();
   final phrase = RecordingPhraseService();
   final account = RecordingAccountService();
@@ -288,7 +299,137 @@ void main() {
       AppCopy.optional(rig.app.retirementMessage),
       contains('Removal cancelled.'),
     );
+    final reads = rig.vault.inspections;
+    expect(rig.app.hasViewingContext, isFalse);
+    await rig.app.closeRetirement();
+    await settle();
+    expect(rig.vault.inspections, reads + 1);
+    expect(rig.vault.authenticatedInspections, 0);
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.hasViewingContext, isTrue);
+    expect(rig.app.homeAccessUnavailable, isFalse);
+    expect(rig.app.accountNameAvailable, isTrue);
+    expect(rig.app.accountDisplayName, rig.names.stored);
+    expect(rig.app.canEditAccountAvatar, isTrue);
+    expect(rig.app.accountAvatar, rig.avatars.stored);
   });
+
+  test('native cancellation without background restores presentation without inspection', () async {
+    final reads = rig.vault.inspections;
+    rig.app.openRetirement();
+    await rig.app.launchRetirement();
+    await rig.app.closeRetirement();
+    await settle();
+    expect(rig.vault.inspections, reads);
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.hasViewingContext, isTrue);
+    expect(rig.app.homeAccessUnavailable, isFalse);
+    expect(rig.app.accountNameAvailable, isTrue);
+    expect(rig.app.accountAvatar, rig.avatars.stored);
+  });
+
+  test(
+    'foreground observation stays blocked after uncertain retirement cleanup',
+    () async {
+      rig.retirement.onLaunch = (_) =>
+          Future.error(const NativeFailure('vault_storage'));
+      final reads = rig.vault.inspections;
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+
+      await rig.app.closeRetirement();
+      expect(rig.vault.inspections, reads);
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.app.accountNameAvailable, isFalse);
+      expect(rig.app.canEditAccountAvatar, isFalse);
+      expect(rig.app.canAttemptRecovery, isFalse);
+    },
+  );
+
+  test(
+    'returning before native cancellation waits to refresh the base context',
+    () async {
+      rig.passphrase.selected = WalletContextKind.passphrase;
+      await rig.app.refreshInventory();
+      final launch = Completer<RetirementStatus>();
+      rig.retirement.onLaunch = (_) => launch.future;
+      rig.retirement.onCancel = (_) => launch.future;
+      rig.app.openRetirement();
+      final pending = rig.app.launchRetirement();
+      final reads = rig.vault.inspections;
+
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      // Actual background ends the native hidden-wallet selection.
+      rig.passphrase.selected = WalletContextKind.base;
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+      expect(rig.vault.inspections, reads);
+      expect(rig.app.hasViewingContext, isFalse);
+      expect(rig.app.accountAvatars.allowed, isFalse);
+
+      launch.complete(RetirementStatus.cancelled);
+      await pending;
+      expect(rig.vault.inspections, reads);
+      await rig.app.closeRetirement();
+      await settle();
+      expect(rig.vault.inspections, reads + 1);
+      expect(rig.vault.authenticatedInspections, 0);
+      expect(rig.app.hasPassphraseWallet, isFalse);
+      expect(rig.app.homeAccessUnavailable, isFalse);
+      expect(rig.app.accountNameAvailable, isTrue);
+      expect(rig.app.accountDisplayName, rig.names.stored);
+      expect(rig.app.accountAvatar, rig.avatars.stored);
+      expect(rig.retirement.cancellations, rig.retirement.launches);
+    },
+  );
+
+  for (final code in ['vault_authentication_required', 'vault_storage']) {
+    test(
+      'cancelled removal does not hide a foreground $code failure',
+      () async {
+        rig.app.openRetirement();
+        await rig.app.launchRetirement();
+        rig.app.onLifecycle(AppLifecycleState.paused);
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await settle();
+        final reads = rig.vault.inspections;
+        rig.vault.onInventory = () => Future.error(NativeFailure(code));
+
+        await rig.app.closeRetirement();
+        await settle();
+        expect(rig.vault.inspections, reads + 1);
+        expect(rig.vault.authenticatedInspections, 0);
+        expect(rig.app.stage, AppStage.storageBlocked);
+        expect(rig.app.hasViewingContext, isFalse);
+        expect(rig.app.accountNameAvailable, isFalse);
+        expect(rig.app.canEditAccountAvatar, isFalse);
+      },
+    );
+  }
+
+  test(
+    'cancellation cannot restore an unavailable native viewing context',
+    () async {
+      rig.app.openRetirement();
+      await rig.app.launchRetirement();
+      rig.app.onLifecycle(AppLifecycleState.paused);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+      rig.passphrase.selected = WalletContextKind.unavailable;
+      final reads = rig.vault.inspections;
+
+      await rig.app.closeRetirement();
+      await settle();
+      expect(rig.vault.inspections, reads + 1);
+      expect(rig.app.hasViewingContext, isFalse);
+      expect(rig.app.homeAccessUnavailable, isTrue);
+      expect(rig.app.accountNameAvailable, isFalse);
+      expect(rig.app.canEditAccountAvatar, isFalse);
+    },
+  );
 
   test('credential inactivity resumes without cancelling the pending native removal', () async {
     final launch = Completer<RetirementStatus>();

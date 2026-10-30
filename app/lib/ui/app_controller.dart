@@ -2825,7 +2825,13 @@ class AppController extends ChangeNotifier {
     _blockAfterCleanup();
     notifyListeners();
     if (stage == AppStage.shell && hasLockedVault) {
-      await _loadPresentationForVerifiedVault();
+      if (_pendingInventory != null) {
+        // Foreground observation was deferred while retirement owned the route.
+        // Restore presentation only after that observation rechecks the context.
+        await _drainInventory();
+      } else {
+        await _loadPresentationForVerifiedVault();
+      }
     }
   }
 
