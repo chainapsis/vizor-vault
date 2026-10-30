@@ -99,16 +99,14 @@ void main() {
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
 
-  testWidgets('Home renders a saved local alias with Account 0', (
-    tester,
-  ) async {
+  testWidgets('Home renders only the saved local alias', (tester) async {
     final names = ProductAccountDisplayNameStore(
       stored: AccountDisplayName.fromLocalInput('Main'),
     );
 
     await pumpLockedProduct(tester, names);
 
-    expect(find.text('Main (Account\u00A00)'), findsOneWidget);
+    expect(find.text('Main'), findsOneWidget);
     expect(names.loads, 1);
     expect(tester.takeException(), isNull);
   });
@@ -124,7 +122,7 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await pumpProductFrames(tester);
       await tester.scrollUntilVisible(find.text('Name'), 180);
-      expect(find.text('Passphrase wallet (Account 0)'), findsOneWidget);
+      expect(find.text('Passphrase wallet'), findsOneWidget);
       expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
       expect(find.text('Base alias'), findsNothing);
       final row = tester.widget<HazeSettingsRow>(
@@ -163,7 +161,7 @@ void main() {
 
     await tester.tap(vaultControl(VaultSemanticIds.actionBack));
     await pumpProductFrames(tester);
-    expect(find.text('Main (Account\u00A00)'), findsOneWidget);
+    expect(find.text('Main'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -176,7 +174,7 @@ void main() {
 
       await pumpLockedProduct(tester, names);
 
-      expect(find.text('Account\u00A00'), findsOneWidget);
+      expect(find.text('Account 0'), findsOneWidget);
       expect(find.textContaining('Main'), findsNothing);
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await pumpProductFrames(tester);
@@ -198,7 +196,7 @@ void main() {
         'Main',
       );
       await closeEditorAndReturnHome(tester);
-      expect(find.text('Main (Account\u00A00)'), findsOneWidget);
+      expect(find.text('Main'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -231,7 +229,7 @@ void main() {
       expect(find.text('Couldn’t load. Tap to retry.'), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.actionBack));
       await pumpProductFrames(tester);
-      expect(find.text('Account\u00A00'), findsOneWidget);
+      expect(find.text('Account 0'), findsOneWidget);
       expect(find.textContaining('Main'), findsNothing);
       expect(find.textContaining(attempted), findsNothing);
 
@@ -246,7 +244,7 @@ void main() {
         attempted,
       );
       await closeEditorAndReturnHome(tester);
-      expect(find.text('$attempted (Account\u00A00)'), findsOneWidget);
+      expect(find.text(attempted), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -274,8 +272,8 @@ void main() {
     expect(names.loads, 2);
     await tester.tap(vaultControl(VaultSemanticIds.actionBack));
     await pumpProductFrames(tester);
-    expect(find.text('Travel (Account\u00A00)'), findsOneWidget);
-    expect(find.text('Account\u00A00'), findsNothing);
+    expect(find.text('Travel'), findsOneWidget);
+    expect(find.text('Account 0'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

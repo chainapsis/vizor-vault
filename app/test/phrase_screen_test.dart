@@ -91,7 +91,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
           expect(find.text('Recovery words'), findsOneWidget);
-          expect(find.text('Passphrase wallet (Account 0)'), findsNothing);
+          expect(find.text('Passphrase wallet'), findsNothing);
           expect(find.byType(HazeShortStatusLayout), findsOneWidget);
           expect(find.byType(CheckboxListTile), findsNothing);
           expect(find.text('No one can see your screen'), findsNothing);

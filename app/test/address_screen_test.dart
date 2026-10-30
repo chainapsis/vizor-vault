@@ -139,7 +139,7 @@ void main() {
       );
       expect(
         scope.textSpan!.toPlainText(),
-        'Travel vault (Account 0) · ${signerNetworkState.signerNetworkLabel}',
+        'Travel vault · ${signerNetworkState.signerNetworkLabel}',
       );
       expect(scope.textAlign, TextAlign.center);
       expect(scope.style!.fontSize, 14);
@@ -185,7 +185,7 @@ void main() {
     );
     expect(
       scope.textSpan!.toPlainText(),
-      'Travel vault (Account 0) · ${signerNetworkState.signerNetworkLabel}',
+      'Travel vault · ${signerNetworkState.signerNetworkLabel}',
     );
     expect(find.text('Receive address verified'), findsOneWidget);
     expect(

@@ -419,6 +419,7 @@ class HazeQrPlate extends StatelessWidget {
   const HazeQrPlate({super.key, this.child, this.size = 280});
   final Widget? child;
   final double size;
+  static const quietZonePadding = 28.0;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -436,7 +437,7 @@ class HazeQrPlate extends StatelessWidget {
               borderRadius: BorderRadius.circular(HazeRadii.cameraQr),
             ),
             child: Padding(
-              padding: const EdgeInsets.all(28),
+              padding: const EdgeInsets.all(quietZonePadding),
               child:
                   child ??
                   ColoredBox(

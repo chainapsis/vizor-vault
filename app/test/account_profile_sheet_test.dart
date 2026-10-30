@@ -101,7 +101,7 @@ void main() {
       (c) =>
           () => unawaited(showAccountNameEditorSheet(c, controller: ctrl)),
     );
-    await t.tap(vaultControl(VaultSemanticIds.settingsNameReset));
+    await t.tap(vaultControl(VaultSemanticIds.settingsNameClear));
     await t.pump();
     expect(store.clears, 0);
     await t.ensureVisible(vaultControl(VaultSemanticIds.settingsNameCancel));

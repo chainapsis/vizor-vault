@@ -102,7 +102,7 @@ abstract final class ScreenCopy {
       'Account name could not be saved. Try again.';
   static const accountNameField = 'Name';
   static const accountNameHelper = 'Leave blank to use Account 0.';
-  static const useDefaultAccountName = 'Use Account 0';
+  static const clearAccountName = 'Clear name';
   static String accountNameCounter(int count, int maximum) => '$count/$maximum';
   static String accountNumberNonBreaking(String number) =>
       'Account\u00a0$number';

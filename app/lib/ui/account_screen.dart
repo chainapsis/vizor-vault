@@ -157,6 +157,7 @@ class AccountScreen extends StatelessWidget {
                                       semanticsIdentifierForPosition:
                                           VaultSemanticIds.qrAccountFrame,
                                       maxSide: 300,
+                                      quietZoneInPlate: true,
                                       showControls: display.frameCount > 1,
                                     ),
                                     onUnavailable: (_) {
@@ -176,6 +177,7 @@ class AccountScreen extends StatelessWidget {
                                       isClosed: () => display.isClosed,
                                       label: ScreenCopy.accountQr,
                                       maxSide: 300,
+                                      quietZoneInPlate: true,
                                       showControls: display.frameCount > 1,
                                       semanticsIdentifierForPosition:
                                           VaultSemanticIds.qrAccountFrame,

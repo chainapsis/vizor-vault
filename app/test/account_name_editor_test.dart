@@ -120,7 +120,9 @@ void main() {
       expect(fieldSemantics.hasAction(SemanticsAction.tap), isTrue);
       expect(fieldSemantics.hasAction(SemanticsAction.setText), isTrue);
       expect(find.text('Leave blank to use Account 0.'), findsOneWidget);
-      expect(find.text('Use Account 0'), findsOneWidget);
+      expect(find.text('Use Account 0'), findsNothing);
+      expect(input.decoration!.hintText, 'Account 0');
+      expect(find.byTooltip('Clear name'), findsOneWidget);
       expect(find.byType(BottomSheet), findsNothing);
     } finally {
       semantics.dispose();
@@ -150,7 +152,7 @@ void main() {
     pending.complete();
     await flushEditor(tester);
     expect(outcomes, [true]);
-    expect(controller.homeLabel, '여행용 금고 (Account 0)');
+    expect(controller.homeLabel, '여행용 금고');
   });
 
   testWidgets(
@@ -195,32 +197,33 @@ void main() {
     expect(store.saves, 0);
   });
 
-  testWidgets('reset remains a draft until Save acknowledges native removal', (
-    tester,
-  ) async {
-    await tester.runAsync(() => controller.saveLocalInput('Travel'));
-    final pending = Completer<void>();
-    store.onClear = () => pending.future;
-    await host(tester);
-    await tester.tap(vaultControl(VaultSemanticIds.settingsNameReset));
-    await flushEditor(tester);
-    expect(store.clears, 0);
-    expect(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
-      '',
-    );
-    expect(controller.homeLabel, 'Travel (Account 0)');
-    expect(outcomes, isEmpty);
-    await tester.tap(_identified(VaultSemanticIds.settingsNameSave));
-    await flushEditor(tester);
-    expect(store.clears, 1);
-    expect(controller.homeLabel, 'Travel (Account 0)');
-    expect(outcomes, isEmpty);
-    pending.complete();
-    await flushEditor(tester);
-    expect(controller.homeLabel, 'Account 0');
-    expect(outcomes, [true]);
-  });
+  testWidgets(
+    'field clear remains a draft until Save acknowledges native removal',
+    (tester) async {
+      await tester.runAsync(() => controller.saveLocalInput('Travel'));
+      final pending = Completer<void>();
+      store.onClear = () => pending.future;
+      await host(tester);
+      await tester.tap(vaultControl(VaultSemanticIds.settingsNameClear));
+      await flushEditor(tester);
+      expect(store.clears, 0);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '',
+      );
+      expect(controller.homeLabel, 'Travel');
+      expect(outcomes, isEmpty);
+      await tester.tap(_identified(VaultSemanticIds.settingsNameSave));
+      await flushEditor(tester);
+      expect(store.clears, 1);
+      expect(controller.homeLabel, 'Travel');
+      expect(outcomes, isEmpty);
+      pending.complete();
+      await flushEditor(tester);
+      expect(controller.homeLabel, 'Account 0');
+      expect(outcomes, [true]);
+    },
+  );
 
   testWidgets('cancel discards input without persisting', (tester) async {
     await host(tester);

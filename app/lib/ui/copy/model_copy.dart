@@ -32,7 +32,7 @@ abstract final class ModelCopy {
   static const account0 = 'Account 0';
 
   static String accountLabel(AccountDisplayName name) =>
-      name.customLabel == null ? account0 : '${name.customLabel} ($account0)';
+      name.customLabel ?? account0;
 
   static String appVersion(AppVersionMetadata version) =>
       '${version.name} (${version.build})';

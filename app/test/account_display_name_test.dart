@@ -56,8 +56,8 @@ void main() {
       final name = AccountDisplayName.fromLocalInput('  로완 금고  ');
 
       expect(name.customLabel, '로완 금고');
-      expect(name.homeLabel, '로완 금고 (Account 0)');
-      expect(name.signingLabel, '로완 금고 (Account 0)');
+      expect(name.homeLabel, '로완 금고');
+      expect(name.signingLabel, '로완 금고');
       expect(name.isDefault, isFalse);
     });
 
@@ -158,8 +158,8 @@ void main() {
       await controller.load();
 
       expect(store.loadCalls, 1);
-      expect(controller.homeLabel, 'Cold vault (Account 0)');
-      expect(controller.signingLabel, 'Cold vault (Account 0)');
+      expect(controller.homeLabel, 'Cold vault');
+      expect(controller.signingLabel, 'Cold vault');
       expect(controller.busy, isFalse);
     });
 
@@ -177,7 +177,7 @@ void main() {
       pending.complete();
       await saving;
 
-      expect(controller.homeLabel, 'Travel vault (Account 0)');
+      expect(controller.homeLabel, 'Travel vault');
       expect(controller.busy, isFalse);
     });
 
@@ -191,8 +191,8 @@ void main() {
       );
 
       expect(store.saveCalls, 2);
-      expect(controller.homeLabel, 'Existing (Account 0)');
-      expect(store.stored!.homeLabel, 'Existing (Account 0)');
+      expect(controller.homeLabel, 'Existing');
+      expect(store.stored!.homeLabel, 'Existing');
       expect(controller.busy, isFalse);
     });
 
@@ -213,8 +213,8 @@ void main() {
       pendingSave.complete();
       await saving;
 
-      expect(controller.homeLabel, 'New name (Account 0)');
-      expect(store.stored!.homeLabel, 'New name (Account 0)');
+      expect(controller.homeLabel, 'New name');
+      expect(store.stored!.homeLabel, 'New name');
     });
 
     test(
@@ -232,21 +232,21 @@ void main() {
         final savingSecond = controller.saveLocalInput('Second');
         await settle();
 
-        expect(started, ['First (Account 0)']);
+        expect(started, ['First']);
         expect(store.saveCalls, 1);
 
         first.complete();
         await savingFirst;
         await settle();
-        expect(started, ['First (Account 0)', 'Second (Account 0)']);
-        expect(controller.homeLabel, 'First (Account 0)');
+        expect(started, ['First', 'Second']);
+        expect(controller.homeLabel, 'First');
 
         second.complete();
         await savingSecond;
 
         expect(store.saveCalls, 2);
-        expect(controller.homeLabel, 'Second (Account 0)');
-        expect(store.stored!.homeLabel, 'Second (Account 0)');
+        expect(controller.homeLabel, 'Second');
+        expect(store.stored!.homeLabel, 'Second');
       },
     );
 
@@ -264,7 +264,7 @@ void main() {
       await second;
 
       expect(store.saveCalls, 2);
-      expect(controller.homeLabel, 'Second (Account 0)');
+      expect(controller.homeLabel, 'Second');
     });
 
     test('clear drains an accepted save before removing the alias', () async {
@@ -297,8 +297,8 @@ void main() {
       await expectLater(controller.clear(), throwsStateError);
 
       expect(store.clearCalls, 1);
-      expect(controller.homeLabel, 'Keep me (Account 0)');
-      expect(store.stored!.homeLabel, 'Keep me (Account 0)');
+      expect(controller.homeLabel, 'Keep me');
+      expect(store.stored!.homeLabel, 'Keep me');
     });
 
     test(

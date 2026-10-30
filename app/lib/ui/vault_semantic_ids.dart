@@ -38,7 +38,7 @@ abstract final class VaultSemanticIds {
   static const settingsThemeDark = 'vault.settings.theme.dark';
   static const settingsNameSave = 'vault.settings.name.save';
   static const settingsNameCancel = 'vault.settings.name.cancel';
-  static const settingsNameReset = 'vault.settings.name.reset';
+  static const settingsNameClear = 'vault.settings.name.clear';
   static const settingsQrAutoClose = 'vault.settings.qr_auto_close';
   static const settingsOneTimeAddressVerification =
       'vault.settings.one_time_address_verification';

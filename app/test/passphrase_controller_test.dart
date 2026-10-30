@@ -50,7 +50,7 @@ void main() {
     final protectedReads = vault.authenticatedInspections;
     await app.openPassphraseWallet();
     expect(app.hasPassphraseWallet, isTrue);
-    expect(app.homeAccountLabel, 'Passphrase wallet (Account 0)');
+    expect(app.homeAccountLabel, 'Passphrase wallet');
     expect(app.accountNameAvailable, isFalse);
     expect(passphrase.launches.single, matches(RegExp(r'^[a-f0-9]{64}$')));
     await app.openPassphraseWallet();

@@ -20,6 +20,7 @@ class QrFramePlayer extends StatefulWidget {
     this.maxSide = 360,
     this.preparing = false,
     this.showControls,
+    this.quietZoneInPlate = false,
     this.semanticsIdentifierForPosition,
   });
   final List<QrFrame> frames;
@@ -27,6 +28,9 @@ class QrFramePlayer extends StatefulWidget {
   final String label;
   final double maxSide;
   final bool preparing;
+
+  /// Counts the white plate padding toward the matrix quiet zone.
+  final bool quietZoneInPlate;
   final String Function(int position)? semanticsIdentifierForPosition;
 
   /// Overrides the default multipart-only control policy for a caller whose
@@ -88,7 +92,12 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
                   child: widget.preparing
                       ? null
                       : CustomPaint(
-                          painter: QrMatrixPainter(widget.frames[_index]),
+                          painter: QrMatrixPainter(
+                            widget.frames[_index],
+                            quietZoneOutside: widget.quietZoneInPlate
+                                ? HazeQrPlate.quietZonePadding
+                                : 0,
+                          ),
                         ),
                 ),
               ),
@@ -278,12 +287,27 @@ class QrTimeLeftPill extends StatelessWidget {
 
 /// Square black modules, a four-module white quiet zone, and no interpolation.
 class QrMatrixPainter extends CustomPainter {
-  QrMatrixPainter(this.frame);
+  QrMatrixPainter(this.frame, {this.quietZoneOutside = 0});
   final QrFrame frame;
+
+  /// White space already provided outside this painter, in logical pixels.
+  final double quietZoneOutside;
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
-    final step = math.min(size.width, size.height) / (frame.size + 8);
+    final side = math.min(size.width, size.height);
+    // Account plates include their quiet zone. Small matrices still reserve
+    // four complete modules per side instead of stretching into that margin.
+    var step = side / (frame.size + 8);
+    var inset = 4 * step;
+    if (quietZoneOutside > 0) {
+      final fittingStep = math.min(
+        side / frame.size,
+        (side + 2 * quietZoneOutside) / (frame.size + 8),
+      );
+      inset = ((side - frame.size * fittingStep) / 2).ceilToDouble();
+      step = (side - 2 * inset) / frame.size;
+    }
     final paint = Paint()
       ..color = Colors.black
       ..isAntiAlias = false;
@@ -291,7 +315,12 @@ class QrMatrixPainter extends CustomPainter {
       for (var x = 0; x < frame.size; x++) {
         if (frame.isDark(x, y)) {
           canvas.drawRect(
-            Rect.fromLTWH((x + 4) * step, (y + 4) * step, step, step),
+            Rect.fromLTWH(
+              quietZoneOutside > 0 ? inset + x * step : (x + 4) * step,
+              quietZoneOutside > 0 ? inset + y * step : (y + 4) * step,
+              step,
+              step,
+            ),
             paint,
           );
         }
@@ -300,7 +329,9 @@ class QrMatrixPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(QrMatrixPainter oldDelegate) => oldDelegate.frame != frame;
+  bool shouldRepaint(QrMatrixPainter oldDelegate) =>
+      oldDelegate.frame != frame ||
+      oldDelegate.quietZoneOutside != quietZoneOutside;
 }
 
 /// Reserves actual playback-control height before fitting the square QR plate.

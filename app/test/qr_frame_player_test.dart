@@ -1,4 +1,5 @@
 import 'dart:ui' show SemanticsAction;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -49,9 +50,7 @@ Widget _pillHost(Brightness brightness, {double scale = 1}) => MaterialApp(
     minScaleFactor: scale,
     maxScaleFactor: scale,
     child: const Scaffold(
-      body: Center(
-        child: QrTimeLeftPill(remaining: Duration(seconds: 125)),
-      ),
+      body: Center(child: QrTimeLeftPill(remaining: Duration(seconds: 125))),
     ),
   ),
 );
@@ -66,10 +65,10 @@ final _next = find.byKey(const ValueKey('qr-frame-next'));
 void _expectBarUnderPlate(WidgetTester tester, {required double side}) {
   final plate = tester.getRect(find.byKey(const ValueKey('qr-plate-square')));
   final code = tester.getRect(_plate);
-  expect(code.width, side - 16);
-  expect(code.height, side - 16);
-  expect(code.left - plate.left, 8);
-  expect(code.top - plate.top, 8);
+  expect(code.width, side - 56);
+  expect(code.height, side - 56);
+  expect(code.left - plate.left, 28);
+  expect(code.top - plate.top, 28);
   final bar = tester.getRect(_bar);
   expect(plate.width, side);
   expect(plate.height, side);
@@ -89,6 +88,40 @@ void _expectBarUnderPlate(WidgetTester tester, {required double side}) {
 }
 
 void main() {
+  test(
+    'account QR counts plate whitespace once and keeps four modules',
+    () async {
+      Future<int> firstBlackPixel(int size, double outside) async {
+        final frame = QrFrame.fromNative({
+          'size': size,
+          'modules': '1' * (size * size),
+        });
+        final recorder = ui.PictureRecorder();
+        QrMatrixPainter(
+          frame,
+          quietZoneOutside: outside,
+        ).paint(ui.Canvas(recorder), const Size.square(244));
+        final picture = recorder.endRecording();
+        final image = await picture.toImage(244, 244);
+        final bytes = (await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        ))!;
+        final first = Iterable<int>.generate(244)
+            .firstWhere((x) => bytes.getUint8((122 * 244 + x) * 4) == 0);
+        image.dispose();
+        picture.dispose();
+        frame.close();
+        return first;
+      }
+
+      expect(await firstBlackPixel(85, 28), 0);
+      expect(await firstBlackPixel(85, 0), greaterThan(0));
+      final inset = await firstBlackPixel(21, 28);
+      final moduleWidth = (244 - 2 * inset) / 21;
+      expect(inset + 28, greaterThanOrEqualTo(4 * moduleWidth));
+    },
+  );
+
   setUpAll(loadCaptureFonts);
 
   testWidgets('time-left pill uses the approved card outline and type', (

@@ -305,6 +305,12 @@ void main() {
           await tester.pumpAndSettle();
           expect(account.reveals, hasLength(1));
           expect(find.byType(QrFramePlayer), findsOneWidget);
+          expect(
+            tester
+                .widget<QrFramePlayer>(find.byType(QrFramePlayer))
+                .quietZoneInPlate,
+            isTrue,
+          );
           await tester.drag(
             find.byType(Scrollable).first,
             const Offset(0, 1000),

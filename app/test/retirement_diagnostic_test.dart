@@ -186,7 +186,7 @@ void main() {
       );
       expect(
         find.textContaining(
-          'This phone will stop signing for Travel vault (Account 0)',
+          'This phone will stop signing for Travel vault',
         ),
         findsOneWidget,
       );

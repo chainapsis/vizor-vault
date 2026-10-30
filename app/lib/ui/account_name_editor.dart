@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/account_display_name.dart';
+import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'task_components.dart';
@@ -143,6 +144,7 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
           textInputAction: TextInputAction.done,
           onSubmitted: (_) => _save(),
           decoration: InputDecoration(
+            hintText: ModelCopy.account0,
             filled: true,
             fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
             constraints: const BoxConstraints(
@@ -186,6 +188,17 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
             errorText: _error,
             errorMaxLines: 6,
             counterText: '',
+            suffixIcon: _text.text.isEmpty
+                ? null
+                : Semantics(
+                    identifier: VaultSemanticIds.settingsNameClear,
+                    child: IconButton(
+                      key: const ValueKey('account-name-clear'),
+                      tooltip: ScreenCopy.clearAccountName,
+                      onPressed: _busy ? null : _text.clear,
+                      icon: const Icon(Icons.close),
+                    ),
+                  ),
             suffixText: MediaQuery.textScalerOf(context).scale(14) > 18
                 ? null
                 : _counter,
@@ -215,16 +228,6 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
         semanticsIdentifier: VaultSemanticIds.settingsNameSave,
         onPressed: _busy ? null : _save,
       ),
-      if (!widget.controller.value.isDefault) ...[
-        const SizedBox(height: 4),
-        HazeButton(
-          key: const ValueKey('account-name-reset'),
-          label: ScreenCopy.useDefaultAccountName,
-          semanticsIdentifier: VaultSemanticIds.settingsNameReset,
-          kind: HazeButtonKind.secondary,
-          onPressed: _busy ? null : _text.clear,
-        ),
-      ],
     ],
   );
 }

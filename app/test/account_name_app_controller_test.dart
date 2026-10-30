@@ -130,8 +130,8 @@ void main() {
       expect(app.hasLockedVault, isTrue);
       expect(app.accountNameAvailable, isTrue);
       expect(app.accountDisplayName.customLabel, 'Main');
-      expect(app.homeAccountLabel, 'Main (Account 0)');
-      expect(app.signingAccountLabel, 'Main (Account 0)');
+      expect(app.homeAccountLabel, 'Main');
+      expect(app.signingAccountLabel, 'Main');
       expect(names.loads, 1);
     },
   );
@@ -182,7 +182,7 @@ void main() {
     'foreground refresh keeps the verified Home label without granting access',
     () async {
       await app.refreshInventory();
-      expect(app.homeAccountLabel, 'Main (Account 0)');
+      expect(app.homeAccountLabel, 'Main');
 
       final pending = Completer<VaultInventory>();
       vault.onInventory = () => pending.future;
@@ -192,7 +192,7 @@ void main() {
         await Future<void>.delayed(Duration.zero);
       }
 
-      expect(app.homeAccountLabel, 'Main (Account 0)');
+      expect(app.homeAccountLabel, 'Main');
       expect(app.hasHomePresentation, isTrue);
       expect(app.homeAccessUnavailable, isFalse);
       expect(app.hasViewingContext, isFalse);
@@ -209,7 +209,7 @@ void main() {
         await Future<void>.delayed(Duration.zero);
       }
 
-      expect(app.homeAccountLabel, 'Main (Account 0)');
+      expect(app.homeAccountLabel, 'Main');
       expect(app.homeAccessUnavailable, isFalse);
       expect(app.hasViewingContext, isTrue);
     },
@@ -258,14 +258,14 @@ void main() {
       }
       await settleUntil(() => vault.inspections == 3);
 
-      expect(app.homeAccountLabel, 'Main (Account 0)');
+      expect(app.homeAccountLabel, 'Main');
       expect(app.homeAccessUnavailable, isFalse);
       expect(app.hasViewingContext, isFalse);
       expect(vault.authenticatedInspections, 0);
 
       freshRead.complete(lockedInventory());
       await settleUntil(() => app.hasViewingContext && !app.inventoryBusy);
-      expect(app.homeAccountLabel, 'Main (Account 0)');
+      expect(app.homeAccountLabel, 'Main');
       expect(app.homeAccessUnavailable, isFalse);
       expect(vault.inspections, 3);
     });
@@ -308,13 +308,13 @@ void main() {
     passphrase.selected = WalletContextKind.base;
     app.onLifecycle(AppLifecycleState.resumed);
     expect(app.hasViewingContext, isFalse);
-    expect(app.homeAccountLabel, 'Main (Account 0)');
+    expect(app.homeAccountLabel, 'Main');
     expect(app.homeAccessUnavailable, isFalse);
 
     pending.complete(lockedInventory());
     await settleUntil(() => app.hasViewingContext && !app.inventoryBusy);
     expect(app.hasPassphraseWallet, isFalse);
-    expect(app.homeAccountLabel, 'Main (Account 0)');
+    expect(app.homeAccountLabel, 'Main');
   });
 
   test(
@@ -367,8 +367,8 @@ void main() {
     await app.accountNames.saveLocalInput('Signing');
 
     expect(app.accountNameAvailable, isTrue);
-    expect(app.homeAccountLabel, 'Signing (Account 0)');
-    expect(app.signingAccountLabel, 'Signing (Account 0)');
+    expect(app.homeAccountLabel, 'Signing');
+    expect(app.signingAccountLabel, 'Signing');
     expect(names.saves, 1);
   });
 
@@ -408,7 +408,7 @@ void main() {
 
       expect(app.stage, AppStage.shell);
       expect(app.accountNameAvailable, isTrue);
-      expect(app.homeAccountLabel, 'Main (Account 0)');
+      expect(app.homeAccountLabel, 'Main');
       expect(vault.inspections, 1);
       expect(names.loads, 2);
     },
