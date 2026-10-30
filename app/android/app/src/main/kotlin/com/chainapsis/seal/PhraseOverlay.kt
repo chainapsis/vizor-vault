@@ -45,7 +45,7 @@ internal class AndroidPhraseOverlay(
     }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
-    private val scroll = ScrollView(context)
+    private val scroll = NativeEdgeFadeScrollView(context, ground)
     private var words: AndroidPhraseWords? = null
     private var phraseHeading: TextView? = null
     private var closing = false

@@ -39,7 +39,7 @@ internal class AndroidPassphraseOverlay(
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    private val scroll = ScrollView(context)
+    private val scroll = NativeEdgeFadeScrollView(context, ground)
     private val actionDock = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val first = SecretEditText(
         resources.getString(R.string.native_passphrase_field),

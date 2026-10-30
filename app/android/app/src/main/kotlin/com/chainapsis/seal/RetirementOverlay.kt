@@ -68,7 +68,7 @@ internal class AndroidRetirementOverlay(
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
             setPadding(bars.left, bars.top, bars.right, bars.bottom); insets
         }
-        val scroll = ScrollView(context).apply { isFillViewport = true; isSaveEnabled = false
+        val scroll = NativeEdgeFadeScrollView(context, style.ground).apply { isFillViewport = true; isSaveEnabled = false
             addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
         content.addView(NativeVizorHeader(context, null, cancelButton).apply { setPadding(dp(16), 0, dp(16), 0) },
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))

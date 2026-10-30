@@ -68,7 +68,7 @@ internal class AndroidRecoveryOverlay(
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
-    private val scroll = ScrollView(context)
+    private val scroll = NativeEdgeFadeScrollView(context, ground)
     private val content = FrameLayout(context)
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var closeControl: View? = null
@@ -418,6 +418,7 @@ internal class AndroidRecoveryOverlay(
         suggestionBar = HorizontalScrollView(context).apply {
             isSaveEnabled = false
             isHorizontalScrollBarEnabled = false
+            isVerticalScrollBarEnabled = false
             setBackgroundColor(ground)
             importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
