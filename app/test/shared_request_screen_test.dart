@@ -11,6 +11,8 @@ import 'package:vault/data/camera_service.dart';
 import 'package:vault/data/custody_fault.dart';
 import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
+import 'package:vault/data/qr_lifetime.dart';
+import 'package:vault/data/unified_scan_service.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
@@ -495,6 +497,15 @@ Future<void> _reachReview(
   await rig.reviewReady();
   await rig.flush();
   await _pumpFrames(tester);
+  await _finishScanCompletion(tester);
+}
+
+Future<void> _finishScanCompletion(WidgetTester tester) async {
+  // Advance real painted frames through the ring, pulse, check hold and entry.
+  for (var frame = 0; frame < 26; frame++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  await _pumpFrames(tester);
 }
 
 Future<void> _completeApprovalSlide(
@@ -734,6 +745,203 @@ void main() {
     rigs.add(value);
     return value;
   }
+
+  for (final (reduced, initialVerifying) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
+    testWidgets(
+      'verified scan waits for painted completion before review: reduced=$reduced initialVerifying=$initialVerifying',
+      (tester) async {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(disableAnimations: reduced);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        final impacts = <MethodCall>[];
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'HapticFeedback.vibrate') impacts.add(call);
+            return null;
+          },
+        );
+        addTearDown(
+          () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+        final value = rig();
+        var confirmations = 0;
+        value.id = '9' * 64;
+        final session = SharedSpendScanSession.fromUnifiedReply({
+          'version': 1,
+          'id': value.id,
+          'handle': _handle,
+          'phase': 'scanning',
+          'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+          'stagedFinalCandidate': false,
+          'signingRound': true,
+        }, value.id!);
+        final adoption = value.controller.prepareUnifiedSelection(
+          session,
+          initialVerifying
+              ? UnifiedRequestState.scanReady
+              : UnifiedRequestState.scanning,
+          UnifiedScanProgress.fromNative({
+            'uniqueFragments': 1,
+            'expectedFragments': 9,
+          }),
+          confirmPresentation: () async {
+            confirmations++;
+          },
+        );
+        value.controller.commitUnifiedSelection(
+          value.controller.prepareUnifiedSelectionCommit(
+            adoption,
+            const TimedQrLifetime(Duration(seconds: 120)),
+          ),
+        );
+        await _mountScreen(tester, value);
+        if (!initialVerifying) {
+          expect(
+            find.byKey(const ValueKey('shared-camera-preview')),
+            findsOneWidget,
+          );
+          await value.scanReady();
+          await value.flush();
+          await _pumpFrames(tester);
+        } else {
+          expect(value.controller.phase, RequestPhase.verifying);
+          expect(value.controller.scanHandle, isNull);
+          expect(value.controller.stableScanHandle, _handle);
+        }
+        expect(
+          find.byKey(const ValueKey('shared-camera-preview')),
+          findsNothing,
+        );
+        expect(find.byType(SlideToApprove), findsNothing);
+        await value.reviewReady();
+        await value.flush();
+        await tester.pump();
+        expect(value.controller.scanHandle, isNull);
+        expect(confirmations, 0);
+        // Each small pump is a real paint, not a synthetic completion callback.
+        for (
+          var frame = 0;
+          frame < 40 &&
+              find
+                  .byKey(const ValueKey('scan-verification-check'))
+                  .evaluate()
+                  .isEmpty;
+          frame++
+        ) {
+          await tester.pump(const Duration(milliseconds: 20));
+          expect(confirmations, 0);
+          expect(find.byType(SlideToApprove), findsNothing);
+        }
+        expect(
+          find.byKey(const ValueKey('scan-verification-check')),
+          findsOneWidget,
+        );
+        expect(impacts.map((call) => call.arguments), [
+          'HapticFeedbackType.lightImpact',
+        ]);
+        if (!reduced) {
+          // The first-mounted-ready case also delays the check's final paint.
+          await tester.pump(
+            Duration(milliseconds: initialVerifying ? 460 : 180),
+          );
+          expect(find.byType(SlideToApprove), findsNothing);
+          await tester.pump(const Duration(milliseconds: 299));
+          expect(find.byType(SlideToApprove), findsNothing);
+          await tester.pump(const Duration(milliseconds: 1));
+          expect(
+            tester.widget<SlideToApprove>(find.byType(SlideToApprove)).enabled,
+            isFalse,
+          );
+          expect(confirmations, 0);
+          await tester.pump(const Duration(milliseconds: 200));
+          expect(confirmations, 0);
+        }
+        await _finishScanCompletion(tester);
+        expect(confirmations, 1);
+        expect(value.controller.canApprove, isTrue);
+        expect(
+          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).enabled,
+          isTrue,
+        );
+        expect(
+          find.byKey(const ValueKey('scan-verification-check')),
+          findsNothing,
+        );
+        await _closeController(tester, value.controller);
+      },
+    );
+  }
+
+  testWidgets(
+    'cancel, failure and inactive retire scan completion without late review',
+    (tester) async {
+      var impacts = 0;
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'HapticFeedback.vibrate' &&
+              call.arguments == 'HapticFeedbackType.lightImpact') {
+            impacts++;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      for (final exit in ['cancel', 'failure', 'inactive']) {
+        final value = rig();
+        await value.controller.start();
+        await _mountScreen(tester, value);
+        await value.scanReady();
+        await value.flush();
+        await _pumpFrames(tester);
+        if (exit == 'inactive') {
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          value.controller.onLifecycle(AppLifecycleState.inactive);
+        } else if (exit == 'failure') {
+          await value.emit(
+            _event(value.id!, 'error', {'code': 'unsupported_address'}),
+          );
+        } else {
+          final closing = value.controller.close();
+          await _pumpFrames(tester);
+          await closing;
+        }
+        await _finishScanCompletion(tester);
+        expect(impacts, 0);
+        expect(
+          find.byKey(const ValueKey('scan-verification-check')),
+          findsNothing,
+        );
+        expect(find.byType(SlideToApprove), findsNothing);
+        if (exit == 'inactive') {
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          value.controller.onLifecycle(AppLifecycleState.resumed);
+          await _pumpFrames(tester);
+          expect(
+            find.byKey(const ValueKey('scan-verification-check')),
+            findsNothing,
+          );
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _closeController(tester, value.controller);
+      }
+    },
+  );
 
   testWidgets(
     'passphrase context remains visible from review through approval',
@@ -2159,6 +2367,11 @@ void main() {
         addTearDown(tester.view.resetPadding);
         addTearDown(tester.view.resetViewPadding);
         final hidden = scene == 'verifying' ? Completer<void>() : null;
+        if (hidden != null) {
+          addTearDown(() {
+            if (!hidden.isCompleted) hidden.complete();
+          });
+        }
         final value = rig(hiddenFrameGate: hidden);
         final publicQr = jsonDecode(
           File('../fixtures/native-vault/response-display.json')
@@ -2213,11 +2426,21 @@ void main() {
           }
         }
         if (scene == 'verifying') {
+          await tester.pump(const Duration(milliseconds: 300));
           expect(
             find.byKey(const ValueKey('shared-camera-preview')),
             findsNothing,
           );
-          expect(find.text('Checking this request…'), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('shared-scan-verifying-indicator')),
+            findsOneWidget,
+          );
+          expect(
+            tester
+                .widget<SharedScanViewport>(find.byType(SharedScanViewport))
+                .semanticsMessage,
+            ScreenCopy.checkingRequest,
+          );
           expect(
             tester
                 .widget<SharedScanPresentation>(

@@ -26,6 +26,7 @@ import 'review_route.dart';
 import 'scroll_affordance.dart';
 import 'shared_scan_layout.dart';
 import 'scan_presentation_commit.dart';
+import 'scan_completion_motion.dart';
 import 'shared_request_controller.dart';
 import 'slide_to_approve.dart';
 import 'spend_review_body.dart';
@@ -70,6 +71,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
   final _approvalProgress = ValueNotifier<double>(0);
   final _platformPresentation = PlatformQrPresentationService();
   String? _contentIdentity;
+  final _scanCompletion = GlobalKey<RequestScanCompletionState>();
 
   @override
   void dispose() {
@@ -80,7 +82,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
 
   void _approve(String operationId, SharedReviewReady frozen) {
     final controller = widget.controller;
-    if (controller.operationId == operationId &&
+    if (_scanCompletion.currentState?.approvalReady == true &&
+        controller.operationId == operationId &&
         identical(controller.review, frozen) &&
         controller.canApprove) {
       unawaited(controller.approve());
@@ -121,12 +124,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
   Widget _scanPage(
     SharedRequestController controller,
     String? id,
-    String? handle,
-  ) {
+    String? handle, {
+    ScanCompletionVisual? visual,
+  }) {
     final receiving = handle != null && id != null;
-    final verifying = controller.phase == RequestPhase.verifying;
+    final nativeVerifying = controller.phase == RequestPhase.verifying;
+    final completing = visual?.received ?? false;
+    final verifying = visual?.verifyingOverlay ?? nativeVerifying;
     final roundLabel = _visibleRoundLabel(controller);
-    final pending = controller.busy || receiving;
+    final pending = controller.busy || receiving || completing;
     final refusal =
         controller.message == SharedRequestController.unsupportedAddressMessage;
     final experimentalFeatureOff =
@@ -145,6 +151,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           );
     final scanMessage = verifying
         ? ScreenCopy.checkingRequest
+        : completing || nativeVerifying
+        ? ScreenCopy.receivingRequest(100)
         : controller.phase == RequestPhase.permission
         ? ScreenCopy.allowCameraAccess
         : estimate == null
@@ -152,20 +160,73 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
         : ScreenCopy.receivingRequest((estimate * 100).floor());
     if (pending) {
       return _ReviewPhaseSemantics(
-        phase: controller.phase,
+        phase: completing ? RequestPhase.verifying : controller.phase,
         ownsScreenIdentifier: false,
         child: SharedScanPresentation(
-          camera: receiving && !verifying
+          key: ValueKey(visual?.owner ?? id),
+          camera: receiving && !nativeVerifying && !completing
               ? _camera(id, handle)
-              : const ColoredBox(color: AppColors.darkBase),
+              : ColoredBox(
+                  color: AppColors.darkBase,
+                  child: visual?.checkVisible == true
+                      ? Center(
+                          child: Transform.scale(
+                            scale: visual!.checkScale,
+                            child: const DecoratedBox(
+                              key: ValueKey('scan-verification-check'),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                shape: BoxShape.circle,
+                              ),
+                              child: SizedBox.square(
+                                dimension: 48,
+                                child: Center(
+                                  child: VaultIcon(
+                                    VaultGlyph.check,
+                                    size: 24,
+                                    color: Color(0xFF141818),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
           message: scanMessage,
           contextLabel: roundLabel,
-          progress: estimate,
+          progress: completing || nativeVerifying ? 1 : estimate,
           verifying: verifying,
-          trailing: _remainingRoundClose(
-            controller,
-            label: ScreenCopy.cancelScan,
-          ),
+          progressStrokeWidth: visual?.strokeWidth ?? 5,
+          onProgressComplete: visual == null
+              ? null
+              : () {
+                  final owner = visual.owner;
+                  if (owner == null ||
+                      controller.covered ||
+                      controller.operationId != owner.$1 ||
+                      (controller.phase != RequestPhase.verifying &&
+                          controller.phase != RequestPhase.reviewing) ||
+                      (controller.stableScanHandle != null &&
+                          controller.stableScanHandle != owner.$2)) {
+                    return;
+                  }
+                  visual.onProgressComplete();
+                },
+          trailing:
+              _remainingRoundClose(
+                controller,
+                label: controller.phase == RequestPhase.reviewing
+                    ? ScreenCopy.cancelRequest
+                    : ScreenCopy.cancelScan,
+              ) ??
+              HazeCloseButton(
+                label: controller.phase == RequestPhase.reviewing
+                    ? ScreenCopy.cancelRequest
+                    : ScreenCopy.cancelScan,
+                identifier: VaultSemanticIds.requestCancel,
+                onPressed: () => unawaited(widget.onExit()),
+              ),
           onCancel: widget.onExit,
         ),
       );
@@ -424,15 +485,20 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       final contentIdentity = showingReview
           ? 'review:${frozen.binding.reviewHash}'
           : '${controller.phase.name}:${response?.displayId ?? handle ?? ''}';
-      if (contentIdentity != _contentIdentity) {
-        _contentIdentity = contentIdentity;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
-        });
-      }
 
+      Widget transition(Widget Function(bool) contentBuilder) =>
+          RequestScanCompletion(
+            key: _scanCompletion,
+            operationId: id,
+            scanHandle: controller.stableScanHandle,
+            phase: controller.phase,
+            reviewIdentity: showingReview ? frozen : null,
+            scanBuilder: (visual) =>
+                _scanPage(controller, id, handle, visual: visual),
+            contentBuilder: contentBuilder,
+          );
       if (!showingReview && !showingResponse) {
-        return _scanPage(controller, id, handle);
+        return transition((_) => _scanPage(controller, id, handle));
       }
 
       final pageTitle = showingResponse
@@ -458,368 +524,393 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                       ? ScreenCopy.reviewPayment
                       : ScreenCopy.reviewMigration)
           : ScreenCopy.scanRequest;
-      return ScanPresentationCommit(
-        binding: showingReview && controller.presentationPending
-            ? frozen
-            : null,
-        onRendered: () => controller.acknowledgeRenderedReview(frozen!),
-        child: ReviewMotion(
-          progress: _approvalProgress,
-          child: Scaffold(
-            appBar: hazeAppBar(
-              context,
-              title: Text(
-                showingResponse ? ScreenCopy.scanResponse : pageTitle,
+      return transition((presentationReady) {
+        if (contentIdentity != _contentIdentity) {
+          _contentIdentity = contentIdentity;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
+          });
+        }
+
+        return ScanPresentationCommit(
+          binding:
+              showingReview &&
+                  presentationReady &&
+                  controller.presentationPending
+              ? frozen
+              : null,
+          onRendered: () => controller.acknowledgeRenderedReview(frozen!),
+          child: ReviewMotion(
+            progress: _approvalProgress,
+            child: Scaffold(
+              appBar: hazeAppBar(
+                context,
+                title: Text(
+                  showingResponse ? ScreenCopy.scanResponse : pageTitle,
+                ),
+                trailing: showingResponse
+                    ? _remainingRoundClose(controller)
+                    : HazeCloseButton(
+                        label: ScreenCopy.cancelRequest,
+                        identifier: VaultSemanticIds.requestCancel,
+                        onPressed: () => unawaited(widget.onExit()),
+                      ),
               ),
-              trailing: showingResponse
-                  ? _remainingRoundClose(controller)
-                  : HazeCloseButton(
-                      label: ScreenCopy.cancelRequest,
-                      identifier: VaultSemanticIds.requestCancel,
-                      onPressed: () => unawaited(widget.onExit()),
-                    ),
-            ),
-            body: AnimatedOpacity(
-              duration: showingReview && !HazeMotion.reduced(context)
-                  ? HazeMotion.feedback
-                  : Duration.zero,
-              opacity: authorizing ? .55 : 1,
-              child: AbsorbPointer(
-                absorbing: controller.presentationPending,
-                child: _ReviewPhaseSemantics(
-                  phase: controller.phase,
-                  child: SafeArea(
-                    child: LayoutBuilder(
-                      builder: (context, bounds) {
-                        final inset = showingResponse
-                            ? 24.0
-                            : HazeSpacing.pageInset(
-                                MediaQuery.sizeOf(context).width,
-                              );
-                        return Center(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(
-                              maxWidth: HazeSizing.contentWidth,
-                            ),
-                            child: ScrollAffordance(
-                              controller: _scroll,
-                              fadeEnabled: showingReview,
-                              builder: (scroll) => SingleChildScrollView(
-                                key: const ValueKey('shared-request-scroll'),
-                                controller: scroll,
-                                padding: EdgeInsets.fromLTRB(
-                                  inset,
-                                  showingReview && votingRound == null ? 8 : 12,
-                                  inset,
-                                  showingReview && votingRound == null ? 0 : 20,
-                                ),
-                                child: ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    minHeight: (bounds.maxHeight - 32).clamp(
-                                      0.0,
-                                      double.infinity,
-                                    ),
+              body: AnimatedOpacity(
+                duration: showingReview && !HazeMotion.reduced(context)
+                    ? HazeMotion.feedback
+                    : Duration.zero,
+                opacity: authorizing ? .55 : 1,
+                child: AbsorbPointer(
+                  absorbing: controller.presentationPending,
+                  child: _ReviewPhaseSemantics(
+                    phase: controller.phase,
+                    child: SafeArea(
+                      child: LayoutBuilder(
+                        builder: (context, bounds) {
+                          final inset = showingResponse
+                              ? 24.0
+                              : HazeSpacing.pageInset(
+                                  MediaQuery.sizeOf(context).width,
+                                );
+                          return Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                maxWidth: HazeSizing.contentWidth,
+                              ),
+                              child: ScrollAffordance(
+                                controller: _scroll,
+                                fadeEnabled: showingReview,
+                                builder: (scroll) => SingleChildScrollView(
+                                  key: const ValueKey('shared-request-scroll'),
+                                  controller: scroll,
+                                  padding: EdgeInsets.fromLTRB(
+                                    inset,
+                                    showingReview && votingRound == null
+                                        ? 8
+                                        : 12,
+                                    inset,
+                                    showingReview && votingRound == null
+                                        ? 0
+                                        : 20,
                                   ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    mainAxisAlignment: MainAxisAlignment.start,
-                                    children: [
-                                      if (roundLabel != null &&
-                                          showingReview) ...[
-                                        Text(roundLabel),
-                                        const SizedBox(height: 12),
-                                      ],
-                                      if (showingResponse) ...[
-                                        Text(
-                                          votingRound != null
-                                              ? ScreenCopy
-                                                    .responseDelegatingInstruction
-                                              : internalMove ||
-                                                    migrationOutput != null ||
-                                                    privateRoundTransfer ||
-                                                    shielding
-                                              ? ScreenCopy
-                                                    .responseRequestInstruction
-                                              : ScreenCopy
-                                                    .responseSendingInstruction,
-                                          textAlign: TextAlign.center,
-                                        ),
-                                        SizedBox(
-                                          height: responseTimeLeft == null
-                                              ? 22
-                                              : 10,
-                                        ),
-                                        Center(
-                                          child: ConstrainedBox(
-                                            constraints: BoxConstraints(
-                                              maxWidth: 300,
-                                            ),
-                                            child: QrPresentationSurface(
-                                              key: ValueKey(response.displayId),
-                                              service:
-                                                  widget.presentationService ??
-                                                  _platformPresentation,
-                                              id: response.displayId,
-                                              onUnavailable: (failure) =>
-                                                  _qrUnavailable(
-                                                    response.id,
-                                                    response.displayId,
-                                                    ResponseFailureBoundary
-                                                        .presentationLease,
-                                                    failure,
-                                                  ),
-                                              preparing: LazyQrFramePlayer(
-                                                source: source,
-                                                label:
-                                                    ScreenCopy.signedResponseQr,
-                                                maximumFrameCount:
-                                                    response.isSigningRound
-                                                    ? 32
-                                                    : 12,
-                                                frameInterval: Duration(
-                                                  milliseconds:
-                                                      response.isSigningRound
-                                                      ? 250
-                                                      : 500,
-                                                ),
-                                                maxSide: 300,
-                                                preparing: true,
-                                                semanticsIdentifierForPosition:
-                                                    VaultSemanticIds
-                                                        .qrResponseFrame,
-                                                timeLeft: responseTimeLeft,
-                                                onUnavailable: (failure) =>
-                                                    _qrUnavailable(
-                                                      response.id,
-                                                      response.displayId,
-                                                      ResponseFailureBoundary
-                                                          .responseFrame,
-                                                      failure,
-                                                    ),
-                                              ),
-                                              child: LazyQrFramePlayer(
-                                                source: source,
-                                                maxSide: 300,
-                                                label:
-                                                    ScreenCopy.signedResponseQr,
-                                                maximumFrameCount:
-                                                    response.isSigningRound
-                                                    ? 32
-                                                    : 12,
-                                                frameInterval: Duration(
-                                                  milliseconds:
-                                                      response.isSigningRound
-                                                      ? 250
-                                                      : 500,
-                                                ),
-                                                semanticsIdentifierForPosition:
-                                                    VaultSemanticIds
-                                                        .qrResponseFrame,
-                                                timeLeft: responseTimeLeft,
-                                                onUnavailable: (failure) =>
-                                                    _qrUnavailable(
-                                                      response.id,
-                                                      response.displayId,
-                                                      ResponseFailureBoundary
-                                                          .responseFrame,
-                                                      failure,
-                                                    ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ] else if (showingReview) ...[
-                                        if ((roundReview?.network ??
-                                                batchReview?.network ??
-                                                review!.network) ==
-                                            SpendNetwork.testnet) ...[
-                                          const Text(ScreenCopy.zcashTestnet),
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      minHeight: (bounds.maxHeight - 32).clamp(
+                                        0.0,
+                                        double.infinity,
+                                      ),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.start,
+                                      children: [
+                                        if (roundLabel != null &&
+                                            showingReview) ...[
+                                          Text(roundLabel),
                                           const SizedBox(height: 12),
                                         ],
-                                        if (controller.hasTimedBudget &&
-                                            controller.remaining <=
-                                                const Duration(minutes: 1)) ...[
-                                          _PhaseTime(
-                                            label: ScreenCopy.reviewClosesIn,
-                                            remaining: controller.remaining,
-                                          ),
-                                          const SizedBox(height: 16),
-                                        ],
-                                        KeyedSubtree(
-                                          key: const ValueKey(
-                                            'shared-bound-review',
-                                          ),
-                                          child: SigningIntentReview(
-                                            isPassphraseWallet:
-                                                widget.isPassphraseWallet,
-                                            amountZat: responseAmount,
-                                            action: votingRound != null
-                                                ? ScreenCopy.youDelegate
-                                                : shielding
-                                                ? ScreenCopy.youShield
-                                                : (internalMove ||
+                                        if (showingResponse) ...[
+                                          Text(
+                                            votingRound != null
+                                                ? ScreenCopy
+                                                      .responseDelegatingInstruction
+                                                : internalMove ||
                                                       migrationOutput != null ||
                                                       privateRoundTransfer ||
-                                                      (batchRound &&
-                                                          roundReview
-                                                                  .externalOutgoingZat ==
-                                                              0))
-                                                ? ScreenCopy.youMove
-                                                : ScreenCopy.youSend,
-                                            accountName: widget.accountName,
-                                            roundReview: roundReview,
-                                            batchReview: batchReview,
-                                            review: review,
-                                            detailsIncludeAccount:
-                                                !singleSendRoundDetails &&
-                                                (review == null ||
-                                                    !isSingleSendDetailsReview(
-                                                      review,
-                                                    )),
-                                            detailsContent:
-                                                singleSendRoundDetails
-                                                ? SpendReviewDetails(
-                                                    isPassphraseWallet: widget
-                                                        .isPassphraseWallet,
-                                                    review: singleRoundReview!,
-                                                    outputs:
-                                                        verifiedSpendOutputs(
-                                                          singleRoundReview,
-                                                          widget.accountName,
-                                                        ),
-                                                    singleSendAccountLabel:
-                                                        widget
-                                                            .isPassphraseWallet
-                                                        ? ModelCopy.account0
-                                                        : widget
-                                                              .accountName
-                                                              .signingLabel,
-                                                  )
-                                                : roundReview != null
-                                                ? SigningRoundReviewBody(
-                                                    isPassphraseWallet: widget
-                                                        .isPassphraseWallet,
-                                                    review: roundReview,
-                                                    accountName:
-                                                        widget.accountName,
-                                                    showSigningAccount: true,
-                                                    detailsSemanticsIdentifier:
-                                                        votingRound == null
-                                                        ? VaultSemanticIds
-                                                              .reviewTransactionDetails
-                                                        : VaultSemanticIds
-                                                              .reviewDelegationDetails,
-                                                  )
-                                                : batchReview != null
-                                                ? IndependentBatchTransactionDetails(
-                                                    isPassphraseWallet: widget
-                                                        .isPassphraseWallet,
-                                                    review: batchReview,
-                                                  )
-                                                : isSingleSendDetailsReview(
-                                                    review!,
-                                                  )
-                                                ? SpendReviewDetails(
-                                                    isPassphraseWallet: widget
-                                                        .isPassphraseWallet,
-                                                    review: review,
-                                                    outputs:
-                                                        verifiedSpendOutputs(
-                                                          review,
-                                                          widget.accountName,
-                                                        ),
-                                                    singleSendAccountLabel:
-                                                        widget
-                                                            .isPassphraseWallet
-                                                        ? ModelCopy.account0
-                                                        : widget
-                                                              .accountName
-                                                              .signingLabel,
-                                                  )
-                                                : SpendReviewBody(
-                                                    isPassphraseWallet: widget
-                                                        .isPassphraseWallet,
-                                                    review: review,
-                                                    accountName:
-                                                        widget.accountName,
-                                                    showSigningAccount: true,
-                                                    detailsSemanticsIdentifier:
-                                                        VaultSemanticIds
-                                                            .reviewTransactionDetails,
-                                                  ),
+                                                      shielding
+                                                ? ScreenCopy
+                                                      .responseRequestInstruction
+                                                : ScreenCopy
+                                                      .responseSendingInstruction,
+                                            textAlign: TextAlign.center,
                                           ),
-                                        ),
+                                          SizedBox(
+                                            height: responseTimeLeft == null
+                                                ? 22
+                                                : 10,
+                                          ),
+                                          Center(
+                                            child: ConstrainedBox(
+                                              constraints: BoxConstraints(
+                                                maxWidth: 300,
+                                              ),
+                                              child: QrPresentationSurface(
+                                                key: ValueKey(
+                                                  response.displayId,
+                                                ),
+                                                service:
+                                                    widget
+                                                        .presentationService ??
+                                                    _platformPresentation,
+                                                id: response.displayId,
+                                                onUnavailable: (failure) =>
+                                                    _qrUnavailable(
+                                                      response.id,
+                                                      response.displayId,
+                                                      ResponseFailureBoundary
+                                                          .presentationLease,
+                                                      failure,
+                                                    ),
+                                                preparing: LazyQrFramePlayer(
+                                                  source: source,
+                                                  label: ScreenCopy
+                                                      .signedResponseQr,
+                                                  maximumFrameCount:
+                                                      response.isSigningRound
+                                                      ? 32
+                                                      : 12,
+                                                  frameInterval: Duration(
+                                                    milliseconds:
+                                                        response.isSigningRound
+                                                        ? 250
+                                                        : 500,
+                                                  ),
+                                                  maxSide: 300,
+                                                  preparing: true,
+                                                  semanticsIdentifierForPosition:
+                                                      VaultSemanticIds
+                                                          .qrResponseFrame,
+                                                  timeLeft: responseTimeLeft,
+                                                  onUnavailable: (failure) =>
+                                                      _qrUnavailable(
+                                                        response.id,
+                                                        response.displayId,
+                                                        ResponseFailureBoundary
+                                                            .responseFrame,
+                                                        failure,
+                                                      ),
+                                                ),
+                                                child: LazyQrFramePlayer(
+                                                  source: source,
+                                                  maxSide: 300,
+                                                  label: ScreenCopy
+                                                      .signedResponseQr,
+                                                  maximumFrameCount:
+                                                      response.isSigningRound
+                                                      ? 32
+                                                      : 12,
+                                                  frameInterval: Duration(
+                                                    milliseconds:
+                                                        response.isSigningRound
+                                                        ? 250
+                                                        : 500,
+                                                  ),
+                                                  semanticsIdentifierForPosition:
+                                                      VaultSemanticIds
+                                                          .qrResponseFrame,
+                                                  timeLeft: responseTimeLeft,
+                                                  onUnavailable: (failure) =>
+                                                      _qrUnavailable(
+                                                        response.id,
+                                                        response.displayId,
+                                                        ResponseFailureBoundary
+                                                            .responseFrame,
+                                                        failure,
+                                                      ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ] else if (showingReview) ...[
+                                          if ((roundReview?.network ??
+                                                  batchReview?.network ??
+                                                  review!.network) ==
+                                              SpendNetwork.testnet) ...[
+                                            const Text(ScreenCopy.zcashTestnet),
+                                            const SizedBox(height: 12),
+                                          ],
+                                          if (controller.hasTimedBudget &&
+                                              controller.remaining <=
+                                                  const Duration(
+                                                    minutes: 1,
+                                                  )) ...[
+                                            _PhaseTime(
+                                              label: ScreenCopy.reviewClosesIn,
+                                              remaining: controller.remaining,
+                                            ),
+                                            const SizedBox(height: 16),
+                                          ],
+                                          KeyedSubtree(
+                                            key: const ValueKey(
+                                              'shared-bound-review',
+                                            ),
+                                            child: SigningIntentReview(
+                                              isPassphraseWallet:
+                                                  widget.isPassphraseWallet,
+                                              amountZat: responseAmount,
+                                              action: votingRound != null
+                                                  ? ScreenCopy.youDelegate
+                                                  : shielding
+                                                  ? ScreenCopy.youShield
+                                                  : (internalMove ||
+                                                        migrationOutput !=
+                                                            null ||
+                                                        privateRoundTransfer ||
+                                                        (batchRound &&
+                                                            roundReview
+                                                                    .externalOutgoingZat ==
+                                                                0))
+                                                  ? ScreenCopy.youMove
+                                                  : ScreenCopy.youSend,
+                                              accountName: widget.accountName,
+                                              roundReview: roundReview,
+                                              batchReview: batchReview,
+                                              review: review,
+                                              detailsIncludeAccount:
+                                                  !singleSendRoundDetails &&
+                                                  (review == null ||
+                                                      !isSingleSendDetailsReview(
+                                                        review,
+                                                      )),
+                                              detailsContent:
+                                                  singleSendRoundDetails
+                                                  ? SpendReviewDetails(
+                                                      isPassphraseWallet: widget
+                                                          .isPassphraseWallet,
+                                                      review:
+                                                          singleRoundReview!,
+                                                      outputs:
+                                                          verifiedSpendOutputs(
+                                                            singleRoundReview,
+                                                            widget.accountName,
+                                                          ),
+                                                      singleSendAccountLabel:
+                                                          widget
+                                                              .isPassphraseWallet
+                                                          ? ModelCopy.account0
+                                                          : widget
+                                                                .accountName
+                                                                .signingLabel,
+                                                    )
+                                                  : roundReview != null
+                                                  ? SigningRoundReviewBody(
+                                                      isPassphraseWallet: widget
+                                                          .isPassphraseWallet,
+                                                      review: roundReview,
+                                                      accountName:
+                                                          widget.accountName,
+                                                      showSigningAccount: true,
+                                                      detailsSemanticsIdentifier:
+                                                          votingRound == null
+                                                          ? VaultSemanticIds
+                                                                .reviewTransactionDetails
+                                                          : VaultSemanticIds
+                                                                .reviewDelegationDetails,
+                                                    )
+                                                  : batchReview != null
+                                                  ? IndependentBatchTransactionDetails(
+                                                      isPassphraseWallet: widget
+                                                          .isPassphraseWallet,
+                                                      review: batchReview,
+                                                    )
+                                                  : isSingleSendDetailsReview(
+                                                      review!,
+                                                    )
+                                                  ? SpendReviewDetails(
+                                                      isPassphraseWallet: widget
+                                                          .isPassphraseWallet,
+                                                      review: review,
+                                                      outputs:
+                                                          verifiedSpendOutputs(
+                                                            review,
+                                                            widget.accountName,
+                                                          ),
+                                                      singleSendAccountLabel:
+                                                          widget
+                                                              .isPassphraseWallet
+                                                          ? ModelCopy.account0
+                                                          : widget
+                                                                .accountName
+                                                                .signingLabel,
+                                                    )
+                                                  : SpendReviewBody(
+                                                      isPassphraseWallet: widget
+                                                          .isPassphraseWallet,
+                                                      review: review,
+                                                      accountName:
+                                                          widget.accountName,
+                                                      showSigningAccount: true,
+                                                      detailsSemanticsIdentifier:
+                                                          VaultSemanticIds
+                                                              .reviewTransactionDetails,
+                                                    ),
+                                            ),
+                                          ),
+                                        ],
                                       ],
-                                    ],
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            bottomNavigationBar: showingResponse
-                ? HazeActionDock(
-                    child: HazeButton(
-                      label: controller.responseHasNextRound
-                          ? ScreenCopy.scanNextRequest
-                          : ScreenCopy.done,
-                      onPressed: widget.onResponseDone ?? widget.onExit,
-                      semanticsIdentifier: controller.responseHasNextRound
-                          ? VaultSemanticIds.actionScanNextRequest
-                          : VaultSemanticIds.responseDone,
-                    ),
-                  )
-                : showingReview && id != null
-                ? ReviewApprovalDock(
-                    showCancel: false,
-                    binding:
-                        '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
-                    enabled: controller.canApprove,
-                    progressLabel: authorizing
-                        ? ScreenCopy.confirmWithScreenLock
-                        : null,
-                    progressDescription: authorizing
-                        ? pendingDescription
-                        : null,
-                    label: ScreenCopy.slideTo(approvalAction),
-                    compactLabel:
-                        approvalAction.startsWith(ScreenCopy.sendVerbPrefix)
-                        ? ScreenCopy.slideTo(approvalAction)
-                        : ScreenCopy.capitalizedAction(approvalAction),
-                    onProgressChanged: (value) {
-                      if (mounted) _approvalProgress.value = value;
-                    },
-                    onCompleted: () => _approve(id, frozen),
-                    onCancel: () => unawaited(widget.onExit()),
-                    approvalSemanticsIdentifier: VaultSemanticIds.reviewApprove,
-                    cancelSemanticsIdentifier: VaultSemanticIds.requestCancel,
-                  )
-                : controller.hasOwner ||
-                      controller.phase == RequestPhase.permission
-                ? HazeActionDock(
-                    child: VaultIdentifiedSemantics(
-                      identifier: VaultSemanticIds.requestCancel,
-                      child: OutlinedButton(
-                        onPressed: widget.onExit,
-                        child: Text(
-                          controller.phase == RequestPhase.scanning
-                              ? ScreenCopy.cancelScan
-                              : ScreenCopy.cancelRequest,
+              bottomNavigationBar: showingResponse
+                  ? HazeActionDock(
+                      child: HazeButton(
+                        label: controller.responseHasNextRound
+                            ? ScreenCopy.scanNextRequest
+                            : ScreenCopy.done,
+                        onPressed: widget.onResponseDone ?? widget.onExit,
+                        semanticsIdentifier: controller.responseHasNextRound
+                            ? VaultSemanticIds.actionScanNextRequest
+                            : VaultSemanticIds.responseDone,
+                      ),
+                    )
+                  : showingReview && id != null
+                  ? ReviewApprovalDock(
+                      showCancel: false,
+                      binding:
+                          '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
+                      enabled: presentationReady && controller.canApprove,
+                      progressLabel: authorizing
+                          ? ScreenCopy.confirmWithScreenLock
+                          : null,
+                      progressDescription: authorizing
+                          ? pendingDescription
+                          : null,
+                      label: ScreenCopy.slideTo(approvalAction),
+                      compactLabel:
+                          approvalAction.startsWith(ScreenCopy.sendVerbPrefix)
+                          ? ScreenCopy.slideTo(approvalAction)
+                          : ScreenCopy.capitalizedAction(approvalAction),
+                      onProgressChanged: (value) {
+                        if (mounted) _approvalProgress.value = value;
+                      },
+                      onCompleted: () => _approve(id, frozen),
+                      onCancel: () => unawaited(widget.onExit()),
+                      approvalSemanticsIdentifier:
+                          VaultSemanticIds.reviewApprove,
+                      cancelSemanticsIdentifier: VaultSemanticIds.requestCancel,
+                    )
+                  : controller.hasOwner ||
+                        controller.phase == RequestPhase.permission
+                  ? HazeActionDock(
+                      child: VaultIdentifiedSemantics(
+                        identifier: VaultSemanticIds.requestCancel,
+                        child: OutlinedButton(
+                          onPressed: widget.onExit,
+                          child: Text(
+                            controller.phase == RequestPhase.scanning
+                                ? ScreenCopy.cancelScan
+                                : ScreenCopy.cancelRequest,
+                          ),
                         ),
                       ),
-                    ),
-                  )
-                : null,
+                    )
+                  : null,
+            ),
           ),
-        ),
-      );
+        );
+      });
     },
   );
 }
