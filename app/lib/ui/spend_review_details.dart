@@ -44,138 +44,153 @@ class SpendReviewDetails extends StatelessWidget {
             accountLabel: accountLabel,
             outputIndexOffset: outputIndexOffset,
           ),
-          const SizedBox(height: HazeSpacing.lg),
         ],
-        VaultIdentifiedSemantics(
-          identifier: VaultSemanticIds.reviewFundingDetails,
-          child: ReviewDetailsSection(
-            title: ScreenCopy.funding,
-            children: [
-              for (final (index, balance) in balances.indexed) ...[
-                if (index > 0) const Divider(height: HazeSpacing.lg),
-                Text(
-                  _pool(balance.pool),
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                const SizedBox(height: HazeSpacing.sm),
-                _money(ScreenCopy.inputs, balance.inputZat),
-                const SizedBox(height: HazeSpacing.xs),
-                _money(ScreenCopy.outputs, balance.outputZat),
-                const Divider(height: HazeSpacing.lg),
-                HazeFactRow(
-                  label: balance.netZat > 0
-                      ? ScreenCopy.netOut
-                      : balance.netZat < 0
-                      ? ScreenCopy.netIn
-                      : ScreenCopy.net,
-                  labelStyle: const TextStyle(fontWeight: FontWeight.w600),
-                  valueChild: HazeAmountText(
-                    balance.netZat.abs(),
-                    sign: balance.netZat > 0
-                        ? '+'
-                        : balance.netZat < 0
-                        ? '\u2212'
-                        : '',
-                    style: valueStyle,
+        if (singleSendAccountLabel != null)
+          _SingleSendLowerDetails(
+            review: review,
+            inputs: inputs,
+            balances: balances,
+            outputs: outputs,
+            outputIndexOffset: outputIndexOffset,
+            hashBuilder: _hash,
+          )
+        else ...[
+          VaultIdentifiedSemantics(
+            identifier: VaultSemanticIds.reviewFundingDetails,
+            child: ReviewDetailsSection(
+              title: ScreenCopy.funding,
+              children: [
+                for (final (index, balance) in balances.indexed) ...[
+                  if (index > 0) const Divider(height: HazeSpacing.lg),
+                  Text(
+                    _pool(balance.pool),
+                    style: Theme.of(context).textTheme.titleSmall,
                   ),
-                ),
+                  const SizedBox(height: HazeSpacing.sm),
+                  _money(ScreenCopy.inputs, balance.inputZat),
+                  const SizedBox(height: HazeSpacing.xs),
+                  _money(ScreenCopy.outputs, balance.outputZat),
+                  const Divider(height: HazeSpacing.lg),
+                  HazeFactRow(
+                    label: balance.netZat > 0
+                        ? ScreenCopy.netOut
+                        : balance.netZat < 0
+                        ? ScreenCopy.netIn
+                        : ScreenCopy.net,
+                    labelStyle: const TextStyle(fontWeight: FontWeight.w600),
+                    valueChild: HazeAmountText(
+                      balance.netZat.abs(),
+                      sign: balance.netZat > 0
+                          ? '+'
+                          : balance.netZat < 0
+                          ? '\u2212'
+                          : '',
+                      style: valueStyle,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: HazeSpacing.sm),
+                const Text(ScreenCopy.poolNetDetail),
               ],
+            ),
+          ),
+          ReviewDetailsSection(
+            title: ScreenCopy.feeAndExpiry,
+            children: [
+              _money(ScreenCopy.networkFee, review.feeZat, bold: true),
+              const Divider(height: HazeSpacing.lg),
+              const Text(ScreenCopy.offlineChainLimit),
               const SizedBox(height: HazeSpacing.sm),
-              const Text(ScreenCopy.poolNetDetail),
+              HazeFactRow(
+                label: ScreenCopy.expiresAtBlock,
+                value: '${review.expiryHeight}',
+              ),
+              if (review.scope case final DependentSpendScope scope) ...[
+                HazeFactRow(
+                  label: ScreenCopy.scheduledAtBlock,
+                  value: '${scope.scheduledHeight}',
+                ),
+                HazeFactRow(
+                  label: ScreenCopy.targetBlock,
+                  value: '${scope.targetHeight}',
+                ),
+                const Text(ScreenCopy.scheduleDetail),
+              ],
             ],
           ),
-        ),
-        ReviewDetailsSection(
-          title: ScreenCopy.feeAndExpiry,
-          children: [
-            _money(ScreenCopy.networkFee, review.feeZat, bold: true),
-            const Divider(height: HazeSpacing.lg),
-            const Text(ScreenCopy.offlineChainLimit),
-            const SizedBox(height: HazeSpacing.sm),
-            HazeFactRow(
-              label: ScreenCopy.expiresAtBlock,
-              value: '${review.expiryHeight}',
-            ),
-            if (review.scope case final DependentSpendScope scope) ...[
-              HazeFactRow(
-                label: ScreenCopy.scheduledAtBlock,
-                value: '${scope.scheduledHeight}',
-              ),
-              HazeFactRow(
-                label: ScreenCopy.targetBlock,
-                value: '${scope.targetHeight}',
-              ),
-              const Text(ScreenCopy.scheduleDetail),
-            ],
-          ],
-        ),
-        ReviewDetailsSection(
-          key: const ValueKey('review-inputs'),
-          title: ScreenCopy.inputs,
-          children: [
-            Text(
-              ScreenCopy.inputCount(
-                inputs.length + review.transparentInputs.length,
-              ),
-            ),
-            for (final pool in SpendPool.values)
-              if (inputs.any((i) => i.pool == pool) ||
-                  (pool == SpendPool.transparent &&
-                      review.transparentInputs.isNotEmpty)) ...[
-                const SizedBox(height: HazeSpacing.sm),
-                Text(
-                  _pool(pool),
-                  style: Theme.of(context).textTheme.titleSmall,
+          ReviewDetailsSection(
+            key: const ValueKey('review-inputs'),
+            title: ScreenCopy.inputs,
+            children: [
+              Text(
+                ScreenCopy.inputCount(
+                  inputs.length + review.transparentInputs.length,
                 ),
-                for (final (index, input) in inputs.indexed)
-                  if (input.pool == pool)
-                    _InputRow(
-                      ordinal: index + 1,
-                      amount: input.valueZat,
-                      kind: pool == SpendPool.transparent
-                          ? ReviewInputAddressKind.transparent
-                          : input.addressSource ==
-                                SpendInputAddressSource.standard
-                          ? ReviewInputAddressKind.shielded
-                          : ReviewInputAddressKind.oneTime,
-                    ),
-                if (pool == SpendPool.transparent)
-                  for (final (index, input) in review.transparentInputs.indexed)
-                    _InputRow(
-                      ordinal: inputs.length + index + 1,
-                      amount: input.valueZat,
-                      kind: ReviewInputAddressKind.transparent,
-                    ),
-              ],
-          ],
-        ),
-        ReviewDetailsSection(
-          title: ScreenCopy.outputs,
-          children: [
-            VerifiedOutputDetails(
-              outputs: outputs,
-              outputIndexOffset: outputIndexOffset,
-            ),
-          ],
-        ),
-        ReviewTechnicalDetails(
-          children: [
-            if (review.scope case final DependentSpendScope scope)
-              for (final (index, parent) in scope.parentEffectHashes.indexed)
-                _hash(context, ScreenCopy.parentEffectHash(index + 1), parent),
-            _hash(context, ScreenCopy.requestDigest, review.requestDigest),
-            _hash(context, ScreenCopy.effectHash, review.effectHash),
-            _hash(
-              context,
-              ScreenCopy.shieldedSignatureHash,
-              review.shieldedSighash,
-            ),
-            VerifiedOutputMemoDetails(
-              outputs: outputs,
-              outputIndexOffset: outputIndexOffset,
-            ),
-          ],
-        ),
+              ),
+              for (final pool in SpendPool.values)
+                if (inputs.any((i) => i.pool == pool) ||
+                    (pool == SpendPool.transparent &&
+                        review.transparentInputs.isNotEmpty)) ...[
+                  const SizedBox(height: HazeSpacing.sm),
+                  Text(
+                    _pool(pool),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  for (final (index, input) in inputs.indexed)
+                    if (input.pool == pool)
+                      _InputRow(
+                        ordinal: index + 1,
+                        amount: input.valueZat,
+                        kind: pool == SpendPool.transparent
+                            ? ReviewInputAddressKind.transparent
+                            : input.addressSource ==
+                                  SpendInputAddressSource.standard
+                            ? ReviewInputAddressKind.shielded
+                            : ReviewInputAddressKind.oneTime,
+                      ),
+                  if (pool == SpendPool.transparent)
+                    for (final (index, input)
+                        in review.transparentInputs.indexed)
+                      _InputRow(
+                        ordinal: inputs.length + index + 1,
+                        amount: input.valueZat,
+                        kind: ReviewInputAddressKind.transparent,
+                      ),
+                ],
+            ],
+          ),
+          ReviewDetailsSection(
+            title: ScreenCopy.outputs,
+            children: [
+              VerifiedOutputDetails(
+                outputs: outputs,
+                outputIndexOffset: outputIndexOffset,
+              ),
+            ],
+          ),
+          ReviewTechnicalDetails(
+            children: [
+              if (review.scope case final DependentSpendScope scope)
+                for (final (index, parent) in scope.parentEffectHashes.indexed)
+                  _hash(
+                    context,
+                    ScreenCopy.parentEffectHash(index + 1),
+                    parent,
+                  ),
+              _hash(context, ScreenCopy.requestDigest, review.requestDigest),
+              _hash(context, ScreenCopy.effectHash, review.effectHash),
+              _hash(
+                context,
+                ScreenCopy.shieldedSignatureHash,
+                review.shieldedSighash,
+              ),
+              VerifiedOutputMemoDetails(
+                outputs: outputs,
+                outputIndexOffset: outputIndexOffset,
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -200,6 +215,583 @@ class SpendReviewDetails extends StatelessWidget {
       ],
     ),
   );
+}
+
+typedef _HashBuilder = Widget Function(
+  BuildContext context,
+  String label,
+  List<int> value,
+);
+
+/// Board-matched lower details for the approved single-send sheet only.
+class _SingleSendLowerDetails extends StatelessWidget {
+  const _SingleSendLowerDetails({
+    required this.review,
+    required this.inputs,
+    required this.balances,
+    required this.outputs,
+    required this.outputIndexOffset,
+    required this.hashBuilder,
+  });
+
+  final SpendReview review;
+  final List<SpendInput> inputs;
+  final List<SpendPoolBalance> balances;
+  final List<VerifiedValueOutput> outputs;
+  final int outputIndexOffset;
+  final _HashBuilder hashBuilder;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        VaultIdentifiedSemantics(
+          identifier: VaultSemanticIds.reviewFundingDetails,
+          child: _SingleSendSection(
+            key: const ValueKey('single-send-funding'),
+            title: ScreenCopy.funding,
+            children: [
+              for (final balance in balances) ...[
+                _SingleSendPoolLabel(_pool(balance.pool)),
+                _SingleSendFactRow(
+                  key: ValueKey(
+                    'single-send-funding-${balance.pool.name}-inputs',
+                  ),
+                  label: ScreenCopy.inputs,
+                  amount: balance.inputZat,
+                ),
+                _SingleSendFactRow(
+                  key: ValueKey(
+                    'single-send-funding-${balance.pool.name}-outputs',
+                  ),
+                  label: ScreenCopy.outputs,
+                  amount: balance.outputZat,
+                ),
+                _SingleSendFactRow(
+                  key: ValueKey('single-send-funding-${balance.pool.name}-net'),
+                  label: balance.netZat > 0
+                      ? ScreenCopy.netOut
+                      : balance.netZat < 0
+                      ? ScreenCopy.netIn
+                      : ScreenCopy.net,
+                  amount: balance.netZat.abs(),
+                  sign: balance.netZat > 0
+                      ? '+'
+                      : balance.netZat < 0
+                      ? '\u2212'
+                      : '',
+                  strong: true,
+                  divider: false,
+                ),
+              ],
+              const _SingleSendNote(ScreenCopy.poolNetDetail),
+            ],
+          ),
+        ),
+        _SingleSendSection(
+          key: const ValueKey('single-send-fee-expiry'),
+          title: ScreenCopy.feeAndExpiry,
+          children: [
+            _SingleSendFactRow(
+              key: const ValueKey('single-send-fee-0'),
+              label: ScreenCopy.networkFee,
+              amount: review.feeZat,
+            ),
+            _SingleSendFactRow(
+              key: const ValueKey('single-send-fee-1'),
+              label: ScreenCopy.expiresAtBlock,
+              value: '${review.expiryHeight}',
+              divider: review.scope is DependentSpendScope,
+            ),
+            if (review.scope case final DependentSpendScope scope) ...[
+              _SingleSendFactRow(
+                key: const ValueKey('single-send-fee-2'),
+                label: ScreenCopy.scheduledAtBlock,
+                value: '${scope.scheduledHeight}',
+              ),
+              _SingleSendFactRow(
+                key: const ValueKey('single-send-fee-3'),
+                label: ScreenCopy.targetBlock,
+                value: '${scope.targetHeight}',
+                divider: false,
+              ),
+            ],
+            const _SingleSendNote(ScreenCopy.offlineChainLimit),
+            if (review.scope is DependentSpendScope)
+              const _SingleSendNote(ScreenCopy.scheduleDetail),
+          ],
+        ),
+        _SingleSendSection(
+          key: const ValueKey('review-inputs'),
+          title: ScreenCopy.inputs,
+          children: [
+            _SingleSendNote(
+              ScreenCopy.inputCount(
+                inputs.length + review.transparentInputs.length,
+              ),
+            ),
+            for (final pool in SpendPool.values)
+              if (inputs.any((input) => input.pool == pool) ||
+                  (pool == SpendPool.transparent &&
+                      review.transparentInputs.isNotEmpty)) ...[
+                _SingleSendPoolLabel(_pool(pool)),
+                for (final (index, input) in inputs.indexed)
+                  if (input.pool == pool)
+                    _SingleSendInputRow(
+                      ordinal: index + 1,
+                      amount: input.valueZat,
+                      kind: pool == SpendPool.transparent
+                          ? ReviewInputAddressKind.transparent
+                          : input.addressSource ==
+                                SpendInputAddressSource.standard
+                          ? ReviewInputAddressKind.shielded
+                          : ReviewInputAddressKind.oneTime,
+                      divider:
+                          inputs.any(
+                            (candidate) =>
+                                candidate.pool == pool &&
+                                inputs.indexOf(candidate) > index,
+                          ) ||
+                          pool == SpendPool.transparent &&
+                              review.transparentInputs.isNotEmpty,
+                    ),
+                if (pool == SpendPool.transparent)
+                  for (final (index, input) in review.transparentInputs.indexed)
+                    _SingleSendInputRow(
+                      ordinal: inputs.length + index + 1,
+                      amount: input.valueZat,
+                      kind: ReviewInputAddressKind.transparent,
+                      divider: index != review.transparentInputs.length - 1,
+                    ),
+              ],
+          ],
+        ),
+        _SingleSendSection(
+          key: const ValueKey('single-send-outputs'),
+          title: ScreenCopy.outputs,
+          children: [
+            for (final (index, output) in outputs.indexed)
+              _SingleSendOutputRow(
+                output: output,
+                title: _outputTitle(output, outputs),
+                index: index,
+                semanticIndex: outputIndexOffset + index,
+                divider: index != outputs.length - 1,
+              ),
+          ],
+        ),
+        _SingleSendSection(
+          key: const ValueKey('single-send-technical'),
+          title: ScreenCopy.technicalDetails,
+          children: [
+            ExpansionTile(
+              key: const ValueKey('review-technical-details'),
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+              collapsedIconColor: Theme.of(context).colorScheme.onSurface,
+              iconColor: Theme.of(context).colorScheme.onSurface,
+              title: Text(
+                ScreenCopy.hashesAndMemoBytes,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurface,
+                  fontSize: 15,
+                  height: 22 / 15,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              children: [
+                if (review.scope case final DependentSpendScope scope)
+                  for (final (index, parent)
+                      in scope.parentEffectHashes.indexed)
+                    hashBuilder(
+                      context,
+                      ScreenCopy.parentEffectHash(index + 1),
+                      parent,
+                    ),
+                hashBuilder(
+                  context,
+                  ScreenCopy.requestDigest,
+                  review.requestDigest,
+                ),
+                hashBuilder(context, ScreenCopy.effectHash, review.effectHash),
+                hashBuilder(
+                  context,
+                  ScreenCopy.shieldedSignatureHash,
+                  review.shieldedSighash,
+                ),
+                VerifiedOutputMemoDetails(
+                  outputs: outputs,
+                  outputIndexOffset: outputIndexOffset,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _SingleSendSection extends StatelessWidget {
+  const _SingleSendSection({
+    super.key,
+    required this.title,
+    required this.children,
+  });
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 16, bottom: 2),
+        child: Semantics(
+          header: true,
+          child: Text(
+            title,
+            style: HazeSheetTokens.groupTitle.copyWith(
+              color: Theme.of(context).colorScheme.onSurface,
+              letterSpacing: .2,
+            ),
+          ),
+        ),
+      ),
+      ...children,
+    ],
+  );
+}
+
+class _SingleSendFactRow extends StatelessWidget {
+  const _SingleSendFactRow({
+    super.key,
+    required this.label,
+    this.amount,
+    this.value,
+    this.sign = '',
+    this.strong = false,
+    this.divider = true,
+  }) : assert(amount != null || value != null);
+
+  final String label;
+  final int? amount;
+  final String? value;
+  final String sign;
+  final bool strong;
+  final bool divider;
+
+  @override
+  Widget build(BuildContext context) => _SingleSendRow(
+    label: label,
+    strong: strong,
+    divider: divider,
+    value: amount != null
+        ? HazeAmountText(
+            amount!,
+            sign: sign,
+            textAlign: TextAlign.end,
+            style: HazeType.value.copyWith(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontSize: 14,
+              height: 22 / 14,
+              fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
+            ),
+          )
+        : Text(
+            value!,
+            textAlign: TextAlign.end,
+            style: HazeType.value.copyWith(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontSize: 14,
+              height: 22 / 14,
+              fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
+            ),
+          ),
+  );
+}
+
+class _SingleSendRow extends StatelessWidget {
+  const _SingleSendRow({
+    super.key,
+    required this.label,
+    required this.value,
+    this.strong = false,
+    this.divider = true,
+    this.minHeight = 48,
+  });
+
+  final String label;
+  final Widget value;
+  final bool strong;
+  final bool divider;
+  final double minHeight;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final labelWidget = Text(
+        label,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: strong
+              ? Theme.of(context).colorScheme.onSurface
+              : context.secondaryText,
+          fontSize: 15,
+          height: 22 / 15,
+          fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
+        ),
+      );
+      final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+      return Container(
+        constraints: BoxConstraints(minHeight: minHeight),
+        decoration: divider
+            ? BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: Theme.of(context).dividerColor),
+                ),
+              )
+            : null,
+        child: stacked
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  labelWidget,
+                  const SizedBox(height: HazeSpacing.xxs),
+                  value,
+                ],
+              )
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(child: labelWidget),
+                  const SizedBox(width: HazeSpacing.sm),
+                  value,
+                ],
+              ),
+      );
+    },
+  );
+}
+
+class _SingleSendPoolLabel extends StatelessWidget {
+  const _SingleSendPoolLabel(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 10),
+    child: Text(
+      label,
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: context.secondaryText,
+        fontSize: 13,
+        height: 18 / 13,
+      ),
+    ),
+  );
+}
+
+class _SingleSendNote extends StatelessWidget {
+  const _SingleSendNote(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 6, bottom: 4),
+    child: Text(
+      text,
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: context.secondaryText,
+        fontSize: 13,
+        height: 19 / 13,
+      ),
+    ),
+  );
+}
+
+class _SingleSendInputRow extends StatelessWidget {
+  const _SingleSendInputRow({
+    required this.ordinal,
+    required this.amount,
+    required this.kind,
+    required this.divider,
+  });
+
+  final int ordinal;
+  final int amount;
+  final ReviewInputAddressKind kind;
+  final bool divider;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    key: ValueKey('review-input-$ordinal'),
+    constraints: const BoxConstraints(minHeight: 48),
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    decoration: divider
+        ? BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: Theme.of(context).dividerColor),
+            ),
+          )
+        : null,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _SingleSendRow(
+          label: ScreenCopy.inputOrdinal(ordinal),
+          divider: false,
+          minHeight: 0,
+          value: HazeAmountText(
+            amount,
+            textAlign: TextAlign.end,
+            style: HazeType.value.copyWith(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontSize: 14,
+              height: 22 / 14,
+              fontWeight: FontWeight.w400,
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        ReviewInputAddressBadge(kind: kind),
+      ],
+    ),
+  );
+}
+
+class _SingleSendOutputRow extends StatelessWidget {
+  const _SingleSendOutputRow({
+    required this.output,
+    required this.title,
+    required this.index,
+    required this.semanticIndex,
+    required this.divider,
+  });
+
+  final VerifiedValueOutput output;
+  final String title;
+  final int index;
+  final int semanticIndex;
+  final bool divider;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    decoration: divider
+        ? BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: Theme.of(context).dividerColor),
+            ),
+          )
+        : null,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SingleSendRow(
+          key: ValueKey('verified-value-output-detail-$index'),
+          label: title,
+          divider: false,
+          minHeight: 0,
+          value: HazeAmountText(
+            output.amountZat,
+            textAlign: TextAlign.end,
+            style: HazeType.value.copyWith(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontSize: 14,
+              height: 22 / 14,
+              fontWeight: FontWeight.w400,
+            ),
+          ),
+        ),
+        if (output.ownership == VerifiedOutputOwnership.recipient &&
+            output.addressKind != null) ...[
+          const SizedBox(height: 6),
+          ReviewInputAddressBadge(
+            kind: switch (output.addressKind!) {
+              SpendAddressKind.unified ||
+              SpendAddressKind.sapling => ReviewInputAddressKind.shielded,
+              SpendAddressKind.transparent =>
+                ReviewInputAddressKind.transparent,
+              SpendAddressKind.tex => ReviewInputAddressKind.tex,
+            },
+          ),
+        ],
+        if (output.poolLabel case final pool?) ...[
+          const SizedBox(height: 2),
+          Semantics(
+            label: ScreenCopy.poolSemantics(
+              output.isMoveTarget
+                  ? ScreenCopy.destinationPool
+                  : output.ownership == VerifiedOutputOwnership.retained
+                  ? ScreenCopy.changePool
+                  : ScreenCopy.recipientPool,
+              pool,
+            ),
+            excludeSemantics: true,
+            child: Text(
+              pool,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.secondaryText,
+                fontSize: 13,
+                height: 19 / 13,
+              ),
+            ),
+          ),
+        ],
+        if (output.role != SpendOutputRole.ownedInternal &&
+            output.ownershipNote != null)
+          Text(
+            output.ownershipNote!,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: context.secondaryText,
+              fontSize: 13,
+              height: 19 / 13,
+            ),
+          ),
+        if (output.address case final address?
+            when output.ownership == VerifiedOutputOwnership.retained) ...[
+          const SizedBox(height: 6),
+          VaultIdentifiedSemantics(
+            identifier: VaultSemanticIds.reviewOutputAddress(semanticIndex),
+            child: HazeChunkedValue(
+              address,
+              semanticsLabel: ScreenCopy.fullAddress(address),
+              style: HazeType.value.copyWith(fontSize: 14, height: 22 / 14),
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+String _outputTitle(
+  VerifiedValueOutput output,
+  List<VerifiedValueOutput> outputs,
+) {
+  final recipients = outputs
+      .where(
+        (candidate) => candidate.ownership == VerifiedOutputOwnership.recipient,
+      )
+      .toList();
+  final retained = outputs
+      .where(
+        (candidate) => candidate.ownership == VerifiedOutputOwnership.retained,
+      )
+      .toList();
+  if (output.role == SpendOutputRole.ownedInternal && !output.isMoveTarget) {
+    return ScreenCopy.change;
+  }
+  if (output.ownership == VerifiedOutputOwnership.recipient) {
+    return ScreenCopy.recipientOrdinal(recipients.indexOf(output) + 1);
+  }
+  return retained.length == 1
+      ? ScreenCopy.backToYou
+      : ScreenCopy.backToYouOf(retained.indexOf(output) + 1, retained.length);
 }
 
 class _SingleSendSummary extends StatelessWidget {

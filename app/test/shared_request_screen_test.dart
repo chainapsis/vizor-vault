@@ -39,8 +39,7 @@ const _display =
 const _vault2064Capture = bool.fromEnvironment(
   'VAULT2064_SEND_DETAILS_CAPTURE',
 );
-const _vault2064ProductRevision =
-    'a3ffb3fb2239a27dce01fa01decf99ae8f80a26b';
+const _vault2064ProductRevision = 'a3ffb3fb2239a27dce01fa01decf99ae8f80a26b';
 
 final _review = jsonDecode(
   File('test/fixtures/spend_v2_review.json').readAsStringSync(),
@@ -610,9 +609,11 @@ Future<void> _captureVault2064SendDetails(
     ),
   );
   expect(verticalScroll, findsOneWidget);
-  final position = tester.state<ScrollableState>(
-    find.descendant(of: verticalScroll, matching: find.byType(Scrollable)),
-  ).position;
+  final position = tester
+      .state<ScrollableState>(
+        find.descendant(of: verticalScroll, matching: find.byType(Scrollable)),
+      )
+      .position;
   expect(
     find.descendant(
       of: sheet,
@@ -625,11 +626,17 @@ Future<void> _captureVault2064SendDetails(
     findsOneWidget,
   );
   expect(
-    find.descendant(of: sheet, matching: find.text(ScreenCopy.offlineChainLimit)),
+    find.descendant(
+      of: sheet,
+      matching: find.text(ScreenCopy.offlineChainLimit),
+    ),
     findsOneWidget,
   );
   expect(
-    find.descendant(of: sheet, matching: find.text(ScreenCopy.technicalDetails)),
+    find.descendant(
+      of: sheet,
+      matching: find.text(ScreenCopy.technicalDetails),
+    ),
     findsOneWidget,
   );
   expect(find.text(ScreenCopy.requestDigest), findsNothing);
@@ -1508,6 +1515,105 @@ void main() {
     expect(find.text(ScreenCopy.outputs), findsWidgets);
     expect(find.text(ScreenCopy.technicalDetails), findsOneWidget);
     expect(find.text(ScreenCopy.requestDigest), findsNothing);
+
+    Text sectionHeading(Finder section, String label) => tester.widget<Text>(
+      find.descendant(of: section, matching: find.text(label)).first,
+    );
+
+    final fundingSection = find.byKey(const ValueKey('single-send-funding'));
+    final feeSection = find.byKey(const ValueKey('single-send-fee-expiry'));
+    final outputsSection = find.byKey(const ValueKey('single-send-outputs'));
+    final technicalSection = find.byKey(
+      const ValueKey('single-send-technical'),
+    );
+    for (final (section, label) in [
+      (fundingSection, ScreenCopy.funding),
+      (feeSection, ScreenCopy.feeAndExpiry),
+      (outputsSection, ScreenCopy.outputs),
+      (technicalSection, ScreenCopy.technicalDetails),
+    ]) {
+      final style = sectionHeading(section, label).style!;
+      expect(style.fontSize, 13);
+      expect(style.fontWeight, FontWeight.w600);
+      expect(style.letterSpacing, .2);
+      expect(style.color, AppColors.lightHeading);
+    }
+
+    final feeLabel = tester.widget<Text>(
+      find.descendant(
+        of: feeSection,
+        matching: find.text(ScreenCopy.networkFee),
+      ),
+    );
+    expect(feeLabel.style!.fontSize, 15);
+    expect(feeLabel.style!.fontWeight, FontWeight.w400);
+    expect(feeLabel.style!.color, AppColors.lightSecondary);
+    final feeValue = tester.widget<HazeAmountText>(
+      find.descendant(
+        of: find.byKey(const ValueKey('single-send-fee-0')),
+        matching: find.byType(HazeAmountText),
+      ),
+    );
+    expect(feeValue.style!.fontFamily, 'Geist Mono');
+    expect(feeValue.style!.fontSize, 14);
+    expect(feeValue.style!.fontWeight, FontWeight.w400);
+
+    final netBalance = review.poolBalances.firstWhere(
+      (balance) => balance.inputZat != 0 || balance.outputZat != 0,
+    );
+    final netRow = find.byKey(
+      ValueKey('single-send-funding-${netBalance.pool.name}-net'),
+    );
+    final netLabel = tester.widget<Text>(
+      find.descendant(
+        of: netRow,
+        matching: find.text(
+          netBalance.netZat > 0
+              ? ScreenCopy.netOut
+              : netBalance.netZat < 0
+              ? ScreenCopy.netIn
+              : ScreenCopy.net,
+        ),
+      ),
+    );
+    expect(netLabel.style!.fontSize, 15);
+    expect(netLabel.style!.fontWeight, FontWeight.w500);
+    expect(netLabel.style!.color, AppColors.lightHeading);
+    expect(tester.getSize(netRow).height, greaterThanOrEqualTo(48));
+
+    final feeRow = find.byKey(const ValueKey('single-send-fee-0'));
+    final expiryRow = find.byKey(const ValueKey('single-send-fee-1'));
+    final chainNote = find.descendant(
+      of: feeSection,
+      matching: find.text(ScreenCopy.offlineChainLimit),
+    );
+    expect(
+      tester.getTopLeft(feeRow).dy,
+      lessThan(tester.getTopLeft(expiryRow).dy),
+    );
+    expect(
+      tester.getTopLeft(expiryRow).dy,
+      lessThan(tester.getTopLeft(chainNote).dy),
+    );
+    final chainNoteStyle = tester.widget<Text>(chainNote).style!;
+    expect(chainNoteStyle.fontSize, 13);
+    expect(chainNoteStyle.height, 19 / 13);
+    expect(chainNoteStyle.color, AppColors.lightSecondary);
+
+    Finder dividedRows(Finder section) => find.descendant(
+      of: section,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Container &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration! as BoxDecoration).border != null,
+      ),
+    );
+    expect(dividedRows(feeSection), findsOneWidget);
+    expect(
+      dividedRows(outputsSection),
+      findsNWidgets(review.payments.length + review.internalOutputs.length - 1),
+    );
     expect(tester.takeException(), isNull);
     await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pumpAndSettle();
@@ -1516,23 +1622,21 @@ void main() {
   });
 
   for (final viewport in captureViewports) {
-    testWidgets(
-      'vault2064 single-send details capture ${viewport.name}',
-      (tester) async {
-        configureCaptureViewport(
-          tester,
-          viewport,
-          safeArea: true,
-          devicePixelRatio: 3,
-        );
-        await _captureVault2064SendDetails(
-          tester,
-          rig(captureOverlay: true),
-          viewport,
-        );
-      },
-      skip: !_vault2064Capture,
-    );
+    testWidgets('vault2064 single-send details capture ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(
+        tester,
+        viewport,
+        safeArea: true,
+        devicePixelRatio: 3,
+      );
+      await _captureVault2064SendDetails(
+        tester,
+        rig(captureOverlay: true),
+        viewport,
+      );
+    }, skip: !_vault2064Capture);
   }
 
   testWidgets(
