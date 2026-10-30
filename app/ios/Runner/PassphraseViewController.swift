@@ -20,7 +20,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private weak var attachedScene: UIWindowScene?
   private let shield = UIView()
   private let entryAppearance = IOSNativeEntryAppearance()
-  private let scroll = UIScrollView()
+  private let scroll = IOSNativeOverflowScrollView()
   private let column = UIStackView()
   private let dock = UIStackView()
   private let first = IOSPrivateTextField()

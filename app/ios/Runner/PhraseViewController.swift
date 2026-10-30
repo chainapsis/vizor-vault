@@ -26,7 +26,7 @@ final class IOSPhraseViewController: UIViewController {
   private weak var attachedWindow: UIWindow?
   private weak var attachedScene: UIWindowScene?
   private let shield = UIView()
-  private let scroll = UIScrollView()
+  private let scroll = IOSNativeOverflowScrollView()
   private let column = UIStackView()
   private let header = UIStackView()
   private let dock = UIStackView()

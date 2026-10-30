@@ -2,7 +2,7 @@ import UIKit
 
 /// Public native final intent. No recovery words or protected read are needed.
 final class IOSRetirementViewController: UIViewController {
-  private let scroll = UIScrollView()
+  private let scroll = IOSNativeOverflowScrollView()
   private let column = UIStackView()
   private let dock = UIStackView()
   private let badge = UIView()

@@ -84,7 +84,7 @@ final class IOSRecoveryViewController: UIViewController {
   private weak var attachedWindow: UIWindow?
   private weak var attachedScene: UIWindowScene?
   private let shield = UIView()
-  private let scroll = UIScrollView()
+  private let scroll = IOSNativeOverflowScrollView()
   private let column = UIStackView()
   private var inputTitle: UILabel?
   private var prefixInput: UITextField?
@@ -503,6 +503,7 @@ final class IOSRecoveryViewController: UIViewController {
     let accessory = UIScrollView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: max(56, IOSRecoveryStyle.font(16, "Medium").lineHeight + 32)))
     accessory.backgroundColor = IOSRecoveryStyle.suggestionsGround
     accessory.showsHorizontalScrollIndicator = false
+    accessory.showsVerticalScrollIndicator = false
     let suggestions = matches!; suggestions.translatesAutoresizingMaskIntoConstraints = false
     accessory.addSubview(suggestions)
     NSLayoutConstraint.activate([
@@ -1181,6 +1182,60 @@ final class IOSNativeTitleLabel: UILabel {
   }
 }
 
+/// Passive viewport paint only: never reads, masks or copies scroll content.
+final class IOSNativeOverflowScrollView: UIScrollView {
+  private let topEdge = IOSNativeScrollEdge()
+  private let bottomEdge = IOSNativeScrollEdge()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    showsVerticalScrollIndicator = false
+    showsHorizontalScrollIndicator = false
+    addSubview(topEdge); addSubview(bottomEdge)
+  }
+  required init?(coder: NSCoder) { nil }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let inset = adjustedContentInset
+    let viewport = bounds.inset(by: inset)
+    let minimum = -inset.top
+    let maximum = max(minimum, contentSize.height - bounds.height + inset.bottom)
+    let overflow = maximum - minimum > 0.5 && viewport.height > 0.5
+    let color = IOSRecoveryStyle.ground.resolvedColor(with: traitCollection)
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    topEdge.frame = CGRect(x: viewport.minX, y: viewport.minY, width: max(0, viewport.width),
+      height: max(0, min(24, viewport.height / 2)))
+    bottomEdge.frame = CGRect(x: viewport.minX, y: viewport.maxY - max(0, min(32, viewport.height / 2)),
+      width: max(0, viewport.width), height: max(0, min(32, viewport.height / 2)))
+    topEdge.gradient.colors = [color.cgColor, color.withAlphaComponent(0).cgColor]
+    bottomEdge.gradient.colors = [color.withAlphaComponent(0).cgColor, color.cgColor]
+    topEdge.isHidden = !overflow || contentOffset.y <= minimum + 0.5
+    bottomEdge.isHidden = !overflow || contentOffset.y >= maximum - 0.5
+    CATransaction.commit()
+    bringSubviewToFront(topEdge); bringSubviewToFront(bottomEdge)
+  }
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    setNeedsLayout()
+  }
+}
+
+private final class IOSNativeScrollEdge: UIView {
+  override class var layerClass: AnyClass { CAGradientLayer.self }
+  var gradient: CAGradientLayer { layer as! CAGradientLayer }
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    isUserInteractionEnabled = false
+    isAccessibilityElement = false; accessibilityElementsHidden = true
+    isOpaque = false
+    gradient.startPoint = CGPoint(x: 0.5, y: 0)
+    gradient.endPoint = CGPoint(x: 0.5, y: 1)
+    gradient.locations = [0, 1]
+  }
+  required init?(coder: NSCoder) { nil }
+}
+
 /// A scrollable public status on an opaque theme ground; no secret content.
 final class IOSNativeStatusContent: UIView {
   private let content = UIStackView()
@@ -1189,7 +1244,7 @@ final class IOSNativeStatusContent: UIView {
   init(title: String, body: String, symbol: String = "lock") {
     super.init(frame: .zero)
     backgroundColor = IOSRecoveryStyle.ground; isOpaque = true
-    let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
+    let scroll = IOSNativeOverflowScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
     let wrapper = UIView(); wrapper.translatesAutoresizingMaskIntoConstraints = false
     content.axis = .vertical; content.spacing = 24; content.alignment = .center
     content.translatesAutoresizingMaskIntoConstraints = false

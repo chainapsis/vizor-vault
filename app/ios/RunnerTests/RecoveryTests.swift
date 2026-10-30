@@ -67,11 +67,20 @@ enum NativePolishCapture {
               "font_point_size": title.font.pointSize, "available_width": title.bounds.width,
               "visible_height": title.bounds.height, "fitting_height": fitting.height]
     }
+    XCTAssertTrue(descendants.compactMap { $0 as? UIScrollView }.allSatisfy {
+      !$0.showsVerticalScrollIndicator && !$0.showsHorizontalScrollIndicator
+    })
+    var edgeStates: [[String: Any]] = []
     let stride = max(1, (scroll?.bounds.height ?? profile.height) - 32)
     let pages = min(32, max(1, Int(ceil(bottom / stride)) + 1))
     for page in 0..<pages {
       scroll?.setContentOffset(CGPoint(x: 0, y: min(bottom, CGFloat(page) * stride)), animated: false)
-      view.layoutIfNeeded()
+      view.layoutIfNeeded(); scroll?.layoutIfNeeded()
+      let edges = scroll?.subviews.filter { $0.layer is CAGradientLayer }.sorted { $0.frame.minY < $1.frame.minY } ?? []
+      edgeStates.append(["segment": page + 1, "offset_y": scroll?.contentOffset.y ?? 0,
+        "edges": edges.map { edge -> [String: Any] in ["hidden": edge.isHidden,
+          "x": edge.frame.minX, "y": edge.frame.minY, "width": edge.frame.width, "height": edge.frame.height,
+          "interactive": edge.isUserInteractionEnabled, "accessibility_hidden": edge.accessibilityElementsHidden] }])
       let format = UIGraphicsImageRendererFormat(); format.scale = 3
       let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
         view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
@@ -87,7 +96,7 @@ enum NativePolishCapture {
       "content_size_category": controller.traitCollection.preferredContentSizeCategory.rawValue,
       "scroll_content_height": scroll?.contentSize.height ?? 0, "scroll_viewport_height": scroll?.bounds.height ?? 0,
       "segments": pages, "keyboard_included": false, "public_fixture_only": true,
-      "header_geometry": headers,
+      "header_geometry": headers, "scroll_edges": edgeStates,
     ]
     let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
     attachment.name = "polish-ios-\(id)-\(profile.name).json"; attachment.lifetime = .keepAlways; test.add(attachment)
@@ -272,6 +281,55 @@ final class RecoveryTests: XCTestCase {
     XCTAssertNil(try session.confirmationEnteredIndex(at: 0))
     _ = session.close()
     XCTAssertThrowsError(try session.confirmationRequestedPosition(at: 0))
+  }
+
+  func testNativeScrollEdgesFollowOverflowAndKeyboardInsets() throws {
+    try onMain {
+      let scroll = IOSNativeOverflowScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 300))
+      scroll.contentInsetAdjustmentBehavior = .never
+      scroll.contentSize = CGSize(width: 320, height: 900)
+      func edges() -> [UIView] {
+        scroll.setNeedsLayout(); scroll.layoutIfNeeded()
+        return scroll.subviews.filter { $0.layer is CAGradientLayer }.sorted { $0.frame.minY < $1.frame.minY }
+      }
+      var paint = edges(); XCTAssertEqual(paint.count, 2)
+      XCTAssertTrue(paint[0].isHidden); XCTAssertFalse(paint[1].isHidden)
+      XCTAssertEqual(paint[0].frame.height, 24); XCTAssertEqual(paint[1].frame.height, 32)
+      scroll.contentOffset.y = 200; paint = edges()
+      XCTAssertFalse(paint[0].isHidden); XCTAssertFalse(paint[1].isHidden)
+      XCTAssertEqual(paint[0].frame.minY, scroll.bounds.minY)
+      XCTAssertEqual(paint[1].frame.maxY, scroll.bounds.maxY)
+      scroll.contentOffset.y = 600; paint = edges()
+      XCTAssertFalse(paint[0].isHidden); XCTAssertTrue(paint[1].isHidden)
+      scroll.contentOffset = .zero; scroll.contentInset.bottom = 100; paint = edges()
+      XCTAssertEqual(paint[1].frame.maxY, scroll.bounds.maxY - 100,
+        "The bottom edge stays above the keyboard-covered inset")
+      scroll.contentInset = .zero; scroll.contentSize.height = 300; paint = edges()
+      XCTAssertTrue(paint.allSatisfy(\.isHidden))
+    }
+  }
+
+  func testNativeScrollEdgesArePassiveThemePaintWithoutContentCopies() throws {
+    try onMain {
+      let scroll = IOSNativeOverflowScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 300))
+      scroll.contentInsetAdjustmentBehavior = .never
+      scroll.contentSize = CGSize(width: 320, height: 900); scroll.contentOffset.y = 150
+      XCTAssertFalse(scroll.showsVerticalScrollIndicator); XCTAssertFalse(scroll.showsHorizontalScrollIndicator)
+      for style in [UIUserInterfaceStyle.light, .dark] {
+        scroll.overrideUserInterfaceStyle = style; scroll.setNeedsLayout(); scroll.layoutIfNeeded()
+        let edges = scroll.subviews.filter { $0.layer is CAGradientLayer }.sorted { $0.frame.minY < $1.frame.minY }
+        for edge in edges {
+          XCTAssertFalse(edge.isUserInteractionEnabled); XCTAssertFalse(edge.isAccessibilityElement)
+          XCTAssertTrue(edge.accessibilityElementsHidden); XCTAssertFalse(edge.layer.shouldRasterize)
+          XCTAssertNil(edge.layer.contents); XCTAssertNil(edge.layer.mask)
+        }
+        let top = edges[0].layer as! CAGradientLayer
+        let colors = try XCTUnwrap(top.colors as? [CGColor])
+        XCTAssertEqual(UIColor(cgColor: colors[0]), IOSRecoveryStyle.ground.resolvedColor(with: scroll.traitCollection))
+        XCTAssertEqual(colors[1].alpha, 0)
+        XCTAssertNil(scroll.delegate)
+      }
+    }
   }
 
   func testPinnedGoogleYoungSerifRegistersTheBundledFont() throws {
