@@ -514,6 +514,14 @@ bool isSingleSendDetailsReview(SpendReview review) =>
     review.scope is SingleSpendScope &&
     review.payments.isNotEmpty;
 
+bool isSingleSendRoundDetailsReview(NativeSigningRoundReview review) =>
+    review.isPayment &&
+    review.roundCount == 1 &&
+    review.members.length == 1 &&
+    review.intermediates.isEmpty &&
+    review.members.single.review.review.scope is SingleSpendScope &&
+    review.members.single.review.review.payments.isNotEmpty;
+
 List<VerifiedValueOutput> verifiedSpendOutputs(
   SpendReview review,
   AccountDisplayName accountName,

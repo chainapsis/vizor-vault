@@ -319,6 +319,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           value.members.single.review.review,
         _ => null,
       };
+      final singleSendRoundDetails =
+          roundReview != null && isSingleSendRoundDetailsReview(roundReview);
       final review = ordinaryReady?.review.review;
       final response = controller.response;
       final source = controller.responseSource;
@@ -766,11 +768,26 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                             batchReview: batchReview,
                                             review: review,
                                             detailsIncludeAccount:
-                                                review == null ||
-                                                !isSingleSendDetailsReview(
-                                                  review,
-                                                ),
-                                            detailsContent: roundReview != null
+                                                !singleSendRoundDetails &&
+                                                (review == null ||
+                                                    !isSingleSendDetailsReview(
+                                                      review,
+                                                    )),
+                                            detailsContent:
+                                                singleSendRoundDetails
+                                                ? SpendReviewDetails(
+                                                    review: singleRoundReview!,
+                                                    outputs:
+                                                        verifiedSpendOutputs(
+                                                          singleRoundReview,
+                                                          widget.accountName,
+                                                        ),
+                                                    singleSendAccountLabel:
+                                                        widget
+                                                            .accountName
+                                                            .signingLabel,
+                                                  )
+                                                : roundReview != null
                                                 ? SigningRoundReviewBody(
                                                     review: roundReview,
                                                     accountName:
