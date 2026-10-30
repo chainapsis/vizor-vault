@@ -23,6 +23,7 @@ import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
+import 'package:vault/ui/passphrase_wallet_badge.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
@@ -452,10 +453,12 @@ Future<void> _mountScreen(
   WidgetTester tester,
   _ScreenRig rig, {
   Future<void> Function()? onOpenVaultSettings,
+  bool isPassphraseWallet = false,
 }) async {
   final screen = SharedRequestScreen(
     controller: rig.controller,
     accountName: rig.accountName,
+    isPassphraseWallet: isPassphraseWallet,
     onExit: rig.closeFromScreen,
     cameraBuilder: rig.camera.build,
     presentationService: rig.presentation,
@@ -478,9 +481,13 @@ Future<void> _mountScreen(
   await _pumpFrames(tester);
 }
 
-Future<void> _reachReview(WidgetTester tester, _ScreenRig rig) async {
+Future<void> _reachReview(
+  WidgetTester tester,
+  _ScreenRig rig, {
+  bool isPassphraseWallet = false,
+}) async {
   await rig.controller.start();
-  await _mountScreen(tester, rig);
+  await _mountScreen(tester, rig, isPassphraseWallet: isPassphraseWallet);
   await rig.scanReady();
   await rig.flush();
   await _pumpFrames(tester);
@@ -720,6 +727,37 @@ void main() {
     rigs.add(value);
     return value;
   }
+
+  testWidgets(
+    'passphrase context remains visible from review through approval',
+    (tester) async {
+      final finish = Completer<Map<String, dynamic>>();
+      final value = rig(finishReply: finish);
+      await _reachReview(tester, value, isPassphraseWallet: true);
+      expect(find.byType(PassphraseWalletBadge), findsOneWidget);
+      final frozen = value.controller.review;
+      expect(value.finishCalls, 0);
+      await _completeApprovalSlide(tester, pointer: 2066);
+      await value.flush();
+      await _pumpFrames(tester);
+      expect(value.controller.phase, RequestPhase.authorizing);
+      expect(find.byType(PassphraseWalletBadge), findsOneWidget);
+      expect(find.text('Confirm with your screen lock'), findsOneWidget);
+      expect(value.controller.review, same(frozen));
+      expect(value.finishCalls, 1);
+      finish.complete({
+        'version': 1,
+        'id': value.id,
+        'phase': 'response',
+        'displayId': _display,
+        'frameCount': 1,
+        'lifetime': {'kind': 'timed', 'remainingMs': 120000},
+      });
+      await value.flush();
+      await _pumpFrames(tester);
+      await _closeController(tester, value.controller);
+    },
+  );
 
   testWidgets('internal move uses its verified flow during approval', (
     tester,
@@ -2292,11 +2330,9 @@ void main() {
                 'safeAreaTop': 47,
                 'safeAreaBottom': 34,
                 'nativeAuthenticationExecuted': false,
-                'qrFixture':
-                    'frozen public native-vault response-display; one static frame repeated for control geometry only',
+                'qrFixture': 'frozen public native-vault response-display; one static frame repeated for control geometry only',
                 'currentPairingOrMultipartAcceptance': false,
-                'capturePosition':
-                    'large-text scroll position with the time-left pill visible; primary capture preserves QR plate geometry',
+                'capturePosition': 'large-text scroll position with the time-left pill visible; primary capture preserves QR plate geometry',
               },
             );
           }

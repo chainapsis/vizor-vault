@@ -375,7 +375,17 @@ void main() {
         await tester.ensureVisible(find.text(ScreenCopy.transactionDetails));
         await tester.tap(find.text(ScreenCopy.transactionDetails));
         await tester.pumpAndSettle();
-        expect(find.text(alias.customLabel!), findsOneWidget);
+        final accountName = find.widgetWithText(
+          HazeFactRow,
+          ScreenCopy.accountNameTitle,
+        );
+        expect(
+          find.descendant(
+            of: accountName,
+            matching: find.text(alias.customLabel!),
+          ),
+          findsOneWidget,
+        );
         expect(
           find.byWidgetPredicate(
             (widget) =>

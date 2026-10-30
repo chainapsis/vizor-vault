@@ -10,6 +10,7 @@ import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'passphrase_wallet_badge.dart';
 import 'review_route.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
@@ -169,7 +170,9 @@ class SigningIntentReview extends StatelessWidget {
               recipients.every((recipient) => recipient.owned)
         ? ScreenCopy.staysInWallet
         : ScreenCopy.privateIntent;
-    final alias = accountName.customLabel ?? ModelCopy.account0;
+    final alias = isPassphraseWallet
+        ? ModelCopy.account0
+        : accountName.customLabel ?? ModelCopy.account0;
     final text = Theme.of(context).textTheme;
     final heading = Theme.of(context).colorScheme.onSurface;
     return Column(
@@ -213,27 +216,35 @@ class SigningIntentReview extends StatelessWidget {
                         ),
                       ),
                     const SizedBox(height: 2),
-                    Text.rich(
-                      TextSpan(
-                        text: ScreenCopy.fromPrefix,
-                        children: [
+                    Wrap(
+                      spacing: HazeSpacing.xs,
+                      runSpacing: HazeSpacing.xxs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text.rich(
                           TextSpan(
-                            text: alias,
-                            style: TextStyle(
-                              color: heading,
-                              fontWeight: FontWeight.w500,
-                            ),
+                            text: ScreenCopy.fromPrefix,
+                            children: [
+                              TextSpan(
+                                text: alias,
+                                style: TextStyle(
+                                  color: heading,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                      key: const ValueKey('intent-from-alias'),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.bodySmall?.copyWith(
-                        color: context.secondaryText,
-                        fontSize: 14,
-                        height: 20 / 14,
-                      ),
+                          key: const ValueKey('intent-from-alias'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.bodySmall?.copyWith(
+                            color: context.secondaryText,
+                            fontSize: 14,
+                            height: 20 / 14,
+                          ),
+                        ),
+                        if (isPassphraseWallet) const PassphraseWalletBadge(),
+                      ],
                     ),
                     if (batch != null ||
                         (round?.isPayment == true &&
@@ -519,7 +530,7 @@ class SigningIntentReview extends StatelessWidget {
                       label: ScreenCopy.accountLabel,
                       value: ModelCopy.account0,
                     ),
-                    if (!accountName.isDefault)
+                    if (!isPassphraseWallet && !accountName.isDefault)
                       HazeFactRow(
                         label: ScreenCopy.accountNameTitle,
                         value: alias,
@@ -532,7 +543,7 @@ class SigningIntentReview extends StatelessWidget {
                       label: ScreenCopy.accountLabel,
                       value: ModelCopy.account0,
                     ),
-                    if (!accountName.isDefault)
+                    if (!isPassphraseWallet && !accountName.isDefault)
                       HazeFactRow(
                         label: ScreenCopy.accountNameTitle,
                         value: alias,
