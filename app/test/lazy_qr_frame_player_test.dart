@@ -224,6 +224,29 @@ void main() {
             const Size(18, 6),
           );
         }
+        if (count == 9) {
+          await tester.pumpWidget(
+            const MaterialApp(
+              home: Scaffold(
+                body: ResponseQrControls(
+                  index: 31,
+                  count: 32,
+                  playing: false,
+                  onTogglePlaying: null,
+                  onNext: null,
+                ),
+              ),
+            ),
+          );
+          final bar = tester.getRect(
+            find.byKey(const ValueKey('response-position-bar')),
+          );
+          final segment = tester.getRect(
+            find.byKey(const ValueKey('response-position-segment')),
+          );
+          expect(segment.width, closeTo(7.2, .01));
+          expect(segment.right, closeTo(bar.right, .01));
+        }
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );

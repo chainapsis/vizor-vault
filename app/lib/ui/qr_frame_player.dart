@@ -457,7 +457,10 @@ class ResponseQrControls extends StatelessWidget {
                               builder: (context, bounds) {
                                 final width = math.min(120.0, bounds.maxWidth);
                                 final segment = math.max(.06, 1 / count);
-                                final left = index / count;
+                                final left = math.min(
+                                  index / count,
+                                  1 - segment,
+                                );
                                 return SizedBox(
                                   width: width,
                                   height: 6,
