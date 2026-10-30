@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/connection_state_controller.dart';
+import 'package:vault/ui/design_tokens.dart';
 import 'package:vault/ui/haze_sheet.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -74,12 +76,12 @@ void main() {
   Future<void> open(
     WidgetTester tester, {
     double scale = 1,
+    Size? size,
     bool reduced = false,
     Brightness brightness = Brightness.light,
   }) async {
-    tester.view.physicalSize = scale == 1
-        ? const Size(390, 844)
-        : const Size(320, 568);
+    tester.view.physicalSize =
+        size ?? (scale == 1 ? const Size(390, 844) : const Size(320, 568));
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = scale;
     addTearDown(tester.view.resetPhysicalSize);
@@ -154,6 +156,11 @@ void main() {
     expect(find.byIcon(Icons.chevron_left), findsOneWidget);
     expect(find.byType(BottomSheet), findsOneWidget);
     expect(find.text('Device protection'), findsOneWidget);
+    final title = tester.getRect(find.text('Device protection'));
+    final back = tester.getRect(_control(VaultSemanticIds.actionBack));
+    final sheet = tester.getRect(find.byType(HazeFloatingSheet));
+    expect(title.left, back.left + HazeSheetTokens.titleClearance);
+    expect(title.top, sheet.top + HazeSheetTokens.top);
     expect(find.text('Android · Checked by the app'), findsOneWidget);
     expect(find.text('Public measured StrongBox reason.'), findsOneWidget);
     expect(find.text('Available'), findsOneWidget);
@@ -270,6 +277,51 @@ void main() {
       },
     );
   }
+
+  testWidgets('compact scaled title uses full width below reachable controls', (
+    tester,
+  ) async {
+    await open(tester, scale: 2, size: const Size(320, 740));
+    await tester.ensureVisible(_control(VaultSemanticIds.setupCheckProtection));
+    await tester.pumpAndSettle();
+    await tester.tap(_control(VaultSemanticIds.setupCheckProtection));
+    await tester.pumpAndSettle();
+    final titleFinder = find.text('Device protection');
+    final title = tester.getRect(titleFinder);
+    final back = tester.getRect(_control(VaultSemanticIds.actionBack));
+    final close = tester.getRect(_control(VaultSemanticIds.actionClose));
+    expect(title.left, back.left);
+    expect(title.right, close.right);
+    expect(
+      title.top,
+      greaterThanOrEqualTo(back.bottom + HazeSheetTokens.titleGap),
+    );
+    expect(
+      title.top,
+      greaterThanOrEqualTo(close.bottom + HazeSheetTokens.titleGap),
+    );
+    final paragraph = tester.renderObject<RenderParagraph>(titleFinder);
+    expect(
+      paragraph.textScaler.scale(HazeSheetTokens.title.fontSize!),
+      HazeSheetTokens.title.fontSize! * 2,
+    );
+    expect(
+      paragraph.getBoxesForSelection(
+        const TextSelection(baseOffset: 7, extentOffset: 17),
+      ),
+      hasLength(1),
+    );
+    expect(
+      tester.widget<Text>(titleFinder).style!.fontSize,
+      HazeSheetTokens.title.fontSize,
+    );
+    expect(_control(VaultSemanticIds.actionBack).hitTestable(), findsOneWidget);
+    expect(
+      _control(VaultSemanticIds.actionClose).hitTestable(),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('probe failure keeps the existing unavailable guidance', (
     tester,

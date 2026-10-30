@@ -2216,12 +2216,41 @@ class _ProtectionStep extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: EdgeInsets.only(
-                    left: onBack == null ? 0 : 40,
-                    right: HazeSheetTokens.titleClearance,
-                  ),
-                  child: Text(title, style: HazeSheetTokens.title),
+                LayoutBuilder(
+                  builder: (context, bounds) {
+                    final left = onBack == null
+                        ? 0.0
+                        : HazeSheetTokens.titleClearance;
+                    final measurement = TextPainter(
+                      text: TextSpan(
+                        text: title,
+                        style: DefaultTextStyle.of(context).style
+                            .merge(HazeSheetTokens.title),
+                      ),
+                      textDirection: Directionality.of(context),
+                      textScaler: MediaQuery.textScalerOf(context),
+                      maxLines: 1,
+                    )..layout();
+                    final belowControls =
+                        measurement.width >
+                        bounds.maxWidth - left - HazeSheetTokens.titleClearance;
+                    measurement.dispose();
+                    return Padding(
+                      padding: EdgeInsets.only(
+                        top: belowControls
+                            ? HazeSheetTokens.closeTop +
+                                  HazeSheetTokens.closeSize +
+                                  HazeSheetTokens.titleGap -
+                                  HazeSheetTokens.top
+                            : 0,
+                        left: belowControls ? 0 : left,
+                        right: belowControls
+                            ? 0
+                            : HazeSheetTokens.titleClearance,
+                      ),
+                      child: Text(title, style: HazeSheetTokens.title),
+                    );
+                  },
                 ),
                 const SizedBox(height: HazeSheetTokens.titleGap),
                 Flexible(
