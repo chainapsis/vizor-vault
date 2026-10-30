@@ -803,7 +803,7 @@ void main() {
       await rig.app.requests.approve();
       await _flush(tester);
       expect(rig.app.requests.phase, RequestPhase.responded);
-      expect(find.textContaining('QR closes in'), findsOneWidget);
+      expect(find.textContaining('Closes in'), findsOneWidget);
       expect(
         find.byWidgetPredicate(
           (widget) =>

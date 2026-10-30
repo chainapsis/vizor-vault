@@ -513,6 +513,17 @@ final class SharedRequestController extends ChangeNotifier {
 
   bool get hasTimedBudget => _budgetLifetime is TimedQrLifetime;
 
+  bool get hasTimedResponseDeadline =>
+      _response != null &&
+      _retainedResponseLifetime is TimedQrLifetime &&
+      _retainedResponseDeadline != null;
+
+  Duration get responseRemaining {
+    if (!hasTimedResponseDeadline) return Duration.zero;
+    final remaining = _retainedResponseDeadline! - _now();
+    return remaining.isNegative ? Duration.zero : remaining;
+  }
+
   /// Remaining time is used only when [hasTimedBudget] is true.
   int get remainingMs {
     final deadline = _deadline;

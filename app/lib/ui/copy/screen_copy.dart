@@ -565,6 +565,8 @@ abstract final class ScreenCopy {
   static const reviewMigration = 'Review migration';
   static const signedResponseQr = 'Signed response QR';
   static const qrClosesIn = 'QR closes in';
+  static String closesIn(int minutes, int seconds) =>
+      'Closes in $minutes:${seconds.toString().padLeft(2, '0')}';
   static const signingRequest = 'Signing request';
   static const votingPower = 'Voting power';
   static const to = 'To';

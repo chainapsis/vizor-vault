@@ -284,6 +284,7 @@ final class _ScreenRig {
   bool exitCompleted = false;
   List<Map<String, dynamic>>? captureFrames;
   int? responseLifetimeMs;
+  bool untimedLifetime = false;
   int reviewLifetimeMs = 300000;
   int finishCalls = 0;
 
@@ -299,10 +300,9 @@ final class _ScreenRig {
           'phase': 'response',
           'displayId': _display,
           'frameCount': captureFrames?.length ?? 1,
-          'lifetime': {
-            'kind': 'timed',
-            'remainingMs': responseLifetimeMs ?? 300000,
-          },
+          'lifetime': untimedLifetime
+              ? {'kind': 'untimed'}
+              : {'kind': 'timed', 'remainingMs': responseLifetimeMs ?? 300000},
         };
   }
 
@@ -319,7 +319,9 @@ final class _ScreenRig {
         'phase': 'scanning',
         'stagedFinalCandidate': false,
         'signingRound': true,
-        'lifetime': {'kind': 'timed', 'remainingMs': 300000},
+        'lifetime': untimedLifetime
+            ? {'kind': 'untimed'}
+            : {'kind': 'timed', 'remainingMs': 300000},
       },
       'acknowledgeSigningScanHidden' =>
         Completer<Map<String, dynamic>>().future,
@@ -375,14 +377,18 @@ final class _ScreenRig {
     _event(id!, 'scanProgress', {
       'uniqueFragments': unique,
       'expectedFragments': expected,
-      'lifetime': {'kind': 'timed', 'remainingMs': 240000},
+      'lifetime': untimedLifetime
+          ? {'kind': 'untimed'}
+          : {'kind': 'timed', 'remainingMs': 240000},
     }),
   );
 
   Future<void> scanReady() => emit(
     _event(id!, 'scanReady', {
       'handle': _handle,
-      'lifetime': {'kind': 'timed', 'remainingMs': 300000},
+      'lifetime': untimedLifetime
+          ? {'kind': 'untimed'}
+          : {'kind': 'timed', 'remainingMs': 300000},
     }),
   );
 
@@ -390,7 +396,9 @@ final class _ScreenRig {
     _event(id!, 'review', {
       'binding': _binding(nativeReview),
       'review': nativeReview,
-      'lifetime': {'kind': 'timed', 'remainingMs': reviewLifetimeMs},
+      'lifetime': untimedLifetime
+          ? {'kind': 'untimed'}
+          : {'kind': 'timed', 'remainingMs': reviewLifetimeMs},
     }),
   );
 
@@ -878,6 +886,71 @@ void main() {
     expect(find.text('Signed response expired'), findsOneWidget);
     expect(find.byIcon(Icons.timer_off_outlined), findsOneWidget);
     expect(find.text('Could not open this request'), findsNothing);
+  });
+
+  testWidgets(
+    'timed response shows retained time beside its part and never live-announces ticks',
+    (tester) async {
+      var now = Duration.zero;
+      final value = rig(now: () => now)
+        ..responseLifetimeMs = 125000
+        ..captureFrames = [
+          {'size': 21, 'modules': '1${List.filled(440, '0').join()}'},
+          {'size': 21, 'modules': '1${List.filled(440, '0').join()}'},
+        ];
+      final semantics = tester.ensureSemantics();
+      await _reachReview(tester, value);
+      await value.controller.approve();
+      await value.flush();
+      await _pumpFrames(tester, count: 8);
+
+      final controls = find.byKey(const ValueKey('qr-frame-controls'));
+      final pill = find.byKey(const ValueKey('qr-time-left'));
+      expect(value.controller.phase, RequestPhase.responded);
+      expect(
+        find.descendant(of: controls, matching: find.text('Part 1 of 2')),
+        findsOneWidget,
+      );
+      expect(find.descendant(of: controls, matching: pill), findsOneWidget);
+      expect(find.text('Closes in 2:05'), findsOneWidget);
+      var data = tester.getSemantics(pill).getSemanticsData();
+      expect(data.value, 'Closes in 2:05');
+      expect(data.flagsCollection.isLiveRegion, isFalse);
+
+      now = const Duration(seconds: 61);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Closes in 1:04'), findsOneWidget);
+      expect(value.controller.responseRemaining, const Duration(seconds: 64));
+
+      now = const Duration(milliseconds: 124200);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Closes in 0:01'), findsOneWidget);
+
+      now = const Duration(seconds: 126);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Closes in 0:00'), findsOneWidget);
+      expect(value.controller.responseRemaining, Duration.zero);
+      await tester.pump(const Duration(seconds: 1));
+      data = tester.getSemantics(pill).getSemanticsData();
+      expect(data.value, 'Closes in 0:00');
+      expect(data.flagsCollection.isLiveRegion, isFalse);
+      await _closeController(tester, value.controller);
+      semantics.dispose();
+    },
+  );
+
+  testWidgets('untimed response shows no time-left pill', (tester) async {
+    final value = rig()..untimedLifetime = true;
+    await _reachReview(tester, value);
+    await value.controller.approve();
+    await value.flush();
+    await _pumpFrames(tester, count: 8);
+
+    expect(value.controller.phase, RequestPhase.responded);
+    expect(value.controller.hasTimedResponseDeadline, isFalse);
+    expect(find.byKey(const ValueKey('qr-time-left')), findsNothing);
+    expect(find.textContaining('Closes in'), findsNothing);
+    await _closeController(tester, value.controller);
   });
 
   for (final (amount, expected) in const [
@@ -1747,6 +1820,22 @@ void main() {
         }
         await value.flush();
         await _pumpFrames(tester, count: 8);
+        if (scene == 'response' || scene == 'last-minute') {
+          final matrix = find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomPaint && widget.painter is QrMatrixPainter,
+          );
+          for (var frame = 0; frame < 8 && matrix.evaluate().isEmpty; frame++) {
+            await tester.pump(const Duration(milliseconds: 1));
+          }
+          expect(matrix, findsOneWidget);
+          if (viewport.textScale > 1) {
+            await tester.ensureVisible(
+              find.byKey(const ValueKey('qr-time-left')),
+            );
+            await _pumpFrames(tester);
+          }
+        }
         if (scene == 'verifying') {
           expect(
             find.byKey(const ValueKey('shared-camera-preview')),
@@ -1783,11 +1872,8 @@ void main() {
             findsNothing,
           );
         }
-        if (scene == 'response') {
-          expect(find.textContaining('QR closes in'), findsNothing);
-        }
-        if (scene == 'last-minute') {
-          expect(find.textContaining('QR closes in'), findsOneWidget);
+        if (scene == 'response' || scene == 'last-minute') {
+          expect(find.textContaining('Closes in'), findsOneWidget);
         }
         if (scene == 'review') {
           expect(find.textContaining('Review closes in'), findsNothing);

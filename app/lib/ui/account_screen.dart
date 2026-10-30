@@ -185,6 +185,12 @@ class AccountScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 12),
                         scope,
+                        if (controller.hasTimedAccountDisplay) ...[
+                          const SizedBox(height: 8),
+                          Center(
+                            child: _AccountQrTimeLeft(controller: controller),
+                          ),
+                        ],
                         const SizedBox(height: 20),
                         _AccountAside(
                           icon: Icons.info_outline,
@@ -217,6 +223,57 @@ class AccountScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+class _AccountQrTimeLeft extends StatefulWidget {
+  const _AccountQrTimeLeft({required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<_AccountQrTimeLeft> createState() => _AccountQrTimeLeftState();
+}
+
+class _AccountQrTimeLeftState extends State<_AccountQrTimeLeft>
+    with WidgetsBindingObserver {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      _start();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _start();
+      if (mounted) setState(() {});
+    } else {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  void _start() {
+    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      QrTimeLeftPill(remaining: widget.controller.accountDisplayRemaining);
 }
 
 String _birthdayGuidance(VaultSetupMetadata? metadata) =>

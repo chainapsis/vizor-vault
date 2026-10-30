@@ -677,6 +677,7 @@ class AppController extends ChangeNotifier {
   String? _accountId;
   int _accountEpoch = 0;
   Timer? _accountTimeout;
+  Duration? _accountDisplayDeadline;
   bool get _accountClosing =>
       _privateOwner.isKind(PrivateOperationKind.account) &&
       _privateOwner.current!.phase == PrivateOperationPhase.closing;
@@ -727,6 +728,17 @@ class AppController extends ChangeNotifier {
             _accountRead?.id == _accountId
         ? _accountId
         : null;
+  }
+
+  bool get hasTimedAccountDisplay =>
+      accountDisplay != null &&
+      !accountDisplay!.isClosed &&
+      _accountDisplayDeadline != null;
+
+  Duration get accountDisplayRemaining {
+    if (!hasTimedAccountDisplay) return Duration.zero;
+    final remaining = _accountDisplayDeadline! - _accountNow();
+    return remaining.isNegative ? Duration.zero : remaining;
   }
 
   bool get hasPassphraseWallet =>
@@ -2427,6 +2439,7 @@ class AppController extends ChangeNotifier {
         return;
       }
       accountDisplay = display;
+      _accountDisplayDeadline = deadline;
       connectionIntroductionPending = false;
     } on NativeFailure catch (failure) {
       if (!_disposed && epoch == _accountEpoch) {
@@ -2494,6 +2507,7 @@ class AppController extends ChangeNotifier {
     _accountId = null;
     _accountTimeout?.cancel();
     _accountTimeout = null;
+    _accountDisplayDeadline = null;
     accountDisplay?.close();
     accountDisplay = null;
     _pendingAccountDisplay?.close();
@@ -3144,6 +3158,7 @@ class AppController extends ChangeNotifier {
     }
     unawaited(_privacySubscription?.cancel());
     _accountTimeout?.cancel();
+    _accountDisplayDeadline = null;
     accountDisplay?.close();
     accountDisplay = null;
     _pendingAccountDisplay?.close();

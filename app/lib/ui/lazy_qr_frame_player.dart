@@ -22,6 +22,7 @@ class LazyQrFramePlayer extends StatefulWidget {
     this.maximumFrameCount = 12,
     this.frameInterval = const Duration(milliseconds: 500),
     this.semanticsIdentifierForPosition,
+    this.timeLeft,
   });
 
   final QrFrameSource source;
@@ -30,6 +31,7 @@ class LazyQrFramePlayer extends StatefulWidget {
   final double maxSide;
   final bool preparing;
   final String Function(int position)? semanticsIdentifierForPosition;
+  final Duration? timeLeft;
 
   /// Admission limit from the already validated response profile.
   final int maximumFrameCount;
@@ -430,8 +432,11 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
                   playing: _playing,
                   onTogglePlaying: visible ? _togglePlaying : null,
                   onNext: visible ? _showNext : null,
+                  timeLeft: widget.timeLeft,
                 )
-              : null,
+              : widget.timeLeft == null
+              ? null
+              : QrTimeLeftPill(remaining: widget.timeLeft!),
         );
       },
     );

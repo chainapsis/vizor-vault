@@ -323,6 +323,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
       final id = controller.operationId;
       final handle = controller.scanHandle;
       final showingResponse = response != null && source != null;
+      final responseTimeLeft = controller.hasTimedResponseDeadline
+          ? controller.responseRemaining
+          : null;
       final showingReview = frozen != null && response == null;
       final roundLabel = _visibleRoundLabel(controller);
       final presentationReview = singleRoundReview ?? review;
@@ -546,7 +549,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                     .responseSendingInstruction,
                                           textAlign: TextAlign.center,
                                         ),
-                                        const SizedBox(height: 22),
+                                        SizedBox(
+                                          height: responseTimeLeft == null
+                                              ? 22
+                                              : 14,
+                                        ),
                                         Center(
                                           child: ConstrainedBox(
                                             constraints: BoxConstraints(
@@ -585,6 +592,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                 semanticsIdentifierForPosition:
                                                     VaultSemanticIds
                                                         .qrResponseFrame,
+                                                timeLeft: responseTimeLeft,
                                                 onUnavailable: (failure) =>
                                                     _qrUnavailable(
                                                       response.id,
@@ -612,6 +620,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                 semanticsIdentifierForPosition:
                                                     VaultSemanticIds
                                                         .qrResponseFrame,
+                                                timeLeft: responseTimeLeft,
                                                 onUnavailable: (failure) =>
                                                     _qrUnavailable(
                                                       response.id,
@@ -623,22 +632,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                               ),
                                             ),
                                           ),
-                                        ),
-                                        SizedBox(
-                                          height:
-                                              MediaQuery.textScalerOf(context)
-                                                  .scale(16) *
-                                              1.5,
-                                          child:
-                                              controller.hasTimedBudget &&
-                                                  controller.remaining <=
-                                                      const Duration(minutes: 1)
-                                              ? _PhaseTime(
-                                                  label: ScreenCopy.qrClosesIn,
-                                                  remaining:
-                                                      controller.remaining,
-                                                )
-                                              : null,
                                         ),
                                         if (roundLabel != null) ...[
                                           const SizedBox(height: 12),
@@ -1085,6 +1078,24 @@ class _ReviewPhaseSemantics extends StatelessWidget {
         identifier: ownsScreenIdentifier ? identifier : null,
         container: true,
         child: child,
+      );
+    }
+    if (phase == RequestPhase.responded) {
+      return Stack(
+        children: [
+          Semantics(
+            container: true,
+            identifier: ownsScreenIdentifier ? identifier : null,
+            child: child,
+          ),
+          Semantics(
+            key: ValueKey('shared-request-phase-${phase.name}'),
+            container: true,
+            liveRegion: true,
+            label: announcement,
+            child: const SizedBox.shrink(),
+          ),
+        ],
       );
     }
     return Semantics(

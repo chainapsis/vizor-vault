@@ -1175,7 +1175,7 @@ void main() {
         final approval = rig.app.requests.approve();
         await _pump(tester);
         await approval;
-        expect(find.textContaining('QR closes in'), findsOneWidget);
+        expect(find.textContaining('Closes in'), findsOneWidget);
         await _capture(
           tester,
           rig,

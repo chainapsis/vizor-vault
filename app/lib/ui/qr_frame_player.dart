@@ -119,12 +119,14 @@ class QrPlaybackControls extends StatelessWidget {
     required this.playing,
     required this.onTogglePlaying,
     required this.onNext,
+    this.timeLeft,
   });
 
   final String part;
   final bool playing;
   final VoidCallback? onTogglePlaying;
   final VoidCallback? onNext;
+  final Duration? timeLeft;
 
   @override
   Widget build(BuildContext context) {
@@ -165,12 +167,20 @@ class QrPlaybackControls extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         runSpacing: HazeSpacing.xxs,
         children: [
-          Text(
-            part,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: context.secondaryText,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+          Wrap(
+            spacing: HazeSpacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                part,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: context.secondaryText,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              if (timeLeft case final timeLeft?)
+                QrTimeLeftPill(remaining: timeLeft),
+            ],
           ),
           Wrap(
             spacing: HazeSpacing.xxs,
@@ -209,6 +219,56 @@ class QrPlaybackControls extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class QrTimeLeftPill extends StatelessWidget {
+  const QrTimeLeftPill({super.key, required this.remaining});
+
+  final Duration remaining;
+
+  @override
+  Widget build(BuildContext context) {
+    final seconds = math.max(0, (remaining.inMilliseconds / 1000).ceil());
+    final text = ScreenCopy.closesIn(seconds ~/ 60, seconds % 60);
+    return Semantics(
+      key: const ValueKey('qr-time-left'),
+      container: true,
+      value: text,
+      child: ExcludeSemantics(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: context.raisedSurface,
+            borderRadius: BorderRadius.circular(HazeRadii.pill),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: HazeSpacing.xs,
+              vertical: HazeSpacing.xxs,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.schedule_rounded,
+                  size: 16,
+                  color: context.secondaryText,
+                ),
+                const SizedBox(width: HazeSpacing.xxs),
+                Text(
+                  text,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.secondaryText,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -23,6 +23,7 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 import 'support/vault_semantic_finders.dart';
 import 'account_service_test.dart' show fixture;
 import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 
 class _Presentation implements QrPresentationService {
@@ -50,10 +51,8 @@ class _Presentation implements QrPresentationService {
 
 class _Rig {
   _Rig() {
-    account.onReveal = () async => AccountDisplay.fromNative(
-      fixture(),
-      lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-    );
+    account.onReveal = () async =>
+        AccountDisplay.fromNative(fixture(), lifetime: lifetime);
     app = AppController(
       signer,
       passphraseService: PassphraseFake(),
@@ -62,12 +61,15 @@ class _Rig {
         profile: RecoveryProfile.androidStrongBox.wireId,
       ),
       accountService: account,
+      accountNow: () => now,
     );
   }
 
   final signer = VaultController(CustodyObservationNative());
   final account = RecordingAccountService();
   final presentation = _Presentation();
+  Duration now = Duration.zero;
+  QrLifetime lifetime = const TimedQrLifetime(Duration(seconds: 120));
   late final AppController app;
 
   Future<void> open() async {
@@ -88,16 +90,22 @@ class _Rig {
   }
 }
 
-Widget _host(_Rig rig) => MaterialApp(
+Widget _host(_Rig rig, {GlobalKey? boundaryKey}) => MaterialApp(
+  debugShowCheckedModeBanner: false,
   theme: buildAppTheme(Brightness.light),
-  home: ListenableBuilder(
-    listenable: rig.app,
-    builder: (_, _) => rig.app.stage == AppStage.accountReveal
-        ? AccountScreen(
-            controller: rig.app,
-            presentationService: rig.presentation,
-          )
-        : ProductShell(controller: rig.app),
+  darkTheme: buildAppTheme(Brightness.dark),
+  themeMode: ThemeMode.system,
+  home: RepaintBoundary(
+    key: boundaryKey,
+    child: ListenableBuilder(
+      listenable: rig.app,
+      builder: (_, _) => rig.app.stage == AppStage.accountReveal
+          ? AccountScreen(
+              controller: rig.app,
+              presentationService: rig.presentation,
+            )
+          : ProductShell(controller: rig.app),
+    ),
   ),
 );
 
@@ -110,6 +118,8 @@ Future<void> _pump(WidgetTester tester) async {
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   late _Rig rig;
+
+  setUpAll(loadCaptureFonts);
 
   setUp(() async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -199,6 +209,113 @@ void main() {
       expect(find.text('Ready to sign'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'timed account QR shows the captured deadline and clamps overdue copy without announcements',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      rig.app.setupMetadata = const VaultSetupMetadata(
+        origin: VaultSetupOrigin.restored,
+        month: '2024-01',
+      );
+      await tester.pumpWidget(_host(rig));
+      await rig.reveal();
+      await _pump(tester);
+
+      final scope = find.textContaining('Account 0 · ');
+      final pill = find.byKey(const ValueKey('qr-time-left'));
+      expect(scope, findsOneWidget);
+      expect(find.text('Closes in 2:00'), findsOneWidget);
+      expect(
+        tester.getRect(pill).top,
+        greaterThan(tester.getRect(scope).bottom),
+      );
+      var data = tester.getSemantics(pill).getSemanticsData();
+      expect(data.value, 'Closes in 2:00');
+      expect(data.flagsCollection.isLiveRegion, isFalse);
+
+      rig.now = const Duration(seconds: 61);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Closes in 0:59'), findsOneWidget);
+      expect(rig.app.accountDisplayRemaining, const Duration(seconds: 59));
+
+      rig.now = const Duration(milliseconds: 119500);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Closes in 0:01'), findsOneWidget);
+
+      rig.now = const Duration(seconds: 121);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Closes in 0:00'), findsOneWidget);
+      expect(rig.app.accountDisplayRemaining, Duration.zero);
+      await tester.pump(const Duration(seconds: 1));
+      data = tester.getSemantics(pill).getSemanticsData();
+      expect(data.value, 'Closes in 0:00');
+      expect(data.flagsCollection.isLiveRegion, isFalse);
+      await tester.runAsync(rig.app.closeAccountReveal);
+      await tester.pumpWidget(const SizedBox());
+      semantics.dispose();
+    },
+  );
+
+  testWidgets('untimed account QR shows no time-left pill', (tester) async {
+    rig.lifetime = const UntimedQrLifetime();
+    await tester.pumpWidget(_host(rig));
+    await rig.reveal();
+    await _pump(tester);
+
+    expect(rig.app.hasTimedAccountDisplay, isFalse);
+    expect(find.byKey(const ValueKey('qr-time-left')), findsNothing);
+    expect(find.textContaining('Closes in'), findsNothing);
+    await tester.runAsync(rig.app.closeAccountReveal);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final viewport in captureViewports.where(
+    (value) =>
+        const {'390-light', '390-dark', '320-200-light'}.contains(value.name),
+  )) {
+    testWidgets('account QR timer design ${viewport.name}', (tester) async {
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final boundaryKey = GlobalKey();
+      rig.app.setupMetadata = const VaultSetupMetadata(
+        origin: VaultSetupOrigin.created,
+        month: '2026-10',
+      );
+      await tester.pumpWidget(_host(rig, boundaryKey: boundaryKey));
+      await rig.reveal();
+      await _pump(tester);
+
+      final matrix = find.byWidgetPredicate(
+        (widget) => widget is CustomPaint && widget.painter is QrMatrixPainter,
+      );
+      for (var frame = 0; frame < 8 && matrix.evaluate().isEmpty; frame++) {
+        await tester.pump(const Duration(milliseconds: 1));
+      }
+      expect(matrix, findsOneWidget);
+      if (viewport.textScale > 1) {
+        await tester.ensureVisible(find.byKey(const ValueKey('qr-time-left')));
+        await tester.pump();
+      }
+
+      expect(find.text('Closes in 2:00'), findsOneWidget);
+      expect(find.textContaining('Account 0 · '), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundaryKey,
+        scenario: 'account-qr-time-left',
+        viewport: viewport,
+        primaryControls: const ['Done'],
+        evidence: const {
+          'publicSyntheticAccountQr': true,
+          'timedLifetimeSeconds': 120,
+          'clockSource': 'injected AppController account clock',
+        },
+      );
+      await tester.runAsync(rig.app.closeAccountReveal);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets(
     'presentation begin failure closes and erases the exact account display',
