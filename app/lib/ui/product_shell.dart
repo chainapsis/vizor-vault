@@ -32,6 +32,7 @@ import 'shared_request_controller.dart';
 import 'shared_request_screen.dart';
 import 'unified_scan_screen.dart';
 import 'phrase_screen.dart';
+import 'passphrase_wallet_badge.dart';
 import 'recovery_guide.dart';
 import 'retirement_screen.dart';
 import 'scroll_affordance.dart';
@@ -350,6 +351,7 @@ class _ProductShellState extends State<ProductShell> {
           AppStage.requestReview => SharedRequestScreen(
             controller: controller.requests,
             accountName: controller.accountDisplayName,
+            isPassphraseWallet: controller.hasPassphraseWallet,
             cameraBuilder: widget.cameraBuilder,
             onExit: () => _requestRequestExit(controller.closeRequestReview),
             onResponseDone: controller.completeRequestResponse,
@@ -857,6 +859,7 @@ class HomeScreen extends StatelessWidget {
     container: true,
     child: LayoutBuilder(
       builder: (context, bounds) {
+        final unavailable = controller.homeAccessUnavailable;
         final width = bounds.maxWidth
             .clamp(0, HazeSizing.contentWidth)
             .toDouble();
@@ -869,24 +872,44 @@ class HomeScreen extends StatelessWidget {
               padding: EdgeInsets.fromLTRB(side, 8, side, 16),
               child: Row(
                 children: [
-                  if (controller.hasLockedVault) ...[
+                  if (controller.hasLockedVault && !unavailable) ...[
                     AccountAvatarImage(
-                      avatar: controller.accountAvatar,
+                      avatar: controller.homeShowsPassphraseBadge
+                          ? null
+                          : controller.accountAvatar,
                       size: 32,
                     ),
                     const SizedBox(width: 12),
                   ],
-                  Expanded(
-                    child: Text(
-                      controller.hasLockedVault
-                          ? controller.homeAccountLabel ??
-                                AppCopy.walletUnavailable
-                          : ShellCopy.noWallet,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium,
+                  if (unavailable)
+                    const Spacer()
+                  else
+                    Expanded(
+                      child: controller.homeShowsPassphraseBadge
+                          ? Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  ModelCopy.account0,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
+                                ),
+                                const PassphraseWalletBadge(),
+                              ],
+                            )
+                          : Text(
+                              controller.hasLockedVault
+                                  ? controller.homeAccountLabel ??
+                                        AppCopy.walletUnavailable
+                                  : ShellCopy.noWallet,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
                     ),
-                  ),
                   VaultIdentifiedSemantics(
                     identifier: VaultSemanticIds.settingsEntry,
                     child: IconButton(
@@ -905,25 +928,52 @@ class HomeScreen extends StatelessWidget {
               ),
             ),
             Expanded(
-              child: ScrollAffordance(
-                builder: (scroll) => ListView(
-                  controller: scroll,
-                  padding: EdgeInsets.fromLTRB(side, 0, side, 24),
-                  children: _content(context),
-                ),
-              ),
+              child: unavailable
+                  ? Padding(
+                      padding: EdgeInsets.symmetric(horizontal: side),
+                      child: HazeShortStatusLayout(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const HazeStatusBlock(
+                              icon: Icons.lock_outline,
+                              title: ShellCopy.checkThisWallet,
+                              body: ShellCopy.checkThisWalletBeforeContinuing,
+                            ),
+                            if (ShellCopy.homeNotice(
+                                  null,
+                                  controller.recoveryMessage,
+                                )
+                                case final cause?) ...[
+                              const SizedBox(height: 16),
+                              Text(cause, textAlign: TextAlign.center),
+                            ],
+                          ],
+                        ),
+                      ),
+                    )
+                  : ScrollAffordance(
+                      builder: (scroll) => ListView(
+                        controller: scroll,
+                        padding: EdgeInsets.fromLTRB(side, 0, side, 24),
+                        children: _content(context),
+                      ),
+                    ),
             ),
             if (controller.hasLockedVault)
               HazeActionDock(
                 key: const ValueKey('home-primary-action-dock'),
-                child: HazeButton(
-                  label: ShellCopy.scanRequest,
-                  icon: Icons.qr_code_scanner_rounded,
-                  semanticsIdentifier: VaultSemanticIds.actionScanRequest,
-                  onPressed: controller.busy || !controller.hasViewingContext
-                      ? null
-                      : controller.openUnifiedScan,
-                ),
+                child: unavailable
+                    ? _CheckWalletButton(controller: controller)
+                    : HazeButton(
+                        label: ShellCopy.scanRequest,
+                        icon: Icons.qr_code_scanner_rounded,
+                        semanticsIdentifier: VaultSemanticIds.actionScanRequest,
+                        onPressed:
+                            controller.busy || !controller.hasViewingContext
+                            ? null
+                            : controller.openUnifiedScan,
+                      ),
               ),
           ],
         );
@@ -961,20 +1011,7 @@ class HomeScreen extends StatelessWidget {
       const SizedBox(height: 16),
     ],
     if (controller.hasLockedVault) ...[
-      if (controller.homeAccessUnavailable) ...[
-        const HazeStatusBlock(
-          icon: Icons.lock_outline,
-          title: ShellCopy.checkThisWallet,
-          body: ShellCopy.checkThisWalletBeforeContinuing,
-        ),
-        HazeButton(
-          label: ShellCopy.checkWallet,
-          kind: HazeButtonKind.secondary,
-          semanticsIdentifier: VaultSemanticIds.settingsRecheck,
-          onPressed: controller.busy ? null : controller.refreshInventory,
-        ),
-      ] else
-        _HomeHero(controller: controller),
+      _HomeHero(controller: controller),
       if (controller.busy) ...[
         const SizedBox(height: 12),
         const Text(ShellCopy.finishTheCurrentActionOnThisPhoneBeforeScanningOr),
@@ -1059,6 +1096,35 @@ class HomeScreen extends StatelessWidget {
       ),
     ],
   ];
+}
+
+class _CheckWalletButton extends StatefulWidget {
+  const _CheckWalletButton({required this.controller});
+  final AppController controller;
+  @override
+  State<_CheckWalletButton> createState() => _CheckWalletButtonState();
+}
+
+class _CheckWalletButtonState extends State<_CheckWalletButton> {
+  bool _checking = false;
+
+  Future<void> _check() async {
+    if (_checking || widget.controller.busy) return;
+    setState(() => _checking = true);
+    try {
+      await widget.controller.refreshInventory();
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => HazeButton(
+    label: ShellCopy.checkWallet,
+    semanticsIdentifier: VaultSemanticIds.settingsRecheck,
+    loading: _checking || widget.controller.inventoryBusy,
+    onPressed: widget.controller.busy ? null : _check,
+  );
 }
 
 class _HomeHero extends StatelessWidget {
@@ -1274,13 +1340,6 @@ class _ConnectionWarning extends StatelessWidget {
     },
   );
 }
-
-String _profileLabel(String? id) => switch (id) {
-  'android-strongbox' => ShellCopy.strongBox,
-  'android-tee' => ShellCopy.trustedEnvironment,
-  'ios-keychain-device-passcode' => ShellCopy.deviceOnlyKeychain,
-  _ => ShellCopy.unverifiedProtection,
-};
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -1531,78 +1590,65 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _editingName = false);
   }
 
-  Widget _group(BuildContext context, String? title, List<Widget> rows) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 20),
-        child: Theme(
-          data: Theme.of(context).copyWith(
-            textTheme: Theme.of(context).textTheme.copyWith(
-              bodyMedium: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(fontSize: 16, height: 22 / 16),
-            ),
-          ),
-          child: HazeSurface(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (title != null) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      title,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: context.secondaryText),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                ],
-                ...rows,
-              ],
-            ),
-          ),
+  Widget _group(
+    BuildContext context,
+    String? title,
+    List<Widget> rows, {
+    Widget? titleTrailing,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 20),
+    child: Theme(
+      data: Theme.of(context).copyWith(
+        textTheme: Theme.of(context).textTheme.copyWith(
+          bodyMedium: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(fontSize: 16, height: 22 / 16),
         ),
-      );
+      ),
+      child: HazeSurface(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (title != null) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: titleTrailing == null
+                    ? Text(
+                        title,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: context.secondaryText),
+                      )
+                    : Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            title,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: context.secondaryText),
+                          ),
+                          titleTrailing,
+                        ],
+                      ),
+              ),
+              const SizedBox(height: 4),
+            ],
+            ...rows,
+          ],
+        ),
+      ),
+    ),
+  );
 
   void _showProtection(BuildContext context) {
     unawaited(
-      showHazeDetailsSheet<void>(
+      showHazeSheet<void>(
         context,
-        title: ShellCopy.protectionDetails,
-        child: ListenableBuilder(
-          listenable: controller,
-          builder: (context, _) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (controller.inventory?.profile case final profile?)
-                Text(ShellCopy.protectionDescription(_profileLabel(profile))),
-              const SizedBox(height: 16),
-              const Text(ShellCopy.keepThisPhoneSOSCurrent),
-              if (widget.connectionState?.observation.support ==
-                  ConnectionSupport.observed) ...[
-                const SizedBox(height: 16),
-                _ConnectionChecklist(state: widget.connectionState),
-              ],
-              if (controller.signer.capability case final assessment?) ...[
-                const SizedBox(height: 16),
-                _CapabilityReport(assessment: assessment, framed: false),
-              ],
-              const SizedBox(height: 16),
-              const Text(
-                ShellCopy.aPassphraseWalletIsNotSavedLeavingOrLockingThe,
-              ),
-              const SizedBox(height: 16),
-              HazeButton(
-                label: ShellCopy.checkDeviceProtection,
-                semanticsIdentifier: VaultSemanticIds.setupCheckProtection,
-                kind: HazeButtonKind.secondary,
-                onPressed: controller.busy
-                    ? null
-                    : controller.runCapabilityProbe,
-              ),
-            ],
-          ),
+        builder: (context, onClose) => _ProtectionSheet(
+          controller: controller,
+          connectionState: widget.connectionState,
+          onClose: onClose,
         ),
       ),
     );
@@ -1725,97 +1771,105 @@ class _SettingsScreenState extends State<SettingsScreen> {
           controller: scroll,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           children: [
-            _group(context, ShellCopy.account, [
-              HazeSettingsRow(
-                label: ShellCopy.name,
-                semanticsIdentifier: VaultSemanticIds.settingsName,
-                value: visuals.name,
-                showChevron: visuals.nameAction,
-                onTap:
-                    networkPaintPending ||
-                        controller.busy ||
-                        controller.accountNames.busy ||
-                        controller.hasPassphraseWallet ||
-                        !controller.hasLockedVault
-                    ? null
-                    : _editName,
-              ),
-              HazeSettingsRow(
-                key: const ValueKey('account-avatar-setting'),
-                label: ShellCopy.profileImage,
-                semanticsIdentifier: VaultSemanticIds.settingsProfileImage,
-                valueLayoutReferences: avatarVisuals.avatarImageOnly
-                    ? null
-                    : AccountAvatar.values
-                          .map(ModelCopy.accountAvatarLabel)
-                          .toList(growable: false),
-                value: avatarVisuals.avatarImageOnly
-                    ? null
-                    : avatarVisuals.avatarLabel,
-                semanticsValue: avatarVisuals.avatarImageOnly
-                    ? avatarVisuals.avatarLabel
-                    : null,
-                trailing: AccountAvatarImage(
-                  avatar: avatarVisuals.avatar,
-                  size: 36,
-                ),
-                showChevron: visuals.avatarAction,
-                onTap: !networkPaintPending && controller.canEditAccountAvatar
-                    ? _editAvatar
-                    : null,
-              ),
-              VaultIdentifiedSemantics(
-                identifier: VaultSemanticIds.settingsNetworkTestnet,
-                child: HazeSettingsToggleTile(
-                  key: const ValueKey('testnet-switch'),
-                  title: const Text(ShellCopy.testnet),
-                  subtitle: visuals.hasVault
+            _group(
+              context,
+              ShellCopy.account,
+              [
+                HazeSettingsRow(
+                  label: ShellCopy.name,
+                  semanticsIdentifier: VaultSemanticIds.settingsName,
+                  value: visuals.name,
+                  showChevron: visuals.nameAction,
+                  onTap:
+                      networkPaintPending ||
+                          controller.busy ||
+                          controller.accountNames.busy ||
+                          controller.hasPassphraseWallet ||
+                          !controller.hasLockedVault
                       ? null
-                      : const Text(ShellCopy.createOrRestoreYourWalletFirst),
-                  value: kSignerNetwork == 'testnet',
-                  onChanged: !networkPaintPending && controller.canSwitchNetwork
-                      ? (value) => unawaited(controller.switchNetwork(value))
+                      : _editName,
+                ),
+                HazeSettingsRow(
+                  key: const ValueKey('account-avatar-setting'),
+                  label: ShellCopy.profileImage,
+                  semanticsIdentifier: VaultSemanticIds.settingsProfileImage,
+                  valueLayoutReferences: avatarVisuals.avatarImageOnly
+                      ? null
+                      : AccountAvatar.values
+                            .map(ModelCopy.accountAvatarLabel)
+                            .toList(growable: false),
+                  value: avatarVisuals.avatarImageOnly
+                      ? null
+                      : avatarVisuals.avatarLabel,
+                  semanticsValue: avatarVisuals.avatarImageOnly
+                      ? avatarVisuals.avatarLabel
+                      : null,
+                  trailing: AccountAvatarImage(
+                    avatar: avatarVisuals.avatar,
+                    size: 36,
+                  ),
+                  showChevron: visuals.avatarAction,
+                  onTap: !networkPaintPending && controller.canEditAccountAvatar
+                      ? _editAvatar
                       : null,
                 ),
-              ),
-              if (controller.networkMessage case final message?)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Text(AppCopy.message(message)),
+                VaultIdentifiedSemantics(
+                  identifier: VaultSemanticIds.settingsNetworkTestnet,
+                  child: HazeSettingsToggleTile(
+                    key: const ValueKey('testnet-switch'),
+                    title: const Text(ShellCopy.testnet),
+                    subtitle: visuals.hasVault
+                        ? null
+                        : const Text(ShellCopy.createOrRestoreYourWalletFirst),
+                    value: kSignerNetwork == 'testnet',
+                    onChanged:
+                        !networkPaintPending && controller.canSwitchNetwork
+                        ? (value) => unawaited(controller.switchNetwork(value))
+                        : null,
+                  ),
                 ),
-              if (controller.networkFailure case final failure?)
-                HazeSettingsRow(
-                  label: ShellCopy.detailsForSupport,
-                  onTap: () => unawaited(
-                    showHazeDetailsSheet<void>(
-                      context,
-                      title: ShellCopy.networkSwitch,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            ShellCopy.targetNetwork(
-                              AppCopy.networkName(
-                                controller.networkTargetLabel,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(ShellCopy.vaultError(failure.code)),
-                          if (failure.diagnostic case final diagnostic?)
+                if (controller.networkMessage case final message?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(AppCopy.message(message)),
+                  ),
+                if (controller.networkFailure case final failure?)
+                  HazeSettingsRow(
+                    label: ShellCopy.detailsForSupport,
+                    onTap: () => unawaited(
+                      showHazeDetailsSheet<void>(
+                        context,
+                        title: ShellCopy.networkSwitch,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
                             Text(
-                              ShellCopy.diagnostic(
-                                diagnostic.phase,
-                                diagnostic.reason,
+                              ShellCopy.targetNetwork(
+                                AppCopy.networkName(
+                                  controller.networkTargetLabel,
+                                ),
                               ),
                             ),
-                        ],
+                            const SizedBox(height: 12),
+                            Text(ShellCopy.vaultError(failure.code)),
+                            if (failure.diagnostic case final diagnostic?)
+                              Text(
+                                ShellCopy.diagnostic(
+                                  diagnostic.phase,
+                                  diagnostic.reason,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ]),
+              ],
+              titleTrailing: visuals.passphraseSelected
+                  ? const PassphraseWalletBadge()
+                  : null,
+            ),
             if (AppAppearanceScope.maybeOf(context) case final appearance?)
               _group(context, ShellCopy.appearance, [
                 HazeSettingsRow(
@@ -1950,6 +2004,275 @@ class _SettingsScreenState extends State<SettingsScreen> {
 }
 
 /// Public paint only. Every callback still uses the current admission guards.
+class _ProtectionSheet extends StatefulWidget {
+  const _ProtectionSheet({
+    required this.controller,
+    required this.connectionState,
+    required this.onClose,
+  });
+  final AppController controller;
+  final ConnectionStateController? connectionState;
+  final VoidCallback? onClose;
+  @override
+  State<_ProtectionSheet> createState() => _ProtectionSheetState();
+}
+
+class _ProtectionSheetState extends State<_ProtectionSheet> {
+  bool _report = false;
+  AppController get controller => widget.controller;
+
+  void _check() {
+    if (controller.busy) return;
+    setState(() => _report = true);
+    unawaited(controller.runCapabilityProbe());
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      widget.controller,
+      if (widget.connectionState != null) widget.connectionState!,
+    ]),
+    builder: (context, _) {
+      final reduced = HazeMotion.reduced(context);
+      final step = _ProtectionStep(
+        key: ValueKey(_report),
+        title: _report
+            ? ShellCopy.deviceProtection
+            : ShellCopy.protectionDetails,
+        onBack: _report ? () => setState(() => _report = false) : null,
+        onClose: widget.onClose,
+        child: _report ? _observation(context) : _details(context),
+      );
+      return PopScope(
+        canPop: !_report,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && _report) setState(() => _report = false);
+        },
+        child: reduced
+            ? KeyedSubtree(
+                key: const ValueKey('protection-sheet-size'),
+                child: step,
+              )
+            : AnimatedSize(
+                key: const ValueKey('protection-sheet-size'),
+                duration: HazeMotion.page,
+                curve: HazeMotion.enter,
+                alignment: Alignment.bottomCenter,
+                child: AnimatedSwitcher(
+                  duration: HazeMotion.page,
+                  // Only the incoming step determines height. Retaining both steps
+                  // would delay shrinking until the outgoing animation completed.
+                  layoutBuilder: (current, _) =>
+                      current ?? const SizedBox.shrink(),
+                  transitionBuilder: (child, animation) => AnimatedBuilder(
+                    animation: animation,
+                    child: child,
+                    builder: (context, child) => Opacity(
+                      opacity: animation.value,
+                      child: Transform.translate(
+                        offset: Offset(
+                          (_report ? 24 : -24) *
+                              (1 - HazeMotion.enter.transform(animation.value)),
+                          0,
+                        ),
+                        child: child,
+                      ),
+                    ),
+                  ),
+                  child: step,
+                ),
+              ),
+      );
+    },
+  );
+
+  Widget _details(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      HazeFactRow(
+        label: ShellCopy.protectedBy,
+        value: _SettingsVisuals(controller).protectionLabel,
+      ),
+      if (widget.connectionState?.observation.support ==
+          ConnectionSupport.observed) ...[
+        const SizedBox(height: 12),
+        _ConnectionChecklist(state: widget.connectionState, framed: false),
+      ],
+      const SizedBox(height: 16),
+      const Text(ShellCopy.everyProtectedActionUsesThisPhoneSScreenLock),
+      const SizedBox(height: 16),
+      const Text(ShellCopy.keepThisPhoneSOSCurrent),
+      const SizedBox(height: 24),
+      HazeButton(
+        label: ShellCopy.checkDeviceProtection,
+        semanticsIdentifier: VaultSemanticIds.setupCheckProtection,
+        kind: HazeButtonKind.secondary,
+        loading: controller.signer.busy,
+        onPressed: controller.busy ? null : _check,
+      ),
+    ],
+  );
+
+  Widget _observation(BuildContext context) {
+    final assessment = controller.signer.capability;
+    final secondary = Theme.of(context).textTheme.bodySmall
+        ?.copyWith(color: context.secondaryText);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (assessment == null)
+          const Text(ShellCopy.deviceProtectionNotChecked)
+        else ...[
+          Text(
+            assessment.reportValid
+                ? ShellCopy.protectionObservation(
+                    assessment.platformLabel,
+                    assessment.physicalValidation,
+                  )
+                : assessment.platformLabel,
+            style: secondary,
+          ),
+          for (final profile in assessment.profiles) ...[
+            const SizedBox(height: 16),
+            HazeFactRow(
+              label: profile.name,
+              valueChild: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (profile.status == CapabilityStatus.available) ...[
+                    Icon(
+                      Icons.check_circle_outline_rounded,
+                      size: 16,
+                      color: context.positiveMark,
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Flexible(child: Text(profile.statusLabel)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(profile.reason, style: secondary),
+          ],
+          for (final detail in assessment.presentationDetails)
+            if (!assessment.profiles.any(
+              (profile) => profile.reason == detail,
+            )) ...[
+              const SizedBox(height: 12),
+              Text(detail, style: secondary),
+            ],
+        ],
+        const SizedBox(height: 24),
+        HazeButton(
+          label: ShellCopy.checkProtectionAgain,
+          semanticsIdentifier: VaultSemanticIds.settingsRecheck,
+          kind: HazeButtonKind.secondary,
+          loading: controller.signer.busy,
+          onPressed: controller.busy ? null : controller.runCapabilityProbe,
+        ),
+      ],
+    );
+  }
+}
+
+class _ProtectionStep extends StatelessWidget {
+  const _ProtectionStep({
+    super.key,
+    required this.title,
+    required this.child,
+    required this.onClose,
+    this.onBack,
+  });
+  final String title;
+  final Widget child;
+  final VoidCallback? onClose, onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final iconStyle = IconButton.styleFrom(
+      backgroundColor: theme.colorScheme.surfaceContainerHighest,
+      shape: const StadiumBorder(),
+      minimumSize: const Size.square(HazeSheetTokens.closeSize),
+      maximumSize: const Size.square(HazeSheetTokens.closeSize),
+      padding: EdgeInsets.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+    return DefaultTextStyle.merge(
+      style: const TextStyle(fontSize: 15, height: 22 / 15),
+      child: Stack(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              HazeSheetTokens.side,
+              HazeSheetTokens.top,
+              HazeSheetTokens.side,
+              HazeSheetTokens.bottom,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(
+                    left: onBack == null ? 0 : 40,
+                    right: HazeSheetTokens.titleClearance,
+                  ),
+                  child: Text(title, style: HazeSheetTokens.title),
+                ),
+                const SizedBox(height: HazeSheetTokens.titleGap),
+                Flexible(
+                  child: ScrollAffordance(
+                    expand: false,
+                    topFadeHeight: 20,
+                    bottomFadeHeight: 28,
+                    fadeColor: theme.colorScheme.surface,
+                    builder: (scroll) =>
+                        SingleChildScrollView(controller: scroll, child: child),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (onBack != null)
+            Positioned(
+              top: HazeSheetTokens.closeTop,
+              left: HazeSheetTokens.side,
+              child: VaultIdentifiedSemantics(
+                identifier: VaultSemanticIds.actionBack,
+                child: IconButton(
+                  tooltip: ShellCopy.back,
+                  onPressed: onBack,
+                  style: iconStyle,
+                  icon: const Icon(Icons.chevron_left, size: 20),
+                ),
+              ),
+            ),
+          Positioned(
+            top: HazeSheetTokens.closeTop,
+            right: HazeSheetTokens.side,
+            child: VaultIdentifiedSemantics(
+              identifier: VaultSemanticIds.actionClose,
+              child: IconButton(
+                tooltip: ScreenCopy.close,
+                onPressed: onClose,
+                style: iconStyle,
+                icon: const Icon(
+                  Icons.close_rounded,
+                  size: HazeSheetTokens.closeGlyph,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 final class _SettingsVisuals {
   _SettingsVisuals(AppController controller)
     : protectionLabel = switch (controller.inventory?.profile) {

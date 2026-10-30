@@ -144,9 +144,13 @@ abstract final class ShellCopy {
   static const removeWalletFromThisPhone = 'Remove wallet from this phone';
   static const physicallyChecked = 'Physically checked';
   static const checkedByTheApp = 'Checked by the app';
+  static const everyProtectedActionUsesThisPhoneSScreenLock =
+      'Every protected action uses this phone’s screen lock.';
   static String supportCode(String code) => 'Code: $code';
   static String protectionDescription(String profile) =>
-      'Protected by $profile. Every protected action uses this phone’s screen lock.';
+      'Protected by $profile. $everyProtectedActionUsesThisPhoneSScreenLock';
+  static String protectionObservation(String platform, bool physical) =>
+      '$platform · ${physical ? physicallyChecked : checkedByTheApp}';
   static String autoCloseSemantics(String title, String description) =>
       '$title. $description';
   static String targetNetwork(String? label) => '$label network';

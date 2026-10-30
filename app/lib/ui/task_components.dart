@@ -22,12 +22,14 @@ class HazeButton extends StatelessWidget {
     this.kind = HazeButtonKind.primary,
     this.icon,
     this.semanticsIdentifier,
+    this.loading = false,
   });
   final String label;
   final VoidCallback? onPressed;
   final HazeButtonKind kind;
   final IconData? icon;
   final String? semanticsIdentifier;
+  final bool loading;
 
   Widget _content() => Row(
     mainAxisSize: MainAxisSize.min,
@@ -43,25 +45,46 @@ class HazeButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final content = loading
+        ? Builder(
+            builder: (buttonContext) => Stack(
+              alignment: Alignment.center,
+              children: [
+                Opacity(
+                  opacity: 0,
+                  alwaysIncludeSemantics: true,
+                  child: _content(),
+                ),
+                ExcludeSemantics(
+                  child: SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: DefaultTextStyle.of(buttonContext).style.color,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        : _content();
+    final action = loading ? null : onPressed;
     final button = switch (kind) {
       HazeButtonKind.secondary => TextButton(
         style: TextButton.styleFrom(
           minimumSize: const Size.fromHeight(HazeSizing.action),
         ),
-        onPressed: onPressed,
-        child: _content(),
+        onPressed: action,
+        child: content,
       ),
-      HazeButtonKind.primary => FilledButton(
-        onPressed: onPressed,
-        child: _content(),
-      ),
+      HazeButtonKind.primary => FilledButton(onPressed: action, child: content),
       HazeButtonKind.destructive => FilledButton(
         style: FilledButton.styleFrom(
           backgroundColor: Theme.of(context).colorScheme.error,
           foregroundColor: Theme.of(context).colorScheme.onError,
         ),
-        onPressed: onPressed,
-        child: _content(),
+        onPressed: action,
+        child: content,
       ),
     };
     return VaultIdentifiedSemantics(
@@ -194,6 +217,28 @@ Future<T?> showHazeDetailsSheet<T>(
   String closeIdentifier = VaultSemanticIds.actionClose,
   Key? closeKey,
   T? closeResult,
+}) => showHazeSheet<T>(
+  context,
+  dismissalListenable: dismissalListenable,
+  canDismiss: canDismiss,
+  closeResult: closeResult,
+  builder: (context, onClose) => HazeSheetContents(
+    title: title,
+    closeLabel: closeLabel,
+    closeIdentifier: closeIdentifier,
+    closeKey: closeKey,
+    onClose: onClose,
+    child: child,
+  ),
+);
+
+/// Shares the same route and dismissal fence with multi-step sheet contents.
+Future<T?> showHazeSheet<T>(
+  BuildContext context, {
+  required Widget Function(BuildContext, VoidCallback?) builder,
+  Listenable? dismissalListenable,
+  bool Function()? canDismiss,
+  T? closeResult,
 }) async {
   final entry = _SheetDismissalEntry<T>(canDismiss?.call() ?? true);
   ModalRoute<T>? route;
@@ -228,19 +273,15 @@ Future<T?> showHazeDetailsSheet<T>(
           return PopScope(
             canPop: dismissible,
             child: HazeFloatingSheet(
-              child: HazeSheetContents(
-                title: title,
-                closeLabel: closeLabel,
-                closeIdentifier: closeIdentifier,
-                closeKey: closeKey,
-                onClose: dismissible
+              child: builder(
+                context,
+                dismissible
                     ? () {
                         if (canDismiss?.call() ?? true) {
                           Navigator.of(context).pop(closeResult);
                         }
                       }
                     : null,
-                child: child,
               ),
             ),
           );
