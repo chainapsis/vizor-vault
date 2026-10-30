@@ -776,7 +776,8 @@ final class VaultTests: XCTestCase {
   #if VAULT_NATIVE_POLISH_CAPTURE
   func testN1PassphraseCatalog() throws {
     for profile in NativePolishCapture.n1Profiles {
-      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      let keychain = SyntheticVaultKeychain()
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
         testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
       onMain { coordinator.didBecomeActive() }; create(coordinator)
       let shown = expectation(description: "N1 public passphrase shown")
@@ -810,10 +811,66 @@ final class VaultTests: XCTestCase {
         try NativePolishCapture.record("passphrase-input-error", profile: profile, controller: controller, test: self)
         controller.testFillPublicFixture()
         try NativePolishCapture.record("passphrase-masked", profile: profile, controller: controller, test: self)
-        controller.testCancelButton.sendActions(for: .touchUpInside)
+        controller.testConfirmationField.becomeFirstResponder()
       }
+      if profile.width == 390 {
+        try NativePolishCapture.keyboardCheckpoint("n1-passphrase-masked-" + profile.name, test: self)
+      }
+      onMain { controller.testCancelButton.sendActions(for: .touchUpInside) }
       wait(for: [done], timeout: 8)
-      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+      let reading = expectation(description: "public phrase synthetic protected read held")
+      let phraseReady = expectation(description: "public phrase ready")
+      let phraseDone = expectation(description: "public phrase closed")
+      let releaseRead = DispatchSemaphore(value: 0)
+      defer { releaseRead.signal(); keychain.onCopy = nil }
+      keychain.onCopy = { reading.fulfill(); _ = releaseRead.wait(timeout: .now() + 20) }
+      var phrase: IOSPhraseViewController!
+      try polishOnMain {
+        phrase = IOSPhraseViewController(id: "n1-public-phrase", coordinator: coordinator,
+          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in phraseDone.fulfill() }
+        phrase.overrideUserInterfaceStyle = profile.style
+        if #available(iOS 17.0, *) { phrase.traitOverrides.preferredContentSizeCategory = profile.category }
+        phrase.setTestCapture { .safe }; phrase.testScreenFocus = { _ in phraseReady.fulfill() }
+        window.rootViewController!.present(phrase, animated: false)
+      }
+      wait(for: [reading], timeout: 8)
+      try polishOnMain { try NativePolishCapture.record("phrase-unlock", profile: profile, controller: phrase, test: self) }
+      keychain.onCopy = nil; releaseRead.signal()
+      wait(for: [phraseReady], timeout: 8)
+      try polishOnMain {
+        try NativePolishCapture.record("phrase-words", profile: profile, controller: phrase, test: self)
+        phrase.close()
+      }
+      wait(for: [phraseDone], timeout: 8)
+      let removalReady = expectation(description: "N1 public removal shown")
+      let removalDone = expectation(description: "N1 public removal dismissed")
+      var removal: IOSRetirementViewController!
+      onMain {
+        removal = IOSRetirementViewController(); removal.overrideUserInterfaceStyle = profile.style
+        if #available(iOS 17.0, *) { removal.traitOverrides.preferredContentSizeCategory = profile.category }
+        window.rootViewController!.present(removal, animated: false) { removalReady.fulfill() }
+      }
+      wait(for: [removalReady], timeout: 8)
+      try polishOnMain {
+        try NativePolishCapture.record("retire-confirm", profile: profile, controller: removal, test: self)
+        let ack = try XCTUnwrap(NativeRecoveryTestUI.descendants(removal.view).compactMap { $0 as? UIButton }
+          .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.retirementAcknowledge })
+        ack.sendActions(for: .touchUpInside)
+        try NativePolishCapture.record("retire-confirm-selected", profile: profile, controller: removal, test: self)
+        removal.setAuthenticating(true)
+        try NativePolishCapture.record("retire-pending", profile: profile, controller: removal, test: self)
+        removal.dismissVerified { _ in removalDone.fulfill() }
+      }
+      wait(for: [removalDone], timeout: 8)
+      try polishOnMain {
+        let appearance = IOSPrivacyCoverAppearance()
+        appearance.install(in: window, tag: 0x5345414C)
+        let cover = try XCTUnwrap(window.viewWithTag(0x5345414C))
+        let publicCover = UIViewController(); publicCover.view = cover
+        try NativePolishCapture.record("privacy-cover", profile: profile, controller: publicCover, test: self)
+        cover.removeFromSuperview()
+        window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
+      }
     }
   }
 

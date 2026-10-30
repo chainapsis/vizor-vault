@@ -34,14 +34,21 @@ enum NativePolishCapture {
     apply(profile, to: controller, setAppearance: setAppearance)
     let view = controller.view!
     let descendants = NativeRecoveryTestUI.descendants(view)
-    for (index, cell) in descendants.compactMap({ $0 as? IOSSecretWordCell }).enumerated() {
+    for cell in descendants.compactMap({ $0 as? IOSSecretWordCell }) {
       if let value = cell.accessibilityValue {
-        guard value == (index == 23 && id != "restore-checksum-error" ? "art" : "abandon") else {
+        guard value == ([IOSNativeAccessibilityID.recoveryWord(24), IOSNativeAccessibilityID.phraseWord(24)].contains(cell.accessibilityIdentifier ?? "") && id != "restore-checksum-error" ? "art" : "abandon") else {
           throw NSError(domain: "NonPublicWordCaptureRefused", code: 1)
         }
       }
     }
-    let scroll = descendants.compactMap { $0 as? UIScrollView }.first
+    func visible(_ candidate: UIView) -> Bool {
+      var current: UIView? = candidate
+      while let value = current { if value.isHidden { return false }; current = value.superview }
+      return true
+    }
+    let status = descendants.compactMap { $0 as? IOSNativeStatusContent }.first(where: visible)
+    let scrollingNodes = status.map(NativeRecoveryTestUI.descendants) ?? descendants
+    let scroll = scrollingNodes.compactMap { $0 as? UIScrollView }.first(where: visible)
     let original = scroll?.contentOffset ?? .zero
     defer { scroll?.setContentOffset(original, animated: false) }
     let bottom = max(0, (scroll?.contentSize.height ?? 0) - (scroll?.bounds.height ?? 0))
@@ -369,7 +376,10 @@ final class RecoveryTests: XCTestCase {
         try NativePolishCapture.keyboardCheckpoint("n1-restore-prefix-unique-" + profile.name, test: self)
       }
       try onMain {
-        for _ in 0..<23 { try ui.typeAndSubmit("abandon") }
+        for _ in 0..<24 { try ui.typeAndSubmit("abandon") }
+        try ui.click("Restore wallet")
+        try NativePolishCapture.record("restore-checksum-error", profile: profile, controller: ui.controller, test: self)
+        try ui.activate("Recovery word 24")
         try ui.typeAndSubmit("art")
         try NativePolishCapture.record("restore-review", profile: profile, controller: ui.controller, test: self)
         try ui.activate("Recovery word 1")
@@ -379,6 +389,49 @@ final class RecoveryTests: XCTestCase {
         ui.hide()
       }
       wait(for: [done], timeout: 8)
+      for mode in [IOSRecoverySession.Mode.create, .createDice] {
+        let setupShown = expectation(description: "N1 public setup shown")
+        let setupDone = expectation(description: "N1 public setup cleanup")
+        let native = RecoveryFaultNative(); native.publicDisplay = true
+        let committer = ManualRecoveryCommitter()
+        var setup: NativeRecoveryTestUI!
+        try onMain {
+          let controller = IOSRecoveryViewController(testMode: mode, native: native,
+            committer: committer, capture: { .safe }) { _ in setupDone.fulfill() }
+          controller.overrideUserInterfaceStyle = profile.style
+          if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
+          setup = try NativeRecoveryTestUI(controller, shown: { setupShown.fulfill() })
+        }
+        wait(for: [setupShown], timeout: 8)
+        try onMain {
+          NativePolishCapture.apply(profile, to: setup.controller)
+          if mode == .create {
+            try NativePolishCapture.record("create-write", profile: profile, controller: setup.controller, test: self)
+            try setup.click("I've written all 24 words")
+            try NativePolishCapture.record("create-confirm-empty", profile: profile, controller: setup.controller, test: self)
+            for slot in 0..<3 {
+              let prompt = try XCTUnwrap(NativeRecoveryTestUI.descendants(setup.controller.view)
+                .compactMap { ($0 as? UILabel)?.text }.first { $0.hasPrefix("Enter word ") })
+              let position = try XCTUnwrap(Int(prompt.replacingOccurrences(of: "Enter word ", with: "")))
+              try setup.typeAndSubmit(position == 24 ? "art" : "abandon")
+              if slot == 0 { try NativePolishCapture.record("create-confirm-entered", profile: profile, controller: setup.controller, test: self) }
+            }
+            try NativePolishCapture.record("create-confirmed", profile: profile, controller: setup.controller, test: self)
+            try setup.click("Save wallet")
+            XCTAssertNotNil(committer.token)
+            try NativePolishCapture.record("create-protecting", profile: profile, controller: setup.controller, test: self)
+          } else {
+            try NativePolishCapture.record("dice-base", profile: profile, controller: setup.controller, test: self)
+            try setup.click("I've written all 24 starting words")
+            try NativePolishCapture.record("dice-entry", profile: profile, controller: setup.controller, test: self)
+            for _ in 0..<64 { try setup.click("1") }
+            try setup.click("Mix and show wallet backup")
+            try NativePolishCapture.record("dice-biased", profile: profile, controller: setup.controller, test: self)
+          }
+          setup.hide(); committer.cleanup?(.success(()))
+        }
+        wait(for: [setupDone], timeout: 8)
+      }
     }
   }
 
