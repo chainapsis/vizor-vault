@@ -18,6 +18,7 @@ import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
 import 'package:vault/ui/qr_frame_player.dart';
+import 'package:vault/ui/review_details_components.dart';
 import 'package:vault/ui/review_route.dart';
 import 'package:vault/ui/request_controller.dart';
 import 'package:vault/ui/shared_request_controller.dart';
@@ -1622,6 +1623,15 @@ void main() {
     );
     expect(firstOutputRow, findsOneWidget);
     expect(tester.getSize(firstOutputRow).height, greaterThanOrEqualTo(48));
+    final outputBadge = find.descendant(
+      of: outputsSection,
+      matching: find.byType(ReviewInputAddressBadge),
+    );
+    expect(outputBadge, findsOneWidget);
+    expect(
+      tester.getSize(outputBadge).width,
+      lessThan(tester.getSize(firstOutputRow).width),
+    );
     expect(tester.takeException(), isNull);
     await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pumpAndSettle();

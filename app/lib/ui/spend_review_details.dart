@@ -711,14 +711,17 @@ class _SingleSendOutputRow extends StatelessWidget {
         if (output.ownership == VerifiedOutputOwnership.recipient &&
             output.addressKind != null) ...[
           const SizedBox(height: 6),
-          ReviewInputAddressBadge(
-            kind: switch (output.addressKind!) {
-              SpendAddressKind.unified ||
-              SpendAddressKind.sapling => ReviewInputAddressKind.shielded,
-              SpendAddressKind.transparent =>
-                ReviewInputAddressKind.transparent,
-              SpendAddressKind.tex => ReviewInputAddressKind.tex,
-            },
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: ReviewInputAddressBadge(
+              kind: switch (output.addressKind!) {
+                SpendAddressKind.unified ||
+                SpendAddressKind.sapling => ReviewInputAddressKind.shielded,
+                SpendAddressKind.transparent =>
+                  ReviewInputAddressKind.transparent,
+                SpendAddressKind.tex => ReviewInputAddressKind.tex,
+              },
+            ),
           ),
         ],
         if (output.poolLabel case final pool?) ...[
