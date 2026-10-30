@@ -4,12 +4,15 @@ import 'package:flutter/material.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/account_avatar.dart';
 import 'package:vault/data/account_display_name.dart';
+import 'package:vault/data/app_appearance.dart';
 import 'package:vault/data/app_version_service.dart';
 import 'package:vault/data/setup_metadata_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/data/retirement_service.dart';
 import 'package:vault/ui/app_controller.dart';
+import 'package:vault/ui/app_appearance_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/product_shell.dart';
@@ -20,6 +23,7 @@ import 'package:vault/ui/vault_problem.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/address_fakes.dart';
+import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
@@ -40,6 +44,14 @@ class _Names implements AccountDisplayNameStore {
   Future<void> clear() async {
     value = null;
   }
+}
+
+class _Appearance implements AppAppearanceStore {
+  @override
+  Future<AppAppearance> read() async => AppAppearance.system;
+
+  @override
+  Future<void> write(AppAppearance value) async {}
 }
 
 void main() {
@@ -63,6 +75,9 @@ void main() {
               'retryRequired': false,
             };
           }
+          if (call.method == 'oneTimeAddressVerificationRead') {
+            return {'version': 1, 'enabled': false};
+          }
           throw MissingPluginException();
         }),
   );
@@ -80,11 +95,17 @@ void main() {
       'address-result',
     ]) {
       testWidgets('core $scene ${viewport.name}', (tester) async {
+        final normalBoardState = scene == 'home' || scene == 'settings';
         configureCaptureViewport(tester, viewport, safeArea: true);
         tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
         addTearDown(tester.view.resetPadding);
         final signer = VaultController(CustodyObservationNative());
         final addresses = RecordingAddressService();
+        final avatars = MemoryAvatarStore()..stored = AccountAvatar.profile03;
+        final appearance = normalBoardState
+            ? AppAppearanceController(_Appearance())
+            : null;
+        if (appearance != null) await appearance.load();
         final app = AppController(
           signer,
           vaultService: MemoryVaultService(
@@ -95,15 +116,18 @@ void main() {
           addressService: addresses,
           addressCameraService: RequestCamera(),
           accountDisplayNameStore: _Names(),
+          accountAvatarStore: normalBoardState ? avatars : null,
           retirementService: RecordingRetirementService(),
           networkService: RemovalNetworkService(),
         );
         addTearDown(() async {
           app.dispose();
           signer.dispose();
+          appearance?.dispose();
           await addresses.privacy.close();
         });
         await app.refreshInventory();
+        if (normalBoardState) await app.refreshAccountAvatar();
         if (scene == 'restored-home') {
           app.setupMetadata = const VaultSetupMetadata(
             origin: VaultSetupOrigin.restored,
@@ -118,20 +142,31 @@ void main() {
           app.openAddressCheck();
         }
         final boundary = GlobalKey();
-        await tester.pumpWidget(
-          RepaintBoundary(
-            key: boundary,
-            child: MaterialApp(
-              debugShowCheckedModeBanner: false,
-              theme: buildAppTheme(viewport.brightness),
-              home: ProductShell(
-                controller: app,
-                cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
-              ),
-            ),
+        Widget captureApp = MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: buildAppTheme(viewport.brightness),
+          home: ProductShell(
+            controller: app,
+            cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
           ),
         );
+        if (appearance != null) {
+          captureApp = AppAppearanceScope(
+            controller: appearance,
+            child: captureApp,
+          );
+        }
+        await tester.pumpWidget(
+          RepaintBoundary(key: boundary, child: captureApp),
+        );
         await tester.pumpAndSettle();
+        if (scene == 'home') {
+          expect(find.text('Unavailable'), findsNothing);
+          expect(find.text('Off'), findsOneWidget);
+        } else if (scene == 'settings') {
+          expect(find.text('Theme'), findsOneWidget);
+          expect(find.text('System'), findsOneWidget);
+        }
         if (scene == 'name') {
           await tester.tap(vaultControl(VaultSemanticIds.settingsName));
           await tester.pumpAndSettle();
