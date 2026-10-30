@@ -133,7 +133,12 @@ class HazeSurface extends StatelessWidget {
       : Material(
           color: color ?? Theme.of(context).colorScheme.surface,
           borderRadius: BorderRadius.circular(HazeRadii.surface),
-          child: Padding(padding: padding, child: child),
+          child: Builder(
+            builder: (cardContext) => HazeCardPressScope(
+              cardContext: cardContext,
+              child: Padding(padding: padding, child: child),
+            ),
+          ),
         );
 }
 

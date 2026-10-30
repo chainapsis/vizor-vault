@@ -453,40 +453,52 @@ class ResponseQrControls extends StatelessWidget {
                           )
                         : ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 120),
-                            child: SizedBox(
-                              height: 6,
-                              child: Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  Container(
-                                    key: const ValueKey(
-                                      'response-position-bar',
-                                    ),
-                                    height: 4,
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFD5D6D6),
-                                      borderRadius: BorderRadius.circular(2),
-                                    ),
-                                  ),
-                                  AnimatedAlign(
-                                    duration: HazeMotion.reduced(context)
-                                        ? Duration.zero
-                                        : const Duration(milliseconds: 140),
-                                    alignment: Alignment(
-                                      -1 + 2 * index / (count - 1),
-                                      0,
-                                    ),
-                                    child: Container(
-                                      width: 6,
-                                      height: 6,
-                                      decoration: const BoxDecoration(
-                                        color: Color(0xFF141818),
-                                        shape: BoxShape.circle,
+                            child: LayoutBuilder(
+                              builder: (context, bounds) {
+                                final width = math.min(120.0, bounds.maxWidth);
+                                final segment = math.max(.06, 1 / count);
+                                final left = index / count;
+                                return SizedBox(
+                                  width: width,
+                                  height: 6,
+                                  child: Stack(
+                                    children: [
+                                      Container(
+                                        key: const ValueKey(
+                                          'response-position-bar',
+                                        ),
+                                        height: 6,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFD5D6D6),
+                                          borderRadius: BorderRadius.circular(
+                                            3,
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      AnimatedPositioned(
+                                        key: const ValueKey(
+                                          'response-position-segment',
+                                        ),
+                                        duration: HazeMotion.reduced(context)
+                                            ? Duration.zero
+                                            : const Duration(milliseconds: 140),
+                                        left: width * left,
+                                        width: width * segment,
+                                        top: 0,
+                                        bottom: 0,
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF141818),
+                                            borderRadius: BorderRadius.circular(
+                                              3,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ],
-                              ),
+                                );
+                              },
                             ),
                           ),
                   ),

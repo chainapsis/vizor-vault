@@ -187,6 +187,20 @@ void main() {
                 .width,
             120,
           );
+          expect(
+            tester
+                .getSize(find.byKey(const ValueKey('response-position-bar')))
+                .height,
+            6,
+          );
+          expect(
+            tester
+                .getSize(
+                  find.byKey(const ValueKey('response-position-segment')),
+                )
+                .width,
+            closeTo(120 / count, .01),
+          );
         }
         expect(find.byTooltip('Pause'), findsOneWidget);
         expect(find.byTooltip('Next'), findsOneWidget);

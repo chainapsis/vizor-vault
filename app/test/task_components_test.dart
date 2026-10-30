@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
@@ -17,17 +20,19 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      'settings first middle last share inset press geometry $brightness',
+      'first middle last share board press gaps and fade $brightness',
       (t) async {
         final taps = <int>[];
+        final boundary = GlobalKey();
         await t.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(brightness),
             home: Scaffold(
               body: Center(
-                child: SizedBox(
-                  width: 300,
-                  child: HazeSettingsPressScope(
+                child: RepaintBoundary(
+                  key: boundary,
+                  child: SizedBox(
+                    width: 300,
                     child: HazeSurface(
                       key: const ValueKey('settings-card'),
                       padding: const EdgeInsets.symmetric(
@@ -52,89 +57,76 @@ void main() {
             ),
           ),
         );
+        Future<List<int>> pixel(int x, int y) async =>
+            (await t.runAsync(() async {
+              final render =
+                  boundary.currentContext!.findRenderObject()!
+                      as RenderRepaintBoundary;
+              final image = await render.toImage(pixelRatio: 1);
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.rawRgba,
+              );
+              final result = [
+                for (var c = 0; c < 4; c++)
+                  bytes!.getUint8((y * image.width + x) * 4 + c),
+              ];
+              image.dispose();
+              return result;
+            }))!;
         final card = t.getRect(find.byKey(const ValueKey('settings-card')));
         for (var i = 0; i < 3; i++) {
           final row = find.widgetWithText(HazeSettingsRow, 'Row $i');
           final ink = find.descendant(of: row, matching: find.byType(InkWell));
           final rect = t.getRect(ink);
-          expect(rect.left, card.left + 4);
-          expect(rect.right, card.right - 4);
-          if (i == 0) expect(rect.top, card.top + 4);
-          if (i == 2) expect(rect.bottom, card.bottom - 4);
+          final y = (rect.top - card.top).round();
           expect(t.getRect(find.text('Row $i')).left, card.left + 16);
-          final widget = t.widget<InkWell>(ink);
-          expect(widget.borderRadius, BorderRadius.circular(12));
-          expect(
-            widget.overlayColor!.resolve({WidgetState.pressed}),
-            brightness == Brightness.light
-                ? const Color(0xFF141818).withValues(alpha: .06)
-                : Colors.white.withValues(alpha: .08),
-          );
+          final gapBefore = await pixel(150, y + 1);
+          final centerBefore = await pixel(150, y + 4);
+          final edgeBefore = await pixel(2, y + 20);
+          final insideBefore = await pixel(10, y + 20);
           final gesture = await t.startGesture(rect.center);
+          await t.pump(const Duration(milliseconds: 100));
           await t.pump(const Duration(milliseconds: 150));
+          expect(await pixel(150, y + 1), gapBefore);
+          expect(await pixel(2, y + 20), edgeBefore);
+          expect(await pixel(150, y + 4), isNot(centerBefore));
+          expect(await pixel(10, y + 20), isNot(insideBefore));
           await gesture.up();
-          await t.pumpAndSettle();
+          await t.pump();
+          await t.pump(const Duration(milliseconds: 150));
+          expect(await pixel(150, y + 4), centerBefore);
         }
         expect(taps, [0, 1, 2]);
         expect(t.takeException(), isNull);
       },
     );
   }
-
-  testWidgets(
-    'settings toggle tile uses the same inset and one change callback',
-    (t) async {
-      var changes = 0;
-      await t.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: 300,
-                child: HazeSettingsPressScope(
-                  child: HazeSurface(
-                    key: const ValueKey('toggle-card'),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    child: HazeSettingsToggleTile(
-                      title: const Text('Option'),
-                      value: false,
-                      onChanged: (_) => changes++,
-                    ),
-                  ),
-                ),
-              ),
+  testWidgets('toggle row preserves one change callback per activation', (
+    t,
+  ) async {
+    var changes = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: HazeSurface(
+            child: HazeSettingsToggleTile(
+              title: const Text('Option'),
+              value: false,
+              onChanged: (_) => changes++,
             ),
           ),
         ),
-      );
-      final card = t.getRect(find.byKey(const ValueKey('toggle-card')));
-      final tile = find.byType(ListTile);
-      final rect = t.getRect(tile);
-      expect(rect.left, card.left + 4);
-      expect(rect.right, card.right - 4);
-      expect(
-        (t.widget<ListTile>(tile).shape! as RoundedRectangleBorder)
-            .borderRadius,
-        BorderRadius.circular(12),
-      );
-      final ink = find.descendant(of: tile, matching: find.byType(InkWell));
-      expect(
-        Theme.of(t.element(ink)).highlightColor,
-        const Color(0xFF141818).withValues(alpha: .06),
-      );
-      await t.tap(find.text('Option'));
-      await t.pumpAndSettle();
-      expect(changes, 1);
-      await t.tap(find.byType(HazeSettingsToggle));
-      await t.pumpAndSettle();
-      expect(changes, 2);
-      expect(t.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    await t.tap(find.text('Option'));
+    await t.pumpAndSettle();
+    expect(changes, 1);
+    await t.tap(find.byType(HazeSettingsToggle));
+    await t.pumpAndSettle();
+    expect(changes, 2);
+    expect(t.takeException(), isNull);
+  });
 
   testWidgets('shared card rows use the approved type and color roles', (
     tester,
