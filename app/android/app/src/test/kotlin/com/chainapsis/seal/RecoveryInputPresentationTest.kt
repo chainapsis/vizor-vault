@@ -91,6 +91,9 @@ class RecoveryInputPresentationTest {
     @Test fun compactConfirmationKeepsAViewportWithLargeTextKeyboardAndDock() =
         checkPresentation(true, false, fontScale = 2f)
 
+    @Test fun thirdCorrectWordWaitsForExplicitBackupConfirmation() =
+        checkPresentation(true, false, completeConfirmation = true)
+
     @Test fun selectedLightInputPaletteOverridesDarkSystemWithoutLosingPrivacy() =
         checkPresentation(false, true, AppAppearance.Theme.LIGHT)
 
@@ -123,6 +126,19 @@ class RecoveryInputPresentationTest {
         val overlay = AndroidPassphraseOverlay(activity, "presentation", coordinator, { true }) { completions++ }
         activity.setContentView(overlay)
         try {
+            val warning = overlay.findViewWithTag<View>(R.string.native_passphrase_space_warning)
+            val announcements = mutableListOf<String>()
+            val manager = activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+            shadowOf(manager).setEnabled(true)
+            (warning.parent as ViewGroup).accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View,
+                    event: android.view.accessibility.AccessibilityEvent): Boolean {
+                    if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT) {
+                        announcements.add(event.text.joinToString(""))
+                    }
+                    return false
+                }
+            }
             settle(overlay, width = 320, height = 568)
             overlay.dispatchApplyWindowInsets(
                 WindowInsets.Builder()
@@ -132,6 +148,20 @@ class RecoveryInputPresentationTest {
             )
             measureAndLayout(overlay, width = 320, height = 568)
             val fields = descendants(overlay).filterIsInstance<EditText>()
+            assertEquals(View.GONE, warning.visibility)
+            fields[0].setText(" alpha")
+            assertEquals(View.VISIBLE, warning.visibility)
+            fields[0].append(" beta ")
+            fields[1].setText("different ")
+            assertEquals(1, announcements.size)
+            assertEquals(activity.getString(R.string.native_passphrase_space_warning), announcements.single())
+            fields[0].setText("alpha beta")
+            assertEquals(View.GONE, warning.visibility)
+            fields[0].setText("alpha\u3000")
+            assertEquals(View.VISIBLE, warning.visibility)
+            assertEquals(2, announcements.size)
+            fields.forEach { it.editableText.clear() }
+            assertEquals(View.GONE, warning.visibility)
             assertEquals(listOf("Enter passphrase", "Enter it again"), fields.map { it.hint.toString() })
             fields.forEach { field ->
                 assertTrue(field.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD != 0)
@@ -461,6 +491,13 @@ class RecoveryInputPresentationTest {
         try {
             overlay.present(activity.findViewById(android.R.id.content))
             assertEquals(keepAwake, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
+            if (confirmed) {
+                val confirm = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
+                assertEquals("Confirm backup", confirm.text.toString())
+                assertTrue(confirm.isEnabled)
+                assertFalse(descendants(overlay).filterIsInstance<TextView>().any { it.text == "Backup confirmed" })
+                confirm.performClick()
+            }
             val labels = descendants(overlay).filterIsInstance<TextView>().map { it.text.toString() }
             if (confirmed) {
                 assertTrue("Backup confirmed" in labels)
@@ -516,7 +553,7 @@ class RecoveryInputPresentationTest {
     }
 
     private fun checkPresentation(confirming: Boolean, dark: Boolean, selectedTheme: AppAppearance.Theme? = null,
-                                  fontScale: Float = 1f) {
+                                  fontScale: Float = 1f, completeConfirmation: Boolean = false) {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
         val fontAssets = repositoryFontAssets()
@@ -615,6 +652,31 @@ class RecoveryInputPresentationTest {
             assertEquals(0, native.restores)
             assertEquals(if (confirming) AndroidRecoverySession.Phase.CONFIRMING else AndroidRecoverySession.Phase.ENTERING,
                 session.phase)
+            if (completeConfirmation) {
+                val confirm = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
+                assertFalse(confirm.isEnabled)
+                val imm = activity.getSystemService(InputMethodManager::class.java)
+                imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+                repeat(2) {
+                    input.setText(session.dictionary[0])
+                    input.onEditorAction(EditorInfo.IME_ACTION_NEXT)
+                }
+                layout()
+                assertEquals(AndroidRecoverySession.Phase.CONFIRMING, session.phase)
+                assertEquals(3, session.answerCount)
+                assertFalse(input.isEnabled)
+                assertFalse(shadowOf(imm).isSoftInputVisible)
+                assertEquals("Confirm backup", confirm.text.toString())
+                assertTrue(confirm.isEnabled)
+                assertFalse(descendants(overlay).filterIsInstance<TextView>().any { it.text == "Backup confirmed" })
+                confirm.performClick()
+                assertTrue(descendants(overlay).filterIsInstance<TextView>().any { it.text == "Backup confirmed" })
+                assertEquals(AndroidRecoverySession.Phase.CONFIRMING, session.phase)
+                descendants(overlay).filterIsInstance<Button>().single { it.text == "Show words again" }.performClick()
+                assertEquals(AndroidRecoverySession.Phase.REVEALING, session.phase)
+                assertEquals(0, session.answerCount)
+                assertEquals(1, native.challenges)
+            }
             if (!confirming) {
                 descendants(overlay).filterIsInstance<NativeSecretWordCell>().first().performClick()
                 val edit = descendants(overlay).filterIsInstance<EditText>().single()

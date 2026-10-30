@@ -6,6 +6,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PassphraseInputTest {
+    @Test fun `warning detects every unicode space separator without changing input`() {
+        val separators = listOf('\u0020', '\u00a0', '\u1680', '\u2000', '\u2001', '\u2002',
+            '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a',
+            '\u202f', '\u205f', '\u3000')
+        for (space in separators) {
+            for (value in listOf("${space}alpha", "alpha$space", "a${space}${space}b", "$space")) {
+                val editable = StringBuilder(value)
+                assertTrue(hasPassphraseSpaceWarning(editable))
+                assertEquals(value, editable.toString())
+            }
+            assertEquals(false, hasPassphraseSpaceWarning("a${space}b"))
+        }
+        assertTrue(hasPassphraseSpaceWarning("a\u00a0\u3000b"))
+        for (value in listOf("", "alpha", "alpha beta", "\talpha\t", "a\nb", "🔐 alpha")) {
+            assertEquals(false, hasPassphraseSpaceWarning(value))
+        }
+    }
+
     @Test fun `unicode input is encoded exactly into a direct buffer and caller characters are wiped`() {
         val chars = charArrayOf(' ', 'C', 'a', 'f', '\u00e9', ' ', '\ud83d', '\udd10')
         val expected = " Café 🔐".encodeToByteArray()

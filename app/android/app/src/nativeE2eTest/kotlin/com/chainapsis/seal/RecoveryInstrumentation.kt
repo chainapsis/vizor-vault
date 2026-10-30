@@ -1865,6 +1865,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 mainNow { activity.answerDirectDiceConfirmation() }
                 waitForIdleSync()
             }
+            click(activity, R.id.vault_native_recovery_primary)
             await { descendants(activity.window.decorView).any { it is TextView && it.text == "Backup confirmed" } }
 
             stage = "direct native dice protection"
@@ -7465,7 +7466,7 @@ class RecoveryInstrumentation : Instrumentation() {
             if (polishNativeCorrections && id !in setOf("create-words", "create-confirm", "create-confirm-partial",
                     "dice-base-words", "dice-entry", "dice-before-minimum", "dice-minimum", "dice-biased", "dice-final-words",
                     "restore-entry", "restore-checksum-error", "restore-review", "restore-keep-current", "privacy-cover")) return
-            if (polishNativeFollowup && id !in setOf("create-words", "create-confirm", "create-confirm-partial", "create-save", "create-protecting",
+            if (polishNativeFollowup && id !in setOf("create-words", "create-confirm", "create-confirm-partial", "create-confirm-done", "create-save", "create-protecting", "passphrase-space",
                     "dice-base-words", "dice-entry", "dice-before-minimum", "dice-minimum", "dice-biased", "dice-final-words",
                     "restore-entry", "restore-checksum-error", "restore-review", "restore-keep-current", "restore-keep-current-suggestions", "restore-protecting",
                     "phrase-unlock", "recovery-words", "remove-native-confirmation", "remove-native-acknowledged",
@@ -7620,7 +7621,7 @@ class RecoveryInstrumentation : Instrumentation() {
             finish(Activity.RESULT_OK, report)
             return
         }
-        if (polishAppearance == null && !polishNativeEntryOnly) {
+        if (polishAppearance == null && !polishNativeEntryOnly && polishCaptureIds != setOf("passphrase-space")) {
             stage = "public native create screenshots"
             mainNow {
                 val direct = DirectRecoveryNative { false }
@@ -7643,13 +7644,30 @@ class RecoveryInstrumentation : Instrumentation() {
                     record("create-confirm-partial")
                 }
                 repeat(if (polishNativeFollowup) 2 else 3) { enterWord(activity, "abandon") }
+                mainNow {
+                    val confirm = recovery()!!.findViewById<Button>(R.id.vault_native_recovery_primary)
+                    check(confirm.isEnabled && confirm.text.toString() == "Confirm backup")
+                    check(!recoveryWordInput(recovery()!!).isEnabled)
+                    check(descendants(recovery()!!).filterIsInstance<TextView>().none { it.text == "Backup confirmed" })
+                    val session = AndroidRecoveryOverlay::class.java.getDeclaredField("session")
+                        .apply { isAccessible = true }.get(recovery()!!) as AndroidRecoverySession
+                    check(session.mode == AndroidRecoverySession.Mode.CREATE &&
+                        session.phase == AndroidRecoverySession.Phase.CONFIRMING && session.answerCount == 3)
+                }
+                record("create-confirm-done")
+                if (polishCaptureIds?.contains("create-confirm-done") == true) {
+                    metrics.getJSONObject(metrics.length() - 1).put("recovery_mode", "CREATE")
+                        .put("recovery_phase", "CONFIRMING").put("answer_count", 3)
+                        .put("explicit_confirmation_pending", true)
+                }
+                click(activity, R.id.vault_native_recovery_primary)
                 await { descendants(recovery()!!).filterIsInstance<TextView>().any { it.text.toString() == "Backup confirmed" } }
                 mainNow {
                     val labels = descendants(recovery()!!).filterIsInstance<Button>().map { it.text.toString() }.toList()
                     check("Save wallet" in labels && "Confirm backup" !in labels)
                 }
                 record("create-save")
-                if (polishCaptureIds == setOf("create-protecting")) {
+                if (polishCaptureIds?.contains("create-protecting") == true) {
                     val session = mainNowResult {
                         AndroidRecoveryOverlay::class.java.getDeclaredField("session")
                             .apply { isAccessible = true }.get(recovery()!!) as AndroidRecoverySession
@@ -7664,7 +7682,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         check(events.length() == 1 && events.getJSONObject(0).getString("event") == "presented")
                     }
                     record("create-protecting")
-                    metrics.getJSONObject(0)
+                    metrics.getJSONObject(metrics.length() - 1)
                         .put("recovery_mode", session.mode.name)
                         .put("recovery_phase", session.phase.name)
                         .put("authentication_boundary", "synthetic_prompt_pending_before_authorization")
@@ -7677,7 +7695,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         check(activity.testAuth.dialog == null)
                         check((activity.recoveryResult?.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
                     }
-                    metrics.getJSONObject(0).put("cancelled_cleanup_passed", true)
+                    metrics.getJSONObject(metrics.length() - 1).put("cancelled_cleanup_passed", true)
                     java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
                     report.putString("polishCatalogDirectory", directory.absolutePath)
                     report.putBoolean("publicFixtureOnly", true)
@@ -7750,7 +7768,7 @@ class RecoveryInstrumentation : Instrumentation() {
         allow(activity)
         await { activity.recoveryResult != null && recovery() == null && !activity.nativeVault.isBusy }
         activity.recoveryResult!!.getOrThrow()
-        if (!polishNativeEntryOnly) {
+        if (!polishNativeEntryOnly && polishCaptureIds != setOf("passphrase-space")) {
             var phraseDone: Result<Unit>? = null
             mainNow { activity.presentPhrase("98".repeat(32)) { phraseDone = it } }
             if (polishNativeFollowup) record("phrase-unlock")
@@ -7764,6 +7782,32 @@ class RecoveryInstrumentation : Instrumentation() {
             var passDone: Result<Unit>? = null
             mainNow { activity.presentPassphrase("97".repeat(32)) { passDone = it } }
             await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay } }
+            if (polishCaptureIds == setOf("passphrase-space")) {
+                mainNow {
+                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
+                    passphraseInputs(overlay).forEach { it.setText("public fixture\u00a0\u3000") }
+                    check(overlay.findViewWithTag<View>(R.string.native_passphrase_space_warning).isShown)
+                    overlay.findViewById<Button>(R.id.vault_native_passphrase_open).let { check(it.isEnabled) }
+                }
+                record("passphrase-space")
+                click(activity, R.id.vault_native_passphrase_open)
+                await { activity.testAuth.dialog?.isShowing == true }
+                mainNow {
+                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
+                    check(overlay.findViewWithTag<View>(R.string.native_passphrase_space_warning).visibility == View.GONE)
+                    check(passphraseInputs(overlay).all { it.editableText.isEmpty() })
+                    overlay.close()
+                }
+                await { passDone != null && !activity.nativeVault.isBusy }
+                metrics.getJSONObject(0).put("matching_space_input_reached_authentication", true)
+                    .put("cancelled_cleanup_passed", true)
+                java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
+                report.putString("polishCatalogDirectory", directory.absolutePath)
+                report.putBoolean("publicFixtureOnly", true)
+                report.putBoolean("osAuthenticationEstablished", false)
+                finish(Activity.RESULT_OK, report)
+                return
+            }
             record("passphrase-entry")
             if (polishAppearance == null) {
                 var masked = false
