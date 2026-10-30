@@ -796,6 +796,7 @@ final class VaultTests: XCTestCase {
         presenter.present(controller, animated: false) { shown.fulfill() }
       }
       wait(for: [shown], timeout: 8)
+      NativePolishCapture.awaitEntryEndpoint(test: self)
       try polishOnMain {
         guard controller.testFirstField.isSecureTextEntry, controller.testConfirmationField.isSecureTextEntry else {
           throw NSError(domain: "CleartextPassphraseCaptureRefused", code: 1)

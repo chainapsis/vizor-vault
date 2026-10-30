@@ -293,7 +293,8 @@ final class IOSRecoveryViewController: UIViewController {
     case .diceEntry: focusTarget = renderDiceEntry(session)
     case .revealing:
       focusTarget = addSetupHeading(IOSNativeCopy.writeDownRecoveryWords)
-      addText(IOSNativeCopy.writeDownRecoveryWordsDetail)
+      column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.writeDownRecoveryWordsDetail,
+        symbol: "exclamationmark.triangle"))
       column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSRecoveryWordView(session, $0) }))
       let written = addPinnedPrimary(IOSNativeCopy.wroteAllRecoveryWords) {
         self.mutate {
@@ -336,7 +337,7 @@ final class IOSRecoveryViewController: UIViewController {
     let heading = addSetupHeading(IOSNativeCopy.enterPhysicalDiceRolls)
     addText(IOSNativeCopy.enterPhysicalDiceRollsDetail)
     let countRow = stack(); countRow.axis = .horizontal; countRow.spacing = 12; countRow.alignment = .center
-    let count = makeText("", size: 14, weight: "Regular"); count.textColor = IOSRecoveryStyle.secondary
+    let count = makeText("", size: 18, weight: "SemiBold"); count.textColor = IOSRecoveryStyle.body
     count.accessibilityTraits.insert(.updatesFrequently); diceCountLabel = count
     countRow.addArrangedSubview(count); column.addArrangedSubview(countRow)
     let message = makeText("", size: 14, weight: "Medium")
@@ -459,7 +460,7 @@ final class IOSRecoveryViewController: UIViewController {
     let input = IOSRecoveryTextField()
     input.borderStyle = .none
     input.font = IOSRecoveryStyle.valueFont(24, compatibleWith: traitCollection)
-    input.textAlignment = .center
+    input.textAlignment = .left
     input.backgroundColor = IOSRecoveryStyle.base
     input.layer.cornerRadius = IOSRecoveryStyle.wordInputRadius
     input.layer.borderWidth = 2
@@ -1019,12 +1020,15 @@ private final class IOSRecoveryTextField: IOSPrivateTextField, UITextFieldDelega
   func refreshPreview() { previewView.setNeedsDisplay() }
   func concealPreview() { preview = nil; previewView.isHidden = true }
   override func caretRect(for position: UITextPosition) -> CGRect { .zero }
+  override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
+    bounds.insetBy(dx: 20, dy: 0)
+  }
   override func layoutSubviews() {
     super.layoutSubviews()
     let preferred = IOSRecoveryStyle.valueFont(24, compatibleWith: traitCollection)
     let label = (text?.isEmpty != false) ? (placeholder ?? "") : ""
     let width = (label as NSString).size(withAttributes: [.font: preferred]).width
-    let available = max(1, bounds.width - 8)
+    let available = max(1, bounds.width - 40)
     let fitted = width > available ? preferred.withSize(preferred.pointSize * available / width) : preferred
     if font?.fontName != fitted.fontName || font?.pointSize != fitted.pointSize { font = fitted }
     previewView.frame = bounds.insetBy(dx: 4, dy: 0)
@@ -1070,7 +1074,9 @@ private final class IOSRecoveryCompletionView: UIView {
     let top = max(0, (bounds.height - font.lineHeight) / 2)
     let ink: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: IOSRecoveryStyle.heading]
     let full = complete.flatMap { $0.hasPrefix(prefix) ? $0 : nil } ?? prefix
-    let origin = max(0, (bounds.width - (full as NSString).size(withAttributes: ink).width) / 2)
+    // The public empty placeholder starts at20pt in the field. Keep the
+    // custom caret at16pt (the preview itself is inset4pt), before its text.
+    let origin = prefix.isEmpty ? 12 : max(0, (bounds.width - (full as NSString).size(withAttributes: ink).width) / 2)
     prefix.draw(at: CGPoint(x: origin, y: top), withAttributes: ink)
     let x = origin + ceil((prefix as NSString).size(withAttributes: ink).width)
     if let complete, complete.hasPrefix(prefix) {
@@ -1093,6 +1099,7 @@ enum IOSRecoveryStyle {
   }
   static let ground = role(0xF7F7F7, 0x1B1F1F), base = role(0xFFFFFF, 0x232828)
   static let heading = role(0x141818, 0xFFFFFF), body = role(0x4D5252, 0xC2C3C3)
+  static let success = role(0x007F49, 0x83D9AC)
   static let secondary = role(0x626767, 0xA3A4A4), buttonFill = role(0x2E3232, 0xF7F7F7)
   static let buttonInk = role(0xF7F7F7, 0x1B1F1F)
   static let disabledFill = role(0xEBEBEB, 0x2D3232)
@@ -1177,6 +1184,7 @@ final class IOSNativeTitleLabel: UILabel {
 /// A scrollable public status on an opaque theme ground; no secret content.
 final class IOSNativeStatusContent: UIView {
   private let content = UIStackView()
+  private let badge = UIView()
   let titleLabel = IOSNativeTitleLabel(size: 28)
   init(title: String, body: String, symbol: String = "lock") {
     super.init(frame: .zero)
@@ -1185,12 +1193,14 @@ final class IOSNativeStatusContent: UIView {
     let wrapper = UIView(); wrapper.translatesAutoresizingMaskIntoConstraints = false
     content.axis = .vertical; content.spacing = 24; content.alignment = .center
     content.translatesAutoresizingMaskIntoConstraints = false
-    let badge = UIView(); badge.backgroundColor = IOSRecoveryStyle.base; badge.layer.cornerRadius = 32
+    badge.backgroundColor = IOSRecoveryStyle.base; badge.layer.cornerRadius = 32
+    badge.layer.borderWidth = 1
     badge.widthAnchor.constraint(equalToConstant: 64).isActive = true
     badge.heightAnchor.constraint(equalToConstant: 64).isActive = true
     let icon = UIImageView(image: UIImage(systemName: symbol, withConfiguration:
       UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)))
-    icon.tintColor = IOSRecoveryStyle.heading; icon.translatesAutoresizingMaskIntoConstraints = false
+    icon.tintColor = symbol == "checkmark" ? IOSRecoveryStyle.success : IOSRecoveryStyle.heading
+    icon.translatesAutoresizingMaskIntoConstraints = false
     badge.addSubview(icon)
     NSLayoutConstraint.activate([icon.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
       icon.centerYAnchor.constraint(equalTo: badge.centerYAnchor)])
@@ -1219,6 +1229,14 @@ final class IOSNativeStatusContent: UIView {
       content.topAnchor.constraint(greaterThanOrEqualTo: wrapper.topAnchor, constant: 24),
       content.bottomAnchor.constraint(lessThanOrEqualTo: wrapper.bottomAnchor, constant: -24), centered,
     ])
+  }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    badge.layer.borderColor = IOSRecoveryStyle.divider.resolvedColor(with: traitCollection).cgColor
+  }
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    setNeedsLayout()
   }
   func addSecondaryAction(_ action: UIView) { content.addArrangedSubview(action) }
   required init?(coder: NSCoder) { nil }

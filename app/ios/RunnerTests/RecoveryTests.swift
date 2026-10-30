@@ -1,4 +1,6 @@
 import XCTest
+import CoreText
+import CryptoKit
 import UIKit
 import LocalAuthentication
 @testable import Runner
@@ -272,6 +274,69 @@ final class RecoveryTests: XCTestCase {
     XCTAssertThrowsError(try session.confirmationRequestedPosition(at: 0))
   }
 
+  func testPinnedGoogleYoungSerifRegistersTheBundledFont() throws {
+    try IOSRecoveryStyle.registerFonts()
+    let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
+    let bundle = try XCTUnwrap(Bundle(url: frameworks.appendingPathComponent("App.framework")))
+    let url = try XCTUnwrap(bundle.url(forResource: "YoungSerif-Regular", withExtension: "ttf",
+      subdirectory: "flutter_assets/assets/fonts"))
+    let data = try Data(contentsOf: url)
+    XCTAssertEqual(data.count, 106608)
+    XCTAssertEqual(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
+      "42bb2602364b28569fdce5eeb6ab3d81cf8090ba81b211f1229ed69f33155523")
+    let uiFont = IOSRecoveryStyle.serif(24)
+    XCTAssertEqual(uiFont.fontName, "YoungSerif-Regular")
+    let font = CTFontCreateWithName(uiFont.fontName as CFString, uiFont.pointSize, nil)
+    XCTAssertEqual(CTFontCopyPostScriptName(font) as String, "YoungSerif-Regular")
+    XCTAssertTrue((CTFontCopyName(font, kCTFontVersionNameKey) as String?)?.contains("3.003") == true)
+    let registeredUrl = try XCTUnwrap(CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL)
+    XCTAssertEqual(try Data(contentsOf: registeredUrl), data,
+      "The actual native lookup must use the pinned bundled font, not a fallback")
+  }
+
+  func testCreateWarningAndConfirmedMarkUseApprovedPresentation() throws {
+    for style in [UIUserInterfaceStyle.light, .dark] {
+      let shown = expectation(description: "public native create shown")
+      let done = expectation(description: "public native create closed")
+      let native = RecoveryFaultNative(); native.publicDisplay = true
+      var ui: NativeRecoveryTestUI!
+      try onMain {
+        let controller = IOSRecoveryViewController(testMode: .create, native: native,
+          committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+        controller.overrideUserInterfaceStyle = style
+        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      }
+      wait(for: [shown], timeout: 8)
+      try onMain {
+        let notice = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+          .compactMap { $0 as? IOSNativeNoticeRow }.first)
+        XCTAssertEqual(notice.arrangedSubviews.compactMap { ($0 as? UILabel)?.text }, [IOSNativeCopy.writeDownRecoveryWordsDetail])
+        XCTAssertNotNil(notice.arrangedSubviews.compactMap { $0 as? UIImageView }.first?.image)
+        try ui.click("I've written all 24 words")
+        ui.controller.view.setNeedsLayout(); ui.controller.view.layoutIfNeeded()
+        let header = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+          .compactMap { $0 as? IOSSecretWordHeader }.first)
+        XCTAssertEqual(header.closeButton.backgroundColor, .clear)
+        XCTAssertEqual(header.closeButton.bounds.size, CGSize(width: 44, height: 44))
+        for _ in 0..<3 {
+          let prompt = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+            .compactMap { ($0 as? UILabel)?.text }.first { $0.hasPrefix("Enter word ") })
+          try ui.typeAndSubmit(prompt == "Enter word 24" ? "art" : "abandon")
+        }
+        let status = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+          .compactMap { $0 as? IOSNativeStatusContent }.first)
+        status.layoutIfNeeded()
+        let icon = try XCTUnwrap(NativeRecoveryTestUI.descendants(status).compactMap { $0 as? UIImageView }.first)
+        XCTAssertEqual(icon.tintColor.resolvedColor(with: icon.traitCollection),
+          IOSRecoveryStyle.success.resolvedColor(with: icon.traitCollection))
+        XCTAssertEqual(icon.superview?.layer.cornerRadius, 32)
+        XCTAssertEqual(icon.superview?.layer.borderWidth, 1)
+        ui.hide()
+      }
+      wait(for: [done], timeout: 8)
+    }
+  }
+
   func testNativeTitleFitsWholeWordsAtLargeTextWithoutReducingBodyScale() throws {
     try IOSRecoveryStyle.registerFonts()
     try onMain {
@@ -366,9 +431,15 @@ final class RecoveryTests: XCTestCase {
         ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
       }
       wait(for: [shown], timeout: 8)
+      NativePolishCapture.awaitEntryEndpoint(test: self)
       try onMain {
         NativePolishCapture.apply(profile, to: ui.controller)
         try NativePolishCapture.record("restore-entry", profile: profile, controller: ui.controller, test: self)
+      }
+      if profile.width == 390 {
+        try NativePolishCapture.keyboardCheckpoint("n1-restore-entry-" + profile.name, test: self)
+      }
+      try onMain {
         let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
           .compactMap { $0 as? UITextField }.first)
         input.text = "ab"; input.sendActions(for: .editingChanged)
@@ -409,7 +480,8 @@ final class RecoveryTests: XCTestCase {
           setup = try NativeRecoveryTestUI(controller, shown: { setupShown.fulfill() })
         }
         wait(for: [setupShown], timeout: 8)
-          try onMain {
+        NativePolishCapture.awaitEntryEndpoint(test: self)
+        try onMain {
           NativePolishCapture.apply(profile, to: setup.controller)
           if mode == .create {
             try NativePolishCapture.record("create-write", profile: profile, controller: setup.controller, test: self)
@@ -1508,6 +1580,11 @@ final class RecoveryTests: XCTestCase {
       for index in 0..<50 { try ui!.click(String(index % 6 + 1)) }
       XCTAssertTrue(undo.isEnabled)
       XCTAssertTrue(mix.isEnabled)
+      let counter = try XCTUnwrap(descendants.compactMap { $0 as? UILabel }.first { $0.text == "50 of at least 50 rolls" })
+      XCTAssertEqual(counter.font.fontName, "Geist-SemiBold")
+      XCTAssertEqual(counter.font.pointSize, 18)
+      XCTAssertEqual(counter.textColor.resolvedColor(with: counter.traitCollection),
+        IOSRecoveryStyle.body.resolvedColor(with: counter.traitCollection))
       XCTAssertTrue(descendants.compactMap { ($0 as? UILabel)?.text }.contains("50 of at least 50 rolls"))
       try ui!.click("Mix and show wallet backup")
     }
@@ -1576,6 +1653,10 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       let input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
         .compactMap { $0 as? UITextField }.first)
+      XCTAssertEqual(input.textAlignment, .left)
+      XCTAssertEqual(input.placeholderRect(forBounds: input.bounds).minX, 20)
+      XCTAssertGreaterThan(input.placeholderRect(forBounds: input.bounds).minX, 16,
+        "The empty public placeholder starts after the custom caret, not beneath it")
       XCTAssertTrue(input.isSecureTextEntry)
       XCTAssertEqual(input.autocorrectionType, .no)
       XCTAssertEqual(input.spellCheckingType, .no)
