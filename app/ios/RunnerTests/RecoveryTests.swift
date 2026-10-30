@@ -424,6 +424,30 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
+  func testPublicTitleUsesApprovedLineBoxesWithoutClippingGlyphs() throws {
+    try IOSRecoveryStyle.registerFonts()
+    try onMain {
+      for size in [CGFloat(24), CGFloat(28)] {
+        let label = IOSNativeTitleLabel(size: size)
+        label.text = "Your 24 recovery words\nPrivacy by default"
+        label.frame = CGRect(x: 0, y: 0, width: 500, height: 200)
+        label.setNeedsLayout(); label.layoutIfNeeded()
+        let text = try XCTUnwrap(label.attributedText)
+        let paragraph = try XCTUnwrap(text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        let line = size == 24 ? CGFloat(28) : 32
+        XCTAssertEqual(paragraph.minimumLineHeight, line, accuracy: 0.01)
+        XCTAssertEqual(paragraph.maximumLineHeight, line, accuracy: 0.01)
+        let measured = label.sizeThatFits(CGSize(width: 500, height: CGFloat.greatestFiniteMagnitude))
+        XCTAssertLessThanOrEqual(measured.height, line * 2 + 1)
+        for value in ["Your 24 recovery words", "Privacy by default"] {
+          let run = CTLineCreateWithAttributedString(NSAttributedString(string: value, attributes: [.font: label.font!]))
+          let ink = CTLineGetBoundsWithOptions(run, .useGlyphPathBounds)
+          XCTAssertLessThanOrEqual(ink.height, line, "The actual public title glyphs fit the approved line box")
+        }
+      }
+    }
+  }
+
   func testNativeTitleFitsWholeWordsAtLargeTextWithoutReducingBodyScale() throws {
     try IOSRecoveryStyle.registerFonts()
     try onMain {
@@ -597,6 +621,37 @@ final class RecoveryTests: XCTestCase {
         }
         wait(for: [setupDone], timeout: 8)
       }
+    }
+  }
+
+  func testFidelityConfirmationTitleAndFocusedEdgeCatalog() throws {
+    for profile in NativePolishCapture.n1Profiles {
+      let shown = expectation(description: "public fidelity confirmation shown")
+      let done = expectation(description: "public fidelity confirmation closed")
+      let native = RecoveryFaultNative(); native.publicDisplay = true
+      var ui: NativeRecoveryTestUI!
+      try onMain {
+        let controller = IOSRecoveryViewController(testMode: .create, native: native,
+          committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+        controller.overrideUserInterfaceStyle = profile.style
+        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
+        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      }
+      wait(for: [shown], timeout: 8)
+      NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
+      try onMain {
+        try ui.click("I've written all 24 words")
+        try NativePolishCapture.record("create-confirm-empty", profile: profile, controller: ui.controller, test: self)
+        for slot in 0..<3 {
+          let prompt = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+            .compactMap { ($0 as? UILabel)?.text }.first { $0.hasPrefix("Enter word ") })
+          try ui.typeAndSubmit(prompt == "Enter word 24" ? "art" : "abandon")
+          if slot == 0 { try NativePolishCapture.record("create-confirm-entered", profile: profile, controller: ui.controller, test: self) }
+        }
+        try NativePolishCapture.record("create-confirmed", profile: profile, controller: ui.controller, test: self)
+        ui.hide()
+      }
+      wait(for: [done], timeout: 8)
     }
   }
 

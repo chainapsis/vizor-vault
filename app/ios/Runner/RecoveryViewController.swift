@@ -1165,6 +1165,19 @@ final class IOSNativeTitleLabel: UILabel {
     accessibilityTraits.insert(.header)
   }
   required init?(coder: NSCoder) { nil }
+  private func applyLineHeight() {
+    guard let text, !text.isEmpty else { return }
+    let height = font.pointSize * (baseSize == 24 ? 28 / 24 : 32 / 28)
+    let current = attributedText?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+    let currentFont = attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+    guard current?.maximumLineHeight != height || current?.alignment != textAlignment || currentFont != font else { return }
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.minimumLineHeight = height; paragraph.maximumLineHeight = height
+    paragraph.alignment = textAlignment; paragraph.lineBreakMode = .byWordWrapping
+    attributedText = NSAttributedString(string: text, attributes: [.font: font!, .paragraphStyle: paragraph])
+  }
+  override var intrinsicContentSize: CGSize { applyLineHeight(); return super.intrinsicContentSize }
+  override func sizeThatFits(_ size: CGSize) -> CGSize { applyLineHeight(); return super.sizeThatFits(size) }
   override func layoutSubviews() {
     guard bounds.width > 0 else { super.layoutSubviews(); return }
     let preferred = IOSRecoveryStyle.serif(baseSize, compatibleWith: traitCollection)
@@ -1174,6 +1187,7 @@ final class IOSNativeTitleLabel: UILabel {
     }.max() ?? 0
     let size = longest > width ? preferred.pointSize * max(1, width - 1) / longest : preferred.pointSize
     if abs(font.pointSize - size) > 0.01 { font = preferred.withSize(size); invalidateIntrinsicContentSize() }
+    applyLineHeight()
     super.layoutSubviews()
   }
   override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
