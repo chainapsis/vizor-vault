@@ -874,6 +874,42 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testN1PassphraseEntryEndpoints() throws {
+    for profile in NativePolishCapture.n1Profiles {
+      let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
+      onMain { coordinator.didBecomeActive() }; create(coordinator)
+      let shown = expectation(description: "N1 public passphrase endpoint shown")
+      let done = expectation(description: "N1 public passphrase endpoint closed")
+      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
+      try polishOnMain {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          .first { $0.activationState == .foregroundActive })
+        previous = scene.windows.first { $0.isKeyWindow }
+        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
+        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
+        controller = IOSPassphraseViewController(id: "n1-public-passphrase-endpoint", coordinator: coordinator,
+          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
+        controller.overrideUserInterfaceStyle = profile.style
+        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
+        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
+        presenter.present(controller, animated: false) { shown.fulfill() }
+      }
+      wait(for: [shown], timeout: 8)
+      NativePolishCapture.awaitEntryEndpoint(test: self)
+      try polishOnMain {
+        guard controller.testFirstField.isSecureTextEntry, controller.testConfirmationField.isSecureTextEntry else {
+          throw NSError(domain: "CleartextPassphraseCaptureRefused", code: 1)
+        }
+        try NativePolishCapture.record("passphrase-entry", profile: profile, controller: controller, test: self)
+        controller.testCancelButton.sendActions(for: .touchUpInside)
+      }
+      wait(for: [done], timeout: 8)
+      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    }
+  }
+
+
   func testPolishRoundFiveNativeThemePresentation() throws {
     for mode in IOSAppAppearance.allCases {
       for dense in [false, true] {

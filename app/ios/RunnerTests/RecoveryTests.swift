@@ -90,6 +90,12 @@ enum NativePolishCapture {
     let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
     attachment.name = "polish-ios-\(id)-\(profile.name).json"; attachment.lifetime = .keepAlways; test.add(attachment)
   }
+  static func awaitEntryEndpoint(test: XCTestCase) {
+    // Observe the existing public entry animation's endpoint without changing it.
+    let ready = test.expectation(description: "public native entry endpoint")
+    DispatchQueue.main.asyncAfter(deadline: .now() + IOSNativeEntryAppearance.duration + 0.05) { ready.fulfill() }
+    test.wait(for: [ready], timeout: 2)
+  }
   static func keyboardCheckpoint(_ name: String, test: XCTestCase) throws {
     let run = ProcessInfo.processInfo.environment["VAULT_POLISH_CAPTURE_RUN"] ?? ""
     guard !run.isEmpty else { throw NSError(domain: "MissingPolishCaptureRun", code: 1) }
@@ -403,7 +409,7 @@ final class RecoveryTests: XCTestCase {
           setup = try NativeRecoveryTestUI(controller, shown: { setupShown.fulfill() })
         }
         wait(for: [setupShown], timeout: 8)
-        try onMain {
+          try onMain {
           NativePolishCapture.apply(profile, to: setup.controller)
           if mode == .create {
             try NativePolishCapture.record("create-write", profile: profile, controller: setup.controller, test: self)
@@ -434,6 +440,32 @@ final class RecoveryTests: XCTestCase {
       }
     }
   }
+
+  func testN1RecoveryEntryEndpoints() throws {
+    for profile in NativePolishCapture.n1Profiles {
+      for (mode, id) in [(IOSRecoverySession.Mode.restore, "restore-entry"), (.create, "create-write"), (.createDice, "dice-base")] {
+        let shown = expectation(description: "N1 public entry shown")
+        let done = expectation(description: "N1 public entry closed")
+        let native = RecoveryFaultNative(); native.publicDisplay = true
+        var ui: NativeRecoveryTestUI!
+        try onMain {
+          let controller = IOSRecoveryViewController(testMode: mode, native: native,
+            committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+          controller.overrideUserInterfaceStyle = profile.style
+          if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
+          ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+        }
+        wait(for: [shown], timeout: 8)
+        NativePolishCapture.awaitEntryEndpoint(test: self)
+        try onMain {
+          try NativePolishCapture.record(id, profile: profile, controller: ui.controller, test: self)
+          ui.hide()
+        }
+        wait(for: [done], timeout: 8)
+      }
+    }
+  }
+
 
   func testPolishRoundFourRecoveryCopyAndGridStatus() throws {
     func assertNoInputTimer(_ view: UIView) throws {
