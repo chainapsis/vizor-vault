@@ -1820,6 +1820,7 @@ void main() {
         }
         await value.flush();
         await _pumpFrames(tester, count: 8);
+        ({ScrollPosition position, double offset})? timerScroll;
         if (scene == 'response' || scene == 'last-minute') {
           final matrix = find.byWidgetPredicate(
             (widget) =>
@@ -1830,6 +1831,10 @@ void main() {
           }
           expect(matrix, findsOneWidget);
           if (viewport.textScale > 1) {
+            final position = (tester.state<ScrollableState>(
+              find.byType(Scrollable).first,
+            )).position;
+            timerScroll = (position: position, offset: position.pixels);
             await tester.ensureVisible(
               find.byKey(const ValueKey('qr-time-left')),
             );
@@ -1874,6 +1879,10 @@ void main() {
         }
         if (scene == 'response' || scene == 'last-minute') {
           expect(find.textContaining('Closes in'), findsOneWidget);
+          if (timerScroll case final saved?) {
+            saved.position.jumpTo(saved.offset);
+            await _pumpFrames(tester);
+          }
         }
         if (scene == 'review') {
           expect(find.textContaining('Review closes in'), findsNothing);
