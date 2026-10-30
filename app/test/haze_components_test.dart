@@ -8,6 +8,8 @@ void main() {
     0: '0',
     1: '0.00000001',
     10: '0.0000001',
+    20000: '0.0002',
+    1250000: '0.0125',
     100000000: '1',
     100000010: '1.0000001',
     123456789: '1.23456789',
@@ -29,29 +31,35 @@ void main() {
     expect(() => splitZat(-1), throwsFormatException);
   });
 
-  testWidgets('amount spans render insignificant digits in a quieter colour', (
-    tester,
-  ) async {
-    late List<InlineSpan> spans;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) {
-            spans = hazeAmountSpans(context, 123450000);
-            return Text.rich(TextSpan(children: spans));
-          },
+  testWidgets('amount spans omit insignificant trailing zeros', (tester) async {
+    const displayed = <int, String>{
+      0: '0',
+      20000: '0.0002',
+      1250000: '0.0125',
+      100000000: '1',
+    };
+    for (final MapEntry(key: amount, value: expected) in displayed.entries) {
+      late List<InlineSpan> spans;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) {
+              spans = hazeAmountSpans(context, amount);
+              return Text.rich(TextSpan(children: spans));
+            },
+          ),
         ),
-      ),
-    );
+      );
 
-    expect(spans, hasLength(3));
-    expect(
-      spans.map((span) => span.toPlainText()).join(),
-      '1.23450000\u00a0ZEC',
-    );
-    expect(spans[0].toPlainText(), '1.2345');
-    expect(spans[1].toPlainText(), '0000');
-    expect((spans[1] as TextSpan).style?.color, isNotNull);
-    expect(find.text('1.23450000\u00a0ZEC'), findsOneWidget);
+      expect(spans, hasLength(2), reason: '$amount zat');
+      expect(
+        spans.map((span) => span.toPlainText()).join(),
+        '$expected\u00a0ZEC',
+        reason: '$amount zat',
+      );
+      expect(spans[0].toPlainText(), expected, reason: '$amount zat');
+      expect(spans[1].toPlainText(), '\u00a0ZEC', reason: '$amount zat');
+      expect(find.text('$expected\u00a0ZEC'), findsOneWidget);
+    }
   });
 }

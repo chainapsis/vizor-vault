@@ -644,7 +644,7 @@ class HazeStatusBlock extends StatelessWidget {
   return (significant: full.substring(0, end), trailing: full.substring(end));
 }
 
-/// Exact eight-digit amount spans with quieter trailing zeros and an optional unit.
+/// Exact amount spans without insignificant trailing zeros and with an optional unit.
 List<InlineSpan> hazeAmountSpans(
   BuildContext context,
   int amount, {
@@ -655,11 +655,6 @@ List<InlineSpan> hazeAmountSpans(
   final parts = splitZat(amount);
   return [
     TextSpan(text: '$sign${parts.significant}'),
-    if (parts.trailing.isNotEmpty)
-      TextSpan(
-        text: parts.trailing,
-        style: TextStyle(color: context.insignificantZero),
-      ),
     if (unit) TextSpan(text: ScreenCopy.zecNonBreakingSuffix, style: unitStyle),
   ];
 }
