@@ -27,6 +27,11 @@ class RecoveryInstrumentation : Instrumentation() {
     private var realKeystoreProbe = false
     private var polishProfile: String? = null
     private var polishCredential = false
+    private var polishNativeEntryOnly = false
+    private var polishNativeFollowup = false
+    private var polishNativeCorrections = false
+    private var polishNativeCoverOnly = false
+    private var polishCaptureIds: Set<String>? = null
     private var polishChangedWords = false
     private var polishAppearance: AppAppearance.Theme? = null
     private var retirementAuthPath = false
@@ -82,6 +87,14 @@ class RecoveryInstrumentation : Instrumentation() {
         val lane = arguments?.getString("lane")
         if (lane == "polish-catalog" || lane == "polish-credential") {
             polishCredential = lane == "polish-credential"
+            polishNativeEntryOnly = arguments.getString("polishNativeEntryOnly") == "true"
+            polishNativeCorrections = arguments.getString("polishNativeFollowup") == "compact-corrections"
+            polishNativeCoverOnly = arguments.getString("polishNativeFollowup") == "cover"
+            polishNativeFollowup = arguments.getString("polishNativeFollowup") == "true" || polishNativeCorrections || polishNativeCoverOnly
+            polishCaptureIds = arguments.getString("polishCaptureIds")?.split(',')?.toSet()
+            check(polishCaptureIds == null || polishNativeFollowup)
+            check(!polishNativeFollowup || (!polishCredential && !polishNativeEntryOnly && !arguments.containsKey("polishAppearance")))
+            check(!polishNativeEntryOnly || !polishCredential)
             if (arguments.containsKey("polishAppearance")) {
                 polishAppearance = checkNotNull(AppAppearance.Theme.parse(arguments.getString("polishAppearance")))
                 check(!polishCredential && arguments.getString("polishChangedWords") != "true")
@@ -2116,6 +2129,7 @@ class RecoveryInstrumentation : Instrumentation() {
      * capturing any non-public generated base or wallet words. */
     private class PublicDiceRecoveryNative(
         private val discontinuousFirstAppend: Boolean = false,
+        private val biasedPublicFixture: Boolean = false,
     ) : RecoveryNative {
         private val words = dictionaryWords()
         private val token = ByteArray(32) { 0x5a }
@@ -2150,6 +2164,7 @@ class RecoveryInstrumentation : Instrumentation() {
         override fun diceFinish(token: ByteArray): Int {
             check(owned && token.contentEquals(this.token))
             if (rolls.size < 50) return 17
+            if (biasedPublicFixture) return 18
             check(rolls.joinToString("") == PUBLIC_DICE_ROLLS)
             mixed = true
             return 0
@@ -7442,11 +7457,28 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
         val directory = java.io.File(activity.filesDir, "polish-catalog").apply { mkdirs() }
         val metrics = JSONArray()
+        val serif = activity.assets.open("flutter_assets/assets/fonts/YoungSerif-Regular.ttf").use { it.readBytes() }
+        val serifHash = java.security.MessageDigest.getInstance("SHA-256").digest(serif).joinToString("") { "%02x".format(it) }
+        check(serif.size == 106608 && serifHash == "42bb2602364b28569fdce5eeb6ab3d81cf8090ba81b211f1229ed69f33155523")
         fun record(id: String) {
+            if (polishCaptureIds?.let { id !in it } == true) return
+            if (polishNativeCorrections && id !in setOf("create-words", "create-confirm", "create-confirm-partial",
+                    "dice-base-words", "dice-entry", "dice-before-minimum", "dice-minimum", "dice-biased", "dice-final-words",
+                    "restore-entry", "restore-checksum-error", "restore-review", "restore-keep-current", "privacy-cover")) return
+            if (polishNativeFollowup && id !in setOf("create-words", "create-confirm", "create-confirm-partial", "create-save",
+                    "dice-base-words", "dice-entry", "dice-before-minimum", "dice-minimum", "dice-biased", "dice-final-words",
+                    "restore-entry", "restore-checksum-error", "restore-review", "restore-keep-current", "restore-keep-current-suggestions", "restore-protecting",
+                    "phrase-unlock", "recovery-words", "remove-native-confirmation", "remove-native-acknowledged",
+                    "remove-native-pending", "passphrase-empty-error", "privacy-cover")) return
             if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "dice-base-words", "recovery-words")) return
             if (polishAppearance != null && id !in setOf("restore-entry", "restore-invalid", "passphrase-entry", "recovery-words", "remove-native-confirmation")) return
             stage = "native catalog $profile $id"
             waitForIdleSync()
+            await {
+                descendants(activity.window.decorView).filter {
+                    it is AndroidRecoveryOverlay || it is AndroidPassphraseOverlay || it is AndroidPhraseOverlay || it is AndroidRetirementOverlay
+                }.all { (it as ViewGroup).getChildAt(0)?.alpha == 1f }
+            }
             Thread.sleep(100)
             mainNow {
                 val view = activity.window.decorView
@@ -7528,6 +7560,15 @@ class RecoveryInstrumentation : Instrumentation() {
                 val density = activity.resources.displayMetrics.density.toDouble()
                 val insets = view.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.systemBars())
                 val headers = JSONArray()
+                val chips = JSONArray()
+                listOf(R.id.vault_native_recovery_keep_word, R.id.vault_native_recovery_suggestion_0,
+                    R.id.vault_native_recovery_suggestion_1, R.id.vault_native_recovery_suggestion_2,
+                    R.id.vault_native_recovery_suggestion_3, R.id.vault_native_recovery_suggestion_4).forEachIndexed { ordinal, resource ->
+                    descendants(view).filterIsInstance<Button>().singleOrNull { it.id == resource && it.isShown }?.let { chip ->
+                        chips.put(JSONObject().put("role", if (ordinal == 0) "keep-current" else "suggestion-$ordinal")
+                            .put("width_px", chip.width).put("height_px", chip.height).put("font_px", chip.textSize.toDouble()))
+                    }
+                }
                 descendants(view).filterIsInstance<TextView>().filter { it.isAccessibilityHeading }.forEach { title ->
                     check(title.autoSizeTextType == TextView.AUTO_SIZE_TEXT_TYPE_NONE)
                     val layout = title.layout
@@ -7547,6 +7588,8 @@ class RecoveryInstrumentation : Instrumentation() {
                     .put("scroll_content_height", (scroll?.getChildAt(0)?.height ?: 0) / density)
                     .put("scroll_viewport_height", (scroll?.height ?: 0) / density)
                     .put("segments", pages).put("keyboard_included", false).put("public_fixture_only", true)
+                    .put("young_serif_asset_sha256", serifHash).put("young_serif_asset_bytes", serif.size)
+                    .put("chip_geometry", chips)
                     .put("header_geometry", headers))
             }
         }
@@ -7555,7 +7598,17 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { recovery()?.close() }
             await { recovery() == null && !activity.nativeVault.isBusy }
         }
-        if (polishAppearance == null) {
+        if (polishNativeCoverOnly) {
+            mainNow { MainActivity::class.java.getDeclaredMethod("coverReviewDisplay").apply { isAccessible = true }.invoke(activity) }
+            record("privacy-cover")
+            java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
+            report.putString("polishCatalogDirectory", directory.absolutePath)
+            report.putBoolean("publicFixtureOnly", true)
+            report.putBoolean("osAuthenticationEstablished", false)
+            finish(Activity.RESULT_OK, report)
+            return
+        }
+        if (polishAppearance == null && !polishNativeEntryOnly) {
             stage = "public native create screenshots"
             mainNow {
                 val direct = DirectRecoveryNative { false }
@@ -7572,8 +7625,12 @@ class RecoveryInstrumentation : Instrumentation() {
             await { recovery() != null && descendants(recovery()!!).filterIsInstance<TextView>()
                 .any { it.text.toString().startsWith("Enter word ") } }
             record("create-confirm")
-            if (polishChangedWords) {
-                repeat(3) { enterWord(activity, "abandon") }
+            if (polishChangedWords || polishNativeFollowup) {
+                if (polishNativeFollowup) {
+                    enterWord(activity, "abandon")
+                    record("create-confirm-partial")
+                }
+                repeat(if (polishNativeFollowup) 2 else 3) { enterWord(activity, "abandon") }
                 await { descendants(recovery()!!).filterIsInstance<TextView>().any { it.text.toString() == "Backup confirmed" } }
                 mainNow {
                     val labels = descendants(recovery()!!).filterIsInstance<Button>().map { it.text.toString() }.toList()
@@ -7582,10 +7639,34 @@ class RecoveryInstrumentation : Instrumentation() {
                 record("create-save")
             }
             closeRecovery()
-            if (polishChangedWords) {
+            if (polishChangedWords || polishNativeFollowup) {
                 mainNow { activity.recoveryNativeOverride = PublicDiceRecoveryNative(); activity.beginCreateDice() }
                 await { recovery() != null }
                 record("dice-base-words")
+                if (polishNativeFollowup) {
+                    click(activity, R.id.vault_native_recovery_primary)
+                    record("dice-entry")
+                    fun roll(face: Int) = mainNow {
+                        descendants(recovery()!!).filterIsInstance<Button>().single {
+                            it.id == R.id.vault_native_recovery_dice_face && it.text.toString() == face.toString()
+                        }.performClick()
+                    }
+                    PublicDiceRecoveryNative.PUBLIC_DICE_ROLLS.dropLast(1).forEach { roll(it.digitToInt()) }
+                    mainNow { check(!recovery()!!.findViewById<Button>(R.id.vault_native_recovery_dice_finish).isEnabled) }
+                    record("dice-before-minimum")
+                    roll(PublicDiceRecoveryNative.PUBLIC_DICE_ROLLS.last().digitToInt())
+                    mainNow { check(recovery()!!.findViewById<Button>(R.id.vault_native_recovery_dice_finish).isEnabled) }
+                    record("dice-minimum")
+                    click(activity, R.id.vault_native_recovery_dice_finish)
+                    record("dice-final-words")
+                    closeRecovery()
+                    mainNow { activity.recoveryNativeOverride = PublicDiceRecoveryNative(biasedPublicFixture = true); activity.beginCreateDice() }
+                    await { recovery() != null }
+                    click(activity, R.id.vault_native_recovery_primary)
+                    repeat(50) { roll(1) }
+                    click(activity, R.id.vault_native_recovery_dice_finish)
+                    record("dice-biased")
+                }
                 closeRecovery()
             }
         }
@@ -7599,21 +7680,38 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         record("restore-invalid")
         repeat(3) { enterWord(activity, "abandon") }; record("restore-partial")
+        if (polishNativeEntryOnly) {
+            mainNow { recoveryWordInput(recovery()!!).setText("cab") }
+            record("restore-prefix-multiple")
+            mainNow { recoveryWordInput(recovery()!!).setText("abando") }
+            record("restore-prefix-unique")
+            mainNow { recoveryWordInput(recovery()!!).setText("") }
+        }
         repeat(21) { enterWord(activity, "abandon") }
         click(activity, R.id.vault_native_recovery_primary); record("restore-checksum-error")
         mainNow { descendants(recovery()!!).filterIsInstance<NativeSecretWordCell>().last().performClick() }
         enterWord(activity, "art"); record("restore-review")
+        if (polishNativeFollowup) {
+            mainNow { descendants(recovery()!!).filterIsInstance<NativeSecretWordCell>().first().performClick() }
+            record("restore-keep-current")
+            mainNow { recoveryWordInput(recovery()!!).setText("ab") }
+            record("restore-keep-current-suggestions")
+            click(activity, R.id.vault_native_recovery_keep_word)
+        }
         click(activity, R.id.vault_native_recovery_primary); record("restore-protecting")
         allow(activity)
         await { activity.recoveryResult != null && recovery() == null && !activity.nativeVault.isBusy }
         activity.recoveryResult!!.getOrThrow()
-        var phraseDone: Result<Unit>? = null
-        mainNow { activity.presentPhrase("98".repeat(32)) { phraseDone = it } }
-        allow(activity)
-        await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
-        record("recovery-words")
-        click(activity, R.id.vault_native_phrase_done); await { phraseDone != null }
-        phraseDone!!.getOrThrow()
+        if (!polishNativeEntryOnly) {
+            var phraseDone: Result<Unit>? = null
+            mainNow { activity.presentPhrase("98".repeat(32)) { phraseDone = it } }
+            if (polishNativeFollowup) record("phrase-unlock")
+            allow(activity)
+            await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
+            record("recovery-words")
+            click(activity, R.id.vault_native_phrase_done); await { phraseDone != null }
+            phraseDone!!.getOrThrow()
+        }
         if (!polishChangedWords) {
             var passDone: Result<Unit>? = null
             mainNow { activity.presentPassphrase("97".repeat(32)) { passDone = it } }
@@ -7637,19 +7735,43 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
                 if (masked) record("passphrase-masked")
             }
+            if (polishNativeEntryOnly || polishNativeFollowup) {
+                mainNow {
+                    val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
+                    passphraseInputs(overlay).forEach { it.editableText.clear() }
+                    overlay.findViewById<Button>(R.id.vault_native_passphrase_open).performClick()
+                }
+                record("passphrase-empty-error")
+            }
             mainNow { descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single().close() }
             await { passDone != null }
         }
-        if (polishAppearance != null) {
+        if (polishAppearance != null || polishNativeFollowup) {
             await { !activity.nativeVault.isBusy && !AndroidVaultStorageGate.process.hasForeignOwner(null) &&
                 !AndroidVaultStorageGate.process.removalPending }
             var retirementDone: Result<VaultRetirementOutcome>? = null
             mainNow { activity.presentRetirement("96".repeat(32)) { retirementDone = it } }
             await { descendants(activity.window.decorView).any { it is AndroidRetirementOverlay } }
             record("remove-native-confirmation")
+            if (polishNativeFollowup) {
+                mainNow { descendants(activity.window.decorView).filterIsInstance<android.widget.CheckBox>().single().isChecked = true }
+                record("remove-native-acknowledged")
+                click(activity, R.id.vault_native_retirement_confirm)
+                record("remove-native-pending")
+                deny(activity)
+                await { descendants(activity.window.decorView).filterIsInstance<AndroidRetirementOverlay>().singleOrNull()?.let { overlay ->
+                    overlay.findViewById<android.widget.ImageButton>(R.id.vault_native_retirement_keep).isEnabled
+                } == true }
+            }
             click(activity, R.id.vault_native_retirement_keep)
             await { retirementDone != null && descendants(activity.window.decorView).none { it is AndroidRetirementOverlay } }
             check(retirementDone!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
+        }
+        if (polishNativeEntryOnly || polishNativeFollowup) {
+            mainNow {
+                MainActivity::class.java.getDeclaredMethod("coverReviewDisplay").apply { isAccessible = true }.invoke(activity)
+            }
+            record("privacy-cover")
         }
         java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
         report.putString("polishCatalogDirectory", directory.absolutePath)
