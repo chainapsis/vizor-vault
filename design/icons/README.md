@@ -24,6 +24,8 @@ the source's binary white/black masks with ordered Boolean path operations
 before merging each icon into one nonzero fill path. It rejects other mask
 paints instead of silently dropping them. The original filled silhouettes,
 cutouts, overlays and rounded line ends remain vector geometry.
+See the [picosvg documentation](https://github.com/googlefonts/picosvg) for
+its supported geometry operations and mask limitation.
 
 Android requires a base fill color in XML; opaque black is a template only.
 Native callers must tint it with the existing state color. iOS template
