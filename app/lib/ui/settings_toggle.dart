@@ -98,11 +98,15 @@ class _HazeSettingsToggleState extends State<HazeSettingsToggle> {
                     key: const ValueKey('settings-toggle-track'),
                     decoration: BoxDecoration(
                       color: widget.value
-                          ? scheme.primary
+                          ? context.seal
                           : context.raisedSurface,
                       borderRadius: BorderRadius.circular(HazeRadii.pill),
                       border: Border.all(
-                        color: _showFocus ? scheme.onSurface : scheme.outline,
+                        color: _showFocus
+                            ? scheme.onSurface
+                            : widget.value
+                            ? context.seal
+                            : scheme.outline,
                         width: _showFocus
                             ? HazeToggleSizing.focusBorder
                             : HazeToggleSizing.border,
@@ -164,8 +168,14 @@ class HazeSettingsToggleTile extends StatelessWidget {
       internalAddSemanticForOnTap: false,
       title: title,
       subtitle: subtitle,
-      titleTextStyle: Theme.of(context).textTheme.bodyLarge,
-      subtitleTextStyle: Theme.of(context).textTheme.bodyMedium,
+      titleTextStyle: Theme.of(context).textTheme.bodyLarge?.copyWith(
+        color: Theme.of(context).colorScheme.onSurface,
+        fontSize: 16,
+        height: 22 / 16,
+        fontWeight: FontWeight.w400,
+      ),
+      subtitleTextStyle: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: context.secondaryText),
       onTap: onChanged == null ? null : () => onChanged!(!value),
       trailing: ExcludeFocus(
         child: HazeSettingsToggle(value: value, onChanged: onChanged),

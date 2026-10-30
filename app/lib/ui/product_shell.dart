@@ -908,6 +908,7 @@ class HomeScreen extends StatelessWidget {
                 key: const ValueKey('home-primary-action-dock'),
                 child: HazeButton(
                   label: ShellCopy.scanRequest,
+                  icon: Icons.qr_code_scanner_rounded,
                   semanticsIdentifier: VaultSemanticIds.actionScanRequest,
                   onPressed: controller.busy || !controller.hasViewingContext
                       ? null
@@ -1088,13 +1089,26 @@ class _HomeHero extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  signerNetworkState.signerNetworkLabel,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: kSignerNetwork == 'testnet'
-                        ? const Color(0xFFFFD595)
-                        : const Color(0xFFC2C3C3),
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.shield_outlined,
+                      size: 16,
+                      color: kSignerNetwork == 'testnet'
+                          ? const Color(0xFFFFD595)
+                          : const Color(0xFFC2C3C3),
+                    ),
+                    const SizedBox(width: HazeSpacing.xs),
+                    Text(
+                      signerNetworkState.signerNetworkLabel,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: kSignerNetwork == 'testnet'
+                            ? const Color(0xFFFFD595)
+                            : const Color(0xFFC2C3C3),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 48),
                 Text(
@@ -1408,7 +1422,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         identifier: VaultSemanticIds.settingsQrAutoClose,
         child: HazeSettingsToggleTile(
           key: const ValueKey('qr-auto-close-switch'),
-          title: Text(title, style: Theme.of(context).textTheme.bodyMedium),
+          title: const Text(title),
           subtitle: Text(
             description,
             style: Theme.of(context).textTheme.bodySmall,

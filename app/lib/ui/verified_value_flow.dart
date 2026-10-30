@@ -304,6 +304,7 @@ class VerifiedValueFlow extends StatelessWidget {
             ),
           HazeDetailsRow(
             label: ScreenCopy.transactionDetails,
+            leading: const Icon(Icons.format_list_bulleted_rounded),
             semanticsIdentifier: detailsSemanticsIdentifier,
             child:
                 detailsContent ??

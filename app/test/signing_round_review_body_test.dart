@@ -82,6 +82,7 @@ void main() {
       contains('spending from 0.01 ZEC'),
     );
     expect(find.text('Transaction details'), findsOneWidget);
+    expect(find.byIcon(Icons.format_list_bulleted_rounded), findsOneWidget);
     await tester.ensureVisible(
       vaultControl(VaultSemanticIds.reviewTransactionDetails),
     );

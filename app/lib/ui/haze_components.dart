@@ -79,8 +79,7 @@ class HazeCloseButton extends StatelessWidget {
               minimumSize: const Size.square(44),
               maximumSize: const Size.square(44),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              backgroundColor: Theme.of(context).colorScheme.surface,
-              side: BorderSide(color: Theme.of(context).dividerColor),
+              backgroundColor: Colors.transparent,
             ),
           ),
         ),
@@ -305,13 +304,27 @@ class HazeFactRow extends StatelessWidget {
       final stacked = stacks(context, bounds.maxWidth);
       final labelWidget =
           labelChild ??
-          Text(_keepAccountOrdinalTogether(label), style: labelStyle);
+          Text(
+            _keepAccountOrdinalTogether(label),
+            style:
+                labelStyle ??
+                Theme.of(context).textTheme.bodyLarge?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurface,
+                  height: 22 / 16,
+                ),
+          );
       final valueWidget =
           valueChild ??
           Text(
             _keepAccountOrdinalTogether(value!),
             textAlign: stacked ? TextAlign.start : TextAlign.end,
-            style: valueStyle ?? Theme.of(context).textTheme.labelLarge,
+            style:
+                valueStyle ??
+                Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: context.secondaryText,
+                  fontSize: 15,
+                  height: 22 / 15,
+                ),
           );
       final row = MergeSemantics(
         child: stacked

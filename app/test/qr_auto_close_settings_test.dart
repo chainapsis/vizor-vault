@@ -178,7 +178,9 @@ void main() {
           expect(
             (track.decoration as BoxDecoration).color,
             enabled
-                ? theme.colorScheme.primary
+                ? (viewport.brightness == Brightness.dark
+                      ? AppColors.darkSeal
+                      : AppColors.accent)
                 : theme.colorScheme.surfaceContainerHighest,
           );
         } else {

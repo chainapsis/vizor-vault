@@ -243,14 +243,35 @@ void main() {
         if (scene == 'home' || scene == 'restored-home') {
           expect(find.text('Viewing access'), findsNothing);
           expect(find.byType(HazeZcashSeal), findsNothing);
+          expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+          expect(find.byIcon(Icons.qr_code_scanner_rounded), findsOneWidget);
         }
         if (scene == 'home' && viewport.textScale == 1) {
-          expect(find.byType(HazeHorizonBand), findsOneWidget);
-          final art = tester.getRect(find.byType(HazeHorizonBand));
+          final artFinder = find.byWidgetPredicate(
+            (widget) =>
+                widget is Image &&
+                widget.image ==
+                    const AssetImage('assets/artwork/home-ink.webp'),
+          );
+          expect(artFinder, findsOneWidget);
+          final art = tester.getRect(artFinder);
           final scan = tester.getRect(
             vaultControl(VaultSemanticIds.actionScanRequest),
           );
           expect(art.bottom, lessThanOrEqualTo(scan.top));
+        }
+        if (scene == 'removal') {
+          expect(find.byIcon(Icons.description_outlined), findsOneWidget);
+          expect(find.byIcon(Icons.warning_amber_outlined), findsOneWidget);
+          expect(
+            tester
+                .widget<Text>(
+                  find.text('Words may be exposed? Move your funds first'),
+                )
+                .style!
+                .fontWeight,
+            FontWeight.w500,
+          );
         }
         await captureDesignSurface(
           tester,

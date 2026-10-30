@@ -495,6 +495,9 @@ class SigningIntentReview extends StatelessWidget {
             label: voting == null
                 ? ScreenCopy.transactionDetails
                 : ScreenCopy.delegationDetails,
+            leading: voting == null
+                ? const Icon(Icons.format_list_bulleted_rounded)
+                : null,
             semanticsIdentifier: voting == null
                 ? VaultSemanticIds.reviewTransactionDetails
                 : VaultSemanticIds.reviewDelegationDetails,

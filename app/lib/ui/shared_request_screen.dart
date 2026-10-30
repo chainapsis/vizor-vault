@@ -677,6 +677,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                             .transactionDetails
                                                       : ScreenCopy
                                                             .delegationDetails,
+                                                  leading: votingRound == null
+                                                      ? const Icon(
+                                                          Icons
+                                                              .format_list_bulleted_rounded,
+                                                        )
+                                                      : null,
                                                   semanticsIdentifier:
                                                       votingRound == null
                                                       ? VaultSemanticIds

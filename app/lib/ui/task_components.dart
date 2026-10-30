@@ -20,12 +20,26 @@ class HazeButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.kind = HazeButtonKind.primary,
+    this.icon,
     this.semanticsIdentifier,
   });
   final String label;
   final VoidCallback? onPressed;
   final HazeButtonKind kind;
+  final IconData? icon;
   final String? semanticsIdentifier;
+
+  Widget _content() => Row(
+    mainAxisSize: MainAxisSize.min,
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      if (icon case final icon?) ...[
+        Icon(icon, size: 18),
+        const SizedBox(width: HazeSpacing.xs),
+      ],
+      Flexible(child: Text(label, textAlign: TextAlign.center)),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -35,11 +49,11 @@ class HazeButton extends StatelessWidget {
           minimumSize: const Size.fromHeight(HazeSizing.action),
         ),
         onPressed: onPressed,
-        child: Text(label, textAlign: TextAlign.center),
+        child: _content(),
       ),
       HazeButtonKind.primary => FilledButton(
         onPressed: onPressed,
-        child: Text(label, textAlign: TextAlign.center),
+        child: _content(),
       ),
       HazeButtonKind.destructive => FilledButton(
         style: FilledButton.styleFrom(
@@ -47,7 +61,7 @@ class HazeButton extends StatelessWidget {
           foregroundColor: Theme.of(context).colorScheme.onError,
         ),
         onPressed: onPressed,
-        child: Text(label, textAlign: TextAlign.center),
+        child: _content(),
       ),
     };
     return VaultIdentifiedSemantics(
@@ -267,10 +281,12 @@ class HazeDetailsRow extends StatelessWidget {
     super.key,
     required this.label,
     required this.child,
+    this.leading,
     this.semanticsIdentifier,
   });
   final String label;
   final Widget child;
+  final Widget? leading;
   final String? semanticsIdentifier;
 
   @override
@@ -291,6 +307,7 @@ class HazeDetailsRow extends StatelessWidget {
         )
       : HazeSettingsRow(
           label: label,
+          leading: leading,
           semanticsIdentifier: semanticsIdentifier,
           onTap: () =>
               showHazeDetailsSheet<void>(context, title: label, child: child),
@@ -452,6 +469,7 @@ class HazeSettingsRow extends StatelessWidget {
     this.onTap,
     this.destructive = false,
     this.showChevron,
+    this.leading,
     this.trailing,
     this.semanticsIdentifier,
   });
@@ -463,6 +481,7 @@ class HazeSettingsRow extends StatelessWidget {
   final List<String>? valueLayoutReferences;
   final VoidCallback? onTap;
   final bool destructive;
+  final Widget? leading;
   final Widget? trailing;
   final String? semanticsIdentifier;
 
@@ -492,14 +511,18 @@ class HazeSettingsRow extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, bounds) {
               final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+              final navigation = showChevron ?? (onTap != null);
               final labelText = Text(
                 label,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                   color: destructive
                       ? context.plumForeground
                       : onTap == null && showChevron == false
                       ? context.secondaryText
-                      : null,
+                      : Theme.of(context).colorScheme.onSurface,
+                  fontSize: 16,
+                  height: 22 / 16,
+                  fontWeight: navigation ? FontWeight.w500 : FontWeight.w400,
                 ),
               );
               return Row(
@@ -507,6 +530,16 @@ class HazeSettingsRow extends StatelessWidget {
                     ? CrossAxisAlignment.start
                     : CrossAxisAlignment.center,
                 children: [
+                  if (leading case final leading?) ...[
+                    IconTheme(
+                      data: IconThemeData(
+                        size: 18,
+                        color: context.secondaryText,
+                      ),
+                      child: leading,
+                    ),
+                    const SizedBox(width: HazeSpacing.sm),
+                  ],
                   Expanded(
                     child: stacked && value != null
                         ? Column(
@@ -516,7 +549,10 @@ class HazeSettingsRow extends StatelessWidget {
                               const SizedBox(height: HazeSpacing.xxs),
                               Align(
                                 alignment: AlignmentDirectional.centerEnd,
-                                child: _value(context),
+                                child: _value(
+                                  context,
+                                  style: _valueStyle(context),
+                                ),
                               ),
                             ],
                           )
@@ -525,10 +561,7 @@ class HazeSettingsRow extends StatelessWidget {
                   if (!stacked && value != null) ...[
                     const SizedBox(width: HazeSpacing.sm),
                     Expanded(
-                      child: _value(
-                        context,
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
+                      child: _value(context, style: _valueStyle(context)),
                     ),
                   ],
                   if (trailing != null) ...[
@@ -570,6 +603,14 @@ class HazeSettingsRow extends StatelessWidget {
       ),
     ),
   );
+
+  TextStyle? _valueStyle(BuildContext context) =>
+      Theme.of(context).textTheme.bodyMedium?.copyWith(
+        color: context.secondaryText,
+        fontSize: 15,
+        height: 22 / 15,
+        fontWeight: FontWeight.w400,
+      );
 
   Widget _value(BuildContext context, {TextStyle? style}) {
     final text = Text(value!, textAlign: TextAlign.end, style: style);

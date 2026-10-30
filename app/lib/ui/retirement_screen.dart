@@ -113,10 +113,26 @@ class _RetirementScreenState extends State<RetirementScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Text(ScreenCopy.confirmRecoveryWordsFirst),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.description_outlined,
+                                size: 18,
+                                color: context.secondaryText,
+                              ),
+                              const SizedBox(width: 12),
+                              const Expanded(
+                                child: Text(
+                                  ScreenCopy.confirmRecoveryWordsFirst,
+                                ),
+                              ),
+                            ],
+                          ),
                           const Divider(height: 24),
                           HazeSettingsRow(
                             label: ScreenCopy.exposedWordsMoveFunds,
+                            leading: const Icon(Icons.warning_amber_outlined),
                             semanticsIdentifier:
                                 VaultSemanticIds.recoveryExposure,
                             onTap: controller.canOpenRecoveryGuide

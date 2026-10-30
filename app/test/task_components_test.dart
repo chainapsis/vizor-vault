@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/qr_frame_player.dart';
+import 'package:vault/ui/settings_toggle.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
@@ -12,6 +13,78 @@ import 'support/design_capture.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+
+  testWidgets('shared card rows use the approved type and color roles', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: Column(
+            children: [
+              const HazeFactRow(label: 'Account', value: 'Account 0'),
+              HazeSettingsRow(
+                label: 'Details',
+                value: 'Secure chip',
+                onTap: () {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final account = tester.widget<Text>(find.text('Account'));
+    final accountValue = tester.widget<Text>(find.text('Account\u00A00'));
+    final details = tester.widget<Text>(find.text('Details'));
+    final detailsValue = tester.widget<Text>(find.text('Secure chip'));
+    expect(account.style!.fontSize, 16);
+    expect(account.style!.color, AppColors.lightHeading);
+    expect(accountValue.style!.fontSize, 15);
+    expect(accountValue.style!.fontWeight, FontWeight.w400);
+    expect(accountValue.style!.color, AppColors.lightSecondary);
+    expect(details.style!.fontSize, 16);
+    expect(details.style!.fontWeight, FontWeight.w500);
+    expect(details.style!.color, AppColors.lightHeading);
+    expect(detailsValue.style!.fontSize, 15);
+    expect(detailsValue.style!.color, AppColors.lightSecondary);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('screen close is plain while selected toggles use crimson', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: Column(
+            children: [
+              HazeCloseButton(
+                onPressed: () {},
+                label: 'Close',
+                identifier: 'test.close',
+              ),
+              HazeSettingsToggle(value: true, onChanged: (_) {}),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final close = tester.widget<IconButton>(find.byType(IconButton));
+    expect(close.style?.backgroundColor?.resolve({}), Colors.transparent);
+    expect(close.style?.side?.resolve({}), isNull);
+    expect(tester.getSize(find.byType(IconButton)), const Size.square(44));
+    final track = tester.widget<DecoratedBox>(
+      find.byKey(const ValueKey('settings-toggle-track')),
+    );
+    final decoration = track.decoration as BoxDecoration;
+    expect(decoration.color, AppColors.accent);
+    expect(decoration.border!.top.color, AppColors.accent);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final brightness in Brightness.values) {
     testWidgets('$brightness plum destructive row keeps readable foreground', (
