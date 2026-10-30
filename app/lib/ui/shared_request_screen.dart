@@ -179,11 +179,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                 shape: BoxShape.circle,
                               ),
                               child: SizedBox.square(
-                                dimension: 48,
+                                dimension: 64,
                                 child: Center(
                                   child: VaultIcon(
                                     VaultGlyph.check,
-                                    size: 24,
+                                    size: 32,
                                     color: Color(0xFF141818),
                                   ),
                                 ),

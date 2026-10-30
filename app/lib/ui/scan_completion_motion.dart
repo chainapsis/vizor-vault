@@ -56,6 +56,10 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
     vsync: this,
     duration: const Duration(milliseconds: 160),
   )..addStatusListener(_checkStatus);
+  late final AnimationController _exit = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 160),
+  )..addStatusListener(_exitStatus);
   late final AnimationController _entry = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 220),
@@ -68,6 +72,7 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
   bool _background = false;
   bool _received = false, _ringComplete = false, _pulseComplete = false;
   bool _verified = false, _checkVisible = false, _showReview = false;
+  bool _exiting = false;
   bool _verifyingOverlay = false;
 
   bool get approvalReady =>
@@ -83,18 +88,22 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduced = HazeMotion.reduced(context);
-    if (reduced && !_reduced && _owner != null) {
+    final wasReduced = _reduced;
+    _reduced = HazeMotion.reduced(context);
+    if (_reduced && !wasReduced && _owner != null) {
       _pulse.stop();
       _check.stop();
       if (_ringComplete) _pulseComplete = true;
-      if (_showReview) _entry.value = 1;
-      if (_checkVisible && !_showReview) {
+      if (_exiting) {
+        _exit.stop();
+        _mountReview();
+      } else if (_showReview) {
+        _entry.value = 1;
+      } else if (_checkVisible) {
         _holdTimer?.cancel();
         _afterCheckPaint();
       }
     }
-    _reduced = reduced;
     _tryShowCheck();
   }
 
@@ -111,12 +120,13 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
     _verificationTimer = _holdTimer = null;
     _pulse.stop();
     _check.stop();
+    _exit.stop();
     _entry.stop();
-    _pulse.value = _check.value = _entry.value = 0;
+    _pulse.value = _check.value = _exit.value = _entry.value = 0;
     _owner = null;
     _verifiedIdentity = null;
     _received = _ringComplete = _pulseComplete = _verified = false;
-    _checkVisible = _showReview = _verifyingOverlay = false;
+    _checkVisible = _showReview = _exiting = _verifyingOverlay = false;
   }
 
   void _sync() {
@@ -227,6 +237,8 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
       if (!mounted ||
           epoch != _epoch ||
           _background ||
+          _reduced ||
+          _exiting ||
           !_checkVisible ||
           !_verified ||
           _showReview) {
@@ -239,7 +251,7 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
             !_background &&
             _verified &&
             widget.phase == RequestPhase.reviewing) {
-          setState(_releaseReview);
+          setState(_finishCheck);
         }
       });
     });
@@ -253,12 +265,34 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
           !_background &&
           _checkVisible &&
           _verified) {
-        setState(_releaseReview);
+        setState(_finishCheck);
       }
     });
   }
 
-  void _releaseReview() {
+  void _finishCheck() {
+    if (_showReview || _exiting) return;
+    if (_reduced) {
+      _mountReview();
+    } else {
+      _exiting = true;
+      _exit.forward(from: 0);
+    }
+  }
+
+  void _exitStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed &&
+        mounted &&
+        !_background &&
+        _exiting &&
+        _verified &&
+        widget.phase == RequestPhase.reviewing) {
+      setState(_mountReview);
+    }
+  }
+
+  void _mountReview() {
+    _exiting = false;
     _showReview = true;
     if (_reduced) {
       _entry.value = 1;
@@ -311,35 +345,36 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
     if (_owner == null && widget.phase != RequestPhase.verifying) {
       return widget.contentBuilder(true);
     }
-    if (!_showReview) return _scan();
-    return AnimatedBuilder(
-      animation: _entry,
-      child: widget.contentBuilder(approvalReady),
-      builder: (context, review) {
-        final incoming = Curves.easeOutCubic.transform(_entry.value);
-        final outgoing = (_entry.value * 220 / 160).clamp(0.0, 1.0);
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            ExcludeSemantics(
-              excluding: _entry.value == 0,
-              child: Transform.translate(
-                offset: Offset(0, 24 * (1 - incoming)),
-                child: Opacity(opacity: incoming, child: review),
-              ),
-            ),
-            if (outgoing < 1)
-              ExcludeSemantics(
-                child: IgnorePointer(
-                  child: Transform.scale(
-                    scale: 1 - .03 * outgoing,
-                    child: Opacity(opacity: 1 - outgoing, child: _scan()),
+    return ColoredBox(
+      key: const ValueKey('scan-completion-ground'),
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: AnimatedBuilder(
+        animation: Listenable.merge([_exit, _entry]),
+        child: _showReview ? widget.contentBuilder(approvalReady) : null,
+        builder: (context, review) {
+          final incoming = Curves.easeOutCubic.transform(_entry.value);
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              // Keep this exact scan ancestry through hold and exit. Reparenting
+              // the completed ring would restart its own progress animation.
+              if (!_showReview)
+                Transform.scale(
+                  scale: 1 - .03 * _exit.value,
+                  child: Opacity(opacity: 1 - _exit.value, child: _scan()),
+                ),
+              if (_showReview)
+                ExcludeSemantics(
+                  excluding: _entry.value == 0,
+                  child: Transform.translate(
+                    offset: Offset(0, 24 * (1 - incoming)),
+                    child: Opacity(opacity: incoming, child: review),
                   ),
                 ),
-              ),
-          ],
-        );
-      },
+            ],
+          );
+        },
+      ),
     );
   }
 
@@ -351,6 +386,7 @@ class RequestScanCompletionState extends State<RequestScanCompletion>
     _holdTimer?.cancel();
     _pulse.dispose();
     _check.dispose();
+    _exit.dispose();
     _entry.dispose();
     super.dispose();
   }

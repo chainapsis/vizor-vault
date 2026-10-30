@@ -27,6 +27,8 @@ import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/passphrase_wallet_badge.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
+import 'package:vault/ui/scan_progress_ring.dart';
+import 'package:vault/ui/scan_presentation_commit.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -502,7 +504,7 @@ Future<void> _reachReview(
 
 Future<void> _finishScanCompletion(WidgetTester tester) async {
   // Advance real painted frames through the ring, pulse, check hold and entry.
-  for (var frame = 0; frame < 26; frame++) {
+  for (var frame = 0; frame < 30; frame++) {
     await tester.pump(const Duration(milliseconds: 50));
   }
   await _pumpFrames(tester);
@@ -754,6 +756,10 @@ void main() {
     testWidgets(
       'verified scan waits for painted completion before review: reduced=$reduced initialVerifying=$initialVerifying',
       (tester) async {
+        tester.platformDispatcher.platformBrightnessTestValue = initialVerifying
+            ? Brightness.dark
+            : Brightness.light;
+        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
         tester.platformDispatcher.accessibilityFeaturesTestValue =
             FakeAccessibilityFeatures(disableAnimations: reduced);
         addTearDown(
@@ -849,21 +855,101 @@ void main() {
         expect(impacts.map((call) => call.arguments), [
           'HapticFeedbackType.lightImpact',
         ]);
+        final check = find.byKey(const ValueKey('scan-verification-check'));
+        expect(tester.getSize(check), const Size(64, 64));
+        expect(
+          tester
+              .widget<VaultIcon>(
+                find.descendant(
+                  of: check,
+                  matching: find.byWidgetPredicate(
+                    (widget) =>
+                        widget is VaultIcon && widget.glyph == VaultGlyph.check,
+                  ),
+                ),
+              )
+              .size,
+          32,
+        );
+        final ground = find.byKey(const ValueKey('scan-completion-ground'));
+        expect(
+          tester.widget<ColoredBox>(ground).color,
+          initialVerifying ? AppColors.darkGround : AppColors.lightGround,
+        );
+        expect(
+          tester.getSize(ground),
+          tester.view.physicalSize / tester.view.devicePixelRatio,
+        );
         if (!reduced) {
+          final ring = find.byType(ScanProgressRing);
+          final completedState = tester.state(ring);
+          void expectClosedScan() {
+            expect(tester.state(ring), same(completedState));
+            final painter =
+                tester
+                        .widget<CustomPaint>(
+                          find.byKey(
+                            const ValueKey('shared-scan-progress-ring'),
+                          ),
+                        )
+                        .painter!
+                    as ScanProgressPainter;
+            expect(painter.progress, 1);
+            expect(find.byType(ScanPresentationCommit), findsNothing);
+            expect(find.byType(SlideToApprove), findsNothing);
+            expect(confirmations, 0);
+          }
+
           // The first-mounted-ready case also delays the check's final paint.
           await tester.pump(
             Duration(milliseconds: initialVerifying ? 460 : 180),
           );
-          expect(find.byType(SlideToApprove), findsNothing);
+          expectClosedScan();
           await tester.pump(const Duration(milliseconds: 299));
-          expect(find.byType(SlideToApprove), findsNothing);
+          expectClosedScan();
           await tester.pump(const Duration(milliseconds: 1));
+          await tester.pump();
+          expectClosedScan();
+          // The same completed ring remains painted throughout the exit;
+          // the incoming review/title has not been built under it.
+          await tester.pump(const Duration(milliseconds: 80));
+          expectClosedScan();
+          await tester.pump(const Duration(milliseconds: 79));
+          expectClosedScan();
+          // Wait for the completed paint at the duration boundary, rather than
+          // treating a millisecond endpoint as a rendered-frame receipt.
+          for (
+            var frame = 0;
+            frame < 3 && ring.evaluate().isNotEmpty;
+            frame++
+          ) {
+            await tester.pump(const Duration(milliseconds: 1));
+            if (ring.evaluate().isNotEmpty) expectClosedScan();
+          }
+          expect(ring, findsNothing);
+          expect(find.byType(ScanPresentationCommit), findsOneWidget);
+          expect(
+            tester
+                .widget<ScanPresentationCommit>(
+                  find.byType(ScanPresentationCommit),
+                )
+                .binding,
+            isNull,
+          );
           expect(
             tester.widget<SlideToApprove>(find.byType(SlideToApprove)).enabled,
             isFalse,
           );
           expect(confirmations, 0);
           await tester.pump(const Duration(milliseconds: 200));
+          expect(
+            tester
+                .widget<ScanPresentationCommit>(
+                  find.byType(ScanPresentationCommit),
+                )
+                .binding,
+            isNull,
+          );
           expect(confirmations, 0);
         }
         await _finishScanCompletion(tester);
@@ -902,13 +988,47 @@ void main() {
           null,
         ),
       );
-      for (final exit in ['cancel', 'failure', 'inactive']) {
+      for (final (exit, duringExit) in [
+        ('cancel', false),
+        ('failure', false),
+        ('inactive', false),
+        ('cancel', true),
+        ('failure', true),
+        ('inactive', true),
+      ]) {
+        impacts = 0;
         final value = rig();
         await value.controller.start();
         await _mountScreen(tester, value);
         await value.scanReady();
         await value.flush();
         await _pumpFrames(tester);
+        if (duringExit) {
+          await value.reviewReady();
+          await value.flush();
+          for (
+            var frame = 0;
+            frame < 40 &&
+                find
+                    .byKey(const ValueKey('scan-verification-check'))
+                    .evaluate()
+                    .isEmpty;
+            frame++
+          ) {
+            await tester.pump(const Duration(milliseconds: 20));
+          }
+          expect(
+            find.byKey(const ValueKey('scan-verification-check')),
+            findsOneWidget,
+          );
+          await tester.pump(const Duration(milliseconds: 180));
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 80));
+          expect(find.byType(ScanProgressRing), findsOneWidget);
+          expect(find.byType(ScanPresentationCommit), findsNothing);
+          expect(impacts, 1);
+        }
         if (exit == 'inactive') {
           binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
           value.controller.onLifecycle(AppLifecycleState.inactive);
@@ -922,7 +1042,7 @@ void main() {
           await closing;
         }
         await _finishScanCompletion(tester);
-        expect(impacts, 0);
+        expect(impacts, duringExit ? 1 : 0);
         expect(
           find.byKey(const ValueKey('scan-verification-check')),
           findsNothing,
