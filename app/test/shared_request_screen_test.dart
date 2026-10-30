@@ -36,6 +36,11 @@ const _handle =
     'efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef';
 const _display =
     '1212121212121212121212121212121212121212121212121212121212121212';
+const _vault2064Capture = bool.fromEnvironment(
+  'VAULT2064_SEND_DETAILS_CAPTURE',
+);
+const _vault2064ProductRevision =
+    'a3ffb3fb2239a27dce01fa01decf99ae8f80a26b';
 
 final _review = jsonDecode(
   File('test/fixtures/spend_v2_review.json').readAsStringSync(),
@@ -249,6 +254,7 @@ final class _ScreenRig {
     this.failResponseFrame = false,
     this.responseFrameFailure,
     this.accountName = AccountDisplayName.defaultAccount0,
+    this.captureOverlay = false,
     Duration Function()? now,
     Map<String, dynamic>? nativeReview,
   }) : nativeReview = nativeReview ?? _review {
@@ -270,6 +276,7 @@ final class _ScreenRig {
   final bool failResponseFrame;
   final Object? responseFrameFailure;
   final AccountDisplayName accountName;
+  final bool captureOverlay;
   final Map<String, dynamic> nativeReview;
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -446,24 +453,27 @@ Future<void> _mountScreen(
   _ScreenRig rig, {
   Future<void> Function()? onOpenVaultSettings,
 }) async {
+  final screen = SharedRequestScreen(
+    controller: rig.controller,
+    accountName: rig.accountName,
+    onExit: rig.closeFromScreen,
+    cameraBuilder: rig.camera.build,
+    presentationService: rig.presentation,
+    onOpenVaultSettings: onOpenVaultSettings,
+  );
+  final app = MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: buildAppTheme(Brightness.light),
+    darkTheme: buildAppTheme(Brightness.dark),
+    themeMode: ThemeMode.system,
+    home: rig.captureOverlay
+        ? screen
+        : RepaintBoundary(key: rig.boundaryKey, child: screen),
+  );
   await tester.pumpWidget(
-    MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: buildAppTheme(Brightness.light),
-      darkTheme: buildAppTheme(Brightness.dark),
-      themeMode: ThemeMode.system,
-      home: RepaintBoundary(
-        key: rig.boundaryKey,
-        child: SharedRequestScreen(
-          controller: rig.controller,
-          accountName: rig.accountName,
-          onExit: rig.closeFromScreen,
-          cameraBuilder: rig.camera.build,
-          presentationService: rig.presentation,
-          onOpenVaultSettings: onOpenVaultSettings,
-        ),
-      ),
-    ),
+    rig.captureOverlay
+        ? RepaintBoundary(key: rig.boundaryKey, child: app)
+        : app,
   );
   await _pumpFrames(tester);
 }
@@ -575,6 +585,93 @@ Future<void> _captureRouteGuidance(
   await tester.pumpAndSettle();
 }
 
+Future<void> _captureVault2064SendDetails(
+  WidgetTester tester,
+  _ScreenRig rig,
+  CaptureViewport viewport,
+) async {
+  await _reachReview(tester, rig);
+  final review =
+      (rig.controller.review! as SharedSpendReviewReady).review.review;
+  await tester.ensureVisible(
+    vaultControl(VaultSemanticIds.reviewTransactionDetails),
+  );
+  await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
+  await tester.pumpAndSettle();
+
+  final sheet = find.byType(BottomSheet);
+  expect(sheet, findsOneWidget);
+  final verticalScroll = find.descendant(
+    of: sheet,
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is SingleChildScrollView &&
+          widget.scrollDirection == Axis.vertical,
+    ),
+  );
+  expect(verticalScroll, findsOneWidget);
+  final position = tester.state<ScrollableState>(
+    find.descendant(of: verticalScroll, matching: find.byType(Scrollable)),
+  ).position;
+  expect(
+    find.descendant(
+      of: sheet,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is HazeChunkedValue &&
+            widget.value == review.payments.single.address,
+      ),
+    ),
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(of: sheet, matching: find.text(ScreenCopy.offlineChainLimit)),
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(of: sheet, matching: find.text(ScreenCopy.technicalDetails)),
+    findsOneWidget,
+  );
+  expect(find.text(ScreenCopy.requestDigest), findsNothing);
+
+  final maxScrollExtent = position.maxScrollExtent;
+  for (final (name, offset) in [
+    ('top', 0.0),
+    ('middle', maxScrollExtent / 2),
+    ('end', maxScrollExtent),
+  ]) {
+    position.jumpTo(offset);
+    await _pumpFrames(tester);
+    expect(position.pixels, closeTo(offset, 0.01));
+    await captureDesignSurface(
+      tester,
+      boundaryKey: rig.boundaryKey,
+      scenario: 'vault2064-single-send-details-$name',
+      viewport: viewport,
+      devicePixelRatio: 3,
+      primaryControls: const [ScreenCopy.close],
+      evidence: {
+        'position': name,
+        'scrollOffset': position.pixels,
+        'maxScrollExtent': maxScrollExtent,
+        'productSourceRevision': _vault2064ProductRevision,
+        'fixture': 'spend_v2_review.json via SharedRequestScreen',
+        'actualTransactionDetailsSheet': true,
+        'fullAddressPreserved': true,
+        'warningPreserved': ScreenCopy.offlineChainLimit,
+        'technicalDetailsCollapsed': true,
+        'externalPaymentZat': review.externalPaymentZat,
+        'feeZat': review.feeZat,
+        'externalDebitZat': review.externalDebitZat,
+      },
+    );
+  }
+
+  await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+  await tester.pumpAndSettle();
+  await _closeController(tester, rig.controller);
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final rigs = <_ScreenRig>[];
@@ -597,6 +694,7 @@ void main() {
     bool failResponseFrame = false,
     Object? responseFrameFailure,
     AccountDisplayName accountName = AccountDisplayName.defaultAccount0,
+    bool captureOverlay = false,
     Map<String, dynamic>? nativeReview,
     Duration Function()? now,
   }) {
@@ -607,6 +705,7 @@ void main() {
       failResponseFrame: failResponseFrame,
       responseFrameFailure: responseFrameFailure,
       accountName: accountName,
+      captureOverlay: captureOverlay,
       nativeReview: nativeReview,
       now: now,
     );
@@ -1415,6 +1514,26 @@ void main() {
     await _closeController(tester, value.controller);
     semantics.dispose();
   });
+
+  for (final viewport in captureViewports) {
+    testWidgets(
+      'vault2064 single-send details capture ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(
+          tester,
+          viewport,
+          safeArea: true,
+          devicePixelRatio: 3,
+        );
+        await _captureVault2064SendDetails(
+          tester,
+          rig(captureOverlay: true),
+          viewport,
+        );
+      },
+      skip: !_vault2064Capture,
+    );
+  }
 
   testWidgets(
     'signing failure shows bounded status only in collapsed support details',
