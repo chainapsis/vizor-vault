@@ -1937,6 +1937,31 @@ void main() {
               'currentPairingOrMultipartAcceptance': false,
             },
           );
+          if (viewport.textScale > 1 &&
+              (scene == 'response' || scene == 'last-minute')) {
+            await tester.ensureVisible(
+              find.byKey(const ValueKey('qr-time-left')),
+            );
+            await _pumpFrames(tester);
+            expect(find.textContaining('Closes in'), findsOneWidget);
+            await captureDesignSurface(
+              tester,
+              boundaryKey: value.boundaryKey,
+              scenario: 'request-design-$scene-timer-position',
+              viewport: viewport,
+              primaryControls: const ['Done'],
+              evidence: const {
+                'safeAreaTop': 47,
+                'safeAreaBottom': 34,
+                'nativeAuthenticationExecuted': false,
+                'qrFixture':
+                    'frozen public native-vault response-display; one static frame repeated for control geometry only',
+                'currentPairingOrMultipartAcceptance': false,
+                'capturePosition':
+                    'large-text scroll position with the time-left pill visible; primary capture preserves QR plate geometry',
+              },
+            );
+          }
         }
         final preparingPlate = scene == 'preparing'
             ? tester.getRect(find.byKey(const ValueKey('qr-plate-square')))
