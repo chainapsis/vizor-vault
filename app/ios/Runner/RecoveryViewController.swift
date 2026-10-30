@@ -358,7 +358,8 @@ final class IOSRecoveryViewController: UIViewController {
     let message = makeText("", size: 14, weight: "Medium")
     let warning = UIStackView(); warning.axis = .horizontal; warning.spacing = 8; warning.alignment = .top
     let icon = UIImageView(image: IOSVaultIcon.warning.image)
-    icon.tintColor = IOSRecoveryStyle.heading; icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
+    icon.tintColor = IOSRecoveryStyle.heading; icon.contentMode = .scaleAspectFit
+    icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
     icon.heightAnchor.constraint(equalToConstant: 20).isActive = true; icon.isAccessibilityElement = false
     warning.addArrangedSubview(icon); warning.addArrangedSubview(message); warning.isHidden = true
     column.addArrangedSubview(warning); diceMessageLabel = message; diceMessageContainer = warning
@@ -1135,7 +1136,7 @@ enum IOSRecoveryStyle {
   static let plumForeground = role(0x772E89, 0xC48AD4)
   static func configureCloseButton(_ button: UIButton) {
     button.setImage(IOSVaultIcon.close.image, for: .normal)
-    button.imageView?.contentMode = .center
+    button.imageView?.contentMode = .scaleAspectFit
     button.imageView?.widthAnchor.constraint(equalToConstant: 22).isActive = true
     button.imageView?.heightAnchor.constraint(equalToConstant: 22).isActive = true
     button.tintColor = buttonFill
@@ -1299,6 +1300,7 @@ final class IOSNativeStatusContent: UIView {
     badge.heightAnchor.constraint(equalToConstant: 64).isActive = true
     let iconView = UIImageView(image: icon.image)
     iconView.tintColor = icon == .check ? IOSRecoveryStyle.success : IOSRecoveryStyle.heading
+    iconView.contentMode = .scaleAspectFit
     iconView.translatesAutoresizingMaskIntoConstraints = false
     badge.addSubview(iconView)
     NSLayoutConstraint.activate([iconView.centerXAnchor.constraint(equalTo: badge.centerXAnchor),

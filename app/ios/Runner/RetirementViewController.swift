@@ -89,7 +89,8 @@ final class IOSRetirementViewController: UIViewController {
     badge.widthAnchor.constraint(equalToConstant: 64).isActive = true
     badge.heightAnchor.constraint(equalToConstant: 64).isActive = true
     let trash = UIImageView(image: IOSVaultIcon.trash.image)
-    trash.tintColor = IOSRecoveryStyle.plumForeground; trash.translatesAutoresizingMaskIntoConstraints = false
+    trash.tintColor = IOSRecoveryStyle.plumForeground; trash.contentMode = .scaleAspectFit
+    trash.translatesAutoresizingMaskIntoConstraints = false
     trash.isAccessibilityElement = false; badge.addSubview(trash)
     NSLayoutConstraint.activate([trash.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
       trash.centerYAnchor.constraint(equalTo: badge.centerYAnchor),

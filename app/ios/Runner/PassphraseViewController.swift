@@ -156,7 +156,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     errorGroup.isHidden = true
     errorGroup.axis = .horizontal; errorGroup.spacing = 8; errorGroup.alignment = .top
     let errorIcon = UIImageView(image: IOSVaultIcon.warning.image)
-    errorIcon.tintColor = IOSRecoveryStyle.error; errorIcon.isAccessibilityElement = false
+    errorIcon.tintColor = IOSRecoveryStyle.error; errorIcon.contentMode = .scaleAspectFit
+    errorIcon.isAccessibilityElement = false
     errorIcon.widthAnchor.constraint(equalToConstant: 18).isActive = true
     errorIcon.heightAnchor.constraint(equalToConstant: 20).isActive = true
     errorGroup.addArrangedSubview(errorIcon); errorGroup.addArrangedSubview(errorLabel)
@@ -165,7 +166,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     spaceWarningGroup.isLayoutMarginsRelativeArrangement = true
     spaceWarningGroup.layoutMargins = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
     let spaceIcon = UIImageView(image: IOSVaultIcon.warning.image)
-    spaceIcon.tintColor = IOSRecoveryStyle.role(0x9A5B00, 0xE6C48F); spaceIcon.isAccessibilityElement = false
+    spaceIcon.tintColor = IOSRecoveryStyle.role(0x9A5B00, 0xE6C48F); spaceIcon.contentMode = .scaleAspectFit
+    spaceIcon.isAccessibilityElement = false
     spaceIcon.widthAnchor.constraint(equalToConstant: 18).isActive = true
     spaceIcon.heightAnchor.constraint(equalToConstant: 18).isActive = true
     spaceWarningLabel.text = IOSNativeCopy.passphraseSpaceWarning

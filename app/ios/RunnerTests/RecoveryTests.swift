@@ -429,6 +429,7 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(button.backgroundColor, .clear)
       XCTAssertEqual(button.bounds.size, CGSize(width: 44, height: 44))
       XCTAssertEqual(button.imageView?.bounds.size, CGSize(width: 22, height: 22))
+      XCTAssertEqual(button.imageView?.contentMode, .scaleAspectFit)
       for style in [UIUserInterfaceStyle.light, .dark] {
         button.overrideUserInterfaceStyle = style
         XCTAssertEqual(button.tintColor.resolvedColor(with: button.traitCollection),
