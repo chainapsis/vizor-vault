@@ -241,12 +241,7 @@ Future<T?> showHazeSheet<T>(
   bool Function()? canDismiss,
   T? closeResult,
 }) async {
-  final sheetMaxHeight = math.max(
-    0.0,
-    MediaQuery.sizeOf(context).height -
-        MediaQuery.viewPaddingOf(context).top -
-        HazeSheetTokens.topClearance,
-  );
+  final sheetMaxHeight = HazeFloatingSheet.maxHeightFor(context);
   final entry = _SheetDismissalEntry<T>(canDismiss?.call() ?? true);
   ModalRoute<T>? route;
   void updateDismissal() =>

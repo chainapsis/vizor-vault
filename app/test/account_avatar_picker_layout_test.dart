@@ -101,12 +101,14 @@ void main() {
             debugShowCheckedModeBanner: false,
             theme: buildAppTheme(brightness),
             home: Scaffold(
-              body: Builder(
-                builder: (context) => TextButton(
-                  key: const ValueKey('avatar-layout-open'),
-                  onPressed: () =>
-                      showAccountAvatarSheet(context, controller: controller),
-                  child: const Text('Edit'),
+              body: SafeArea(
+                child: Builder(
+                  builder: (context) => TextButton(
+                    key: const ValueKey('avatar-layout-open'),
+                    onPressed: () =>
+                        showAccountAvatarSheet(context, controller: controller),
+                    child: const Text('Edit'),
+                  ),
                 ),
               ),
             ),
@@ -155,6 +157,13 @@ void main() {
       final surface = tester.widget<Material>(
         find.byKey(const ValueKey('avatar-sheet-surface')),
       );
+      final card = tester.getRect(
+        find.byKey(const ValueKey('avatar-sheet-surface')),
+      );
+      expect(card.left, 16);
+      expect(card.right, view.size.width - 16);
+      expect(card.bottom, view.size.height - 16);
+      expect(card.top, greaterThanOrEqualTo(47 + 72));
       expect(
         (surface.shape! as RoundedRectangleBorder).borderRadius,
         BorderRadius.circular(HazeSheetTokens.radius),

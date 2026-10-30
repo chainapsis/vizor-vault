@@ -145,6 +145,17 @@ class HazeFloatingSheet extends StatelessWidget {
   final Key? surfaceKey;
   final double maxHeight;
 
+  /// Read the route's viewport before a caller's SafeArea consumes its insets.
+  static double maxHeightFor(BuildContext context) {
+    final viewport = MediaQuery.of(Navigator.of(context).context);
+    return math.max(
+      0.0,
+      viewport.size.height -
+          viewport.viewPadding.top -
+          HazeSheetTokens.topClearance,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ConstrainedBox(
     constraints: BoxConstraints(maxHeight: maxHeight),
@@ -153,11 +164,7 @@ class HazeFloatingSheet extends StatelessWidget {
         HazeSheetTokens.margin,
         0,
         HazeSheetTokens.margin,
-        HazeSheetTokens.margin +
-            math.max(
-              MediaQuery.viewPaddingOf(context).bottom,
-              MediaQuery.viewInsetsOf(context).bottom,
-            ),
+        HazeSheetTokens.margin + MediaQuery.viewInsetsOf(context).bottom,
       ),
       child: DecoratedBox(
         decoration: BoxDecoration(

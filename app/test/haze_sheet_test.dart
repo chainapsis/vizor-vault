@@ -11,17 +11,19 @@ import 'support/vault_semantic_finders.dart';
 
 void main() {
   for (final view in [
-    (size: const Size(390, 844), scale: 1.0, keyboard: 0.0),
-    (size: const Size(320, 740), scale: 2.0, keyboard: 260.0),
+    (size: const Size(390, 844), scale: 1.0, keyboard: 0.0, top: 47.0),
+    (size: const Size(390, 844), scale: 1.0, keyboard: 260.0, top: 47.0),
+    (size: const Size(320, 740), scale: 2.0, keyboard: 0.0, top: 24.0),
+    (size: const Size(320, 740), scale: 2.0, keyboard: 260.0, top: 47.0),
   ]) {
     testWidgets('floating sheet keeps fixed close and keyboard gap $view', (
       t,
     ) async {
       t.view.physicalSize = view.size;
       t.view.devicePixelRatio = 1;
-      t.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+      t.view.viewPadding = FakeViewPadding(top: view.top, bottom: 34);
       t.view.padding = FakeViewPadding(
-        top: 47,
+        top: view.top,
         bottom: view.keyboard == 0 ? 34 : 0,
       );
       t.view.viewInsets = FakeViewPadding(bottom: view.keyboard);
@@ -33,23 +35,26 @@ void main() {
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
           home: Scaffold(
-            body: Builder(
-              builder: (context) => TextButton(
-                onPressed: () async {
-                  result = await showHazeDetailsSheet<bool>(
-                    context,
-                    title: 'Details',
-                    closeLabel: 'Keep signing',
-                    child: HazeSurface(
-                      child: Column(
-                        children: [
-                          for (var i = 0; i < 30; i++) Text('Detail $i'),
-                        ],
+            body: SafeArea(
+              child: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () async {
+                    expect(MediaQuery.viewPaddingOf(context).top, 0);
+                    result = await showHazeDetailsSheet<bool>(
+                      context,
+                      title: 'Details',
+                      closeLabel: 'Keep signing',
+                      child: HazeSurface(
+                        child: Column(
+                          children: [
+                            for (var i = 0; i < 30; i++) Text('Detail $i'),
+                          ],
+                        ),
                       ),
-                    ),
-                  );
-                },
-                child: const Text('Open'),
+                    );
+                  },
+                  child: const Text('Open'),
+                ),
               ),
             ),
           ),
@@ -67,11 +72,8 @@ void main() {
       final rect = t.getRect(surface);
       expect(rect.left, 16);
       expect(rect.right, view.size.width - 16);
-      expect(
-        rect.bottom,
-        view.size.height - 16 - (view.keyboard > 0 ? view.keyboard : 34),
-      );
-      expect(rect.top, greaterThanOrEqualTo(47 + 72));
+      expect(rect.bottom, view.size.height - 16 - view.keyboard);
+      expect(rect.top, view.top + 72);
       expect(
         t.widget<BottomSheet>(find.byType(BottomSheet)).showDragHandle,
         isFalse,

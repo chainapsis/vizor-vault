@@ -1,7 +1,6 @@
 import 'copy/screen_copy.dart';
 
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -45,12 +44,7 @@ Future<bool?> showAccountAvatarSheet(
   BuildContext context, {
   required AccountAvatarController controller,
 }) async {
-  final sheetMaxHeight = math.max(
-    0.0,
-    MediaQuery.sizeOf(context).height -
-        MediaQuery.viewPaddingOf(context).top -
-        HazeSheetTokens.topClearance,
-  );
+  final sheetMaxHeight = HazeFloatingSheet.maxHeightFor(context);
   final entry = _AvatarSheetDismissalEntry(!controller.saving);
   ModalRoute<bool>? route;
   void updateDismissal() => entry.canPopNotifier.value = !controller.saving;
