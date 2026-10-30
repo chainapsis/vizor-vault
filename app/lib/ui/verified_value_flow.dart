@@ -11,6 +11,7 @@ import 'vault_identified_semantics.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'review_details_components.dart';
+import 'vault_icon.dart';
 
 /// Ownership established by the native review adapter.
 ///
@@ -305,7 +306,7 @@ class VerifiedValueFlow extends StatelessWidget {
           HazeDetailsRow(
             label: ScreenCopy.transactionDetails,
             reviewNavigation: true,
-            leading: const Icon(Icons.format_list_bulleted_rounded),
+            leading: const VaultIcon(VaultGlyph.list),
             semanticsIdentifier: detailsSemanticsIdentifier,
             child:
                 detailsContent ??

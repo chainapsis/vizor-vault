@@ -10,6 +10,7 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
+import 'support/vault_icon_finders.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -104,8 +105,8 @@ void main() {
             .padding,
         const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       );
-      final cautionIcon = tester.widget<Icon>(
-        find.byIcon(Icons.warning_amber_outlined),
+      final cautionIcon = tester.widget<VaultIcon>(
+        findVaultIcon(VaultGlyph.warning),
       );
       expect(cautionIcon.size, 20);
       expect(
@@ -393,7 +394,7 @@ void main() {
             ],
           ),
           'status' => HazeStatusPanel(
-            icon: Icons.lock_outline,
+            icon: VaultGlyph.lock,
             title: 'Your wallet could not be opened',
             message: 'Unlock this phone and try again.',
             primary: HazeButton(
@@ -568,7 +569,7 @@ void main() {
         home: Scaffold(
           body: HazePage(
             child: HazeStatusPanel(
-              icon: Icons.lock_outline,
+              icon: VaultGlyph.lock,
               title: 'Unlock your wallet',
               message: 'Use this phone’s screen lock.',
               primary: primary,

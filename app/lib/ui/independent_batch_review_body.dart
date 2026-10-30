@@ -11,6 +11,7 @@ import 'haze_components.dart';
 import 'review_route.dart';
 import 'task_components.dart';
 import 'verified_value_flow.dart';
+import 'vault_icon.dart';
 
 class IndependentBatchReviewBody extends StatelessWidget {
   const IndependentBatchReviewBody({
@@ -78,7 +79,7 @@ class IndependentBatchReviewBody extends StatelessWidget {
       HazeDetailsRow(
         label: ScreenCopy.transactionDetails,
         reviewNavigation: true,
-        leading: const Icon(Icons.format_list_bulleted_rounded),
+        leading: const VaultIcon(VaultGlyph.list),
         semanticsIdentifier: detailsSemanticsIdentifier,
         child: IndependentBatchTransactionDetails(
           review: review,

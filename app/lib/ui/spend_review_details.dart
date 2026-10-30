@@ -10,6 +10,7 @@ import 'review_details_components.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
 import 'verified_value_flow.dart';
+import 'vault_icon.dart';
 
 /// Presents the immutable review, with no transaction or authority changes.
 class SpendReviewDetails extends StatelessWidget {
@@ -1063,8 +1064,8 @@ class _RecipientSummary extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ExcludeSemantics(
-              child: Icon(
-                publicRecipient ? Icons.public_outlined : Icons.shield_outlined,
+              child: VaultIcon(
+                publicRecipient ? VaultGlyph.globe : VaultGlyph.shield,
                 size: 18,
                 color: iconColor,
               ),

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'design_tokens.dart';
+import 'vault_icon.dart';
 
 /// Only ordinary pages may survive as a disabled, fading outgoing subtree.
 /// Private pages and cameras keep no outgoing copy or raster snapshot.
@@ -416,6 +417,6 @@ class _HazeDelayedIndicatorState extends State<HazeDelayedIndicator>
   Widget build(BuildContext context) => !_visible
       ? const SizedBox.expand()
       : HazeMotion.reduced(context)
-      ? widget.reducedChild ?? const Icon(Icons.hourglass_top_rounded)
+      ? widget.reducedChild ?? const VaultIcon(VaultGlyph.hourglass)
       : widget.child;
 }

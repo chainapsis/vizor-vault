@@ -6,6 +6,7 @@ import 'scroll_affordance.dart';
 import 'copy/screen_copy.dart';
 import 'slide_to_approve.dart';
 import 'task_components.dart';
+import 'vault_icon.dart';
 
 enum RevealConsentPresentation { viewingAccess, recoveryWords }
 
@@ -127,8 +128,8 @@ class _RevealConsentState extends State<RevealConsent> {
                 color: Theme.of(context).colorScheme.surface,
                 border: Border.all(color: Theme.of(context).dividerColor),
               ),
-              child: Icon(
-                Icons.key_outlined,
+              child: VaultIcon(
+                VaultGlyph.key,
                 size: 28,
                 color: Theme.of(context).colorScheme.secondary,
               ),

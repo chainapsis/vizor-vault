@@ -18,6 +18,7 @@ import 'package:vault/ui/slide_to_approve.dart';
 import 'support/design_capture.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/vault_icon_finders.dart';
 
 const _capture = bool.fromEnvironment('POLISH3_FLOW_CAPTURE');
 const _viewports = <CaptureViewport>[
@@ -242,7 +243,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byIcon(Icons.hourglass_top_rounded), findsOneWidget);
+      expect(findVaultIcon(VaultGlyph.hourglass), findsOneWidget);
       expect(
         tester.getSize(
           find.byKey(const ValueKey('shared-scan-verifying-indicator')),
@@ -411,7 +412,7 @@ void main() {
             ),
             findsOneWidget,
           );
-          expect(find.byIcon(Icons.arrow_outward_rounded), findsNothing);
+          expect(findVaultIcon(VaultGlyph.arrowOutward), findsNothing);
           expect(find.text('Back to you'), findsNothing);
           expect(
             find.byKey(const ValueKey('review-route-path')),

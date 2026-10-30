@@ -10,6 +10,7 @@ import 'design_tokens.dart';
 import 'haze_sheet.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 /// Bundled assets decode at their actual display scale, never full source size.
 class AccountAvatarImage extends StatelessWidget {
@@ -357,8 +358,8 @@ class _AvatarChoice extends StatelessWidget {
                           width: 2,
                         ),
                       ),
-                      child: Icon(
-                        Icons.check_rounded,
+                      child: VaultIcon(
+                        VaultGlyph.check,
                         size: 16,
                         color: scheme.onPrimary,
                       ),

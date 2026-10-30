@@ -8,6 +8,7 @@ import 'haze_sheet.dart';
 import 'haze_motion.dart';
 import 'review_presentation.dart';
 import 'vault_identified_semantics.dart';
+import 'vault_icon.dart';
 
 AppBar hazeAppBar(
   BuildContext context, {
@@ -73,7 +74,7 @@ class HazeCloseButton extends StatelessWidget {
           child: IconButton(
             tooltip: label,
             onPressed: onPressed,
-            icon: const Icon(Icons.close_rounded, size: 20),
+            icon: const VaultIcon(VaultGlyph.close, size: 20),
             style: IconButton.styleFrom(
               padding: EdgeInsets.zero,
               minimumSize: const Size.square(44),
@@ -434,11 +435,11 @@ class HazeCautionCard extends StatelessWidget {
   const HazeCautionCard({
     super.key,
     required this.text,
-    this.icon = Icons.warning_amber_outlined,
+    this.icon = VaultGlyph.warning,
   });
 
   final String text;
-  final IconData icon;
+  final VaultGlyph icon;
 
   @override
   Widget build(BuildContext context) {
@@ -457,7 +458,7 @@ class HazeCautionCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 20, color: foreground),
+              VaultIcon(icon, size: 20, color: foreground),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
@@ -493,7 +494,7 @@ class HazeNotice extends StatelessWidget {
   final HazeNoticeTone tone;
   final String title;
   final String? body;
-  final IconData? icon;
+  final VaultGlyph? icon;
   final bool showIcon;
   final TextStyle? titleStyle;
   final TextStyle? bodyStyle;
@@ -508,9 +509,9 @@ class HazeNotice extends StatelessWidget {
     final glyph =
         icon ??
         switch (tone) {
-          HazeNoticeTone.info => Icons.info_outline,
-          HazeNoticeTone.caution => Icons.warning_amber_outlined,
-          HazeNoticeTone.verified => Icons.verified_outlined,
+          HazeNoticeTone.info => VaultGlyph.info,
+          HazeNoticeTone.caution => VaultGlyph.warning,
+          HazeNoticeTone.verified => VaultGlyph.shieldCheck,
         };
     final text = Theme.of(context).textTheme;
     return Semantics(
@@ -531,7 +532,7 @@ class HazeNotice extends StatelessWidget {
               if (showIcon) ...[
                 Padding(
                   padding: const EdgeInsets.only(top: 1),
-                  child: Icon(glyph, size: 20, color: color),
+                  child: VaultIcon(glyph, size: 20, color: color),
                 ),
                 const SizedBox(width: 10),
               ],
@@ -573,7 +574,7 @@ class HazeStatusBlock extends StatelessWidget {
     this.iconColor,
     super.key,
   });
-  final IconData icon;
+  final VaultGlyph icon;
   final String title;
   final String? body;
   final bool liveRegion;
@@ -600,7 +601,7 @@ class HazeStatusBlock extends StatelessWidget {
                 shape: BoxShape.circle,
                 border: Border.all(color: Theme.of(context).dividerColor),
               ),
-              child: Icon(icon, size: 28, color: iconColor ?? heading),
+              child: VaultIcon(icon, size: 28, color: iconColor ?? heading),
             ),
             const SizedBox(height: 24),
             Text(
@@ -986,8 +987,8 @@ class HazeDirectionLabel extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            incoming ? Icons.south_east : Icons.north_east,
+          VaultIcon(
+            incoming ? VaultGlyph.arrowInward : VaultGlyph.arrowOutward,
             size: 16,
             color: color,
           ),

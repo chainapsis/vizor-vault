@@ -10,6 +10,7 @@ import 'haze_sheet.dart';
 import 'scroll_affordance.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 enum HazeButtonKind { primary, secondary, destructive }
 
@@ -27,7 +28,7 @@ class HazeButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
   final HazeButtonKind kind;
-  final IconData? icon;
+  final VaultGlyph? icon;
   final String? semanticsIdentifier;
   final bool loading;
 
@@ -36,7 +37,7 @@ class HazeButton extends StatelessWidget {
     mainAxisAlignment: MainAxisAlignment.center,
     children: [
       if (icon case final icon?) ...[
-        Icon(icon, size: 18),
+        VaultIcon(icon, size: 18),
         const SizedBox(width: HazeSpacing.xs),
       ],
       Flexible(child: Text(label, textAlign: TextAlign.center)),
@@ -108,7 +109,7 @@ class HazeStatusPanel extends StatelessWidget {
     this.supplement,
   });
 
-  final IconData icon;
+  final VaultGlyph icon;
   final String title;
   final String? message;
   final Widget primary;
@@ -672,36 +673,12 @@ class _HazeChevron extends StatelessWidget {
   const _HazeChevron();
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: CustomPaint(
-      key: const ValueKey('haze-chevron'),
-      size: const Size.square(16),
-      painter: const _HazeChevronPainter(),
+  Widget build(BuildContext context) => const ExcludeSemantics(
+    child: VaultIcon(
+      VaultGlyph.chevronRight,
+      key: ValueKey('haze-chevron'),
+      size: 16,
+      color: Color(0xFF858686),
     ),
   );
-}
-
-class _HazeChevronPainter extends CustomPainter {
-  const _HazeChevronPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final scale = size.width / 24;
-    final path = Path()
-      ..moveTo(9 * scale, 6 * scale)
-      ..lineTo(15 * scale, 12 * scale)
-      ..lineTo(9 * scale, 18 * scale);
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = const Color(0xFF858686)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2 * scale
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_HazeChevronPainter oldDelegate) => false;
 }

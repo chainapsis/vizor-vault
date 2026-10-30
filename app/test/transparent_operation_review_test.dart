@@ -10,6 +10,7 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
+import 'support/vault_icon_finders.dart';
 
 const _transparentTestnet = 'tmHQF7bVtsvvFHtLjR2SWUAhKQTSbpNozsc';
 const _transparentMainnet = 't1dc8cc7ey5v4xfzemhv4tgg3yzj5s3ca4a';
@@ -496,7 +497,7 @@ void main() {
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.textContaining('Total leaving'), findsOneWidget);
     expect(find.text('Back to you'), findsNothing);
-    expect(find.byIcon(Icons.arrow_outward_rounded), findsNothing);
+    expect(findVaultIcon(VaultGlyph.arrowOutward), findsNothing);
     expect(
       find.byWidgetPredicate(
         (widget) => widget is HazeAmountText && widget.amount == 1000,

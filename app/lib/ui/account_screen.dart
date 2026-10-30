@@ -19,6 +19,7 @@ import 'scroll_affordance.dart';
 import 'reveal_consent.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 class AccountScreen extends StatelessWidget {
   const AccountScreen({
@@ -195,7 +196,7 @@ class AccountScreen extends StatelessWidget {
                         ],
                         const SizedBox(height: 20),
                         _AccountAside(
-                          icon: Icons.info_outline,
+                          icon: VaultGlyph.info,
                           text: _birthdayGuidance(controller.setupMetadata),
                         ),
                         const SizedBox(height: 12),
@@ -292,14 +293,14 @@ String _birthdayGuidance(VaultSetupMetadata? metadata) =>
 
 class _AccountAside extends StatelessWidget {
   const _AccountAside({required this.icon, required this.text});
-  final IconData icon;
+  final VaultGlyph icon;
   final String text;
 
   @override
   Widget build(BuildContext context) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Icon(icon, size: 16, color: context.secondaryText),
+      VaultIcon(icon, size: 16, color: context.secondaryText),
       const SizedBox(width: 8),
       Expanded(
         child: Text(

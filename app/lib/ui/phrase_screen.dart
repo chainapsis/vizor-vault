@@ -10,6 +10,7 @@ import 'reveal_consent.dart';
 import 'task_components.dart';
 import 'vault_problem_details.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 class PhraseScreen extends StatelessWidget {
   const PhraseScreen({
@@ -49,7 +50,7 @@ class PhraseScreen extends StatelessWidget {
         ? null
         : HazeStatusPanel(
             centerContent: true,
-            icon: Icons.key_off_outlined,
+            icon: VaultGlyph.keyOff,
             title: ScreenCopy.viewingStopped,
             message:
                 (controller.phraseMessage == null

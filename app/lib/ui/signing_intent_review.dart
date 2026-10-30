@@ -16,6 +16,7 @@ import 'task_components.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
 import 'verified_value_flow.dart';
+import 'vault_icon.dart';
 
 /// Shared presentation of the already-frozen native review. It neither changes
 /// the request nor infers address type, ownership, or totals from an address.
@@ -196,7 +197,7 @@ class SigningIntentReview extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const _IntentMark(
-                        icon: Icons.account_balance_wallet_outlined,
+                        icon: VaultGlyph.wallet,
                         tone: _IntentMarkTone.source,
                       ),
                       const SizedBox(width: markGap),
@@ -298,7 +299,7 @@ class SigningIntentReview extends StatelessWidget {
             child: SizedBox(
               width: 40,
               height: 30,
-              child: Icon(Icons.arrow_downward_rounded, size: 18),
+              child: VaultIcon(VaultGlyph.arrowDown, size: 18),
             ),
           ),
         ] else
@@ -307,7 +308,7 @@ class SigningIntentReview extends StatelessWidget {
           Row(
             children: [
               const _IntentMark(
-                icon: Icons.people_outline,
+                icon: VaultGlyph.people,
                 tone: _IntentMarkTone.shielded,
               ),
               const SizedBox(width: 14),
@@ -367,7 +368,7 @@ class SigningIntentReview extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _IntentMark(
-                  icon: recipient.public ? Icons.public : Icons.shield_outlined,
+                  icon: recipient.public ? VaultGlyph.globe : VaultGlyph.shield,
                   tone: recipient.public
                       ? _IntentMarkTone.transparent
                       : _IntentMarkTone.shielded,
@@ -444,8 +445,8 @@ class SigningIntentReview extends StatelessWidget {
                 : const Color(0xFFE3F6EB),
             child: Row(
               children: [
-                Icon(
-                  Icons.check_circle_outline,
+                VaultIcon(
+                  VaultGlyph.checkCircle,
                   color: Theme.of(context).brightness == Brightness.dark
                       ? const Color(0xFF83D9AC)
                       : const Color(0xFF005B35),
@@ -465,7 +466,7 @@ class SigningIntentReview extends StatelessWidget {
             ),
           )
         else if (publicRecipient)
-          HazeCautionCard(text: privacy, icon: Icons.visibility_outlined)
+          HazeCautionCard(text: privacy, icon: VaultGlyph.eye)
         else
           Padding(
             padding: const EdgeInsets.only(left: 54),
@@ -540,9 +541,7 @@ class SigningIntentReview extends StatelessWidget {
                 ? ScreenCopy.transactionDetails
                 : ScreenCopy.delegationDetails,
             reviewNavigation: voting == null,
-            leading: voting == null
-                ? const Icon(Icons.format_list_bulleted_rounded)
-                : null,
+            leading: voting == null ? const VaultIcon(VaultGlyph.list) : null,
             semanticsIdentifier: voting == null
                 ? VaultSemanticIds.reviewTransactionDetails
                 : VaultSemanticIds.reviewDelegationDetails,
@@ -625,7 +624,7 @@ enum _IntentMarkTone { source, shielded, transparent }
 class _IntentMark extends StatelessWidget {
   const _IntentMark({required this.icon, required this.tone});
   static const diameter = 40.0;
-  final IconData icon;
+  final VaultGlyph icon;
   final _IntentMarkTone tone;
   @override
   Widget build(BuildContext context) {
@@ -648,7 +647,7 @@ class _IntentMark extends StatelessWidget {
             color: dark ? const Color(0xFF2D3232) : const Color(0xFFEBEBEB),
           ),
         ),
-        child: Icon(icon, size: 20, color: color),
+        child: VaultIcon(icon, size: 20, color: color),
       ),
     );
   }

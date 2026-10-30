@@ -7,6 +7,7 @@ import '../data/app_appearance.dart';
 import 'app_appearance_controller.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 String _themeIdentifier(AppAppearance appearance) => switch (appearance) {
   AppAppearance.system => VaultSemanticIds.settingsThemeSystem,
@@ -37,7 +38,7 @@ Future<void> showAppAppearanceSheet(
               minTileHeight: 52,
               title: Text(AppAppearanceController.labelFor(value)),
               trailing: controller.value == value
-                  ? const Icon(Icons.check)
+                  ? const VaultIcon(VaultGlyph.check)
                   : null,
               onTap: controller.busy
                   ? null

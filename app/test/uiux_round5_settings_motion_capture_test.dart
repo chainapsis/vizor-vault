@@ -25,6 +25,7 @@ import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/uiux_round1_capture.dart';
+import 'support/vault_icon_finders.dart';
 
 const _enabled = bool.fromEnvironment('UIUX_ROUND5_CAPTURE');
 const _filter = String.fromEnvironment('UIUX_ROUND5_MOTION_FILTER');
@@ -181,7 +182,7 @@ Map<String, Object?> _renderState(WidgetTester tester, AppController app) {
       'outline': _color(trackStyle.border?.top.color),
     });
   }
-  final back = find.widgetWithIcon(IconButton, Icons.arrow_back);
+  final back = findWidgetWithVaultIcon(IconButton, VaultGlyph.back);
   return {
     'appBusy': app.busy,
     'networkBusy': app.networkBusy,
@@ -343,7 +344,7 @@ void main() {
             expect(
               tester
                   .widget<IconButton>(
-                    find.widgetWithIcon(IconButton, Icons.arrow_back).first,
+                    findWidgetWithVaultIcon(IconButton, VaultGlyph.back).first,
                   )
                   .onPressed,
               isNull,

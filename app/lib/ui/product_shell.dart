@@ -47,6 +47,7 @@ import 'settings_toggle.dart';
 import 'vault_entry_transition.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
+import 'vault_icon.dart';
 
 WidgetStateProperty<Color?>? _steadyPendingColor(
   WidgetStateProperty<Color?>? color,
@@ -393,9 +394,7 @@ class StorageScreen extends StatelessWidget {
         child: HazePage(
           child: HazeStatusPanel(
             centerContent: true,
-            icon: loading || locked
-                ? Icons.lock_outline
-                : Icons.gpp_maybe_outlined,
+            icon: loading || locked ? VaultGlyph.lock : VaultGlyph.shieldAlert,
             title: loading ? ShellCopy.openingYourWallet : problem.title,
             message: loading
                 ? ShellCopy.stayInThisAppWhileYourPhoneChecksAccess
@@ -504,7 +503,7 @@ class PreparationScreen extends StatelessWidget {
         child: IconButton(
           tooltip: ShellCopy.back,
           onPressed: controller.goBack,
-          icon: const Icon(Icons.arrow_back),
+          icon: const VaultIcon(VaultGlyph.back),
         ),
       ),
       title: const Text(ShellCopy.prepareThisPhone),
@@ -682,7 +681,7 @@ class ProtectionScreen extends StatelessWidget {
           child: IconButton(
             tooltip: ShellCopy.back,
             onPressed: controller.goBack,
-            icon: const Icon(Icons.arrow_back),
+            icon: const VaultIcon(VaultGlyph.back),
           ),
         ),
         title: const Text(ShellCopy.deviceProtection),
@@ -705,8 +704,8 @@ class ProtectionScreen extends StatelessWidget {
                                 : const Color(0xFF007F49)
                           : null,
                       icon: available
-                          ? Icons.shield_outlined
-                          : Icons.phonelink_lock_outlined,
+                          ? VaultGlyph.shield
+                          : VaultGlyph.phoneLock,
                       title: capability == null
                           ? ShellCopy.deviceProtectionNotChecked
                           : available
@@ -830,7 +829,7 @@ class MainShell extends StatelessWidget {
                   onPressed: controller.busy || controller.accountNames.busy
                       ? null
                       : () => controller.selectSection(AppSection.home),
-                  icon: const Icon(Icons.arrow_back),
+                  icon: const VaultIcon(VaultGlyph.back),
                 ),
               ),
               title: const Text(ShellCopy.settings),
@@ -951,7 +950,7 @@ class HomeScreen extends StatelessWidget {
                               : () => controller.selectSection(
                                   AppSection.settings,
                                 ),
-                          icon: const Icon(Icons.settings_outlined, size: 22),
+                          icon: const VaultIcon(VaultGlyph.settings, size: 22),
                         ),
                       ),
                     ],
@@ -973,7 +972,7 @@ class HomeScreen extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             const HazeStatusBlock(
-                              icon: Icons.lock_outline,
+                              icon: VaultGlyph.lock,
                               title: ShellCopy.checkThisWallet,
                               body: ShellCopy.checkThisWalletBeforeContinuing,
                             ),
@@ -1004,7 +1003,7 @@ class HomeScreen extends StatelessWidget {
                     ? _CheckWalletButton(controller: controller)
                     : HazeButton(
                         label: ShellCopy.scanRequest,
-                        icon: Icons.qr_code_scanner_rounded,
+                        icon: VaultGlyph.qrScan,
                         semanticsIdentifier: VaultSemanticIds.actionScanRequest,
                         onPressed:
                             controller.busy || !controller.hasViewingContext
@@ -1058,8 +1057,8 @@ class HomeScreen extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(
           children: [
-            Icon(
-              Icons.qr_code_rounded,
+            VaultIcon(
+              VaultGlyph.link,
               size: 22,
               color: Theme.of(context).colorScheme.onSurface,
             ),
@@ -1206,8 +1205,8 @@ class _HomeHero extends StatelessWidget {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.shield_outlined,
+                    VaultIcon(
+                      VaultGlyph.shield,
                       size: 16,
                       color: kSignerNetwork == 'testnet'
                           ? const Color(0xFFFFD595)
@@ -1327,8 +1326,8 @@ class _ConnectionChecklist extends StatelessWidget {
                 ? Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        Icons.warning_amber_outlined,
+                      VaultIcon(
+                        VaultGlyph.warning,
                         size: 18,
                         color: context.warningMark,
                       ),
@@ -2235,8 +2234,8 @@ class _ProtectionSheetState extends State<_ProtectionSheet> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (profile.status == CapabilityStatus.available) ...[
-                    Icon(
-                      Icons.check_circle_outline_rounded,
+                    VaultIcon(
+                      VaultGlyph.checkCircle,
                       size: 16,
                       color: context.positiveMark,
                     ),
@@ -2383,7 +2382,7 @@ class _ProtectionStep extends StatelessWidget {
                   tooltip: ShellCopy.back,
                   onPressed: onBack,
                   style: iconStyle,
-                  icon: const Icon(Icons.chevron_left, size: 20),
+                  icon: const VaultIcon(VaultGlyph.back, size: 20),
                 ),
               ),
             ),
@@ -2396,8 +2395,8 @@ class _ProtectionStep extends StatelessWidget {
                 tooltip: ScreenCopy.close,
                 onPressed: onClose,
                 style: iconStyle,
-                icon: const Icon(
-                  Icons.close_rounded,
+                icon: const VaultIcon(
+                  VaultGlyph.close,
                   size: HazeSheetTokens.closeGlyph,
                 ),
               ),
@@ -2491,7 +2490,7 @@ class _CapabilityReport extends StatelessWidget {
     children: [
       Row(
         children: [
-          const Icon(Icons.phonelink_lock_outlined, size: 20),
+          const VaultIcon(VaultGlyph.phoneLock, size: 20),
           const SizedBox(width: 10),
           Expanded(
             child: Text(

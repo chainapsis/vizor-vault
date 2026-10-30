@@ -9,6 +9,7 @@ import 'design_tokens.dart';
 import 'haze_sheet.dart';
 import 'haze_components.dart';
 import 'review_presentation.dart';
+import 'vault_icon.dart';
 
 /// Decorative progress only: it never grants approval or touches native owners.
 class ReviewMotion extends InheritedWidget {
@@ -253,7 +254,7 @@ class ReviewRoute extends StatelessWidget {
             );
         Widget marker(
           ReviewRouteNode node,
-          IconData icon,
+          VaultGlyph icon,
           String key, {
           bool caution = false,
         }) {
@@ -273,7 +274,7 @@ class ReviewRoute extends StatelessWidget {
                 color: public ? color : Theme.of(context).dividerColor,
               ),
             ),
-            child: Icon(icon, size: 18, color: color),
+            child: VaultIcon(icon, size: 18, color: color),
           );
         }
 
@@ -347,10 +348,10 @@ class ReviewRoute extends StatelessWidget {
                 marker(
                   node,
                   voting
-                      ? Icons.how_to_vote_outlined
+                      ? VaultGlyph.vote
                       : internalMove
-                      ? Icons.account_balance_wallet_outlined
-                      : Icons.arrow_outward_rounded,
+                      ? VaultGlyph.wallet
+                      : VaultGlyph.arrowOutward,
                   'review-route-destination-icon-$index',
                 ),
                 const SizedBox(height: HazeSpacing.xs),
@@ -375,7 +376,7 @@ class ReviewRoute extends StatelessWidget {
               children: [
                 marker(
                   fromNode,
-                  Icons.account_balance_wallet_outlined,
+                  VaultGlyph.wallet,
                   'review-route-source-icon',
                   caution: sourceCaution,
                 ),
@@ -386,10 +387,10 @@ class ReviewRoute extends StatelessWidget {
                   marker(
                     destinations.first,
                     voting
-                        ? Icons.how_to_vote_outlined
+                        ? VaultGlyph.vote
                         : internalMove
-                        ? Icons.account_balance_wallet_outlined
-                        : Icons.arrow_outward_rounded,
+                        ? VaultGlyph.wallet
+                        : VaultGlyph.arrowOutward,
                     'review-route-destination-icon-0',
                   ),
               ],
@@ -586,8 +587,8 @@ class ReviewResultBox extends StatelessWidget {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              caution ? Icons.public : Icons.shield_outlined,
+            VaultIcon(
+              caution ? VaultGlyph.globe : VaultGlyph.shield,
               size: 18,
               color: caution ? context.warningMark : context.secondaryText,
             ),

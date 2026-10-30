@@ -8,6 +8,7 @@ import 'action_dock.dart';
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
+import 'vault_icon.dart';
 
 enum ApprovalTone { signing, neutral, destructive }
 
@@ -485,8 +486,8 @@ class _SlideToApproveState extends State<SlideToApprove>
                                         ),
                                         child: SizedBox.square(
                                           dimension: _knobDiameter,
-                                          child: Icon(
-                                            Icons.arrow_forward_rounded,
+                                          child: VaultIcon(
+                                            VaultGlyph.arrowRight,
                                             color:
                                                 widget.tone ==
                                                     ApprovalTone.destructive
@@ -568,7 +569,7 @@ class ReviewApprovalDock extends StatelessWidget {
             onTap: onCancel,
             child: SizedBox.square(
               dimension: HazeSizing.iconTarget,
-              child: const Icon(Icons.close_rounded),
+              child: const VaultIcon(VaultGlyph.close),
             ),
           ),
         ),

@@ -30,6 +30,7 @@ import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/request_fakes.dart';
 import 'support/retirement_fakes.dart';
+import 'support/vault_icon_finders.dart';
 
 class _Names implements AccountDisplayNameStore {
   AccountDisplayName? value;
@@ -278,8 +279,8 @@ void main() {
         if (scene == 'home' || scene == 'restored-home') {
           expect(find.text('Viewing access'), findsNothing);
           expect(find.byType(HazeZcashSeal), findsNothing);
-          expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
-          expect(find.byIcon(Icons.qr_code_scanner_rounded), findsOneWidget);
+          expect(findVaultIcon(VaultGlyph.shield), findsOneWidget);
+          expect(findVaultIcon(VaultGlyph.qrScan), findsOneWidget);
         }
         if (scene == 'home' && viewport.textScale == 1) {
           final artFinder = find.byWidgetPredicate(
@@ -296,8 +297,8 @@ void main() {
           expect(art.bottom, lessThanOrEqualTo(scan.top));
         }
         if (scene == 'removal') {
-          expect(find.byIcon(Icons.description_outlined), findsOneWidget);
-          expect(find.byIcon(Icons.warning_amber_outlined), findsOneWidget);
+          expect(findVaultIcon(VaultGlyph.document), findsOneWidget);
+          expect(findVaultIcon(VaultGlyph.warning), findsOneWidget);
           expect(
             tester
                 .widget<Text>(

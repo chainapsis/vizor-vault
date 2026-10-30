@@ -34,6 +34,7 @@ import 'signing_intent_review.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
+import 'vault_icon.dart';
 
 /// The single native-owned signing flow. QR callbacks never supply a review.
 class SharedRequestScreen extends StatefulWidget {
@@ -679,9 +680,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                   reviewNavigation:
                                                       votingRound == null,
                                                   leading: votingRound == null
-                                                      ? const Icon(
-                                                          Icons
-                                                              .format_list_bulleted_rounded,
+                                                      ? const VaultIcon(
+                                                          VaultGlyph.list,
                                                         )
                                                       : null,
                                                   semanticsIdentifier:
@@ -977,102 +977,75 @@ bool _needsNewPreparation(SharedRequestController controller) => {
   SharedRequestController.consensusBranchExpiryMessage,
 }.contains(controller.message);
 
-({IconData icon, String title}) _requestStatusPresentation(
+({VaultGlyph icon, String title}) _requestStatusPresentation(
   SharedRequestController controller, {
   required bool refusal,
 }) {
   final message = controller.message;
   if (refusal) {
-    return (
-      icon: Icons.block_outlined,
-      title: ScreenCopy.paymentCannotBeSigned,
-    );
+    return (icon: VaultGlyph.blocked, title: ScreenCopy.paymentCannotBeSigned);
   }
   if (message == null) {
-    return (icon: Icons.qr_code_scanner, title: ScreenCopy.scanARequest);
+    return (icon: VaultGlyph.qrScan, title: ScreenCopy.scanARequest);
   }
   if (controller.signedResponseExpired) {
-    return (
-      icon: Icons.timer_off_outlined,
-      title: ScreenCopy.signedResponseExpired,
-    );
+    return (icon: VaultGlyph.timerOff, title: ScreenCopy.signedResponseExpired);
   }
   if (controller.hasUnconfirmedResponse) {
-    return (
-      icon: Icons.qr_code_2_outlined,
-      title: ScreenCopy.signedResponseUnavailable,
-    );
+    return (icon: VaultGlyph.qr, title: ScreenCopy.signedResponseUnavailable);
   }
   if (message == SharedRequestController.expiredMessage) {
-    return (icon: Icons.timer_off_outlined, title: ScreenCopy.reviewExpired);
+    return (icon: VaultGlyph.timerOff, title: ScreenCopy.reviewExpired);
   }
   if (message == SharedRequestController.wrongNetworkMessage) {
-    return (icon: Icons.swap_horiz_rounded, title: ScreenCopy.wrongNetwork);
+    return (icon: VaultGlyph.swap, title: ScreenCopy.wrongNetwork);
   }
   if (message ==
       SharedRequestController.oneTimeAddressVerificationDisabledMessage) {
-    return (
-      icon: Icons.science_outlined,
-      title: ScreenCopy.experimentalFeatureIsOff,
-    );
+    return (icon: VaultGlyph.flask, title: ScreenCopy.experimentalFeatureIsOff);
   }
   if (message.code == ControllerMessageCode.cameraPermissionRequired ||
       message.code == ControllerMessageCode.cameraAccessReturnAndRetry ||
       message.code == ControllerMessageCode.cameraAccessRetry) {
-    return (
-      icon: Icons.no_photography_outlined,
-      title: ScreenCopy.cameraAccessNeeded,
-    );
+    return (icon: VaultGlyph.cameraOff, title: ScreenCopy.cameraAccessNeeded);
   }
   if (message == SharedRequestController.cleanupMessage) {
-    return (icon: Icons.restart_alt_rounded, title: ScreenCopy.restartVault);
+    return (icon: VaultGlyph.retry, title: ScreenCopy.restartVault);
   }
   if (message == SharedRequestController.walletAccessMessage) {
-    return (
-      icon: Icons.wallet_outlined,
-      title: ScreenCopy.walletAccessUnavailable,
-    );
+    return (icon: VaultGlyph.wallet, title: ScreenCopy.walletAccessUnavailable);
   }
   if (message == SharedRequestController.resourceLimitMessage) {
-    return (
-      icon: Icons.warning_amber_rounded,
-      title: ScreenCopy.requestExceedsLimits,
-    );
+    return (icon: VaultGlyph.warning, title: ScreenCopy.requestExceedsLimits);
   }
   if (message == SharedRequestController.consensusBranchExpiryMessage) {
-    return (icon: Icons.event_busy_outlined, title: ScreenCopy.expiryTooEarly);
+    return (icon: VaultGlyph.timerOff, title: ScreenCopy.expiryTooEarly);
   }
   if (message.code == ControllerMessageCode.requestVerificationRetry) {
     return (
-      icon: Icons.gpp_maybe_outlined,
+      icon: VaultGlyph.shieldAlert,
       title: ScreenCopy.requestVerificationFailed,
     );
   }
   if (message.code == ControllerMessageCode.signedResponseUnavailable) {
-    return (
-      icon: Icons.qr_code_2_outlined,
-      title: ScreenCopy.signedResponseUnavailable,
-    );
+    return (icon: VaultGlyph.qr, title: ScreenCopy.signedResponseUnavailable);
   }
   if (message.code == ControllerMessageCode.requestNotApproved) {
-    return (icon: Icons.lock_outline, title: ScreenCopy.requestNotApproved);
+    return (icon: VaultGlyph.lock, title: ScreenCopy.requestNotApproved);
   }
   if (message.code == ControllerMessageCode.signingNotApproved) {
-    return (icon: Icons.lock_outline, title: ScreenCopy.signingNotApproved);
+    return (icon: VaultGlyph.lock, title: ScreenCopy.signingNotApproved);
   }
   if (message.code == ControllerMessageCode.signingStopped) {
-    return (icon: Icons.stop_circle_outlined, title: ScreenCopy.signingStopped);
+    return (icon: VaultGlyph.stopCircle, title: ScreenCopy.signingStopped);
   }
   if (message.code == ControllerMessageCode.requestStopped) {
-    return (icon: Icons.close_rounded, title: ScreenCopy.requestCancelled);
+    return (icon: VaultGlyph.close, title: ScreenCopy.requestCancelled);
   }
   if (message.code == ControllerMessageCode.requestClosed) {
-    return (icon: Icons.close_rounded, title: ScreenCopy.requestClosed);
+    return (icon: VaultGlyph.close, title: ScreenCopy.requestClosed);
   }
-  return (
-    icon: Icons.info_outline_rounded,
-    title: ScreenCopy.requestUnavailable,
-  );
+  return (icon: VaultGlyph.info, title: ScreenCopy.requestUnavailable);
 }
 
 class _PhaseTime extends StatelessWidget {

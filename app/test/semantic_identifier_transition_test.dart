@@ -9,6 +9,8 @@ import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_identified_semantics.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
+import 'support/vault_icon_finders.dart';
+
 void main() {
   testWidgets('check protection to create replaces the semantic role node', (
     tester,
@@ -231,7 +233,7 @@ class _QrRoleHarnessState extends State<_QrRoleHarness> {
         child: TextButton.icon(
           key: const ValueKey('qr-frame-play-pause'),
           onPressed: () => setState(() => playing = !playing),
-          icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+          icon: VaultIcon(playing ? VaultGlyph.pause : VaultGlyph.play),
           label: Text(
             playing ? ScreenCopy.pause : ScreenCopy.play,
             semanticsLabel: playing ? ScreenCopy.pauseQr : ScreenCopy.playQr,

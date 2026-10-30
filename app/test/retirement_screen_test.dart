@@ -21,6 +21,7 @@ import 'support/custody_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
+import 'support/vault_icon_finders.dart';
 
 void main() {
   setUpAll(() async {
@@ -65,7 +66,7 @@ void main() {
         );
         await t.pumpAndSettle();
         expect(
-          t.widget<Icon>(find.byIcon(Icons.delete_outline)).color,
+          t.widget<VaultIcon>(findVaultIcon(VaultGlyph.trash)).color,
           brightness == Brightness.dark
               ? const Color(0xFFC48AD4)
               : const Color(0xFF772E89),

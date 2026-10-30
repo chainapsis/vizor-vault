@@ -10,6 +10,7 @@ import 'haze_components.dart';
 import 'verified_value_flow.dart';
 import 'review_route.dart';
 import 'review_details_components.dart';
+import 'vault_icon.dart';
 
 /// Read-only product presentation of a native-validated transparent operation.
 class TransparentOperationReviewBody extends StatelessWidget {
@@ -145,7 +146,7 @@ class _SupportDetails extends StatelessWidget {
             padding: EdgeInsets.symmetric(vertical: HazeSpacing.sm),
             child: Align(
               alignment: AlignmentDirectional.centerStart,
-              child: Icon(Icons.arrow_downward_rounded, size: 20),
+              child: VaultIcon(VaultGlyph.arrowDown, size: 20),
             ),
           ),
           _TransactionDetails(

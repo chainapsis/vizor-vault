@@ -20,6 +20,7 @@ import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/uiux_round1_capture.dart' show loadCaptureFonts;
 import 'support/vault_semantic_finders.dart';
+import 'support/vault_icon_finders.dart';
 
 const _observed = <String, dynamic>{
   'platform': 'android',
@@ -191,7 +192,13 @@ void main() {
     await tester.tap(_control(VaultSemanticIds.setupCheckProtection));
     await tester.pumpAndSettle();
     expect(native.probeCalls, 1);
-    expect(find.byIcon(Icons.chevron_left), findsOneWidget);
+    expect(
+      find.descendant(
+        of: _control(VaultSemanticIds.actionBack),
+        matching: findVaultIcon(VaultGlyph.back),
+      ),
+      findsOneWidget,
+    );
     expect(find.byType(BottomSheet), findsOneWidget);
     expect(find.text('Device protection'), findsOneWidget);
     final title = tester.getRect(find.text('Device protection'));
@@ -203,16 +210,14 @@ void main() {
     expect(find.text('Available'), findsOneWidget);
     expect(
       tester.widget<Text>(find.text('Available')).style!.color,
-      tester
-          .widget<Icon>(find.byIcon(Icons.check_circle_outline_rounded))
-          .color,
+      tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.checkCircle)).color,
     );
     _expectCheckPill(tester, VaultSemanticIds.settingsRecheck);
     expect(
       tester.getSize(_control(VaultSemanticIds.settingsRecheck)).height,
       48,
     );
-    expect(find.byIcon(Icons.check_circle_outline_rounded), findsOneWidget);
+    expect(findVaultIcon(VaultGlyph.checkCircle), findsOneWidget);
     expect(find.text('Physically checked'), findsNothing);
     await tester.tap(_control(VaultSemanticIds.actionBack));
     await tester.pumpAndSettle();
@@ -384,7 +389,7 @@ void main() {
       find.text('Native capability inspection is unavailable.'),
       findsOneWidget,
     );
-    expect(find.byIcon(Icons.check_circle_outline_rounded), findsNothing);
+    expect(findVaultIcon(VaultGlyph.checkCircle), findsNothing);
     expect(_control(VaultSemanticIds.settingsRecheck), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -401,7 +406,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(signer.capability!.reportValid, isFalse);
     expect(find.textContaining('Physically checked'), findsNothing);
-    expect(find.byIcon(Icons.check_circle_outline_rounded), findsNothing);
+    expect(findVaultIcon(VaultGlyph.checkCircle), findsNothing);
     expect(find.text('Available'), findsNothing);
     expect(_control(VaultSemanticIds.settingsRecheck), findsOneWidget);
     expect(tester.takeException(), isNull);

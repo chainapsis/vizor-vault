@@ -31,6 +31,7 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
+import 'support/vault_icon_finders.dart';
 
 const _channel = MethodChannel('com.chainapsis.seal/native');
 const _codec = StandardMethodCodec();
@@ -908,17 +909,17 @@ void main() {
   }
 
   for (final (message, title, icon, body)
-      in <(ControllerMessage, String, IconData, String?)>[
+      in <(ControllerMessage, String, VaultGlyph, String?)>[
         (
           SharedRequestController.expiredMessage,
           'Review expired',
-          Icons.timer_off_outlined,
+          VaultGlyph.timerOff,
           null,
         ),
         (
           SharedRequestController.wrongNetworkMessage,
           'Wrong network',
-          Icons.swap_horiz_rounded,
+          VaultGlyph.swap,
           ScreenCopy.wrongNetworkCause,
         ),
         (
@@ -926,7 +927,7 @@ void main() {
             ControllerMessageCode.cameraPermissionRequired,
           ),
           'Camera access needed',
-          Icons.no_photography_outlined,
+          VaultGlyph.cameraOff,
           null,
         ),
         (
@@ -934,7 +935,7 @@ void main() {
             ControllerMessageCode.requestVerificationRetry,
           ),
           "Couldn't verify this request",
-          Icons.gpp_maybe_outlined,
+          VaultGlyph.shieldAlert,
           null,
         ),
         (
@@ -942,61 +943,61 @@ void main() {
             ControllerMessageCode.signedResponseUnavailable,
           ),
           'Signed response unavailable',
-          Icons.qr_code_2_outlined,
+          VaultGlyph.qr,
           'Check your wallet app before signing again.',
         ),
         (
           SharedRequestController.cleanupMessage,
           'Restart Vizor Vault',
-          Icons.restart_alt_rounded,
+          VaultGlyph.retry,
           controllerMessageText(SharedRequestController.cleanupMessage),
         ),
         (
           SharedRequestController.walletAccessMessage,
           'Wallet access unavailable',
-          Icons.wallet_outlined,
+          VaultGlyph.wallet,
           controllerMessageText(SharedRequestController.walletAccessMessage),
         ),
         (
           SharedRequestController.resourceLimitMessage,
           'Request exceeds supported limits',
-          Icons.warning_amber_rounded,
+          VaultGlyph.warning,
           'Return to your wallet app to prepare a new request.',
         ),
         (
           const ControllerMessage(ControllerMessageCode.requestClosed),
           'Request closed',
-          Icons.close_rounded,
+          VaultGlyph.close,
           null,
         ),
         (
           const ControllerMessage(ControllerMessageCode.requestStopped),
           'Request cancelled',
-          Icons.close_rounded,
+          VaultGlyph.close,
           null,
         ),
         (
           const ControllerMessage(ControllerMessageCode.requestNotApproved),
           'Request not approved',
-          Icons.lock_outline,
+          VaultGlyph.lock,
           null,
         ),
         (
           const ControllerMessage(ControllerMessageCode.signingNotApproved),
           'Signing not approved',
-          Icons.lock_outline,
+          VaultGlyph.lock,
           null,
         ),
         (
           const ControllerMessage(ControllerMessageCode.signingStopped),
           'Signing stopped',
-          Icons.stop_circle_outlined,
+          VaultGlyph.stopCircle,
           'Signing stopped. Scan a new request when you are ready.',
         ),
         (
           SharedRequestController.unsupportedAddressMessage,
           "This payment can't be signed here",
-          Icons.block_outlined,
+          VaultGlyph.blocked,
           controllerMessageText(
             SharedRequestController.unsupportedAddressMessage,
           ),
@@ -1004,7 +1005,7 @@ void main() {
         (
           SharedRequestController.consensusBranchExpiryMessage,
           'Expiry height is too early',
-          Icons.event_busy_outlined,
+          VaultGlyph.timerOff,
           controllerMessageText(
             SharedRequestController.consensusBranchExpiryMessage,
           ),
@@ -1019,7 +1020,7 @@ void main() {
       await _pumpFrames(tester);
 
       expect(find.text(title), findsOneWidget);
-      expect(find.byIcon(icon), findsOneWidget);
+      expect(findVaultIcon(icon), findsOneWidget);
       expect(
         find.text(controllerMessageText(message)),
         body == controllerMessageText(message) ? findsOneWidget : findsNothing,
@@ -1046,7 +1047,7 @@ void main() {
     await _pumpFrames(tester, count: 8);
 
     expect(find.text('Signed response expired'), findsOneWidget);
-    expect(find.byIcon(Icons.timer_off_outlined), findsOneWidget);
+    expect(findVaultIcon(VaultGlyph.timerOff), findsOneWidget);
     expect(find.text('Could not open this request'), findsNothing);
   });
 

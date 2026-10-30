@@ -20,6 +20,7 @@ import 'support/design_capture.dart';
 import 'support/independent_batch_fakes.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/vault_icon_finders.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -63,7 +64,7 @@ void main() {
             findsNWidgets(review.payments.length),
           );
           expect(
-            t.widget<Icon>(find.byIcon(Icons.people_outline)).color,
+            t.widget<VaultIcon>(findVaultIcon(VaultGlyph.people)).color,
             const Color(0xFFA83861),
           );
           for (final (i, output) in review.payments.indexed) {
@@ -313,7 +314,7 @@ void main() {
         FontWeight.w400,
       );
       expect(
-        tester.widget<Icon>(find.byIcon(Icons.shield_outlined)).color,
+        tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.shield)).color,
         const Color(0xFFA83861),
       );
       expect(find.text(ScreenCopy.snapshotAndRoundProvenance), findsOneWidget);
@@ -452,7 +453,7 @@ void main() {
       expect(find.text(ScreenCopy.publicRecipientCaution), findsOneWidget);
       expect(find.byType(HazeCautionCard), findsOneWidget);
       expect(
-        tester.widget<Icon>(find.byIcon(Icons.public)).color,
+        tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.globe)).color,
         const Color(0xFF825B29),
       );
       final hero = tester.widget<Text>(

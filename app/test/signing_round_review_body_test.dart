@@ -15,6 +15,7 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
+import 'support/vault_icon_finders.dart';
 
 const _id = 'abababababababababababababababababababababababababababababababab';
 
@@ -82,7 +83,7 @@ void main() {
       contains('spending from 0.01 ZEC'),
     );
     expect(find.text('Transaction details'), findsOneWidget);
-    expect(find.byIcon(Icons.format_list_bulleted_rounded), findsOneWidget);
+    expect(findVaultIcon(VaultGlyph.list), findsOneWidget);
     await tester.ensureVisible(
       vaultControl(VaultSemanticIds.reviewTransactionDetails),
     );

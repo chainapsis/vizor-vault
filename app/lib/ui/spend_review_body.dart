@@ -12,6 +12,7 @@ import 'review_route.dart';
 import 'task_components.dart';
 import 'spend_review_details.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 class SigningRoundReviewBody extends StatelessWidget {
   const SigningRoundReviewBody({
@@ -197,7 +198,7 @@ class SigningRoundReviewBody extends StatelessWidget {
         HazeDetailsRow(
           label: ScreenCopy.transactionDetails,
           reviewNavigation: true,
-          leading: const Icon(Icons.format_list_bulleted_rounded),
+          leading: const VaultIcon(VaultGlyph.list),
           semanticsIdentifier: detailsSemanticsIdentifier,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

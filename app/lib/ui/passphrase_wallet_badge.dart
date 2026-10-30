@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'app_theme.dart';
 import 'copy/app_copy.dart';
 import 'design_tokens.dart';
+import 'vault_icon.dart';
 
 /// Public selection context only; does not identify or open a wallet.
 class PassphraseWalletBadge extends StatelessWidget {
@@ -64,7 +65,7 @@ class PassphraseWalletBadge extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           ExcludeSemantics(
-            child: Icon(Icons.key_outlined, size: _iconSize, color: ink),
+            child: VaultIcon(VaultGlyph.key, size: _iconSize, color: ink),
           ),
           const SizedBox(width: HazeSpacing.xxs),
           Text(

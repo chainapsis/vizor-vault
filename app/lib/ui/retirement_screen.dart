@@ -15,6 +15,7 @@ import 'task_components.dart';
 import 'vault_problem.dart';
 import 'vault_problem_details.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 class RetirementScreen extends StatefulWidget {
   const RetirementScreen({
@@ -86,8 +87,8 @@ class _RetirementScreenState extends State<RetirementScreen> {
                         shape: BoxShape.circle,
                         color: Theme.of(context).colorScheme.surface,
                       ),
-                      child: Icon(
-                        Icons.delete_outline,
+                      child: VaultIcon(
+                        VaultGlyph.trash,
                         size: 28,
                         color: context.plumForeground,
                       ),
@@ -116,8 +117,8 @@ class _RetirementScreenState extends State<RetirementScreen> {
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Icon(
-                                Icons.description_outlined,
+                              VaultIcon(
+                                VaultGlyph.document,
                                 size: 18,
                                 color: context.secondaryText,
                               ),
@@ -133,7 +134,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                           HazeSettingsRow(
                             label: ScreenCopy.exposedWordsMoveFunds,
                             reviewNavigation: true,
-                            leading: const Icon(Icons.warning_amber_outlined),
+                            leading: const VaultIcon(VaultGlyph.warning),
                             semanticsIdentifier:
                                 VaultSemanticIds.recoveryExposure,
                             onTap: controller.canOpenRecoveryGuide

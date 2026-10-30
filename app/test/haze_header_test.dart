@@ -4,6 +4,8 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
 import 'package:vault/ui/haze_components.dart';
 
+import 'support/vault_icon_finders.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -39,7 +41,7 @@ void main() {
                     key: const ValueKey('close-action'),
                     tooltip: 'Close address check',
                     onPressed: () => closeCount += 1,
-                    icon: const Icon(Icons.close),
+                    icon: const VaultIcon(VaultGlyph.close),
                   ),
                 ),
                 body: const HazePage(
@@ -58,7 +60,7 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(find.byTooltip('Close address check'), findsOneWidget);
-        expect(find.byIcon(Icons.arrow_back), findsNothing);
+        expect(findVaultIcon(VaultGlyph.back), findsNothing);
 
         final title = tester.getRect(find.byKey(const ValueKey('task-title')));
         final body = tester.getRect(find.byKey(const ValueKey('body-start')));
@@ -110,7 +112,7 @@ void main() {
                     key: const ValueKey('back-action'),
                     tooltip: 'Back',
                     onPressed: () => backCount += 1,
-                    icon: const Icon(Icons.arrow_back),
+                    icon: const VaultIcon(VaultGlyph.back),
                   ),
                 ),
               ),
@@ -120,7 +122,7 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(find.byTooltip('Back'), findsOneWidget);
-        expect(find.byIcon(Icons.close), findsNothing);
+        expect(findVaultIcon(VaultGlyph.close), findsNothing);
 
         final title = tester.getRect(find.byKey(const ValueKey('back-title')));
         final back = tester.getRect(find.byKey(const ValueKey('back-action')));

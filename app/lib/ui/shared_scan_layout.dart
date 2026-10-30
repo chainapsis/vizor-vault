@@ -7,6 +7,7 @@ import 'design_tokens.dart';
 import 'haze_components.dart';
 import 'haze_motion.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 const _sharedScanProgressHeight = 4.0;
 
@@ -225,8 +226,8 @@ class SharedScanViewport extends StatelessWidget {
                     key: const ValueKey('shared-scan-verifying-indicator'),
                     dimension: 36,
                     child: HazeDelayedIndicator(
-                      reducedChild: const Icon(
-                        Icons.hourglass_top_rounded,
+                      reducedChild: const VaultIcon(
+                        VaultGlyph.hourglass,
                         size: 32,
                         color: Colors.white,
                       ),

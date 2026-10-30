@@ -14,6 +14,7 @@ import 'vault_problem_details.dart';
 import 'unlock_help_screen.dart';
 import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
+import 'vault_icon.dart';
 
 /// Guidance does not retrieve keys, erase storage, replace a vault or reconnect
 /// the device. Ordinary device faults and possible word exposure stay distinct.
@@ -65,7 +66,7 @@ class RecoveryGuide extends StatelessWidget {
             child: IconButton(
               tooltip: ScreenCopy.back,
               onPressed: controller.closeRecoveryGuide,
-              icon: const Icon(Icons.arrow_back),
+              icon: const VaultIcon(VaultGlyph.back),
             ),
           ),
           title: const Text(ScreenCopy.recovery),

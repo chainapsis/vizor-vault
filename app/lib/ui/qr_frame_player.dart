@@ -10,6 +10,7 @@ import 'design_tokens.dart';
 import 'task_components.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 class QrFramePlayer extends StatefulWidget {
   const QrFramePlayer({
@@ -203,7 +204,7 @@ class QrPlaybackControls extends StatelessWidget {
                   key: const ValueKey('qr-frame-play-pause'),
                   style: style,
                   onPressed: onTogglePlaying,
-                  icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+                  icon: VaultIcon(playing ? VaultGlyph.pause : VaultGlyph.play),
                   label: Text(
                     playing ? ScreenCopy.pause : ScreenCopy.play,
                     semanticsLabel: playing
@@ -218,7 +219,7 @@ class QrPlaybackControls extends StatelessWidget {
                   key: const ValueKey('qr-frame-next'),
                   style: style,
                   onPressed: onNext,
-                  icon: const Icon(Icons.skip_next),
+                  icon: const VaultIcon(VaultGlyph.skipNext),
                   label: const Text(
                     ScreenCopy.next,
                     semanticsLabel: ScreenCopy.nextFrame,
@@ -261,8 +262,8 @@ class QrTimeLeftPill extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.schedule_rounded,
+                  VaultIcon(
+                    VaultGlyph.clock,
                     size: 16,
                     color: colorScheme.onSurface,
                   ),

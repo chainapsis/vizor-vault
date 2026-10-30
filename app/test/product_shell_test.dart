@@ -31,6 +31,7 @@ import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/unified_scan_fakes.dart';
+import 'support/vault_icon_finders.dart';
 
 Map<String, dynamic> _teeObservation() => {
   'platform': 'android',
@@ -288,7 +289,7 @@ void main() {
         find.byKey(const ValueKey('protection-heading-mark')),
         findsNothing,
       );
-      expect(find.byIcon(Icons.phonelink_lock_outlined), findsOneWidget);
+      expect(findVaultIcon(VaultGlyph.phoneLock), findsOneWidget);
       expect(find.text('Other options'), findsNothing);
       expect(find.text('Check protection again'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -870,8 +871,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel(RegExp('Scan request')), findsOneWidget);
     expect(
-      find.widgetWithIcon(FilledButton, Icons.qr_code_scanner),
-      findsNothing,
+      findWidgetWithVaultIcon(FilledButton, VaultGlyph.qrScan),
+      findsOneWidget,
     );
     expect(find.text('Ready to sign'), findsOneWidget);
     await tester.scrollUntilVisible(
@@ -926,7 +927,7 @@ void main() {
       VaultSemanticIds.phraseEntry,
     );
     expect(
-      find.descendant(of: row, matching: find.byIcon(Icons.key_outlined)),
+      find.descendant(of: row, matching: findVaultIcon(VaultGlyph.key)),
       findsNothing,
     );
     expect(tester.getSize(row).height, greaterThanOrEqualTo(48));
@@ -1017,7 +1018,7 @@ void main() {
       tester,
     ) async {
       await pumpLockedHome(tester, size: const Size(320, 740), textScale: 2);
-      expect(find.byIcon(Icons.qr_code_scanner), findsNothing);
+      expect(findVaultIcon(VaultGlyph.qrScan), findsOneWidget);
       expect(homeScroll(tester).pixels, 0);
       final viewport = tester.getRect(
         find.descendant(
@@ -1261,7 +1262,7 @@ void main() {
             expect(
               find.descendant(
                 of: notice,
-                matching: find.byIcon(Icons.warning_amber_outlined),
+                matching: findVaultIcon(VaultGlyph.warning),
               ),
               findsOneWidget,
             );
@@ -1406,7 +1407,7 @@ void main() {
               final row = find.widgetWithText(HazeFactRow, name);
               final icon = find.descendant(
                 of: row,
-                matching: find.byIcon(Icons.warning_amber_outlined),
+                matching: findVaultIcon(VaultGlyph.warning),
               );
               expect(icon, risky ? findsOneWidget : findsNothing);
               final value = tester
@@ -1416,7 +1417,10 @@ void main() {
                   .last;
               final context = tester.element(row);
               if (risky) {
-                expect(tester.widget<Icon>(icon).color, context.warningMark);
+                expect(
+                  tester.widget<VaultIcon>(icon).color,
+                  context.warningMark,
+                );
                 expect(value.style?.color, context.warningMark);
               } else {
                 expect(value.style?.color, isNot(context.warningMark));

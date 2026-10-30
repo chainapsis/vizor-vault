@@ -7,6 +7,7 @@ import 'package:vault/ui/welcome_screen.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
+import 'support/vault_icon_finders.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -72,7 +73,7 @@ void main() {
           find.bySemanticsIdentifier(VaultSemanticIds.settingsEntry),
           findsNothing,
         );
-        expect(find.byIcon(Icons.settings_outlined), findsNothing);
+        expect(findVaultIcon(VaultGlyph.settings), findsNothing);
         final create = find.bySemanticsIdentifier(VaultSemanticIds.setupCreate);
         final restore = find.bySemanticsIdentifier(
           VaultSemanticIds.setupRestore,

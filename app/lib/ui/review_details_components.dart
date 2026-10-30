@@ -4,6 +4,7 @@ import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'vault_icon.dart';
 
 /// A group inside the existing details sheet, never another review step.
 class ReviewDetailsSection extends StatelessWidget {
@@ -71,22 +72,22 @@ class ReviewInputAddressBadge extends StatelessWidget {
     final (label, icon, tint) = switch (kind) {
       ReviewInputAddressKind.shielded => (
         ScreenCopy.shieldedAddress,
-        Icons.shield_outlined,
+        VaultGlyph.shield,
         dark ? AppColors.darkBody : AppColors.lightBody,
       ),
       ReviewInputAddressKind.transparent => (
         ScreenCopy.transparentAddress,
-        Icons.public_outlined,
+        VaultGlyph.globe,
         dark ? AppColors.warning : AppColors.lightWarning,
       ),
       ReviewInputAddressKind.tex => (
         ScreenCopy.texAddress,
-        Icons.north_east,
+        VaultGlyph.arrowOutward,
         dark ? AppColors.warning : AppColors.lightWarning,
       ),
       ReviewInputAddressKind.oneTime => (
         ScreenCopy.oneTimeAddress,
-        Icons.timelapse,
+        VaultGlyph.clock,
         scheme.secondary,
       ),
     };
@@ -103,7 +104,7 @@ class ReviewInputAddressBadge extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ExcludeSemantics(child: Icon(icon, size: 16, color: tint)),
+            ExcludeSemantics(child: VaultIcon(icon, size: 16, color: tint)),
             const SizedBox(width: HazeSpacing.xxs),
             Flexible(
               child: Text(

@@ -10,6 +10,7 @@ import 'scroll_affordance.dart';
 import 'task_components.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 /// Authentication help is separate from device-fault recovery and removal.
 class UnlockHelpScreen extends StatelessWidget {
@@ -56,7 +57,7 @@ class UnlockHelpScreen extends StatelessWidget {
           child: IconButton(
             tooltip: ScreenCopy.back,
             onPressed: controller.closeRecoveryGuide,
-            icon: const Icon(Icons.arrow_back),
+            icon: const VaultIcon(VaultGlyph.back),
           ),
         ),
         title: const Text(ScreenCopy.troubleUnlocking),
@@ -85,8 +86,8 @@ class UnlockHelpScreen extends StatelessWidget {
                               color: Theme.of(context).dividerColor,
                             ),
                           ),
-                          child: Icon(
-                            Icons.lock_outline,
+                          child: VaultIcon(
+                            VaultGlyph.lock,
                             size: 28,
                             color: Theme.of(context).colorScheme.onSurface,
                           ),

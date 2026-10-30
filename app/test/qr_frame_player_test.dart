@@ -10,6 +10,7 @@ import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'support/design_capture.dart';
+import 'support/vault_icon_finders.dart';
 
 List<QrFrame> _frames(int count) => List.generate(
   count,
@@ -151,7 +152,7 @@ void main() {
       );
       final box = decoration.decoration as BoxDecoration;
       final label = tester.widget<Text>(find.text('Closes in 2:05'));
-      final clock = tester.widget<Icon>(find.byIcon(Icons.schedule_rounded));
+      final clock = tester.widget<VaultIcon>(findVaultIcon(VaultGlyph.clock));
 
       expect(tester.getSize(pill).height, 32);
       expect(box.color, card);
@@ -272,11 +273,11 @@ void main() {
       _expectBarUnderPlate(tester, side: side);
       expect(find.text('Part 1 of 2'), findsOneWidget);
       expect(
-        find.descendant(of: _bar, matching: find.byIcon(Icons.pause)),
+        find.descendant(of: _bar, matching: findVaultIcon(VaultGlyph.pause)),
         findsOneWidget,
       );
       expect(
-        find.descendant(of: _bar, matching: find.byIcon(Icons.skip_next)),
+        find.descendant(of: _bar, matching: findVaultIcon(VaultGlyph.skipNext)),
         findsOneWidget,
       );
       if (scale == 1) {

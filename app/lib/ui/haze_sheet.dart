@@ -8,6 +8,7 @@ import 'design_tokens.dart';
 import 'scroll_affordance.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 /// Details retain their content and warnings without nesting another card.
 class HazeSheetScope extends InheritedWidget {
@@ -192,8 +193,8 @@ class HazeSheetContents extends StatelessWidget {
                   padding: EdgeInsets.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                icon: const Icon(
-                  Icons.close_rounded,
+                icon: const VaultIcon(
+                  VaultGlyph.close,
                   size: HazeSheetTokens.closeGlyph,
                 ),
               ),

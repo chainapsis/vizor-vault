@@ -6,6 +6,7 @@ import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 Future<bool?> showAccountNameEditorSheet(
   BuildContext context, {
@@ -196,7 +197,7 @@ class _AccountNameEditorState extends State<AccountNameEditor> {
                       key: const ValueKey('account-name-clear'),
                       tooltip: ScreenCopy.clearAccountName,
                       onPressed: _busy ? null : _text.clear,
-                      icon: const Icon(Icons.close),
+                      icon: const VaultIcon(VaultGlyph.close),
                     ),
                   ),
             suffixText: MediaQuery.textScalerOf(context).scale(14) > 18

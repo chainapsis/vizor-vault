@@ -18,6 +18,7 @@ import 'haze_components.dart';
 import 'scroll_affordance.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_icon.dart';
 
 class AddressScreen extends StatelessWidget {
   const AddressScreen({
@@ -124,7 +125,7 @@ class AddressScreen extends StatelessWidget {
                                 ),
                               ] else ...[
                                 const HazeStatusBlock(
-                                  icon: Icons.shield_outlined,
+                                  icon: VaultGlyph.shield,
                                   title: ScreenCopy.addressCheckUnavailable,
                                   body: ScreenCopy.scanAddressAgain,
                                 ),
@@ -231,8 +232,8 @@ class _AddressCheckingCard extends StatelessWidget {
         SizedBox.square(
           dimension: 28,
           child: const HazeDelayedIndicator(
-            reducedChild: Icon(
-              Icons.hourglass_top_rounded,
+            reducedChild: VaultIcon(
+              VaultGlyph.hourglass,
               color: Color(0xFFF7F7F7),
             ),
             child: CircularProgressIndicator(
@@ -289,11 +290,11 @@ class _AddressVerdictHeading extends StatelessWidget {
                 color: Theme.of(context).colorScheme.surface,
                 border: Border.all(color: Theme.of(context).dividerColor),
               ),
-              child: Icon(
+              child: VaultIcon(
                 switch (tone) {
-                  HazeNoticeTone.verified => Icons.check_rounded,
-                  HazeNoticeTone.info => Icons.info_outline,
-                  HazeNoticeTone.caution => Icons.warning_amber_rounded,
+                  HazeNoticeTone.verified => VaultGlyph.check,
+                  HazeNoticeTone.info => VaultGlyph.info,
+                  HazeNoticeTone.caution => VaultGlyph.warning,
                 },
                 color: color,
                 size: 20,
