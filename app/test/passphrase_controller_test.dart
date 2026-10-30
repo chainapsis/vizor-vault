@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
 import 'package:vault/data/native_service.dart';
+import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/passphrase_service.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/app_controller.dart';
@@ -14,6 +15,7 @@ import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'account_name_editor_test.dart' show EditorStore;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -21,10 +23,12 @@ void main() {
   late VaultController signer;
   late PassphraseFake passphrase;
   late MemoryVaultService vault;
+  late EditorStore names;
   var disposed = false;
   setUp(() {
     disposed = false;
     passphrase = PassphraseFake();
+    names = EditorStore();
     signer = VaultController(CustodyObservationNative());
     vault = MemoryVaultService(
       state: VaultState.locked,
@@ -37,6 +41,7 @@ void main() {
       accountService: RecordingAccountService(),
       addressService: RecordingAddressService(),
       sharedSpendService: RecordingSharedSpendService(),
+      accountDisplayNameStore: names,
     );
   });
   tearDown(() {
@@ -50,16 +55,34 @@ void main() {
     final protectedReads = vault.authenticatedInspections;
     await app.openPassphraseWallet();
     expect(app.hasPassphraseWallet, isTrue);
-    expect(app.homeAccountLabel, 'Passphrase wallet');
+    expect(app.homeAccountLabel, 'Account 0');
+    expect(app.homeShowsPassphraseBadge, isTrue);
     expect(app.accountNameAvailable, isFalse);
     expect(passphrase.launches.single, matches(RegExp(r'^[a-f0-9]{64}$')));
     await app.openPassphraseWallet();
     expect(passphrase.launches, hasLength(1));
     await app.closePassphraseWallet();
     expect(app.hasPassphraseWallet, isFalse);
+    expect(app.homeShowsPassphraseBadge, isFalse);
     expect(app.homeAccountLabel, 'Account 0');
     expect(passphrase.closures, hasLength(1));
     expect(vault.authenticatedInspections, protectedReads);
+  });
+
+  test('hidden wallet labels never reuse the base alias', () async {
+    names.stored = AccountDisplayName.fromLocalInput('Daily spending');
+    await app.refreshInventory();
+    expect(app.homeAccountLabel, 'Daily spending');
+    expect(app.homeShowsPassphraseBadge, isFalse);
+    await app.openPassphraseWallet();
+    expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
+    expect(app.homeAccountLabel, 'Account 0');
+    expect(app.signingAccountLabel, 'Account 0');
+    expect(app.homeShowsPassphraseBadge, isTrue);
+    await app.closePassphraseWallet();
+    expect(app.homeAccountLabel, 'Daily spending');
+    expect(app.homeShowsPassphraseBadge, isFalse);
+    expect(vault.authenticatedInspections, 0);
   });
 
   test('pending native input blocks routes, duplicate opens and inventory inspection', () async {

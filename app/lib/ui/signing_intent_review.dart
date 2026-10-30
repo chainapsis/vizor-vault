@@ -29,6 +29,7 @@ class SigningIntentReview extends StatelessWidget {
     this.batchReview,
     this.review,
     this.detailsIncludeAccount = true,
+    this.isPassphraseWallet = false,
   });
   final int amountZat;
   final String action;
@@ -38,6 +39,7 @@ class SigningIntentReview extends StatelessWidget {
   final SpendReview? review;
   final Widget detailsContent;
   final bool detailsIncludeAccount;
+  final bool isPassphraseWallet;
 
   @override
   Widget build(BuildContext context) {

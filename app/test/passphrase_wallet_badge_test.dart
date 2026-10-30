@@ -1,0 +1,68 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/passphrase_wallet_badge.dart';
+
+import 'support/design_capture.dart' show loadCaptureFonts;
+
+void main() {
+  setUpAll(loadCaptureFonts);
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('badge fits $brightness at $scale text scale', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(320, 740);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: Scaffold(
+              body: MediaQuery(
+                data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                child: const Align(
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(width: 180, child: PassphraseWalletBadge()),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(find.text('Passphrase wallet'), findsOneWidget);
+        expect(
+          tester.getSize(find.byType(PassphraseWalletBadge)).height,
+          scale == 1 ? 24 : greaterThan(24),
+        );
+        expect(tester.takeException(), isNull);
+        final box = tester.widget<Container>(
+          find.descendant(
+            of: find.byType(PassphraseWalletBadge),
+            matching: find.byType(Container),
+          ),
+        );
+        final decoration = box.decoration! as BoxDecoration;
+        expect(
+          decoration.color,
+          brightness == Brightness.dark
+              ? AppColors.darkBase
+              : AppColors.lightBase,
+        );
+        expect(
+          (decoration.border! as Border).top.color,
+          brightness == Brightness.dark
+              ? AppColors.darkBorder
+              : AppColors.lightBorder,
+        );
+        final text = tester.widget<Text>(find.text('Passphrase wallet'));
+        expect(
+          text.style!.color,
+          brightness == Brightness.dark
+              ? AppColors.lightGround
+              : AppColors.lightHeading,
+        );
+      });
+    }
+  }
+}

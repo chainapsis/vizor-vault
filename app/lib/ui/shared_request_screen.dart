@@ -43,6 +43,7 @@ class SharedRequestScreen extends StatefulWidget {
     required this.onExit,
     this.onResponseDone,
     this.accountName = AccountDisplayName.defaultAccount0,
+    this.isPassphraseWallet = false,
     this.cameraBuilder,
     this.presentationService,
     this.onOpenVaultSettings,
@@ -53,6 +54,7 @@ class SharedRequestScreen extends StatefulWidget {
   final Future<void> Function() onExit;
   final Future<void> Function()? onResponseDone;
   final AccountDisplayName accountName;
+  final bool isPassphraseWallet;
   final CameraBuilder? cameraBuilder;
   final QrPresentationService? presentationService;
   final Future<void> Function()? onOpenVaultSettings;
@@ -749,6 +751,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                             'shared-bound-review',
                                           ),
                                           child: SigningIntentReview(
+                                            isPassphraseWallet:
+                                                widget.isPassphraseWallet,
                                             amountZat: responseAmount,
                                             action: votingRound != null
                                                 ? ScreenCopy.youDelegate

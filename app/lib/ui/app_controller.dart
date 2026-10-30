@@ -1,6 +1,5 @@
 import 'copy/model_copy.dart';
 import 'copy/app_messages.dart';
-import 'copy/app_copy.dart' show AppCopy;
 import '../data/signer_network.dart';
 
 import 'dart:async';
@@ -327,9 +326,6 @@ class AppController extends ChangeNotifier {
   String? _passphraseId;
   int _passphraseEpoch = 0;
   int _walletContextEpoch = 0;
-  static final _passphraseDisplayName = AccountDisplayName.fromLocalInput(
-    AppCopy.passphraseWallet,
-  );
   final RetirementService _retirement;
   final AccountService _account;
   final SetupMetadataService? _setupMetadata;
@@ -800,7 +796,7 @@ class AppController extends ChangeNotifier {
   bool get accountNameAvailable =>
       _accountNameAvailable && hasViewingContext && !hasPassphraseWallet;
   AccountDisplayName get accountDisplayName => hasPassphraseWallet
-      ? _passphraseDisplayName
+      ? AccountDisplayName.defaultAccount0
       : _accountNameAvailable
       ? accountNames.value
       : AccountDisplayName.defaultAccount0;
@@ -812,6 +808,9 @@ class AppController extends ChangeNotifier {
       stage == AppStage.shell;
   bool get hasHomePresentation =>
       hasViewingContext || _hasRetainedHomePresentation;
+  bool get homeShowsPassphraseBadge => _hasRetainedHomePresentation
+      ? _homePresentationContext == WalletContextKind.passphrase
+      : hasPassphraseWallet;
   bool get homeAccessUnavailable =>
       hasLockedVault &&
       (_homePresentationRefreshFailed ||
