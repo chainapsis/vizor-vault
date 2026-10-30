@@ -31,7 +31,7 @@ ripemd = "0.1"
 secp256k1 = "=0.33.1"
 vault-protocol = { path = "../vault-protocol" }
 serde = { version = "1", default-features = false, features = ["derive"] }
-serde_with = "3"
+serde_with = { version = "3", default-features = false, features = ["alloc"] }
 sha2 = "=0.10.9"
 thiserror = "2"
 zcash_address = { package = "zakura-address", version = "=4.0.0", default-features = false }

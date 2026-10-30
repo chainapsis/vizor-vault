@@ -27,7 +27,7 @@ pczt = { package = "zakura-pczt", version = "=0.1.0-rc9", features = [
 ] }
 qrcode = { version = "=0.14.1", default-features = false, features = ["svg"] }
 pasta_curves = { package = "zakura-pasta-curves", version = "=4.0.0", default-features = false, features = ["alloc", "bits"] }
-postcard = { version = "1", features = ["alloc"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
 rand = "0.10"
 sapling = { package = "zakura-sapling-crypto", version = "=4.0.0", default-features = false, features = ["circuit", "test-dependencies"] }
 secp256k1 = "=0.33.1"
