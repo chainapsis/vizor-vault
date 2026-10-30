@@ -10,6 +10,7 @@ import '../data/spend_review.dart';
 import '../data/signer_network.dart';
 import 'action_dock.dart';
 import 'app_theme.dart';
+import 'copy/model_copy.dart';
 import 'copy/controller_copy.dart';
 import 'copy/controller_messages.dart';
 import 'copy/screen_copy.dart';
@@ -28,6 +29,7 @@ import 'scan_presentation_commit.dart';
 import 'shared_request_controller.dart';
 import 'slide_to_approve.dart';
 import 'spend_review_body.dart';
+import 'spend_review_details.dart';
 import 'signing_intent_review.dart';
 import 'task_components.dart';
 import 'vault_semantic_ids.dart';
@@ -763,6 +765,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                             roundReview: roundReview,
                                             batchReview: batchReview,
                                             review: review,
+                                            detailsIncludeAccount:
+                                                review == null ||
+                                                !isSingleSendDetailsReview(
+                                                  review,
+                                                ),
                                             detailsContent: roundReview != null
                                                 ? SigningRoundReviewBody(
                                                     review: roundReview,
@@ -786,8 +793,23 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                         VaultSemanticIds
                                                             .reviewTransactionDetails,
                                                   )
+                                                : isSingleSendDetailsReview(
+                                                    review!,
+                                                  )
+                                                ? SpendReviewDetails(
+                                                    review: review,
+                                                    outputs:
+                                                        verifiedSpendOutputs(
+                                                          review,
+                                                          widget.accountName,
+                                                        ),
+                                                    singleSendAccountLabel:
+                                                        widget
+                                                            .accountName
+                                                            .signingLabel,
+                                                  )
                                                 : SpendReviewBody(
-                                                    review: review!,
+                                                    review: review,
                                                     accountName:
                                                         widget.accountName,
                                                     showSigningAccount: true,

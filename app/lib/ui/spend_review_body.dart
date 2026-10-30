@@ -215,7 +215,10 @@ class SigningRoundReviewBody extends StatelessWidget {
                 SpendReviewDetails(
                   review: member.review.review,
                   outputIndexOffset: memberOutputOffsets[index],
-                  outputs: _reviewOutputs(member.review.review, accountName),
+                  outputs: verifiedSpendOutputs(
+                    member.review.review,
+                    accountName,
+                  ),
                 ),
                 const SizedBox(height: HazeSpacing.lg),
               ],
@@ -412,7 +415,10 @@ class SpendReviewBody extends StatelessWidget {
               detailsSemanticsIdentifier: detailsSemanticsIdentifier,
               detailsContent: SpendReviewDetails(
                 review: review,
-                outputs: _reviewOutputs(review, accountName),
+                outputs: verifiedSpendOutputs(review, accountName),
+                singleSendAccountLabel: isSingleSendDetailsReview(review)
+                    ? accountName.signingLabel
+                    : null,
               ),
               facts: VerifiedValueFlowFacts(
                 source: VerifiedValueSource(
@@ -424,7 +430,7 @@ class SpendReviewBody extends StatelessWidget {
                     hasTransparent: review.transparentInputs.isNotEmpty,
                   ),
                 ),
-                outputs: _reviewOutputs(review, accountName),
+                outputs: verifiedSpendOutputs(review, accountName),
                 networkFeeZat: review.feeZat,
                 externalDebitZat: showDebit ? review.externalDebitZat : null,
                 showResult: showResult,
@@ -503,7 +509,12 @@ String _networkLabel(SpendNetwork network) => switch (network) {
   SpendNetwork.testnet => ScreenCopy.zcashTestnet,
 };
 
-List<VerifiedValueOutput> _reviewOutputs(
+bool isSingleSendDetailsReview(SpendReview review) =>
+    review.schemaVersion == 2 &&
+    review.scope is SingleSpendScope &&
+    review.payments.isNotEmpty;
+
+List<VerifiedValueOutput> verifiedSpendOutputs(
   SpendReview review,
   AccountDisplayName accountName,
 ) {

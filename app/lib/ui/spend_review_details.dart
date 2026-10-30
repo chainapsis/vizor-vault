@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../data/review.dart' show formatZat;
 import '../data/spend_review.dart';
+import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
@@ -16,10 +18,12 @@ class SpendReviewDetails extends StatelessWidget {
     required this.review,
     required this.outputs,
     this.outputIndexOffset = 0,
+    this.singleSendAccountLabel,
   });
   final SpendReview review;
   final List<VerifiedValueOutput> outputs;
   final int outputIndexOffset;
+  final String? singleSendAccountLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +37,15 @@ class SpendReviewDetails extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (singleSendAccountLabel case final accountLabel?) ...[
+          _SingleSendSummary(
+            review: review,
+            outputs: outputs,
+            accountLabel: accountLabel,
+            outputIndexOffset: outputIndexOffset,
+          ),
+          const SizedBox(height: HazeSpacing.lg),
+        ],
         VaultIdentifiedSemantics(
           identifier: VaultSemanticIds.reviewFundingDetails,
           child: ReviewDetailsSection(
@@ -188,6 +201,317 @@ class SpendReviewDetails extends StatelessWidget {
     ),
   );
 }
+
+class _SingleSendSummary extends StatelessWidget {
+  const _SingleSendSummary({
+    required this.review,
+    required this.outputs,
+    required this.accountLabel,
+    required this.outputIndexOffset,
+  });
+
+  final SpendReview review;
+  final List<VerifiedValueOutput> outputs;
+  final String accountLabel;
+  final int outputIndexOffset;
+
+  @override
+  Widget build(BuildContext context) {
+    final recipients = outputs
+        .where(
+          (output) => output.ownership == VerifiedOutputOwnership.recipient,
+        )
+        .toList(growable: false);
+    final retained = outputs
+        .where((output) => output.ownership == VerifiedOutputOwnership.retained)
+        .toList(growable: false);
+    final retainedZat = retained.fold<int>(
+      0,
+      (sum, output) => sum + output.amountZat,
+    );
+    final publicSource =
+        review.transparentInputs.isNotEmpty ||
+        retained.any((output) => output.poolLabel == ScreenCopy.transparent);
+    final crossPool =
+        review.poolBalances.where((balance) => balance.netZat != 0).length > 1;
+
+    return Semantics(
+      key: const ValueKey('verified-value-flow'),
+      container: true,
+      explicitChildNodes: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            key: const ValueKey('verified-value-source'),
+            identifier: VaultSemanticIds.reviewSource,
+            container: true,
+            child: _summaryTextRow(
+              context,
+              ScreenCopy.signingWith,
+              ScreenCopy.accountAndNetwork(
+                accountLabel,
+                _network(review.network),
+              ),
+            ),
+          ),
+          _summaryAmountRow(
+            context,
+            ScreenCopy.toRecipient,
+            review.externalPaymentZat,
+          ),
+          _summaryAmountRow(context, ScreenCopy.networkFee, review.feeZat),
+          _summaryAmountRow(
+            context,
+            ScreenCopy.totalLeaving(accountLabel),
+            review.externalDebitZat,
+            strong: true,
+            semanticsIdentifier: VaultSemanticIds.reviewTotalDebit,
+          ),
+          if (retainedZat > 0)
+            _summaryAmountRow(
+              context,
+              ScreenCopy.backToYou,
+              retainedZat,
+              divider: false,
+            ),
+          for (final (index, recipient) in recipients.indexed) ...[
+            const SizedBox(height: HazeSpacing.md),
+            _RecipientSummary(
+              output: recipient,
+              index: index,
+              count: recipients.length,
+              semanticIndex: outputIndexOffset + outputs.indexOf(recipient),
+              publicSource: publicSource,
+              crossPool: crossPool,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryTextRow(BuildContext context, String label, String value) =>
+      _SummaryRow(
+        label: label,
+        value: Text(
+          value,
+          textAlign: TextAlign.end,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: Theme.of(context).colorScheme.onSurface,
+            fontSize: 15,
+            height: 22 / 15,
+          ),
+        ),
+      );
+
+  Widget _summaryAmountRow(
+    BuildContext context,
+    String label,
+    int amount, {
+    bool strong = false,
+    bool divider = true,
+    String? semanticsIdentifier,
+  }) => _SummaryRow(
+    label: label,
+    strong: strong,
+    divider: divider,
+    semanticsIdentifier: semanticsIdentifier,
+    value: HazeAmountText(
+      amount,
+      textAlign: TextAlign.end,
+      style: HazeType.value.copyWith(
+        fontSize: 14,
+        height: 22 / 14,
+        fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
+      ),
+    ),
+  );
+}
+
+class _SummaryRow extends StatelessWidget {
+  const _SummaryRow({
+    required this.label,
+    required this.value,
+    this.strong = false,
+    this.divider = true,
+    this.semanticsIdentifier,
+  });
+
+  final String label;
+  final Widget value;
+  final bool strong;
+  final bool divider;
+  final String? semanticsIdentifier;
+
+  @override
+  Widget build(BuildContext context) => VaultIdentifiedSemantics(
+    identifier: semanticsIdentifier,
+    child: Container(
+      constraints: const BoxConstraints(minHeight: 48),
+      decoration: divider
+          ? BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: Theme.of(context).dividerColor),
+              ),
+            )
+          : null,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: strong
+                    ? Theme.of(context).colorScheme.onSurface
+                    : context.secondaryText,
+                fontSize: 15,
+                height: 22 / 15,
+                fontWeight: strong ? FontWeight.w500 : FontWeight.w400,
+              ),
+            ),
+          ),
+          const SizedBox(width: HazeSpacing.md),
+          Flexible(child: value),
+        ],
+      ),
+    ),
+  );
+}
+
+class _RecipientSummary extends StatelessWidget {
+  const _RecipientSummary({
+    required this.output,
+    required this.index,
+    required this.count,
+    required this.semanticIndex,
+    required this.publicSource,
+    required this.crossPool,
+  });
+
+  final VerifiedValueOutput output;
+  final int index;
+  final int count;
+  final int semanticIndex;
+  final bool publicSource;
+  final bool crossPool;
+
+  @override
+  Widget build(BuildContext context) {
+    final publicRecipient = output.poolLabel == ScreenCopy.transparent;
+    final (title, body) = publicRecipient
+        ? (ScreenCopy.publicRecipient, ScreenCopy.publicRecipientDetail)
+        : publicSource
+        ? (ScreenCopy.includesPublicFunds, ScreenCopy.transparentAmountsDetail)
+        : crossPool
+        ? (
+            ScreenCopy.shieldedRecipient,
+            ScreenCopy.shieldedRecipientCrossPoolDetail,
+          )
+        : (ScreenCopy.privatePayment, null);
+    final iconColor = publicRecipient
+        ? context.warningMark
+        : Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFFCF92A8)
+        : AppColors.accent;
+    final heading = count == 1
+        ? ScreenCopy.toRecipient
+        : ScreenCopy.recipientOf(index + 1, count);
+
+    return Column(
+      key: ValueKey('verified-value-output-$index'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          key: ValueKey('verified-value-output-summary-$index'),
+          identifier: VaultSemanticIds.reviewOutputSummary(semanticIndex),
+          label: ScreenCopy.amountSemantics(
+            heading,
+            formatZat(output.amountZat),
+          ),
+          excludeSemantics: true,
+          child: Semantics(
+            header: true,
+            identifier: VaultSemanticIds.reviewOutputPool(semanticIndex),
+            child: Text(
+              [heading, ?output.poolLabel].join(' · '),
+              style: HazeSheetTokens.groupTitle,
+            ),
+          ),
+        ),
+        const SizedBox(height: HazeSpacing.xs),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ExcludeSemantics(
+              child: Icon(
+                publicRecipient ? Icons.public_outlined : Icons.shield_outlined,
+                size: 18,
+                color: iconColor,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurface,
+                      fontSize: 15,
+                      height: 20 / 15,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (body != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      body,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(fontSize: 13, height: 19 / 13),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (output.address case final address?) ...[
+          const SizedBox(height: 10),
+          VaultIdentifiedSemantics(
+            identifier: VaultSemanticIds.reviewOutputAddress(semanticIndex),
+            child: HazeChunkedValue(
+              address,
+              semanticsLabel: ScreenCopy.fullAddress(address),
+              style: HazeType.value.copyWith(fontSize: 14, height: 22 / 14),
+            ),
+          ),
+        ],
+        const SizedBox(height: HazeSpacing.xs),
+        _SummaryRow(
+          label: ScreenCopy.memo,
+          divider: false,
+          value: Text(
+            output.memo?.displayText ?? ScreenCopy.intentNone,
+            textAlign: TextAlign.end,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: context.secondaryText,
+              fontSize: 15,
+              height: 22 / 15,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+String _network(SpendNetwork network) => switch (network) {
+  SpendNetwork.mainnet => ScreenCopy.zcashMainnet,
+  SpendNetwork.testnet => ScreenCopy.zcashTestnet,
+};
 
 class _InputRow extends StatelessWidget {
   const _InputRow({

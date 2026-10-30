@@ -1,4 +1,5 @@
 import 'package:vault/ui/copy/model_copy.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 
 import 'dart:convert';
 import 'dart:io';
@@ -482,8 +483,9 @@ void main() {
         (w) =>
             w is HazeChunkedValue && w.value == review.payments.single.address,
       ),
-      findsOneWidget,
+      findsNWidgets(2),
     );
+    expect(find.text(ScreenCopy.backToYou), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

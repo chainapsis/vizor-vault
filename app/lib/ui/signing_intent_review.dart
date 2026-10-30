@@ -28,6 +28,7 @@ class SigningIntentReview extends StatelessWidget {
     this.roundReview,
     this.batchReview,
     this.review,
+    this.detailsIncludeAccount = true,
   });
   final int amountZat;
   final String action;
@@ -36,6 +37,7 @@ class SigningIntentReview extends StatelessWidget {
   final IndependentBatchReview? batchReview;
   final SpendReview? review;
   final Widget detailsContent;
+  final bool detailsIncludeAccount;
 
   @override
   Widget build(BuildContext context) {
@@ -512,15 +514,17 @@ class SigningIntentReview extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  HazeFactRow(
-                    label: ScreenCopy.accountLabel,
-                    value: ModelCopy.account0,
-                  ),
-                  if (!accountName.isDefault)
+                  if (detailsIncludeAccount) ...[
                     HazeFactRow(
-                      label: ScreenCopy.accountNameTitle,
-                      value: alias,
+                      label: ScreenCopy.accountLabel,
+                      value: ModelCopy.account0,
                     ),
+                    if (!accountName.isDefault)
+                      HazeFactRow(
+                        label: ScreenCopy.accountNameTitle,
+                        value: alias,
+                      ),
+                  ],
                   detailsContent,
                 ],
               ),

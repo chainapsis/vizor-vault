@@ -510,6 +510,23 @@ Future<void> _captureRouteGuidance(
   await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
   await tester.pumpAndSettle();
   final route = find.byType(ReviewRoute);
+  if (route.evaluate().isEmpty) {
+    await tester.ensureVisible(find.text(ScreenCopy.signingWith));
+    await _pumpFrames(tester);
+    expect(find.text(ScreenCopy.toRecipient), findsWidgets);
+    expect(find.text(ScreenCopy.totalLeaving('Account 0')), findsOneWidget);
+    await captureDesignSurface(
+      tester,
+      boundaryKey: rig.boundaryKey,
+      scenario: scenario,
+      viewport: viewport,
+      primaryControls: [ScreenCopy.close],
+      evidence: {'singleSendDetails': true, 'routeSummaryRemoved': true},
+    );
+    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+    await tester.pumpAndSettle();
+    return;
+  }
   await tester.ensureVisible(route);
   await _pumpFrames(tester);
   final routeRect = tester.getRect(route);
@@ -1317,6 +1334,71 @@ void main() {
     expect(tester.takeException(), isNull);
     await _closeController(tester, value.controller);
     semantics.dispose();
+  });
+
+  testWidgets('ordinary send opens the approved single details sheet', (
+    tester,
+  ) async {
+    final value = rig();
+    await _reachReview(tester, value);
+    final review =
+        (value.controller.review! as SharedSpendReviewReady).review.review;
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewTransactionDetails),
+    );
+    await tester.tap(vaultControl(VaultSemanticIds.reviewTransactionDetails));
+    await tester.pumpAndSettle();
+
+    final sheet = find.byType(BottomSheet);
+    expect(sheet, findsOneWidget);
+    expect(
+      find.descendant(of: sheet, matching: find.byType(ReviewActionAmount)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.byType(ReviewValueBar)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.text(ScreenCopy.accountLabel)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.text(ScreenCopy.signingWith)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: sheet,
+        matching: find.text(ScreenCopy.totalLeaving('Account 0')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.text(ScreenCopy.backToYou)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: sheet,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is HazeChunkedValue &&
+              widget.value == review.payments.single.address,
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text(ScreenCopy.funding), findsOneWidget);
+    expect(find.text(ScreenCopy.feeAndExpiry), findsOneWidget);
+    expect(find.text(ScreenCopy.inputs), findsWidgets);
+    expect(find.text(ScreenCopy.outputs), findsWidgets);
+    expect(find.text(ScreenCopy.technicalDetails), findsOneWidget);
+    expect(find.text(ScreenCopy.requestDigest), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+    await tester.pumpAndSettle();
+    await _closeController(tester, value.controller);
   });
 
   testWidgets(
