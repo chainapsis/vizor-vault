@@ -680,6 +680,7 @@ class _SingleSendOutputRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
+    constraints: const BoxConstraints(minHeight: 48),
     padding: const EdgeInsets.symmetric(vertical: 12),
     decoration: divider
         ? BoxDecoration(

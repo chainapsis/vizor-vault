@@ -1614,6 +1614,14 @@ void main() {
       dividedRows(outputsSection),
       findsNWidgets(review.payments.length + review.internalOutputs.length - 1),
     );
+    final firstOutputRow = find.ancestor(
+      of: find.byKey(const ValueKey('verified-value-output-detail-0')),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Container && widget.constraints?.minHeight == 48,
+      ),
+    );
+    expect(firstOutputRow, findsOneWidget);
+    expect(tester.getSize(firstOutputRow).height, greaterThanOrEqualTo(48));
     expect(tester.takeException(), isNull);
     await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pumpAndSettle();
