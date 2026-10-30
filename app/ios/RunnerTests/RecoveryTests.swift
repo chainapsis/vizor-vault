@@ -270,12 +270,14 @@ final class RecoveryTests: XCTestCase {
       defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
       parent.addChild(child); parent.view.addSubview(child.view); child.didMove(toParent: parent)
       child.view.frame = CGRect(x: 0, y: 0, width: 320, height: 568)
-      parent.setOverrideTraitCollection(UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge), forChild: child)
+      if #available(iOS 17.0, *) { child.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge }
+      child.view.setNeedsLayout(); child.view.layoutIfNeeded()
       let title = IOSNativeTitleLabel(size: 28); title.text = "Open a passphrase wallet"
       child.view.addSubview(title)
       title.frame = CGRect(x: 0, y: 0, width: 184, height: 240)
       title.setNeedsLayout(); title.layoutIfNeeded()
       let preferred = IOSRecoveryStyle.serif(28, compatibleWith: title.traitCollection)
+      print("N1 public trait metrics controller=\(child.traitCollection.preferredContentSizeCategory.rawValue) view=\(child.view.traitCollection.preferredContentSizeCategory.rawValue) label=\(title.traitCollection.preferredContentSizeCategory.rawValue) systemBody=\(UIFont.preferredFont(forTextStyle: .body, compatibleWith: child.traitCollection).pointSize) controllerGeist=\(IOSRecoveryStyle.font(16, "Regular", compatibleWith: child.traitCollection).pointSize) labelGeist=\(IOSRecoveryStyle.font(16, "Regular", compatibleWith: title.traitCollection).pointSize) preferredTitle=\(preferred.pointSize) fittedTitle=\(title.font.pointSize)")
       let widest = title.text!.split(separator: " ").map {
         (String($0) as NSString).size(withAttributes: [.font: title.font!]).width
       }.max()!
