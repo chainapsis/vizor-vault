@@ -292,7 +292,9 @@ void main() {
       expect(
         (track.decoration as BoxDecoration).color,
         originalValue
-            ? theme.colorScheme.primary
+            ? (theme.brightness == Brightness.dark
+                  ? AppColors.darkSeal
+                  : AppColors.accent)
             : theme.colorScheme.surfaceContainerHighest,
       );
       expect((thumb.decoration! as BoxDecoration).color, AppColors.toggleThumb);
