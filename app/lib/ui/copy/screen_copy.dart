@@ -529,6 +529,7 @@ abstract final class ScreenCopy {
   static const checkingRequest = 'Checking this request…';
   static const allowCameraAccess = 'Allow camera access to scan.';
   static const pointCameraAtRequest = 'Point your camera at the request';
+  static const receivingRequestLabel = 'Receiving request';
   static String receivingRequest(int percent) =>
       'Receiving request · $percent%';
   static const openVaultSettings = 'Open Vault settings';

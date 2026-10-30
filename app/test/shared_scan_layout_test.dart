@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/scan_progress_ring.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
 import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
@@ -93,6 +94,13 @@ final _states =
         verifying: false,
       ),
       (
+        name: 'permission',
+        message: ScreenCopy.allowCameraAccess,
+        contextLabel: null,
+        progress: null,
+        verifying: false,
+      ),
+      (
         name: 'continuation',
         message: 'Point your camera at the request',
         contextLabel: 'Request 2 of 3',
@@ -111,6 +119,119 @@ final _states =
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+
+  test('ring path starts at top centre and advances clockwise', () {
+    const painter = ScanProgressPainter(
+      progress: .25,
+      strokeWidth: 5,
+      trackColor: Color(0xFFE1E1E1),
+      progressColor: Color(0xFF2E3232),
+    );
+    final metric = painter
+        .perimeterPath(const Size.square(358))
+        .computeMetrics()
+        .single;
+    final start = metric.getTangentForOffset(0)!;
+    final quarter = metric.getTangentForOffset(metric.length * .25)!;
+
+    expect(start.position.dx, closeTo(179, .01));
+    expect(start.position.dy, closeTo(2.5, .01));
+    expect(start.vector.dx, greaterThan(0));
+    expect(quarter.position.dx, closeTo(355.5, .01));
+    expect(quarter.position.dy, closeTo(179, .01));
+    expect(quarter.vector.dy, greaterThan(0));
+  });
+
+  testWidgets('ring eases forward for 120ms and never moves backward', (
+    tester,
+  ) async {
+    var completions = 0;
+    Widget subject(double progress, {VoidCallback? onProgressComplete}) =>
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Center(
+            child: SizedBox.square(
+              dimension: 358,
+              child: ScanProgressRing(
+                progress: progress,
+                onProgressComplete: onProgressComplete,
+                child: const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        );
+    ScanProgressPainter painter() =>
+        tester
+                .widget<CustomPaint>(
+                  find.byKey(const ValueKey('shared-scan-progress-ring')),
+                )
+                .painter!
+            as ScanProgressPainter;
+
+    await tester.pumpWidget(subject(0));
+    await tester.pumpWidget(subject(.8));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(painter().progress, allOf(greaterThan(0), lessThan(.8)));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(painter().progress, closeTo(.8, .001));
+
+    await tester.pumpWidget(subject(.2));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(painter().progress, closeTo(.8, .001));
+
+    await tester.pumpWidget(
+      subject(1, onProgressComplete: () => completions++),
+    );
+    await tester.pump(const Duration(milliseconds: 121));
+    expect(painter().progress, closeTo(1, .001));
+    await tester.pump();
+    expect(completions, 1);
+
+    await tester.pumpWidget(
+      subject(1, onProgressComplete: () => completions += 10),
+    );
+    await tester.pump();
+    expect(completions, 1, reason: 'A recreated callback is not a new scan.');
+  });
+
+  testWidgets('reduced motion reports an initially complete keyed ring once', (
+    tester,
+  ) async {
+    var completions = 0;
+    Widget subject(Key key, VoidCallback callback) => MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      home: MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: Center(
+          child: SizedBox.square(
+            dimension: 358,
+            child: ScanProgressRing(
+              key: key,
+              progress: 1,
+              onProgressComplete: callback,
+              child: const ColoredBox(color: Colors.black),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(
+      subject(const ValueKey('scan-a'), () => completions++),
+    );
+    expect(completions, 1);
+    await tester.pumpWidget(
+      subject(const ValueKey('scan-a'), () => completions += 10),
+    );
+    await tester.pump();
+    expect(completions, 1);
+
+    await tester.pumpWidget(
+      subject(const ValueKey('scan-b'), () => completions++),
+    );
+    expect(completions, 2, reason: 'A new logical scan key resets completion.');
+  });
+
   for (final viewport in _viewports) {
     testWidgets(
       'scan keeps camera stable and progress below it at ${viewport.name}',
@@ -156,19 +277,32 @@ void main() {
           );
           expect(current.width, current.height);
           expect(current.width, greaterThanOrEqualTo(120));
-          final progress = tester.getRect(
-            find.byKey(const ValueKey('shared-scan-progress')),
+          final ring = tester.getRect(
+            find.byKey(const ValueKey('shared-scan-progress-ring')),
           );
-          expect(progress.width, 160);
-          expect(progress.top, greaterThan(current.bottom));
-          expect(progress.height, 4);
+          expect(ring.width, current.width + 16);
+          expect(ring.height, current.height + 16);
+          expect(ring.center, current.center);
+          expect(find.byType(LinearProgressIndicator), findsNothing);
+          final ringPainter =
+              tester
+                      .widget<CustomPaint>(
+                        find.byKey(const ValueKey('shared-scan-progress-ring')),
+                      )
+                      .painter!
+                  as ScanProgressPainter;
+          expect(ringPainter.strokeWidth, 5);
           expect(
-            tester
-                .widget<LinearProgressIndicator>(
-                  find.byKey(const ValueKey('shared-scan-progress')),
-                )
-                .value,
-            state.verifying ? 1 : state.progress ?? 0,
+            ringPainter.trackColor,
+            viewport.brightness == Brightness.dark
+                ? const Color(0xFF2D3232)
+                : const Color(0xFFE1E1E1),
+          );
+          expect(
+            ringPainter.progressColor,
+            viewport.brightness == Brightness.dark
+                ? const Color(0xFFF7F7F7)
+                : const Color(0xFF2E3232),
           );
           expect(
             find.byKey(const ValueKey('honest-synthetic-camera')),
@@ -183,13 +317,33 @@ void main() {
           expect(tester.getSize(close), const Size(44, 44));
           await tester.tap(close);
           expect(cancellations, greaterThan(0));
-          final status = state.verifying
-              ? state.message
-              : ScreenCopy.receivingRequest(
-                  ((state.progress ?? 0) * 100).floor(),
-                );
-          expect(find.text(status), findsOneWidget);
-          expect(find.text(ScreenCopy.scanKeepCameraGuidance), findsOneWidget);
+          final percent = state.verifying
+              ? 100
+              : state.progress == null
+              ? null
+              : (state.progress! * 100).floor();
+          if (percent == null) {
+            expect(find.text(state.message), findsOneWidget);
+            expect(
+              find.text(ScreenCopy.scanKeepCameraGuidance),
+              findsOneWidget,
+            );
+            expect(
+              find.byKey(const ValueKey('shared-scan-progress-percent')),
+              findsNothing,
+            );
+          } else {
+            expect(find.text('$percent%'), findsOneWidget);
+            expect(find.text(ScreenCopy.receivingRequestLabel), findsOneWidget);
+            expect(find.text(ScreenCopy.scanKeepCameraGuidance), findsNothing);
+            final semantics = state.verifying
+                ? state.message
+                : ScreenCopy.receivingRequest(percent);
+            final semanticsLabel = state.contextLabel == null
+                ? semantics
+                : ScreenCopy.scanSemantics(state.contextLabel!, semantics);
+            expect(find.bySemanticsLabel(semanticsLabel), findsOneWidget);
+          }
           expect(tester.takeException(), isNull);
         }
       },
