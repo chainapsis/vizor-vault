@@ -330,6 +330,7 @@ void main() {
               'metadata_loading': app.accountAvatars.loading,
               'rendered_images': imageModels,
               'rendered_label': row?.value,
+              'accessible_image_label': row?.semanticsValue,
               'network': signerNetworkState.network,
             };
             frames.add(frame);
@@ -398,9 +399,9 @@ void main() {
           if (scenario == 'quiet-recheck') {
             final known = frames.where((v) => v['metadata_available'] == true);
             expect(
-              known.map((v) => v['rendered_label']).toSet(),
+              known.map((v) => v['accessible_image_label']).toSet(),
               {avatar.label},
-              reason: 'A verified cached image must not be relabeled Loading during a quiet read',
+              reason: 'A verified cached image must keep its accessible label during a quiet read',
             );
             expect(
               known.every(
