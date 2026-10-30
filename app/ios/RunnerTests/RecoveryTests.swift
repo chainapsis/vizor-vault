@@ -101,11 +101,18 @@ enum NativePolishCapture {
     let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
     attachment.name = "polish-ios-\(id)-\(profile.name).json"; attachment.lifetime = .keepAlways; test.add(attachment)
   }
-  static func awaitEntryEndpoint(test: XCTestCase) {
+  static func awaitEntryEndpoint(controller: UIViewController, test: XCTestCase) {
     // Observe the existing public entry animation's endpoint without changing it.
     let ready = test.expectation(description: "public native entry endpoint")
     DispatchQueue.main.asyncAfter(deadline: .now() + IOSNativeEntryAppearance.duration + 0.05) { ready.fulfill() }
     test.wait(for: [ready], timeout: 2)
+    let opaque = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      controller.view.subviews.filter { !$0.isHidden }.allSatisfy {
+        $0.alpha >= 0.99 && ($0.layer.presentation()?.opacity ?? $0.layer.opacity) >= 0.99
+      }
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [opaque], timeout: 2), .completed,
+      "Initial-state captures wait for the existing entry's actual opacity endpoint")
   }
   static func keyboardCheckpoint(_ name: String, test: XCTestCase) throws {
     let run = ProcessInfo.processInfo.environment["VAULT_POLISH_CAPTURE_RUN"] ?? ""
@@ -309,6 +316,28 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
+  func testNativeScrollEdgeDoesNotCoverFocusedInputOrMoveFocus() throws {
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      let previous = scene.windows.first { $0.isKeyWindow }, window = UIWindow(windowScene: scene)
+      let controller = UIViewController(); window.rootViewController = controller; window.makeKeyAndVisible()
+      defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+      let scroll = IOSNativeOverflowScrollView(frame: CGRect(x: 0, y: 80, width: 320, height: 300))
+      scroll.contentInsetAdjustmentBehavior = .never; scroll.contentSize = CGSize(width: 320, height: 900)
+      controller.view.addSubview(scroll)
+      let input = UITextField(frame: CGRect(x: 16, y: 260, width: 288, height: 40))
+      input.isSecureTextEntry = true; scroll.addSubview(input)
+      XCTAssertTrue(input.becomeFirstResponder())
+      scroll.setNeedsLayout(); scroll.layoutIfNeeded()
+      let edges = scroll.subviews.filter { $0.layer is CAGradientLayer }.sorted { $0.frame.minY < $1.frame.minY }
+      XCTAssertEqual(edges.count, 2); XCTAssertTrue(edges[1].isHidden)
+      XCTAssertTrue(input.isFirstResponder, "Painting must not move or retire input focus")
+      input.resignFirstResponder(); scroll.setNeedsLayout(); scroll.layoutIfNeeded()
+      XCTAssertFalse(edges[1].isHidden)
+    }
+  }
+
   func testNativeScrollEdgesArePassiveThemePaintWithoutContentCopies() throws {
     try onMain {
       let scroll = IOSNativeOverflowScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 300))
@@ -489,7 +518,7 @@ final class RecoveryTests: XCTestCase {
         ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
       }
       wait(for: [shown], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(test: self)
+      NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
       try onMain {
         NativePolishCapture.apply(profile, to: ui.controller)
         try NativePolishCapture.record("restore-entry", profile: profile, controller: ui.controller, test: self)
@@ -538,7 +567,7 @@ final class RecoveryTests: XCTestCase {
           setup = try NativeRecoveryTestUI(controller, shown: { setupShown.fulfill() })
         }
         wait(for: [setupShown], timeout: 8)
-        NativePolishCapture.awaitEntryEndpoint(test: self)
+        NativePolishCapture.awaitEntryEndpoint(controller: setup.controller, test: self)
         try onMain {
           NativePolishCapture.apply(profile, to: setup.controller)
           if mode == .create {
@@ -586,7 +615,7 @@ final class RecoveryTests: XCTestCase {
           ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
         }
         wait(for: [shown], timeout: 8)
-        NativePolishCapture.awaitEntryEndpoint(test: self)
+        NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
         try onMain {
           try NativePolishCapture.record(id, profile: profile, controller: ui.controller, test: self)
           ui.hide()

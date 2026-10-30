@@ -1211,9 +1211,16 @@ final class IOSNativeOverflowScrollView: UIScrollView {
     topEdge.gradient.colors = [color.cgColor, color.withAlphaComponent(0).cgColor]
     bottomEdge.gradient.colors = [color.withAlphaComponent(0).cgColor, color.cgColor]
     topEdge.isHidden = !overflow || contentOffset.y <= minimum + 0.5
-    bottomEdge.isHidden = !overflow || contentOffset.y >= maximum - 0.5
+    let focused = firstResponder(in: self)
+    let coversInput = focused.map { $0.convert($0.bounds, to: self).intersects(bottomEdge.frame) } ?? false
+    bottomEdge.isHidden = !overflow || contentOffset.y >= maximum - 0.5 || coversInput
     CATransaction.commit()
     bringSubviewToFront(topEdge); bringSubviewToFront(bottomEdge)
+  }
+  private func firstResponder(in view: UIView) -> UIView? {
+    if view.isFirstResponder { return view }
+    for child in view.subviews { if let focused = firstResponder(in: child) { return focused } }
+    return nil
   }
   override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
     super.traitCollectionDidChange(previousTraitCollection)
