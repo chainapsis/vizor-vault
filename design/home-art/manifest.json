@@ -1,0 +1,173 @@
+{
+ "default": "letter",
+ "order": [
+  "letter",
+  "ronin",
+  "dragon",
+  "warden",
+  "seer",
+  "camp"
+ ],
+ "home": {
+  "letter": {
+   "file": "home_letter.webp",
+   "size": [
+    1296,
+    2304
+   ],
+   "sha256": "e72f84ed9622ef67b5edaede118a6244fc9f233bd5c1d41f1428e89fb5c37938",
+   "draft_name": "Sealed letter at dawn",
+   "alignment": [
+    0,
+    0.0
+   ],
+   "zcash_symbol": "wax seal"
+  },
+  "ronin": {
+   "file": "home_ronin.webp",
+   "size": [
+    1296,
+    2304
+   ],
+   "sha256": "ee281807fd40db8f46c8dc917c808a4e71a01fc789ba0744c3015af6a2865668",
+   "draft_name": "Ronin in the snow",
+   "alignment": [
+    0,
+    0.0
+   ],
+   "zcash_symbol": "storehouse door crest"
+  },
+  "dragon": {
+   "file": "home_dragon.webp",
+   "size": [
+    1296,
+    2304
+   ],
+   "sha256": "3b0718995916f631ff8c44338f29de2f5b00d3d6882e2e80d03c39ef9ad78671",
+   "draft_name": "Dragon guarding the hoard",
+   "alignment": [
+    0,
+    0.0
+   ],
+   "zcash_symbol": "shield"
+  },
+  "warden": {
+   "file": "home_warden.webp",
+   "size": [
+    1296,
+    2304
+   ],
+   "sha256": "3aab2086346a0b4c481c6d22b3660c3ea57f3e8a43d7c6efde9e423bef56f077",
+   "draft_name": "Warden with the book",
+   "alignment": [
+    0,
+    -0.2
+   ],
+   "zcash_symbol": "book cover"
+  },
+  "seer": {
+   "file": "home_seer.webp",
+   "size": [
+    1296,
+    2304
+   ],
+   "sha256": "ff8295f545d519f9306aff4821e28c35a1735155d85c10a80d43947b75a1bd50",
+   "draft_name": "Seer at the crystal ball",
+   "alignment": [
+    0,
+    -0.4
+   ],
+   "zcash_symbol": "crystal ball"
+  },
+  "camp": {
+   "file": "home_camp.webp",
+   "size": [
+    1296,
+    2304
+   ],
+   "sha256": "912cf099257a9644ad15ed0e39580b1c0f33fd9696a506d733d1c149bf4eb479",
+   "draft_name": "Knight and kitten at the campfire",
+   "alignment": [
+    0,
+    -0.2
+   ],
+   "zcash_symbol": "shield"
+  }
+ },
+ "scan": {
+  "letter": {
+   "file": "scan_letter.webp",
+   "size": [
+    1536,
+    864
+   ],
+   "sha256": "271d89a741584d11223f9fe9ca9717d5bba47a7e60570f682c1a6476a1831d1e",
+   "alignment": [
+    0,
+    0.3
+   ]
+  },
+  "ronin": {
+   "file": "scan_ronin.webp",
+   "size": [
+    1536,
+    864
+   ],
+   "sha256": "7e63bd6166f19391ed0b65408f2e52e913f846b40e1897dd0d8729f39957ad8b",
+   "alignment": [
+    0,
+    -0.3
+   ]
+  },
+  "dragon": {
+   "file": "scan_dragon.webp",
+   "size": [
+    1536,
+    864
+   ],
+   "sha256": "6f140221eba22e1185f3e4d539bde492feeb3449d3a300181ab01fee7848ca2a",
+   "alignment": [
+    0,
+    0.08
+   ]
+  },
+  "warden": {
+   "file": "scan_warden.webp",
+   "size": [
+    1536,
+    864
+   ],
+   "sha256": "1e754ddd82dc4fe4a390ecf89f7a14216cfdf423abaac8aafec066c883e50229",
+   "alignment": [
+    0,
+    -0.38
+   ]
+  },
+  "seer": {
+   "file": "scan_seer.webp",
+   "size": [
+    1536,
+    864
+   ],
+   "sha256": "3170a345da99756075aa781d7a3906942955e5c551867c2830e978590a4403e0",
+   "alignment": [
+    0,
+    -0.5
+   ]
+  },
+  "camp": {
+   "file": "scan_camp.webp",
+   "size": [
+    1536,
+    864
+   ],
+   "sha256": "963b14af6fad0bc450aa10734f6d2e5d1e454207a5fc44ab8a88269147ed7dc3",
+   "alignment": [
+    0,
+    -0.26
+   ]
+  }
+ },
+ "scan_shade": "linear-gradient 90deg #141818 84% at 0, 55% at 45%, 12% at 100%",
+ "notes": "Home: BoxFit.cover, Alignment(0, focus*2-1). Scan: BoxFit.cover, Alignment(0, scanY*2-1). Names are draft copy."
+}
