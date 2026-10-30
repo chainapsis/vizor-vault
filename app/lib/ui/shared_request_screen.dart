@@ -552,7 +552,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                         SizedBox(
                                           height: responseTimeLeft == null
                                               ? 22
-                                              : 14,
+                                              : 10,
                                         ),
                                         Center(
                                           child: ConstrainedBox(
