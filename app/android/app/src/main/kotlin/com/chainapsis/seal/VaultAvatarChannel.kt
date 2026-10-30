@@ -21,6 +21,21 @@ internal enum class VaultAvatarId(val wire: String) {
     }
 }
 
+internal enum class VaultHomeImageId(val wire: String) {
+    LETTER("letter"), RONIN("ronin"), DRAGON("dragon"), WARDEN("warden"), SEER("seer"), CAMP("camp");
+
+    companion object {
+        private val byWire = entries.associateBy(VaultHomeImageId::wire)
+        fun isValid(value: String): Boolean = byWire.containsKey(value)
+        fun write(arguments: Any?): String? {
+            val source = arguments as? Map<*, *> ?: return null
+            if (source.keys != setOf("version", "homeImage") ||
+                source["version"] !is Int || source["version"] != 1) return null
+            return (source["homeImage"] as? String)?.takeIf(::isValid)
+        }
+    }
+}
+
 internal data class VaultAvatarContext(
     val network: VaultNetwork,
     val networkEpoch: Long,
@@ -41,17 +56,24 @@ internal class AndroidVaultAvatarChannel(
     private val main: (() -> Unit) -> Unit,
 ) {
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
-        if (call.method !in setOf("vaultAvatarRead", "vaultAvatarWrite")) return false
-        val writing = call.method == "vaultAvatarWrite"
-        val avatar = if (writing) VaultAvatarId.write(call.arguments) else null
-        if (if (writing) avatar == null else !PresentationRequest.read(call.arguments)) {
-            result.error("invalid_argument", "Invalid profile image request.", null)
+        val homeImage = when (call.method) {
+            "vaultAvatarRead", "vaultAvatarWrite" -> false
+            "vaultHomeImageRead", "vaultHomeImageWrite" -> true
+            else -> return false
+        }
+        val writing = call.method == "vaultAvatarWrite" || call.method == "vaultHomeImageWrite"
+        val selected = if (!writing) null else if (homeImage) VaultHomeImageId.write(call.arguments)
+            else VaultAvatarId.write(call.arguments)
+        val label = if (homeImage) "Home image" else "Profile image"
+        if (if (writing) selected == null else !PresentationRequest.read(call.arguments)) {
+            result.error("invalid_argument", "Invalid ${label.lowercase()} request.", null)
             return true
         }
-        fun unavailable() = result.error("vault_unavailable", "Profile image is unavailable now.", null)
-        fun storageFailure() = result.error("vault_storage", "Profile image could not be accessed.", null)
+        fun unavailable() = result.error("vault_unavailable", "$label is unavailable now.", null)
+        fun storageFailure() = result.error("vault_storage", "$label could not be accessed.", null)
         fun reply(context: VaultAvatarContext, value: String?) = result.success(mapOf(
-            "version" to 1, "network" to if (context.network == VaultNetwork.MAINNET) 0 else 1, "avatar" to value,
+            "version" to 1, "network" to if (context.network == VaultNetwork.MAINNET) 0 else 1,
+            (if (homeImage) "homeImage" else "avatar") to value,
         ))
         try {
             val context = capture()
@@ -60,7 +82,9 @@ internal class AndroidVaultAvatarChannel(
             }
             if (context.kind == AndroidPassphraseContextKind.PASSPHRASE) {
                 if (writing) unavailable()
-                else if (!guarded(context) { reply(context, null) }) unavailable()
+                else if (!guarded(context) {
+                    reply(context, if (homeImage) VaultHomeImageId.LETTER.wire else null)
+                }) unavailable()
                 return true
             }
             var selectedStore: AndroidVaultPresentationStore? = null
@@ -84,8 +108,13 @@ internal class AndroidVaultAvatarChannel(
                                 unavailable()
                             } else {
                                 val bound = current ?: currentStore.bootstrapExisting()
-                                val value = if (writing) currentStore.writeAvatar(bound, checkNotNull(avatar))
+                                val value = if (homeImage) {
+                                    if (writing) currentStore.writeHomeImage(bound, checkNotNull(selected))
+                                    else currentStore.readHomeImage(bound)
+                                } else {
+                                    if (writing) currentStore.writeAvatar(bound, checkNotNull(selected))
                                     else currentStore.readAvatar(bound)
+                                }
                                 reply(context, value)
                             }
                         }) unavailable()
