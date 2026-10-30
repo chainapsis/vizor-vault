@@ -10,7 +10,6 @@ import 'package:vault/ui/copy/shell_copy.dart';
 import 'package:vault/ui/home_art_controller.dart';
 import 'package:vault/ui/home_image_picker.dart';
 import 'package:vault/ui/scroll_affordance.dart';
-import 'package:vault/ui/task_components.dart';
 
 import 'support/uiux_round1_capture.dart' show loadCaptureFonts;
 
@@ -112,27 +111,6 @@ Future<void> _next(WidgetTester t) async {
 
 void main() {
   setUpAll(loadCaptureFonts);
-  testWidgets(
-    'draft from an invalidated wallet cannot save into its replacement',
-    (t) async {
-      final store = _Store();
-      final controller = HomeArtController(store);
-      addTearDown(controller.dispose);
-      await controller.load();
-      await _open(t, controller, _Preview());
-      await _next(t);
-      controller.invalidate();
-      await controller.load();
-      await t.pumpAndSettle();
-      expect(
-        t
-            .widget<HazeButton>(find.byKey(const ValueKey('home-image-save')))
-            .onPressed,
-        isNull,
-      );
-      expect(store.writes, isEmpty);
-    },
-  );
   testWidgets(
     'full viewport precedes scale; neighbours have16gap and applied26badge',
     (t) async {

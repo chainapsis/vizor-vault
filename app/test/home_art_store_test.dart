@@ -4,138 +4,108 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/home_art.dart';
 import 'package:vault/data/home_art_store.dart';
-import 'package:vault/data/native_service.dart';
-import 'package:vault/data/presentation_preferences_service.dart';
-import 'package:vault/data/signer_network.dart';
+import 'package:vault/ui/home_art_controller.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.chainapsis.seal/native');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  Matcher failure(String code) =>
-      throwsA(isA<NativeFailure>().having((e) => e.code, 'code', code));
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   test(
-    'native generation store supplies the default and confirms all six IDs',
+    'read and write use the exact app-level contract for all six IDs',
     () async {
-      for (final network in PresentationNetwork.values) {
-        final store = PlatformHomeArtStore(expectedNetwork: network);
-        var selected = HomeArt.letter;
-        messenger.setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'vaultHomeImageRead') {
-            expect(call.arguments, {'version': 1});
-          } else {
-            expect(call.method, 'vaultHomeImageWrite');
-            final args = call.arguments as Map;
-            expect(args.keys.toSet(), {'version', 'homeImage'});
-            selected = HomeArt.values.singleWhere(
-              (a) => a.name == args['homeImage'],
-            );
-          }
-          return {
-            'version': 1,
-            'network': network.wireValue,
-            'homeImage': selected.name,
-          };
-        });
-        expect(await store.read(), HomeArt.letter);
-        for (final art in HomeArt.values) {
-          await store.write(art);
-          expect(await store.read(), art);
+      final store = PlatformHomeArtStore();
+      var saved = HomeArt.letter;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'vaultHomeImageRead') {
+          expect(call.arguments, {'version': 1});
+        } else {
+          expect(call.method, 'vaultHomeImageWrite');
+          final arguments = call.arguments as Map;
+          expect(arguments.keys.toSet(), {'version', 'homeImage'});
+          expect(arguments['version'], 1);
+          saved = HomeArt.values.singleWhere(
+            (v) => v.name == arguments['homeImage'],
+          );
         }
+        return {'version': 1, 'homeImage': saved.name};
+      });
+      expect(await store.read(), HomeArt.letter);
+      for (final art in HomeArt.values) {
+        await store.write(art);
+        expect(await store.read(), art);
       }
+    },
+  );
+
+  test('unknown values and wallet-bound or malformed replies fail without a default fallback', () async {
+    for (final reply in [
+      null,
+      {'version': 1},
+      {'version': true, 'homeImage': 'letter'},
+      {'version': 1.0, 'homeImage': 'letter'},
+      {'version': 2, 'homeImage': 'letter'},
+      {'version': 1, 'homeImage': null},
+      {'version': 1, 'homeImage': 'future'},
+      {'version': 1, 'homeImage': '../letter'},
+      {'version': 1, 'homeImage': 'letter', 'network': 0},
+    ]) {
+      messenger.setMockMethodCallHandler(channel, (_) async => reply);
+      await expectLater(PlatformHomeArtStore().read(), throwsFormatException);
+    }
+  });
+
+  test(
+    'mismatched or failed native writes cannot acknowledge a selection',
+    () async {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => {'version': 1, 'homeImage': 'letter'},
+      );
+      await expectLater(
+        PlatformHomeArtStore().write(HomeArt.ronin),
+        throwsFormatException,
+      );
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => throw PlatformException(code: 'home_image_unavailable'),
+      );
+      final controller = HomeArtController(PlatformHomeArtStore());
+      addTearDown(controller.dispose);
+      expect(await controller.select(HomeArt.ronin), isFalse);
+      expect(controller.loaded, isFalse);
+      expect(controller.value, HomeArt.letter);
     },
   );
 
   test(
-    'malformed or unknown replies never become an acknowledged default',
+    'the visible selection changes once after the confirmed native ACK',
     () async {
-      final store = PlatformHomeArtStore(
-        expectedNetwork: PresentationNetwork.mainnet,
-      );
-      for (final reply in [
-        null,
-        {'version': 1, 'network': 0},
-        {'version': true, 'network': 0, 'homeImage': 'letter'},
-        {'version': 1, 'network': '0', 'homeImage': 'letter'},
-        {'version': 1, 'network': 2, 'homeImage': 'letter'},
-        {'version': 1, 'network': 0, 'homeImage': null},
-        {'version': 1, 'network': 0, 'homeImage': '../letter'},
-        {'version': 1, 'network': 0, 'homeImage': 'future'},
-        {'version': 1, 'network': 0, 'homeImage': 'letter', 'extra': 1},
-      ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async => reply);
-        await expectLater(store.read(), failure('invalid_home_image_response'));
-      }
-      messenger.setMockMethodCallHandler(
-        channel,
-        (_) async => {'version': 1, 'network': 1, 'homeImage': 'letter'},
-      );
-      await expectLater(store.read(), failure('vault_network_mismatch'));
+      final ack = Completer<Object?>();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'vaultHomeImageRead') {
+          return {'version': 1, 'homeImage': 'letter'};
+        }
+        expect(call.method, 'vaultHomeImageWrite');
+        return await ack.future;
+      });
+      final controller = HomeArtController(PlatformHomeArtStore());
+      addTearDown(controller.dispose);
+      await controller.load();
+      final values = <HomeArt>[];
+      var previous = controller.value;
+      controller.addListener(() {
+        if (controller.value != previous) values.add(controller.value);
+        previous = controller.value;
+      });
+      final saving = controller.select(HomeArt.seer);
+      expect(controller.value, HomeArt.letter);
+      expect(values, isEmpty);
+      ack.complete({'version': 1, 'homeImage': 'seer'});
+      expect(await saving, isTrue);
+      expect(values, [HomeArt.seer]);
     },
   );
-
-  test('write requires a matching acknowledgement and preserves native storage failures', () async {
-    final store = PlatformHomeArtStore(
-      expectedNetwork: PresentationNetwork.mainnet,
-    );
-    messenger.setMockMethodCallHandler(
-      channel,
-      (_) async => {'version': 1, 'network': 0, 'homeImage': 'letter'},
-    );
-    await expectLater(
-      store.write(HomeArt.ronin),
-      failure('invalid_home_image_response'),
-    );
-    for (final code in [
-      'vault_storage',
-      'vault_busy',
-      'vault_inactive',
-      'vault_unavailable',
-    ]) {
-      messenger.setMockMethodCallHandler(
-        channel,
-        (_) async =>
-            throw PlatformException(code: code, message: 'Private detail'),
-      );
-      await expectLater(store.write(HomeArt.ronin), failure(code));
-    }
-    messenger.setMockMethodCallHandler(
-      channel,
-      (_) async => throw PlatformException(
-        code: 'private_detail',
-        message: 'Private detail',
-      ),
-    );
-    await expectLater(
-      store.write(HomeArt.ronin),
-      failure('home_image_unavailable'),
-    );
-  });
-
-  test('native reply cannot cross a selected-network epoch change', () async {
-    final pending = Completer<Object?>();
-    final original = signerNetworkState;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'networkState') {
-        return {
-          'version': 1,
-          'network': original.network,
-          'epoch': original.epoch + 1,
-        };
-      }
-      return pending.future;
-    });
-    final read = PlatformHomeArtStore().read();
-    await Future<void>.delayed(Duration.zero);
-    await verifyNativeSignerNetwork();
-    pending.complete({
-      'version': 1,
-      'network': original.network - 1,
-      'homeImage': 'letter',
-    });
-    await expectLater(read, failure('vault_network_mismatch'));
-  });
 }
