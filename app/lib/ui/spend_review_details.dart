@@ -438,16 +438,24 @@ class _RecipientSummary extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Semantics(
-          key: ValueKey('verified-value-output-summary-$index'),
-          identifier: VaultSemanticIds.reviewOutputSummary(semanticIndex),
-          label: ScreenCopy.amountSemantics(
-            heading,
-            formatZat(output.amountZat),
-          ),
-          excludeSemantics: true,
+          container: true,
+          explicitChildNodes: true,
+          identifier: VaultSemanticIds.reviewOutputPool(semanticIndex),
+          label: output.poolLabel == null
+              ? null
+              : ScreenCopy.poolSemantics(
+                  ScreenCopy.recipientPool,
+                  output.poolLabel!,
+                ),
           child: Semantics(
+            key: ValueKey('verified-value-output-summary-$index'),
+            identifier: VaultSemanticIds.reviewOutputSummary(semanticIndex),
+            label: ScreenCopy.amountSemantics(
+              heading,
+              formatZat(output.amountZat),
+            ),
+            excludeSemantics: true,
             header: true,
-            identifier: VaultSemanticIds.reviewOutputPool(semanticIndex),
             child: Text(
               [heading, ?output.poolLabel].join(' · '),
               style: HazeSheetTokens.groupTitle,

@@ -1339,6 +1339,7 @@ void main() {
   testWidgets('ordinary send opens the approved single details sheet', (
     tester,
   ) async {
+    final semantics = tester.ensureSemantics();
     final value = rig();
     await _reachReview(tester, value);
     final review =
@@ -1389,6 +1390,19 @@ void main() {
       ),
       findsOneWidget,
     );
+    for (final identifier in [
+      VaultSemanticIds.reviewOutputSummary(0),
+      VaultSemanticIds.reviewOutputPool(0),
+      VaultSemanticIds.reviewOutputAddress(0),
+    ]) {
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.bySemanticsIdentifier(identifier),
+        ),
+        findsOneWidget,
+      );
+    }
     expect(find.text(ScreenCopy.funding), findsOneWidget);
     expect(find.text(ScreenCopy.feeAndExpiry), findsOneWidget);
     expect(find.text(ScreenCopy.inputs), findsWidgets);
@@ -1399,6 +1413,7 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.actionClose));
     await tester.pumpAndSettle();
     await _closeController(tester, value.controller);
+    semantics.dispose();
   });
 
   testWidgets(
