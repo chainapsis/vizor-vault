@@ -19,10 +19,14 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/haze_components.dart';
-import 'package:vault/ui/haze_sheet.dart' show HazeRowPress;
 import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/home_presentation.dart';
+import 'package:vault/data/home_art.dart';
+import 'package:vault/data/home_art_store.dart';
+import 'package:vault/ui/home_art_controller.dart';
+import 'package:vault/ui/home_image_picker.dart';
 import 'package:vault/ui/vault_problem.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -34,6 +38,18 @@ import 'support/request_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/unified_scan_fakes.dart';
 import 'support/vault_icon_finders.dart';
+
+final class _HomePreferenceTestStore implements HomeArtStore {
+  HomeArt value = HomeArt.letter;
+  int writes = 0;
+  @override
+  Future<HomeArt> read() async => value;
+  @override
+  Future<void> write(HomeArt value) async {
+    this.value = value;
+    writes++;
+  }
+}
 
 Map<String, dynamic> _teeObservation() => {
   'platform': 'android',
@@ -953,9 +969,14 @@ void main() {
       Size size = const Size(390, 844),
       double textScale = 1,
       Brightness brightness = Brightness.light,
+      HomeArtController? homeArt,
     }) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
+      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
       tester.platformDispatcher.textScaleFactorTestValue = textScale;
       tester.platformDispatcher.platformBrightnessTestValue = brightness;
       addTearDown(tester.view.resetPhysicalSize);
@@ -964,16 +985,17 @@ void main() {
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       final signer = _controller(ProductNative());
       addTearDown(signer.dispose);
-      await tester.pumpWidget(
-        VaultApp(
-          connectionStateService: ConnectionFake(),
-          passphraseService: PassphraseFake(),
-          controller: signer,
-          vaultService: MemoryVaultService(
-            state: VaultState.locked,
-            profile: RecoveryProfile.androidStrongBox.wireId,
-          ),
+      final app = VaultApp(
+        connectionStateService: ConnectionFake(),
+        passphraseService: PassphraseFake(),
+        controller: signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
         ),
+      );
+      await tester.pumpWidget(
+        homeArt == null ? app : HomeArtScope(controller: homeArt, child: app),
       );
       await tester.pumpAndSettle();
       return signer;
@@ -1034,7 +1056,7 @@ void main() {
             find.descendant(
               of: card,
               matching: find.byWidgetPredicate(
-                (widget) => widget is HazeRowPress && widget.onTap != null,
+                (widget) => widget is InkWell && widget.onTap != null,
               ),
             ),
             findsOneWidget,
@@ -1048,8 +1070,8 @@ void main() {
           );
           final iconBounds = tester.getRect(icon);
           final labelBounds = tester.getRect(label);
-          expect(iconBounds.width, 22);
-          expect(labelBounds.left - iconBounds.right, 12);
+          expect(iconBounds.width, 24);
+          expect(labelBounds.top, greaterThanOrEqualTo(iconBounds.bottom));
           final point = switch (target) {
             'icon' => iconBounds.center,
             'row' => labelBounds.center,
@@ -1071,6 +1093,31 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets(
+      'Home receive and request actions share unified scan admission',
+      (tester) async {
+        await pumpLockedHome(tester);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        final receive = tester.widget<HomeActionTile>(
+          find.byWidgetPredicate(
+            (w) =>
+                w is HomeActionTile &&
+                w.identifier == 'vault.home.check_receive_address',
+          ),
+        );
+        final scan = tester.widget<HomeScanPictureButton>(
+          find.byType(HomeScanPictureButton),
+        );
+        expect(receive.onTap, app.openUnifiedScan);
+        expect(scan.onTap, app.openUnifiedScan);
+        final home = tester.widget<HomeScreen>(find.byType(HomeScreen));
+        expect(home.preview, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets('keeps the account header above the hero at large text', (
       tester,
     ) async {
@@ -1080,33 +1127,41 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('keeps Scan request in the first large-text viewport', (
+    testWidgets('keeps Scan reachable by scrolling at large text', (
       tester,
     ) async {
-      await pumpLockedHome(tester, size: const Size(320, 740), textScale: 2);
-      expect(findVaultIcon(VaultGlyph.qrScan), findsOneWidget);
+      await pumpLockedHome(tester, size: const Size(320, 693), textScale: 2);
       expect(homeScroll(tester).pixels, 0);
-      final viewport = tester.getRect(
-        find.descendant(
+      expect(
+        tester.getSize(find.byKey(const ValueKey('home-artwork'))).height,
+        260,
+      );
+      final connect = tester.getRect(
+        vaultControl(VaultSemanticIds.homeConnectWallet),
+      );
+      final receive = tester.getRect(
+        vaultControl('vault.home.check_receive_address'),
+      );
+      expect(receive.top, greaterThan(connect.bottom));
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.actionScanRequest),
+        200,
+        scrollable: find.descendant(
           of: find.byType(HomeScreen),
           matching: find.byType(Scrollable),
         ),
       );
-      final scan = tester.getRect(
-        vaultControlDescendant<FilledButton>(
-          VaultSemanticIds.actionScanRequest,
-        ),
+      await tester.pumpAndSettle();
+      expect(
+        vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+        findsOneWidget,
       );
-      expect(scan.top, greaterThanOrEqualTo(viewport.top));
-      expect(scan.top, greaterThanOrEqualTo(viewport.bottom));
-      expect(scan.bottom, lessThanOrEqualTo(740));
-      expect(find.text('Scan request').hitTestable(), findsOneWidget);
-      expect(find.byType(HazeHorizonBand), findsNothing);
+      expect(find.byType(Scrollbar), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
     for (final brightness in Brightness.values) {
-      testWidgets('uses the approved dark hero in ${brightness.name}', (
+      testWidgets('uses the approved fullbleed artwork in ${brightness.name}', (
         tester,
       ) async {
         await pumpLockedHome(tester, brightness: brightness);
@@ -1115,10 +1170,15 @@ void main() {
               widget is Image &&
               widget.image is AssetImage &&
               (widget.image as AssetImage).assetName ==
-                  'assets/artwork/home-ink.webp',
+                  HomeArt.letter.homeAsset,
         );
         expect(image, findsOneWidget);
-        expect(tester.getSize(image).height, 208);
+        expect(tester.getSize(image).height, 610);
+        final panel = tester.getRect(
+          find.byKey(const ValueKey('home-action-panel')),
+        );
+        expect(panel.top, 586);
+        expect(panel.height, 258);
         expect(find.byType(HazeHorizonBand), findsNothing);
         expect(tester.takeException(), isNull);
       });
@@ -1127,10 +1187,108 @@ void main() {
       tester,
     ) async {
       await pumpLockedHome(tester, textScale: 1.3);
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.actionScanRequest),
+        200,
+        scrollable: find.descendant(
+          of: find.byType(HomeScreen),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
       expect(find.byType(HazeHorizonBand), findsNothing);
       expect(find.text('Scan request').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'Home image opens actual readonly Home previews and updates its thumbnail',
+      (tester) async {
+        final store = _HomePreferenceTestStore();
+        final preference = HomeArtController(store);
+        addTearDown(preference.dispose);
+        await preference.load();
+        await pumpLockedHome(tester, homeArt: preference);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pumpAndSettle();
+        final row = vaultControl('vault.settings.home_image');
+        await tester.scrollUntilVisible(
+          row,
+          160,
+          scrollable: find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(
+          find.descendant(
+            of: row,
+            matching: findVaultIcon(VaultGlyph.chevronRight),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          tester.getSize(
+            find
+                .ancestor(
+                  of: find.descendant(of: row, matching: find.byType(Image)),
+                  matching: find.byType(Container),
+                )
+                .first,
+          ),
+          const Size(24, 32),
+        );
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(find.byType(HomeImagePicker), findsOneWidget);
+        final previews = tester
+            .widgetList<HomeScreen>(find.byType(HomeScreen))
+            .toList();
+        expect(previews, isNotEmpty);
+        expect(
+          previews.every(
+            (p) =>
+                p.preview &&
+                p.artOverride != null &&
+                identical(p.controller, app),
+          ),
+          isTrue,
+        );
+        final preview = find
+            .byWidgetPredicate(
+              (w) =>
+                  w is HomeScreen &&
+                  w.preview &&
+                  w.artOverride == HomeArt.letter,
+            )
+            .first;
+        final action = find.descendant(
+          of: preview,
+          matching: find.byType(HomeScanPictureButton),
+        );
+        await tester.tapAt(tester.getCenter(action));
+        await tester.pump();
+        expect(app.stage, AppStage.shell);
+        expect(app.section, AppSection.settings);
+        expect(store.writes, 0);
+        Navigator.of(tester.element(find.byType(HomeImagePicker))).pop();
+        await tester.pumpAndSettle();
+        await preference.select(HomeArt.dragon);
+        await tester.pumpAndSettle();
+        final thumbnail = tester.widget<Image>(
+          find.descendant(of: row, matching: find.byType(Image)),
+        );
+        expect(
+          (thumbnail.image as AssetImage).assetName,
+          HomeArt.dragon.homeAsset,
+        );
+        expect(store.writes, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('keeps merged Settings facts and removal reachable', (
       tester,
@@ -1149,6 +1307,14 @@ void main() {
       expect(
         find.descendant(of: accountGroup, matching: find.text('Name')),
         findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<HazeSettingsToggleTile>(
+              find.byKey(const ValueKey('testnet-switch')),
+            )
+            .value,
+        isTrue,
       );
       await tester.scrollUntilVisible(
         find.text('Version'),
@@ -1178,14 +1344,6 @@ void main() {
       );
       expect(experimental.value, isFalse);
       expect(experimental.subtitle, isNull);
-      expect(
-        tester
-            .widget<HazeSettingsToggleTile>(
-              find.byKey(const ValueKey('testnet-switch')),
-            )
-            .value,
-        isTrue,
-      );
       await tester.scrollUntilVisible(
         vaultControl(VaultSemanticIds.retirementEntry),
         160,
@@ -1234,8 +1392,13 @@ void main() {
 
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pump();
-        await tester.ensureVisible(
+        await tester.scrollUntilVisible(
           find.byKey(const ValueKey('one-time-address-verification-switch')),
+          200,
+          scrollable: find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          ),
         );
         await tester.pump(const Duration(milliseconds: 220));
         final toggle = tester.widget<HazeSettingsToggleTile>(
@@ -1320,11 +1483,10 @@ void main() {
             );
           } else {
             expect(find.text(expected), findsOneWidget);
-            final notice = find.widgetWithText(HazeNotice, expected);
-            expect(
-              tester.widget<HazeNotice>(notice).tone,
-              HazeNoticeTone.caution,
+            final notice = find.byWidgetPredicate(
+              (w) => w is HomeGuidanceCard && w.kind == 'connection',
             );
+            expect(notice, findsOneWidget);
             expect(
               find.descendant(
                 of: notice,
@@ -1334,9 +1496,7 @@ void main() {
             );
             expect(find.text('Open connection settings'), findsOneWidget);
             expect(
-              vaultControlAncestor<HazeSettingsRow>(
-                VaultSemanticIds.connectionSettingsOpen,
-              ),
+              vaultControl(VaultSemanticIds.connectionSettingsOpen),
               findsOneWidget,
             );
             await tester.tap(
@@ -1345,12 +1505,10 @@ void main() {
             await tester.pump();
             expect(service.opens, 1);
           }
-          final scan = tester.widget<FilledButton>(
-            vaultControlDescendant<FilledButton>(
-              VaultSemanticIds.actionScanRequest,
-            ),
+          final scan = tester.widget<HomeScanPictureButton>(
+            find.byType(HomeScanPictureButton),
           );
-          expect(scan.onPressed, isNotNull);
+          expect(scan.onTap, isNotNull);
           expect(
             service.reads,
             observation.support == ConnectionSupport.observed ? 1 : 0,

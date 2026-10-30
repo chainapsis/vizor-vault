@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../data/account_avatar.dart';
+import '../data/home_art.dart';
 import '../data/capability.dart';
 import '../data/connection_state_service.dart';
 import '../data/app_version_service.dart';
@@ -27,6 +28,9 @@ import 'app_appearance_controller.dart';
 import 'app_appearance_sheet.dart';
 import 'connection_state_controller.dart';
 import 'app_theme.dart';
+import 'home_art_controller.dart';
+import 'home_image_picker.dart';
+import 'home_presentation.dart';
 import 'qr_camera.dart';
 import 'shared_request_controller.dart';
 import 'shared_request_screen.dart';
@@ -812,11 +816,9 @@ class MainShell extends StatelessWidget {
         index: controller.section.index,
         children: [
           Scaffold(
-            body: SafeArea(
-              child: HomeScreen(
-                controller: controller,
-                connectionState: connectionState,
-              ),
+            body: HomeScreen(
+              controller: controller,
+              connectionState: connectionState,
             ),
           ),
           Scaffold(
@@ -849,311 +851,284 @@ class MainShell extends StatelessWidget {
 }
 
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key, required this.controller, this.connectionState});
+  const HomeScreen({
+    super.key,
+    required this.controller,
+    this.connectionState,
+    this.artOverride,
+    this.preview = false,
+  });
   final AppController controller;
   final ConnectionStateController? connectionState;
+  final HomeArt? artOverride;
+  final bool preview;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    identifier: VaultSemanticIds.screenHome,
-    container: true,
-    child: LayoutBuilder(
-      builder: (context, bounds) {
-        final unavailable = controller.homeAccessUnavailable;
-        final width = bounds.maxWidth
-            .clamp(0, HazeSizing.contentWidth)
-            .toDouble();
-        final side =
-            (bounds.maxWidth - width) / 2 + HazeSpacing.pageInset(width);
-        const avatarSize = 32.0;
-        const avatarGap = 12.0;
-        const settingsSize = 44.0;
-        final hasAvatar = controller.hasLockedVault && !unavailable;
-        final showBadge = !unavailable && controller.homeShowsPassphraseBadge;
-        final theme = Theme.of(context);
-        final settingsTapTarget =
-            theme.iconButtonTheme.style?.tapTargetSize ??
-            theme.materialTapTargetSize;
-        final settingsWidth = settingsTapTarget == MaterialTapTargetSize.padded
-            ? HazeSizing.iconTarget
-            : settingsSize;
-        final nameWidth =
-            bounds.maxWidth -
-            side * 2 -
-            (hasAvatar ? avatarSize + avatarGap : 0) -
-            settingsWidth;
-        final badgeBelowHeader =
-            showBadge &&
-            PassphraseWalletBadge.naturalWidth(context) > nameWidth;
-        final selectedAccountTitle = Text(
-          ModelCopy.account0,
-          style: theme.textTheme.titleMedium,
-        );
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(side, 8, side, 16),
+  Widget build(BuildContext context) {
+    final art =
+        artOverride ??
+        HomeArtScope.maybeOf(context)?.value ??
+        HomeArt.defaultValue;
+    final home = ListenableBuilder(
+      listenable: Listenable.merge([controller, connectionState]),
+      builder: (context, _) {
+        if (!controller.hasLockedVault) {
+          return SafeArea(
+            child: HazePage(
               child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      if (hasAvatar) ...[
-                        AccountAvatarImage(
-                          avatar: controller.homeShowsPassphraseBadge
-                              ? null
-                              : controller.accountAvatar,
-                          size: avatarSize,
-                        ),
-                        const SizedBox(width: avatarGap),
-                      ],
-                      if (unavailable)
-                        const Spacer()
-                      else
-                        Expanded(
-                          child: showBadge
-                              ? badgeBelowHeader
-                                    ? selectedAccountTitle
-                                    : Wrap(
-                                        spacing: 8,
-                                        runSpacing: 4,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        children: [
-                                          selectedAccountTitle,
-                                          const PassphraseWalletBadge(),
-                                        ],
-                                      )
-                              : Text(
-                                  controller.hasLockedVault
-                                      ? controller.homeAccountLabel ??
-                                            AppCopy.walletUnavailable
-                                      : ShellCopy.noWallet,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium,
-                                ),
-                        ),
-                      VaultIdentifiedSemantics(
-                        identifier: VaultSemanticIds.settingsEntry,
-                        child: IconButton(
-                          tooltip: ShellCopy.settings,
-                          constraints: const BoxConstraints.tightFor(
-                            width: settingsSize,
-                            height: settingsSize,
-                          ),
-                          onPressed: controller.busy
-                              ? null
-                              : () => controller.selectSection(
-                                  AppSection.settings,
-                                ),
-                          icon: const VaultIcon(VaultGlyph.settings, size: 22),
-                        ),
-                      ),
-                    ],
+                  Text(
+                    ShellCopy.noWalletOnThisPhone,
+                    style: Theme.of(context).textTheme.headlineSmall,
                   ),
-                  if (badgeBelowHeader)
-                    const Padding(
-                      padding: EdgeInsets.only(top: HazeSpacing.xs),
-                      child: PassphraseWalletBadge(),
-                    ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    ShellCopy.createAWalletOrRestoreYourRecoveryWordsToStart,
+                  ),
+                  const SizedBox(height: 16),
+                  HazeButton(
+                    label: ShellCopy.setUpAWallet,
+                    onPressed: controller.busy ? null : controller.goBack,
+                  ),
                 ],
               ),
             ),
-            Expanded(
-              child: unavailable
-                  ? Padding(
-                      padding: EdgeInsets.symmetric(horizontal: side),
-                      child: HazeShortStatusLayout(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const HazeStatusBlock(
-                              icon: VaultGlyph.lock,
-                              title: ShellCopy.checkThisWallet,
-                              body: ShellCopy.checkThisWalletBeforeContinuing,
-                            ),
-                            if (ShellCopy.homeNotice(
-                                  null,
-                                  controller.recoveryMessage,
-                                )
-                                case final cause?) ...[
-                              const SizedBox(height: 16),
-                              Text(cause, textAlign: TextAlign.center),
-                            ],
-                          ],
-                        ),
-                      ),
-                    )
-                  : ScrollAffordance(
-                      builder: (scroll) => ListView(
-                        controller: scroll,
-                        padding: EdgeInsets.fromLTRB(side, 0, side, 24),
-                        children: _content(context),
-                      ),
-                    ),
-            ),
-            if (controller.hasLockedVault)
-              HazeActionDock(
-                key: const ValueKey('home-primary-action-dock'),
-                child: unavailable
-                    ? _CheckWalletButton(controller: controller)
-                    : HazeButton(
-                        label: ShellCopy.scanRequest,
-                        icon: VaultGlyph.qrScan,
-                        semanticsIdentifier: VaultSemanticIds.actionScanRequest,
-                        onPressed:
-                            controller.busy || !controller.hasViewingContext
-                            ? null
-                            : controller.openUnifiedScan,
-                      ),
-              ),
-          ],
+          );
+        }
+        final enabled =
+            !controller.busy &&
+            !controller.homeAccessUnavailable &&
+            controller.hasViewingContext;
+        return HomePresentation(
+          art: art,
+          busy: controller.busy,
+          header: _header(context),
+          network: HomeNetworkChip(
+            label: signerNetworkState.signerNetworkLabel,
+          ),
+          guidance: _guidance(context),
+          connect: HomeActionTile(
+            label: ShellCopy.connectAWalletApp,
+            icon: VaultGlyph.link,
+            identifier: VaultSemanticIds.homeConnectWallet,
+            emphasized: controller.connectionIntroductionPending,
+            onTap: enabled ? controller.openAccountReveal : null,
+          ),
+          receive: HomeActionTile(
+            label: ScreenCopy.checkReceiveAddress,
+            icon: VaultGlyph.shieldCheck,
+            identifier: 'vault.home.check_receive_address',
+            onTap: enabled ? controller.openUnifiedScan : null,
+          ),
+          scan: controller.homeAccessUnavailable
+              ? _CheckWalletButton(controller: controller)
+              : HomeScanPictureButton(
+                  art: art,
+                  label: ShellCopy.scanRequest,
+                  identifier: VaultSemanticIds.actionScanRequest,
+                  onTap: enabled ? controller.openUnifiedScan : null,
+                ),
         );
       },
-    ),
-  );
+    );
+    if (preview) {
+      return ExcludeFocus(
+        child: IgnorePointer(child: ExcludeSemantics(child: home)),
+      );
+    }
+    return Semantics(
+      identifier: VaultSemanticIds.screenHome,
+      container: true,
+      child: home,
+    );
+  }
 
-  List<Widget> _content(BuildContext context) => [
-    _ConnectionWarning(state: connectionState),
-    if (ShellCopy.homeNotice(
-          controller.unifiedScanFailureNotice?.message,
-          controller.recoveryMessage,
-        )
-        case final message?) ...[
-      Semantics(liveRegion: true, child: Text(message)),
-      const SizedBox(height: 16),
-    ],
-    if (controller.unifiedScanFailureNotice case final notice?) ...[
-      HazeDetailsRow(
-        label: ShellCopy.detailsForSupport,
-        semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-        child: Text(ShellCopy.supportCode(notice.supportCode)),
+  Widget _header(BuildContext context) {
+    final unavailable = controller.homeAccessUnavailable;
+    final showBadge = !unavailable && controller.homeShowsPassphraseBadge;
+    final titleStyle = Theme.of(context).textTheme.titleMedium?.copyWith(
+      fontSize: 15,
+      height: 20 / 15,
+      fontWeight: FontWeight.w600,
+      color: Colors.white,
+    );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        MediaQuery.paddingOf(context).top + 8,
+        16,
+        0,
       ),
-      const SizedBox(height: 16),
-    ],
-    if (controller.requests.hasUnconfirmedResponse) ...[
-      Semantics(
-        liveRegion: true,
-        child: Text(
-          controllerMessageText(
-            controller.requests.unconfirmedResponseMessageForCurrent,
-          ),
-        ),
-      ),
-      const SizedBox(height: 16),
-    ],
-    if (controller.hasLockedVault) ...[
-      _HomeHero(controller: controller),
-      if (controller.busy) ...[
-        const SizedBox(height: 12),
-        const Text(ShellCopy.finishTheCurrentActionOnThisPhoneBeforeScanningOr),
-      ],
-      const SizedBox(height: 12),
-      Builder(
-        builder: (context) {
-          final onConnect = controller.busy || !controller.hasViewingContext
-              ? null
-              : controller.openAccountReveal;
-          return HazeSurface(
-            padding: EdgeInsets.zero,
-            child: Semantics(
-              key: const ValueKey(VaultSemanticIds.homeConnectWallet),
-              identifier: VaultSemanticIds.homeConnectWallet,
-              label: ShellCopy.connectAWalletApp,
-              button: true,
-              enabled: onConnect != null,
-              onTap: onConnect,
-              child: HazeRowPress(
-                onTap: onConnect,
-                excludeFromSemantics: true,
-                child: ExcludeSemantics(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
+      child: Row(
+        children: [
+          if (!unavailable) ...[
+            AccountAvatarImage(
+              avatar: showBadge ? null : controller.accountAvatar,
+              size: 32,
+            ),
+            const SizedBox(width: 12),
+          ],
+          if (unavailable)
+            const Spacer()
+          else
+            Expanded(
+              child: showBadge
+                  ? Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        VaultIcon(
-                          VaultGlyph.link,
-                          size: 22,
-                          color: Theme.of(context).colorScheme.onSurface,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: HazeSettingsRow(
-                            label: ShellCopy.connectAWalletApp,
-                            reviewNavigation: true,
-                            showChevron: onConnect == null ? null : true,
-                          ),
-                        ),
+                        Text(ModelCopy.account0, style: titleStyle),
+                        const PassphraseWalletBadge(),
                       ],
+                    )
+                  : Text(
+                      controller.homeAccountLabel ?? AppCopy.walletUnavailable,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle,
                     ),
-                  ),
-                ),
-              ),
             ),
-          );
-        },
+          VaultIdentifiedSemantics(
+            identifier: VaultSemanticIds.settingsEntry,
+            child: IconButton(
+              tooltip: ShellCopy.settings,
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+              style: IconButton.styleFrom(
+                foregroundColor: Colors.white,
+                disabledForegroundColor: Colors.white.withValues(alpha: .38),
+              ),
+              onPressed: controller.busy
+                  ? null
+                  : () => controller.selectSection(AppSection.settings),
+              icon: const VaultIcon(VaultGlyph.settings, size: 22),
+            ),
+          ),
+        ],
       ),
-      if (controller.connectionIntroductionPending) ...[
-        const SizedBox(height: 12),
-        Text(
-          controller.setupMetadata?.origin == VaultSetupOrigin.restored
-              ? ShellCopy.connectVizorVaultInYourWalletAppIfThisAccount
-              : ShellCopy.chooseToConnectVizorVaultInYourWalletAppThen,
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-      ],
-      const SizedBox(height: 20),
-      HazeSurface(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              ScreenCopy.thisPhone,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: context.secondaryText),
-            ),
-            const SizedBox(height: 4),
-            HazeFactRow(
-              label: ShellCopy.protectedBy,
-              value: _SettingsVisuals(controller).protectionLabel,
-            ),
-            const Divider(height: 20),
-            ListenableBuilder(
-              listenable: controller.oneTimeAddressVerification,
-              builder: (context, _) => HazeFactRow(
-                label: ShellCopy.oneTimeAddressVerification,
-                value: controller.oneTimeAddressVerification.busy
-                    ? ShellCopy.loading
-                    : !controller.oneTimeAddressVerification.available
-                    ? ShellCopy.unavailable
-                    : controller.oneTimeAddressVerification.enabled
-                    ? ShellCopy.on
-                    : ShellCopy.off,
+    );
+  }
+
+  HomeGuidanceCard? _guidance(BuildContext context) {
+    if (controller.homeAccessUnavailable) {
+      final cause = ShellCopy.homeNotice(null, controller.recoveryMessage);
+      return HomeGuidanceCard(
+        kind: 'unavailable',
+        icon: VaultGlyph.lock,
+        title: ShellCopy.checkThisWallet,
+        message: [ShellCopy.checkThisWalletBeforeContinuing, ?cause].join('\n'),
+      );
+    }
+    if (controller.busy) {
+      return const HomeGuidanceCard(
+        kind: 'busy',
+        icon: VaultGlyph.hourglass,
+        message: ShellCopy.finishTheCurrentActionOnThisPhoneBeforeScanningOr,
+      );
+    }
+    final notice = ShellCopy.homeNotice(
+      controller.unifiedScanFailureNotice?.message,
+      controller.recoveryMessage,
+    );
+    if (notice != null) {
+      return HomeGuidanceCard(
+        kind: 'notice',
+        icon: VaultGlyph.info,
+        message: notice,
+        actions: [
+          if (controller.unifiedScanFailureNotice case final failure?)
+            _HomeGuidanceAction(
+              label: ShellCopy.detailsForSupport,
+              identifier: VaultSemanticIds.reviewSupportDetails,
+              onTap: () => showHazeDetailsSheet<void>(
+                context,
+                title: ShellCopy.detailsForSupport,
+                child: Text(ShellCopy.supportCode(failure.supportCode)),
               ),
+            ),
+        ],
+      );
+    }
+    if (controller.requests.hasUnconfirmedResponse) {
+      return HomeGuidanceCard(
+        kind: 'unconfirmed',
+        icon: VaultGlyph.info,
+        message: controllerMessageText(
+          controller.requests.unconfirmedResponseMessageForCurrent,
+        ),
+      );
+    }
+    final warning = connectionState?.observation.warning;
+    if (warning != null) {
+      return HomeGuidanceCard(
+        kind: 'connection',
+        icon: VaultGlyph.warning,
+        iconColor: const Color(0xFFD7B481),
+        identifier: VaultSemanticIds.connectionSettingsOpen,
+        onTap: connectionState!.openSettings,
+        message: warning,
+        actions: [
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                Expanded(child: Text(ShellCopy.openConnectionSettings)),
+                VaultIcon(
+                  VaultGlyph.chevronRight,
+                  size: 16,
+                  color: Color(0xFF858686),
+                ),
+              ],
+            ),
+          ),
+          if (connectionState?.settingsFailure case final failure?)
+            Text(controllerMessageText(failure)),
+        ],
+      );
+    }
+    if (controller.connectionIntroductionPending) {
+      return HomeGuidanceCard(
+        kind: 'introduction',
+        icon: VaultGlyph.info,
+        message: controller.setupMetadata?.origin == VaultSetupOrigin.restored
+            ? ShellCopy.connectVizorVaultInYourWalletAppIfThisAccount
+            : ShellCopy.chooseToConnectVizorVaultInYourWalletAppThen,
+      );
+    }
+    return null;
+  }
+}
+
+class _HomeGuidanceAction extends StatelessWidget {
+  const _HomeGuidanceAction({
+    required this.label,
+    required this.identifier,
+    required this.onTap,
+  });
+  final String label, identifier;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    identifier: identifier,
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Expanded(child: Text(label)),
+            const VaultIcon(
+              VaultGlyph.chevronRight,
+              size: 16,
+              color: Color(0xFF858686),
             ),
           ],
         ),
       ),
-    ] else ...[
-      Text(
-        ShellCopy.noWalletOnThisPhone,
-        style: Theme.of(context).textTheme.headlineSmall,
-      ),
-      const SizedBox(height: 12),
-      const Text(ShellCopy.createAWalletOrRestoreYourRecoveryWordsToStart),
-      const SizedBox(height: 16),
-      HazeButton(
-        label: ShellCopy.setUpAWallet,
-        onPressed: controller.busy ? null : controller.goBack,
-      ),
-    ],
-  ];
+    ),
+  );
 }
 
 class _CheckWalletButton extends StatefulWidget {
@@ -1177,92 +1152,22 @@ class _CheckWalletButtonState extends State<_CheckWalletButton> {
   }
 
   @override
-  Widget build(BuildContext context) => HazeButton(
-    label: ShellCopy.checkWallet,
-    semanticsIdentifier: VaultSemanticIds.settingsRecheck,
-    loading: _checking || widget.controller.inventoryBusy,
-    onPressed: widget.controller.busy ? null : _check,
-  );
-}
-
-class _HomeHero extends StatelessWidget {
-  const _HomeHero({required this.controller});
-  final AppController controller;
-  @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(16),
-    child: Stack(
-      children: [
-        Positioned.fill(
-          child: ExcludeSemantics(
-            child: Image.asset(
-              'assets/artwork/home-ink.webp',
-              fit: BoxFit.cover,
-              alignment: Alignment.centerRight,
-            ),
+  Widget build(BuildContext context) => Theme(
+    data: Theme.of(context).copyWith(
+      filledButtonTheme: FilledButtonThemeData(
+        style: Theme.of(context).filledButtonTheme.style?.copyWith(
+          minimumSize: const WidgetStatePropertyAll(Size.fromHeight(96)),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           ),
         ),
-        const Positioned.fill(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Color(0xFF232828),
-                  Color(0xFF232828),
-                  Color(0x00232828),
-                ],
-                stops: [0, .22, 1],
-              ),
-            ),
-          ),
-        ),
-        ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 208),
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    VaultIcon(
-                      VaultGlyph.shield,
-                      size: 16,
-                      color: kSignerNetwork == 'testnet'
-                          ? const Color(0xFFFFD595)
-                          : const Color(0xFFC2C3C3),
-                    ),
-                    const SizedBox(width: HazeSpacing.xs),
-                    Text(
-                      signerNetworkState.signerNetworkLabel,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: kSignerNetwork == 'testnet'
-                            ? const Color(0xFFFFD595)
-                            : const Color(0xFFC2C3C3),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 48),
-                Text(
-                  controller.busy
-                      ? ShellCopy.finishTheCurrentAction
-                      : controller.hasViewingContext
-                      ? ShellCopy.readyToSign
-                      : ShellCopy.accessUnavailable,
-                  style: HazeType.task.copyWith(
-                    fontSize: 32,
-                    height: 38 / 32,
-                    color: Colors.white,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
+      ),
+    ),
+    child: HazeButton(
+      label: ShellCopy.checkWallet,
+      semanticsIdentifier: VaultSemanticIds.settingsRecheck,
+      loading: _checking || widget.controller.inventoryBusy,
+      onPressed: widget.controller.busy ? null : _check,
     ),
   );
 }
@@ -1368,37 +1273,6 @@ class _ConnectionChecklist extends StatelessWidget {
   );
 }
 
-class _ConnectionWarning extends StatelessWidget {
-  const _ConnectionWarning({required this.state});
-  final ConnectionStateController? state;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([state]),
-    builder: (context, _) {
-      final warning = state?.observation.warning;
-      if (warning == null) return const SizedBox.shrink();
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            liveRegion: true,
-            child: HazeNotice(tone: HazeNoticeTone.caution, title: warning),
-          ),
-          HazeSettingsRow(
-            label: ShellCopy.openConnectionSettings,
-            semanticsIdentifier: VaultSemanticIds.connectionSettingsOpen,
-            onTap: state!.openSettings,
-          ),
-          if (state?.settingsFailure case final failure?)
-            Text(controllerMessageText(failure)),
-          const SizedBox(height: 16),
-        ],
-      );
-    },
-  );
-}
-
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
@@ -1412,6 +1286,55 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  Widget _homeImageRow(BuildContext context) {
+    final artController = HomeArtScope.maybeOf(context);
+    final art = artController?.value ?? HomeArt.defaultValue;
+    return HazeSettingsRow(
+      label: ScreenCopy.homeImage,
+      semanticsValue: ScreenCopy.homeArtNames[art.name],
+      semanticsIdentifier: 'vault.settings.home_image',
+      showChevron: true,
+      trailing: ExcludeSemantics(
+        child: Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: Container(
+            width: 24,
+            height: 32,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: Theme.of(context).dividerColor),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Image.asset(
+              art.homeAsset,
+              fit: BoxFit.cover,
+              alignment: Alignment(0, art.homeAlignmentY),
+            ),
+          ),
+        ),
+      ),
+      onTap:
+          controller.busy ||
+              controller.accountNames.busy ||
+              artController == null ||
+              artController.busy
+          ? null
+          : () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => HomeImagePicker(
+                  controller: artController,
+                  previewBuilder: (previewContext, selected) => HomeScreen(
+                    controller: controller,
+                    connectionState: widget.connectionState,
+                    artOverride: selected,
+                    preview: true,
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+
   bool _editingName = false;
   bool _editingAvatar = false;
   _SettingsVisuals? _idleVisuals;
@@ -1952,6 +1875,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? null
                       : () => showAppAppearanceSheet(context, appearance),
                 ),
+                _homeImageRow(context),
               ]),
             _group(context, ShellCopy.protection, [
               HazeSettingsRow(

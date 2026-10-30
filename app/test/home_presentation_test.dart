@@ -1,0 +1,307 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/home_art.dart';
+import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/home_presentation.dart';
+import 'package:vault/ui/scroll_affordance.dart';
+import 'package:vault/ui/vault_icon.dart';
+
+import 'support/design_capture.dart';
+
+Widget _home({
+  HomeArt art = HomeArt.letter,
+  Brightness brightness = Brightness.light,
+  double scale = 1,
+  bool reduced = false,
+  Size logicalSize = const Size(390, 844),
+  VoidCallback? action,
+  HomeGuidanceCard? guidance,
+}) => MaterialApp(
+  theme: buildAppTheme(brightness),
+  scrollBehavior: const VaultScrollBehavior(),
+  home: MediaQuery(
+    data: MediaQueryData(
+      size: logicalSize,
+      padding: const EdgeInsets.only(top: 47, bottom: 34),
+      viewPadding: const EdgeInsets.only(top: 47, bottom: 34),
+      textScaler: TextScaler.linear(scale),
+      disableAnimations: reduced,
+    ),
+    child: Scaffold(
+      body: HomePresentation(
+        art: art,
+        busy: false,
+        header: const SafeArea(child: Text('Account 0')),
+        network: const HomeNetworkChip(label: 'Zcash mainnet'),
+        guidance: guidance,
+        connect: HomeActionTile(
+          label: 'Connect a wallet app',
+          icon: VaultGlyph.link,
+          identifier: 'connect',
+          onTap: action,
+        ),
+        receive: HomeActionTile(
+          label: 'Check receive address',
+          icon: VaultGlyph.shieldCheck,
+          identifier: 'receive',
+          onTap: action,
+        ),
+        scan: HomeScanPictureButton(
+          art: art,
+          label: 'Scan request',
+          identifier: 'scan',
+          onTap: action,
+        ),
+      ),
+    ),
+  ),
+);
+
+void main() {
+  setUpAll(loadCaptureFonts);
+  void viewport(WidgetTester tester, [Size size = const Size(390, 844)]) {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  }
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'Home fullbleed/panel geometry survives system insets: $brightness',
+      (tester) async {
+        viewport(tester);
+        await tester.pumpWidget(
+          _home(
+            brightness: brightness,
+            action: () {},
+            guidance: const HomeGuidanceCard(
+              icon: VaultGlyph.info,
+              message: 'Connect a wallet app.',
+              kind: 'introduction',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final art = tester.getRect(find.byKey(const ValueKey('home-artwork')));
+        final panel = tester.getRect(
+          find.byKey(const ValueKey('home-action-panel')),
+        );
+        expect(art.top, 0);
+        expect(art.height, 610);
+        expect(panel.top, 586);
+        expect(panel.height, 258);
+        expect(panel.bottom, 844);
+        expect(art.bottom - panel.top, 24);
+        final connect = tester.getRect(find.byKey(const ValueKey('connect')));
+        final receive = tester.getRect(find.byKey(const ValueKey('receive')));
+        final scan = tester.getRect(find.byKey(const ValueKey('scan')));
+        expect(connect.height, 96);
+        expect(receive.height, 96);
+        expect(scan.height, 96);
+        expect(connect.left, 16);
+        expect(receive.left - connect.right, 12);
+        expect(scan.top - connect.bottom, 12);
+        expect(panel.bottom - scan.bottom, 34);
+        expect(
+          tester
+              .getRect(find.byKey(const ValueKey('home-guidance-introduction')))
+              .bottom,
+          panel.top - 12,
+        );
+        expect(find.byType(Scrollbar), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'Home compact text stacks actions and scrolls instead of clipping',
+    (tester) async {
+      viewport(tester, const Size(320, 693));
+      await tester.pumpWidget(
+        _home(
+          scale: 2,
+          logicalSize: const Size(320, 693),
+          action: () {},
+          guidance: const HomeGuidanceCard(
+            icon: VaultGlyph.info,
+            message: 'Choose to connect Vizor Vault in your wallet app, then scan this phone’s account QR.',
+            kind: 'introduction',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const ValueKey('home-artwork'))).height,
+        260,
+      );
+      final panel = tester.getRect(
+        find.byKey(const ValueKey('home-action-panel')),
+      );
+      final notice = tester.getRect(
+        find.byKey(const ValueKey('home-guidance-introduction')),
+      );
+      expect(panel.top, 236);
+      expect(notice.top, panel.top + 20);
+      final connect = tester.getRect(find.byKey(const ValueKey('connect')));
+      final receive = tester.getRect(find.byKey(const ValueKey('receive')));
+      expect(receive.top - connect.bottom, 12);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('scan')),
+        200,
+        scrollable: find.byType(Scrollable),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('scan')).hitTestable(), findsOneWidget);
+      expect(find.byType(Scrollbar), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final reduced in [false, true]) {
+    testWidgets(
+      'Home Scan press moves only image and respects reduced motion: $reduced',
+      (tester) async {
+        viewport(tester);
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(disableAnimations: reduced);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        var calls = 0;
+        await tester.pumpWidget(_home(action: () => calls++, reduced: reduced));
+        await tester.pumpAndSettle();
+        final scan = find.byKey(const ValueKey('scan'));
+        final labelBefore = tester.getRect(find.text('Scan request'));
+        final pointer = await tester.startGesture(tester.getCenter(scan));
+        await tester.pump(const Duration(milliseconds: 110));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 140));
+        final image = tester.renderObject<RenderBox>(
+          find.descendant(
+            of: find.byKey(const ValueKey('home-scan-image-scale')),
+            matching: find.byType(Image),
+          ),
+        );
+        final transform = image.getTransformTo(tester.renderObject(scan));
+        expect(transform.storage[0], closeTo(reduced ? 1 : 1.03, .00001));
+        expect(tester.getRect(find.text('Scan request')), labelBefore);
+        expect(
+          find.byKey(const ValueKey('home-scan-pressed-overlay')),
+          findsOneWidget,
+        );
+        expect(calls, 0);
+        await pointer.up();
+        await tester.pumpAndSettle();
+        expect(calls, 1);
+        expect(
+          find.byKey(const ValueKey('home-scan-pressed-overlay')),
+          findsNothing,
+        );
+      },
+    );
+  }
+
+  testWidgets('Home disabled Scan remains named but has no activation', (
+    tester,
+  ) async {
+    viewport(tester);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(_home());
+      await tester.pumpAndSettle();
+      final scan = find.byKey(const ValueKey('scan'));
+      final opacity = tester.widget<Opacity>(
+        find.descendant(of: scan, matching: find.byType(Opacity)).first,
+      );
+      expect(opacity.opacity, .38);
+      expect(
+        tester.getSemantics(scan).getSemanticsData().label,
+        'Scan request',
+      );
+      await tester.tap(scan);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('home-scan-pressed-overlay')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('Connection guidance has one action over icon, body and row', (
+    tester,
+  ) async {
+    viewport(tester);
+    var calls = 0;
+    await tester.pumpWidget(
+      _home(
+        action: () {},
+        guidance: HomeGuidanceCard(
+          kind: 'connection',
+          identifier: 'connection',
+          icon: VaultGlyph.warning,
+          iconColor: const Color(0xFFD7B481),
+          message: 'Airplane Mode is off. Wi-Fi is on.',
+          onTap: () => calls++,
+          actions: const [Text('Open connection settings')],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('home-guidance-connection'));
+    for (final point in [
+      tester.getCenter(
+        find.descendant(of: card, matching: find.byType(VaultIcon)),
+      ),
+      tester.getCenter(find.text('Airplane Mode is off. Wi-Fi is on.')),
+      tester.getCenter(find.text('Open connection settings')),
+    ]) {
+      final before = calls;
+      await tester.tapAt(point);
+      await tester.pump();
+      expect(calls, before + 1);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'All approved Home and Scan covers use literal manifest alignments',
+    (tester) async {
+      viewport(tester);
+      final manifest = jsonDecode(
+        File('../design/home-art/manifest.json').readAsStringSync(),
+      ) as Map;
+      for (final art in HomeArt.values) {
+        await tester.pumpWidget(_home(art: art, action: () {}));
+        await tester.pumpAndSettle();
+        for (final (kind, asset) in [
+          ('home', art.homeAsset),
+          ('scan', art.scanAsset),
+        ]) {
+          final image = tester.widget<Image>(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is Image &&
+                  widget.image is AssetImage &&
+                  (widget.image as AssetImage).assetName == asset,
+            ),
+          );
+          final position = (manifest[kind][art.name]['alignment'] as List)
+              .cast<num>();
+          expect(image.fit, BoxFit.cover);
+          expect(
+            image.alignment,
+            Alignment(position[0].toDouble(), position[1].toDouble()),
+          );
+        }
+      }
+    },
+  );
+}
