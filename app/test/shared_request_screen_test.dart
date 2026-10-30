@@ -39,7 +39,7 @@ const _display =
 const _vault2064Capture = bool.fromEnvironment(
   'VAULT2064_SEND_DETAILS_CAPTURE',
 );
-const _vault2064ProductRevision = 'a3ffb3fb2239a27dce01fa01decf99ae8f80a26b';
+const _vault2064ProductRevision = '5caf334a232f8274b931b6a76927bbfe72451792';
 
 final _review = jsonDecode(
   File('test/fixtures/spend_v2_review.json').readAsStringSync(),
