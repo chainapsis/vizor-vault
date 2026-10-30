@@ -748,7 +748,7 @@ void main() {
           .height,
       greaterThanOrEqualTo(80),
     );
-    expect(find.text('Slide to sign'), findsNWidgets(2));
+    expect(find.text('Slide to sign'), findsOneWidget);
     expect(
       find.descendant(
         of: find.byType(SlideToApprove),

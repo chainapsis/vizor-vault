@@ -302,7 +302,11 @@ class _SlideToApproveState extends State<SlideToApprove>
     Key? key,
   }) => Opacity(
     // Fade before the handle reaches the lettering; the control owns semantics.
-    opacity: (1 - _position.value / .2).clamp(0.0, 1.0),
+    opacity: _completed
+        ? 0
+        : HazeMotion.reduced(context)
+        ? 1
+        : (1 - _position.value / .6).clamp(0.0, 1.0),
     child: Padding(
       padding: EdgeInsets.fromLTRB(knobDiameter + 8, 8, 12, 8),
       child: Center(
@@ -337,11 +341,14 @@ class _SlideToApproveState extends State<SlideToApprove>
       ApprovalTone.neutral => scheme.primary,
       ApprovalTone.destructive => const Color(0xFF772E89),
     };
-    final onFill = switch (widget.tone) {
-      ApprovalTone.signing => scheme.onPrimary,
-      ApprovalTone.neutral => scheme.onPrimary,
-      ApprovalTone.destructive => Colors.white,
-    };
+    final knobColor = widget.tone == ApprovalTone.destructive
+        ? const Color(0xFFF6ECF9)
+        : scheme.onPrimary;
+    final trailOpacity = Theme.of(context).brightness == Brightness.dark
+        ? .12
+        : widget.tone == ApprovalTone.destructive
+        ? .20
+        : .16;
     return Semantics(
       identifier: widget.semanticsIdentifier,
       button: true,
@@ -419,12 +426,15 @@ class _SlideToApproveState extends State<SlideToApprove>
                                   0.0,
                                   constraints.maxWidth - _knobDiameter - 8,
                                 );
-                                final fillWidth = _position.value == 0
+                                final fillWidth =
+                                    _position.value == 0 ||
+                                        _completed ||
+                                        HazeMotion.reduced(context)
                                     ? 0.0
                                     : math.min(
                                         constraints.maxWidth,
                                         4 +
-                                            (_knobDiameter + height) / 2 +
+                                            _knobDiameter +
                                             travel * _position.value,
                                       );
                                 return Stack(
@@ -440,7 +450,9 @@ class _SlideToApproveState extends State<SlideToApprove>
                                           height: double.infinity,
                                           child: DecoratedBox(
                                             decoration: BoxDecoration(
-                                              color: fill,
+                                              color: knobColor.withValues(
+                                                alpha: trailOpacity,
+                                              ),
                                               borderRadius:
                                                   BorderRadius.circular(
                                                     HazeRadii.approval,
@@ -460,14 +472,6 @@ class _SlideToApproveState extends State<SlideToApprove>
                                         'slide-to-approve-label',
                                       ),
                                     ),
-                                    ClipRRect(
-                                      clipper: _LeadingClipper(fillWidth),
-                                      child: _label(
-                                        context,
-                                        onFill,
-                                        _knobDiameter,
-                                      ),
-                                    ),
                                     Positioned(
                                       left: 4 + travel * _position.value,
                                       top: (height - _knobDiameter) / 2,
@@ -476,11 +480,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                           'slide-to-approve-knob',
                                         ),
                                         decoration: BoxDecoration(
-                                          color:
-                                              widget.tone ==
-                                                  ApprovalTone.destructive
-                                              ? const Color(0xFFF6ECF9)
-                                              : scheme.onPrimary,
+                                          color: knobColor,
                                           shape: BoxShape.circle,
                                         ),
                                         child: SizedBox.square(
@@ -854,19 +854,4 @@ String _approvalVisibleLabel(
   }
   final caption = make(size);
   return (span: caption.span, dimensions: caption.dimensions);
-}
-
-class _LeadingClipper extends CustomClipper<RRect> {
-  const _LeadingClipper(this.width);
-
-  final double width;
-
-  @override
-  RRect getClip(Size size) => RRect.fromRectAndRadius(
-    Rect.fromLTWH(0, 0, width.clamp(0, size.width), size.height),
-    Radius.circular(HazeRadii.approval),
-  );
-
-  @override
-  bool shouldReclip(_LeadingClipper oldClipper) => oldClipper.width != width;
 }
