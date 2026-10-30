@@ -31,6 +31,70 @@ class _Store implements HomeArtStore {
 
 void main() {
   test(
+    'context invalidation fences late reads and defaults a new generation',
+    () async {
+      final store = _Store()..readGate = Completer<HomeArt>();
+      var allowed = true;
+      final controller = HomeArtController(store, canUse: () => allowed);
+      addTearDown(controller.dispose);
+      final old = controller.load();
+      allowed = false;
+      controller.invalidate();
+      store.readGate!.complete(HomeArt.seer);
+      await old;
+      expect(controller.value, HomeArt.letter);
+      expect(controller.loaded, isFalse);
+      expect(await controller.select(HomeArt.camp), isFalse);
+      expect(store.writes, isEmpty);
+      store
+        ..readGate = null
+        ..value = HomeArt.letter;
+      allowed = true;
+      await controller.load();
+      expect(controller.loaded, isTrue);
+      expect(controller.value, HomeArt.letter);
+    },
+  );
+
+  test('late write ACK cannot publish in a replacement context', () async {
+    final store = _Store()..writeGate = Completer<void>();
+    final controller = HomeArtController(store);
+    addTearDown(controller.dispose);
+    await controller.load();
+    final saving = controller.select(HomeArt.seer);
+    controller.invalidate();
+    expect(controller.busy, isTrue);
+    expect(await controller.select(HomeArt.camp), isFalse);
+    // The native generation fence rejects a revoked in-flight write.
+    store.writeFails = true;
+    store.value = HomeArt.letter;
+    store.writeGate!.complete();
+    expect(await saving, isFalse);
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.value, HomeArt.letter);
+    expect(controller.loaded, isTrue);
+  });
+
+  test(
+    'preserved paint reloads from native and failed refresh needs a write ACK',
+    () async {
+      final store = _Store();
+      final controller = HomeArtController(store);
+      addTearDown(controller.dispose);
+      await controller.load();
+      controller.invalidate(preservePresentation: true);
+      expect(controller.value, HomeArt.ronin);
+      expect(controller.loaded, isFalse);
+      await controller.load();
+      store.readFails = true;
+      await controller.load(refresh: true);
+      expect(controller.loaded, isFalse);
+      expect(await controller.select(HomeArt.ronin), isTrue);
+      expect(store.writes, [HomeArt.ronin]);
+    },
+  );
+
+  test(
     'read publishes its acknowledged value once and concurrent reads coalesce',
     () async {
       final store = _Store()..readGate = Completer<HomeArt>();

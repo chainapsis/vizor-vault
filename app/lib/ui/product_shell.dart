@@ -1317,6 +1317,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           controller.busy ||
               controller.accountNames.busy ||
               artController == null ||
+              !artController.allowed ||
               artController.busy
           ? null
           : () => Navigator.of(context).push<void>(

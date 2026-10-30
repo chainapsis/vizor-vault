@@ -109,13 +109,13 @@ void main() {
     textScale: 1.0,
     brightness: Brightness.light,
   );
+  setUpAll(loadCaptureFonts);
   if (capture) {
     setUpAll(() async {
       _validateCaptureDestination(
         const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY'),
         source,
       );
-      await loadCaptureFonts();
       captureDestinationReady = true;
     });
   }

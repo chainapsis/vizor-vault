@@ -10,6 +10,8 @@ import '../data/account_service.dart';
 import '../data/account_display_name.dart';
 import '../data/account_avatar.dart';
 import 'account_avatar_controller.dart';
+import '../data/home_art_store.dart';
+import 'home_art_controller.dart';
 import '../data/address_service.dart';
 import '../data/camera_service.dart';
 import '../data/native_service.dart';
@@ -220,6 +222,7 @@ class AppController extends ChangeNotifier {
     AccountService? accountService,
     AccountDisplayNameStore? accountDisplayNameStore,
     AccountAvatarStore? accountAvatarStore,
+    HomeArtStore? homeArtStore,
     SetupMetadataService? setupMetadataService,
     SharedSpendService? sharedSpendService,
     CameraService? requestCameraService,
@@ -285,6 +288,10 @@ class AppController extends ChangeNotifier {
           hasLockedVault &&
           _walletContext == WalletContextKind.base,
     )..addListener(_forwardAccountNameChange);
+    homeArt = HomeArtController(
+      homeArtStore ?? PlatformHomeArtStore(),
+      canUse: () => accountAvatars.allowed,
+    )..addListener(_forwardAccountNameChange);
     signer.addListener(_forwardSignerChange);
     qrAutoClose.addListener(_forwardAccountNameChange);
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
@@ -306,6 +313,7 @@ class AppController extends ChangeNotifier {
   final OneTimeAddressVerificationController oneTimeAddressVerification;
   late final AccountDisplayNameController accountNames;
   late final AccountAvatarController accountAvatars;
+  late final HomeArtController homeArt;
   final SharedRequestController requests;
   final AddressController addresses;
   late final UnifiedScanController unified;
@@ -539,7 +547,7 @@ class AppController extends ChangeNotifier {
         throw const NativeFailure('vault_network_mismatch');
       }
       // Native publication is complete. Old presentation state can now retire.
-      _invalidateAccountName();
+      _invalidateAccountName(preserveHomeArtPresentation: true);
       _ownCustodyFault = null;
       _entryInspectionFailure = null;
       _inventoryFailure = null;
@@ -1450,6 +1458,7 @@ class AppController extends ChangeNotifier {
     setupMetadata = null;
     notifyListeners();
     unawaited(accountAvatars.load());
+    unawaited(homeArt.load(refresh: true));
     var loaded = false;
     try {
       await accountNames.load();
@@ -1484,6 +1493,7 @@ class AppController extends ChangeNotifier {
     bool notify = false,
     bool preserveHomePresentation = false,
     bool preserveAvatarPresentation = false,
+    bool preserveHomeArtPresentation = false,
     bool preserveSettingsNamePresentation = false,
   }) {
     if (!preserveSettingsNamePresentation) {
@@ -1495,6 +1505,12 @@ class AppController extends ChangeNotifier {
       );
     }
     accountAvatars.invalidate(preservePresentation: preserveAvatarPresentation);
+    homeArt.invalidate(
+      preservePresentation:
+          preserveHomeArtPresentation ||
+          preserveHomePresentation ||
+          preserveAvatarPresentation,
+    );
     if (!preserveHomePresentation) _clearHomePresentation();
     ++_accountNameEpoch;
     _accountNameAvailable = false;
@@ -1571,6 +1587,7 @@ class AppController extends ChangeNotifier {
       if (context != _walletContext || context != WalletContextKind.base) {
         _settingsNamePresentation = null;
         accountAvatars.invalidate();
+        homeArt.invalidate();
       }
       _walletContext = context;
       if (_passphraseMessageContext != null &&
@@ -1602,6 +1619,7 @@ class AppController extends ChangeNotifier {
     _walletContext = WalletContextKind.unavailable;
     _settingsNamePresentation = null;
     accountAvatars.invalidate();
+    homeArt.invalidate();
     passphraseMessage = null;
     _passphraseMessageContext = null;
     _newPrivateRoute();
@@ -3191,6 +3209,8 @@ class AppController extends ChangeNotifier {
     oneTimeAddressVerification.dispose();
     accountAvatars.removeListener(_forwardAccountNameChange);
     accountAvatars.dispose();
+    homeArt.removeListener(_forwardAccountNameChange);
+    homeArt.dispose();
     accountNames.removeListener(_forwardAccountNameChange);
     accountNames.dispose();
     requests.removeListener(_forwardSignerChange);

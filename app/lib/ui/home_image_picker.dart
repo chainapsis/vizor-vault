@@ -33,17 +33,22 @@ class _HomeImagePickerState extends State<HomeImagePicker> {
   PageController? _pages;
   double? _pageWidth;
   late HomeArt _draft;
+  late int _contextVersion;
   bool _browsed = false,
       _saving = false,
       _saveFailed = false,
       _finished = false;
   bool _loadAttempted = false;
   int? _swipeOrigin;
+  bool get _sameContext =>
+      widget.controller.allowed &&
+      _contextVersion == widget.controller.contextVersion;
 
   @override
   void initState() {
     super.initState();
     _draft = widget.controller.value;
+    _contextVersion = widget.controller.contextVersion;
     widget.controller.addListener(_changed);
     _scheduleLoad();
   }
@@ -65,6 +70,7 @@ class _HomeImagePickerState extends State<HomeImagePicker> {
       _browsed = false;
       _loadAttempted = false;
       _draft = widget.controller.value;
+      _contextVersion = widget.controller.contextVersion;
       _scheduleLoad();
     }
   }
@@ -104,7 +110,7 @@ class _HomeImagePickerState extends State<HomeImagePicker> {
   }
 
   Future<void> _save() async {
-    if (_saving || widget.controller.busy || _finished) return;
+    if (!_sameContext || _saving || widget.controller.busy || _finished) return;
     final route = ModalRoute.of(context);
     setState(() {
       _saving = true;
@@ -427,7 +433,8 @@ class _HomeImagePickerState extends State<HomeImagePicker> {
                   child: HazeButton(
                     key: const ValueKey('home-image-save'),
                     label: ScreenCopy.save,
-                    onPressed: busy || _finished || !_loadAttempted
+                    onPressed:
+                        busy || _finished || !_loadAttempted || !_sameContext
                         ? null
                         : () => unawaited(_save()),
                     loading: _saving,

@@ -10,6 +10,7 @@ import 'data/account_display_name.dart';
 import 'data/address_service.dart';
 import 'data/camera_service.dart';
 import 'data/connection_state_service.dart';
+import 'data/home_art_store.dart';
 import 'data/native_service.dart';
 import 'data/recovery_service.dart';
 import 'data/retirement_service.dart';
@@ -24,6 +25,7 @@ import 'data/setup_metadata_service.dart';
 import 'ui/app_controller.dart';
 import 'ui/app_appearance_controller.dart';
 import 'ui/connection_state_controller.dart';
+import 'ui/home_art_controller.dart';
 import 'ui/app_theme.dart';
 import 'ui/product_shell.dart';
 import 'ui/qr_camera.dart';
@@ -58,6 +60,7 @@ class VaultApp extends StatefulWidget {
     this.retirementService,
     this.accountService,
     this.accountDisplayNameStore,
+    this.homeArtStore,
     this.setupMetadataService,
     this.sharedSpendService,
     this.requestCameraService,
@@ -81,6 +84,7 @@ class VaultApp extends StatefulWidget {
   final RetirementService? retirementService;
   final AccountService? accountService;
   final AccountDisplayNameStore? accountDisplayNameStore;
+  final HomeArtStore? homeArtStore;
   final SetupMetadataService? setupMetadataService;
   final SharedSpendService? sharedSpendService;
   final CameraService? requestCameraService;
@@ -112,6 +116,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     retirementService: widget.retirementService,
     accountService: widget.accountService,
     accountDisplayNameStore: widget.accountDisplayNameStore,
+    homeArtStore: widget.homeArtStore,
     setupMetadataService: widget.setupMetadataService,
     sharedSpendService: widget.sharedSpendService,
     requestCameraService: widget.requestCameraService,
@@ -162,17 +167,20 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       listenable: _appearance,
       builder: (context, _) => AppAppearanceScope(
         controller: _appearance,
-        child: MaterialApp(
-          title: ShellCopy.vizorVault,
-          debugShowCheckedModeBanner: false,
-          theme: buildAppTheme(Brightness.light),
-          darkTheme: buildAppTheme(Brightness.dark),
-          themeMode: _appearance.themeMode,
-          scrollBehavior: const VaultScrollBehavior(),
-          home: ProductShell(
-            controller: _appController,
-            connectionState: _connectionState,
-            cameraBuilder: widget.cameraBuilder,
+        child: HomeArtScope(
+          controller: _appController.homeArt,
+          child: MaterialApp(
+            title: ShellCopy.vizorVault,
+            debugShowCheckedModeBanner: false,
+            theme: buildAppTheme(Brightness.light),
+            darkTheme: buildAppTheme(Brightness.dark),
+            themeMode: _appearance.themeMode,
+            scrollBehavior: const VaultScrollBehavior(),
+            home: ProductShell(
+              controller: _appController,
+              connectionState: _connectionState,
+              cameraBuilder: widget.cameraBuilder,
+            ),
           ),
         ),
       ),
