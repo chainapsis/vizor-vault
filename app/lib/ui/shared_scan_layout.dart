@@ -22,6 +22,7 @@ class SharedScanPresentation extends StatelessWidget {
     this.contextLabel,
     this.progress,
     this.verifying = false,
+    this.mutedCorners = false,
     this.progressStrokeWidth = 5,
     this.onProgressComplete,
     this.trailing,
@@ -34,6 +35,7 @@ class SharedScanPresentation extends StatelessWidget {
   final String? contextLabel;
   final double? progress;
   final bool verifying;
+  final bool mutedCorners;
   final double progressStrokeWidth;
   final VoidCallback? onProgressComplete;
   final Widget? trailing;
@@ -79,6 +81,7 @@ class SharedScanPresentation extends StatelessWidget {
                       contextLabel: contextLabel,
                       progress: progress,
                       verifying: verifying,
+                      mutedCorners: mutedCorners,
                       progressStrokeWidth: progressStrokeWidth,
                       onProgressComplete: onProgressComplete,
                     ),
@@ -101,6 +104,7 @@ class SharedScanViewport extends StatelessWidget {
     this.contextLabel,
     this.progress,
     this.verifying = false,
+    this.mutedCorners = false,
     this.progressStrokeWidth = 5,
     this.onProgressComplete,
     this.maxSide = double.infinity,
@@ -113,6 +117,7 @@ class SharedScanViewport extends StatelessWidget {
   final String? contextLabel;
   final double? progress;
   final bool verifying;
+  final bool mutedCorners;
   final double progressStrokeWidth;
   final VoidCallback? onProgressComplete;
   final double maxSide;
@@ -272,7 +277,6 @@ class SharedScanViewport extends StatelessWidget {
                 color: Color(0xFF232828),
               ),
               camera,
-              const IgnorePointer(child: CustomPaint(painter: _ScanCorners())),
               if (verifying)
                 ColoredBox(
                   color: Color(0xB3000000),
@@ -293,6 +297,15 @@ class SharedScanViewport extends StatelessWidget {
                     ),
                   ),
                 ),
+              IgnorePointer(
+                child: CustomPaint(
+                  painter: _ScanCorners(
+                    color: mutedCorners || verifying
+                        ? AppColors.lightControlOutline
+                        : Colors.white,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -330,15 +343,17 @@ class SharedScanViewport extends StatelessWidget {
 }
 
 class _ScanCorners extends CustomPainter {
-  const _ScanCorners();
+  const _ScanCorners({required this.color});
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = Colors.white
+      ..color = color
       ..strokeWidth = 3
       ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
     final scale = size.shortestSide / 342;
     final inset = 55 * scale;
     final length = 36 * scale;
@@ -359,5 +374,6 @@ class _ScanCorners extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ScanCorners oldDelegate) => false;
+  bool shouldRepaint(covariant _ScanCorners oldDelegate) =>
+      color != oldDelegate.color;
 }

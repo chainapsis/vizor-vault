@@ -197,6 +197,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
           contextLabel: roundLabel,
           progress: completing || nativeVerifying ? 1 : estimate,
           verifying: verifying,
+          mutedCorners: nativeVerifying || completing,
           progressStrokeWidth: visual?.strokeWidth ?? 5,
           onProgressComplete: visual == null
               ? null
