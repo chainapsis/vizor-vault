@@ -43,6 +43,36 @@ import org.robolectric.annotation.Config
 class RecoveryInputPresentationTest {
     private val errorCopy = "Type a full recovery word, or choose a suggestion."
 
+    @Test fun filledNativeGlyphsKeepExistingPublicPresentationAndCloseAction() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val context = controller.get()
+        val ink = Color.parseColor("#007F49")
+        val density = context.resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        try {
+            val glyph = nativeVizorGlyph(context, NativeVizorGlyph.LOCK, ink, circled = true)
+            assertEquals(R.drawable.vault_icon_lock, shadowOf(glyph.drawable).createdFromResId)
+            assertEquals(ink, glyph.imageTintList!!.defaultColor)
+            assertEquals(dp(24), glyph.drawable.intrinsicWidth)
+            assertEquals(dp(24), glyph.drawable.intrinsicHeight)
+            assertEquals(dp(18), glyph.paddingLeft)
+            assertFalse(glyph.isSaveEnabled)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, glyph.importantForAccessibility)
+            var closed = 0
+            val close = nativeSecretWordClose(context, "Close", Color.WHITE, ink) { closed++ }
+            assertEquals(dp(22), close.drawable.intrinsicWidth)
+            assertEquals(dp(22), close.drawable.intrinsicHeight)
+            assertEquals(dp(11), close.paddingLeft)
+            assertEquals(ink, close.imageTintList!!.defaultColor)
+            assertEquals("Close", close.contentDescription)
+            assertEquals(R.id.vault_native_phrase_close, close.id)
+            assertFalse(close.isSaveEnabled)
+            assertTrue(close.filterTouchesWhenObscured)
+            close.performClick()
+            assertEquals(1, closed)
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun publicSerifTitlesUseTheBoardLineBoxesWithoutClipping() = checkTitleLeading(1f)
     @Test fun largeSerifTitlesKeepWordFitAndScaledLeadingWithoutClipping() = checkTitleLeading(2f)
 
@@ -510,7 +540,7 @@ class RecoveryInputPresentationTest {
                 assertEquals(64, mark.height)
                 assertNotNull(mark.background)
                 assertEquals(18, mark.paddingLeft)
-                assertEquals(Color.parseColor("#007F49"), (mark.drawable as android.graphics.drawable.ShapeDrawable).paint.color)
+                assertEquals(Color.parseColor("#007F49"), mark.imageTintList!!.defaultColor)
                 return
             }
             assertNoInputTimer(overlay)
@@ -636,6 +666,7 @@ class RecoveryInputPresentationTest {
             assertNotNull(icon.drawable)
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, icon.importantForAccessibility)
             assertEquals(message.currentTextColor, icon.imageTintList!!.defaultColor)
+            assertEquals(R.drawable.vault_icon_warning, shadowOf(icon.drawable).createdFromResId)
             assertPrivateInput(input)
             assertEquals(errorCopy, message.createAccessibilityNodeInfo().text.toString())
 

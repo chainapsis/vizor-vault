@@ -125,9 +125,6 @@ internal fun nativeSecretWordClose(context: Context, label: String, ground: Int,
                                    close: () -> Unit): android.widget.ImageButton {
     val density = context.resources.displayMetrics.density
     fun dp(value: Int) = (value * density).toInt()
-    val cross = android.graphics.Path().apply {
-        moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f)
-    }
     return android.widget.ImageButton(context).apply {
         id = R.id.vault_native_phrase_close
         contentDescription = label
@@ -136,12 +133,12 @@ internal fun nativeSecretWordClose(context: Context, label: String, ground: Int,
         setPadding(dp(11), dp(11), dp(11), dp(11))
         backgroundTintList = null; imageTintList = null
         background = nativeRecoveryControl(android.graphics.Color.TRANSPARENT, ink, dp(NativeUiRadii.PILL).toFloat(), dp(2))
-        setImageDrawable(android.graphics.drawable.ShapeDrawable(
-            android.graphics.drawable.shapes.PathShape(cross, 24f, 24f)).apply {
-            intrinsicWidth = dp(22); intrinsicHeight = dp(22)
-            paint.color = ink; paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.8f
-            paint.strokeCap = Paint.Cap.ROUND
+        setImageDrawable(object : android.graphics.drawable.InsetDrawable(
+            requireNotNull(context.getDrawable(R.drawable.vault_icon_close)).mutate(), 0) {
+            override fun getIntrinsicWidth() = dp(22)
+            override fun getIntrinsicHeight() = dp(22)
         })
+        imageTintList = android.content.res.ColorStateList.valueOf(ink)
         setOnClickListener { close() }
     }
 }

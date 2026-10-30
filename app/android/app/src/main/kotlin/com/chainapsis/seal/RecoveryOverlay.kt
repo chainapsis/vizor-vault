@@ -509,7 +509,7 @@ internal class AndroidRecoveryOverlay(
         visibility = View.GONE
         isSaveEnabled = false
         addView(ImageView(context).apply {
-            setImageResource(android.R.drawable.ic_dialog_alert)
+            setImageResource(R.drawable.vault_icon_warning)
             imageTintList = ColorStateList.valueOf(errorInk)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(18), dp(18)).apply {

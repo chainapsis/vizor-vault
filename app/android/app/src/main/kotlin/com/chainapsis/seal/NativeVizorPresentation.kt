@@ -2,13 +2,12 @@ package com.chainapsis.seal
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.ShapeDrawable
-import android.graphics.drawable.shapes.PathShape
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -42,44 +41,22 @@ internal class NativeVizorStyle(context: Context) {
 
 internal enum class NativeVizorGlyph { LOCK, TRASH, WARNING, INFO, CHECK }
 
-/** Fixed public line icons; no secret text, image acquisition or retained snapshots. */
+/** Approved public fill geometry; no secret text, image acquisition or retained snapshots. */
 internal fun nativeVizorGlyph(context: Context, kind: NativeVizorGlyph, ink: Int, circled: Boolean = false): ImageView {
     val density = context.resources.displayMetrics.density
     fun dp(value: Int) = (value * density).toInt()
-    val path = Path().apply {
-        when (kind) {
-            NativeVizorGlyph.LOCK -> {
-                addRoundRect(5f, 10f, 19f, 21f, 2f, 2f, Path.Direction.CW)
-                moveTo(8f, 10f); lineTo(8f, 7f); cubicTo(8f, 2f, 16f, 2f, 16f, 7f); lineTo(16f, 10f)
-                moveTo(12f, 14f); lineTo(12f, 17f)
-            }
-            NativeVizorGlyph.TRASH -> {
-                moveTo(3f, 6f); lineTo(21f, 6f)
-                moveTo(8f, 6f); lineTo(8f, 3f); lineTo(16f, 3f); lineTo(16f, 6f)
-                moveTo(5f, 6f); lineTo(6f, 21f); lineTo(18f, 21f); lineTo(19f, 6f)
-                moveTo(10f, 10f); lineTo(10f, 17f); moveTo(14f, 10f); lineTo(14f, 17f)
-            }
-            NativeVizorGlyph.WARNING -> {
-                moveTo(12f, 3f); lineTo(22f, 21f); lineTo(2f, 21f); close()
-                moveTo(12f, 9f); lineTo(12f, 14f); moveTo(12f, 17f); lineTo(12f, 17.1f)
-            }
-            NativeVizorGlyph.INFO -> {
-                addCircle(12f, 12f, 9f, Path.Direction.CW)
-                moveTo(12f, 11f); lineTo(12f, 17f); moveTo(12f, 7f); lineTo(12f, 7.1f)
-            }
-            NativeVizorGlyph.CHECK -> {
-                moveTo(5f, 12f); lineTo(10f, 17f); lineTo(20f, 7f)
-            }
-        }
+    val resource = when (kind) {
+        NativeVizorGlyph.LOCK -> R.drawable.vault_icon_lock
+        NativeVizorGlyph.TRASH -> R.drawable.vault_icon_trash
+        NativeVizorGlyph.WARNING -> R.drawable.vault_icon_warning
+        NativeVizorGlyph.INFO -> R.drawable.vault_icon_info
+        NativeVizorGlyph.CHECK -> R.drawable.vault_icon_check
     }
     return ImageView(context).apply {
         isSaveEnabled = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        setImageDrawable(ShapeDrawable(PathShape(path, 24f, 24f)).apply {
-            intrinsicWidth = dp(24); intrinsicHeight = dp(24)
-            paint.color = ink; paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.7f
-            paint.strokeCap = Paint.Cap.ROUND; paint.strokeJoin = Paint.Join.ROUND
-        })
+        setImageResource(resource)
+        imageTintList = ColorStateList.valueOf(ink)
         if (circled) {
             val style = NativeVizorStyle(context)
             background = GradientDrawable().apply {
