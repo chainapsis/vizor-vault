@@ -19,6 +19,7 @@ final class IOSPhraseViewController: UIViewController {
   private var disappearanceStarted = false
   private var disappeared = false
   private var dismissalScheduled = false
+  private var returnCover: UIView?
   private var finishResult: Result<Void, IOSVaultFailure>?
   private let diagnostics = IOSPhraseDiagnosticTrace()
   var supportDiagnostic: [String: Any]? { diagnostics.wire }
@@ -26,6 +27,7 @@ final class IOSPhraseViewController: UIViewController {
   private weak var attachedWindow: UIWindow?
   private weak var attachedScene: UIWindowScene?
   private let shield = UIView()
+  private let entryAppearance = IOSNativeEntryAppearance()
   private let scroll = IOSNativeOverflowScrollView()
   private let column = UIStackView()
   private let header = UIStackView()
@@ -136,6 +138,7 @@ final class IOSPhraseViewController: UIViewController {
     do {
       try IOSRecoveryStyle.registerFonts()
       configureUnlockStatus()
+      entryAppearance.reveal(shield.subviews)
       dictionary = try IOSRecoveryDictionary.load()
       started = true
       coordinator.withStorageOwner(storageOwner) { coordinator.revealPhrase(id: id, conceal: { [weak self] failure in
@@ -267,6 +270,7 @@ final class IOSPhraseViewController: UIViewController {
   private func render() {
     shield.isHidden = false
     setPrivateAccessibilityHidden(true)
+    entryAppearance.conceal()
     guard !closed else { return }
     guard coordinator.phrasePresentationState(id: id).current else {
       finish(.failure(.cancelled)); return
@@ -342,7 +346,15 @@ final class IOSPhraseViewController: UIViewController {
           self.completeIfReady()
         }
       } else if self.disappearanceStarted { self.completeIfReady() }
-      else { self.dismiss(animated: false) { self.disappeared = true; self.completeIfReady() } }
+      else {
+        if self.returnCover == nil { self.returnCover = IOSNativeReturnMotion.install(over: self) }
+        self.dismiss(animated: false) {
+          IOSNativeReturnMotion.revealFlutter(behind: self.returnCover)
+          self.returnCover = nil
+          self.disappeared = true
+          self.completeIfReady()
+        }
+      }
     }
   }
   private func setPrivateAccessibilityHidden(_ hidden: Bool) {

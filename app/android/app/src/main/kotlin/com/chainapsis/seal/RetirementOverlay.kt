@@ -171,11 +171,13 @@ internal class AndroidRetirementOverlay(
         NativeEntryMotion.cancel(this)
         disable()
         confirm = null; cancel = null
+        val returnCover = NativeEntryMotion.installFlutterReturnCover(this)
         (parent as? ViewGroup)?.removeView(this)
         check(parent == null)
         hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
         hiddenSiblings.clear()
         detached = true
+        NativeEntryMotion.revealFlutter(returnCover)
     }
 
     override fun onDetachedFromWindow() {

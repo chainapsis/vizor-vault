@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -118,24 +119,90 @@ internal class NativeVizorTitle(context: Context, private val nominalSp: Float) 
 
 internal object NativeEntryMotion {
     const val DURATION_MS = 200L
+    const val RETURN_DURATION_MS = 220L
+    private val reveals = java.util.WeakHashMap<ViewGroup, Any>()
+    private val pendingDraws = java.util.WeakHashMap<ViewGroup, ViewTreeObserver.OnPreDrawListener>()
 
     fun showContent(root: ViewGroup) {
+        cancel(root)
         val motionEnabled = ValueAnimator.areAnimatorsEnabled()
+        val token = Any()
+        reveals[root] = token
+        val rise = 24f * root.resources.displayMetrics.density
         repeat(root.childCount) { index ->
             root.getChildAt(index).apply {
                 animate().cancel()
                 alpha = if (motionEnabled) 0f else 1f
-                if (motionEnabled) animate().alpha(1f).setDuration(DURATION_MS)
-                    .setInterpolator(DecelerateInterpolator()).start()
+                translationY = if (motionEnabled) rise else 0f
+                if (motionEnabled) animate().setDuration(DURATION_MS)
+                    .setInterpolator(DecelerateInterpolator())
             }
         }
+        if (!motionEnabled) {
+            reveals.remove(root)
+            return
+        }
+        val observer = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnPreDrawListener(this)
+                if (pendingDraws[root] === this) pendingDraws.remove(root)
+                root.postOnAnimation {
+                    if (reveals[root] !== token || !root.isAttachedToWindow) return@postOnAnimation
+                    repeat(root.childCount) { index ->
+                        root.getChildAt(index).animate().alpha(1f).translationY(0f)
+                            .setDuration(DURATION_MS).setInterpolator(DecelerateInterpolator())
+                            .withEndAction { if (reveals[root] === token) reveals.remove(root) }.start()
+                    }
+                }
+                return true
+            }
+        }
+        pendingDraws[root] = observer
+        root.viewTreeObserver.addOnPreDrawListener(observer)
     }
 
     /** Called before replacing/removing content; no outgoing view is retained to animate dismissal. */
     fun cancel(root: ViewGroup) {
-        repeat(root.childCount) { index ->
-            root.getChildAt(index).apply { animate().cancel(); alpha = 1f }
+        reveals.remove(root)
+        pendingDraws.remove(root)?.let { observer ->
+            if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnPreDrawListener(observer)
         }
+        repeat(root.childCount) { index ->
+            root.getChildAt(index).apply { animate().cancel(); alpha = 1f; translationY = 0f }
+        }
+    }
+
+    /**
+     * Installs an independent public ground cover above the native surface.
+     * The caller still conceals secrets, drains native work, removes the exact
+     * owner, and delivers its terminal callback without waiting for this cover.
+     */
+    fun installFlutterReturnCover(root: ViewGroup): View? {
+        cancel(root)
+        val parent = root.parent as? ViewGroup ?: return null
+        repeat(root.childCount) { index ->
+            root.getChildAt(index).apply {
+                alpha = 0f
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+        }
+        return nativeVizorPrivacyCover(root.context).also { cover ->
+            parent.addView(cover, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+    }
+
+    fun revealFlutter(cover: View?) {
+        cover ?: return
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            (cover.parent as? ViewGroup)?.removeView(cover)
+            return
+        }
+        cover.animate().cancel()
+        cover.animate().alpha(0f).setDuration(RETURN_DURATION_MS)
+            .setInterpolator(DecelerateInterpolator()).withEndAction {
+                (cover.parent as? ViewGroup)?.removeView(cover)
+            }.start()
     }
 }
 

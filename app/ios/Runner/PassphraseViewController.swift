@@ -27,6 +27,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private var closed = false
   private var authenticating = false
   private var retryOnly = false
+  private var returnCover: UIView?
   private var observers: [NSObjectProtocol] = []
   private weak var attachedWindow: UIWindow?
   private weak var attachedScene: UIWindowScene?
@@ -541,7 +542,14 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       self.storageOwner.close()
     }
     if presentingViewController == nil { finished() }
-    else { dismiss(animated: false, completion: finished) }
+    else {
+      returnCover = IOSNativeReturnMotion.install(over: self)
+      dismiss(animated: false) {
+        IOSNativeReturnMotion.revealFlutter(behind: self.returnCover)
+        self.returnCover = nil
+        finished()
+      }
+    }
   }
 
   private func flushCloseWaiters() {

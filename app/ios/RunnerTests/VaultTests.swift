@@ -716,9 +716,13 @@ final class VaultTests: XCTestCase {
     onMain {
       let content = UIView()
       let appearance = IOSNativeEntryAppearance()
+      appearance.prepare([content], reduceMotion: false)
+      XCTAssertEqual(content.alpha, 0)
+      XCTAssertEqual(content.transform.ty, IOSNativeEntryAppearance.rise)
       appearance.reveal([content], reduceMotion: false)
       appearance.conceal()
       XCTAssertEqual(content.alpha, 1)
+      XCTAssertEqual(content.transform, .identity)
       XCTAssertTrue(content.layer.animationKeys()?.isEmpty ?? true)
       let reduced = IOSNativeEntryAppearance()
       reduced.reveal([content], reduceMotion: true)

@@ -327,9 +327,11 @@ internal class AndroidPassphraseOverlay(
         fun delivered(cleanup: Result<Unit>) {
             val outcome = if (cleanup.isFailure) Result.failure(VaultFailure(VaultFailureCode.STORAGE)) else result
             finished = cleanup
+            val returnCover = NativeEntryMotion.installFlutterReturnCover(this)
             (parent as? ViewGroup)?.removeView(this)
             hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
             hiddenSiblings.clear()
+            NativeEntryMotion.revealFlutter(returnCover)
             val callback = completion
             completion = null
             val waiters = closeWaiters.toList()

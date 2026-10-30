@@ -332,14 +332,43 @@ class RecoveryInputPresentationTest {
                     assertEquals(1f, cover.alpha)
                     assertTrue(cover.isOpaque)
                     assertEquals(0f, mark.alpha)
+                    assertEquals(24f * cover.resources.displayMetrics.density, mark.translationY)
                     assertEquals(200L, mark.animate().duration)
                     NativeEntryMotion.cancel(cover)
                     cover.removeAllViews()
                     shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
                     assertEquals(1f, cover.alpha)
+                    assertEquals(0f, mark.translationY)
                     assertNull(mark.parent)
                     assertEquals(0, cover.childCount)
                 }
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun nativeExitRemovesThePrivateSurfaceBeforeThePublicGroundCoverRevealsFlutter() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val parent = FrameLayout(activity)
+            val privateSurface = FrameLayout(activity).apply {
+                setBackgroundColor(NativeVizorStyle(activity).ground)
+                addView(View(activity))
+            }
+            parent.addView(privateSurface)
+            activity.setContentView(parent)
+            withAnimatorScale(1f) {
+                val returnCover = NativeEntryMotion.installFlutterReturnCover(privateSurface)
+                assertNotNull(returnCover)
+                assertSame(parent, returnCover?.parent)
+                assertEquals(0f, privateSurface.getChildAt(0).alpha)
+                parent.removeView(privateSurface)
+                assertNull(privateSurface.parent)
+                assertSame(parent, returnCover?.parent)
+                NativeEntryMotion.revealFlutter(returnCover)
+                assertEquals(220L, returnCover?.animate()?.duration)
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
+                assertNull(returnCover?.parent)
             }
         } finally { controller.pause().stop().destroy() }
     }

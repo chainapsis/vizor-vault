@@ -21,9 +21,11 @@ final class IOSRetirementViewController: UIViewController {
   private var disappearanceStarted = false
   private var disappeared = false
   private var dismissalScheduled = false
+  private var returnCover: UIView?
   private var busyFocusScheduled = false
   private var closeWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private let diagnostics: IOSRetirementDiagnosticTrace?
+  private let entryAppearance = IOSNativeEntryAppearance()
 
   #if DEBUG
   var testBusyFocus: ((UIView) -> Void)?
@@ -130,6 +132,7 @@ final class IOSRetirementViewController: UIViewController {
     status.textAlignment = .center; status.textColor = IOSRecoveryStyle.secondary; status.isHidden = true
     dock.addArrangedSubview(status)
     refreshBorderColors()
+    entryAppearance.prepare([scroll, dock, keep])
     for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
                  UIApplication.userDidTakeScreenshotNotification] {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -156,6 +159,7 @@ final class IOSRetirementViewController: UIViewController {
     if attachedWindow == nil && attachedScene == nil {
       attachedWindow = view.window; attachedScene = view.window?.windowScene
     }
+    entryAppearance.reveal([scroll, dock, keep])
     if #unavailable(iOS 17.0), let screen = attachedScene?.screen {
       observers.append(NotificationCenter.default.addObserver(forName: UIScreen.capturedDidChangeNotification,
         object: screen, queue: .main) { [weak self] _ in
@@ -251,6 +255,8 @@ final class IOSRetirementViewController: UIViewController {
     precondition(Thread.isMainThread)
     closeWaiters.append(completion)
     finishing = true; disable()
+    entryAppearance.conceal()
+    [scroll, dock, keep].forEach { $0.accessibilityElementsHidden = true; $0.alpha = 0 }
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     completeDismissal()
   }
@@ -271,7 +277,15 @@ final class IOSRetirementViewController: UIViewController {
         self.dismissalScheduled = true
         transition.animate(alongsideTransition: nil) { _ in self.dismissalScheduled = false; self.completeDismissal() }
       } else if self.disappearanceStarted { self.completeDismissal() }
-      else { self.dismiss(animated: false) { self.disappeared = true; self.completeDismissal() } }
+      else {
+        if self.returnCover == nil { self.returnCover = IOSNativeReturnMotion.install(over: self) }
+        self.dismiss(animated: false) {
+          IOSNativeReturnMotion.revealFlutter(behind: self.returnCover)
+          self.returnCover = nil
+          self.disappeared = true
+          self.completeDismissal()
+        }
+      }
     }
   }
 

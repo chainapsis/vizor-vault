@@ -90,6 +90,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var disappearanceStarted = false
   private var disappeared = false
   private var dismissalScheduled = false
+  private var returnCover: UIView?
   private var finishResult: Result<Void, IOSVaultFailure>?
   private var observers: [NSObjectProtocol] = []
   private weak var attachedWindow: UIWindow?
@@ -802,7 +803,15 @@ final class IOSRecoveryViewController: UIViewController {
           self.completeIfReady()
         }
       } else if self.disappearanceStarted { self.completeIfReady() }
-      else { self.dismiss(animated: false) { self.disappeared = true; self.completeIfReady() } }
+      else {
+        if self.returnCover == nil { self.returnCover = IOSNativeReturnMotion.install(over: self) }
+        self.dismiss(animated: false) {
+          IOSNativeReturnMotion.revealFlutter(behind: self.returnCover)
+          self.returnCover = nil
+          self.disappeared = true
+          self.completeIfReady()
+        }
+      }
     }
   }
   private func mutate(_ action: () throws -> Void) {
@@ -1369,9 +1378,11 @@ final class IOSNativeNoticeRow: UIStackView {
 /// Concealment and terminal cleanup never wait for an appearance animation.
 final class IOSNativeEntryAppearance {
   static let duration: TimeInterval = 0.2
+  static let rise: CGFloat = 24
   private var animator: UIViewPropertyAnimator?
   private var content: [UIView] = []
   private var hasRevealed = false
+  private var revealGeneration: UInt = 0
   private var observer: NSObjectProtocol?
 
   init() {
@@ -1383,29 +1394,91 @@ final class IOSNativeEntryAppearance {
   }
   deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
+  func prepare(_ views: [UIView], reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) {
+    precondition(Thread.isMainThread)
+    guard !hasRevealed, content.isEmpty else { return }
+    content = views
+    guard !reduceMotion else { return }
+    content.forEach {
+      $0.alpha = 0
+      $0.transform = CGAffineTransform(translationX: 0, y: Self.rise)
+    }
+  }
+
   func reveal(_ views: [UIView], reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) {
     precondition(Thread.isMainThread)
     guard !hasRevealed else { return }
+    if content.isEmpty { prepare(views, reduceMotion: reduceMotion) }
     hasRevealed = true
-    guard !reduceMotion else { return }
-    content = views
-    content.forEach { $0.alpha = 0 }
-    let animator = UIViewPropertyAnimator(duration: Self.duration, curve: .easeOut) {
-      views.forEach { $0.alpha = 1 }
+    guard !reduceMotion else { conceal(); return }
+    revealGeneration &+= 1
+    let generation = revealGeneration
+    // The opaque native ground is already attached. Starting on the following
+    // run-loop turn guarantees one committed covered frame before disclosure.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.hasRevealed, self.revealGeneration == generation,
+            !self.content.isEmpty else { return }
+      let animator = UIViewPropertyAnimator(duration: Self.duration, curve: .easeOut) {
+        self.content.forEach { $0.alpha = 1; $0.transform = .identity }
+      }
+      self.animator = animator
+      animator.addCompletion { [weak self] _ in
+        guard let self, self.revealGeneration == generation else { return }
+        self.animator = nil
+        self.content.removeAll()
+      }
+      animator.startAnimation()
     }
-    self.animator = animator
-    animator.addCompletion { [weak self] _ in
-      self?.animator = nil
-      self?.content.removeAll()
-    }
-    animator.startAnimation()
   }
   func conceal() {
     precondition(Thread.isMainThread)
+    revealGeneration &+= 1
     animator?.stopAnimation(true)
     animator = nil
-    content.forEach { $0.layer.removeAllAnimations(); $0.alpha = 1 }
+    content.forEach {
+      $0.layer.removeAllAnimations()
+      $0.alpha = 1
+      $0.transform = .identity
+    }
     content.removeAll()
+  }
+}
+
+/// The private controller is already concealed and its exact native cleanup has
+/// completed before this public cover is installed. Dismissal and owner replies
+/// keep their existing timing; only the independent ground cover fades away.
+enum IOSNativeReturnMotion {
+  static let duration: TimeInterval = 0.22
+
+  static func install(over controller: UIViewController) -> UIView? {
+    precondition(Thread.isMainThread)
+    guard let window = controller.viewIfLoaded?.window else { return nil }
+    let cover = UIView(frame: .zero)
+    cover.translatesAutoresizingMaskIntoConstraints = false
+    cover.backgroundColor = IOSRecoveryStyle.ground
+    cover.isUserInteractionEnabled = true
+    cover.accessibilityElementsHidden = true
+    window.addSubview(cover)
+    NSLayoutConstraint.activate([
+      cover.leadingAnchor.constraint(equalTo: window.leadingAnchor),
+      cover.trailingAnchor.constraint(equalTo: window.trailingAnchor),
+      cover.topAnchor.constraint(equalTo: window.topAnchor),
+      cover.bottomAnchor.constraint(equalTo: window.bottomAnchor),
+    ])
+    window.layoutIfNeeded()
+    return cover
+  }
+
+  static func revealFlutter(behind cover: UIView?) {
+    precondition(Thread.isMainThread)
+    guard let cover else { return }
+    guard !UIAccessibility.isReduceMotionEnabled else {
+      cover.removeFromSuperview()
+      return
+    }
+    let animator = UIViewPropertyAnimator(duration: duration, curve: .easeOut) { cover.alpha = 0 }
+    animator.addCompletion { _ in cover.removeFromSuperview() }
+    animator.startAnimation()
   }
 }
 

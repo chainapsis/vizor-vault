@@ -715,9 +715,11 @@ internal class AndroidRecoveryOverlay(
         // until native abort and prepared-key cleanup have both completed.
         clearColumn()
         submission.cancel { cleanup ->
+            val returnCover = NativeEntryMotion.installFlutterReturnCover(this)
             (parent as? ViewGroup)?.removeView(this)
             hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
             hiddenSiblings.clear()
+            NativeEntryMotion.revealFlutter(returnCover)
             callback?.invoke(if (cleanup.isSuccess) result else failure(VaultFailureCode.STORAGE))
         }
     }
