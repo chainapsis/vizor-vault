@@ -196,6 +196,7 @@ class SigningRoundReviewBody extends StatelessWidget {
           ],
         HazeDetailsRow(
           label: ScreenCopy.transactionDetails,
+          reviewNavigation: true,
           leading: const Icon(Icons.format_list_bulleted_rounded),
           semanticsIdentifier: detailsSemanticsIdentifier,
           child: Column(
@@ -295,7 +296,11 @@ class _VotingRoundReviewBody extends StatelessWidget {
             _networkLabel(review.members.first.network),
           ),
         ),
-      HazeFactRow(label: ScreenCopy.round, value: review.roundName),
+      HazeRequestFactRow(
+        label: ScreenCopy.round,
+        value: review.roundName,
+        valueFontWeight: FontWeight.w400,
+      ),
       const Text(ScreenCopy.fromWalletApp),
       const SizedBox(height: HazeSpacing.sm),
       const Text(ScreenCopy.delegationRecipient),
@@ -318,9 +323,10 @@ class _VotingRoundReviewBody extends StatelessWidget {
                 style: HazeType.value,
               ),
             ),
-            HazeFactRow(
+            HazeRequestFactRow(
               label: ScreenCopy.snapshotHeight,
               value: review.snapshotHeight.toString(),
+              valueFontWeight: FontWeight.w400,
             ),
             const Text(ScreenCopy.snapshotFromWallet),
             if (review.members.length > 1)

@@ -76,6 +76,7 @@ class IndependentBatchReviewBody extends StatelessWidget {
       const SizedBox(height: HazeSpacing.lg),
       HazeDetailsRow(
         label: ScreenCopy.transactionDetails,
+        reviewNavigation: true,
         leading: const Icon(Icons.format_list_bulleted_rounded),
         semanticsIdentifier: detailsSemanticsIdentifier,
         child: Column(

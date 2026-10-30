@@ -282,11 +282,13 @@ class HazeDetailsRow extends StatelessWidget {
     required this.child,
     this.leading,
     this.semanticsIdentifier,
+    this.reviewNavigation = false,
   });
   final String label;
   final Widget child;
   final Widget? leading;
   final String? semanticsIdentifier;
+  final bool reviewNavigation;
 
   @override
   Widget build(BuildContext context) =>
@@ -308,6 +310,7 @@ class HazeDetailsRow extends StatelessWidget {
           label: label,
           leading: leading,
           semanticsIdentifier: semanticsIdentifier,
+          reviewNavigation: reviewNavigation,
           onTap: () =>
               showHazeDetailsSheet<void>(context, title: label, child: child),
         );
@@ -471,6 +474,7 @@ class HazeSettingsRow extends StatelessWidget {
     this.leading,
     this.trailing,
     this.semanticsIdentifier,
+    this.reviewNavigation = false,
   });
   final String label;
   final String? value;
@@ -483,6 +487,7 @@ class HazeSettingsRow extends StatelessWidget {
   final Widget? leading;
   final Widget? trailing;
   final String? semanticsIdentifier;
+  final bool reviewNavigation;
 
   /// Retains the action marker while a temporary input fence disables the row.
   final bool? showChevron;
@@ -510,7 +515,6 @@ class HazeSettingsRow extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, bounds) {
               final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
-              final navigation = showChevron ?? (onTap != null);
               final labelText = Text(
                 label,
                 style: Theme.of(context).textTheme.bodyLarge?.copyWith(
@@ -519,9 +523,11 @@ class HazeSettingsRow extends StatelessWidget {
                       : onTap == null && showChevron == false
                       ? context.secondaryText
                       : Theme.of(context).colorScheme.onSurface,
-                  fontSize: 16,
-                  height: 22 / 16,
-                  fontWeight: navigation ? FontWeight.w500 : FontWeight.w400,
+                  fontSize: reviewNavigation ? 15 : 16,
+                  height: reviewNavigation ? 21 / 15 : 22 / 16,
+                  fontWeight: reviewNavigation
+                      ? FontWeight.w500
+                      : FontWeight.w400,
                 ),
               );
               return Row(
@@ -569,30 +575,10 @@ class HazeSettingsRow extends StatelessWidget {
                   ],
                   const SizedBox(width: HazeSpacing.xs),
                   SizedBox(
-                    width: HazeSizing.icon,
+                    width: 16,
                     child: !(showChevron ?? (onTap != null))
                         ? null
-                        : Padding(
-                            padding: EdgeInsets.only(
-                              top: stacked
-                                  ? math.max(
-                                      0.0,
-                                      (MediaQuery.textScalerOf(context)
-                                                      .scale(14) *
-                                                  1.5 -
-                                              HazeSizing.icon) /
-                                          2,
-                                    )
-                                  : 0,
-                            ),
-                            child: Icon(
-                              Icons.chevron_right,
-                              size: HazeSizing.icon,
-                              color: destructive
-                                  ? Theme.of(context).colorScheme.error
-                                  : context.secondaryText,
-                            ),
-                          ),
+                        : const _HazeChevron(),
                   ),
                 ],
               );
@@ -638,4 +624,42 @@ class HazeSettingsRow extends StatelessWidget {
       },
     );
   }
+}
+
+class _HazeChevron extends StatelessWidget {
+  const _HazeChevron();
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: CustomPaint(
+      key: const ValueKey('haze-chevron'),
+      size: const Size.square(16),
+      painter: const _HazeChevronPainter(),
+    ),
+  );
+}
+
+class _HazeChevronPainter extends CustomPainter {
+  const _HazeChevronPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.width / 24;
+    final path = Path()
+      ..moveTo(9 * scale, 6 * scale)
+      ..lineTo(15 * scale, 12 * scale)
+      ..lineTo(9 * scale, 18 * scale);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xFF858686)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2 * scale
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_HazeChevronPainter oldDelegate) => false;
 }

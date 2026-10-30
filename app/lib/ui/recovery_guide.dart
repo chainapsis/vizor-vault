@@ -121,9 +121,8 @@ class RecoveryGuide extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: HazeSpacing.md),
-                  const HazeNotice(
-                    tone: HazeNoticeTone.caution,
-                    title: ScreenCopy.keepRecoveryWordsOffline,
+                  const HazeCautionCard(
+                    text: ScreenCopy.keepRecoveryWordsOffline,
                   ),
                   const SizedBox(height: HazeSpacing.md),
                   HazeSurface(

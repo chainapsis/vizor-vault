@@ -932,7 +932,10 @@ void main() {
     expect(tester.getSize(row).height, greaterThanOrEqualTo(48));
     final titleRect = tester.getRect(title);
     final chevron = tester.getRect(
-      find.descendant(of: row, matching: find.byIcon(Icons.chevron_right)),
+      find.descendant(
+        of: row,
+        matching: find.byKey(const ValueKey('haze-chevron')),
+      ),
     );
     expect(chevron.top, greaterThanOrEqualTo(titleRect.top));
     expect(chevron.bottom, lessThanOrEqualTo(titleRect.top + 42.5));
@@ -1334,7 +1337,7 @@ void main() {
         expect(
           find.descendant(
             of: settings,
-            matching: find.byIcon(Icons.chevron_right),
+            matching: find.byKey(const ValueKey('haze-chevron')),
           ),
           findsOneWidget,
         );

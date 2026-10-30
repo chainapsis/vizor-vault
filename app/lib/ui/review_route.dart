@@ -61,7 +61,7 @@ class ReviewActionAmount extends StatelessWidget {
           uniformDenomination
               ? HazeType.amount
               : Theme.of(context).textTheme.titleMedium!,
-        );
+        ).copyWith(color: Theme.of(context).colorScheme.onSurface);
         final preferredSize = style.fontSize!;
         final preferredRendered = scaler.scale(preferredSize);
         final minimumRendered = math.min(25.5, preferredRendered);

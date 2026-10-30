@@ -161,13 +161,14 @@ class _RevealConsentState extends State<RevealConsent> {
                 cautionLabels: widget.cautionLabels,
               ),
           const SizedBox(height: 16),
-          HazeNotice(tone: HazeNoticeTone.caution, title: widget.warning),
+          HazeCautionCard(text: widget.warning),
         ],
         const SizedBox(height: 20),
         HazeSurface(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: HazeDetailsRow(
             label: ScreenCopy.details,
+            reviewNavigation: !words,
             semanticsIdentifier: widget.detailsSemanticsIdentifier,
             child: widget.details,
           ),

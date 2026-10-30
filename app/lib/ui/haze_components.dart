@@ -358,12 +358,125 @@ class HazeFactRow extends StatelessWidget {
   );
 }
 
+/// A request-supplied label/value pair. At normal text sizes the label keeps
+/// its intrinsic width and the value owns the remaining width; large text
+/// stacks without hiding either fact.
+class HazeRequestFactRow extends StatelessWidget {
+  const HazeRequestFactRow({
+    super.key,
+    required this.label,
+    required this.value,
+    this.valueFontWeight = FontWeight.w500,
+  });
+
+  final String label;
+  final String value;
+  final FontWeight valueFontWeight;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+      final labelWidget = Text(
+        _keepAccountOrdinalTogether(label),
+        maxLines: 1,
+        softWrap: false,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: context.secondaryText,
+          fontSize: 15,
+          height: 21 / 15,
+          fontWeight: FontWeight.w400,
+        ),
+      );
+      final valueWidget = Text(
+        _keepAccountOrdinalTogether(value),
+        textAlign: stacked ? TextAlign.start : TextAlign.end,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: Theme.of(context).colorScheme.onSurface,
+          fontSize: 15,
+          height: 21 / 15,
+          fontWeight: valueFontWeight,
+        ),
+      );
+      return MergeSemantics(
+        child: stacked
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  labelWidget,
+                  const SizedBox(height: HazeSpacing.xxs),
+                  valueWidget,
+                ],
+              )
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  labelWidget,
+                  const SizedBox(width: HazeSpacing.md),
+                  Expanded(child: valueWidget),
+                ],
+              ),
+      );
+    },
+  );
+}
+
 String _keepAccountOrdinalTogether(String value) => value.replaceAllMapped(
   RegExp(r'\bAccount ([0-9]+)\b'),
   (match) => ScreenCopy.accountNumberNonBreaking(match[1]!),
 );
 
 enum HazeNoticeTone { info, caution, verified }
+
+/// The filled caution treatment shared by the approved recovery, connection,
+/// and public-recipient surfaces.
+class HazeCautionCard extends StatelessWidget {
+  const HazeCautionCard({
+    super.key,
+    required this.text,
+    this.icon = Icons.warning_amber_outlined,
+  });
+
+  final String text;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final foreground = dark ? const Color(0xFFE6C48F) : const Color(0xFF6B4A1F);
+    return Semantics(
+      container: true,
+      child: DecoratedBox(
+        key: const ValueKey('haze-caution-card'),
+        decoration: BoxDecoration(
+          color: dark ? const Color(0xFF362B1C) : const Color(0xFFFBF1E2),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 20, color: foreground),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  text,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: foreground,
+                    fontSize: 15,
+                    height: 21 / 15,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// The one notice shape: leading rule, icon, one title and one sentence.
 class HazeNotice extends StatelessWidget {

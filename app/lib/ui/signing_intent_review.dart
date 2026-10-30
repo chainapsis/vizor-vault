@@ -178,7 +178,10 @@ class SigningIntentReview extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const _IntentMark(icon: Icons.account_balance_wallet_outlined),
+              const _IntentMark(
+                icon: Icons.account_balance_wallet_outlined,
+                tone: _IntentMarkTone.source,
+              ),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -263,12 +266,20 @@ class SigningIntentReview extends StatelessWidget {
         if (recipients.length > 1 && batch == null) ...[
           Row(
             children: [
-              const _IntentMark(icon: Icons.people_outline),
+              const _IntentMark(
+                icon: Icons.people_outline,
+                tone: _IntentMarkTone.shielded,
+              ),
               const SizedBox(width: 14),
               Expanded(
                 child: Text(
                   ScreenCopy.toRecipientCount(recipients.length),
-                  style: text.bodyMedium,
+                  style: text.bodyMedium?.copyWith(
+                    color: heading,
+                    fontSize: 15,
+                    height: 21 / 15,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
             ],
@@ -317,6 +328,9 @@ class SigningIntentReview extends StatelessWidget {
               children: [
                 _IntentMark(
                   icon: recipient.public ? Icons.public : Icons.shield_outlined,
+                  tone: recipient.public
+                      ? _IntentMarkTone.transparent
+                      : _IntentMarkTone.shielded,
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -411,17 +425,7 @@ class SigningIntentReview extends StatelessWidget {
             ),
           )
         else if (publicRecipient)
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: context.warningMark.withValues(alpha: .12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              privacy,
-              style: text.bodySmall?.copyWith(color: context.warningMark),
-            ),
-          )
+          HazeCautionCard(text: privacy, icon: Icons.visibility_outlined)
         else
           Padding(
             padding: const EdgeInsets.only(left: 54),
@@ -441,14 +445,16 @@ class SigningIntentReview extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (voting != null) ...[
-                IntentSummaryRow(
+                HazeRequestFactRow(
                   label: ScreenCopy.votingRoundLabel,
                   value: voting.roundName,
+                  valueFontWeight: FontWeight.w400,
                 ),
                 const Divider(),
-                IntentSummaryRow(
+                HazeRequestFactRow(
                   label: ScreenCopy.snapshotHeight,
                   value: '${voting.snapshotHeight}',
+                  valueFontWeight: FontWeight.w400,
                 ),
               ] else ...[
                 if (!cardRecipients) ...[
@@ -495,6 +501,7 @@ class SigningIntentReview extends StatelessWidget {
             label: voting == null
                 ? ScreenCopy.transactionDetails
                 : ScreenCopy.delegationDetails,
+            reviewNavigation: voting == null,
             leading: voting == null
                 ? const Icon(Icons.format_list_bulleted_rounded)
                 : null,
@@ -561,22 +568,37 @@ class _Recipient {
   final SpendAddressKind? addressKind;
 }
 
+enum _IntentMarkTone { source, shielded, transparent }
+
 class _IntentMark extends StatelessWidget {
-  const _IntentMark({required this.icon});
+  const _IntentMark({required this.icon, required this.tone});
   final IconData icon;
+  final _IntentMarkTone tone;
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        shape: BoxShape.circle,
-        border: Border.all(color: Theme.of(context).dividerColor),
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final color = switch (tone) {
+      _IntentMarkTone.source => Theme.of(context).colorScheme.onSurface,
+      _IntentMarkTone.shielded =>
+        dark ? const Color(0xFFCF92A8) : const Color(0xFFA83861),
+      _IntentMarkTone.transparent =>
+        dark ? const Color(0xFFE6C48F) : const Color(0xFF825B29),
+    };
+    return ExcludeSemantics(
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: dark ? const Color(0xFF2D3232) : const Color(0xFFEBEBEB),
+          ),
+        ),
+        child: Icon(icon, size: 20, color: color),
       ),
-      child: Icon(icon, size: 20, color: context.secondaryText),
-    ),
-  );
+    );
+  }
 }
 
 /// A shared review/response card row with a stable right edge and exact value.

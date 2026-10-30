@@ -132,6 +132,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                           const Divider(height: 24),
                           HazeSettingsRow(
                             label: ScreenCopy.exposedWordsMoveFunds,
+                            reviewNavigation: true,
                             leading: const Icon(Icons.warning_amber_outlined),
                             semanticsIdentifier:
                                 VaultSemanticIds.recoveryExposure,

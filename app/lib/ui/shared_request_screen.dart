@@ -198,7 +198,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
               supplement: wrongNetwork
                   ? HazeSurface(
                       padding: const EdgeInsets.all(16),
-                      child: HazeFactRow(
+                      child: HazeRequestFactRow(
                         label: ScreenCopy.selectedOnPhone,
                         value: kSignerNetwork == 'mainnet'
                             ? ScreenCopy.zcashMainnet
@@ -207,7 +207,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                     )
                   : experimentalFeatureOff
                   ? const HazeSurface(
-                      child: HazeFactRow(
+                      child: HazeRequestFactRow(
                         label: ScreenCopy.verificationSetting,
                         value: ScreenCopy.settingOff,
                       ),
@@ -670,6 +670,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                             .transactionDetails
                                                       : ScreenCopy
                                                             .delegationDetails,
+                                                  reviewNavigation:
+                                                      votingRound == null,
                                                   leading: votingRound == null
                                                       ? const Icon(
                                                           Icons

@@ -10,11 +10,13 @@ import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/address_service.dart';
 import 'package:vault/data/native_service.dart';
 import 'package:vault/data/recovery_service.dart';
+import 'package:vault/data/signer_network.dart';
 import 'package:vault/data/vault_service.dart';
 import 'package:vault/ui/address_controller.dart';
 import 'package:vault/ui/address_screen.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/product_shell.dart';
@@ -132,7 +134,21 @@ void main() {
       );
       await tester.pump();
       expect(controller.phase, AddressPhase.verifying);
-      expect(find.text('Travel vault (Account 0)'), findsOneWidget);
+      final scope = tester.widget<Text>(
+        find.byKey(const ValueKey('address-account-network')),
+      );
+      expect(
+        scope.textSpan!.toPlainText(),
+        'Travel vault (Account 0) · ${signerNetworkState.signerNetworkLabel}',
+      );
+      expect(scope.textAlign, TextAlign.center);
+      expect(scope.style!.fontSize, 14);
+      final scopeSpans = (scope.textSpan! as TextSpan).children!;
+      expect((scopeSpans.first as TextSpan).style!.fontWeight, FontWeight.w500);
+      expect(
+        (scopeSpans.last as TextSpan).style!.color,
+        AppColors.lightSecondary,
+      );
       expect(find.text(ScreenCopy.checkingAddress), findsOneWidget);
       final cancel = vaultControl(VaultSemanticIds.actionCancel);
       expect(cancel.hitTestable(), findsOneWidget);
@@ -164,7 +180,13 @@ void main() {
       accountName: AccountDisplayName.fromLocalInput('Travel vault'),
     );
 
-    expect(find.text('Travel vault (Account 0)'), findsOneWidget);
+    final scope = tester.widget<Text>(
+      find.byKey(const ValueKey('address-account-network')),
+    );
+    expect(
+      scope.textSpan!.toPlainText(),
+      'Travel vault (Account 0) · ${signerNetworkState.signerNetworkLabel}',
+    );
     expect(find.text('Receive address verified'), findsOneWidget);
     expect(
       find.bySemanticsIdentifier(VaultSemanticIds.actionClose),
@@ -455,7 +477,13 @@ void main() {
         for (final MapEntry(:key, :value) in edges.entries) {
           expect(value, closeTo(inset, 1), reason: key);
         }
-        expect(find.text('Account 0'), findsOneWidget);
+        final scope = tester.widget<Text>(
+          find.byKey(const ValueKey('address-account-network')),
+        );
+        expect(
+          scope.textSpan!.toPlainText(),
+          'Account 0 · ${signerNetworkState.signerNetworkLabel}',
+        );
         expect(find.text('Orchard'), findsNothing);
         await controller.close();
         await tester.pumpAndSettle();

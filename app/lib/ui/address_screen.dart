@@ -81,17 +81,10 @@ class AddressScreen extends StatelessWidget {
                             children: [
                               if (result != null || verifying) ...[
                                 Center(
-                                  child: HazeScopeLine(
-                                    labels: [
-                                      accountName.signingLabel,
-                                      signerNetworkState.signerNetworkLabel,
-                                    ],
-                                    cautionLabels: kSignerNetwork == 'testnet'
-                                        ? {
-                                            signerNetworkState
-                                                .signerNetworkLabel,
-                                          }
-                                        : const {},
+                                  child: _AddressScopeLine(
+                                    account: accountName.signingLabel,
+                                    network:
+                                        signerNetworkState.signerNetworkLabel,
                                   ),
                                 ),
                                 const SizedBox(height: 20),
@@ -183,6 +176,40 @@ class AddressScreen extends StatelessWidget {
         ),
       );
     },
+  );
+}
+
+class _AddressScopeLine extends StatelessWidget {
+  const _AddressScopeLine({required this.account, required this.network});
+
+  final String account;
+  final String network;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: '$account · $network',
+    excludeSemantics: true,
+    child: Text.rich(
+      key: const ValueKey('address-account-network'),
+      TextSpan(
+        children: [
+          TextSpan(
+            text: account,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          TextSpan(
+            text: ' · $network',
+            style: TextStyle(color: context.secondaryText),
+          ),
+        ],
+      ),
+      textAlign: TextAlign.center,
+      style: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(fontSize: 14, height: 20 / 14),
+    ),
   );
 }
 

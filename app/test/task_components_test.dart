@@ -29,6 +29,11 @@ void main() {
                 value: 'Secure chip',
                 onTap: () {},
               ),
+              HazeSettingsRow(
+                label: 'Transaction details',
+                reviewNavigation: true,
+                onTap: () {},
+              ),
             ],
           ),
         ),
@@ -45,12 +50,101 @@ void main() {
     expect(accountValue.style!.fontWeight, FontWeight.w400);
     expect(accountValue.style!.color, AppColors.lightSecondary);
     expect(details.style!.fontSize, 16);
-    expect(details.style!.fontWeight, FontWeight.w500);
+    expect(details.style!.fontWeight, FontWeight.w400);
     expect(details.style!.color, AppColors.lightHeading);
     expect(detailsValue.style!.fontSize, 15);
     expect(detailsValue.style!.color, AppColors.lightSecondary);
+    final transaction = tester.widget<Text>(find.text('Transaction details'));
+    expect(transaction.style!.fontSize, 15);
+    expect(transaction.style!.height, 21 / 15);
+    expect(transaction.style!.fontWeight, FontWeight.w500);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('haze-chevron')).first),
+      const Size.square(16),
+    );
     expect(tester.takeException(), isNull);
   });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('$brightness caution and request facts use approved roles', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(brightness),
+          home: const Scaffold(
+            body: Column(
+              children: [
+                HazeCautionCard(text: 'Keep this offline.'),
+                HazeRequestFactRow(label: 'Account', value: 'Account 0'),
+              ],
+            ),
+          ),
+        ),
+      );
+      final dark = brightness == Brightness.dark;
+      final decoration =
+          tester
+                  .widget<DecoratedBox>(
+                    find.byKey(const ValueKey('haze-caution-card')),
+                  )
+                  .decoration
+              as BoxDecoration;
+      expect(
+        decoration.color,
+        dark ? const Color(0xFF362B1C) : const Color(0xFFFBF1E2),
+      );
+      expect(decoration.borderRadius, BorderRadius.circular(16));
+      final cautionCard = find.byKey(const ValueKey('haze-caution-card'));
+      expect(
+        tester
+            .widget<Padding>(
+              find.descendant(of: cautionCard, matching: find.byType(Padding)),
+            )
+            .padding,
+        const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      );
+      final cautionIcon = tester.widget<Icon>(
+        find.byIcon(Icons.warning_amber_outlined),
+      );
+      expect(cautionIcon.size, 20);
+      expect(
+        cautionIcon.color,
+        dark ? const Color(0xFFE6C48F) : const Color(0xFF6B4A1F),
+      );
+      final caution = tester.widget<Text>(find.text('Keep this offline.'));
+      expect(caution.style!.fontSize, 15);
+      expect(caution.style!.height, 21 / 15);
+      expect(caution.style!.fontWeight, FontWeight.w500);
+      expect(
+        caution.style!.color,
+        dark ? const Color(0xFFE6C48F) : const Color(0xFF6B4A1F),
+      );
+      final labelFinder = find.text('Account');
+      final valueFinder = find.text('Account\u00a00');
+      final label = tester.widget<Text>(labelFinder);
+      final value = tester.widget<Text>(valueFinder);
+      expect(label.maxLines, 1);
+      expect(label.softWrap, isFalse);
+      expect(label.style!.fontSize, 15);
+      expect(label.style!.fontWeight, FontWeight.w400);
+      expect(
+        label.style!.color,
+        dark ? AppColors.darkSecondary : AppColors.lightSecondary,
+      );
+      expect(value.style!.fontSize, 15);
+      expect(value.style!.fontWeight, FontWeight.w500);
+      expect(
+        value.style!.color,
+        dark ? AppColors.darkHeading : AppColors.lightHeading,
+      );
+      expect(
+        tester.getRect(labelFinder).right,
+        lessThan(tester.getRect(valueFinder).left),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('screen close is plain while selected toggles use crimson', (
     tester,
@@ -216,7 +310,7 @@ void main() {
           ].map((s) => tester.getRect(find.text(s)).right).toList();
           expect(edges[0], closeTo(edges[1], .1));
           expect(edges[1], closeTo(edges[2], .1));
-          final chevrons = find.byIcon(Icons.chevron_right);
+          final chevrons = find.byKey(const ValueKey('haze-chevron'));
           expect(
             tester.getRect(chevrons.first).right,
             tester.getRect(chevrons.last).right,

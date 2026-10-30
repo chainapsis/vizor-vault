@@ -58,6 +58,10 @@ void main() {
             find.byType(VerifiedRecipient),
             findsNWidgets(review.payments.length),
           );
+          expect(
+            t.widget<Icon>(find.byIcon(Icons.people_outline)).color,
+            const Color(0xFFA83861),
+          );
           for (final (i, output) in review.payments.indexed) {
             final card = find.byKey(ValueKey('verified-recipient-card-$i'));
             expect(
@@ -147,6 +151,21 @@ void main() {
       expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
       expect(find.text(voting.roundName), findsOneWidget);
       expect(find.text('${voting.snapshotHeight}'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.text(voting.roundName)).style!.fontWeight,
+        FontWeight.w400,
+      );
+      expect(
+        tester
+            .widget<Text>(find.text('${voting.snapshotHeight}'))
+            .style!
+            .fontWeight,
+        FontWeight.w400,
+      );
+      expect(
+        tester.widget<Icon>(find.byIcon(Icons.shield_outlined)).color,
+        const Color(0xFFA83861),
+      );
       expect(find.text(ScreenCopy.snapshotAndRoundProvenance), findsOneWidget);
       expect(find.text('Raw note amount'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -271,6 +290,20 @@ void main() {
         contains(round.totalLeavingZat),
       );
       expect(find.text(ScreenCopy.publicRecipientCaution), findsOneWidget);
+      expect(find.byType(HazeCautionCard), findsOneWidget);
+      expect(
+        tester.widget<Icon>(find.byIcon(Icons.public)).color,
+        const Color(0xFF825B29),
+      );
+      final hero = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(const ValueKey('review-headline-number')),
+          matching: find.byType(Text),
+        ),
+      );
+      final amountSpan = hero.textSpan! as TextSpan;
+      final unitSpan = amountSpan.children!.last as TextSpan;
+      expect(unitSpan.style!.color, amountSpan.style!.color);
       expect(tester.takeException(), isNull);
     },
   );

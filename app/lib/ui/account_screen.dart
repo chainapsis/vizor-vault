@@ -42,12 +42,12 @@ class AccountScreen extends StatelessWidget {
         accountFacts: HazeSurface(
           child: Column(
             children: [
-              HazeFactRow(
+              HazeRequestFactRow(
                 label: ScreenCopy.accountLabel,
                 value: controller.accountDisplayName.signingLabel,
               ),
               const Divider(height: 24),
-              HazeFactRow(
+              HazeRequestFactRow(
                 label: ScreenCopy.networkLabel,
                 value: signerNetworkState.signerNetworkLabel,
               ),
@@ -201,6 +201,7 @@ class AccountScreen extends StatelessWidget {
                           padding: EdgeInsets.symmetric(horizontal: 16),
                           child: HazeDetailsRow(
                             label: ScreenCopy.details,
+                            reviewNavigation: true,
                             child: Text(ScreenCopy.accountQrDetails),
                           ),
                         ),

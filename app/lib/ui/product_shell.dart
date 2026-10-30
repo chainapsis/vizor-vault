@@ -983,6 +983,7 @@ class HomeScreen extends StatelessWidget {
             Expanded(
               child: HazeSettingsRow(
                 label: ShellCopy.connectAWalletApp,
+                reviewNavigation: true,
                 semanticsIdentifier: VaultSemanticIds.homeConnectWallet,
                 onTap: controller.busy || !controller.hasViewingContext
                     ? null
