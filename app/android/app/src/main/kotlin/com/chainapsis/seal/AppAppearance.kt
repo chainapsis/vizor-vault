@@ -13,6 +13,49 @@ import io.flutter.plugin.common.MethodChannel
 internal object AppAppearance {
     const val PREFERENCES = "vault_ui"
     const val THEME_KEY = "vault_ui_theme"
+    const val HOME_IMAGE_KEY = "vault_ui_home_art"
+
+    enum class HomeImage(val wire: String) {
+        LETTER("letter"), RONIN("ronin"), DRAGON("dragon"), WARDEN("warden"), SEER("seer"), CAMP("camp");
+
+        companion object {
+            fun parse(value: Any?): HomeImage? = entries.firstOrNull { it.wire == value }
+        }
+    }
+
+    fun readHomeImage(context: Context): HomeImage {
+        val values = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).all
+        if (!values.containsKey(HOME_IMAGE_KEY)) return HomeImage.LETTER
+        return checkNotNull(HomeImage.parse(values[HOME_IMAGE_KEY])) { "Invalid home image preference" }
+    }
+
+    fun writeHomeImage(context: Context, homeImage: HomeImage): HomeImage {
+        val saved = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putString(HOME_IMAGE_KEY, homeImage.wire).commit()
+        check(saved) { "Home image preference could not be saved" }
+        return readHomeImage(context).also {
+            check(it == homeImage) { "Home image preference did not match" }
+        }
+    }
+
+    private fun handleHomeImage(context: Context, call: MethodCall, result: MethodChannel.Result): Boolean {
+        val writing = call.method == "vaultHomeImageWrite"
+        val arguments = call.arguments as? Map<*, *>
+        val keys = if (writing) setOf("version", "homeImage") else setOf("version")
+        val requested = HomeImage.parse(arguments?.get("homeImage"))
+        if (arguments?.keys != keys || arguments["version"] !is Int || arguments["version"] != 1 ||
+            (writing && requested == null)) {
+            result.error("invalid_argument", "Invalid home image request.", null)
+            return true
+        }
+        try {
+            val homeImage = if (writing) writeHomeImage(context, checkNotNull(requested)) else readHomeImage(context)
+            result.success(mapOf("version" to 1, "homeImage" to homeImage.wire))
+        } catch (_: Exception) {
+            result.error("home_image_unavailable", "Home image could not be saved or checked.", null)
+        }
+        return true
+    }
 
     enum class Theme(val wire: String) {
         SYSTEM("system"), LIGHT("light"), DARK("dark");
@@ -58,6 +101,10 @@ internal object AppAppearance {
     }
 
     fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result): Boolean {
+        // Home artwork never changes window appearance or opens a vault owner.
+        if (call.method in setOf("vaultHomeImageRead", "vaultHomeImageWrite")) {
+            return handleHomeImage(activity, call, result)
+        }
         if (call.method !in setOf("appAppearanceRead", "appAppearanceWrite")) return false
         val arguments = call.arguments as? Map<*, *>
         val keys = if (call.method == "appAppearanceWrite") setOf("version", "theme") else setOf("version")

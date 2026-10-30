@@ -149,7 +149,6 @@ internal class AndroidVaultPresentationStore(
     private val aliasPath = directory.resolve("account-name.v1")
     private val setupPath = directory.resolve("setup-metadata.v1")
     private val avatarPath = directory.resolve("account-avatar")
-    private val homeImagePath = directory.resolve("home-image")
     private val qrAutoClosePath = directory.resolve("qr-auto-close.v1")
     private val oneTimeAddressVerificationPath = directory.resolve("one-time-address-verification")
     private val oneTimeAddressVerificationPendingPath =
@@ -164,7 +163,6 @@ internal class AndroidVaultPresentationStore(
         deleteIfExists(aliasPath)
         deleteSetupBestEffort()
         deleteAvatarBestEffort()
-        deleteHomeImageBestEffort()
         if (setup != null) writeAtomically(setupPath, SetupCodec.encode(identity, setup))
         syncDirectory()
         return identity
@@ -225,23 +223,6 @@ internal class AndroidVaultPresentationStore(
         readAvatarBytes()?.fill(0)
         writeAtomically(avatarPath, AvatarCodec.encode(identity, avatar))
         return avatar
-    }
-
-    @Synchronized
-    fun readHomeImage(identity: VaultPresentationIdentity): String {
-        requireCurrent(identity)
-        val bytes = readHomeImageBytes() ?: return VaultHomeImageId.LETTER.wire
-        return try { HomeImageCodec.decode(bytes, identity) }
-        finally { bytes.fill(0) }
-    }
-
-    @Synchronized
-    fun writeHomeImage(identity: VaultPresentationIdentity, homeImage: String): String {
-        require(VaultHomeImageId.isValid(homeImage))
-        requireCurrent(identity)
-        readHomeImageBytes()?.fill(0)
-        writeAtomically(homeImagePath, HomeImageCodec.encode(identity, homeImage))
-        return homeImage
     }
 
     @Synchronized
@@ -399,30 +380,19 @@ internal class AndroidVaultPresentationStore(
         catch (_: Exception) { }
     }
 
-    private fun deleteHomeImageBestEffort() {
-        try { deleteIfExists(homeImagePath) }
-        catch (_: Exception) { }
-    }
-
-    private fun readAvatarBytes(): ByteArray? =
-        readAssetBytes(avatarPath, 1, AvatarCodec.READ_MAX_BYTES)
-
-    private fun readHomeImageBytes(): ByteArray? =
-        readAssetBytes(homeImagePath, HomeImageCodec.MIN_BYTES, HomeImageCodec.MAX_BYTES)
-
-    private fun readAssetBytes(path: Path, minimum: Int, maximum: Int): ByteArray? {
+    private fun readAvatarBytes(): ByteArray? {
         if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
             throw VaultPresentationStorageException()
         }
         val attributes = try {
-            Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            Files.readAttributes(avatarPath, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         } catch (_: NoSuchFileException) { return null }
-        if (!attributes.isRegularFile || attributes.size() !in minimum.toLong()..maximum.toLong()) {
+        if (!attributes.isRegularFile || attributes.size() !in 1..AvatarCodec.READ_MAX_BYTES.toLong()) {
             throw VaultPresentationStorageException()
         }
         val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-        return Files.newByteChannel(path, options).use { channel ->
-            val buffer = ByteBuffer.allocate(maximum + 1)
+        return Files.newByteChannel(avatarPath, options).use { channel ->
+            val buffer = ByteBuffer.allocate(AvatarCodec.READ_MAX_BYTES + 1)
             while (buffer.hasRemaining() && channel.read(buffer) > 0) { }
             buffer.flip()
             if (buffer.remaining().toLong() != attributes.size()) throw VaultPresentationStorageException()
@@ -493,7 +463,6 @@ internal class AndroidVaultPresentationStore(
         deleteIfExists(aliasPath)
         deleteSetupBestEffort()
         deleteAvatarBestEffort()
-        deleteHomeImageBestEffort()
         if (Files.exists(directory)) syncDirectory()
     }
 
@@ -671,27 +640,6 @@ internal class AndroidVaultPresentationStore(
             // A revoked generation is absent even if best-effort unlink failed.
             return avatar.takeIf { VaultAvatarId.isValid(it) &&
                 bytes.copyOfRange(8, 40).contentEquals(identity.generation) }
-        }
-    }
-
-    private object HomeImageCodec {
-        private val magic = "VZHOMEI1".toByteArray(StandardCharsets.US_ASCII)
-        const val MIN_BYTES = 8 + 32 + 4 + 32
-        const val MAX_BYTES = 8 + 32 + 6 + 32
-        fun encode(identity: VaultPresentationIdentity, homeImage: String): ByteArray {
-            require(VaultHomeImageId.isValid(homeImage))
-            val body = magic + identity.generation + homeImage.toByteArray(StandardCharsets.US_ASCII)
-            return body + MessageDigest.getInstance("SHA-256").digest(body)
-        }
-        fun decode(bytes: ByteArray, identity: VaultPresentationIdentity): String {
-            if (bytes.size !in MIN_BYTES..MAX_BYTES || !bytes.copyOfRange(0, 8).contentEquals(magic) ||
-                !MessageDigest.getInstance("SHA-256").digest(bytes.copyOfRange(0, bytes.size - 32))
-                    .contentEquals(bytes.copyOfRange(bytes.size - 32, bytes.size))) throw VaultPresentationStorageException()
-            val homeImage = bytes.copyOfRange(40, bytes.size - 32).toString(StandardCharsets.US_ASCII)
-            if (!VaultHomeImageId.isValid(homeImage)) throw VaultPresentationStorageException()
-            // A leftover record from a revoked generation is never adopted.
-            return if (bytes.copyOfRange(8, 40).contentEquals(identity.generation)) homeImage
-                else VaultHomeImageId.LETTER.wire
         }
     }
 

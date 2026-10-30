@@ -77,10 +77,6 @@ class VaultAvatarChannelTest {
         fun deliver() { replies.removeFirst().invoke() }
         fun drain() { work(); deliver() }
         fun selected() = store.readAvatar(store.openExisting()!!)
-        fun homeRead(args: Any? = mapOf("version" to 1)) = call("vaultHomeImageRead", args)
-        fun homeWrite(id: String = "ronin") = call("vaultHomeImageWrite", mapOf("version" to 1, "homeImage" to id))
-        fun selectedHome() = store.readHomeImage(store.openExisting()!!)
-
     }
 
     @Test fun channelUsesExactKeysAndRuntimeTypesWithoutTouchingStorageForBadCalls() {
@@ -212,102 +208,5 @@ class VaultAvatarChannelTest {
         val faulted = Fixture(); val failed = faulted.write(); faulted.work()
         val blocked = faulted.gate.reserveOwner(); blocked.block(); blocked.close(); faulted.deliver()
         assertEquals("vault_unavailable", failed.error); assertTrue(faulted.gate.hasCleanupFault)
-    }
-
-    @Test fun homeImageRequiresExactRequestTypesAndCatalogIdsBeforeStorage() {
-        val f = Fixture()
-        for (args in listOf(null, emptyMap<String, Any>(), mapOf("version" to true), mapOf("version" to 1L),
-            mapOf("version" to 1.0), mapOf("version" to 2), mapOf("version" to 1, "network" to 0))) {
-            assertEquals("invalid_argument", f.homeRead(args).error)
-        }
-        for (args in listOf(null, mapOf("version" to 1), mapOf("version" to 1L, "homeImage" to "letter"),
-            mapOf("version" to true, "homeImage" to "letter"), mapOf("version" to 1, "homeImage" to 1),
-            mapOf("version" to 1, "homeImage" to "Letter"), mapOf("version" to 1, "homeImage" to "next"),
-            mapOf("version" to 1, "avatar" to "letter"), mapOf("version" to 1, "homeImage" to "letter", "network" to 0))) {
-            assertEquals("invalid_argument", f.call("vaultHomeImageWrite", args).error)
-        }
-        assertEquals(0, f.captures); assertEquals(0, f.stores); assertTrue(f.workers.isEmpty())
-    }
-
-    @Test fun homeImageReplyUsesExactKeysDurableAckAndSharedBaseAcrossNetworks() {
-        val f = Fixture()
-        val absent = f.homeRead(); f.drain()
-        assertEquals(mapOf("version" to 1, "network" to 0, "homeImage" to "letter"), absent.value)
-        for (id in VaultHomeImageId.entries.map { it.wire }) {
-            val saved = f.homeWrite(id)
-            assertEquals(0, saved.count)
-            saved.checkAck = {
-                val reopened = AndroidVaultPresentationStore(f.directory)
-                assertEquals(id, reopened.readHomeImage(reopened.openExisting()!!))
-            }
-            f.drain()
-            assertEquals(mapOf("version" to 1, "network" to 0, "homeImage" to id), saved.value)
-            assertEquals(1, saved.count)
-            f.network = VaultNetwork.TESTNET; f.networkEpoch++
-            val read = f.homeRead(); f.drain()
-            assertEquals(mapOf("version" to 1, "network" to 1, "homeImage" to id), read.value)
-            f.network = VaultNetwork.MAINNET; f.networkEpoch++
-        }
-        assertEquals(setOf("identity.v1", "home-image"), Files.list(f.directory).use { it.map { p -> p.fileName.toString() }.toList().toSet() })
-    }
-
-    @Test fun hiddenHomeImageDefaultsWithoutReadingBaseAndCannotWrite() {
-        val f = Fixture(); f.store.writeHomeImage(f.identity!!, "dragon")
-        Files.write(f.directory.resolve("home-image"), ByteArray(1024 * 1024))
-        f.kind = AndroidPassphraseContextKind.PASSPHRASE
-        assertEquals(mapOf("version" to 1, "network" to 0, "homeImage" to "letter"), f.homeRead().value)
-        assertEquals("vault_unavailable", f.homeWrite().error)
-        assertEquals(0, f.stores); assertEquals(0, f.inspections); assertTrue(f.workers.isEmpty())
-        f.kind = AndroidPassphraseContextKind.UNAVAILABLE
-        assertEquals("vault_unavailable", f.homeRead().error)
-        f.kind = AndroidPassphraseContextKind.BASE; f.foreground = false
-        assertEquals("vault_unavailable", f.homeWrite().error)
-        assertEquals(0, f.stores)
-    }
-
-    @Test fun homeImageLateReadAndWriteHonorEveryNativeFreshnessFence() {
-        val changes: List<(Fixture) -> Unit> = listOf(
-            { it.foreground = false }, { it.foregroundEpoch++ },
-            { it.network = VaultNetwork.TESTNET }, { it.networkEpoch += 2 },
-            { it.kind = AndroidPassphraseContextKind.PASSPHRASE },
-            { it.kind = AndroidPassphraseContextKind.UNAVAILABLE },
-            { it.admission.transition {} }, { it.gate.reserveOwner().close() },
-            { it.gate.reserveRemoval().close() }, { it.store.bindFresh() },
-        )
-        for (afterWork in listOf(false, true)) for (writing in listOf(false, true)) for (change in changes) {
-            val f = Fixture(); f.store.writeHomeImage(f.identity!!, "seer")
-            val result = if (writing) f.homeWrite() else f.homeRead()
-            if (afterWork) f.work()
-            change(f)
-            if (!afterWork) f.work()
-            f.deliver()
-            assertEquals("vault_unavailable", result.error); assertNull(result.value); assertEquals(1, result.count)
-            assertNotEquals("ronin", f.selectedHome())
-        }
-    }
-
-    @Test fun homeImageBootstrapRequiresUnchangedIdentityAndLockedInventory() {
-        val f = Fixture(bind = false)
-        val read = f.homeRead(); assertNull(f.store.openExisting()); f.drain()
-        assertEquals(mapOf("version" to 1, "network" to 0, "homeImage" to "letter"), read.value)
-        val replaced = Fixture(bind = false)
-        val stale = replaced.homeWrite(); replaced.work(); replaced.store.bindFresh(); replaced.deliver()
-        assertEquals("vault_unavailable", stale.error); assertEquals("letter", replaced.selectedHome())
-        val unlocked = Fixture(); unlocked.locked = false
-        val refused = unlocked.homeWrite(); unlocked.drain()
-        assertEquals("vault_unavailable", refused.error); assertEquals("letter", unlocked.selectedHome())
-    }
-
-    @Test fun homeImageStorageErrorsNeverAcknowledgeOrTouchAvatar() {
-        val f = Fixture(); f.store.writeAvatar(f.identity!!, "03")
-        val file = f.directory.resolve("home-image"); Files.createDirectory(file)
-        val read = f.homeRead(); f.drain()
-        assertEquals("vault_storage", read.error); assertNull(read.value); assertEquals(1, read.count)
-        val write = f.homeWrite(); f.drain()
-        assertEquals("vault_storage", write.error); assertNull(write.value); assertEquals(1, write.count)
-        assertEquals("03", f.selected()); assertFalse(f.gate.hasCleanupFault)
-        Files.delete(file)
-        val success = f.homeWrite(); f.drain()
-        assertEquals("ronin", f.selectedHome()); assertNull(success.error); assertEquals("03", f.selected())
     }
 }
