@@ -7573,7 +7573,9 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(title.autoSizeTextType == TextView.AUTO_SIZE_TEXT_TYPE_NONE)
                     val layout = title.layout
                     if (layout != null) repeat(layout.lineCount) { line -> check(layout.getEllipsisCount(line) == 0) }
+                    val location = IntArray(2).also(title::getLocationInWindow)
                     headers.put(JSONObject().put("title", title.text.toString())
+                        .put("window_x_px", location[0]).put("window_y_px", location[1]).put("line_height_px", title.lineHeight)
                         .put("font_px", title.textSize.toDouble()).put("max_lines", title.maxLines)
                         .put("line_count", title.lineCount).put("auto_size", title.autoSizeTextType)
                         .put("available_width_px", title.width).put("visible_height_px", title.height))
@@ -7694,7 +7696,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (polishNativeFollowup) {
             mainNow { descendants(recovery()!!).filterIsInstance<NativeSecretWordCell>().first().performClick() }
             record("restore-keep-current")
-            mainNow { recoveryWordInput(recovery()!!).setText("ab") }
+            mainNow { recoveryWordInput(recovery()!!).apply { setText("ab"); setSelection(text.length) } }
             record("restore-keep-current-suggestions")
             click(activity, R.id.vault_native_recovery_keep_word)
         }
