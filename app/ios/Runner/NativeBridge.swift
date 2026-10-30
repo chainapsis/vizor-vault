@@ -1602,13 +1602,14 @@ final class NativeBridge {
         !["qrAutoCloseRead", "qrAutoCloseSet", "qrAutoCloseCancel", "appVersion"].contains(call.method) {
       result(Self.flutterError(code: "vault_busy", message: "Finish changing the QR setting first.")); return
     }
-    if (call.method == "vaultAvatarRead" || call.method == "vaultAvatarWrite"),
+    if ["vaultAvatarRead", "vaultAvatarWrite", "vaultHomeImageRead", "vaultHomeImageWrite"].contains(call.method),
        avatarChannel.handle(method: call.method, arguments: call.arguments, completion: { outcome in
       switch outcome {
       case .success(let value): result(value)
       case .failure(let failure):
         let code = failure == .invalid ? "invalid_argument" : failure == .unavailable ? "vault_unavailable" : "vault_storage"
-        result(Self.flutterError(code: code, message: "Profile image is unavailable now."))
+        let message = call.method.hasPrefix("vaultHomeImage") ? "Home image is unavailable now." : "Profile image is unavailable now."
+        result(Self.flutterError(code: code, message: message))
       }
     }) { return }
     switch call.method {

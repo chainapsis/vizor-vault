@@ -5,6 +5,76 @@ import Darwin
 @testable import Runner
 
 final class PresentationPreferencesTests: XCTestCase {
+  func testHomeImageAllChoicesReopenWithoutChangingOtherPresentation() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root)
+    let identity = try store.bindFresh(setup: IOSVaultSetupMetadata(origin: .created, month: "2026-10"))
+    _ = try store.writeName(identity: identity, value: "Public account")
+    _ = try store.writeAvatar(identity: identity, value: .profile06)
+    _ = store.enableQrAutoClose()
+    let names = ["identity.v1", "account-name.v1", "account-avatar", "setup-metadata.v1", "qr-auto-close.v1"]
+    let before = try names.map { try Data(contentsOf: root.appendingPathComponent($0)) }
+    XCTAssertEqual(try store.readHomeImage(identity: identity), .letter)
+    for image in IOSVaultHomeImage.allCases {
+      XCTAssertEqual(try store.writeHomeImage(identity: identity, value: image), image)
+      XCTAssertEqual(try IOSVaultPresentationStore(directory: root).readHomeImage(identity: identity), image)
+      let path = root.appendingPathComponent("home-image")
+      XCTAssertTrue(try path.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+      XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path.path)[.protectionKey] as? String, FileProtectionType.complete.rawValue)
+    }
+    XCTAssertEqual(try names.map { try Data(contentsOf: root.appendingPathComponent($0)) }, before)
+  }
+
+  func testHomeImageFreshRestoredAndClearedGenerationsCannotInheritEvenAfterFailedUnlink() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    var generation: UInt8 = 0
+    let store = IOSVaultPresentationStore(directory: root, removeItem: { url in
+      if url.lastPathComponent == "home-image" { throw IOSPresentationFailure.storage }
+      try FileManager.default.removeItem(at: url)
+    }, random: { generation += 1; return Data(repeating: generation, count: 32) })
+    let first = try store.bindFresh()
+    _ = try store.writeHomeImage(identity: first, value: .dragon)
+    let second = try store.bindFresh(setup: IOSVaultSetupMetadata(origin: .restored, month: "2026-10"))
+    XCTAssertEqual(try store.readHomeImage(identity: second), .letter)
+    XCTAssertThrowsError(try store.readHomeImage(identity: first))
+    XCTAssertThrowsError(try store.writeHomeImage(identity: first, value: .ronin))
+    _ = try store.writeHomeImage(identity: second, value: .camp)
+    try store.clear()
+    XCTAssertNil(try store.openExisting())
+    let third = try store.bindFresh()
+    XCTAssertEqual(try store.readHomeImage(identity: third), .letter)
+  }
+
+  func testHomeImageRejectsMalformedUnknownOversizedAndUnsafeFilesButAllowsExplicitReplacement() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = IOSVaultPresentationStore(directory: root)
+    let identity = try store.bindFresh()
+    let path = root.appendingPathComponent("home-image")
+    _ = try store.writeHomeImage(identity: identity, value: .letter)
+    let valid = try Data(contentsOf: path)
+    var unknown = Data("VZHOMER1".utf8) + identity.generation + Data("other".utf8)
+    unknown += Data(SHA256.hash(data: unknown))
+    var corrupt = valid; corrupt[0] ^= 1
+    for bytes in [Data(), Data(valid.dropLast()), valid + Data([0]), Data(repeating: 0, count: 79), unknown, corrupt] {
+      try bytes.write(to: path)
+      XCTAssertThrowsError(try store.readHomeImage(identity: identity))
+    }
+    XCTAssertEqual(try store.writeHomeImage(identity: identity, value: .warden), .warden)
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
+    XCTAssertThrowsError(try store.readHomeImage(identity: identity))
+    XCTAssertThrowsError(try store.writeHomeImage(identity: identity, value: .ronin))
+    try FileManager.default.removeItem(at: path)
+    let sentinel = root.appendingPathComponent("sentinel")
+    try Data([7]).write(to: sentinel)
+    try FileManager.default.createSymbolicLink(at: path, withDestinationURL: sentinel)
+    XCTAssertThrowsError(try store.readHomeImage(identity: identity))
+    XCTAssertThrowsError(try store.writeHomeImage(identity: identity, value: .seer))
+    XCTAssertEqual(try Data(contentsOf: sentinel), Data([7]))
+  }
+
   func testAvatarAllFifteenChoicesReopenWithoutChangingNameSetupOrQrPreference() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -559,6 +629,112 @@ final class AvatarChannelTests: XCTestCase {
   }
 }
 
+
+final class HomeImageChannelTests: XCTestCase {
+  func testHomeImageStrictRequestsRejectBeforeStoreOrInventory() throws {
+    let fixture = try AvatarChannelFixture()
+    for arguments: Any in [[:], ["version": true], ["version": 1.0], ["version": 1, "extra": 0]] {
+      fixture.call("vaultHomeImageRead", arguments)
+      if case .failure(.invalid)? = fixture.outcomes.last {} else { XCTFail("Invalid read must reject") }
+    }
+    for arguments: Any in [["version": 1], ["version": 1, "homeImage": "other"],
+      ["version": 1, "homeImage": "LETTER"], ["version": true, "homeImage": "letter"],
+      ["version": 1, "homeImage": NSNull()], ["version": 1, "homeImage": "camp", "extra": 0]] {
+      fixture.call("vaultHomeImageWrite", arguments)
+      if case .failure(.invalid)? = fixture.outcomes.last {} else { XCTFail("Invalid write must reject") }
+    }
+    XCTAssertEqual(fixture.storeCalls, 0); XCTAssertEqual(fixture.inventoryCalls, 0)
+    XCTAssertTrue(fixture.jobs.isEmpty)
+  }
+
+  func testHomeImageMissingGenerationBootstrapsDefaultAndHeldStorageRejects() throws {
+    let fixture = try AvatarChannelFixture()
+    try fixture.store.clear()
+    fixture.call("vaultHomeImageRead"); fixture.finish()
+    XCTAssertEqual(try fixture.outcomes.last!.get()["homeImage"] as? String, "letter")
+    XCTAssertNotNil(try fixture.store.openExisting())
+    let owner = try fixture.gate.reserveOwner()
+    fixture.call("vaultHomeImageWrite", ["version": 1, "homeImage": "camp"])
+    if case .failure? = fixture.outcomes.last {} else { XCTFail("Owned storage must reject") }
+    XCTAssertTrue(fixture.jobs.isEmpty)
+    owner.close()
+  }
+
+  func testHomeImageAllIdsUseExactReplyAndSameGenerationAcrossNetworks() throws {
+    let fixture = try AvatarChannelFixture()
+    fixture.call("vaultHomeImageRead"); fixture.finish()
+    XCTAssertEqual(try fixture.outcomes.last!.get()["homeImage"] as? String, "letter")
+    let identity = try XCTUnwrap(fixture.store.openExisting())
+    for network in [IOSVaultNetwork.mainnet, .testnet] {
+      fixture.setContext(network: network)
+      for image in IOSVaultHomeImage.allCases {
+        fixture.call("vaultHomeImageWrite", ["version": 1, "homeImage": image.rawValue]); fixture.finish()
+        let reply = try fixture.outcomes.last!.get()
+        XCTAssertEqual(Set(reply.keys), ["version", "network", "homeImage"])
+        XCTAssertEqual(reply["version"] as? Int, 1)
+        XCTAssertEqual(reply["network"] as? Int, network == .mainnet ? 0 : 1)
+        XCTAssertEqual(reply["homeImage"] as? String, image.rawValue)
+        fixture.call("vaultHomeImageRead"); fixture.finish()
+        XCTAssertEqual(try fixture.outcomes.last!.get()["homeImage"] as? String, image.rawValue)
+      }
+    }
+    XCTAssertEqual(try fixture.store.openExisting(), identity)
+  }
+
+  func testHomeImageHiddenAndAbsentContextNeverReadBaseStorage() throws {
+    let fixture = try AvatarChannelFixture(); fixture.setContext(network: .testnet, kind: .hidden)
+    fixture.call("vaultHomeImageRead")
+    let reply = try fixture.outcomes.last!.get()
+    XCTAssertEqual(Set(reply.keys), ["version", "network", "homeImage"])
+    XCTAssertEqual(reply["network"] as? Int, 1); XCTAssertEqual(reply["homeImage"] as? String, "letter")
+    fixture.call("vaultHomeImageWrite", ["version": 1, "homeImage": "ronin"])
+    if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Hidden write must reject") }
+    fixture.context = nil; fixture.call("vaultHomeImageRead")
+    if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Absent context must reject") }
+    XCTAssertEqual(fixture.storeCalls, 0); XCTAssertEqual(fixture.inventoryCalls, 0)
+    XCTAssertTrue(fixture.jobs.isEmpty)
+  }
+
+  func testHomeImageLateLifecycleNetworkAdmissionContextAndInventoryNeverWriteOrAcknowledge() throws {
+    for mutation in 0..<5 {
+      let fixture = try AvatarChannelFixture()
+      let identity = try XCTUnwrap(fixture.store.openExisting())
+      _ = try fixture.store.writeHomeImage(identity: identity, value: .letter)
+      fixture.call("vaultHomeImageWrite", ["version": 1, "homeImage": "dragon"])
+      if mutation == 4 { fixture.inventory = false }
+      fixture.jobs.removeFirst()()
+      switch mutation {
+      case 0: fixture.setContext(kind: .hidden)
+      case 1: fixture.setContext(network: .testnet, epoch: 2)
+      case 2: fixture.lifecycle.didBecomeInactive()
+      case 3: fixture.admission.transition { }
+      default: break
+      }
+      fixture.replies.removeFirst()()
+      if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Late state must reject") }
+      XCTAssertEqual(try fixture.store.readHomeImage(identity: identity), .letter)
+      XCTAssertFalse(fixture.gate.hasCleanupFault)
+    }
+  }
+
+  func testHomeImageLateGenerationAndStorageFailureNeverPublishSuccessOrPoisonCustody() throws {
+    let fixture = try AvatarChannelFixture()
+    fixture.call("vaultHomeImageWrite", ["version": 1, "homeImage": "dragon"])
+    fixture.jobs.removeFirst()()
+    let replacement = IOSVaultPresentationStore(directory: fixture.root, random: { Data(repeating: 2, count: 32) })
+    let identity = try replacement.bindFresh()
+    _ = try replacement.writeHomeImage(identity: identity, value: .camp)
+    fixture.replies.removeFirst()()
+    if case .failure(.unavailable)? = fixture.outcomes.last {} else { XCTFail("Changed generation must reject") }
+    XCTAssertEqual(try replacement.readHomeImage(identity: identity), .camp)
+    let path = fixture.root.appendingPathComponent("home-image")
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
+    fixture.call("vaultHomeImageWrite", ["version": 1, "homeImage": "seer"]); fixture.finish()
+    if case .failure(.storage)? = fixture.outcomes.last {} else { XCTFail("Unsafe storage cannot acknowledge") }
+    XCTAssertFalse(fixture.gate.hasCleanupFault)
+    let owner = try fixture.gate.reserveOwner(); owner.close()
+  }
+}
 
 private final class OneTimeAddressVerificationTestStore: IOSOneTimeAddressVerificationPreferenceStoring {
   var enabled = false
