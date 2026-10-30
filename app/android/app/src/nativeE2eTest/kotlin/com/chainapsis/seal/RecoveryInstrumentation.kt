@@ -7465,7 +7465,7 @@ class RecoveryInstrumentation : Instrumentation() {
             if (polishNativeCorrections && id !in setOf("create-words", "create-confirm", "create-confirm-partial",
                     "dice-base-words", "dice-entry", "dice-before-minimum", "dice-minimum", "dice-biased", "dice-final-words",
                     "restore-entry", "restore-checksum-error", "restore-review", "restore-keep-current", "privacy-cover")) return
-            if (polishNativeFollowup && id !in setOf("create-words", "create-confirm", "create-confirm-partial", "create-save",
+            if (polishNativeFollowup && id !in setOf("create-words", "create-confirm", "create-confirm-partial", "create-save", "create-protecting",
                     "dice-base-words", "dice-entry", "dice-before-minimum", "dice-minimum", "dice-biased", "dice-final-words",
                     "restore-entry", "restore-checksum-error", "restore-review", "restore-keep-current", "restore-keep-current-suggestions", "restore-protecting",
                     "phrase-unlock", "recovery-words", "remove-native-confirmation", "remove-native-acknowledged",
@@ -7649,6 +7649,42 @@ class RecoveryInstrumentation : Instrumentation() {
                     check("Save wallet" in labels && "Confirm backup" !in labels)
                 }
                 record("create-save")
+                if (polishCaptureIds == setOf("create-protecting")) {
+                    val session = mainNowResult {
+                        AndroidRecoveryOverlay::class.java.getDeclaredField("session")
+                            .apply { isAccessible = true }.get(recovery()!!) as AndroidRecoverySession
+                    }
+                    mainNow { check(session.mode == AndroidRecoverySession.Mode.CREATE) }
+                    click(activity, R.id.vault_native_recovery_primary)
+                    await { activity.testAuth.dialog?.isShowing == true }
+                    mainNow {
+                        check(session.phase == AndroidRecoverySession.Phase.COMMITTING)
+                        check(activity.nativeVault.isBusy && activity.recoveryResult == null)
+                        val events = activity.testAuth.snapshot()
+                        check(events.length() == 1 && events.getJSONObject(0).getString("event") == "presented")
+                    }
+                    record("create-protecting")
+                    metrics.getJSONObject(0)
+                        .put("recovery_mode", session.mode.name)
+                        .put("recovery_phase", session.phase.name)
+                        .put("authentication_boundary", "synthetic_prompt_pending_before_authorization")
+                        .put("authentication_prompt_pixels_included", false)
+                        .put("protected_commit_completed", false)
+                        .put("public_display_adapter", "existing_words_only_override_no_generated_words_captured")
+                    closeRecovery()
+                    mainNow {
+                        check(session.phase == AndroidRecoverySession.Phase.CLOSED)
+                        check(activity.testAuth.dialog == null)
+                        check((activity.recoveryResult?.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
+                    }
+                    metrics.getJSONObject(0).put("cancelled_cleanup_passed", true)
+                    java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
+                    report.putString("polishCatalogDirectory", directory.absolutePath)
+                    report.putBoolean("publicFixtureOnly", true)
+                    report.putBoolean("osAuthenticationEstablished", false)
+                    finish(Activity.RESULT_OK, report)
+                    return
+                }
             }
             closeRecovery()
             if (polishChangedWords || polishNativeFollowup) {
