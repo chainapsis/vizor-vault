@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/account_display_name.dart';
 import '../data/review.dart';
 import '../data/spend_review.dart';
+import 'app_theme.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
@@ -79,45 +80,115 @@ class IndependentBatchReviewBody extends StatelessWidget {
         reviewNavigation: true,
         leading: const Icon(Icons.format_list_bulleted_rounded),
         semanticsIdentifier: detailsSemanticsIdentifier,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (showSigningAccount)
-              HazeFactRow(
-                label: ScreenCopy.signingWith,
-                value: ScreenCopy.accountAndNetwork(
-                  accountName.signingLabel,
-                  _networkLabel(review.network),
-                ),
-              ),
-            for (final (index, item) in review.items.indexed) ...[
-              ReviewStepChips(count: review.items.length, ordinal: index),
-              HazeFactRow(
-                label: ScreenCopy.recipient,
-                valueChild: HazeAmountText(
-                  item.recipientZat,
-                  style: HazeType.value,
-                ),
-              ),
-              HazeFactRow(
-                label: ScreenCopy.transactionFee,
-                valueChild: HazeAmountText(item.feeZat, style: HazeType.value),
-              ),
-              HazeFactRow(
-                label: ScreenCopy.expiresAtBlock,
-                value: '${item.expiryHeight}',
-              ),
-              if (item.external['memo_kind'] == 'arbitrary') ...[
-                const Text(ScreenCopy.rawMemoBytes),
-                ReviewMemoBytes(rawHex: item.memoHex, outputIndex: index),
-              ],
-              if (index + 1 < review.items.length)
-                const SizedBox(height: HazeSpacing.lg),
-            ],
-          ],
+        child: IndependentBatchTransactionDetails(
+          review: review,
+          accountName: accountName,
+          showSigningAccount: showSigningAccount,
         ),
       ),
     ],
+  );
+}
+
+/// The immutable per-transaction facts shown inside the existing details
+/// sheet. It intentionally owns no route, approval, or aggregate review UI.
+class IndependentBatchTransactionDetails extends StatelessWidget {
+  const IndependentBatchTransactionDetails({
+    super.key,
+    required this.review,
+    this.accountName = AccountDisplayName.defaultAccount0,
+    this.showSigningAccount = false,
+  });
+
+  final IndependentBatchReview review;
+  final AccountDisplayName accountName;
+  final bool showSigningAccount;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final (index, item) in review.items.indexed) ...[
+        ReviewStepChips(count: review.items.length, ordinal: index),
+        _BatchDetailFactRow.amount(
+          label: ScreenCopy.recipientOrdinal(index + 1),
+          amountZat: item.recipientZat,
+        ),
+        const Divider(height: 1),
+        _BatchDetailFactRow.amount(
+          label: ScreenCopy.transactionFee,
+          amountZat: item.feeZat,
+        ),
+        const Divider(height: 1),
+        _BatchDetailFactRow(
+          label: ScreenCopy.expiresAtBlock,
+          value: '${item.expiryHeight}',
+        ),
+        if (item.external['memo_kind'] == 'arbitrary') ...[
+          const SizedBox(height: HazeSpacing.sm),
+          const Text(ScreenCopy.rawMemoBytes),
+          ReviewMemoBytes(rawHex: item.memoHex, outputIndex: index),
+        ],
+        if (index + 1 < review.items.length)
+          const SizedBox(height: HazeSpacing.lg),
+      ],
+      if (showSigningAccount) ...[
+        const SizedBox(height: HazeSpacing.lg),
+        HazeFactRow(
+          label: ScreenCopy.signingWith,
+          value: ScreenCopy.accountAndNetwork(
+            accountName.signingLabel,
+            _networkLabel(review.network),
+          ),
+        ),
+      ],
+    ],
+  );
+}
+
+class _BatchDetailFactRow extends StatelessWidget {
+  const _BatchDetailFactRow({required this.label, required this.value})
+    : amountZat = null;
+
+  const _BatchDetailFactRow.amount({
+    required this.label,
+    required this.amountZat,
+  }) : value = null;
+
+  final String label;
+  final String? value;
+  final int? amountZat;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 48),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: HazeFactRow(
+        label: label,
+        labelStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: context.secondaryText,
+          fontSize: 15,
+          height: 22 / 15,
+        ),
+        value: value,
+        valueStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: Theme.of(context).colorScheme.onSurface,
+          fontSize: 15,
+          height: 22 / 15,
+        ),
+        valueChild: amountZat == null
+            ? null
+            : HazeAmountText(
+                amountZat!,
+                style: HazeType.value.copyWith(
+                  color: Theme.of(context).colorScheme.onSurface,
+                  fontSize: 14,
+                ),
+                textAlign: TextAlign.end,
+              ),
+      ),
+    ),
   );
 }
 

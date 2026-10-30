@@ -777,14 +777,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                               .reviewDelegationDetails,
                                                   )
                                                 : batchReview != null
-                                                ? IndependentBatchReviewBody(
+                                                ? IndependentBatchTransactionDetails(
                                                     review: batchReview,
-                                                    accountName:
-                                                        widget.accountName,
-                                                    showSigningAccount: true,
-                                                    detailsSemanticsIdentifier:
-                                                        VaultSemanticIds
-                                                            .reviewTransactionDetails,
                                                   )
                                                 : SpendReviewBody(
                                                     review: review!,

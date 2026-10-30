@@ -510,16 +510,30 @@ class SigningIntentReview extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  HazeFactRow(
-                    label: ScreenCopy.accountLabel,
-                    value: ModelCopy.account0,
-                  ),
-                  if (!accountName.isDefault)
+                  if (batch == null) ...[
                     HazeFactRow(
-                      label: ScreenCopy.accountNameTitle,
-                      value: alias,
+                      label: ScreenCopy.accountLabel,
+                      value: ModelCopy.account0,
                     ),
+                    if (!accountName.isDefault)
+                      HazeFactRow(
+                        label: ScreenCopy.accountNameTitle,
+                        value: alias,
+                      ),
+                  ],
                   detailsContent,
+                  if (batch != null) ...[
+                    const SizedBox(height: HazeSpacing.lg),
+                    HazeFactRow(
+                      label: ScreenCopy.accountLabel,
+                      value: ModelCopy.account0,
+                    ),
+                    if (!accountName.isDefault)
+                      HazeFactRow(
+                        label: ScreenCopy.accountNameTitle,
+                        value: alias,
+                      ),
+                  ],
                 ],
               ),
             ),
