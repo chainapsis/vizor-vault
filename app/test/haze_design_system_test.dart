@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/data/home_art.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/design_tokens.dart';
 import 'package:vault/ui/haze_components.dart';
@@ -152,7 +153,7 @@ void main() {
       manifest.listAssets(),
       containsAll([
         'assets/artwork/welcome-seal.webp',
-        'assets/artwork/home-ink.webp',
+        for (final art in HomeArt.values) ...[art.homeAsset, art.scanAsset],
         'assets/marks/vault-seal.webp',
       ]),
     );
