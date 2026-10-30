@@ -7648,17 +7648,42 @@ class RecoveryInstrumentation : Instrumentation() {
                     val confirm = recovery()!!.findViewById<Button>(R.id.vault_native_recovery_primary)
                     check(confirm.isEnabled && confirm.text.toString() == "Confirm backup")
                     check(!recoveryWordInput(recovery()!!).isEnabled)
+                    check(recoveryWordInput(recovery()!!).visibility == View.GONE)
+                    check(descendants(recovery()!!).filterIsInstance<android.widget.HorizontalScrollView>()
+                        .single().visibility == View.GONE)
                     check(descendants(recovery()!!).filterIsInstance<TextView>().none { it.text == "Backup confirmed" })
                     val session = AndroidRecoveryOverlay::class.java.getDeclaredField("session")
                         .apply { isAccessible = true }.get(recovery()!!) as AndroidRecoverySession
                     check(session.mode == AndroidRecoverySession.Mode.CREATE &&
                         session.phase == AndroidRecoverySession.Phase.CONFIRMING && session.answerCount == 3)
                 }
+                if (polishCaptureIds?.contains("create-confirm-done") == true) {
+                    await {
+                        val insets = activity.window.decorView.rootWindowInsets
+                        stage = "confirm done inset settling: ime=${insets?.isVisible(android.view.WindowInsets.Type.ime())}" +
+                            " bottom=${insets?.getInsets(android.view.WindowInsets.Type.ime())?.bottom}" +
+                            " bars=${insets?.getInsets(android.view.WindowInsets.Type.systemBars())?.bottom}" +
+                            " padding=${recovery()?.paddingBottom} layout=${recovery()?.isLayoutRequested}"
+                        insets != null && !insets.isVisible(android.view.WindowInsets.Type.ime()) &&
+                            insets.getInsets(android.view.WindowInsets.Type.ime()).bottom == 0 &&
+                            recovery()?.let { !it.isLayoutRequested && it.paddingBottom <=
+                                insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom } == true
+                    }
+                }
                 record("create-confirm-done")
                 if (polishCaptureIds?.contains("create-confirm-done") == true) {
                     metrics.getJSONObject(metrics.length() - 1).put("recovery_mode", "CREATE")
                         .put("recovery_phase", "CONFIRMING").put("answer_count", 3)
                         .put("explicit_confirmation_pending", true)
+                }
+                if (polishCaptureIds == setOf("create-confirm-done")) {
+                    closeRecovery()
+                    java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
+                    report.putString("polishCatalogDirectory", directory.absolutePath)
+                    report.putBoolean("publicFixtureOnly", true)
+                    report.putBoolean("osAuthenticationEstablished", false)
+                    finish(Activity.RESULT_OK, report)
+                    return
                 }
                 click(activity, R.id.vault_native_recovery_primary)
                 await { descendants(recovery()!!).filterIsInstance<TextView>().any { it.text.toString() == "Backup confirmed" } }

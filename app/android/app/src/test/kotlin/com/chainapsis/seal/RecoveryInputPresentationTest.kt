@@ -665,6 +665,8 @@ class RecoveryInputPresentationTest {
                 assertEquals(AndroidRecoverySession.Phase.CONFIRMING, session.phase)
                 assertEquals(3, session.answerCount)
                 assertFalse(input.isEnabled)
+                assertEquals(View.GONE, input.visibility)
+                assertEquals(View.GONE, descendants(overlay).filterIsInstance<android.widget.HorizontalScrollView>().single().visibility)
                 assertFalse(shadowOf(imm).isSoftInputVisible)
                 assertEquals("Confirm backup", confirm.text.toString())
                 assertTrue(confirm.isEnabled)
@@ -676,6 +678,12 @@ class RecoveryInputPresentationTest {
                 assertEquals(AndroidRecoverySession.Phase.REVEALING, session.phase)
                 assertEquals(0, session.answerCount)
                 assertEquals(1, native.challenges)
+                overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick()
+                val nextInput = overlay.findViewById<EditText>(R.id.vault_native_recovery_word_input)
+                assertEquals(View.VISIBLE, nextInput.visibility)
+                assertTrue(nextInput.isEnabled)
+                assertEquals(View.VISIBLE, descendants(overlay).filterIsInstance<android.widget.HorizontalScrollView>().single().visibility)
+                assertFalse(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
             }
             if (!confirming) {
                 descendants(overlay).filterIsInstance<NativeSecretWordCell>().first().performClick()

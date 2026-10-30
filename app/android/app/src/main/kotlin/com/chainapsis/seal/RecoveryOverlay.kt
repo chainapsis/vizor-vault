@@ -532,7 +532,7 @@ internal class AndroidRecoveryOverlay(
                 bar.layoutParams = barParams
             }
         }
-        val bottom = dockHeight + (suggestionBar?.height ?: 0)
+        val bottom = dockHeight + (suggestionBar?.takeIf { it.visibility != View.GONE }?.height ?: 0)
         if (params.topMargin != top || params.bottomMargin != bottom) {
             params.topMargin = top
             params.bottomMargin = bottom
@@ -589,6 +589,10 @@ internal class AndroidRecoveryOverlay(
             scroll.scrollTo(0, 0)
             return
         }
+        val inputVisibility = if (!restoring && session.answerCount == 3) View.GONE else View.VISIBLE
+        prefixView?.visibility = inputVisibility
+        suggestionBar?.visibility = inputVisibility
+        updateEntryLayout()
         val nextTitle = if (restoring) {
             session.inputPosition()?.let { position ->
                 if (session.editingPosition != null) {
