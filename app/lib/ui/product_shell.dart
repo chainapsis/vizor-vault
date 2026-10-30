@@ -1054,28 +1054,49 @@ class HomeScreen extends StatelessWidget {
         const Text(ShellCopy.finishTheCurrentActionOnThisPhoneBeforeScanningOr),
       ],
       const SizedBox(height: 12),
-      HazeSurface(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          children: [
-            VaultIcon(
-              VaultGlyph.link,
-              size: 22,
-              color: Theme.of(context).colorScheme.onSurface,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: HazeSettingsRow(
-                label: ShellCopy.connectAWalletApp,
-                reviewNavigation: true,
-                semanticsIdentifier: VaultSemanticIds.homeConnectWallet,
-                onTap: controller.busy || !controller.hasViewingContext
-                    ? null
-                    : controller.openAccountReveal,
+      Builder(
+        builder: (context) {
+          final onConnect = controller.busy || !controller.hasViewingContext
+              ? null
+              : controller.openAccountReveal;
+          return HazeSurface(
+            padding: EdgeInsets.zero,
+            child: Semantics(
+              key: const ValueKey(VaultSemanticIds.homeConnectWallet),
+              identifier: VaultSemanticIds.homeConnectWallet,
+              label: ShellCopy.connectAWalletApp,
+              button: true,
+              enabled: onConnect != null,
+              onTap: onConnect,
+              child: HazeRowPress(
+                onTap: onConnect,
+                excludeFromSemantics: true,
+                child: ExcludeSemantics(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        VaultIcon(
+                          VaultGlyph.link,
+                          size: 22,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: HazeSettingsRow(
+                            label: ShellCopy.connectAWalletApp,
+                            reviewNavigation: true,
+                            showChevron: onConnect == null ? null : true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
-          ],
-        ),
+          );
+        },
       ),
       if (controller.connectionIntroductionPending) ...[
         const SizedBox(height: 12),

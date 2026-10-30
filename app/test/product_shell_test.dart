@@ -3,6 +3,7 @@ import 'package:vault/ui/copy/controller_copy.dart';
 import 'package:vault/ui/copy/model_copy.dart';
 
 import 'dart:async';
+import 'dart:ui' show SemanticsAction;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -18,6 +19,7 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/haze_sheet.dart' show HazeRowPress;
 import 'package:vault/ui/unified_scan_controller.dart';
 import 'package:vault/ui/vault_controller.dart';
 import 'package:vault/ui/product_shell.dart';
@@ -1002,6 +1004,70 @@ void main() {
         tester.getRect(find.byWidget(account.widget)).bottom,
         lessThan(tester.getRect(network).top),
       );
+      final app = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      var reveals = 0;
+      var previousStage = app.stage;
+      void observeRoute() {
+        if (app.stage == AppStage.accountReveal && previousStage != app.stage) {
+          reveals++;
+        }
+        previousStage = app.stage;
+      }
+
+      app.addListener(observeRoute);
+      addTearDown(() => app.removeListener(observeRoute));
+      final semantics = tester.ensureSemantics();
+      try {
+        for (final target in ['icon', 'row', 'padding']) {
+          final card = vaultControl(VaultSemanticIds.homeConnectWallet);
+          final icon = find.descendant(
+            of: card,
+            matching: findVaultIcon(VaultGlyph.link),
+          );
+          final label = find.descendant(
+            of: card,
+            matching: find.text('Connect a wallet app'),
+          );
+          expect(
+            find.descendant(
+              of: card,
+              matching: find.byWidgetPredicate(
+                (widget) => widget is HazeRowPress && widget.onTap != null,
+              ),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            tester
+                .getSemantics(card)
+                .getSemanticsData()
+                .hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+          final iconBounds = tester.getRect(icon);
+          final labelBounds = tester.getRect(label);
+          expect(iconBounds.width, 22);
+          expect(labelBounds.left - iconBounds.right, 12);
+          final point = switch (target) {
+            'icon' => iconBounds.center,
+            'row' => labelBounds.center,
+            _ => tester.getRect(card).centerLeft + const Offset(4, 0),
+          };
+          final before = reveals;
+          await tester.tapAt(point);
+          await tester.pumpAndSettle();
+          expect(app.stage, AppStage.accountReveal);
+          expect(reveals, before + 1);
+          final closing = app.closeAccountReveal();
+          await tester.pumpAndSettle();
+          await closing;
+          expect(app.stage, AppStage.shell);
+        }
+      } finally {
+        semantics.dispose();
+      }
       expect(tester.takeException(), isNull);
     });
 
