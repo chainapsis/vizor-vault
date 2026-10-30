@@ -43,6 +43,47 @@ import org.robolectric.annotation.Config
 class RecoveryInputPresentationTest {
     private val errorCopy = "Type a full recovery word, or choose a suggestion."
 
+    @Test fun publicSerifTitlesUseTheBoardLineBoxesWithoutClipping() = checkTitleLeading(1f)
+    @Test fun largeSerifTitlesKeepWordFitAndScaledLeadingWithoutClipping() = checkTitleLeading(2f)
+
+    private fun checkTitleLeading(scale: Float) {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+            fontScale = scale
+        }, activity.resources.displayMetrics)
+        try {
+            for ((size, copy) in listOf(24f to "Check your 24 words", 28f to "Write down your recovery words")) {
+                val title = NativeVizorTitle(activity, size).apply {
+                    typeface = NativeVizorStyle(activity).title
+                    text = copy
+                }
+                title.measure(View.MeasureSpec.makeMeasureSpec(if (scale == 1f) 358 else 288, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                title.layout(0, 0, title.measuredWidth, title.measuredHeight)
+                val expected = kotlin.math.round(title.textSize * (size + 4f) / size).toInt()
+                // TextView.getLineHeight reports font metrics, not paragraph spans.
+                assertEquals(expected * title.lineCount, title.height)
+                for (line in 0 until title.lineCount) {
+                    val layout = title.layout
+                    assertEquals(expected, layout.getLineBottom(line) - layout.getLineTop(line))
+                    val ink = android.graphics.Rect()
+                    title.paint.getTextBounds(copy, layout.getLineStart(line), layout.getLineEnd(line), ink)
+                    assertTrue("Title ink must remain above the line bottom", layout.getLineBaseline(line) + ink.bottom <= layout.getLineBottom(line))
+                    assertTrue("Title ink must remain below the line top", layout.getLineBaseline(line) + ink.top >= layout.getLineTop(line))
+                    assertEquals(0, layout.getEllipsisCount(line))
+                }
+                assertEquals(copy, title.text.toString())
+            }
+        } finally {
+            controller.pause().stop().destroy()
+            check(fonts.delete())
+        }
+    }
+
     @Test fun invalidRestoreInputReturnsToOrdinaryGuidanceAfterEditing() = checkPresentation(false, false)
     @Test fun invalidRestoreInputUsesDarkErrorInk() = checkPresentation(false, true)
     @Test fun invalidConfirmationInputReturnsToOrdinaryGuidanceAfterEditing() = checkPresentation(true, false)

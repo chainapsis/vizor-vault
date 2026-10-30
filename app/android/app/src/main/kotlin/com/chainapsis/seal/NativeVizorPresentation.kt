@@ -104,7 +104,7 @@ internal class NativeVizorHeader(context: Context, title: View?, close: View) : 
     }
 }
 
-/** Only catalog headings fit their longest word. Body text keeps the full OS scale. */
+/** Public serif headings only; private word canvases and body scaling are separate. */
 internal class NativeVizorTitle(context: Context, private val nominalSp: Float) : TextView(context) {
     init {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, nominalSp)
@@ -121,6 +121,20 @@ internal class NativeVizorTitle(context: Context, private val nominalSp: Float) 
         val fitted = if (width > 0 && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && longest > width)
             nominal * width / longest else nominal
         if (kotlin.math.abs(textSize - fitted) > 0.1f) setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
+        val leading = kotlin.math.round(fitted * (nominalSp + 4f) / nominalSp).toInt().coerceAtLeast(1)
+        // Use one line-box authority: TextView spacing plus a height span would
+        // apply the natural-font correction twice on real native font metrics.
+        if (lineSpacingExtra != 0f || lineSpacingMultiplier != 1f) setLineSpacing(0f, 1f)
+        val paragraph = text as? android.text.Spanned
+        val span = paragraph?.getSpans(0, paragraph.length, android.text.style.LineHeightSpan.Standard::class.java)?.singleOrNull()
+        if (span?.height != leading) {
+            // The span also sets the final line box; TextView line spacing alone
+            // otherwise leaves this font's taller natural last-line metrics.
+            text = android.text.SpannableString(text.toString()).apply {
+                setSpan(android.text.style.LineHeightSpan.Standard(leading), 0, length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }
