@@ -114,7 +114,9 @@ void main() {
         return first;
       }
 
-      expect(await firstBlackPixel(85, 28), 0);
+      for (final size in [85, 93, 113]) {
+        expect(await firstBlackPixel(size, 28), 0);
+      }
       expect(await firstBlackPixel(85, 0), greaterThan(0));
       final inset = await firstBlackPixel(21, 28);
       final moduleWidth = (244 - 2 * inset) / 21;

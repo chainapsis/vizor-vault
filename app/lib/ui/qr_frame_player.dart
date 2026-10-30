@@ -301,11 +301,12 @@ class QrMatrixPainter extends CustomPainter {
     var step = side / (frame.size + 8);
     var inset = 4 * step;
     if (quietZoneOutside > 0) {
-      final fittingStep = math.min(
-        side / frame.size,
-        (side + 2 * quietZoneOutside) / (frame.size + 8),
-      );
-      inset = ((side - frame.size * fittingStep) / 2).ceilToDouble();
+      inset = math
+          .max(
+            0.0,
+            (4 * side - frame.size * quietZoneOutside) / (frame.size + 8),
+          )
+          .ceilToDouble();
       step = (side - 2 * inset) / frame.size;
     }
     final paint = Paint()
