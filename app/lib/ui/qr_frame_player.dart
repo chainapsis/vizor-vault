@@ -233,6 +233,7 @@ class QrTimeLeftPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final seconds = math.max(0, (remaining.inMilliseconds / 1000).ceil());
     final text = ScreenCopy.closesIn(seconds ~/ 60, seconds % 60);
+    final colorScheme = Theme.of(context).colorScheme;
     return Semantics(
       key: const ValueKey('qr-time-left'),
       container: true,
@@ -240,32 +241,33 @@ class QrTimeLeftPill extends StatelessWidget {
       child: ExcludeSemantics(
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: context.raisedSurface,
+            color: colorScheme.surface,
+            border: Border.all(color: colorScheme.outline),
             borderRadius: BorderRadius.circular(HazeRadii.pill),
           ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: HazeSpacing.xs,
-              vertical: HazeSpacing.xxs,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.schedule_rounded,
-                  size: 16,
-                  color: context.secondaryText,
-                ),
-                const SizedBox(width: HazeSpacing.xxs),
-                Text(
-                  text,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: context.secondaryText,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    fontWeight: FontWeight.w500,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 32),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: HazeSpacing.sm),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.schedule_rounded,
+                    size: 16,
+                    color: colorScheme.onSurface,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Text(
+                    text,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurface,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

@@ -42,6 +42,20 @@ Widget _host(List<QrFrame> frames, {double maxWidth = 300, double scale = 1}) =>
       ),
     );
 
+Widget _pillHost(Brightness brightness, {double scale = 1}) => MaterialApp(
+  theme: buildAppTheme(brightness),
+  themeAnimationDuration: Duration.zero,
+  home: MediaQuery.withClampedTextScaling(
+    minScaleFactor: scale,
+    maxScaleFactor: scale,
+    child: const Scaffold(
+      body: Center(
+        child: QrTimeLeftPill(remaining: Duration(seconds: 125)),
+      ),
+    ),
+  ),
+);
+
 final _plate = find.byWidgetPredicate(
   (widget) => widget is CustomPaint && widget.painter is QrMatrixPainter,
 );
@@ -76,6 +90,51 @@ void _expectBarUnderPlate(WidgetTester tester, {required double side}) {
 
 void main() {
   setUpAll(loadCaptureFonts);
+
+  testWidgets('time-left pill uses the approved card outline and type', (
+    tester,
+  ) async {
+    for (final (brightness, card, outline, heading) in const [
+      (
+        Brightness.light,
+        AppColors.lightBase,
+        AppColors.lightBorder,
+        AppColors.lightHeading,
+      ),
+      (
+        Brightness.dark,
+        AppColors.darkBase,
+        AppColors.darkBorder,
+        AppColors.darkHeading,
+      ),
+    ]) {
+      await tester.pumpWidget(_pillHost(brightness));
+
+      final pill = find.byKey(const ValueKey('qr-time-left'));
+      final decoration = tester.widget<DecoratedBox>(
+        find.descendant(of: pill, matching: find.byType(DecoratedBox)),
+      );
+      final box = decoration.decoration as BoxDecoration;
+      final label = tester.widget<Text>(find.text('Closes in 2:05'));
+      final clock = tester.widget<Icon>(find.byIcon(Icons.schedule_rounded));
+
+      expect(tester.getSize(pill).height, 32);
+      expect(box.color, card);
+      expect(box.border, Border.all(color: outline));
+      expect(label.style?.fontSize, 14);
+      expect(label.style?.fontWeight, FontWeight.w500);
+      expect(label.style?.color, heading);
+      expect(clock.color, heading);
+    }
+
+    await tester.pumpWidget(_pillHost(Brightness.light, scale: 2));
+    expect(
+      tester.getSize(find.byKey(const ValueKey('qr-time-left'))).height,
+      greaterThan(32),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'animated QR image keeps an exact frame label separate from text',
     (tester) async {
