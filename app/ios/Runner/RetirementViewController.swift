@@ -88,12 +88,12 @@ final class IOSRetirementViewController: UIViewController {
     badge.backgroundColor = IOSRecoveryStyle.base; badge.layer.cornerRadius = 32; badge.layer.borderWidth = 1
     badge.widthAnchor.constraint(equalToConstant: 64).isActive = true
     badge.heightAnchor.constraint(equalToConstant: 64).isActive = true
-    let trash = UIImageView(image: UIImage(systemName: "trash", withConfiguration:
-      UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)))
+    let trash = UIImageView(image: IOSVaultIcon.trash.image)
     trash.tintColor = IOSRecoveryStyle.plumForeground; trash.translatesAutoresizingMaskIntoConstraints = false
     trash.isAccessibilityElement = false; badge.addSubview(trash)
     NSLayoutConstraint.activate([trash.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
-      trash.centerYAnchor.constraint(equalTo: badge.centerYAnchor)])
+      trash.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
+      trash.widthAnchor.constraint(equalToConstant: 28), trash.heightAnchor.constraint(equalToConstant: 28)])
     let heading = IOSNativeTitleLabel(size: 28)
     heading.text = IOSNativeCopy.retirementTitle; heading.textAlignment = .center
     heading.accessibilityIdentifier = IOSNativeAccessibilityID.retirementScreen
@@ -106,11 +106,11 @@ final class IOSRetirementViewController: UIViewController {
     notices.layoutMargins = UIEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
     notices.backgroundColor = IOSRecoveryStyle.base; notices.layer.cornerRadius = IOSRecoveryStyle.surfaceRadius
     notices.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.retirementExposureWarning,
-      symbol: "exclamationmark.triangle"))
+      icon: .warning))
     let divider = UIView(); divider.backgroundColor = IOSRecoveryStyle.divider
     divider.heightAnchor.constraint(equalToConstant: 1).isActive = true; notices.addArrangedSubview(divider)
     notices.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.retirementCopiesDetail,
-      symbol: "info.circle", emphasis: false))
+      icon: .info, emphasis: false))
     column.addArrangedSubview(notices)
     configureAcknowledgment()
     acknowledgment.accessibilityIdentifier = IOSNativeAccessibilityID.retirementAcknowledge

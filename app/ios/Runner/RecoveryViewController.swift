@@ -1,6 +1,17 @@
 import CoreText
 import UIKit
 
+enum IOSVaultIcon: String, CaseIterable {
+  case check, close, info, lock, trash, warning
+
+  var image: UIImage {
+    guard let image = UIImage(named: "VaultIcon_\(rawValue)") else {
+      preconditionFailure("Missing Vault icon asset: \(rawValue)")
+    }
+    return image.withRenderingMode(.alwaysTemplate)
+  }
+}
+
 enum IOSNativeAccessibilityID {
   static let passphraseScreen = "vault.native.passphrase.screen"
   static let passphraseInput = "vault.native.passphrase.input"
@@ -296,7 +307,7 @@ final class IOSRecoveryViewController: UIViewController {
       backupConfirmationAccepted = false
       focusTarget = addSetupHeading(IOSNativeCopy.writeDownRecoveryWords)
       column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.writeDownRecoveryWordsDetail,
-        symbol: "exclamationmark.triangle"))
+        icon: .warning))
       column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSRecoveryWordView(session, $0) }))
       let written = addPinnedPrimary(IOSNativeCopy.wroteAllRecoveryWords) {
         self.mutate {
@@ -322,7 +333,8 @@ final class IOSRecoveryViewController: UIViewController {
   private func renderDiceBase(_ session: IOSRecoverySession) throws -> UIView {
     let heading = addSetupHeading(IOSNativeCopy.wordsBeforeMixing)
     addText(IOSNativeCopy.wordsBeforeMixingDetail)
-    column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.wordsBeforeMixingRecordDetail, symbol: "info.circle", emphasis: false))
+    column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.wordsBeforeMixingRecordDetail,
+      icon: .info, emphasis: false))
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSRecoveryWordView(session, $0) }))
     let written = addPinnedPrimary(IOSNativeCopy.wroteAllStartingWords) {
       self.mutate {
@@ -345,7 +357,7 @@ final class IOSRecoveryViewController: UIViewController {
     countRow.addArrangedSubview(count); column.addArrangedSubview(countRow)
     let message = makeText("", size: 14, weight: "Medium")
     let warning = UIStackView(); warning.axis = .horizontal; warning.spacing = 8; warning.alignment = .top
-    let icon = UIImageView(image: UIImage(systemName: "exclamationmark.triangle"))
+    let icon = UIImageView(image: IOSVaultIcon.warning.image)
     icon.tintColor = IOSRecoveryStyle.heading; icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
     icon.heightAnchor.constraint(equalToConstant: 20).isActive = true; icon.isAccessibilityElement = false
     warning.addArrangedSubview(icon); warning.addArrangedSubview(message); warning.isHidden = true
@@ -428,7 +440,7 @@ final class IOSRecoveryViewController: UIViewController {
     }
     if !restoring, session.answerCount == 3, backupConfirmationAccepted {
       let heading = addCenteredStatus(IOSNativeCopy.backupConfirmed, body: IOSNativeCopy.backupConfirmedDetail,
-        symbol: "checkmark")
+        icon: .check)
       let save = addPinnedPrimary(IOSNativeCopy.saveWallet) { self.mutate { try self.submitRecovery() } }
       save.accessibilityIdentifier = IOSNativeAccessibilityID.recoverySave
       addShowWordsAgain(session)
@@ -558,7 +570,7 @@ final class IOSRecoveryViewController: UIViewController {
   private func renderRestoreReview(_ session: IOSRecoverySession) -> UIView {
     let heading = addTaskHeading(IOSNativeCopy.checkRecoveryWords)
     if let restoreError {
-      let warning = IOSNativeNoticeRow(text: restoreError, symbol: "exclamationmark.triangle")
+      let warning = IOSNativeNoticeRow(text: restoreError, icon: .warning)
       warning.arrangedSubviews.forEach { ($0 as? UILabel)?.textColor = IOSRecoveryStyle.error; ($0 as? UIImageView)?.tintColor = IOSRecoveryStyle.error }
       column.addArrangedSubview(warning)
     } else { addText(IOSNativeCopy.checkRecoveryWordsDetail, size: 15) }
@@ -888,9 +900,9 @@ final class IOSRecoveryViewController: UIViewController {
     column.addArrangedSubview(label)
     return label
   }
-  private func addCenteredStatus(_ title: String, body: String, symbol: String = "lock") -> UILabel {
+  private func addCenteredStatus(_ title: String, body: String, icon: IOSVaultIcon = .lock) -> UILabel {
     _ = addTaskHeading("")
-    let status = IOSNativeStatusContent(title: title, body: body, symbol: symbol)
+    let status = IOSNativeStatusContent(title: title, body: body, icon: icon)
     centeredStatus = status
     column.addArrangedSubview(status)
     let height = status.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor, constant: -48)
@@ -960,13 +972,14 @@ final class IOSRecoveryInputErrorView: UIStackView {
     accessibilityIdentifier = "recovery-word-input-error"
 
     let errorColor = IOSRecoveryStyle.error
-    iconView.image = UIImage(systemName: "exclamationmark.triangle.fill",
-      withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote))
+    iconView.image = IOSVaultIcon.warning.image
     iconView.tintColor = errorColor
     iconView.contentMode = .scaleAspectFit
     iconView.isAccessibilityElement = false
     iconView.accessibilityElementsHidden = true
     iconView.setContentHuggingPriority(.required, for: .horizontal)
+    iconView.widthAnchor.constraint(equalToConstant: 16).isActive = true
+    iconView.heightAnchor.constraint(equalToConstant: 16).isActive = true
 
     messageLabel.text = Self.message
     messageLabel.numberOfLines = 0
@@ -1121,16 +1134,10 @@ enum IOSRecoveryStyle {
   static let plumFill = role(0x772E89, 0x772E89)
   static let plumForeground = role(0x772E89, 0xC48AD4)
   static func configureCloseButton(_ button: UIButton) {
-    let image = UIGraphicsImageRenderer(size: CGSize(width: 22, height: 22)).image { context in
-      context.cgContext.scaleBy(x: 22 / 24, y: 22 / 24)
-      let path = UIBezierPath()
-      path.move(to: CGPoint(x: 6, y: 6)); path.addLine(to: CGPoint(x: 18, y: 18))
-      path.move(to: CGPoint(x: 18, y: 6)); path.addLine(to: CGPoint(x: 6, y: 18))
-      path.lineWidth = 1.8; path.lineCapStyle = .round
-      UIColor.black.setStroke(); path.stroke()
-    }
-    button.setImage(image.withRenderingMode(.alwaysTemplate), for: .normal)
+    button.setImage(IOSVaultIcon.close.image, for: .normal)
     button.imageView?.contentMode = .center
+    button.imageView?.widthAnchor.constraint(equalToConstant: 22).isActive = true
+    button.imageView?.heightAnchor.constraint(equalToConstant: 22).isActive = true
     button.tintColor = buttonFill
     button.backgroundColor = .clear
     button.layer.cornerRadius = 22
@@ -1279,7 +1286,7 @@ final class IOSNativeStatusContent: UIView {
   private let content = UIStackView()
   private let badge = UIView()
   let titleLabel = IOSNativeTitleLabel(size: 28)
-  init(title: String, body: String, symbol: String = "lock") {
+  init(title: String, body: String, icon: IOSVaultIcon = .lock) {
     super.init(frame: .zero)
     backgroundColor = IOSRecoveryStyle.ground; isOpaque = true
     let scroll = IOSNativeOverflowScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -1290,13 +1297,14 @@ final class IOSNativeStatusContent: UIView {
     badge.layer.borderWidth = 1
     badge.widthAnchor.constraint(equalToConstant: 64).isActive = true
     badge.heightAnchor.constraint(equalToConstant: 64).isActive = true
-    let icon = UIImageView(image: UIImage(systemName: symbol, withConfiguration:
-      UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)))
-    icon.tintColor = symbol == "checkmark" ? IOSRecoveryStyle.success : IOSRecoveryStyle.heading
-    icon.translatesAutoresizingMaskIntoConstraints = false
-    badge.addSubview(icon)
-    NSLayoutConstraint.activate([icon.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
-      icon.centerYAnchor.constraint(equalTo: badge.centerYAnchor)])
+    let iconView = UIImageView(image: icon.image)
+    iconView.tintColor = icon == .check ? IOSRecoveryStyle.success : IOSRecoveryStyle.heading
+    iconView.translatesAutoresizingMaskIntoConstraints = false
+    badge.addSubview(iconView)
+    NSLayoutConstraint.activate([iconView.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
+      iconView.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
+      iconView.widthAnchor.constraint(equalToConstant: 28),
+      iconView.heightAnchor.constraint(equalToConstant: 28)])
     titleLabel.text = title; titleLabel.textAlignment = .center
     let detail = UILabel(); detail.text = body; detail.numberOfLines = 0; detail.textAlignment = .center
     detail.font = IOSRecoveryStyle.font(16, "Regular"); detail.adjustsFontForContentSizeCategory = true
@@ -1337,21 +1345,20 @@ final class IOSNativeStatusContent: UIView {
 
 /// Public catalog copy only. Secret words keep the native word-cell renderer.
 final class IOSNativeNoticeRow: UIStackView {
-  init(text: String, symbol: String, emphasis: Bool = true) {
+  init(text: String, icon: IOSVaultIcon, emphasis: Bool = true) {
     super.init(frame: .zero)
     axis = .horizontal; spacing = 10; alignment = .top
-    let icon = UIImageView(image: UIImage(systemName: symbol,
-      withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)))
-    icon.tintColor = emphasis ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary
-    icon.contentMode = .scaleAspectFit
-    icon.isAccessibilityElement = false
-    icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
-    icon.heightAnchor.constraint(equalToConstant: 20).isActive = true
+    let iconView = UIImageView(image: icon.image)
+    iconView.tintColor = emphasis ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary
+    iconView.contentMode = .scaleAspectFit
+    iconView.isAccessibilityElement = false
+    iconView.widthAnchor.constraint(equalToConstant: 18).isActive = true
+    iconView.heightAnchor.constraint(equalToConstant: 20).isActive = true
     let label = UILabel(); label.text = text; label.numberOfLines = 0
     label.font = IOSRecoveryStyle.font(14, emphasis ? "Medium" : "Regular")
     label.adjustsFontForContentSizeCategory = true
     label.textColor = emphasis ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary
-    addArrangedSubview(icon); addArrangedSubview(label)
+    addArrangedSubview(iconView); addArrangedSubview(label)
   }
   required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
 }

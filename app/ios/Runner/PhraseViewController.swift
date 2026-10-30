@@ -282,7 +282,7 @@ final class IOSPhraseViewController: UIViewController {
     let heading = header.titleLabel
     heading.accessibilityIdentifier = IOSNativeAccessibilityID.phraseScreen
     column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.phraseWarning,
-      symbol: "exclamationmark.triangle"))
+      icon: .warning))
     column.addArrangedSubview(IOSSecretWordGrid((0..<24).map { IOSPhraseWordView(words, dictionary, $0) }))
     let done = button(IOSNativeCopy.doneViewing, filled: true) { self.finish(.success(())) }
     dock.addArrangedSubview(done)

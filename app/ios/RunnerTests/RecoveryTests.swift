@@ -407,14 +407,24 @@ final class RecoveryTests: XCTestCase {
     wait(for: [done], timeout: 8)
   }
 
-  func testNativeHeaderCloseUsesApprovedVectorAndPreservesAction() throws {
+  func testNativeVaultIconsLoadApprovedTemplateAssets() {
+    XCTAssertEqual(IOSVaultIcon.allCases.map(\.rawValue),
+      ["check", "close", "info", "lock", "trash", "warning"])
+    for icon in IOSVaultIcon.allCases {
+      XCTAssertFalse(icon.image.isSymbolImage, "\(icon.rawValue) must not fall back to an SF Symbol")
+      XCTAssertEqual(icon.image.renderingMode, .alwaysTemplate)
+      XCTAssertEqual(icon.image.size, CGSize(width: 24, height: 24))
+    }
+  }
+
+  func testNativeHeaderCloseUsesApprovedAssetAndPreservesAction() throws {
     try onMain {
       let button = UIButton(type: .custom); button.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
       var callbacks = 0
       button.addAction(UIAction { _ in callbacks += 1 }, for: .touchUpInside)
       IOSRecoveryStyle.configureCloseButton(button); button.layoutIfNeeded()
       let image = try XCTUnwrap(button.image(for: .normal))
-      XCTAssertEqual(image.size, CGSize(width: 22, height: 22))
+      XCTAssertEqual(image.size, CGSize(width: 24, height: 24))
       XCTAssertFalse(image.isSymbolImage); XCTAssertEqual(image.renderingMode, .alwaysTemplate)
       XCTAssertEqual(button.backgroundColor, .clear)
       XCTAssertEqual(button.bounds.size, CGSize(width: 44, height: 44))
@@ -517,6 +527,8 @@ final class RecoveryTests: XCTestCase {
           .compactMap { $0 as? IOSNativeStatusContent }.first)
         status.layoutIfNeeded()
         let icon = try XCTUnwrap(NativeRecoveryTestUI.descendants(status).compactMap { $0 as? UIImageView }.first)
+        XCTAssertEqual(icon.bounds.size, CGSize(width: 28, height: 28))
+        XCTAssertFalse(try XCTUnwrap(icon.image).isSymbolImage)
         XCTAssertEqual(icon.tintColor.resolvedColor(with: icon.traitCollection),
           IOSRecoveryStyle.success.resolvedColor(with: icon.traitCollection))
         XCTAssertEqual(icon.superview?.layer.cornerRadius, 32)
@@ -2047,6 +2059,8 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(inputError.iconView.tintColor.resolvedColor(with: ui!.controller.traitCollection),
         IOSRecoveryStyle.error.resolvedColor(with: ui!.controller.traitCollection))
       ui!.controller.view.layoutIfNeeded()
+      XCTAssertEqual(inputError.iconView.bounds.size, CGSize(width: 16, height: 16))
+      XCTAssertFalse(try XCTUnwrap(inputError.iconView.image).isSymbolImage)
       XCTAssertGreaterThanOrEqual(inputError.convert(inputError.bounds, to: ui!.controller.view).minY,
         input.convert(input.bounds, to: ui!.controller.view).maxY)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { ($0 as? UILabel)?.text }

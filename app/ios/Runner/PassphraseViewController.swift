@@ -155,7 +155,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     errorLabel.isHidden = true
     errorGroup.isHidden = true
     errorGroup.axis = .horizontal; errorGroup.spacing = 8; errorGroup.alignment = .top
-    let errorIcon = UIImageView(image: UIImage(systemName: "exclamationmark.triangle.fill"))
+    let errorIcon = UIImageView(image: IOSVaultIcon.warning.image)
     errorIcon.tintColor = IOSRecoveryStyle.error; errorIcon.isAccessibilityElement = false
     errorIcon.widthAnchor.constraint(equalToConstant: 18).isActive = true
     errorIcon.heightAnchor.constraint(equalToConstant: 20).isActive = true
@@ -164,7 +164,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     spaceWarningGroup.axis = .horizontal; spaceWarningGroup.spacing = 10; spaceWarningGroup.alignment = .top
     spaceWarningGroup.isLayoutMarginsRelativeArrangement = true
     spaceWarningGroup.layoutMargins = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
-    let spaceIcon = UIImageView(image: UIImage(systemName: "exclamationmark.triangle"))
+    let spaceIcon = UIImageView(image: IOSVaultIcon.warning.image)
     spaceIcon.tintColor = IOSRecoveryStyle.role(0x9A5B00, 0xE6C48F); spaceIcon.isAccessibilityElement = false
     spaceIcon.widthAnchor.constraint(equalToConstant: 18).isActive = true
     spaceIcon.heightAnchor.constraint(equalToConstant: 18).isActive = true
