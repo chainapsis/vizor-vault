@@ -7537,9 +7537,16 @@ class RecoveryInstrumentation : Instrumentation() {
                 val bottom = maxOf(0, (scroll?.getChildAt(0)?.height ?: 0) - (scroll?.height ?: 0))
                 val step = maxOf(1, (scroll?.height ?: view.height) - 96)
                 val pages = (1 + (bottom + step - 1) / step).coerceIn(1, 32)
+                val edgeSamples = JSONArray()
                 try {
                     repeat(pages) { page ->
                         scroll?.scrollTo(0, minOf(bottom, page * step))
+                        (scroll as? NativeEdgeFadeScrollView)?.let { fade ->
+                            edgeSamples.put(JSONObject().put("segment", page + 1).put("scroll_y_px", fade.scrollY)
+                                .put("top_fade", fade.showsTopFade).put("bottom_fade", fade.showsBottomFade)
+                                .put("vertical_indicator", fade.isVerticalScrollBarEnabled)
+                                .put("horizontal_indicator", fade.isHorizontalScrollBarEnabled))
+                        }
                         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
                         try {
                             view.draw(android.graphics.Canvas(bitmap))
@@ -7592,6 +7599,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     .put("segments", pages).put("keyboard_included", false).put("public_fixture_only", true)
                     .put("young_serif_asset_sha256", serifHash).put("young_serif_asset_bytes", serif.size)
                     .put("chip_geometry", chips)
+                    .put("edge_samples", edgeSamples)
                     .put("header_geometry", headers))
             }
         }
