@@ -252,6 +252,69 @@ void main() {
     );
   }
 
+  testWidgets(
+    'compact large-text part count stays between full-size controls',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final semantics = tester.ensureSemantics();
+      try {
+        for (final brightness in Brightness.values) {
+          for (final count in [4, 32]) {
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildAppTheme(brightness),
+                home: MediaQuery(
+                  data: const MediaQueryData(
+                    size: Size(320, 740),
+                    textScaler: TextScaler.linear(2),
+                  ),
+                  child: Scaffold(
+                    body: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: ResponseQrControls(
+                        index: count - 1,
+                        count: count,
+                        playing: true,
+                        onTogglePlaying: () {},
+                        onNext: () {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            final label = 'Part $count of $count';
+            final paragraph = tester.renderObject<RenderParagraph>(
+              find.text(label),
+            );
+            final painted = MatrixUtils.transformRect(
+              paragraph.getTransformTo(null),
+              Offset.zero & paragraph.size,
+            );
+            expect(paragraph.didExceedMaxLines, isFalse);
+            expect(painted.left, greaterThan(tester.getRect(_playPause).right));
+            expect(painted.right, lessThan(tester.getRect(_next).left));
+            expect(
+              paragraph.getBoxesForSelection(
+                TextSelection(baseOffset: 0, extentOffset: label.length),
+              ),
+              hasLength(1),
+            );
+            expect(tester.getSize(_playPause), const Size(44, 44));
+            expect(tester.getSize(_next), const Size(44, 44));
+            expect(tester.getSize(_controls).height, 56);
+            expect(find.bySemanticsLabel(label), findsOneWidget);
+            expect(tester.takeException(), isNull);
+          }
+        }
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
   testWidgets('one response frame keeps the existing response presentation', (
     tester,
   ) async {
