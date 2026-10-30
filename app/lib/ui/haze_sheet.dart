@@ -116,7 +116,6 @@ class HazeSheetContents extends StatelessWidget {
     this.closeLabel = ScreenCopy.close,
     this.closeIdentifier = VaultSemanticIds.actionClose,
     this.closeKey,
-    this.showScrollAffordance = false,
   });
 
   final String title;
@@ -125,7 +124,6 @@ class HazeSheetContents extends StatelessWidget {
   final String closeLabel;
   final String closeIdentifier;
   final Key? closeKey;
-  final bool showScrollAffordance;
 
   @override
   Widget build(BuildContext context) {
@@ -162,15 +160,16 @@ class HazeSheetContents extends StatelessWidget {
                 Flexible(
                   child: DefaultTextStyle.merge(
                     style: const TextStyle(fontSize: 15, height: 22 / 15),
-                    child: showScrollAffordance
-                        ? ScrollAffordance(
-                            expand: false,
-                            builder: (scroll) => SingleChildScrollView(
-                              controller: scroll,
-                              child: child,
-                            ),
-                          )
-                        : SingleChildScrollView(child: child),
+                    child: ScrollAffordance(
+                      expand: false,
+                      topFadeHeight: 20,
+                      bottomFadeHeight: 28,
+                      fadeColor: theme.colorScheme.surface,
+                      builder: (scroll) => SingleChildScrollView(
+                        controller: scroll,
+                        child: child,
+                      ),
+                    ),
                   ),
                 ),
               ],

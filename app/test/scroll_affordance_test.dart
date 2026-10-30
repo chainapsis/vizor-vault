@@ -53,6 +53,8 @@ void main() {
     expect(find.byType(RawScrollbar), findsNothing);
     expect(topFade, findsOneWidget);
     expect(bottomFade, findsOneWidget);
+    expect(tester.getSize(topFade).height, 24);
+    expect(tester.getSize(bottomFade).height, 32);
     expect(
       tester
           .element(topFade)
@@ -91,6 +93,37 @@ void main() {
       gradient(topFade).colors,
       orderedEquals(gradient(bottomFade).colors.reversed),
     );
+  });
+
+  testWidgets('custom fades keep their requested heights and surface color', (
+    tester,
+  ) async {
+    const surface = Color(0xFFABCDEF);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ScrollAffordance(
+            topFadeHeight: 20,
+            bottomFadeHeight: 28,
+            fadeColor: surface,
+            builder: (scroll) => ListView(
+              controller: scroll,
+              children: const [SizedBox(height: 1600)],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final topFade = find.byKey(const ValueKey('scroll-top-fade'));
+    final bottomFade = find.byKey(const ValueKey('scroll-bottom-fade'));
+    expect(tester.getSize(topFade).height, 20);
+    expect(tester.getSize(bottomFade).height, 28);
+    final decoration =
+        tester.widget<DecoratedBox>(bottomFade).decoration as BoxDecoration;
+    final gradient = decoration.gradient! as LinearGradient;
+    expect(gradient.colors.last, surface);
   });
 
   testWidgets('scan surfaces keep the fade disabled through scrolling', (

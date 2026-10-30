@@ -88,6 +88,17 @@ void main() {
       expect(closeRect.top, rect.top + 15.5);
       expect(closeRect.right, rect.right - 16);
       expect(closeRect.size, const Size.square(32));
+      final topFade = find.byKey(const ValueKey('scroll-top-fade'));
+      final bottomFade = find.byKey(const ValueKey('scroll-bottom-fade'));
+      expect(t.getSize(topFade).height, 20);
+      expect(t.getSize(bottomFade).height, 28);
+      final bottomDecoration =
+          t.widget<DecoratedBox>(bottomFade).decoration as BoxDecoration;
+      final bottomGradient = bottomDecoration.gradient! as LinearGradient;
+      expect(
+        bottomGradient.colors.last,
+        Theme.of(t.element(bottomFade)).colorScheme.surface,
+      );
       await t.drag(find.byType(SingleChildScrollView), const Offset(0, -500));
       await t.pumpAndSettle();
       expect(t.getRect(close), closeRect);

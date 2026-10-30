@@ -19,19 +19,24 @@ class ScrollAffordance extends StatefulWidget {
     required this.builder,
     this.fadeEnabled = true,
     this.expand = true,
+    this.topFadeHeight = 24,
+    this.bottomFadeHeight = 32,
+    this.fadeColor,
   });
 
   final ScrollController? controller;
   final Widget Function(ScrollController) builder;
   final bool fadeEnabled;
   final bool expand;
+  final double topFadeHeight;
+  final double bottomFadeHeight;
+  final Color? fadeColor;
 
   @override
   State<ScrollAffordance> createState() => _ScrollAffordanceState();
 }
 
 class _ScrollAffordanceState extends State<ScrollAffordance> {
-  static const _fadeHeight = 32.0;
   static const _topFadeRampExtent = 24.0;
   static const _fadeStops = <double>[0, 0.25, 0.5, 0.75, 1];
   static const _smoothstepValues = <double>[0, 0.15625, 0.5, 0.84375, 1];
@@ -113,7 +118,8 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
     required bool towardBottom,
     required double strength,
   }) {
-    final background = Theme.of(context).scaffoldBackgroundColor;
+    final background =
+        widget.fadeColor ?? Theme.of(context).scaffoldBackgroundColor;
     final values = towardBottom
         ? _smoothstepValues
         : _smoothstepValues.reversed;
@@ -153,7 +159,7 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
     final focusBottom = focused
         .localToGlobal(Offset(0, focused.size.height))
         .dy;
-    return focusTop < bottom && focusBottom > bottom - _fadeHeight;
+    return focusTop < bottom && focusBottom > bottom - widget.bottomFadeHeight;
   }
 
   @override
@@ -173,7 +179,7 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
                 top: 0,
                 left: 0,
                 right: 0,
-                height: _fadeHeight,
+                height: widget.topFadeHeight,
                 child: IgnorePointer(
                   child: DecoratedBox(
                     key: const ValueKey('scroll-top-fade'),
@@ -190,7 +196,7 @@ class _ScrollAffordanceState extends State<ScrollAffordance> {
                 bottom: 0,
                 left: 0,
                 right: 0,
-                height: _fadeHeight,
+                height: widget.bottomFadeHeight,
                 child: IgnorePointer(
                   child: DecoratedBox(
                     key: const ValueKey('scroll-bottom-fade'),

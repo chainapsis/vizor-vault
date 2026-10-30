@@ -437,7 +437,7 @@ final _requestFailureStates = <String, _ExpectedCatalogState>{
   'request-error-wrong-network': (
     title: 'Wrong network',
     reason: controllerMessageText(SharedRequestController.wrongNetworkMessage),
-    controls: ['Open Vault Settings', 'Close request'],
+    controls: ['Open Vault settings', 'Close request'],
   ),
   'request-error-resource-limit': (
     title: 'Request exceeds supported limits',
@@ -481,9 +481,7 @@ void _assertExpectedCatalogState(WidgetTester tester, String id) {
       expect(
         tester
             .widget<HazeButton>(
-              vaultControlAncestor<HazeButton>(
-                VaultSemanticIds.actionOpenSettings,
-              ),
+              vaultControlAncestor<HazeButton>(VaultSemanticIds.settingsEntry),
             )
             .kind,
         HazeButtonKind.primary,

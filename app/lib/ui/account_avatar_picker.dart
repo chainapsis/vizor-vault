@@ -215,7 +215,6 @@ class _AccountAvatarPickerState extends State<AccountAvatarPicker> {
                 if (_busy) return;
                 (widget.onClose ?? () => widget.onFinished(false))();
               },
-        showScrollAffordance: true,
         child: _content(context),
       ),
     );

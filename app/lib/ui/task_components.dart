@@ -233,7 +233,6 @@ Future<T?> showHazeDetailsSheet<T>(
                 closeLabel: closeLabel,
                 closeIdentifier: closeIdentifier,
                 closeKey: closeKey,
-                showScrollAffordance: canDismiss != null,
                 onClose: dismissible
                     ? () {
                         if (canDismiss?.call() ?? true) {
