@@ -1602,14 +1602,13 @@ final class NativeBridge {
         !["qrAutoCloseRead", "qrAutoCloseSet", "qrAutoCloseCancel", "appVersion"].contains(call.method) {
       result(Self.flutterError(code: "vault_busy", message: "Finish changing the QR setting first.")); return
     }
-    if ["vaultAvatarRead", "vaultAvatarWrite", "vaultHomeImageRead", "vaultHomeImageWrite"].contains(call.method),
+    if (call.method == "vaultAvatarRead" || call.method == "vaultAvatarWrite"),
        avatarChannel.handle(method: call.method, arguments: call.arguments, completion: { outcome in
       switch outcome {
       case .success(let value): result(value)
       case .failure(let failure):
         let code = failure == .invalid ? "invalid_argument" : failure == .unavailable ? "vault_unavailable" : "vault_storage"
-        let message = call.method.hasPrefix("vaultHomeImage") ? "Home image is unavailable now." : "Profile image is unavailable now."
-        result(Self.flutterError(code: code, message: message))
+        result(Self.flutterError(code: code, message: "Profile image is unavailable now."))
       }
     }) { return }
     switch call.method {
@@ -1625,6 +1624,12 @@ final class NativeBridge {
       }
       store.applyToWindows()
       result(["version": 1, "theme": store.read().rawValue])
+    case "vaultHomeImageRead", "vaultHomeImageWrite":
+      guard let command = IOSAppHomeImageCommand.parse(method: call.method, arguments: call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Home image is unavailable now.")); return
+      }
+      do { result(try command.apply(to: IOSAppHomeImageStore.shared)) }
+      catch { result(Self.flutterError(code: "vault_storage", message: "Home image is unavailable now.")) }
     case "startUnifiedScan":
       guard let request = IOSUnifiedScanCommand.parse(
         method: call.method, arguments: call.arguments) else {

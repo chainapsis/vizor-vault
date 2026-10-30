@@ -104,10 +104,6 @@ enum IOSVaultAvatar: String, CaseIterable {
   case profile11 = "11", profile12 = "12", profile13 = "13", profile14 = "14", profile15 = "15"
 }
 
-enum IOSVaultHomeImage: String, CaseIterable {
-  case letter, ronin, dragon, warden, seer, camp
-}
-
 /// Display-only metadata. `bindFresh` replaces the vault generation before an
 /// old alias is removed, so interrupted cleanup cannot attach it to a new vault.
 final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTimeAddressVerificationPreferenceStoring {
@@ -119,7 +115,6 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
   private var identityURL: URL { directory.appendingPathComponent("identity.v1") }
   private var aliasURL: URL { directory.appendingPathComponent("account-name.v1") }
   private var avatarURL: URL { directory.appendingPathComponent("account-avatar") }
-  private var homeImageURL: URL { directory.appendingPathComponent("home-image") }
   private var setupURL: URL { directory.appendingPathComponent("setup-metadata.v1") }
   private var qrAutoCloseURL: URL { directory.appendingPathComponent("qr-auto-close.v1") }
   private var oneTimeAddressVerificationURL: URL {
@@ -200,7 +195,6 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
     try write(identityURL, bytes: IdentityCodec.encode(identity))
     try? removeItem(aliasURL)
     try? removeItem(avatarURL)
-    try? removeItem(homeImageURL)
     try? removeItem(setupURL)
     if let setup { try write(setupURL, bytes: SetupCodec.encode(identity, metadata: setup)) }
     try syncDirectory()
@@ -263,25 +257,6 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
     return value
   }
 
-  func readHomeImage(identity: IOSVaultPresentationIdentity) throws -> IOSVaultHomeImage {
-    try validateDirectoryForQrPreference()
-    try requireCurrent(identity)
-    guard let bytes = try read(homeImageURL, maximum: HomeImageCodec.maximumBytes) else { return .letter }
-    return try HomeImageCodec.decode(bytes, identity: identity)
-  }
-
-  func writeHomeImage(identity: IOSVaultPresentationIdentity, value: IOSVaultHomeImage) throws -> IOSVaultHomeImage {
-    try validateDirectoryForQrPreference()
-    try requireCurrent(identity)
-    var info = stat()
-    if lstat(homeImageURL.path, &info) == 0 {
-      guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-            info.st_nlink == 1, info.st_mode & 0o077 == 0 else { throw IOSPresentationFailure.storage }
-    } else if errno != ENOENT { throw IOSPresentationFailure.storage }
-    try write(homeImageURL, bytes: HomeImageCodec.encode(identity, image: value))
-    return value
-  }
-
   func readSetup(identity: IOSVaultPresentationIdentity) throws -> IOSVaultSetupMetadata? {
     try requireCurrent(identity)
     guard let bytes = try read(setupURL, maximum: SetupCodec.bytes) else { return nil }
@@ -335,7 +310,6 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
     if FileManager.default.fileExists(atPath: identityURL.path) { try removeItem(identityURL) }
     if FileManager.default.fileExists(atPath: aliasURL.path) { try removeItem(aliasURL) }
     try? removeItem(avatarURL)
-    try? removeItem(homeImageURL)
     if FileManager.default.fileExists(atPath: setupURL.path) { try? removeItem(setupURL) }
     if FileManager.default.fileExists(atPath: directory.path) { try syncDirectory() }
   }
@@ -515,22 +489,6 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
             let raw = String(data: identifier, encoding: .ascii) else { throw IOSPresentationFailure.storage }
       guard data.subdata(in: 8..<40) == identity.generation else { return nil }
       return IOSVaultAvatar(rawValue: raw)
-    }
-  }
-
-  private enum HomeImageCodec {
-    static let magic = Data("VZHOMER1".utf8)
-    static let minimumBytes = 8 + 32 + 4 + 32, maximumBytes = 8 + 32 + 6 + 32
-    static func encode(_ identity: IOSVaultPresentationIdentity, image: IOSVaultHomeImage) -> Data {
-      var body = magic + identity.generation + Data(image.rawValue.utf8)
-      body += Data(SHA256.hash(data: body)); return body
-    }
-    static func decode(_ data: Data, identity: IOSVaultPresentationIdentity) throws -> IOSVaultHomeImage {
-      guard (minimumBytes...maximumBytes).contains(data.count), data.prefix(8) == magic,
-            Data(SHA256.hash(data: data.prefix(data.count - 32))) == data.suffix(32),
-            let raw = String(data: data.subdata(in: 40..<(data.count - 32)), encoding: .ascii),
-            let image = IOSVaultHomeImage(rawValue: raw) else { throw IOSPresentationFailure.storage }
-      return data.subdata(in: 8..<40) == identity.generation ? image : .letter
     }
   }
 
@@ -769,11 +727,6 @@ enum IOSPresentationRequest {
           isVersionOne(source["version"]), let raw = source["avatar"] as? String else { return nil }
     return IOSVaultAvatar(rawValue: raw)
   }
-  static func homeImageWrite(_ value: Any?) -> IOSVaultHomeImage? {
-    guard let source = value as? [String: Any], Set(source.keys) == ["version", "homeImage"],
-          isVersionOne(source["version"]), let raw = source["homeImage"] as? String else { return nil }
-    return IOSVaultHomeImage(rawValue: raw)
-  }
   static func beginQR(_ value: Any?) -> (String, Bool)? {
     guard let source = value as? [String: Any], Set(source.keys) == ["version", "id", "boostBrightness"],
           isVersionOne(source["version"]),
@@ -868,6 +821,69 @@ final class IOSAppAppearanceStore {
 }
 
 
+/// App-wide artwork shares Theme's defaults domain, not a vault identity.
+enum IOSAppHomeImage: String, CaseIterable {
+  case letter, ronin, dragon, warden, seer, camp
+}
+
+enum IOSAppHomeImageCommand: Equatable {
+  case read
+  case write(IOSAppHomeImage)
+
+  static func parse(method: String, arguments: Any?) -> IOSAppHomeImageCommand? {
+    guard let map = arguments as? [String: Any],
+          let version = map["version"] as? NSNumber,
+          CFGetTypeID(version) != CFBooleanGetTypeID(),
+          !CFNumberIsFloatType(version), version.int64Value == 1 else { return nil }
+    switch method {
+    case "vaultHomeImageRead":
+      return Set(map.keys) == ["version"] ? .read : nil
+    case "vaultHomeImageWrite":
+      guard Set(map.keys) == ["version", "homeImage"],
+            let raw = map["homeImage"] as? String,
+            let image = IOSAppHomeImage(rawValue: raw) else { return nil }
+      return .write(image)
+    default: return nil
+    }
+  }
+
+  func apply(to store: IOSAppHomeImageStore) throws -> [String: Any] {
+    let image: IOSAppHomeImage
+    switch self {
+    case .read: image = try store.read()
+    case .write(let requested): image = try store.write(requested)
+    }
+    return ["version": 1, "homeImage": image.rawValue]
+  }
+}
+
+final class IOSAppHomeImageStore {
+  static let shared = IOSAppHomeImageStore(defaults: .standard)
+  static let key = "vault_ui_home_art"
+  private let defaults: UserDefaults
+
+  init(defaults: UserDefaults) { self.defaults = defaults }
+
+  func read() throws -> IOSAppHomeImage {
+    guard let value = defaults.object(forKey: Self.key) else { return .letter }
+    guard let raw = value as? String, let image = IOSAppHomeImage(rawValue: raw) else {
+      throw IOSPresentationFailure.storage
+    }
+    return image
+  }
+
+  func write(_ image: IOSAppHomeImage) throws -> IOSAppHomeImage {
+    defaults.set(image.rawValue, forKey: Self.key)
+    // Read the actual value: the absent-record default must never ACK a
+    // dropped first write of letter.
+    guard defaults.object(forKey: Self.key) as? String == image.rawValue else {
+      throw IOSPresentationFailure.storage
+    }
+    return image
+  }
+}
+
+
 struct IOSAvatarContext: Equatable {
   enum Kind: Equatable { case base, hidden }
   let network: IOSVaultNetwork
@@ -880,9 +896,6 @@ struct IOSAvatarContext: Equatable {
 /// Bounded display metadata; hidden reads never obtain the base store or inventory.
 final class IOSVaultAvatarChannel {
   typealias Completion = (Result<[String: Any], IOSPresentationFailure>) -> Void
-  private enum ImageValue {
-    case avatar(IOSVaultAvatar?), homeImage(IOSVaultHomeImage)
-  }
   private let capture: () -> IOSAvatarContext?
   private let admission: IOSRustAdmission
   private let gate: IOSVaultStorageGate
@@ -902,12 +915,10 @@ final class IOSVaultAvatarChannel {
 
   @discardableResult
   func handle(method: String, arguments: Any?, completion: @escaping Completion) -> Bool {
-    guard ["vaultAvatarRead", "vaultAvatarWrite", "vaultHomeImageRead", "vaultHomeImageWrite"].contains(method) else { return false }
-    let homeImage = method == "vaultHomeImageRead" || method == "vaultHomeImageWrite"
-    let writing = method == "vaultAvatarWrite" || method == "vaultHomeImageWrite"
-    let requested = writing && !homeImage ? IOSPresentationRequest.avatarWrite(arguments) : nil
-    let requestedHome = writing && homeImage ? IOSPresentationRequest.homeImageWrite(arguments) : nil
-    guard writing ? (homeImage ? requestedHome != nil : requested != nil) : IOSPresentationRequest.read(arguments) else {
+    guard method == "vaultAvatarRead" || method == "vaultAvatarWrite" else { return false }
+    let writing = method == "vaultAvatarWrite"
+    let requested = writing ? IOSPresentationRequest.avatarWrite(arguments) : nil
+    guard writing ? requested != nil : IOSPresentationRequest.read(arguments) else {
       completion(.failure(.invalid)); return true
     }
     do {
@@ -920,7 +931,7 @@ final class IOSVaultAvatarChannel {
       if context.kind == .hidden {
         defer { observation.close() }
         if writing { completion(.failure(.unavailable)) }
-        else { completion(.success(reply(context, image: homeImage ? .homeImage(.letter) : .avatar(nil)))) }
+        else { completion(.success(reply(context, avatar: nil))) }
         return true
       }
       let selectedStore: IOSVaultPresentationStore
@@ -937,32 +948,23 @@ final class IOSVaultAvatarChannel {
           defer { observation.close() }
           do {
             guard current(), locked else { completion(.failure(.unavailable)); return }
-            let value: Result<(ImageValue, Data), Error>? = self.admission.dispatch(context.admission) {
+            let value: Result<(IOSVaultAvatar?, Data), Error>? = self.admission.dispatch(context.admission) {
               Result {
                 let identity = try selectedStore.avatarIdentity()
                 guard identity?.generation == generation else { throw IOSPresentationFailure.unavailable }
                 let bound = try identity ?? selectedStore.bootstrapExisting()
-                let image: ImageValue
-                if homeImage {
-                  let selected: IOSVaultHomeImage
-                  if let requestedHome { selected = try selectedStore.writeHomeImage(identity: bound, value: requestedHome) }
-                  else { selected = try selectedStore.readHomeImage(identity: bound) }
-                  image = .homeImage(selected)
-                } else {
-                  let avatar: IOSVaultAvatar?
-                  if let requested { avatar = try selectedStore.writeAvatar(identity: bound, value: requested) }
-                  else { avatar = try selectedStore.readAvatar(identity: bound) }
-                  image = .avatar(avatar)
-                }
-                return (image, bound.generation)
+                let avatar: IOSVaultAvatar?
+                if let requested { avatar = try selectedStore.writeAvatar(identity: bound, value: requested) }
+                else { avatar = try selectedStore.readAvatar(identity: bound) }
+                return (avatar, bound.generation)
               }
             }
             guard let value else { completion(.failure(.unavailable)); return }
-            let (image, boundGeneration) = try value.get()
+            let (avatar, boundGeneration) = try value.get()
             guard current(), try selectedStore.avatarIdentity()?.generation == boundGeneration else {
               completion(.failure(.unavailable)); return
             }
-            completion(.success(self.reply(context, image: image)))
+            completion(.success(self.reply(context, avatar: avatar)))
           } catch let failure as IOSPresentationFailure { completion(.failure(failure)) }
           catch { completion(.failure(.storage)) }
         }
@@ -971,12 +973,7 @@ final class IOSVaultAvatarChannel {
     return true
   }
 
-  private func reply(_ context: IOSAvatarContext, image: ImageValue) -> [String: Any] {
-    let field: String, value: Any
-    switch image {
-    case .avatar(let avatar): field = "avatar"; value = avatar?.rawValue ?? NSNull()
-    case .homeImage(let homeImage): field = "homeImage"; value = homeImage.rawValue
-    }
-    return ["version": 1, "network": context.network == .mainnet ? 0 : 1, field: value]
+  private func reply(_ context: IOSAvatarContext, avatar: IOSVaultAvatar?) -> [String: Any] {
+    ["version": 1, "network": context.network == .mainnet ? 0 : 1, "avatar": avatar?.rawValue ?? NSNull()]
   }
 }
