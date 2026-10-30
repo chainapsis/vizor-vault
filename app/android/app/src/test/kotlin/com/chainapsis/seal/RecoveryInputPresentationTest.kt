@@ -112,7 +112,7 @@ class RecoveryInputPresentationTest {
             assertSame(scroll.parent, header.parent)
             assertTrue(header.bottom <= scroll.top)
             assertTrue(cancel.left >= header.width / 2)
-            assertTrue(cancel.height >= 48)
+            assertEquals(44, cancel.height)
             assertSame(scroll.parent, dock.parent)
             assertFalse(descendants(scroll).contains(submit))
             assertFalse(descendants(scroll).contains(cancel))
@@ -426,6 +426,13 @@ class RecoveryInputPresentationTest {
                 assertTrue("Save wallet" in labels)
                 assertFalse("Confirm backup" in labels)
                 assertTrue("Protect your vault on this device to finish setup. Keep your written backup somewhere safe." in labels)
+                settle(overlay)
+                val mark = descendants(overlay).filterIsInstance<ImageView>().single { it !is ImageButton }
+                assertEquals(64, mark.width)
+                assertEquals(64, mark.height)
+                assertNotNull(mark.background)
+                assertEquals(18, mark.paddingLeft)
+                assertEquals(Color.parseColor("#007F49"), (mark.drawable as android.graphics.drawable.ShapeDrawable).paint.color)
                 return
             }
             assertNoInputTimer(overlay)
@@ -434,8 +441,15 @@ class RecoveryInputPresentationTest {
                 .single { it.text.contains(sharingWarning) }
             val grid = descendants(overlay).filterIsInstance<NativeSecretWordGrid>().single()
             val parent = grid.parent as ViewGroup
-            assertSame(parent, warning.parent)
-            assertTrue(parent.indexOfChild(warning) < parent.indexOfChild(grid))
+            val warningBlock = if (mode == AndroidRecoverySession.Mode.CREATE) warning.parent as ViewGroup else warning
+            assertSame(parent, warningBlock.parent)
+            assertTrue(parent.indexOfChild(warningBlock) < parent.indexOfChild(grid))
+            if (mode == AndroidRecoverySession.Mode.CREATE) {
+                val icon = descendants(warningBlock).filterIsInstance<ImageView>().single()
+                assertNotNull(icon.drawable)
+                assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, icon.importantForAccessibility)
+                assertEquals(14f, warning.textSize)
+            }
             assertEquals(0, labels.count {
                 it == activity.getString(R.string.native_phrase_expiry)
             })
@@ -560,6 +574,24 @@ class RecoveryInputPresentationTest {
             assertEquals(0, native.restores)
             assertEquals(if (confirming) AndroidRecoverySession.Phase.CONFIRMING else AndroidRecoverySession.Phase.ENTERING,
                 session.phase)
+            if (!confirming) {
+                descendants(overlay).filterIsInstance<NativeSecretWordCell>().first().performClick()
+                val edit = descendants(overlay).filterIsInstance<EditText>().single()
+                edit.setText("aa")
+                layout()
+                val keep = overlay.findViewById<Button>(R.id.vault_native_recovery_keep_word)
+                val suggestion = overlay.findViewById<Button>(R.id.vault_native_recovery_suggestion_0)
+                assertTrue(keep.isShown)
+                assertEquals(suggestion.height, keep.height)
+                assertSame(keep.parent, suggestion.parent)
+                val surface = ((keep.background as android.graphics.drawable.RippleDrawable).getDrawable(0)
+                    as android.graphics.drawable.StateListDrawable).current as android.graphics.drawable.GradientDrawable
+                assertEquals(Color.parseColor(if (displayedDark) "#232828" else "#FFFFFF"), surface.color!!.defaultColor)
+                keep.performClick()
+                assertEquals(1, session.selectedCount)
+                assertEquals(0, session.wordIndex(0))
+                assertNull(session.editingPosition)
+            }
         } finally {
             overlay.close()
             activityController.pause().stop().destroy()

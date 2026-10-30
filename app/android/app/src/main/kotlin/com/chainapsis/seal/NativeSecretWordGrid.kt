@@ -133,13 +133,13 @@ internal fun nativeSecretWordClose(context: Context, label: String, ground: Int,
         contentDescription = label
         isSaveEnabled = false
         filterTouchesWhenObscured = true
-        setPadding(dp(12), dp(12), dp(12), dp(12))
+        setPadding(dp(11), dp(11), dp(11), dp(11))
         backgroundTintList = null; imageTintList = null
-        background = nativeRecoveryControl(ground, ink, dp(NativeUiRadii.PILL).toFloat(), dp(2))
+        background = nativeRecoveryControl(android.graphics.Color.TRANSPARENT, ink, dp(NativeUiRadii.PILL).toFloat(), dp(2))
         setImageDrawable(android.graphics.drawable.ShapeDrawable(
             android.graphics.drawable.shapes.PathShape(cross, 24f, 24f)).apply {
-            intrinsicWidth = dp(24); intrinsicHeight = dp(24)
-            paint.color = ink; paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f
+            intrinsicWidth = dp(22); intrinsicHeight = dp(22)
+            paint.color = ink; paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.8f
             paint.strokeCap = Paint.Cap.ROUND
         })
         setOnClickListener { close() }

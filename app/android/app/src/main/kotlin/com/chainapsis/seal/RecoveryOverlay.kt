@@ -166,7 +166,7 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun renderDiceBase() {
-        revealHeading = addTaskHeading(resources.getString(R.string.native_recovery_dice_base_title))
+        revealHeading = addTaskHeading(resources.getString(R.string.native_recovery_dice_base_title), bodyTitle = true)
         column.addView(text(
             resources.getString(R.string.native_recovery_dice_base_body),
             16f, regular, body, 12,
@@ -187,7 +187,7 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun renderDiceEntry() {
-        revealHeading = addTaskHeading(resources.getString(R.string.native_recovery_dice_title))
+        revealHeading = addTaskHeading(resources.getString(R.string.native_recovery_dice_title), bodyTitle = true)
         column.addView(text(
             resources.getString(R.string.native_recovery_dice_body),
             16f, regular, body, 12,
@@ -299,8 +299,15 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun renderReveal() {
-        revealHeading = addTaskHeading(resources.getString(R.string.native_recovery_write_title))
-        column.addView(text(resources.getString(R.string.native_recovery_write_body), 16f, regular, body, 12))
+        revealHeading = addTaskHeading(resources.getString(R.string.native_recovery_write_title), bodyTitle = true)
+        val warning = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), 0, dp(4), 0)
+            addView(nativeVizorGlyph(context, NativeVizorGlyph.WARNING, style.warning),
+                LinearLayout.LayoutParams(dp(18), dp(18)).apply { topMargin = dp(1); marginEnd = dp(10) })
+            addView(text(resources.getString(R.string.native_recovery_write_body), 14f, medium, heading, 0),
+                LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }
+        column.addView(warning, rowParams(16))
         column.addView(NativeSecretWordGrid(activity, List(24) { WordView(it) }), rowParams(16))
         pinPrimary(button(resources.getString(R.string.native_recovery_write_done), true) {
             mutate {
@@ -347,7 +354,7 @@ internal class AndroidRecoveryOverlay(
             selectedWords = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             column
         } else {
-            addTaskHeading(resources.getString(R.string.native_recovery_confirm_title))
+            addTaskHeading(resources.getString(R.string.native_recovery_confirm_title), bodyTitle = true)
             column.addView(text(resources.getString(R.string.native_recovery_confirm_body), 16f, regular, body, 12))
             selectedWords = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             column
@@ -430,9 +437,12 @@ internal class AndroidRecoveryOverlay(
                         resources.nativeFormat(R.string.native_recovery_word_kept, position + 1),
                     )
                 }
-            }.apply { id = R.id.vault_native_recovery_keep_word }.also {
+            }.apply {
+                id = R.id.vault_native_recovery_keep_word
+                background = nativeRecoveryControl(base, heading, dp(10).toFloat(), dp(2), outline = heading)
+            }.also {
                 it.visibility = if (editing) View.VISIBLE else View.GONE
-                matches?.addView(it)
+                matches?.addView(it, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
             }
         }
         if (!restoring) {
@@ -641,7 +651,7 @@ internal class AndroidRecoveryOverlay(
                 resources.nativeFormat(R.string.native_recovery_word_suggestion_number, ordinal + 1)
             }
             matches?.addView(suggestion, LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT,
             ).apply { marginEnd = dp(8) })
         }
         selectedWords?.removeAllViews()
@@ -805,11 +815,16 @@ internal class AndroidRecoveryOverlay(
         }
     }
 
-    private fun addTaskHeading(value: String): TextView {
-        val label = heading(value).apply { id = R.id.vault_native_recovery_title }
+    private fun addTaskHeading(value: String, bodyTitle: Boolean = false): TextView {
+        val label = if (bodyTitle) NativeVizorTitle(context, 28f).apply {
+            text = value; typeface = style.title; setTextColor(heading)
+            isSaveEnabled = false; isAccessibilityHeading = true; gravity = Gravity.START
+            setPadding(dp(4), 0, dp(4), 0)
+        } else heading(value)
+        label.id = R.id.vault_native_recovery_title
         // Keep cancellation reachable while large text and the IME share a short screen.
         // The public title scrolls with the form instead of consuming its viewport.
-        if (resources.configuration.fontScale >= 1.3f) {
+        if (bodyTitle || resources.configuration.fontScale >= 1.3f) {
             mountHeader(null)
             column.addView(label, rowParams(0))
         } else mountHeader(label)

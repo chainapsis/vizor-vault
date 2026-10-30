@@ -85,7 +85,7 @@ internal fun nativeVizorGlyph(context: Context, kind: NativeVizorGlyph, ink: Int
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL; setColor(style.base); setStroke(dp(1), style.raised)
             }
-            setPadding(dp(20), dp(20), dp(20), dp(20))
+            setPadding(dp(18), dp(18), dp(18), dp(18))
         }
     }
 }
@@ -98,9 +98,9 @@ internal class NativeVizorHeader(context: Context, title: View?, close: View) : 
         minimumHeight = dp(56)
         title?.let {
             addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER).apply { marginStart = dp(48); marginEnd = dp(48) })
+                Gravity.CENTER).apply { marginStart = dp(44); marginEnd = dp(44) })
         }
-        addView(close, LayoutParams(dp(48), dp(48), Gravity.END or Gravity.TOP))
+        addView(close, LayoutParams(dp(44), dp(44), Gravity.END or Gravity.TOP))
     }
 }
 
@@ -109,6 +109,8 @@ internal class NativeVizorTitle(context: Context, private val nominalSp: Float) 
     init {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, nominalSp)
         fontFeatureSettings = "lnum"
+        letterSpacing = -0.4f / nominalSp
+        includeFontPadding = false
         hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
     }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
