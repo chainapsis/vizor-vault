@@ -14,6 +14,8 @@ import 'package:vault/data/review.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/slide_to_approve.dart';
 import 'package:vault/ui/spend_review_body.dart';
+import 'package:vault/ui/spend_review_details.dart';
+import 'package:vault/ui/passphrase_wallet_badge.dart';
 import 'package:vault/ui/verified_value_flow.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -64,6 +66,69 @@ Widget frame(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  for (final view in [
+    (size: const Size(390, 844), scale: 1.0),
+    (size: const Size(320, 740), scale: 2.0),
+  ]) {
+    for (final hidden in [false, true]) {
+      testWidgets(
+        'single details separate signing account and network hidden=$hidden ${view.size}',
+        (t) async {
+          t.view.physicalSize = view.size;
+          t.platformDispatcher.textScaleFactorTestValue = view.scale;
+          addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+          t.view.devicePixelRatio = 1;
+          addTearDown(t.view.reset);
+          final review = spendReviewFixture('ordinary');
+          await t.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 36),
+                  child: SpendReviewDetails(
+                    review: review,
+                    outputs: verifiedSpendOutputs(
+                      review,
+                      AccountDisplayName.defaultAccount0,
+                    ),
+                    singleSendAccountLabel: 'My offline account',
+                    isPassphraseWallet: hidden,
+                  ),
+                ),
+              ),
+            ),
+          );
+          expect(
+            find.text(hidden ? ModelCopy.account0 : 'My offline account'),
+            findsOneWidget,
+          );
+          if (hidden) expect(find.text('My offline account'), findsNothing);
+          expect(find.text('My offline account · Zcash testnet'), findsNothing);
+          expect(find.text(ScreenCopy.networkLabel), findsOneWidget);
+          expect(
+            find.text(
+              review.network == SpendNetwork.mainnet
+                  ? ScreenCopy.zcashMainnet
+                  : ScreenCopy.zcashTestnet,
+            ),
+            findsOneWidget,
+          );
+          expect(
+            t.getRect(find.text(ScreenCopy.networkLabel)).top,
+            greaterThan(t.getRect(find.text(ScreenCopy.signingWith)).top),
+          );
+          expect(
+            find.byType(PassphraseWalletBadge),
+            hidden ? findsOneWidget : findsNothing,
+          );
+          expect(find.text(ScreenCopy.intentTotal), findsOneWidget);
+          expect(t.takeException(), isNull);
+        },
+      );
+    }
+  }
+
   testWidgets(
     'actual mixed producer fixture renders every source with exact amounts',
     (tester) async {
@@ -328,7 +393,7 @@ void main() {
       if (scenario == 'empty-memo') {
         expect(find.text('Empty memo'), findsOneWidget);
       }
-      expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
+      expect(find.text(ScreenCopy.intentTotal), findsOneWidget);
       expect(find.text('Network fee'), findsOneWidget);
       for (final payment in review.payments) {
         expect(
@@ -510,7 +575,7 @@ void main() {
         await tester.pumpWidget(frame(review, brightness: viewport.brightness));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.textContaining('Total leaving'), findsOneWidget);
+        expect(find.text(ScreenCopy.intentTotal), findsOneWidget);
         for (final (index, output) in review.payments.indexed) {
           expect(
             find.descendant(
@@ -543,7 +608,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('Total leaving'), findsOneWidget);
+      expect(find.text(ScreenCopy.intentTotal), findsOneWidget);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,

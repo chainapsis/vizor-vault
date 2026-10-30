@@ -71,7 +71,7 @@ void main() {
         rect.bottom,
         view.size.height - 16 - (view.keyboard > 0 ? view.keyboard : 34),
       );
-      expect(rect.height, lessThanOrEqualTo(view.size.height * .85));
+      expect(rect.top, greaterThanOrEqualTo(47 + 72));
       expect(
         t.widget<BottomSheet>(find.byType(BottomSheet)).showDragHandle,
         isFalse,
@@ -86,7 +86,7 @@ void main() {
       final close = vaultControl(VaultSemanticIds.actionClose);
       final closeRect = t.getRect(close);
       expect(closeRect.top, rect.top + 15.5);
-      expect(closeRect.right, rect.right - 16);
+      expect(closeRect.right, rect.right - 20);
       expect(closeRect.size, const Size.square(32));
       final topFade = find.byKey(const ValueKey('scroll-top-fade'));
       final bottomFade = find.byKey(const ValueKey('scroll-bottom-fade'));
@@ -109,6 +109,56 @@ void main() {
       expect(result, isNull); // Closing the prompt keeps the current flow.
       expect(t.takeException(), isNull);
     });
+  }
+
+  for (final brightness in Brightness.values) {
+    for (final view in [
+      (size: const Size(390, 844), scale: 1.0),
+      (size: const Size(320, 740), scale: 2.0),
+    ]) {
+      testWidgets(
+        'short sheet fits its content ${view.size}/${view.scale}/$brightness',
+        (t) async {
+          t.view.physicalSize = view.size;
+          t.view.devicePixelRatio = 1;
+          t.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+          t.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+          t.platformDispatcher.textScaleFactorTestValue = view.scale;
+          addTearDown(t.view.reset);
+          addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+          await t.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(brightness),
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => showHazeDetailsSheet<void>(
+                      context,
+                      title: 'Details',
+                      child: const Text(
+                        'Short public detail',
+                        key: ValueKey('short-detail'),
+                      ),
+                    ),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await t.tap(find.text('Open'));
+          await t.pumpAndSettle();
+          final floating = t.getRect(find.byType(HazeFloatingSheet));
+          final content = t.getRect(find.byKey(const ValueKey('short-detail')));
+          expect(floating.height, lessThan(view.size.height - 47 - 72));
+          expect(content.left, 16 + 20);
+          expect(content.right, lessThanOrEqualTo(view.size.width - 16 - 20));
+          final scroll = t.state<ScrollableState>(find.byType(Scrollable));
+          expect(scroll.position.maxScrollExtent, 0);
+          expect(t.takeException(), isNull);
+        },
+      );
+    }
   }
 
   testWidgets('reduced motion opens the same sheet without an animation', (

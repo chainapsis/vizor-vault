@@ -98,7 +98,7 @@ void main() {
           expect(tester.takeException(), isNull);
           expect(find.text('3 transactions'), findsOneWidget);
           expect(find.text('Network fee'), findsOneWidget);
-          expect(find.text('Total leaving Account\u00a00'), findsOneWidget);
+          expect(find.text('Total'), findsOneWidget);
           final headline = find.byType(ReviewActionAmount);
           expect(headline, findsOneWidget);
           expect(

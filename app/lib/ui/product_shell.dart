@@ -1468,6 +1468,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _qrAutoCloseSetting(BuildContext context) => Stack(
+    clipBehavior: Clip.none,
     children: [
       _qrAutoCloseControl(context),
       if (controller.qrAutoClose.changing)
@@ -1487,6 +1488,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   );
 
   Widget _oneTimeAddressVerificationSetting(BuildContext context) => Stack(
+    clipBehavior: Clip.none,
     children: [
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.settingsOneTimeAddressVerification,
@@ -1549,19 +1551,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
       enabled: onChanged != null,
       onTap: onChanged == null ? null : () => onChanged(!value),
       child: ExcludeSemantics(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(title),
-              const SizedBox(height: 8),
-              const Text(description),
-              Align(
-                alignment: Alignment.centerRight,
-                child: HazeSettingsToggle(value: value, onChanged: onChanged),
+        child: HazeSettingsPressSurface(
+          builder: (context, inset) => Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onChanged == null ? null : () => onChanged(!value),
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: inset, vertical: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(title),
+                    const SizedBox(height: 8),
+                    const Text(description),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: HazeSettingsToggle(
+                        value: value,
+                        onChanged: onChanged,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1631,47 +1645,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
     String? title,
     List<Widget> rows, {
     Widget? titleTrailing,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 20),
-    child: Theme(
-      data: Theme.of(context).copyWith(
-        textTheme: Theme.of(context).textTheme.copyWith(
-          bodyMedium: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(fontSize: 16, height: 22 / 16),
+  }) => HazeSettingsPressScope(
+    child: Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          textTheme: Theme.of(context).textTheme.copyWith(
+            bodyMedium: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(fontSize: 16, height: 22 / 16),
+          ),
         ),
-      ),
-      child: HazeSurface(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (title != null) ...[
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: titleTrailing == null
-                    ? Text(
-                        title,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: context.secondaryText),
-                      )
-                    : Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            title,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: context.secondaryText),
-                          ),
-                          titleTrailing,
-                        ],
-                      ),
-              ),
-              const SizedBox(height: 4),
+        child: HazeSurface(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (title != null) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: titleTrailing == null
+                      ? Text(
+                          title,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: context.secondaryText),
+                        )
+                      : Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              title,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: context.secondaryText),
+                            ),
+                            titleTrailing,
+                          ],
+                        ),
+                ),
+                const SizedBox(height: 4),
+              ],
+              ...rows,
             ],
-            ...rows,
-          ],
+          ),
         ),
       ),
     ),

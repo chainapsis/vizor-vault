@@ -47,13 +47,13 @@ abstract final class HazeSheetTokens {
   static const radius = 32.0;
   static const top = 32.0;
   static const bottom = 24.0;
-  static const side = 16.0;
+  static const side = 20.0;
   static const titleGap = 16.0;
   static const titleClearance = 40.0;
   static const closeTop = 15.5;
   static const closeSize = 32.0;
   static const closeGlyph = 20.0;
-  static const heightFraction = .85;
+  static const topClearance = 72.0;
   static const avatarSize = 52.0;
   static const inputRadius = 12.0;
   static const inputHeight = 52.0;

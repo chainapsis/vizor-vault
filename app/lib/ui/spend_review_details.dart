@@ -20,11 +20,13 @@ class SpendReviewDetails extends StatelessWidget {
     required this.outputs,
     this.outputIndexOffset = 0,
     this.singleSendAccountLabel,
+    this.isPassphraseWallet = false,
   });
   final SpendReview review;
   final List<VerifiedValueOutput> outputs;
   final int outputIndexOffset;
   final String? singleSendAccountLabel;
+  final bool isPassphraseWallet;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +45,7 @@ class SpendReviewDetails extends StatelessWidget {
             review: review,
             outputs: outputs,
             accountLabel: accountLabel,
+            isPassphraseWallet: isPassphraseWallet,
             outputIndexOffset: outputIndexOffset,
           ),
         ],
@@ -804,12 +807,14 @@ class _SingleSendSummary extends StatelessWidget {
     required this.review,
     required this.outputs,
     required this.accountLabel,
+    required this.isPassphraseWallet,
     required this.outputIndexOffset,
   });
 
   final SpendReview review;
   final List<VerifiedValueOutput> outputs;
   final String accountLabel;
+  final bool isPassphraseWallet;
   final int outputIndexOffset;
 
   @override
@@ -843,14 +848,19 @@ class _SingleSendSummary extends StatelessWidget {
             key: const ValueKey('verified-value-source'),
             identifier: VaultSemanticIds.reviewSource,
             container: true,
-            child: _summaryTextRow(
-              context,
-              ScreenCopy.signingWith,
-              ScreenCopy.accountAndNetwork(
-                accountLabel,
-                _network(review.network),
+            child: _SummaryRow(
+              label: ScreenCopy.signingWith,
+              flexibleValue: true,
+              value: ReviewSigningAccountValue(
+                accountLabel: accountLabel,
+                isPassphraseWallet: isPassphraseWallet,
               ),
             ),
+          ),
+          _summaryTextRow(
+            context,
+            ScreenCopy.networkLabel,
+            _network(review.network),
           ),
           _summaryAmountRow(
             context,
@@ -860,7 +870,7 @@ class _SingleSendSummary extends StatelessWidget {
           _summaryAmountRow(context, ScreenCopy.networkFee, review.feeZat),
           _summaryAmountRow(
             context,
-            ScreenCopy.totalLeaving(accountLabel),
+            ScreenCopy.intentTotal,
             review.externalDebitZat,
             strong: true,
             semanticsIdentifier: VaultSemanticIds.reviewTotalDebit,
@@ -932,6 +942,7 @@ class _SummaryRow extends StatelessWidget {
     required this.value,
     this.strong = false,
     this.divider = true,
+    this.flexibleValue = false,
     this.semanticsIdentifier,
   });
 
@@ -939,6 +950,7 @@ class _SummaryRow extends StatelessWidget {
   final Widget value;
   final bool strong;
   final bool divider;
+  final bool flexibleValue;
   final String? semanticsIdentifier;
 
   @override
@@ -982,7 +994,7 @@ class _SummaryRow extends StatelessWidget {
                   children: [
                     Expanded(child: labelWidget),
                     const SizedBox(width: HazeSpacing.sm),
-                    value,
+                    if (flexibleValue) Flexible(child: value) else value,
                   ],
                 ),
         ),

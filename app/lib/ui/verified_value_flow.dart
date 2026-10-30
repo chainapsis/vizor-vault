@@ -111,12 +111,14 @@ class VerifiedValueFlow extends StatelessWidget {
     this.detailsContent,
     this.detailsSemanticsIdentifier,
     this.compact = false,
+    this.showAccountName = true,
   });
   final VerifiedValueFlowFacts facts;
   final Widget? supportDetails;
   final Widget? detailsContent;
   final String? detailsSemanticsIdentifier;
   final bool compact;
+  final bool showAccountName;
 
   @override
   Widget build(BuildContext context) {
@@ -212,7 +214,9 @@ class VerifiedValueFlow extends StatelessWidget {
             identifier: VaultSemanticIds.reviewSource,
             container: true,
             label: ScreenCopy.sourceSemantics(
-              facts.source.accountLabel,
+              showAccountName
+                  ? facts.source.accountLabel
+                  : ScreenCopy.accountLabel,
               facts.source.amountLabel,
               formatZat(facts.source.selectedInputZat),
               facts.source.poolLabel,
@@ -220,7 +224,9 @@ class VerifiedValueFlow extends StatelessWidget {
             ),
             child: ReviewRoute(
               compact: compact,
-              source: facts.source.accountLabel,
+              source: showAccountName
+                  ? facts.source.accountLabel
+                  : ScreenCopy.accountLabel,
               sourcePool: facts.source.poolLabel,
               sourceAddressSourceLabel: facts.source.addressSourceLabel,
               sourceCaution: publicSource,
@@ -299,7 +305,7 @@ class VerifiedValueFlow extends StatelessWidget {
           ],
           if (facts.externalDebitZat case final debit?)
             HazeFactRow(
-              label: ScreenCopy.totalLeaving(facts.source.accountLabel),
+              label: ScreenCopy.intentTotal,
               semanticsIdentifier: VaultSemanticIds.reviewTotalDebit,
               valueChild: HazeAmountText(debit, style: HazeType.value),
             ),

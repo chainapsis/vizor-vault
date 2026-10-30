@@ -18,12 +18,14 @@ class TransparentOperationReviewBody extends StatelessWidget {
     super.key,
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
+    this.isPassphraseWallet = false,
     this.showSigningAccount = true,
     this.detailsSemanticsIdentifier,
   });
 
   final TransparentOperationReview review;
   final AccountDisplayName accountName;
+  final bool isPassphraseWallet;
   final bool showSigningAccount;
   final String? detailsSemanticsIdentifier;
 
@@ -106,12 +108,10 @@ class TransparentOperationReviewBody extends StatelessWidget {
           if (showSigningAccount) ...[
             const SizedBox(height: HazeSpacing.lg),
             HazeSurface(
-              child: HazeFactRow(
-                label: ScreenCopy.signingWith,
-                value: ScreenCopy.accountAndNetwork(
-                  accountName.signingLabel,
-                  _networkLabel(review.network),
-                ),
+              child: ReviewSigningAccountFacts(
+                accountLabel: accountName.signingLabel,
+                networkLabel: _networkLabel(review.network),
+                isPassphraseWallet: isPassphraseWallet,
               ),
             ),
             const SizedBox(height: HazeSpacing.lg),

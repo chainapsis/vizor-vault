@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'app_theme.dart';
 import 'design_tokens.dart';
+import 'task_components.dart' show HazeSettingsPressSurface;
 
 /// A committed-value toggle: pending admission disables input, not its paint.
 class HazeSettingsToggle extends StatefulWidget {
@@ -162,23 +163,28 @@ class HazeSettingsToggleTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MergeSemantics(
-    child: ListTile(
-      contentPadding: EdgeInsets.zero,
-      enabled: onChanged != null,
-      internalAddSemanticForOnTap: false,
-      title: title,
-      subtitle: subtitle,
-      titleTextStyle: Theme.of(context).textTheme.bodyLarge?.copyWith(
-        color: Theme.of(context).colorScheme.onSurface,
-        fontSize: 16,
-        height: 22 / 16,
-        fontWeight: FontWeight.w400,
-      ),
-      subtitleTextStyle: Theme.of(context).textTheme.bodyMedium
-          ?.copyWith(color: context.secondaryText),
-      onTap: onChanged == null ? null : () => onChanged!(!value),
-      trailing: ExcludeFocus(
-        child: HazeSettingsToggle(value: value, onChanged: onChanged),
+    child: HazeSettingsPressSurface(
+      builder: (context, inset) => ListTile(
+        contentPadding: EdgeInsets.symmetric(horizontal: inset),
+        shape: inset == 0
+            ? null
+            : RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        enabled: onChanged != null,
+        internalAddSemanticForOnTap: false,
+        title: title,
+        subtitle: subtitle,
+        titleTextStyle: Theme.of(context).textTheme.bodyLarge?.copyWith(
+          color: Theme.of(context).colorScheme.onSurface,
+          fontSize: 16,
+          height: 22 / 16,
+          fontWeight: FontWeight.w400,
+        ),
+        subtitleTextStyle: Theme.of(context).textTheme.bodyMedium
+            ?.copyWith(color: context.secondaryText),
+        onTap: onChanged == null ? null : () => onChanged!(!value),
+        trailing: ExcludeFocus(
+          child: HazeSettingsToggle(value: value, onChanged: onChanged),
+        ),
       ),
     ),
   );

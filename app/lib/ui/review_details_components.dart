@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
+import 'copy/model_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'passphrase_wallet_badge.dart';
 import 'vault_icon.dart';
 
 /// A group inside the existing details sheet, never another review step.
@@ -122,4 +124,59 @@ class ReviewInputAddressBadge extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Public signing context, separated from its transaction network.
+class ReviewSigningAccountFacts extends StatelessWidget {
+  const ReviewSigningAccountFacts({
+    super.key,
+    required this.accountLabel,
+    required this.networkLabel,
+    this.isPassphraseWallet = false,
+  });
+  final String accountLabel, networkLabel;
+  final bool isPassphraseWallet;
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      HazeFactRow(
+        label: ScreenCopy.signingWith,
+        valueChild: ReviewSigningAccountValue(
+          accountLabel: accountLabel,
+          isPassphraseWallet: isPassphraseWallet,
+        ),
+      ),
+      HazeFactRow(label: ScreenCopy.networkLabel, value: networkLabel),
+    ],
+  );
+}
+
+class ReviewSigningAccountValue extends StatelessWidget {
+  const ReviewSigningAccountValue({
+    super.key,
+    required this.accountLabel,
+    this.isPassphraseWallet = false,
+  });
+  final String accountLabel;
+  final bool isPassphraseWallet;
+  @override
+  Widget build(BuildContext context) => Wrap(
+    alignment: WrapAlignment.end,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: HazeSpacing.xs,
+    runSpacing: HazeSpacing.xxs,
+    children: [
+      Text(
+        isPassphraseWallet ? ModelCopy.account0 : accountLabel,
+        textAlign: TextAlign.end,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: Theme.of(context).colorScheme.onSurface,
+          fontSize: 15,
+          height: 22 / 15,
+        ),
+      ),
+      if (isPassphraseWallet) const PassphraseWalletBadge(),
+    ],
+  );
 }

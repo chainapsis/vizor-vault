@@ -8,6 +8,7 @@ import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'review_details_components.dart';
 import 'review_route.dart';
 import 'task_components.dart';
 import 'verified_value_flow.dart';
@@ -18,12 +19,14 @@ class IndependentBatchReviewBody extends StatelessWidget {
     super.key,
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
+    this.isPassphraseWallet = false,
     this.showSigningAccount = true,
     this.detailsSemanticsIdentifier,
   });
 
   final IndependentBatchReview review;
   final AccountDisplayName accountName;
+  final bool isPassphraseWallet;
   final bool showSigningAccount;
   final String? detailsSemanticsIdentifier;
 
@@ -72,7 +75,7 @@ class IndependentBatchReviewBody extends StatelessWidget {
         valueChild: HazeAmountText(review.totalFeeZat, style: HazeType.value),
       ),
       HazeFactRow(
-        label: ScreenCopy.totalLeaving(accountName.signingLabel),
+        label: ScreenCopy.intentTotal,
         valueChild: HazeAmountText(review.totalDebitZat, style: HazeType.value),
       ),
       const SizedBox(height: HazeSpacing.lg),
@@ -84,6 +87,7 @@ class IndependentBatchReviewBody extends StatelessWidget {
         child: IndependentBatchTransactionDetails(
           review: review,
           accountName: accountName,
+          isPassphraseWallet: isPassphraseWallet,
           showSigningAccount: showSigningAccount,
         ),
       ),
@@ -98,11 +102,13 @@ class IndependentBatchTransactionDetails extends StatelessWidget {
     super.key,
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
+    this.isPassphraseWallet = false,
     this.showSigningAccount = false,
   });
 
   final IndependentBatchReview review;
   final AccountDisplayName accountName;
+  final bool isPassphraseWallet;
   final bool showSigningAccount;
 
   @override
@@ -135,12 +141,10 @@ class IndependentBatchTransactionDetails extends StatelessWidget {
       ],
       if (showSigningAccount) ...[
         const SizedBox(height: HazeSpacing.lg),
-        HazeFactRow(
-          label: ScreenCopy.signingWith,
-          value: ScreenCopy.accountAndNetwork(
-            accountName.signingLabel,
-            _networkLabel(review.network),
-          ),
+        ReviewSigningAccountFacts(
+          accountLabel: accountName.signingLabel,
+          networkLabel: _networkLabel(review.network),
+          isPassphraseWallet: isPassphraseWallet,
         ),
       ],
     ],

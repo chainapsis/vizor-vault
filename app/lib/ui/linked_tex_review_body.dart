@@ -18,12 +18,14 @@ class LinkedTexReviewBody extends StatelessWidget {
     super.key,
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
+    this.isPassphraseWallet = false,
     this.showSigningAccount = true,
     this.detailsSemanticsIdentifier,
   });
 
   final LinkedTexReview review;
   final AccountDisplayName accountName;
+  final bool isPassphraseWallet;
   final bool showSigningAccount;
   final String? detailsSemanticsIdentifier;
 
@@ -39,6 +41,7 @@ class LinkedTexReviewBody extends StatelessWidget {
         const Text(ScreenCopy.linkedPaymentSummary),
         const SizedBox(height: 12),
         VerifiedValueFlow(
+          showAccountName: false,
           compact: !showSigningAccount,
           detailsSemanticsIdentifier: detailsSemanticsIdentifier,
           supportDetails: _Section(
@@ -111,9 +114,7 @@ class LinkedTexReviewBody extends StatelessWidget {
                   ownership: VerifiedOutputOwnership.retained,
                   amountZat: review.shieldedChangeZat,
                   poolLabel: ScreenCopy.ironwood,
-                  ownershipNote: ScreenCopy.backToAccountVerified(
-                    accountName.signingLabel,
-                  ),
+                  ownershipNote: ScreenCopy.verifiedByPhone,
                 ),
             ],
             networkFeeZat: review.totalFeeZat,
@@ -123,12 +124,10 @@ class LinkedTexReviewBody extends StatelessWidget {
         if (showSigningAccount) ...[
           const SizedBox(height: HazeSpacing.lg),
           HazeSurface(
-            child: HazeFactRow(
-              label: ScreenCopy.signingWith,
-              value: ScreenCopy.accountAndNetwork(
-                accountName.signingLabel,
-                _networkLabel(review.network),
-              ),
+            child: ReviewSigningAccountFacts(
+              accountLabel: accountName.signingLabel,
+              networkLabel: _networkLabel(review.network),
+              isPassphraseWallet: isPassphraseWallet,
             ),
           ),
           const SizedBox(height: HazeSpacing.lg),

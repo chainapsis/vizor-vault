@@ -7,6 +7,7 @@ import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
 import 'haze_components.dart';
+import 'review_details_components.dart';
 import 'verified_value_flow.dart';
 import 'review_route.dart';
 import 'task_components.dart';
@@ -19,11 +20,13 @@ class SigningRoundReviewBody extends StatelessWidget {
     super.key,
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
+    this.isPassphraseWallet = false,
     this.showSigningAccount = true,
     this.detailsSemanticsIdentifier,
   });
   final NativeSigningRoundReview review;
   final AccountDisplayName accountName;
+  final bool isPassphraseWallet;
   final bool showSigningAccount;
   final String? detailsSemanticsIdentifier;
   @override
@@ -34,6 +37,7 @@ class SigningRoundReviewBody extends StatelessWidget {
         requestIndex: review.roundIndex,
         requestCount: review.roundCount,
         accountName: accountName,
+        isPassphraseWallet: isPassphraseWallet,
         showSigningAccount: showSigningAccount,
         detailsSemanticsIdentifier: detailsSemanticsIdentifier,
       );
@@ -51,6 +55,7 @@ class SigningRoundReviewBody extends StatelessWidget {
           SpendReviewBody(
             review: memberReview,
             accountName: accountName,
+            isPassphraseWallet: isPassphraseWallet,
             showSigningAccount: showSigningAccount,
             actionOverride: multiRoundMove ? ScreenCopy.move : null,
             detailsSemanticsIdentifier: detailsSemanticsIdentifier,
@@ -123,7 +128,7 @@ class SigningRoundReviewBody extends StatelessWidget {
           valueChild: HazeAmountText(review.feeZat, style: HazeType.value),
         ),
         HazeFactRow(
-          label: ScreenCopy.totalLeaving(accountName.signingLabel),
+          label: ScreenCopy.intentTotal,
           valueChild: HazeAmountText(
             review.totalLeavingZat,
             style: HazeType.value,
@@ -204,16 +209,15 @@ class SigningRoundReviewBody extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (showSigningAccount)
-                HazeFactRow(
-                  label: ScreenCopy.signingWith,
-                  value: ScreenCopy.accountAndNetwork(
-                    accountName.signingLabel,
-                    _networkLabel(review.network),
-                  ),
+                ReviewSigningAccountFacts(
+                  accountLabel: accountName.signingLabel,
+                  networkLabel: _networkLabel(review.network),
+                  isPassphraseWallet: isPassphraseWallet,
                 ),
               for (final (index, member) in review.members.indexed) ...[
                 ReviewStepChips(count: review.members.length, ordinal: index),
                 SpendReviewDetails(
+                  isPassphraseWallet: isPassphraseWallet,
                   review: member.review.review,
                   outputIndexOffset: memberOutputOffsets[index],
                   outputs: verifiedSpendOutputs(
@@ -265,12 +269,14 @@ class _VotingRoundReviewBody extends StatelessWidget {
     required this.requestIndex,
     required this.requestCount,
     required this.accountName,
+    this.isPassphraseWallet = false,
     required this.showSigningAccount,
     required this.detailsSemanticsIdentifier,
   });
   final NativeVotingRoundContent review;
   final int requestIndex, requestCount;
   final AccountDisplayName accountName;
+  final bool isPassphraseWallet;
   final bool showSigningAccount;
   final String? detailsSemanticsIdentifier;
   @override
@@ -293,12 +299,10 @@ class _VotingRoundReviewBody extends StatelessWidget {
       const ReviewResultBox(title: ScreenCopy.noFundsSent),
       const SizedBox(height: HazeSpacing.md),
       if (showSigningAccount)
-        HazeFactRow(
-          label: ScreenCopy.signingWith,
-          value: ScreenCopy.accountAndNetwork(
-            accountName.signingLabel,
-            _networkLabel(review.members.first.network),
-          ),
+        ReviewSigningAccountFacts(
+          accountLabel: accountName.signingLabel,
+          networkLabel: _networkLabel(review.members.first.network),
+          isPassphraseWallet: isPassphraseWallet,
         ),
       HazeRequestFactRow(
         label: ScreenCopy.round,
@@ -355,6 +359,7 @@ class SpendReviewBody extends StatelessWidget {
     super.key,
     required this.review,
     this.accountName = AccountDisplayName.defaultAccount0,
+    this.isPassphraseWallet = false,
     this.showValueFlow = true,
     this.showResult = true,
     this.showFee = true,
@@ -366,6 +371,7 @@ class SpendReviewBody extends StatelessWidget {
 
   final SpendReview review;
   final AccountDisplayName accountName;
+  final bool isPassphraseWallet;
   final bool showValueFlow;
   final bool showResult, showFee, showDebit, showSigningAccount;
   final String? actionOverride;
@@ -415,6 +421,7 @@ class SpendReviewBody extends StatelessWidget {
               compact: !showSigningAccount,
               detailsSemanticsIdentifier: detailsSemanticsIdentifier,
               detailsContent: SpendReviewDetails(
+                isPassphraseWallet: isPassphraseWallet,
                 review: review,
                 outputs: verifiedSpendOutputs(review, accountName),
                 singleSendAccountLabel: isSingleSendDetailsReview(review)
@@ -455,12 +462,10 @@ class SpendReviewBody extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  HazeFactRow(
-                    label: ScreenCopy.signingWith,
-                    value: ScreenCopy.accountAndNetwork(
-                      accountName.signingLabel,
-                      _networkLabel(review.network),
-                    ),
+                  ReviewSigningAccountFacts(
+                    accountLabel: accountName.signingLabel,
+                    networkLabel: _networkLabel(review.network),
+                    isPassphraseWallet: isPassphraseWallet,
                   ),
                 ],
               ),

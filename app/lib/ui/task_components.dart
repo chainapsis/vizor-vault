@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
@@ -241,6 +242,12 @@ Future<T?> showHazeSheet<T>(
   bool Function()? canDismiss,
   T? closeResult,
 }) async {
+  final sheetMaxHeight = math.max(
+    0.0,
+    MediaQuery.sizeOf(context).height -
+        MediaQuery.viewPaddingOf(context).top -
+        HazeSheetTokens.topClearance,
+  );
   final entry = _SheetDismissalEntry<T>(canDismiss?.call() ?? true);
   ModalRoute<T>? route;
   void updateDismissal() =>
@@ -274,6 +281,7 @@ Future<T?> showHazeSheet<T>(
           return PopScope(
             canPop: dismissible,
             child: HazeFloatingSheet(
+              maxHeight: sheetMaxHeight,
               child: builder(
                 context,
                 dismissible
@@ -504,6 +512,44 @@ class HazeQrPlate extends StatelessWidget {
 }
 
 /// Compact non-secret preferences. Values wrap instead of truncating identity.
+/// Applies the settings card's inset press surface without moving row content.
+class HazeSettingsPressScope extends InheritedWidget {
+  const HazeSettingsPressScope({super.key, required super.child});
+  static bool contains(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HazeSettingsPressScope>() !=
+      null;
+  @override
+  bool updateShouldNotify(HazeSettingsPressScope oldWidget) => false;
+}
+
+/// Lets row ink reach the shared card inset while preserving content positions.
+class HazeSettingsPressSurface extends StatelessWidget {
+  const HazeSettingsPressSurface({super.key, required this.builder});
+  final Widget Function(BuildContext context, double inset) builder;
+  @override
+  Widget build(BuildContext context) {
+    if (!HazeSettingsPressScope.contains(context)) return builder(context, 0);
+    final theme = Theme.of(context);
+    final pressed = theme.brightness == Brightness.dark
+        ? const Color(0xFFFFFFFF).withValues(alpha: .08)
+        : const Color(0xFF141818).withValues(alpha: .06);
+    return Theme(
+      data: theme.copyWith(
+        highlightColor: pressed,
+        splashFactory: NoSplash.splashFactory,
+      ),
+      child: LayoutBuilder(
+        builder: (context, bounds) => OverflowBox(
+          fit: OverflowBoxFit.deferToChild,
+          minWidth: bounds.maxWidth + 24,
+          maxWidth: bounds.maxWidth + 24,
+          child: builder(context, 12),
+        ),
+      ),
+    );
+  }
+}
+
 class HazeSettingsRow extends StatelessWidget {
   const HazeSettingsRow({
     super.key,
@@ -546,86 +592,103 @@ class HazeSettingsRow extends StatelessWidget {
     );
   }
 
-  Widget _content(BuildContext context) => Material(
-    color: Colors.transparent,
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(HazeRadii.surface),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: HazeSizing.iconTarget),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: HazeSpacing.sm),
-          child: LayoutBuilder(
-            builder: (context, bounds) {
-              final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
-              final labelText = Text(
-                label,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: destructive
-                      ? context.plumForeground
-                      : onTap == null && showChevron == false
-                      ? context.secondaryText
-                      : Theme.of(context).colorScheme.onSurface,
-                  fontSize: reviewNavigation ? 15 : 16,
-                  height: reviewNavigation ? 21 / 15 : 22 / 16,
-                  fontWeight: reviewNavigation
-                      ? FontWeight.w500
-                      : FontWeight.w400,
-                ),
-              );
-              return Row(
-                crossAxisAlignment: stacked
-                    ? CrossAxisAlignment.start
-                    : CrossAxisAlignment.center,
-                children: [
-                  if (leading case final leading?) ...[
-                    IconTheme(
-                      data: IconThemeData(
-                        size: 18,
-                        color: context.secondaryText,
+  Widget _content(BuildContext context) => HazeSettingsPressSurface(
+    builder: (context, inset) => Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(
+          inset == 0 ? HazeRadii.surface : 12,
+        ),
+        overlayColor: inset == 0
+            ? null
+            : WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.pressed)
+                    ? Theme.of(context).highlightColor
+                    : null,
+              ),
+        splashFactory: inset == 0
+            ? Theme.of(context).splashFactory
+            : NoSplash.splashFactory,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: HazeSizing.iconTarget),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: inset,
+              vertical: HazeSpacing.sm,
+            ),
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                final stacked = HazeFactRow.stacks(context, bounds.maxWidth);
+                final labelText = Text(
+                  label,
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    color: destructive
+                        ? context.plumForeground
+                        : onTap == null && showChevron == false
+                        ? context.secondaryText
+                        : Theme.of(context).colorScheme.onSurface,
+                    fontSize: reviewNavigation ? 15 : 16,
+                    height: reviewNavigation ? 21 / 15 : 22 / 16,
+                    fontWeight: reviewNavigation
+                        ? FontWeight.w500
+                        : FontWeight.w400,
+                  ),
+                );
+                return Row(
+                  crossAxisAlignment: stacked
+                      ? CrossAxisAlignment.start
+                      : CrossAxisAlignment.center,
+                  children: [
+                    if (leading case final leading?) ...[
+                      IconTheme(
+                        data: IconThemeData(
+                          size: 18,
+                          color: context.secondaryText,
+                        ),
+                        child: leading,
                       ),
-                      child: leading,
-                    ),
-                    const SizedBox(width: HazeSpacing.sm),
-                  ],
-                  Expanded(
-                    child: stacked && value != null
-                        ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              labelText,
-                              const SizedBox(height: HazeSpacing.xxs),
-                              Align(
-                                alignment: AlignmentDirectional.centerEnd,
-                                child: _value(
-                                  context,
-                                  style: _valueStyle(context),
-                                ),
-                              ),
-                            ],
-                          )
-                        : labelText,
-                  ),
-                  if (!stacked && value != null) ...[
-                    const SizedBox(width: HazeSpacing.sm),
+                      const SizedBox(width: HazeSpacing.sm),
+                    ],
                     Expanded(
-                      child: _value(context, style: _valueStyle(context)),
+                      child: stacked && value != null
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                labelText,
+                                const SizedBox(height: HazeSpacing.xxs),
+                                Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: _value(
+                                    context,
+                                    style: _valueStyle(context),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : labelText,
+                    ),
+                    if (!stacked && value != null) ...[
+                      const SizedBox(width: HazeSpacing.sm),
+                      Expanded(
+                        child: _value(context, style: _valueStyle(context)),
+                      ),
+                    ],
+                    if (trailing != null) ...[
+                      const SizedBox(width: HazeSpacing.sm),
+                      trailing!,
+                    ],
+                    const SizedBox(width: HazeSpacing.xs),
+                    SizedBox(
+                      width: 16,
+                      child: !(showChevron ?? (onTap != null))
+                          ? null
+                          : const _HazeChevron(),
                     ),
                   ],
-                  if (trailing != null) ...[
-                    const SizedBox(width: HazeSpacing.sm),
-                    trailing!,
-                  ],
-                  const SizedBox(width: HazeSpacing.xs),
-                  SizedBox(
-                    width: 16,
-                    child: !(showChevron ?? (onTap != null))
-                        ? null
-                        : const _HazeChevron(),
-                  ),
-                ],
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),

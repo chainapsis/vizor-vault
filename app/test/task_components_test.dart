@@ -15,6 +15,127 @@ import 'support/vault_icon_finders.dart';
 void main() {
   setUpAll(loadCaptureFonts);
 
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'settings first middle last share inset press geometry $brightness',
+      (t) async {
+        final taps = <int>[];
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 300,
+                  child: HazeSettingsPressScope(
+                    child: HazeSurface(
+                      key: const ValueKey('settings-card'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 4,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < 3; i++)
+                            HazeSettingsRow(
+                              label: 'Row $i',
+                              value: 'Value $i',
+                              onTap: () => taps.add(i),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final card = t.getRect(find.byKey(const ValueKey('settings-card')));
+        for (var i = 0; i < 3; i++) {
+          final row = find.widgetWithText(HazeSettingsRow, 'Row $i');
+          final ink = find.descendant(of: row, matching: find.byType(InkWell));
+          final rect = t.getRect(ink);
+          expect(rect.left, card.left + 4);
+          expect(rect.right, card.right - 4);
+          if (i == 0) expect(rect.top, card.top + 4);
+          if (i == 2) expect(rect.bottom, card.bottom - 4);
+          expect(t.getRect(find.text('Row $i')).left, card.left + 16);
+          final widget = t.widget<InkWell>(ink);
+          expect(widget.borderRadius, BorderRadius.circular(12));
+          expect(
+            widget.overlayColor!.resolve({WidgetState.pressed}),
+            brightness == Brightness.light
+                ? const Color(0xFF141818).withValues(alpha: .06)
+                : Colors.white.withValues(alpha: .08),
+          );
+          final gesture = await t.startGesture(rect.center);
+          await t.pump(const Duration(milliseconds: 150));
+          await gesture.up();
+          await t.pumpAndSettle();
+        }
+        expect(taps, [0, 1, 2]);
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'settings toggle tile uses the same inset and one change callback',
+    (t) async {
+      var changes = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 300,
+                child: HazeSettingsPressScope(
+                  child: HazeSurface(
+                    key: const ValueKey('toggle-card'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: HazeSettingsToggleTile(
+                      title: const Text('Option'),
+                      value: false,
+                      onChanged: (_) => changes++,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final card = t.getRect(find.byKey(const ValueKey('toggle-card')));
+      final tile = find.byType(ListTile);
+      final rect = t.getRect(tile);
+      expect(rect.left, card.left + 4);
+      expect(rect.right, card.right - 4);
+      expect(
+        (t.widget<ListTile>(tile).shape! as RoundedRectangleBorder)
+            .borderRadius,
+        BorderRadius.circular(12),
+      );
+      final ink = find.descendant(of: tile, matching: find.byType(InkWell));
+      expect(
+        Theme.of(t.element(ink)).highlightColor,
+        const Color(0xFF141818).withValues(alpha: .06),
+      );
+      await t.tap(find.text('Option'));
+      await t.pumpAndSettle();
+      expect(changes, 1);
+      await t.tap(find.byType(HazeSettingsToggle));
+      await t.pumpAndSettle();
+      expect(changes, 2);
+      expect(t.takeException(), isNull);
+    },
+  );
+
   testWidgets('shared card rows use the approved type and color roles', (
     tester,
   ) async {

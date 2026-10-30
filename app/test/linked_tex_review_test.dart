@@ -4,6 +4,7 @@ import 'package:vault/data/account_display_name.dart';
 import 'package:vault/data/linked_tex_review.dart';
 import 'package:vault/data/spend_review.dart';
 import 'package:vault/ui/app_theme.dart';
+import 'package:vault/ui/copy/model_copy.dart';
 import 'package:vault/ui/haze_components.dart';
 import 'package:vault/ui/linked_tex_review_body.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
@@ -123,7 +124,13 @@ void main() {
     );
 
     expect(find.text('Back to you'), findsOneWidget);
-    expect(find.textContaining('Total leaving'), findsOneWidget);
+    expect(find.text(accountName.signingLabel), findsOneWidget);
+    expect(
+      find.textContaining('Back to ${accountName.signingLabel}'),
+      findsNothing,
+    );
+    expect(find.text('Network'), findsOneWidget);
+    expect(find.text('Total'), findsOneWidget);
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Funding fee'), findsNothing);
     expect(find.text('Payment fee'), findsNothing);
@@ -152,7 +159,7 @@ void main() {
     expect(find.text('Selected Ironwood input'), findsOneWidget);
     expect(find.text('Temporary input'), findsOneWidget);
     expect(find.text('Temporary output'), findsOneWidget);
-    expect(find.textContaining('Total leaving'), findsOneWidget);
+    expect(find.text('Total'), findsOneWidget);
     expect(fee, findsOneWidget);
   });
 
@@ -189,7 +196,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('Total leaving'), findsOneWidget);
+      expect(find.text('Total'), findsOneWidget);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,

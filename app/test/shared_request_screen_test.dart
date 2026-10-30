@@ -532,7 +532,13 @@ Future<void> _captureRouteGuidance(
     await tester.ensureVisible(find.text(ScreenCopy.signingWith));
     await _pumpFrames(tester);
     expect(find.text(ScreenCopy.toRecipient), findsWidgets);
-    expect(find.text(ScreenCopy.totalLeaving('Account 0')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text(ScreenCopy.intentTotal),
+      ),
+      findsOneWidget,
+    );
     await captureDesignSurface(
       tester,
       boundaryKey: rig.boundaryKey,
@@ -1515,10 +1521,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(
-        of: sheet,
-        matching: find.text(ScreenCopy.totalLeaving('Account 0')),
-      ),
+      find.descendant(of: sheet, matching: find.text(ScreenCopy.intentTotal)),
       findsOneWidget,
     );
     expect(

@@ -561,18 +561,6 @@ class SigningIntentReview extends StatelessWidget {
                       ),
                   ],
                   detailsContent,
-                  if (batch != null) ...[
-                    const SizedBox(height: HazeSpacing.lg),
-                    HazeFactRow(
-                      label: ScreenCopy.accountLabel,
-                      value: ModelCopy.account0,
-                    ),
-                    if (!isPassphraseWallet && !accountName.isDefault)
-                      HazeFactRow(
-                        label: ScreenCopy.accountNameTitle,
-                        value: alias,
-                      ),
-                  ],
                 ],
               ),
             ),

@@ -242,11 +242,11 @@ void main() {
                     'Account 0',
           ),
         ),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.descendant(of: sheet, matching: find.text('Daily spending')),
-        findsOneWidget,
+        findsNothing,
       );
       expect(tester.takeException(), isNull);
     },

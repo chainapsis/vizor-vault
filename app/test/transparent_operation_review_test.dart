@@ -379,7 +379,7 @@ void main() {
     expect(find.text('Public recipient'), findsOneWidget);
     expect(find.text('Network fee'), findsOneWidget);
     expect(find.text('Back to you'), findsOneWidget);
-    expect(find.textContaining('Total leaving'), findsOneWidget);
+    expect(find.text('Total'), findsOneWidget);
     expect(find.text('Payment transaction'), findsNothing);
 
     await tester.scrollUntilVisible(
@@ -495,7 +495,7 @@ void main() {
     expect(find.text('Public recipient'), findsNothing);
     expect(find.text('Becomes private'), findsOneWidget);
     expect(find.text('Network fee'), findsOneWidget);
-    expect(find.textContaining('Total leaving'), findsOneWidget);
+    expect(find.text('Total'), findsOneWidget);
     expect(find.text('Back to you'), findsNothing);
     expect(findVaultIcon(VaultGlyph.arrowOutward), findsNothing);
     expect(
@@ -553,7 +553,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('Total leaving'), findsOneWidget);
+      expect(find.text('Total'), findsOneWidget);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,

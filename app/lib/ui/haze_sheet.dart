@@ -22,27 +22,30 @@ class HazeSheetScope extends InheritedWidget {
 }
 
 class HazeFloatingSheet extends StatelessWidget {
-  const HazeFloatingSheet({super.key, required this.child, this.surfaceKey});
+  const HazeFloatingSheet({
+    super.key,
+    required this.child,
+    required this.maxHeight,
+    this.surfaceKey,
+  });
 
   final Widget child;
   final Key? surfaceKey;
+  final double maxHeight;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(
-      HazeSheetTokens.margin,
-      0,
-      HazeSheetTokens.margin,
-      HazeSheetTokens.margin +
-          math.max(
-            MediaQuery.viewPaddingOf(context).bottom,
-            MediaQuery.viewInsetsOf(context).bottom,
-          ),
-    ),
-    child: ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight:
-            MediaQuery.sizeOf(context).height * HazeSheetTokens.heightFraction,
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(maxHeight: maxHeight),
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(
+        HazeSheetTokens.margin,
+        0,
+        HazeSheetTokens.margin,
+        HazeSheetTokens.margin +
+            math.max(
+              MediaQuery.viewPaddingOf(context).bottom,
+              MediaQuery.viewInsetsOf(context).bottom,
+            ),
       ),
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -107,7 +110,7 @@ class _SheetExitRetirementState extends State<_SheetExitRetirement> {
       : widget.child;
 }
 
-/// Fixed header and close action; only the body scrolls above the keyboard.
+/// The close action stays fixed while content scrolls above the keyboard.
 class HazeSheetContents extends StatelessWidget {
   const HazeSheetContents({
     super.key,
@@ -147,33 +150,31 @@ class HazeSheetContents extends StatelessWidget {
               HazeSheetTokens.side,
               HazeSheetTokens.bottom,
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(
-                    right: HazeSheetTokens.titleClearance,
-                  ),
-                  child: Text(title, style: HazeSheetTokens.title),
-                ),
-                const SizedBox(height: HazeSheetTokens.titleGap),
-                Flexible(
-                  child: DefaultTextStyle.merge(
-                    style: const TextStyle(fontSize: 15, height: 22 / 15),
-                    child: ScrollAffordance(
-                      expand: false,
-                      topFadeHeight: 20,
-                      bottomFadeHeight: 28,
-                      fadeColor: theme.colorScheme.surface,
-                      builder: (scroll) => SingleChildScrollView(
-                        controller: scroll,
-                        child: child,
+            child: ScrollAffordance(
+              expand: false,
+              topFadeHeight: 20,
+              bottomFadeHeight: 28,
+              fadeColor: theme.colorScheme.surface,
+              builder: (scroll) => SingleChildScrollView(
+                controller: scroll,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        right: HazeSheetTokens.titleClearance,
                       ),
+                      child: Text(title, style: HazeSheetTokens.title),
                     ),
-                  ),
+                    const SizedBox(height: HazeSheetTokens.titleGap),
+                    DefaultTextStyle.merge(
+                      style: const TextStyle(fontSize: 15, height: 22 / 15),
+                      child: child,
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
           Positioned(

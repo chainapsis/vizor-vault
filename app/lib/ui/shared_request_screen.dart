@@ -780,6 +780,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                             detailsContent:
                                                 singleSendRoundDetails
                                                 ? SpendReviewDetails(
+                                                    isPassphraseWallet: widget
+                                                        .isPassphraseWallet,
                                                     review: singleRoundReview!,
                                                     outputs:
                                                         verifiedSpendOutputs(
@@ -788,11 +790,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                         ),
                                                     singleSendAccountLabel:
                                                         widget
-                                                            .accountName
-                                                            .signingLabel,
+                                                            .isPassphraseWallet
+                                                        ? ModelCopy.account0
+                                                        : widget
+                                                              .accountName
+                                                              .signingLabel,
                                                   )
                                                 : roundReview != null
                                                 ? SigningRoundReviewBody(
+                                                    isPassphraseWallet: widget
+                                                        .isPassphraseWallet,
                                                     review: roundReview,
                                                     accountName:
                                                         widget.accountName,
@@ -806,12 +813,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                   )
                                                 : batchReview != null
                                                 ? IndependentBatchTransactionDetails(
+                                                    isPassphraseWallet: widget
+                                                        .isPassphraseWallet,
                                                     review: batchReview,
                                                   )
                                                 : isSingleSendDetailsReview(
                                                     review!,
                                                   )
                                                 ? SpendReviewDetails(
+                                                    isPassphraseWallet: widget
+                                                        .isPassphraseWallet,
                                                     review: review,
                                                     outputs:
                                                         verifiedSpendOutputs(
@@ -820,10 +831,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen> {
                                                         ),
                                                     singleSendAccountLabel:
                                                         widget
-                                                            .accountName
-                                                            .signingLabel,
+                                                            .isPassphraseWallet
+                                                        ? ModelCopy.account0
+                                                        : widget
+                                                              .accountName
+                                                              .signingLabel,
                                                   )
                                                 : SpendReviewBody(
+                                                    isPassphraseWallet: widget
+                                                        .isPassphraseWallet,
                                                     review: review,
                                                     accountName:
                                                         widget.accountName,
