@@ -10,9 +10,11 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/uiux_round1_capture.dart' show loadCaptureFonts;
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
@@ -126,4 +128,56 @@ void main() {
       }
     },
   );
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets(
+      'section transitions preserve outgoing page geometry at ${scale}x',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          tester.view.physicalSize = const Size(375, 812);
+          tester.view.devicePixelRatio = 1;
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          final signer = VaultController(CustodyObservationNative());
+          addTearDown(signer.dispose);
+          await tester.pumpWidget(
+            VaultApp(
+              passphraseService: PassphraseFake(),
+              controller: signer,
+              vaultService: MemoryVaultService(
+                state: VaultState.locked,
+                profile: RecoveryProfile.androidStrongBox.wireId,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final home = find.byType(HomeScreen, skipOffstage: false);
+          final settings = find.byType(SettingsScreen, skipOffstage: false);
+          final homeRect = tester.getRect(home);
+          await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+          await tester.pump();
+          expect(tester.getRect(home), homeRect);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(tester.getRect(home), homeRect);
+          await tester.pumpAndSettle();
+
+          final settingsRect = tester.getRect(settings);
+          await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+          await tester.pump();
+          expect(tester.getRect(settings), settingsRect);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(tester.getRect(settings), settingsRect);
+          await tester.pumpAndSettle();
+          expect(tester.getRect(home), homeRect);
+          expect(tester.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  }
 }

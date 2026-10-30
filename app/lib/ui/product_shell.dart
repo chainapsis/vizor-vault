@@ -804,14 +804,21 @@ class MainShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sections = <Widget>[
-      HomeScreen(controller: controller, connectionState: connectionState),
-      SettingsScreen(controller: controller, connectionState: connectionState),
-    ];
-    return Scaffold(
-      appBar: controller.section == AppSection.home
-          ? null
-          : hazeAppBar(
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: HazeSectionStack(
+        index: controller.section.index,
+        children: [
+          Scaffold(
+            body: SafeArea(
+              child: HomeScreen(
+                controller: controller,
+                connectionState: connectionState,
+              ),
+            ),
+          ),
+          Scaffold(
+            appBar: hazeAppBar(
               context,
               leading: VaultIdentifiedSemantics(
                 identifier: VaultSemanticIds.actionBack,
@@ -826,11 +833,14 @@ class MainShell extends StatelessWidget {
               ),
               title: const Text(ShellCopy.settings),
             ),
-      body: SafeArea(
-        child: HazeSectionStack(
-          index: controller.section.index,
-          children: sections,
-        ),
+            body: SafeArea(
+              child: SettingsScreen(
+                controller: controller,
+                connectionState: connectionState,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
