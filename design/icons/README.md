@@ -1,6 +1,6 @@
 # Vault icons
 
-The 47 monochrome icons in `source/` are the approved Vault-owned artwork.
+The 47 monochrome icons in `source/` are the approved shared Vault artwork.
 Preserve their geometry and original stroke-width exceptions. State colors,
 display sizes and accessible labels belong to the existing call sites.
 
@@ -30,3 +30,10 @@ its supported geometry operations and mask limitation.
 Android requires a base fill color in XML; opaque black is a template only.
 Native callers must tint it with the existing state color. iOS template
 images and Flutter paint likewise inherit the current call-site color.
+
+The four Prepare-only glyphs (Wi-Fi, Bluetooth, cellular and update) are in
+`dart-only/source/`, with flattened paths in `dart-only/filled/`. The same
+generator merges these into the Dart enum/path table and leaves the shared
+47 iOS/Android templates unchanged. These approved UI additions have no native
+call sites and do not add native resources or runtime dependencies. Duplicate
+shared and Dart-only names are rejected.

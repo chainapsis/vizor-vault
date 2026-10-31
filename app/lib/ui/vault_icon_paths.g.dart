@@ -10,8 +10,10 @@ enum VaultGlyph {
   arrowRight,
   back,
   blocked,
+  bluetooth,
   camera,
   cameraOff,
+  cellular,
   check,
   checkCircle,
   chevronDown,
@@ -47,9 +49,11 @@ enum VaultGlyph {
   swap,
   timerOff,
   trash,
+  update,
   vote,
   wallet,
   warning,
+  wifi,
 }
 
 /// Shared immutable fill paths. Callers must not modify the result.
@@ -61,8 +65,10 @@ Path vaultIconPath(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.arrowRight => _arrowRight,
   VaultGlyph.back => _back,
   VaultGlyph.blocked => _blocked,
+  VaultGlyph.bluetooth => _bluetooth,
   VaultGlyph.camera => _camera,
   VaultGlyph.cameraOff => _cameraOff,
+  VaultGlyph.cellular => _cellular,
   VaultGlyph.check => _check,
   VaultGlyph.checkCircle => _checkCircle,
   VaultGlyph.chevronDown => _chevronDown,
@@ -98,9 +104,11 @@ Path vaultIconPath(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.swap => _swap,
   VaultGlyph.timerOff => _timerOff,
   VaultGlyph.trash => _trash,
+  VaultGlyph.update => _update,
   VaultGlyph.vote => _vote,
   VaultGlyph.wallet => _wallet,
   VaultGlyph.warning => _warning,
+  VaultGlyph.wifi => _wifi,
 };
 
 final Path _airplane = Path()
@@ -263,6 +271,36 @@ final Path _blocked = Path()
   ..quadraticBezierTo(16.661522, 5.5, 16.280762, 5.880762)
   ..close();
 
+final Path _bluetooth = Path()
+  ..moveTo(11, 2.2)
+  ..cubicTo(11.281949, 1.966331, 11.677363, 1.92679, 12, 2.1)
+  ..lineTo(17.6, 6.6)
+  ..cubicTo(18.1, 7, 18.1, 7.7, 17.6, 8.1)
+  ..lineTo(13.4, 12)
+  ..lineTo(17.6, 15.9)
+  ..cubicTo(18.1, 16.299999, 18.1, 17, 17.6, 17.4)
+  ..lineTo(12, 21.9)
+  ..cubicTo(11.731541, 22.140469, 11.345513, 22.197594, 11.018916, 22.045181)
+  ..cubicTo(10.692318, 21.892769, 10.48814, 21.560215, 10.5, 21.200001)
+  ..lineTo(10.5, 14.6)
+  ..lineTo(6.7, 18.1)
+  ..lineTo(5.4, 16.700001)
+  ..lineTo(10, 12)
+  ..lineTo(5.4, 7.3)
+  ..lineTo(6.7, 5.9)
+  ..lineTo(10.5, 9.4)
+  ..lineTo(10.5, 2.9)
+  ..cubicTo(10.5, 2.6, 10.7, 2.3, 11, 2.2)
+  ..close()
+  ..moveTo(12.4, 5.2)
+  ..lineTo(12.4, 10.2)
+  ..lineTo(15, 7.7)
+  ..close()
+  ..moveTo(12.4, 13.8)
+  ..lineTo(12.4, 18.799999)
+  ..lineTo(15, 16.299999)
+  ..close();
+
 final Path _camera = Path()
   ..moveTo(4.2, 6.7)
   ..lineTo(6.55, 6.7)
@@ -342,6 +380,28 @@ final Path _cameraOff = Path()
   ..quadraticBezierTo(3.3, 3.944365, 3.622183, 3.622183)
   ..quadraticBezierTo(3.944365, 3.3, 4.4, 3.3)
   ..quadraticBezierTo(4.855635, 3.3, 5.177817, 3.622183)
+  ..close();
+
+final Path _cellular = Path()
+  ..moveTo(18.9, 3.5)
+  ..lineTo(21.9, 3.5)
+  ..lineTo(21.9, 21)
+  ..lineTo(18.9, 21)
+  ..close()
+  ..moveTo(13.6, 8)
+  ..lineTo(16.6, 8)
+  ..lineTo(16.6, 21)
+  ..lineTo(13.6, 21)
+  ..close()
+  ..moveTo(8.3, 12)
+  ..lineTo(11.3, 12)
+  ..lineTo(11.3, 21)
+  ..lineTo(8.3, 21)
+  ..close()
+  ..moveTo(3, 16)
+  ..lineTo(6, 16)
+  ..lineTo(6, 21)
+  ..lineTo(3, 21)
   ..close();
 
 final Path _check = Path()
@@ -1651,6 +1711,30 @@ final Path _trash = Path()
   ..quadraticBezierTo(10.4, 4.139215, 10.4, 4.4)
   ..close();
 
+final Path _update = Path()
+  ..moveTo(12, 3)
+  ..cubicTo(15.706617, 2.988957, 19.040916, 5.251518, 20.4, 8.7)
+  ..lineTo(21.5, 7.6)
+  ..lineTo(21.5, 12)
+  ..lineTo(17.1, 12)
+  ..lineTo(18.700001, 10.4)
+  ..cubicTo(17.62266, 6.953051, 14.099897, 4.891456, 10.567025, 5.64041)
+  ..cubicTo(7.034152, 6.389365, 4.650918, 9.703007, 5.064871, 13.290592)
+  ..cubicTo(5.478823, 16.878178, 8.55407, 19.561995, 12.164674, 19.486702)
+  ..cubicTo(15.775277, 19.411409, 18.735968, 16.601723, 19, 13)
+  ..lineTo(21, 13)
+  ..cubicTo(20.462864, 17.803453, 16.227539, 21.324945, 11.406732, 20.976397)
+  ..cubicTo(6.585925, 20.627846, 2.901217, 16.533726, 3.060645, 11.702966)
+  ..cubicTo(3.220073, 6.872204, 7.166701, 3.029939, 12, 3)
+  ..close()
+  ..moveTo(11, 7)
+  ..lineTo(13, 7)
+  ..lineTo(13, 11.6)
+  ..lineTo(16.200001, 14.8)
+  ..lineTo(14.8, 16.200001)
+  ..lineTo(11, 12.4)
+  ..close();
+
 final Path _vote = Path()
   ..moveTo(9.2, 2.1)
   ..lineTo(14.8, 2.1)
@@ -1762,4 +1846,27 @@ final Path _warning = Path()
   ..quadraticBezierTo(10.1, 15.700001, 10.1, 17.6)
   ..quadraticBezierTo(10.1, 19.5, 12, 19.5)
   ..quadraticBezierTo(13.9, 19.5, 13.9, 17.6)
+  ..close();
+
+final Path _wifi = Path()
+  ..moveTo(2.3, 8.6)
+  ..cubicTo(7.758827, 3.494175, 16.241173, 3.494175, 21.700001, 8.6)
+  ..lineTo(20.1, 10.3)
+  ..cubicTo(15.533449, 6.057064, 8.466551, 6.057064, 3.9, 10.3)
+  ..close()
+  ..moveTo(5.6, 12)
+  ..cubicTo(9.244168, 8.740557, 14.755832, 8.740557, 18.4, 12)
+  ..lineTo(16.799999, 13.7)
+  ..cubicTo(14.05, 11.3, 9.95, 11.3, 7.2, 13.7)
+  ..close()
+  ..moveTo(8.9, 15.4)
+  ..cubicTo(10.703954, 13.926311, 13.296046, 13.926311, 15.1, 15.4)
+  ..lineTo(13.5, 17.1)
+  ..cubicTo(12.600838, 16.464901, 11.399162, 16.464901, 10.5, 17.1)
+  ..close()
+  ..moveTo(12, 18.200001)
+  ..cubicTo(13.049341, 18.200001, 13.9, 19.050659, 13.9, 20.1)
+  ..cubicTo(13.9, 21.149342, 13.049341, 22, 12, 22)
+  ..cubicTo(10.950659, 22, 10.1, 21.149342, 10.1, 20.1)
+  ..cubicTo(10.1, 19.050659, 10.950659, 18.200001, 12, 18.200001)
   ..close();

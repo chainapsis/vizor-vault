@@ -86,7 +86,11 @@ def number(value):
 
 
 def generate():
-    icons = {path.stem: flatten(path) for path in sorted((ROOT / "design/icons/source").glob("*.svg"))}
+    shared = {path.stem: path for path in (ROOT / "design/icons/source").glob("*.svg")}
+    dart_only = {path.stem: path for path in (ROOT / "design/icons/dart-only/source").glob("*.svg")}
+    if shared.keys() & dart_only.keys():
+        raise ValueError("Duplicate shared and Dart-only icon names")
+    icons = {name: flatten(path) for name, path in sorted((shared | dart_only).items())}
     if not icons:
         raise ValueError("No source icons")
     dart = [
@@ -104,26 +108,11 @@ def generate():
         svg = ET.Element(f"{{{NS}}}svg", {"viewBox": "0 0 24 24", "width": "24", "height": "24"})
         ET.SubElement(svg, f"{{{NS}}}path", {"fill": "currentColor", "d": outline.d})
         data = ET.tostring(svg, encoding="unicode") + "\n"
-        (ROOT / f"design/icons/filled/{name}.svg").write_text(data)
-        asset = ROOT / f"app/ios/Runner/Assets.xcassets/VaultIcon_{name}.imageset"
-        asset.mkdir(exist_ok=True)
-        (asset / "icon.svg").write_text(data)
-        (asset / "Contents.json").write_text(json.dumps({
-            "images": [{"filename": "icon.svg", "idiom": "universal"}],
-            "info": {"author": "xcode", "version": 1},
-            "properties": {"preserves-vector-representation": True, "template-rendering-intent": "template"},
-        }, indent=2) + "\n")
-        # VectorDrawable is a tintable template. The UI supplies its existing
-        # state color; Android's required base fill is opaque black.
-        drawable = ROOT / f"app/android/app/src/main/res/drawable/vault_icon_{name}.xml"
-        drawable.parent.mkdir(exist_ok=True)
-        drawable.write_text(
-            '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
-            '    android:width="24dp" android:height="24dp"\n'
-            '    android:viewportWidth="24" android:viewportHeight="24">\n'
-            f'    <path android:fillColor="#FF000000" android:pathData="{outline.d}" />\n'
-            '</vector>\n'
-        )
+        filled = ROOT / ("design/icons/filled" if name in shared else "design/icons/dart-only/filled")
+        filled.mkdir(parents=True, exist_ok=True)
+        (filled / f"{name}.svg").write_text(data)
+        if name in shared:
+            write_native_templates(name, data, outline)
         dart.append(f"final Path _{camel(name)} = Path()")
         for command, arguments in outline.as_cmd_seq():
             if command not in commands:
@@ -132,7 +121,29 @@ def generate():
         dart[-1] += ";"
         dart.append("")
     (ROOT / "app/lib/ui/vault_icon_paths.g.dart").write_text("\n".join(dart))
-    print(f"Generated {len(icons)} filled SVGs, Dart paths and native templates.")
+    print(f"Generated {len(icons)} Dart glyphs and {len(shared)} shared native templates.")
+
+
+def write_native_templates(name, data, outline):
+    asset = ROOT / f"app/ios/Runner/Assets.xcassets/VaultIcon_{name}.imageset"
+    asset.mkdir(exist_ok=True)
+    (asset / "icon.svg").write_text(data)
+    (asset / "Contents.json").write_text(json.dumps({
+        "images": [{"filename": "icon.svg", "idiom": "universal"}],
+        "info": {"author": "xcode", "version": 1},
+        "properties": {"preserves-vector-representation": True, "template-rendering-intent": "template"},
+    }, indent=2) + "\n")
+    # VectorDrawable is a tintable template. The UI supplies its existing
+    # state color; Android's required base fill is opaque black.
+    drawable = ROOT / f"app/android/app/src/main/res/drawable/vault_icon_{name}.xml"
+    drawable.parent.mkdir(exist_ok=True)
+    drawable.write_text(
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:width="24dp" android:height="24dp"\n'
+        '    android:viewportWidth="24" android:viewportHeight="24">\n'
+        f'    <path android:fillColor="#FF000000" android:pathData="{outline.d}" />\n'
+        '</vector>\n'
+    )
 
 
 if __name__ == "__main__":
