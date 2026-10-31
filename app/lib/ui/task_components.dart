@@ -594,9 +594,7 @@ class HazeSettingsRow extends StatelessWidget {
                 ),
               );
               return Row(
-                crossAxisAlignment: stacked
-                    ? CrossAxisAlignment.start
-                    : CrossAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   if (leading case final leading?) ...[
                     IconTheme(
@@ -616,10 +614,11 @@ class HazeSettingsRow extends StatelessWidget {
                               labelText,
                               const SizedBox(height: HazeSpacing.xxs),
                               Align(
-                                alignment: AlignmentDirectional.centerEnd,
+                                alignment: AlignmentDirectional.centerStart,
                                 child: _value(
                                   context,
                                   style: _valueStyle(context),
+                                  textAlign: TextAlign.start,
                                 ),
                               ),
                             ],
@@ -660,8 +659,12 @@ class HazeSettingsRow extends StatelessWidget {
         fontWeight: FontWeight.w400,
       );
 
-  Widget _value(BuildContext context, {TextStyle? style}) {
-    final text = Text(value!, textAlign: TextAlign.end, style: style);
+  Widget _value(
+    BuildContext context, {
+    TextStyle? style,
+    TextAlign textAlign = TextAlign.end,
+  }) {
+    final text = Text(value!, textAlign: textAlign, style: style);
     final references = valueLayoutReferences;
     if (references == null) return text;
     return LayoutBuilder(

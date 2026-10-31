@@ -2,8 +2,98 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/review.dart' show formatZat;
 import 'package:vault/ui/haze_components.dart';
+import 'package:vault/ui/app_theme.dart';
+
+import 'support/design_capture.dart';
 
 void main() {
+  setUpAll(loadCaptureFonts);
+
+  for (final requestFacts in [false, true]) {
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        '$brightness compact consent facts fill width and start together request=$requestFacts',
+        (tester) async {
+          final semantics = tester.ensureSemantics();
+          try {
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildAppTheme(brightness),
+                home: MediaQuery(
+                  data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+                  child: Scaffold(
+                    body: Center(
+                      child: SizedBox(
+                        key: const ValueKey('consent-facts'),
+                        width: 256, // 320 minus page and consent-card insets.
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: requestFacts
+                              ? const [
+                                  HazeRequestFactRow(
+                                    label: 'Account',
+                                    value: 'Account 0',
+                                  ),
+                                  HazeRequestFactRow(
+                                    label: 'Network',
+                                    value: 'Mainnet',
+                                  ),
+                                ]
+                              : const [
+                                  HazeFactRow(
+                                    label: 'Account',
+                                    value: 'Account 0',
+                                    semanticsIdentifier: 'test-account-fact',
+                                  ),
+                                  HazeFactRow(
+                                    label: 'Network',
+                                    value: 'Mainnet',
+                                    semanticsIdentifier: 'test-network-fact',
+                                  ),
+                                ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            final left = tester
+                .getRect(find.byKey(const ValueKey('consent-facts')))
+                .left;
+            for (final (label, value, id) in [
+              ('Account', 'Account\u00a00', 'test-account-fact'),
+              ('Network', 'Mainnet', 'test-network-fact'),
+            ]) {
+              final labelRect = tester.getRect(find.text(label));
+              final valueRect = tester.getRect(find.text(value));
+              expect(labelRect.left, left);
+              expect(valueRect.left, left);
+              expect(valueRect.top, labelRect.bottom + 4);
+              expect(valueRect.width, 256);
+              if (!requestFacts) {
+                expect(find.bySemanticsIdentifier(id), findsOneWidget);
+              }
+              final merged = find.descendant(
+                of: find.widgetWithText(
+                  requestFacts ? HazeRequestFactRow : HazeFactRow,
+                  label,
+                ),
+                matching: find.byType(MergeSemantics),
+              );
+              final node = tester.getSemantics(merged).getSemanticsData();
+              expect(node.label, contains(label));
+              expect(node.label, contains(value));
+            }
+            expect(tester.takeException(), isNull);
+          } finally {
+            semantics.dispose();
+          }
+        },
+      );
+    }
+  }
+
   const vectors = <int, String>{
     0: '0',
     1: '0.00000001',

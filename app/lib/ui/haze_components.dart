@@ -335,7 +335,7 @@ class HazeFactRow extends StatelessWidget {
       final row = MergeSemantics(
         child: stacked
             ? Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   labelWidget,
                   const SizedBox(height: HazeSpacing.xxs),
@@ -407,7 +407,7 @@ class HazeRequestFactRow extends StatelessWidget {
       return MergeSemantics(
         child: stacked
             ? Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   labelWidget,
                   const SizedBox(height: HazeSpacing.xxs),

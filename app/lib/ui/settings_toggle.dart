@@ -42,6 +42,8 @@ class _HazeSettingsToggleState extends State<HazeSettingsToggle> {
   Widget build(BuildContext context) {
     final enabled = widget.onChanged != null;
     final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final offTrack = dark ? const Color(0xFF3D4242) : AppColors.lightRaised;
     return Semantics(
       toggled: widget.value,
       enabled: enabled,
@@ -99,16 +101,14 @@ class _HazeSettingsToggleState extends State<HazeSettingsToggle> {
                   child: DecoratedBox(
                     key: const ValueKey('settings-toggle-track'),
                     decoration: BoxDecoration(
-                      color: widget.value
-                          ? context.seal
-                          : context.raisedSurface,
+                      color: widget.value ? context.seal : offTrack,
                       borderRadius: BorderRadius.circular(HazeRadii.pill),
                       border: Border.all(
                         color: _showFocus
                             ? scheme.onSurface
                             : widget.value
                             ? context.seal
-                            : scheme.outline,
+                            : offTrack,
                         width: _showFocus
                             ? HazeToggleSizing.focusBorder
                             : HazeToggleSizing.border,
@@ -131,7 +131,13 @@ class _HazeSettingsToggleState extends State<HazeSettingsToggle> {
                           decoration: BoxDecoration(
                             color: AppColors.toggleThumb,
                             borderRadius: BorderRadius.circular(HazeRadii.pill),
-                            border: Border.all(color: scheme.outline),
+                            border: widget.value
+                                ? Border.all(color: scheme.outline)
+                                : dark
+                                ? null
+                                : Border.all(
+                                    color: AppColors.lightControlOutline,
+                                  ),
                           ),
                         ),
                       ),

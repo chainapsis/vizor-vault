@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/haze_components.dart';
@@ -17,6 +18,196 @@ import 'support/vault_icon_finders.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+
+  for (final brightness in Brightness.values) {
+    testWidgets('$brightness off toggle keeps thumb contrast and geometry', (
+      tester,
+    ) async {
+      final theme = buildAppTheme(brightness);
+      final dark = brightness == Brightness.dark;
+      final expectedTrack = dark
+          ? const Color(0xFF3D4242)
+          : const Color(0xFFEBEBEB);
+      for (final enabled in [true, false]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: Center(
+                child: HazeSettingsToggle(
+                  value: false,
+                  onChanged: enabled ? (_) {} : null,
+                ),
+              ),
+            ),
+          ),
+        );
+        final trackFinder = find.byKey(const ValueKey('settings-toggle-track'));
+        final thumbFinder = find.byKey(const ValueKey('settings-toggle-thumb'));
+        final track =
+            tester.widget<DecoratedBox>(trackFinder).decoration
+                as BoxDecoration;
+        final thumb =
+            tester.widget<Container>(thumbFinder).decoration! as BoxDecoration;
+        expect(track.color, expectedTrack);
+        expect(track.border!.top.color, expectedTrack);
+        expect(track.border!.top.width, 1);
+        expect(thumb.color, Colors.white);
+        if (dark) {
+          expect(thumb.border, isNull);
+        } else {
+          expect(thumb.border!.top.color, const Color(0xFF858686));
+          expect(thumb.border!.top.width, 1);
+        }
+        final boundary = dark ? thumb.color! : thumb.border!.top.color;
+        final lighter = boundary.computeLuminance();
+        final darker = expectedTrack.computeLuminance();
+        final ratio = lighter > darker
+            ? (lighter + .05) / (darker + .05)
+            : (darker + .05) / (lighter + .05);
+        expect(
+          ratio,
+          greaterThanOrEqualTo(3),
+          reason: 'The approved thumb boundary identifies the off control',
+        );
+        expect(tester.getSize(trackFinder), const Size(64, 28));
+        expect(tester.getSize(thumbFinder), const Size(40, 24));
+        expect(
+          tester.getRect(thumbFinder).left - tester.getRect(trackFinder).left,
+          2,
+        );
+        expect(
+          tester.getSize(find.byType(HazeSettingsToggle)),
+          const Size(64, 48),
+        );
+      }
+    });
+
+    testWidgets('$brightness toggle focus and committed on paint stay intact', (
+      tester,
+    ) async {
+      final strategy = FocusManager.instance.highlightStrategy;
+      FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.alwaysTraditional;
+      final semantics = tester.ensureSemantics();
+      try {
+        var committed = false;
+        final requests = <bool>[];
+        late StateSetter update;
+        final theme = buildAppTheme(brightness);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: Center(
+                child: StatefulBuilder(
+                  builder: (context, state) {
+                    update = state;
+                    return HazeSettingsToggle(
+                      value: committed,
+                      onChanged: requests.add,
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        final trackFinder = find.byKey(const ValueKey('settings-toggle-track'));
+        final thumbFinder = find.byKey(const ValueKey('settings-toggle-thumb'));
+        BoxDecoration track() =>
+            tester.widget<DecoratedBox>(trackFinder).decoration
+                as BoxDecoration;
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        expect(track().border!.top.color, theme.colorScheme.onSurface);
+        expect(track().border!.top.width, 2);
+        final off = track().color;
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pump();
+        expect(requests, [true]);
+        expect(
+          track().color,
+          off,
+          reason: 'A request cannot change committed paint',
+        );
+        update(() => committed = true);
+        await tester.pumpAndSettle();
+        expect(
+          track().color,
+          brightness == Brightness.dark ? AppColors.darkSeal : AppColors.accent,
+        );
+        final thumb =
+            tester.widget<Container>(thumbFinder).decoration! as BoxDecoration;
+        expect(thumb.border!.top.color, theme.colorScheme.outline);
+        expect(thumb.border!.top.width, 1);
+        expect(
+          tester.getRect(trackFinder).right - tester.getRect(thumbFinder).right,
+          2,
+        );
+        expect(tester.getSize(thumbFinder), const Size(40, 24));
+      } finally {
+        semantics.dispose();
+        FocusManager.instance.highlightStrategy = strategy;
+      }
+    });
+  }
+
+  testWidgets(
+    'stacked settings values start below labels and center trailing art',
+    (tester) async {
+      for (final (width, scale) in [(279.0, 1.0), (288.0, 2.0)]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: Scaffold(
+                body: Center(
+                  child: SizedBox(
+                    width: width,
+                    child: HazeSettingsRow(
+                      label: 'Profile image',
+                      value: 'Profile 06',
+                      valueLayoutReferences: const [
+                        'Profile 06',
+                        'Choose a profile image',
+                      ],
+                      trailing: const SizedBox(
+                        key: ValueKey('profile-art'),
+                        width: 32,
+                        height: 32,
+                      ),
+                      onTap: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        final label = tester.getRect(find.text('Profile image'));
+        final value = tester.getRect(find.text('Profile 06'));
+        final row = tester.getRect(find.byType(HazeSettingsRow));
+        expect(value.left, label.left);
+        expect(value.top, label.bottom + 4);
+        expect(
+          tester.widget<Text>(find.text('Profile 06')).textAlign,
+          TextAlign.start,
+        );
+        expect(
+          tester.getRect(find.byKey(const ValueKey('profile-art'))).center.dy,
+          row.center.dy,
+        );
+        expect(
+          tester.getRect(find.byKey(const ValueKey('haze-chevron'))).center.dy,
+          row.center.dy,
+        );
+        expect(find.text('Choose a profile image'), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
 
   for (final brightness in Brightness.values) {
     testWidgets(
@@ -373,7 +564,7 @@ void main() {
   for (final viewport in captureViewports) {
     for (final long in [false, true]) {
       testWidgets(
-        'settings values share a trailing edge ${viewport.name} long=$long',
+        'settings values follow responsive alignment ${viewport.name} long=$long',
         (tester) async {
           configureCaptureViewport(tester, viewport, safeArea: true);
           final boundary = GlobalKey();
@@ -417,11 +608,10 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          final edges = [
-            name,
-            'Secure chip',
-            'Zcash testnet',
-          ].map((s) => tester.getRect(find.text(s)).right).toList();
+          final edges = [name, 'Secure chip', 'Zcash testnet'].map((s) {
+            final rect = tester.getRect(find.text(s));
+            return viewport.textScale > 1 ? rect.left : rect.right;
+          }).toList();
           expect(edges[0], closeTo(edges[1], .1));
           expect(edges[1], closeTo(edges[2], .1));
           final chevrons = find.byKey(const ValueKey('haze-chevron'));
@@ -440,8 +630,11 @@ void main() {
             scenario: long ? 'settings-long-values' : 'settings-short-values',
             viewport: viewport,
             primaryControls: const ['Name', 'Protection'],
-            evidence: const {
+            evidence: {
               'valueEdgesAligned': true,
+              'valueAlignment': viewport.textScale > 1
+                  ? 'start, stacked'
+                  : 'end, inline',
               'chevronEdgesAligned': true,
             },
           );
