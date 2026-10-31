@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'haze_components.dart';
-import 'design_tokens.dart';
+import 'haze_status_title.dart';
 import 'scroll_affordance.dart';
 import 'copy/screen_copy.dart';
 import 'slide_to_approve.dart';
@@ -137,12 +137,9 @@ class _RevealConsentState extends State<RevealConsent> {
           ),
           const SizedBox(height: 24),
         ],
-        Text(
+        HazeStatusTitle(
           widget.heading,
           textAlign: words ? TextAlign.center : TextAlign.start,
-          style: HazeType.status.copyWith(
-            color: Theme.of(context).colorScheme.onSurface,
-          ),
         ),
         const SizedBox(height: 16),
         if (widget.description case final description?) ...[

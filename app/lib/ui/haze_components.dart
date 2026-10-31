@@ -4,6 +4,7 @@ import '../data/review.dart' show formatZat;
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
+import 'haze_status_title.dart';
 import 'haze_sheet.dart';
 import 'haze_motion.dart';
 import 'review_presentation.dart';
@@ -609,11 +610,7 @@ class HazeStatusBlock extends StatelessWidget {
               child: VaultIcon(icon, size: 28, color: iconColor ?? heading),
             ),
             const SizedBox(height: 24),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: HazeType.status.copyWith(color: heading),
-            ),
+            HazeStatusTitle(title, color: heading),
             if (body case final body?) ...[
               const SizedBox(height: 10),
               Text(

@@ -9,7 +9,7 @@ import 'copy/app_messages.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
 import 'haze_components.dart';
-import 'design_tokens.dart';
+import 'haze_status_title.dart';
 import 'slide_to_approve.dart';
 import 'task_components.dart';
 import 'vault_problem.dart';
@@ -95,13 +95,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                     ),
                   ),
                   const SizedBox(height: 24),
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    style: HazeType.status.copyWith(
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
-                  ),
+                  HazeStatusTitle(title),
                   const SizedBox(height: 16),
                   Text(
                     description,
